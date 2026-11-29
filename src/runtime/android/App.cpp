@@ -10,6 +10,7 @@
 #include "loader/Apk.hpp"
 #include "loader/Zip.hpp"
 #include "core/cpu/Engine.hpp"
+#include <bit>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -546,9 +547,10 @@ void attachDrawable(Process& p, CPU::Cpu& c, GlSurface& g, int w, int h, bool de
 }
 
 // The GLSurfaceView: a host GL context of the version the game links and its window framebuffer.
-GlSurface makeSurface(Process& p, CPU::Cpu& c, const Surface& s) {
+// api: the GLES version a driver asks for, or 0 for the one the game's libraries link.
+GlSurface makeSurface(Process& p, CPU::Cpu& c, const Surface& s, int api = 0) {
     GlSurface g;
-    createContext(p, g, linkedGlesApi(p));
+    createContext(p, g, api ? api : linkedGlesApi(p));
     HostGL::contextMakeCurrent(p, g.context);
     attachDrawable(p, c, g, s.width, s.height);
     return g;
@@ -682,6 +684,9 @@ struct Driver {
     // The engine sets up EGL on the window itself and presents with eglSwapBuffers (Egl.cpp);
     // otherwise HydrogenVM makes the GL context and presents after each frame, as GLSurfaceView.
     virtual bool ownsGl() const { return false; }
+    // The GLES version of the context HydrogenVM makes when the engine does not own GL; 0 is the
+    // version the game's libraries link (an engine loaded by the game's own linker links none).
+    virtual int glApi() const { return 0; }
 };
 
 // EA's Blast framework (Dead Space and other EA games of 2011-2013).
@@ -821,9 +826,18 @@ struct UbisoftUafDriver final : Driver {
 struct UnityDriver final : Driver {
     Jni& j;
     jobject player = 0;
+    // Unity 4.0/4.1 (Subway Surfers 1.13): Java's GLSurfaceView owns the ES2 context. Its
+    // renderer (UnityPlayer.onSurfaceCreated/onSurfaceChanged/onDrawFrame in the game's DEX) calls
+    // nativeRecreateGfxState(), nativeResize, then nativeRender each frame; after the first frame
+    // that renders it starts the player: unityAndroidInit("assets/bin/", dataDir + "/lib"),
+    // nativeResize, unityAndroidPrepareGameLoop(), nativeResume, focus. Input is nativeTouch.
+    // Later players make their own EGL context in nativeRecreateGfxState(Surface).
+    bool glSurfaceView = false, started = false;
+    int width = 0, height = 0;
     explicit UnityDriver(Jni& jni) : j(jni) {}
     const char* name() const override { return "Unity"; }
-    bool ownsGl() const override { return true; }
+    bool ownsGl() const override { return !glSurfaceView; }
+    int glApi() const override { return glSurfaceView ? 2 : 0; }
     static bool matches(const Library& l) {
         for (const auto& lib : l.libs) if (lib->name == "libunity.so") return true;
         return false;
@@ -832,6 +846,11 @@ struct UnityDriver final : Driver {
         if (j.callNative(x, "com/unity3d/player/UnityPlayer", n, player, w, r)) return true;
         x.proc.logf(LogLevel::Warning, "Android: Unity has no UnityPlayer.%s", n);
         return false;
+    }
+    // True when libunity registered `nameSig` ("name(sig)ret") on UnityPlayer.
+    bool registered(const std::string& nameSig) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        return j.registeredNatives.count("com/unity3d/player/UnityPlayer." + nameSig) != 0;
     }
     void create(Ctx& x) override {
         player = j.newObject("com/unity3d/player/UnityPlayer");
@@ -846,20 +865,94 @@ struct UnityDriver final : Driver {
             x.proc.log(LogLevel::Warning, "Android: libmain has no NativeLoader.load");
         else if (!(loaded & 0xFF))
             x.proc.log(LogLevel::Warning, "Android: NativeLoader.load returned false");
+        glSurfaceView = registered("nativeInit(II)V") && registered("nativeRecreateGfxState()V");
         // The APK: Unity reads its data (assets/bin/Data) from inside it.
         call(x, "nativeFile", {j.newString(x.proc.guestPath(x.proc.config().bundlePath + "/base.apk"))});
-        call(x, "initJni", {activity});
+        if (registered("initJni()V")) call(x, "initJni");
+        else call(x, "initJni", {activity});
+        bool javaPrefs;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            javaPrefs = j.registeredNatives.count("com/unity3d/player/PlayerPrefs.InitPlayerPrefs()V") != 0;
+        }
+        if (javaPrefs) {
+            // Unity 4.0/4.1 (Subway Surfers 1.13): UnityPlayer's constructor makes
+            // new PlayerPrefs(getSharedPreferences(packageName, MODE_PRIVATE)), whose constructor
+            // calls InitPlayerPrefs(); the player keeps that object and its Get/Set methods and
+            // calls them from unityAndroidInit. Without it they are null.
+            const jobject prefs = jobject(j.invoke(x,
+                j.methodId("android/content/Context", "getSharedPreferences", "(Ljava/lang/String;I)Landroid/content/SharedPreferences;", false),
+                activity, {uint32_t(j.invoke(x, j.methodId("android/content/Context", "getPackageName", "()Ljava/lang/String;", false),
+                                             activity, {})), 0}));
+            const jobject playerPrefs = j.newObject("com/unity3d/player/PlayerPrefs");
+            if (JObject* o = j.get(playerPrefs)) o->permanent = true;
+            j.invoke(x, j.methodId("com/unity3d/player/PlayerPrefs", "<init>", "(Landroid/content/SharedPreferences;)V", false),
+                     playerPrefs, {prefs});
+        }
         call(x, "nativeInitWWW", {j.classFor("com/unity3d/player/WWW")});
+        bool javaFmod;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            javaFmod = j.registeredNatives.count("org/fmod/FMODAudioDevice.fmodInitJni()I") != 0;
+        }
+        if (javaFmod) {
+            // Unity 4 with FMOD's Java output (Crossy Road, Subway Surfers): Activity.onResume ->
+            // UnityPlayer.resume() makes a FMODAudioDevice and starts it. Players without
+            // fmodInitJni create their audio output from native code themselves.
+            const jobject fmod = j.newObject("org/fmod/FMODAudioDevice");
+            {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                if (JObject* o = j.get(fmod)) o->permanent = true;
+                j.staticFields["hvm.unity.fmod"] = fmod;
+            }
+            j.invoke(x, j.methodId("org/fmod/FMODAudioDevice", "start", "()V", false), fmod, {});
+        }
     }
-    void surfaceReady(Ctx& x, const Surface&) override {
+    void surfaceReady(Ctx& x, const Surface& s) override {
+        width = s.width;
+        height = s.height;
+        if (glSurfaceView) {
+            call(x, "nativeInit", {uint32_t(width), uint32_t(height)});   // the view's size, at construction
+            call(x, "nativeRecreateGfxState");                             // Renderer.onSurfaceCreated
+            resize(x);                                                     // Renderer.onSurfaceChanged
+            return;
+        }
         const jobject surface = j.newObject("android/view/Surface");
         if (JObject* o = j.get(surface)) o->permanent = true;
-        call(x, "nativeRecreateGfxState", {0, surface});
+        // Unity 4 takes nativeRecreateGfxState(Surface); Unity 5 added a leading display index.
+        // Passing (0, surface) to Unity 4 gives it a null Surface, and its render loop then
+        // waits forever for a window (Crossy Road 0.1.9).
+        if (registered("nativeRecreateGfxState(Landroid/view/Surface;)V")) call(x, "nativeRecreateGfxState", {surface});
+        else call(x, "nativeRecreateGfxState", {0, surface});
         call(x, "nativeResume");
         call(x, "nativeFocusChanged", {1});
     }
-    void frame(Ctx& x) override { call(x, "nativeRender"); }
+    void resize(Ctx& x) {
+        call(x, "nativeResize", {uint32_t(width), uint32_t(height), uint32_t(width), uint32_t(height)});
+    }
+    void frame(Ctx& x) override {
+        JValue rendered = 0;
+        call(x, "nativeRender", {}, &rendered);
+        if (!glSurfaceView || started || !(rendered & 0xFF)) return;
+        // Renderer.onDrawFrame, the first frame: UnityPlayer.j(), then resume and focus.
+        started = true;
+        const std::string libs = x.proc.guestPath(x.proc.homePath()) + "/lib";
+        call(x, "unityAndroidInit", {j.newString("assets/bin/"), j.newString(libs)});
+        resize(x);
+        call(x, "unityAndroidPrepareGameLoop");
+        call(x, "nativeResume");
+        call(x, "nativeFocusChanged", {1});
+    }
     void touch(Ctx& x, TouchPhase ph, float px, float py, uint32_t id, uint32_t count) override {
+        if (glSurfaceView && registered("nativeTouch(IFFIJI)V")) {
+            // nativeTouch(action, x, y, pointer id, event time in ms, pointer count), with
+            // MotionEvent's action codes: DOWN 0, UP 1, MOVE 2, CANCEL 3.
+            const uint32_t action = ph == TouchPhase::Began ? 0 : ph == TouchPhase::Ended ? 1 : ph == TouchPhase::Moved ? 2 : 3;
+            const uint64_t ms = uint64_t(x.proc.wallNowNs() / 1000000);
+            call(x, "nativeTouch", {action, std::bit_cast<uint32_t>(px), std::bit_cast<uint32_t>(py), id,
+                                    uint32_t(ms), uint32_t(ms >> 32), count});
+            return;
+        }
         // A MotionEvent for nativeInjectEvent (its accessors are in Java.cpp).
         const jobject ev = makeMotionEvent(j, ph, px, py, id, count);
         call(x, "nativeInjectEvent", {ev});
@@ -1403,6 +1496,27 @@ struct DexActivityDriver final : Driver {
     void lifecycle(Ctx& x, const char* method) {
         Dex::invokeActivity(j, x, launcher, activity, method, "()V", {});
     }
+    // onPause and onDestroy of a libGDX game wait for the GL thread's next onDrawFrame
+    // (AndroidGraphics.pause/destroy); here that thread is this one, so a wait during the
+    // callback draws that frame first (Dex::WaitPump). Without it the callback never returns:
+    // a backgrounded game froze and a closed one never saved.
+    void pumpedLifecycle(Ctx& x, const char* method) {
+        auto& pump = x.proc.service<Dex::WaitPump>();
+        {
+            std::lock_guard lock(pump.mu);
+            pump.thread = std::this_thread::get_id();
+            pump.work = [this, &x] { frame(x); };
+        }
+        struct Disarm {
+            Dex::WaitPump& pump;
+            ~Disarm() {
+                std::lock_guard lock(pump.mu);
+                pump.work = nullptr;
+                pump.thread = {};
+            }
+        } disarm{pump};
+        lifecycle(x, method);
+    }
 
     void checkPendingException(Ctx& x, const char* where) {
         const auto thrown = std::exchange(Dex::pendingException(x.proc), 0u);
@@ -1455,8 +1569,8 @@ struct DexActivityDriver final : Driver {
 
     void pause(Ctx& x) override {
         if (x.proc.stopping()) return;
-        lifecycle(x, "onPause");
-        lifecycle(x, "onStop");
+        pumpedLifecycle(x, "onPause");
+        pumpedLifecycle(x, "onStop");
     }
     void resume(Ctx& x) override {
         lifecycle(x, "onRestart");
@@ -1464,7 +1578,7 @@ struct DexActivityDriver final : Driver {
         lifecycle(x, "onResume");
     }
     void destroy(Ctx& x) override {
-        if (!x.proc.stopping()) lifecycle(x, "onDestroy");
+        if (!x.proc.stopping()) pumpedLifecycle(x, "onDestroy");
     }
 
     void frame(Ctx& x) override {
@@ -1585,7 +1699,7 @@ int runActivity(Process& p, CPU::Cpu& c) {
     driver->create(x);
     GlSurface g;
     if (!driver->ownsGl()) {
-        g = makeSurface(p, c, s);
+        g = makeSurface(p, c, s, driver->glApi());
         setCurrentSurface(&g);
     }
     driver->surfaceReady(x, s);

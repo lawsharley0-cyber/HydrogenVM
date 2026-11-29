@@ -97,8 +97,12 @@ bool parseNibArchive(const std::vector<uint8_t>& data, NibGraph& g, std::string&
             case 1: { v.type = NValue::Int; const uint16_t a = uint16_t(r.u8() | r.u8() << 8); v.i = int16_t(a); break; }
             case 2: v.type = NValue::Int; v.i = int32_t(r.u32()); break;
             case 3: v.type = NValue::Int; v.i = int64_t(r.u64()); break;
-            case 4: v.type = NValue::Bool; v.i = 1; break;
-            case 5: v.type = NValue::Bool; v.i = 0; break;
+            // 4 is false and 5 is true: Interface Builder writes UIUserInteractionDisabled for
+            // every label as 5, and UIClearsContextBeforeDrawing (default on) only when it is
+            // off, as 4. Read the other way round, a view hidden in the nib was shown (Trucks &
+            // Skulls' placeholder labels over the real ones) and labels caught taps.
+            case 4: v.type = NValue::Bool; v.i = 0; break;
+            case 5: v.type = NValue::Bool; v.i = 1; break;
             case 6: { v.type = NValue::Double; const uint32_t bits = r.u32(); float f; std::memcpy(&f, &bits, 4); v.d = f; break; }
             case 7: { v.type = NValue::Double; const uint64_t bits = r.u64(); std::memcpy(&v.d, &bits, 8); break; }
             case 8: { v.type = NValue::Data; const uint32_t n = r.varint(); v.s = r.bytes(n); break; }
@@ -451,7 +455,10 @@ id loadGraph(Ctx& x, std::shared_ptr<NibGraph> g, bool keyed, id owner, id exter
         }
     }
     // windows marked visible at launch
-    for (id w : visible ? Foundation::arrayItems(x, visible) : std::vector<id>()) r.send(x.cpu, w, "setHidden:", {0});
+    for (id w : visible ? Foundation::arrayItems(x, visible) : std::vector<id>()) {
+        if (UIKit::ui(x).deferLaunchWindows) { r.retain(x.cpu, w); UIKit::ui(x).launchWindows.push_back(w); }
+        else r.send(x.cpu, w, "setHidden:", {0});
+    }
     // awakeFromNib, in decode order, skipping proxies and connections
     std::vector<id> awake = DD(x, coder).order;
     for (id o : awake) {
@@ -632,6 +639,7 @@ void registerNib(Process& p, ObjC::Runtime& r) {
        .m<&nd_decodeFloat>("decodeFloatForKey:", "f@:@").m<&nd_decodeDouble>("decodeDoubleForKey:", "d@:@")
        .m<&nd_decodeBytes>("decodeBytesForKey:returnedLength:", "r*@:@^I").m<&nd_true>("allowsKeyedCoding", "c@:")
        .m<&nd_dealloc>("dealloc", "v@:");
+    addCoderGeometry(dec);
     // decodeObjectOfClass:forKey: takes (Class, key): fix the argument order
     dec.method("decodeObjectOfClass:forKey:", [](Ctx& x) { x.cpu.r[0] = nd_decodeObject(x, x.cpu.r[0], x.cpu.r[1], x.cpu.r[3]); }, "@@:#@");
 

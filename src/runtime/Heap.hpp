@@ -31,6 +31,19 @@ public:
     bool copyWideWithinAllocation(uint32_t addr, const char* chars, size_t count);
     bool     owns(uint32_t addr) const { return addr >= base_ && addr < limit_; }
 
+    // Address reservations (mmap without MAP_FIXED that reserves address space or asks for an
+    // address): served from their own area at the top of the heap's range, where the address
+    // asked for is granted when it is free, as the kernel does. Adobe AIR's garbage collector
+    // grows its heap by reserving the range right after its last one, and needs it to be
+    // contiguous. Returns 0 when there is no room. The area is taken from the top of the malloc
+    // range on first use (kMapZoneSize), if malloc hasn't grown into it.
+    uint32_t mapRegion(uint32_t hint, uint32_t size);
+    // A MAP_FIXED mapping inside the area: marks the range used. False if addr is outside it.
+    bool claimRegion(uint32_t addr, uint32_t size);
+    // munmap of a range in the area (any part of a region). False if addr is outside it.
+    bool unmapRegion(uint32_t addr, uint32_t size);
+    static constexpr uint32_t kMapZoneSize = 256u << 20;
+
     struct Stats { uint64_t liveBytes = 0, liveBlocks = 0, committed = 0, badFrees = 0; };
     Stats stats() const;
 
@@ -66,10 +79,28 @@ private:
     bool liveSpan(uint32_t addr, uint32_t& start, uint32_t& size) const;
 
     Memory::GuestArena& mem_;
-    const uint32_t base_, limit_;
+    const uint32_t base_;
+    uint32_t limit_;                               // lowered to zoneBase_ when the map area opens
+    uint32_t zoneBase_ = 0, zoneEnd_ = 0;          // the address-reservation area, once open
+    std::map<uint32_t, uint32_t> regions_;         // used ranges in it: start -> end
     uint32_t top_;                                 // bump pointer for fresh space
     uint32_t committed_;                           // [base_, committed_) is mapped
     std::vector<std::vector<uint32_t>> small_;     // free lists per class
+    // A freed small block waits behind the last kReuseDelay freed blocks of its size before it is
+    // handed out again. iOS rarely reuses a block at once, and games read memory they just freed:
+    // Dead Space walks an EASTL hash table's old bucket array after the table regrew under it, which
+    // worked on iOS and crashed 4 runs in 5 here when the very next allocation took that block.
+    static constexpr size_t kReuseDelay = 64;
+    std::vector<std::deque<uint32_t>> smallDelayed_;
+    // The same for larger blocks up to kBigDelayMax bytes (a hash table's bucket array outgrows the
+    // small sizes once a level has enough textures): at most kBigDelayCount blocks and
+    // kBigDelayBytes in all wait; when an allocation would fail they are handed back at once.
+    static constexpr uint32_t kBigDelayMax = 256 * 1024;
+    static constexpr size_t kBigDelayCount = 64;
+    static constexpr uint64_t kBigDelayBytes = 8ull << 20;
+    std::deque<std::pair<uint32_t, uint32_t>> bigDelayed_;
+    uint64_t bigDelayedBytes_ = 0;
+    void flushBigDelayed();
     std::map<uint32_t, uint32_t> freeByAddr_;      // big free blocks: addr -> size
     std::multimap<uint32_t, uint32_t> freeBySize_; // size -> addr
     // Small blocks are tracked without per-block maps, which made every malloc/free cost a few

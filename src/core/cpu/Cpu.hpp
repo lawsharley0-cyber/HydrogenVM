@@ -141,6 +141,9 @@ struct alignas(64) Cpu {
     Exit     exit       = Exit::None;
     uint32_t exit_info  = 0;
     uint32_t block_pc   = 0;   // start of the block currently executing (fault reports)
+    // The op that last began a guest memory access: every handler that touches guest memory
+    // records itself here first, so a memory fault names its exact instruction (Engine::faultPc).
+    const Op* mem_op    = nullptr;
     std::atomic<uint64_t> insn_count{0}; // completed dispatches, also read by diagnostic threads
     ThreadProgress progress;
     int64_t progress_budget_start = 0;

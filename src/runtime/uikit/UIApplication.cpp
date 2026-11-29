@@ -366,6 +366,28 @@ void app_beginIgnoring(Ctx& x, id, SEL) { ++ui(x).ignoreCount; }
 void app_endIgnoring(Ctx& x, id, SEL) { if (ui(x).ignoreCount > 0) --ui(x).ignoreCount; }
 bool app_isIgnoring(Ctx& x, id, SEL) { return ui(x).ignoreCount > 0; }
 void app_noop(Ctx&, id, SEL) {}
+// registerForRemoteNotificationTypes: / registerForRemoteNotifications: HydrogenVM has no push
+// service, so the app hears what iOS tells an app without the aps-environment entitlement: on a
+// later turn of the main run loop, application:didFailToRegisterForRemoteNotificationsWithError:
+// (NSCocoaErrorDomain 3000). Cut the Rope's Crystal SDK waits for one of the two answers before
+// it loads anything, so without it the game stayed on a black screen.
+void app_registerRemote(Ctx& x) {
+    Process* p = &x.proc;
+    Foundation::mainRunLoop(x.proc).post([p](CPU::Cpu& c) {
+        Ctx y{*p, c, p->mem()};
+        auto& r = rt(y);
+        const id del = ui(y).appDelegate;
+        const SEL sel = r.sel("application:didFailToRegisterForRemoteNotificationsWithError:");
+        if (!del || !r.respondsTo(del, sel)) return;
+        const uint32_t pool = r.poolPush();
+        const id info = Foundation::makeDict(y, {{Foundation::makeString(y, "NSLocalizedDescription"),
+            Foundation::makeString(y, "no valid \u201caps-environment\u201d entitlement string found for application")}});
+        const id err = id(r.send(y.cpu, r.getClass("NSError"), "errorWithDomain:code:userInfo:",
+                                 {Foundation::makeString(y, "NSCocoaErrorDomain"), 3000, info}));
+        r.send(y.cpu, del, sel, {ui(y).app, err});
+        r.poolPop(y.cpu, pool);
+    });
+}
 void app_noopObj(Ctx&, id, SEL, id) {}
 uint32_t app_beginBackgroundTask(Ctx&, id, SEL, uint32_t) { return 1; }
 uint32_t app_beginBackgroundTaskNamed(Ctx&, id, SEL, id, uint32_t) { return 1; }
@@ -447,8 +469,12 @@ id dev_vendorId(Ctx& x, id, SEL) {
     return autoreleased(x, id(rt(x).send(x.cpu, uuid, "initWithUUIDString:", {makeString(x, u)})));
 }
 int32_t dev_orientation(Ctx& x, id, SEL) {
-    // UIDeviceOrientation: LandscapeLeft(3) = interface LandscapeRight(4) and vice versa
-    switch (ui(x).statusBarOrientation) { case 3: return 4; case 4: return 3; default: return ui(x).statusBarOrientation; }
+    // UIKit defines UIInterfaceOrientationLandscapeRight = UIDeviceOrientationLandscapeLeft (both 3)
+    // and UIInterfaceOrientationLandscapeLeft = UIDeviceOrientationLandscapeRight (both 4): the
+    // device orientation that matches an interface orientation has the same number. Swapping
+    // them made Osmos, which sets the status bar from [UIDevice orientation] every frame, flip
+    // between the two landscapes forever.
+    return ui(x).statusBarOrientation;
 }
 int32_t dev_idiom(Ctx& x, id, SEL) { return tabletOnly(x) ? 1 : 0; }
 struct DevFlags : ObjC::HostObject { bool battery = false, proximity = false, orientationNotes = false; };
@@ -623,6 +649,7 @@ void installLifecycle(Process& p) {
             Ctx x{*pp, c, pp->mem()};
             if (pp->stopping()) return;
             if (what == Process::Lifecycle::Terminate) {
+                pp->noteStopDelivered();
                 toBackground(x, *st);
                 pp->beginTermination();
                 deliverLifecycle(x, "applicationWillTerminate:", "UIApplicationWillTerminateNotification");
@@ -687,15 +714,20 @@ int32_t f_UIApplicationMain(Ctx& x, int32_t, GuestPtr, id principalName, id dele
     }
 
     // Main nib / storyboard
-    std::string mainNib = info ? info->getString("NSMainNibFile~iphone", info->getString("NSMainNibFile")) : "";
+    // The device-specific key first: an iPad-only app runs on an iPad canvas, so its
+    // NSMainNibFile~ipad (Trucks & Skulls HD names only an iPhone nib it does not ship under the plain key).
+    const char* deviceSuffix = tabletOnly(x) ? "~ipad" : "~iphone";
+    std::string mainNib = info ? info->getString(std::string("NSMainNibFile") + deviceSuffix, info->getString("NSMainNibFile")) : "";
     if (!mainNib.empty()) {
         x.proc.logf(LogLevel::Info, "Loading main nib %s", mainNib.c_str());
         // UIKit keeps the main nib's top-level objects (the app delegate, the window) alive for the
         // app's lifetime; they're usually assign-outlets, so nothing else retains them.
-        if (const id top = loadNib(x, mainNib, 0, u.app, 0))
-            for (id o : Foundation::arrayItems(x, top)) r.retain(x.cpu, o);
+        u.deferLaunchWindows = true;
+        const id top = loadNib(x, mainNib, 0, u.app, 0);
+        u.deferLaunchWindows = false;
+        if (top) for (id o : Foundation::arrayItems(x, top)) r.retain(x.cpu, o);
     }
-    const std::string storyboard = info ? info->getString("UIMainStoryboardFile~iphone", info->getString("UIMainStoryboardFile")) : "";
+    const std::string storyboard = info ? info->getString(std::string("UIMainStoryboardFile") + deviceSuffix, info->getString("UIMainStoryboardFile")) : "";
     if (!storyboard.empty()) {
         const Class sbCls = r.getClass("UIStoryboard");
         const id sb = sbCls ? id(r.send(x.cpu, sbCls, "storyboardWithName:bundle:", {makeString(x, storyboard), 0})) : 0;
@@ -724,6 +756,12 @@ int32_t f_UIApplicationMain(Ctx& x, int32_t, GuestPtr, id principalName, id dele
         r.send(x.cpu, del, "application:didFinishLaunchingWithOptions:", {u.app, launchOptions});
     else if (del && r.respondsTo(del, r.sel("applicationDidFinishLaunching:")))
         r.send(x.cpu, del, "applicationDidFinishLaunching:", {u.app});
+    // The main nib's "Visible at Launch" windows appear now, after the delegate's launch code.
+    for (id w : std::vector<id>(u.launchWindows)) {
+        if (!viewData(x, w).visible) r.send(x.cpu, w, "setHidden:", {0});
+        r.release(x.cpu, w);
+    }
+    u.launchWindows.clear();
     Foundation::postNotification(x, "UIApplicationDidFinishLaunchingNotification", u.app);
     reevaluateRootOrientation(x, "after launch");
     // iOS lays the windows out (the root controller's viewWillAppear, viewWillLayoutSubviews,
@@ -784,6 +822,7 @@ void applyGuestScreenEnv(Ctx& x) {
         float v = 0;
         // 480 is today's shortest screen; 1024 keeps tablets-in-portrait out of reach of a typo.
         if (number(h, v) && v >= 480 && v <= 1024) {
+            if (std::floor(v) > u.screenH) { u.fillActive = true; u.fillConfirmed = false; u.naturalH = u.screenH; u.shownY = 0; }
             u.screenH = std::floor(v);
             x.proc.setScreenSize(uint32_t(u.screenW), uint32_t(u.screenH));
         }
@@ -807,6 +846,11 @@ void applyGuestScreenEnv(Ctx& x) {
         if (ok) { u.safeTop = v[0]; u.safeLeft = v[1]; u.safeBottom = v[2]; u.safeRight = v[3]; }
     }
 }
+
+
+// UIAccessibility C functions (see registration).
+uint32_t f_accessibilityOff(Ctx&) { return 0; }
+void f_accessibilityPost(Ctx&, uint32_t, uint32_t) {}
 
 void registerUIApplication(Process& p, ObjC::Runtime& r) {
     auto& u = ui(p);
@@ -839,8 +883,7 @@ void registerUIApplication(Process& p, ObjC::Runtime& r) {
        .m<&app_network>("isNetworkActivityIndicatorVisible", "c@:").m<&app_setNetwork>("setNetworkActivityIndicatorVisible:", "v@:c")
        .m<&app_badge>("applicationIconBadgeNumber", "i@:").m<&app_setBadge>("setApplicationIconBadgeNumber:", "v@:i")
        .m<&app_beginIgnoring>("beginIgnoringInteractionEvents", "v@:").m<&app_endIgnoring>("endIgnoringInteractionEvents", "v@:")
-       .m<&app_isIgnoring>("isIgnoringInteractionEvents", "c@:").m<&app_ignoreInt>("registerForRemoteNotificationTypes:", "v@:I")
-       .m<&app_noop>("registerForRemoteNotifications", "v@:").m<&app_noop>("unregisterForRemoteNotifications", "v@:")
+       .m<&app_isIgnoring>("isIgnoringInteractionEvents", "c@:").m<&app_noop>("unregisterForRemoteNotifications", "v@:")
        .m<&app_noopObj>("registerUserNotificationSettings:", "v@:@").m<&app_noop>("cancelAllLocalNotifications", "v@:")
        .m<&app_noopObj>("cancelLocalNotification:", "v@:@").m<&app_nil>("scheduledLocalNotifications")
        .m<&app_noop>("beginReceivingRemoteControlEvents", "v@:").m<&app_noop>("endReceivingRemoteControlEvents", "v@:")
@@ -857,6 +900,10 @@ void registerUIApplication(Process& p, ObjC::Runtime& r) {
     // (Subway Surfers); a missing signature is a nil NSInvocation argument.
     supportMethod(p, app, "UIApplication", "isRegisteredForRemoteNotifications", [](Ctx& x) { x.cpu.r[0] = 0; }, SupportStatus::Approx,
         "NO: remote notifications are never registered", "c@:");
+    supportMethod(p, app, "UIApplication", "registerForRemoteNotificationTypes:", [](Ctx& x) { app_registerRemote(x); },
+        SupportStatus::Approx, "No push service: the delegate later hears didFailToRegisterForRemoteNotificationsWithError: (NSCocoaErrorDomain 3000)", "v@:I");
+    supportMethod(p, app, "UIApplication", "registerForRemoteNotifications", [](Ctx& x) { app_registerRemote(x); },
+        SupportStatus::Approx, "No push service: the delegate later hears didFailToRegisterForRemoteNotificationsWithError: (NSCocoaErrorDomain 3000)", "v@:");
     supportMethod(p, app, "UIApplication", "currentUserNotificationSettings", [](Ctx& x) { x.cpu.r[0] = 0; }, SupportStatus::Stub,
         "nil: notification settings were never registered", "@@:");
     supportMethod(p, app, "UIApplication", "scheduleLocalNotification:", [](Ctx& x) { callWrapped<&app_noopObj>(x); }, SupportStatus::Stub,
@@ -867,6 +914,15 @@ void registerUIApplication(Process& p, ObjC::Runtime& r) {
         "Fixed 20pt-high bar across the screen; with HVM_SAFE_AREA it is as tall as the top inset. Not the real safeAreaInsets API",
         "{CGRect={CGPoint=ff}{CGSize=ff}}@:");
     p.def<&f_UIApplicationMain>("_UIApplicationMain");
+    // UIAccessibility queries: no assistive setting of the phone reaches the game, so each answers
+    // off (iPhoto reads UIAccessibilityIsVoiceOverRunning while setting up its preferences).
+    for (const char* n : {"_UIAccessibilityIsVoiceOverRunning", "_UIAccessibilityIsClosedCaptioningEnabled",
+                          "_UIAccessibilityIsReduceMotionEnabled", "_UIAccessibilityIsGuidedAccessEnabled",
+                          "_UIAccessibilityIsMonoAudioEnabled", "_UIAccessibilityIsInvertColorsEnabled",
+                          "_UIAccessibilityIsBoldTextEnabled"})
+        supportDef<&f_accessibilityOff>(p, n, SupportStatus::Approx, "always off: the phone's accessibility settings are not passed to games");
+    supportDef<&f_accessibilityPost>(p, "_UIAccessibilityPostNotification", SupportStatus::Approx,
+                                     "ignored: games' accessibility announcements are not spoken");
     
     r.defineClass("UILocalNotification", "NSObject")
      .m<&ln_get<kFireDate>>("fireDate").m<&ln_set<kFireDate>>("setFireDate:", "v@:@")
@@ -932,6 +988,7 @@ void registerUIApplication(Process& p, ObjC::Runtime& r) {
     // Host input → main thread.
     p.setTouchHandler([&p](TouchPhase phase, float tx, float ty, uint32_t fid) {
         auto& st = ui(p);
+        if (st.fillCropped()) ty += st.shownY;   // the host maps touches onto the band it is shown
         {
             std::lock_guard<std::mutex> lk(st.inputMu);
             st.pendingTouches.push_back({int(phase), tx, ty, fid, nowSeconds()});

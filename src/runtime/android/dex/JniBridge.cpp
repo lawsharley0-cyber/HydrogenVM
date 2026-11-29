@@ -117,6 +117,7 @@ public:
                 [&p] {
                     if (p.stopping()) throw ProcessExit(0, "stopping");
                 },
+                [&p] { return runWaitPump(p); },
             });
         collections.setComparator([this](uint32_t cmp, uint32_t a, uint32_t b) -> int32_t {
             const Value callArgs[3] = {
@@ -410,6 +411,23 @@ public:
 };
 
 } // namespace
+
+bool runWaitPump(Process& process) {
+    auto& pump = process.service<WaitPump>();
+    std::function<void()> work;
+    {
+        std::lock_guard lock(pump.mu);
+        if (!pump.work || pump.running || pump.thread != std::this_thread::get_id()) return false;
+        work = pump.work;
+        pump.running = true;
+    }
+    struct Done {
+        WaitPump& pump;
+        ~Done() { std::lock_guard lock(pump.mu); pump.running = false; }
+    } done{pump};
+    work();
+    return true;
+}
 
 uint32_t& pendingException(Process& process) {
     static const char key = 0;

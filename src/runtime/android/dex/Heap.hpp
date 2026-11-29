@@ -50,8 +50,12 @@ public:
 class Arena final : public Heap {
 public:
     using ClassAssignable = std::function<bool(std::u16string_view, std::u16string_view)>;
+    // waitPump: called by a thread in Object.wait after it has released the monitor and before
+    // it sleeps. Returning true means it did work on this thread that may have changed what the
+    // waiter is waiting for; wait then returns as a spurious wakeup, which Java allows (callers
+    // re-check their condition in a loop). See Machine::Host::waitPump.
     explicit Arena(size_t byteLimit = 128 * 1024 * 1024, ClassAssignable classAssignable = {},
-                   std::function<void()> checkMonitorStop = {});
+                   std::function<void()> checkMonitorStop = {}, std::function<bool()> waitPump = {});
     ~Arena() override;
     uint32_t object(std::u16string type) override;
     uint32_t newString(std::u16string text) override;
@@ -75,6 +79,7 @@ private:
     std::unique_ptr<Storage> storage_;
     ClassAssignable classAssignable_;
     std::function<void()> checkMonitorStop_;
+    std::function<bool()> waitPump_;
 };
 
 } // namespace Hydrogen::Runtime::Android::Dex

@@ -46,6 +46,23 @@ const std::initializer_list<uint32_t> kStoreProgram = {0xE3A01802, 0xE3A00005, 0
 // mov r1, #0x20000; mov r0, #7; ldr r4, [r1, #4]; mov r3, #9; bx lr
 const std::initializer_list<uint32_t> kLoadProgram = {0xE3A01802, 0xE3A00007, 0xE5914004, 0xE3A03009,
                                                       0xE12FFF1E};
+// Two loads back to back (the engine fuses them into one pair op):
+// mov r1, #0x20000; mov r0, #7; ldr r8, [r1, #16]; ldr r0, [r8]; mov r3, #9; bx lr
+const std::initializer_list<uint32_t> kPairSecondFaults = {0xE3A01802, 0xE3A00007, 0xE5918010, 0xE5980000,
+                                                           0xE3A03009, 0xE12FFF1E};
+// mov r1, #0x20000; mov r2, #0x21000; ldr r8, [r2, #16]; ldr r0, [r8]; mov r3, #9; bx lr
+const std::initializer_list<uint32_t> kPairFirstFaults = {0xE3A01802, 0xE3A02A21, 0xE5928010, 0xE5980000,
+                                                          0xE3A03009, 0xE12FFF1E};
+// Two independent offset loads (fused into one H_Ldr2Imm op):
+// mov r1, #0x20000; mov r2, #0x21000; ldr r6, [r1, #16]; ldr r3, [r2, #4]; mov r4, #9; bx lr
+const std::initializer_list<uint32_t> kLdr2SecondFaults = {0xE3A01802, 0xE3A02A21, 0xE5916010, 0xE5923004,
+                                                           0xE3A04009, 0xE12FFF1E};
+// ... ldr r6, [r2, #16]; ldr r3, [r1, #4] ...: the first load faults
+const std::initializer_list<uint32_t> kLdr2FirstFaults = {0xE3A01802, 0xE3A02A21, 0xE5926010, 0xE5913004,
+                                                          0xE3A04009, 0xE12FFF1E};
+// Two offset stores (one H_Str2Imm op): ...; mov r0, #5; str r0, [r1, #16]; str r0, [r2, #4]; mov r4, #9; bx lr
+const std::initializer_list<uint32_t> kStr2SecondFaults = {0xE3A01802, 0xE3A02A21, 0xE3A00005, 0xE5810010,
+                                                           0xE5820004, 0xE3A04009, 0xE12FFF1E};
 
 } // namespace
 
@@ -85,6 +102,55 @@ int runPageProtectionTests(const std::function<void(bool, const char*)>& check) 
         rig.mem.protect(kData, 0x1000, Memory::kProtRead);
         CPU::Cpu c2;
         ck(rig.run(c2) == CPU::Exit::Halt && c2.r[4] == 0xABCD, "the page's contents survive PROT_NONE");
+    }
+    {
+        // A fault in the second of two fused loads names the second load: the first completed (r8 holds
+        // the pointer it read), the second did not (r0 unchanged). An exception handler that decodes
+        // the instruction at the fault PC (Adobe AIR's) needs this. A fault in the first names the first.
+        Rig rig;
+        rig.load(kPairSecondFaults);
+        rig.mem.write<uint32_t>(kData + 16, kData + 0x1004);
+        rig.mem.protect(kData + 0x1000, 0x1000, 0);
+        CPU::Cpu c;
+        ck(rig.run(c) == CPU::Exit::MemFault && c.exit_info == kData + 0x1004 && c.r[8] == kData + 0x1004 &&
+               c.r[0] == 7 && c.r[3] == 0 && c.r[CPU::kPC] == kCode + 12,
+           "a fault in the second of two fused loads names the second load");
+        if (c.r[CPU::kPC] != kCode + 12) std::printf("       (fault pc 0x%x)\n", c.r[CPU::kPC]);
+        Rig rig2;
+        rig2.load(kPairFirstFaults);
+        rig2.mem.protect(kData + 0x1000, 0x1000, 0);
+        CPU::Cpu c2;
+        ck(rig2.run(c2) == CPU::Exit::MemFault && c2.exit_info == kData + 0x1010 && c2.r[8] == 0 &&
+               c2.r[CPU::kPC] == kCode + 8,
+           "a fault in the first of two fused loads names the first load");
+        if (c2.r[CPU::kPC] != kCode + 8) std::printf("       (fault pc 0x%x)\n", c2.r[CPU::kPC]);
+    }
+    {
+        // The same for two independent loads fused into one op, and for two stores.
+        Rig rig;
+        rig.load(kLdr2SecondFaults);
+        rig.mem.write<uint32_t>(kData + 16, 0x5A5A);
+        rig.mem.protect(kData + 0x1000, 0x1000, 0);
+        CPU::Cpu c;
+        ck(rig.run(c) == CPU::Exit::MemFault && c.exit_info == kData + 0x1004 && c.r[6] == 0x5A5A && c.r[3] == 0 &&
+               c.r[4] == 0 && c.r[CPU::kPC] == kCode + 12,
+           "a fault in the second of two fused independent loads: the first completed, the second is named");
+        if (c.r[CPU::kPC] != kCode + 12 || c.r[6] != 0x5A5A) std::printf("       (fault pc 0x%x, r6 0x%x)\n", c.r[CPU::kPC], c.r[6]);
+        Rig rig2;
+        rig2.load(kLdr2FirstFaults);
+        rig2.mem.protect(kData + 0x1000, 0x1000, 0);
+        CPU::Cpu c2;
+        ck(rig2.run(c2) == CPU::Exit::MemFault && c2.exit_info == kData + 0x1010 && c2.r[6] == 0 && c2.r[3] == 0 &&
+               c2.r[CPU::kPC] == kCode + 8,
+           "a fault in the first of two fused independent loads names the first");
+        Rig rig3;
+        rig3.load(kStr2SecondFaults);
+        rig3.mem.protect(kData + 0x1000, 0x1000, Memory::kProtRead);
+        CPU::Cpu c3;
+        ck(rig3.run(c3) == CPU::Exit::MemFault && c3.exit_info == kData + 0x1004 && rig3.mem.read<uint32_t>(kData + 16) == 5 &&
+               c3.r[CPU::kPC] == kCode + 16,
+           "a fault in the second of two fused stores: the first store happened, the second is named");
+        if (c3.r[CPU::kPC] != kCode + 16) std::printf("       (fault pc 0x%x)\n", c3.r[CPU::kPC]);
     }
     {
         // 16 KB host pages over 4 KB guest pages: a host page whose four guest pages agree is enforced;

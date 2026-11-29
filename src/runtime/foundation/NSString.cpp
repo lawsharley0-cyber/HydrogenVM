@@ -1,6 +1,7 @@
 // HydrogenVM — NSString / NSMutableString (class cluster backed by UTF-16
 // host strings) and constant (literal) strings.
 #include "Foundation.hpp"
+#include "runtime/foundation/UnicodeNormalize.hpp"
 #include "runtime/libc/Format.hpp"
 #include <algorithm>
 #include <cmath>
@@ -426,6 +427,22 @@ bool s_getCString(Ctx& x, id self, SEL, GuestPtr buf, uint32_t max, uint32_t enc
     x.mem.copyIn(buf, b.data(), b.size());
     return true;
 }
+// The deprecated getCString: / getCString:maxLength: (Reckless Racing): the default C-string
+// encoding (UTF-8 here, as -cString), then a NUL. maxLength counts bytes before the NUL; a
+// longer string is cut at that many bytes, never inside a UTF-8 sequence.
+void s_getCStringOld(Ctx& x, id self, SEL, GuestPtr buf, uint32_t max) {
+    bool ok = true;
+    uint32_t unit = 1;
+    std::string b = cStringBytes(sv(x, self), 4 /* NSUTF8StringEncoding */, &ok, &unit);
+    if (b.size() > max) {
+        size_t n = max;
+        while (n > 0 && (uint8_t(b[n]) & 0xC0) == 0x80) --n;   // b[n] starts the next character
+        b.resize(n);
+    }
+    b.push_back('\0');
+    x.mem.copyIn(buf, b.data(), b.size());
+}
+void s_getCStringUnbounded(Ctx& x, id self, SEL s, GuestPtr buf) { s_getCStringOld(x, self, s, buf, 0xFFFFFFFFu); }
 // NSString's range is in UTF-16 units, while maxLength/usedLength count bytes.
 // Unlike getCString:, this API converts a prefix and never adds a terminator.
 // A NULL buffer is a sizing query, independent of maxLength. Contract:
@@ -701,6 +718,11 @@ id s_componentsSeparatedByCharacters(Ctx& x, id self, SEL, id set) {
 }
 id s_lowercase(Ctx& x, id self, SEL) { U16 v = sv(x, self); for (auto& c : v) c = lower(c); return makeString(x, v); }
 id s_uppercase(Ctx& x, id self, SEL) { U16 v = sv(x, self); for (auto& c : v) c = upper(c); return makeString(x, v); }
+// Unicode normalization forms (NFC, NFD, NFKC, NFKD) through the host Unicode engine.
+id s_precomposedCanonical(Ctx& x, id self, SEL) { return makeString(x, unicodeNormalize(sv(x, self), NormalizationForm::C)); }
+id s_decomposedCanonical(Ctx& x, id self, SEL) { return makeString(x, unicodeNormalize(sv(x, self), NormalizationForm::D)); }
+id s_precomposedCompatibility(Ctx& x, id self, SEL) { return makeString(x, unicodeNormalize(sv(x, self), NormalizationForm::KC)); }
+id s_decomposedCompatibility(Ctx& x, id self, SEL) { return makeString(x, unicodeNormalize(sv(x, self), NormalizationForm::KD)); }
 id s_capitalized(Ctx& x, id self, SEL) {
     U16 v = sv(x, self);
     bool start = true;
@@ -1101,7 +1123,7 @@ void registerStrings(Process& p, ObjC::Runtime& r) {
       .m<&s_length>("length", "I@:").m<&s_characterAtIndex>("characterAtIndex:", "S@:I")
       .m<&s_getCharactersRange>("getCharacters:range:", "v@:^S{_NSRange=II}").m<&s_getCharacters>("getCharacters:")
       .m<&s_UTF8String>("UTF8String", "*@:").m<&s_UTF8String>("cString").m<&s_UTF8String>("lossyCString")
-      .m<&s_cStringUsingEncoding>("cStringUsingEncoding:").m<&s_getCString>("getCString:maxLength:encoding:")
+      .m<&s_cStringUsingEncoding>("cStringUsingEncoding:").m<&s_getCString>("getCString:maxLength:encoding:").m<&s_getCStringOld>("getCString:maxLength:", "v@:*I").m<&s_getCStringUnbounded>("getCString:", "v@:*")
       .m<&s_getBytes>("getBytes:maxLength:usedLength:encoding:options:range:remainingRange:", "c@:^vI^III{_NSRange=II}^{_NSRange=II}")
       .m<&s_canConvert>("canBeConvertedToEncoding:", "c@:I").m<&s_lengthOfBytes>("lengthOfBytesUsingEncoding:").m<&s_maxLengthOfBytes>("maximumLengthOfBytesUsingEncoding:")
       .m<&s_dataUsingEncoding>("dataUsingEncoding:").m<&s_dataUsingEncodingLossy>("dataUsingEncoding:allowLossyConversion:")
@@ -1126,6 +1148,8 @@ void registerStrings(Process& p, ObjC::Runtime& r) {
       .m<&s_trimming>("stringByTrimmingCharactersInSet:")
       .m<&s_componentsSeparatedByString>("componentsSeparatedByString:").m<&s_componentsSeparatedByCharacters>("componentsSeparatedByCharactersInSet:")
       .m<&s_lowercase>("lowercaseString").m<&s_uppercase>("uppercaseString").m<&s_capitalized>("capitalizedString")
+      .m<&s_precomposedCanonical>("precomposedStringWithCanonicalMapping").m<&s_decomposedCanonical>("decomposedStringWithCanonicalMapping")
+      .m<&s_precomposedCompatibility>("precomposedStringWithCompatibilityMapping").m<&s_decomposedCompatibility>("decomposedStringWithCompatibilityMapping")
       .m<&s_intValue>("intValue", "i@:").m<&s_intValue>("integerValue", "i@:").m<&s_longLongValue>("longLongValue", "q@:")
       .m<&s_floatValue>("floatValue", "f@:").m<&s_doubleValue>("doubleValue", "d@:").m<&s_boolValue>("boolValue", "c@:")
       .m<&s_self>("description").m<&s_self>("stringValue")

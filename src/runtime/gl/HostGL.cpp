@@ -54,7 +54,12 @@ namespace {
 
 struct Drawable {
     uint32_t layer = 0;
-    int width = 0, height = 0;
+    int width = 0, height = 0;   // host pixels (scale times what the game is told)
+    int scale = 1;               // ProcessConfig::resolutionScale applied to this drawable
+    // The part of the drawable the game's viewports have covered (host pixels, GL's bottom-left
+    // origin; x1 < 0 = none yet). A game made for a 480-point screen in a taller view draws only
+    // there ("Fill the screen", UIKit's compositor reads it with drawableUsedRect).
+    int used[4] = {0, 0, -1, -1};
 };
 struct Placement { float unit[6] = {}; };
 
@@ -65,6 +70,14 @@ struct State {
     std::shared_ptr<char> lifetime = std::make_shared<char>();
     std::mutex mu;
     std::shared_ptr<Platform> platform;
+    // Higher resolution (ProcessConfig::resolutionScale): renderbuffers stored at `factor` times
+    // the size the game asked for, keyed by (guest sharegroup, name): the drawable's colour
+    // buffer, depth/stencil buffers attached next to it and multisample buffers of its size.
+    std::unordered_map<uint64_t, int> scaledRbs;
+    // With higher resolution: how each 2D texture was made at level 0 (the game's size and formats),
+    // so a depth or stencil texture beside the drawable can be made again at its size.
+    struct TexInfo { int32_t w = 0, h = 0, internalFormat = 0; uint32_t format = 0, type = 0; int scale = 1; };
+    std::unordered_map<uint64_t, TexInfo> textures;
     std::unordered_map<uint32_t, std::unique_ptr<HostContext>> contexts;          // guest EAGLContext -> host
     std::unordered_map<uint64_t, std::unique_ptr<HostContext>> workers;           // (thread, sharegroup) -> implicit
     uint64_t nextRetireId = 1;
@@ -545,10 +558,34 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 }
 
 #define hg_glViewport hg_glViewportGenerated
+#define hg_glScissor hg_glScissorGenerated
+#define hg_glFramebufferTexture2D hg_glFramebufferTexture2DGenerated
+#define hg_glFramebufferTexture2DOES hg_glFramebufferTexture2DOESGenerated
+#define hg_glGetRenderbufferParameteriv hg_glGetRenderbufferParameterivGenerated
+#define hg_glGetRenderbufferParameterivOES hg_glGetRenderbufferParameterivOESGenerated
+#define hg_glReadPixels hg_glReadPixelsGenerated
+#define hg_glRenderbufferStorage hg_glRenderbufferStorageGenerated
+#define hg_glRenderbufferStorageOES hg_glRenderbufferStorageOESGenerated
+#define hg_glRenderbufferStorageMultisampleAPPLE hg_glRenderbufferStorageMultisampleAPPLEGenerated
+#define hg_glRenderbufferStorageMultisample hg_glRenderbufferStorageMultisampleGenerated
+#define hg_glPointSize hg_glPointSizeGenerated
+#define hg_glLineWidth hg_glLineWidthGenerated
 #define HOSTGL_WRAPPERS
 #include "runtime/gl/HostGLTable.inc"
 #undef HOSTGL_WRAPPERS
 #undef hg_glViewport
+#undef hg_glScissor
+#undef hg_glFramebufferTexture2D
+#undef hg_glFramebufferTexture2DOES
+#undef hg_glGetRenderbufferParameteriv
+#undef hg_glGetRenderbufferParameterivOES
+#undef hg_glReadPixels
+#undef hg_glRenderbufferStorage
+#undef hg_glRenderbufferStorageOES
+#undef hg_glRenderbufferStorageMultisampleAPPLE
+#undef hg_glRenderbufferStorageMultisample
+#undef hg_glPointSize
+#undef hg_glLineWidth
 
 // Backing-size fallback (see OpenGLES.cpp maybeGrowDrawableForViewport): when
 // glViewport exceeds a CAEAGLLayer drawable, grow that drawable and its depth
@@ -559,6 +596,13 @@ constexpr int kMaxDrawableFallback = 4096;
 constexpr uint32_t kDepthAttachment = 0x8D00, kStencilAttachment = 0x8D20;
 constexpr uint32_t kRenderbufferInternalFormat = 0x8D44;
 
+// Same rule as the software renderer (OpenGLES.cpp): only a viewport of the drawable's own shape
+// is a design-sized picture to scale up; another shape (N.O.V.A. 2's square texture pass) clips.
+bool viewportMatchesDrawableShape(int32_t vw, int32_t vh, int32_t bw, int32_t bh) {
+    if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return false;
+    const double a = double(vw) / double(vh), b = double(bw) / double(bh);
+    return std::abs(a - b) <= 0.03 * b;
+}
 void maybeGrowHostDrawable(Ctx& x, int32_t vw, int32_t vh) {
     if (vw <= 0 || vh <= 0 || vw > kMaxDrawableFallback || vh > kMaxDrawableFallback) return;
     HostContext* hc = hgCurrent(x);
@@ -591,6 +635,7 @@ void maybeGrowHostDrawable(Ctx& x, int32_t vw, int32_t vh) {
         d = it->second;
     }
     if (vw <= d.width && vh <= d.height) return;
+    if (!viewportMatchesDrawableShape(vw, vh, d.width, d.height)) return;   // another shape: clip, as iOS does
     const int nw = std::max(d.width, int(vw));
     const int nh = std::max(d.height, int(vh));
 
@@ -648,9 +693,246 @@ void maybeGrowHostDrawable(Ctx& x, int32_t vw, int32_t vh) {
                                    " (viewport exceeds CAEAGLLayer backing)");
 }
 
+// ------------------------------------------------------------ higher resolution ---
+// With ProcessConfig::resolutionScale k > 1 the game's drawable is stored at k times the size it
+// asked for, and everything the game learns about it stays at its own size: renderbuffer width
+// and height, the viewport and scissor box it reads back. Its viewport and scissor are scaled on
+// the way in, so a game that draws to "the screen" fills the larger buffer and its 3D edges come
+// out k times sharper; the platform shrinks the picture to the layer as it already does for a
+// drawable larger than its layer. Depth and stencil buffers attached beside the drawable, and
+// multisample buffers of the drawable's size (resolved into it), follow. Render-to-texture
+// framebuffers are left at their own size. Known gaps: glCopyTex(Sub)Image2D from the drawable
+// copies the corner of the larger picture, and shader-set point sizes are not scaled.
+int resolutionFactor(Process& p) {
+    if (!S(p).platform) return 1;
+    return std::clamp(p.config().resolutionScale, 1, 3);
+}
+int scaledRb(HostContext* hc, State& st, uint32_t rb) {
+    if (!rb) return 1;
+    std::lock_guard<std::mutex> lk(st.mu);
+    auto it = st.scaledRbs.find(key2(hc->guestSharegroup, rb));
+    return it == st.scaledRbs.end() ? 1 : it->second;
+}
+// The factor of the framebuffer bound for drawing: that of its colour renderbuffer.
+int currentFramebufferScale(Process& p, HostContext* hc) {
+    State& st = S(p);
+    {
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (st.scaledRbs.empty()) return 1;
+    }
+    auto attachmentParam = hc->fn.glGetFramebufferAttachmentParameteriv
+        ? hc->fn.glGetFramebufferAttachmentParameteriv : hc->fn.glGetFramebufferAttachmentParameterivOES;
+    if (!attachmentParam || hgGetInt(hc, kFramebufferBinding) == 0) return 1;
+    GuestErrorScope quiet(hc);
+    int32_t type = 0, name = 0;
+    attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &type);
+    if (uint32_t(type) != kRenderbuffer) return 1;
+    attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &name);
+    return scaledRb(hc, st, uint32_t(name));
+}
+// Depth and stencil renderbuffers attached beside the drawable follow its size: one at the game's
+// size of the drawable is stored at the drawable's real size. The game may size them before or
+// after the drawable, and make the drawable again at another size (Minecraft PE 1.1 made it at
+// 568x320, then 1136x640): a depth buffer left at the other size limited drawing to a corner.
+void reconcileScaledAttachments(Process& p, HostContext* hc) {
+    State& st = S(p);
+    auto attachmentParam = hc->fn.glGetFramebufferAttachmentParameteriv
+        ? hc->fn.glGetFramebufferAttachmentParameteriv : hc->fn.glGetFramebufferAttachmentParameterivOES;
+    auto bindRb = hc->fn.glBindRenderbuffer ? hc->fn.glBindRenderbuffer : hc->fn.glBindRenderbufferOES;
+    auto rbParam = hc->fn.glGetRenderbufferParameteriv ? hc->fn.glGetRenderbufferParameteriv : hc->fn.glGetRenderbufferParameterivOES;
+    auto storage = hc->fn.glRenderbufferStorage ? hc->fn.glRenderbufferStorage : hc->fn.glRenderbufferStorageOES;
+    if (!attachmentParam || !bindRb || !rbParam || !storage || hgGetInt(hc, kFramebufferBinding) == 0) return;
+    GuestErrorScope quiet(hc);
+    int32_t colorType = 0, colorName = 0;
+    attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &colorType);
+    if (uint32_t(colorType) != kRenderbuffer) return;
+    attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &colorName);
+    const int k = scaledRb(hc, st, uint32_t(colorName));
+    const int32_t savedRb = hgGetInt(hc, kRenderbufferBinding);
+    int32_t cw = 0, ch = 0;
+    bindRb(kRenderbuffer, uint32_t(colorName));
+    rbParam(kRenderbuffer, kRenderbufferWidth, &cw);
+    rbParam(kRenderbuffer, kRenderbufferHeight, &ch);
+    for (uint32_t point : {kDepthAttachment, kStencilAttachment}) {
+        int32_t type = 0, name = 0;
+        attachmentParam(kFramebuffer, point, kFbAttachmentObjectType, &type);
+        attachmentParam(kFramebuffer, point, kFbAttachmentObjectName, &name);
+        if (uint32_t(type) != kRenderbuffer || name == 0 || name == colorName) continue;
+        const int f = scaledRb(hc, st, uint32_t(name));
+        bindRb(kRenderbuffer, uint32_t(name));
+        int32_t w = 0, h = 0, fmt = 0;
+        rbParam(kRenderbuffer, kRenderbufferWidth, &w);
+        rbParam(kRenderbuffer, kRenderbufferHeight, &h);
+        rbParam(kRenderbuffer, kRenderbufferInternalFormat, &fmt);
+        // Same size as the colour buffer in the game's pixels, but not in the host's: store it again.
+        if (!fmt || w / f != cw / k || h / f != ch / k || (w == cw && h == ch)) continue;
+        storage(kRenderbuffer, uint32_t(fmt), cw, ch);
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (k > 1) st.scaledRbs[key2(hc->guestSharegroup, uint32_t(name))] = k;
+        else st.scaledRbs.erase(key2(hc->guestSharegroup, uint32_t(name)));
+    }
+    bindRb(kRenderbuffer, uint32_t(savedRb));
+}
+// The factor for a renderbuffer the game sizes itself: that of a scaled drawable of this size
+// in the same sharegroup (a multisample buffer resolved into it, a depth buffer made again).
+int drawableSizedFactor(HostContext* hc, State& st, int32_t w, int32_t h) {
+    std::lock_guard<std::mutex> lk(st.mu);
+    for (const auto& [key, d] : st.drawables)
+        if (d.scale > 1 && uint32_t(key >> 32) == hc->guestSharegroup && d.width == w * d.scale && d.height == h * d.scale) return d.scale;
+    return 1;
+}
+void storeRenderbuffer(Ctx& x, HostContext* hc, int32_t w, int32_t h, const std::function<void(int32_t, int32_t)>& store) {
+    State& st = S(x.proc);
+    const uint32_t rb = uint32_t(hgGetInt(hc, kRenderbufferBinding));
+    const int k = resolutionFactor(x.proc) > 1 ? drawableSizedFactor(hc, st, w, h) : 1;
+    store(w * k, h * k);
+    if (!rb) return;
+    std::lock_guard<std::mutex> lk(st.mu);
+    const uint64_t key = key2(hc->guestSharegroup, rb);
+    if (k > 1) st.scaledRbs[key] = k; else if (!st.drawables.count(key)) st.scaledRbs.erase(key);
+}
+
+// Adds a viewport (host pixels) to the used part of the drawable bound for drawing, if any.
+void noteDrawableViewport(Process& p, HostContext* hc, int32_t vx, int32_t vy, int32_t vw, int32_t vh) {
+    State& st = S(p);
+    {
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (st.drawables.empty()) return;
+    }
+    auto attachmentParam = hc->fn.glGetFramebufferAttachmentParameteriv
+        ? hc->fn.glGetFramebufferAttachmentParameteriv : hc->fn.glGetFramebufferAttachmentParameterivOES;
+    if (!attachmentParam || vw <= 0 || vh <= 0 || hgGetInt(hc, kFramebufferBinding) == 0) return;
+    int32_t type = 0, name = 0;
+    {
+        GuestErrorScope quiet(hc);
+        attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &type);
+        if (uint32_t(type) != kRenderbuffer) return;
+        attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &name);
+    }
+    std::lock_guard<std::mutex> lk(st.mu);
+    auto it = st.drawables.find(key2(hc->guestSharegroup, uint32_t(name)));
+    if (it == st.drawables.end() || !it->second.layer) return;
+    Drawable& d = it->second;
+    const int x0 = std::clamp(vx, 0, d.width), y0 = std::clamp(vy, 0, d.height);
+    const int x1 = std::clamp(vx + vw, 0, d.width), y1 = std::clamp(vy + vh, 0, d.height);
+    if (x1 <= x0 || y1 <= y0) return;
+    if (d.used[2] < 0) { d.used[0] = x0; d.used[1] = y0; d.used[2] = x1; d.used[3] = y1; return; }
+    d.used[0] = std::min(d.used[0], x0); d.used[1] = std::min(d.used[1], y0);
+    d.used[2] = std::max(d.used[2], x1); d.used[3] = std::max(d.used[3], y1);
+}
+
 void hg_glViewport(Ctx& x, int32_t a_x, int32_t a_y, int32_t a_width, int32_t a_height) {
+    if (HostContext* hc = hgCurrent(x)) {
+        hc->guestViewport[0] = a_x; hc->guestViewport[1] = a_y; hc->guestViewport[2] = a_width; hc->guestViewport[3] = a_height;
+        hc->viewportSet = true;
+        const int k = currentFramebufferScale(x.proc, hc);
+        hc->appliedScale = k;
+        a_x *= k; a_y *= k; a_width *= k; a_height *= k;
+        noteDrawableViewport(x.proc, hc, a_x, a_y, a_width, a_height);
+    }
     maybeGrowHostDrawable(x, a_width, a_height);
     hg_glViewportGenerated(x, a_x, a_y, a_width, a_height);
+}
+void hg_glScissor(Ctx& x, int32_t a_x, int32_t a_y, int32_t a_width, int32_t a_height) {
+    if (HostContext* hc = hgCurrent(x)) {
+        hc->guestScissor[0] = a_x; hc->guestScissor[1] = a_y; hc->guestScissor[2] = a_width; hc->guestScissor[3] = a_height;
+        hc->scissorSet = true;
+        const int k = currentFramebufferScale(x.proc, hc);
+        a_x *= k; a_y *= k; a_width *= k; a_height *= k;
+    }
+    hg_glScissorGenerated(x, a_x, a_y, a_width, a_height);
+}
+// Re-scales the host's viewport and scissor box after the bound framebuffer, or its scale, changed.
+void reapplyScaledViewport(Process& p, HostContext* hc) {
+    if (!hc || (!hc->viewportSet && !hc->scissorSet)) return;
+    const int k = currentFramebufferScale(p, hc);
+    if (k == hc->appliedScale) return;
+    hc->appliedScale = k;
+    GuestErrorScope quiet(hc);
+    if (hc->viewportSet && hc->fn.glViewport)
+        hc->fn.glViewport(hc->guestViewport[0] * k, hc->guestViewport[1] * k, hc->guestViewport[2] * k, hc->guestViewport[3] * k);
+    if (hc->scissorSet && hc->fn.glScissor)
+        hc->fn.glScissor(hc->guestScissor[0] * k, hc->guestScissor[1] * k, hc->guestScissor[2] * k, hc->guestScissor[3] * k);
+}
+void hg_glPointSize(Ctx& x, float size) {
+    HostContext* hc = hgCurrent(x);
+    hg_glPointSizeGenerated(x, hc ? size * float(currentFramebufferScale(x.proc, hc)) : size);
+}
+void hg_glLineWidth(Ctx& x, float width) {
+    HostContext* hc = hgCurrent(x);
+    hg_glLineWidthGenerated(x, hc ? width * float(currentFramebufferScale(x.proc, hc)) : width);
+}
+static void unscaleRenderbufferParam(Ctx& x, uint32_t pname, GuestPtr params) {
+    if ((pname != kRenderbufferWidth && pname != kRenderbufferHeight) || !params) return;
+    HostContext* hc = hgCurrent(x);
+    if (!hc) return;
+    const int k = scaledRb(hc, S(x.proc), uint32_t(hgGetInt(hc, kRenderbufferBinding)));
+    if (k > 1) x.mem.write<int32_t>(params, x.mem.read<int32_t>(params) / k);
+}
+void hg_glGetRenderbufferParameteriv(Ctx& x, uint32_t target, uint32_t pname, GuestPtr params) {
+    hg_glGetRenderbufferParameterivGenerated(x, target, pname, params);
+    unscaleRenderbufferParam(x, pname, params);
+}
+void hg_glGetRenderbufferParameterivOES(Ctx& x, uint32_t target, uint32_t pname, GuestPtr params) {
+    hg_glGetRenderbufferParameterivOESGenerated(x, target, pname, params);
+    unscaleRenderbufferParam(x, pname, params);
+}
+void hg_glRenderbufferStorage(Ctx& x, uint32_t target, uint32_t format, int32_t w, int32_t h) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || resolutionFactor(x.proc) <= 1) { hg_glRenderbufferStorageGenerated(x, target, format, w, h); return; }
+    storeRenderbuffer(x, hc, w, h, [&](int32_t sw, int32_t sh) { hg_glRenderbufferStorageGenerated(x, target, format, sw, sh); });
+}
+void hg_glRenderbufferStorageOES(Ctx& x, uint32_t target, uint32_t format, int32_t w, int32_t h) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || resolutionFactor(x.proc) <= 1) { hg_glRenderbufferStorageOESGenerated(x, target, format, w, h); return; }
+    storeRenderbuffer(x, hc, w, h, [&](int32_t sw, int32_t sh) { hg_glRenderbufferStorageOESGenerated(x, target, format, sw, sh); });
+}
+void hg_glRenderbufferStorageMultisampleAPPLE(Ctx& x, uint32_t target, int32_t samples, uint32_t format, int32_t w, int32_t h) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || resolutionFactor(x.proc) <= 1) { hg_glRenderbufferStorageMultisampleAPPLEGenerated(x, target, samples, format, w, h); return; }
+    storeRenderbuffer(x, hc, w, h, [&](int32_t sw, int32_t sh) { hg_glRenderbufferStorageMultisampleAPPLEGenerated(x, target, samples, format, sw, sh); });
+}
+void hg_glRenderbufferStorageMultisample(Ctx& x, uint32_t target, int32_t samples, uint32_t format, int32_t w, int32_t h) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || resolutionFactor(x.proc) <= 1) { hg_glRenderbufferStorageMultisampleGenerated(x, target, samples, format, w, h); return; }
+    storeRenderbuffer(x, hc, w, h, [&](int32_t sw, int32_t sh) { hg_glRenderbufferStorageMultisampleGenerated(x, target, samples, format, sw, sh); });
+}
+// Reading back a scaled framebuffer: read the larger area and shrink it to what the game asked
+// for (averaged for 8-bit RGBA, nearest pixel for other formats).
+void hg_glReadPixels(Ctx& x, int32_t rx, int32_t ry, int32_t w, int32_t h, uint32_t format, uint32_t type, GuestPtr pixels) {
+    HostContext* hc = hgCurrent(x);
+    const int k = hc ? currentFramebufferScale(x.proc, hc) : 1;
+    if (k <= 1 || w <= 0 || h <= 0 || !pixels) { hg_glReadPixelsGenerated(x, rx, ry, w, h, format, type, pixels); return; }
+    constexpr uint32_t kRgba = 0x1908, kRgb = 0x1907, kAlpha = 0x1906, kLuminance = 0x1909, kLuminanceAlpha = 0x190A, kBgra = 0x80E1;
+    int bpp = 0;
+    if (type == kUnsignedByte) bpp = (format == kRgba || format == kBgra) ? 4 : format == kRgb ? 3 : format == kLuminanceAlpha ? 2 : (format == kAlpha || format == kLuminance) ? 1 : 0;
+    else if (type == 0x8363 || type == 0x8033 || type == 0x8034) bpp = 2;   // 565, 4444, 5551
+    if (!bpp || !hc->fn.glReadPixels) { hg_glReadPixelsGenerated(x, rx * k, ry * k, w, h, format, type, pixels); return; }
+    const int32_t align = std::max(1, hgGetInt(hc, kPackAlignment));
+    auto stride = [&](int32_t width) { return (int64_t(width) * bpp + align - 1) / align * align; };
+    const int32_t bw = w * k, bh = h * k;
+    std::vector<uint8_t> big(size_t(stride(bw) * bh));
+    hc->fn.glReadPixels(rx * k, ry * k, bw, bh, format, type, big.data());
+    const int64_t outStride = stride(w);
+    std::vector<uint8_t> out(size_t(outStride * h));
+    const bool average = bpp == 4 && type == kUnsignedByte;
+    for (int32_t yy = 0; yy < h; ++yy)
+        for (int32_t xx = 0; xx < w; ++xx) {
+            uint8_t* dst = out.data() + yy * outStride + xx * bpp;
+            if (!average) {
+                std::memcpy(dst, big.data() + int64_t(yy * k) * stride(bw) + int64_t(xx * k) * bpp, size_t(bpp));
+                continue;
+            }
+            uint32_t sum[4] = {};
+            for (int dy = 0; dy < k; ++dy)
+                for (int dx = 0; dx < k; ++dx) {
+                    const uint8_t* src = big.data() + int64_t(yy * k + dy) * stride(bw) + int64_t(xx * k + dx) * 4;
+                    for (int c = 0; c < 4; ++c) sum[c] += src[c];
+                }
+            for (int c = 0; c < 4; ++c) dst[c] = uint8_t(sum[c] / uint32_t(k * k));
+        }
+    uint32_t fault = 0;
+    x.mem.copyInWritable(pixels, out.data(), out.size(), fault);
 }
 
 // ------------------------------------------------------------- hand wrappers ---
@@ -690,6 +972,11 @@ void hg_glGetIntegerv(Ctx& x, uint32_t pname, GuestPtr data) {
         return;
     }
     hc->fn.glGetIntegerv(pname, out);
+    if (pname == 0x0BA2 || pname == 0x0C10) {   // GL_VIEWPORT, GL_SCISSOR_BOX: what the game set, in its own pixels
+        const bool vp = pname == 0x0BA2;
+        if (vp ? hc->viewportSet : hc->scissorSet) std::memcpy(out, vp ? hc->guestViewport : hc->guestScissor, 16);
+        else if (const int k = currentFramebufferScale(x.proc, hc); k > 1) for (int i = 0; i < 4; ++i) out[i] /= k;
+    }
     if (pname == kMaxTextureSize) *out = std::min(*out, 4096);   // what iOS devices of this era report
     if (pname == 0x8DF9 /*GL_NUM_SHADER_BINARY_FORMATS*/) *out = 0;
     // iPhone 5-era limits, never above what the host can actually do.
@@ -773,9 +1060,18 @@ void hg_glCompressedTexSubImage2D(Ctx& x, uint32_t target, int32_t level, int32_
 
 // APPLE_texture_format_BGRA8888 allows internalformat GL_RGBA with format GL_BGRA;
 // EXT_texture_format_BGRA8888 (Mesa ES) wants GL_BGRA for both.
+static thread_local bool remakingTexture = false;   // reconcileScaledTextures' own uploads
 void hg_glTexImage2D(Ctx& x, uint32_t target, int32_t level, int32_t internalformat, int32_t width, int32_t height,
                      int32_t border, uint32_t format, uint32_t type, GuestPtr pixels) {
     HG_BEGIN(glTexImage2D)
+    if (!remakingTexture && level == 0 && target == 0x0DE1 && resolutionFactor(x.proc) > 1) {
+        const uint32_t tex = uint32_t(hgGetInt(hc, 0x8069 /*TEXTURE_BINDING_2D*/));
+        if (tex) {
+            State& st = S(x.proc);
+            std::lock_guard<std::mutex> lk(st.mu);
+            st.textures[key2(hc->guestSharegroup, tex)] = {width, height, internalformat, format, type, 1};
+        }
+    }
     // Formats an iOS 5-9 driver took by their ES 2 names and a newer driver may refuse. The call
     // is made as the guest made it; if the driver refuses, it is made again in the form below.
     //  - Depth textures (OES_depth_texture, OES_packed_depth_stencil): the sized format.
@@ -1142,6 +1438,72 @@ void hg_glGetBufferPointervOES(Ctx& x, uint32_t target, uint32_t pname, GuestPtr
 
 // ------------------------------------------------------------- multisample ---
 
+// Depth and stencil textures attached beside a scaled drawable (Minecraft: Story Mode attaches a
+// depth-stencil texture to its screen framebuffer) are made again at the drawable's real size, with
+// the formats the game gave; at the game's size they confined drawing to a corner of the picture.
+void reconcileScaledTextures(Ctx& x, HostContext* hc) {
+    if (resolutionFactor(x.proc) <= 1) return;
+    State& st = S(x.proc);
+    auto attachmentParam = hc->fn.glGetFramebufferAttachmentParameteriv
+        ? hc->fn.glGetFramebufferAttachmentParameteriv : hc->fn.glGetFramebufferAttachmentParameterivOES;
+    auto rbParam = hc->fn.glGetRenderbufferParameteriv ? hc->fn.glGetRenderbufferParameteriv : hc->fn.glGetRenderbufferParameterivOES;
+    auto bindRb = hc->fn.glBindRenderbuffer ? hc->fn.glBindRenderbuffer : hc->fn.glBindRenderbufferOES;
+    if (!attachmentParam || !rbParam || !bindRb || !hc->fn.glBindTexture || hgGetInt(hc, kFramebufferBinding) == 0) return;
+    int32_t colorType = 0, colorName = 0, cw = 0, ch = 0;
+    struct Remake { uint32_t name; State::TexInfo info; };
+    std::vector<Remake> remake;
+    int k = 1;
+    {
+        GuestErrorScope quiet(hc);
+        attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &colorType);
+        if (uint32_t(colorType) != kRenderbuffer) return;
+        attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &colorName);
+        k = scaledRb(hc, st, uint32_t(colorName));
+        const int32_t savedRb = hgGetInt(hc, kRenderbufferBinding);
+        bindRb(kRenderbuffer, uint32_t(colorName));
+        rbParam(kRenderbuffer, kRenderbufferWidth, &cw);
+        rbParam(kRenderbuffer, kRenderbufferHeight, &ch);
+        bindRb(kRenderbuffer, uint32_t(savedRb));
+        for (uint32_t point : {kDepthAttachment, kStencilAttachment}) {
+            int32_t type = 0, name = 0;
+            attachmentParam(kFramebuffer, point, kFbAttachmentObjectType, &type);
+            if (type != 0x1702 /*TEXTURE*/) continue;
+            attachmentParam(kFramebuffer, point, kFbAttachmentObjectName, &name);
+            std::lock_guard<std::mutex> lk(st.mu);
+            auto it = st.textures.find(key2(hc->guestSharegroup, uint32_t(name)));
+            if (it == st.textures.end()) continue;
+            const State::TexInfo& t = it->second;
+            if (t.w != cw / k || t.h != ch / k || t.scale == k) continue;   // not the drawable's size, or already right
+            if (std::none_of(remake.begin(), remake.end(), [&](const Remake& r) { return r.name == uint32_t(name); }))
+                remake.push_back({uint32_t(name), t});
+        }
+    }
+    if (remake.empty()) return;
+    const int32_t savedTex = hgGetInt(hc, 0x8069);
+    for (const Remake& r : remake) {
+        hc->fn.glBindTexture(0x0DE1, r.name);
+        remakingTexture = true;
+        hg_glTexImage2D(x, 0x0DE1, 0, r.info.internalFormat, cw, ch, 0, r.info.format, r.info.type, 0);
+        remakingTexture = false;
+        std::lock_guard<std::mutex> lk(st.mu);
+        st.textures[key2(hc->guestSharegroup, r.name)].scale = k;
+    }
+    hc->fn.glBindTexture(0x0DE1, uint32_t(savedTex));
+}
+
+void hg_glFramebufferTexture2D(Ctx& x, uint32_t target, uint32_t attachment, uint32_t textarget, uint32_t texture, int32_t level) {
+    hg_glFramebufferTexture2DGenerated(x, target, attachment, textarget, texture, level);
+    if (HostContext* hc = hgCurrent(x)) reconcileScaledTextures(x, hc);
+}
+void hg_glFramebufferTexture2DOES(Ctx& x, uint32_t target, uint32_t attachment, uint32_t textarget, uint32_t texture, int32_t level) {
+    hg_glFramebufferTexture2DOESGenerated(x, target, attachment, textarget, texture, level);
+    if (HostContext* hc = hgCurrent(x)) reconcileScaledTextures(x, hc);
+}
+
+void afterDrawableStorage(Ctx& x) {
+    if (HostContext* hc = hgCurrent(x)) reconcileScaledTextures(x, hc);
+}
+
 // ------------------------------------------------------------- attachments ---
 // Apple's drivers accept a detach written as (target, attachment, 0, 0); the ES
 // spec wants GL_RENDERBUFFER as the third argument even then, and other drivers
@@ -1151,12 +1513,14 @@ void hg_glFramebufferRenderbuffer(Ctx& x, uint32_t target, uint32_t attachment, 
     if (rbtarget == 0 && renderbuffer == 0) rbtarget = kRenderbuffer;
     hc->fn.glFramebufferRenderbuffer(target, attachment, rbtarget, renderbuffer);
     if (hgDebug || hc->trace) hgAfter(x, hc, "glFramebufferRenderbuffer", [&] { return hgArgs(target, attachment, rbtarget, renderbuffer); });
+    if (resolutionFactor(x.proc) > 1) reconcileScaledAttachments(x.proc, hc);
 }
 void hg_glFramebufferRenderbufferOES(Ctx& x, uint32_t target, uint32_t attachment, uint32_t rbtarget, uint32_t renderbuffer) {
     HG_BEGIN(glFramebufferRenderbufferOES)
     if (rbtarget == 0 && renderbuffer == 0) rbtarget = kRenderbuffer;
     hc->fn.glFramebufferRenderbufferOES(target, attachment, rbtarget, renderbuffer);
     if (hgDebug || hc->trace) hgAfter(x, hc, "glFramebufferRenderbufferOES", [&] { return hgArgs(target, attachment, rbtarget, renderbuffer); });
+    if (resolutionFactor(x.proc) > 1) reconcileScaledAttachments(x.proc, hc);
 }
 
 void hg_glResolveMultisampleFramebufferAPPLE(Ctx& x) {
@@ -1464,6 +1828,15 @@ bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t
     if (tls.ctx != hc) bind(p, hc);
     const uint32_t rb = uint32_t(hgGetInt(hc, kRenderbufferBinding));
     if (!rb) return false;
+    // Higher resolution: store the drawable larger (within 4096 pixels a side).
+    int k = layer ? resolutionFactor(p) : 1;
+    if (const uint32_t display = p.config().displayShortSidePixels; k > 1 && display && width > 0 && height > 0) {
+        const int shortSide = std::min(width, height);
+        k = std::clamp(int((display + uint32_t(shortSide) - 1) / uint32_t(shortSide)), 1, k);   // just enough for the display
+    }
+    while (k > 1 && (width * k > 4096 || height * k > 4096)) --k;
+    const int guestW = width, guestH = height;
+    width *= k; height *= k;
     bool handled = false;
     bool ok = st.platform->drawableStorage(hc->handle, layer, width, height, handled);
     if (!handled) {
@@ -1472,6 +1845,9 @@ bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t
         storage(kRenderbuffer, kRgba8, width, height);
         ok = true;
     }
+    if (k > 1)
+        p.log(LogLevel::Info, "GPU: higher resolution: drawable " + std::to_string(guestW) + "x" + std::to_string(guestH) +
+                                  " stored at " + std::to_string(k) + "x");
     p.log(LogLevel::Info, "GPU: drawable " + std::to_string(width) + "x" + std::to_string(height) + " for renderbuffer " +
                               std::to_string(rb) + (handled ? " (platform layer)" : " (RGBA8 storage)") + (ok ? "" : " FAILED"));
     Placement again;
@@ -1491,8 +1867,11 @@ bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t
         Drawable& d = st.drawables[key];
         d.layer = layer;
         if (ok || oldW <= 0) {   // a refused request leaves the drawable the size it still has
+            if (d.width != width || d.height != height) { d.used[0] = d.used[1] = 0; d.used[2] = d.used[3] = -1; }
             d.width = width;
             d.height = height;
+            d.scale = k;
+            if (k > 1) st.scaledRbs[key] = k; else st.scaledRbs.erase(key);
         }
         // The platform may now show this layer through a new host layer, which has never been
         // told where the drawable sits (and the compositor only reports a placement that
@@ -1509,6 +1888,8 @@ bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t
         }
     }
     if (resend) st.platform->layerGeometry(layer, again.unit);
+    if (resolutionFactor(p) > 1) reconcileScaledAttachments(p, hc);   // depth beside a drawable made again
+    reapplyScaledViewport(p, hc);   // a viewport the game set before its drawable was enlarged
     return ok;
 }
 
@@ -1706,6 +2087,20 @@ void layerGone(Process& p, uint32_t layer) {
     if (st.platform) st.platform->releaseLayer(layer);
 }
 
+bool drawableUsedRect(Process& p, uint32_t layer, float out[4]) {
+    State& st = S(p);
+    std::lock_guard<std::mutex> lk(st.mu);
+    for (const auto& [k, d] : st.drawables) {
+        if (d.layer != layer || d.width <= 0 || d.height <= 0 || d.used[2] < 0) continue;
+        out[0] = float(d.used[0]) / float(d.width);
+        out[1] = float(d.height - d.used[3]) / float(d.height);   // top-left origin, as the layer is shown
+        out[2] = float(d.used[2]) / float(d.width);
+        out[3] = float(d.height - d.used[1]) / float(d.height);
+        return true;
+    }
+    return false;
+}
+
 void layerPlaced(Process& p, uint32_t layer, const float m[6], float bx, float by, float bw, float bh, int surfaceW,
                  int surfaceH) {
     State& st = S(p);
@@ -1781,6 +2176,7 @@ void hg_glBindFramebuffer(Ctx& x, uint32_t a_target, uint32_t a_framebuffer) {
     hc->fn.glBindFramebuffer(a_target, a_framebuffer);
     lk.unlock();   // hgAfter may log, which calls into the host
     if (hgDebug || hc->trace) hgAfter(x, hc, "glBindFramebuffer", [&] { return hgArgs(a_target, a_framebuffer); });
+    reapplyScaledViewport(x.proc, hc);
 }
 
 void hg_glBindFramebufferOES(Ctx& x, uint32_t a_target, uint32_t a_framebuffer) {
@@ -1800,6 +2196,7 @@ void hg_glBindFramebufferOES(Ctx& x, uint32_t a_target, uint32_t a_framebuffer) 
     hc->fn.glBindFramebufferOES(a_target, a_framebuffer);
     lk.unlock();   // hgAfter may log, which calls into the host
     if (hgDebug || hc->trace) hgAfter(x, hc, "glBindFramebufferOES", [&] { return hgArgs(a_target, a_framebuffer); });
+    reapplyScaledViewport(x.proc, hc);
 }
 
 void hg_glUseProgram(Ctx& x, uint32_t a_program) {

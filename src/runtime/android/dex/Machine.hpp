@@ -16,6 +16,8 @@ public:
         std::function<std::optional<Value>(std::u16string_view, std::u16string_view, std::u16string_view,
                                           std::optional<uint32_t>, std::optional<Value>)> field;
         std::function<void()> checkMonitorStop;
+        // Object.wait on a thread that also has to drive other work (Arena's waitPump).
+        std::function<bool()> waitPump;
     };
     explicit Machine(std::shared_ptr<ClassPath> classPath, Scheduler scheduler = {}, Host host = {});
     ~Machine();

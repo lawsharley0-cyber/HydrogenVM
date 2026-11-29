@@ -240,6 +240,7 @@ int runC(const std::string& elf, const std::string& expectedPath) {
 #include <vector>
 namespace Hydrogen::Runtime { std::vector<uint8_t> hvmDigest(int alg, const std::string& s); }
 #include "runtime/libc/HostCrypto.hpp"
+#include "runtime/libc/MachPorts.hpp"
 #include "runtime/uikit/UIKit.hpp"
 #include "runtime/gl/HostGL.hpp"
 #include "runtime/foundation/Foundation.hpp"
@@ -250,6 +251,7 @@ namespace Hydrogen::Runtime { std::vector<uint8_t> hvmDigest(int alg, const std:
 #include "runtime/graphics/Shader.hpp"
 #include "TestFont.hpp"
 #include "DesktopInput.hpp"
+#include "LiveFrame.hpp"
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -1135,6 +1137,51 @@ int runFullSubsystemTests() {
         check(ok, "Mixer stats tell music (looping) from sound effects (one-shot) and ignore silent voices");
     }
 
+    // A 22,050 Hz sound mixed at 44,100 Hz: straight-line interpolation alone left a mirror image
+    // of every tone above 11 kHz only ~6 dB down (Talking Larry's voice and effects sounded hissy
+    // on the phone). A 9 kHz tone must not bring a 13,050 Hz image more than -30 dB, a 1 kHz tone
+    // must keep its level, and a 44.1 kHz sound must pass unchanged.
+    {
+        auto tone = [](int rate, double hz, int frames) {
+            auto pcm = std::make_shared<std::vector<int16_t>>(size_t(frames) * 2);
+            for (int n = 0; n < frames; ++n) {
+                const auto v = int16_t(std::lround(10000.0 * std::sin(6.283185307179586 * hz * n / rate)));
+                (*pcm)[size_t(n) * 2] = v; (*pcm)[size_t(n) * 2 + 1] = v;
+            }
+            return pcm;
+        };
+        auto mixed = [&](int rate, double hz) {
+            Audio::Mixer m;
+            m.play(tone(rate, hz, rate), rate, {});
+            std::vector<float> out, l(512), r(512);
+            for (int k = 0; k < 80; ++k) { m.render(l.data(), r.data(), 512); out.insert(out.end(), l.begin(), l.end()); }
+            return std::vector<float>(out.begin() + 4096, out.begin() + 4096 + 32768);   // skip the filter's start
+        };
+        auto level = [](const std::vector<float>& x, double hz) {   // Goertzel, in dB
+            const double w = 6.283185307179586 * hz / 44100.0, c = 2 * std::cos(w);
+            double s1 = 0, s2 = 0;
+            for (size_t i = 0; i < x.size(); ++i) {
+                const double win = 0.5 - 0.5 * std::cos(6.283185307179586 * double(i) / double(x.size() - 1));
+                const double s0 = double(x[i]) * win + c * s1 - s2; s2 = s1; s1 = s0;
+            }
+            return 10 * std::log10(s1 * s1 + s2 * s2 - c * s1 * s2 + 1e-30);
+        };
+        const auto high = mixed(22050, 9000);
+        const double image = level(high, 13050) - level(high, 9000);
+        const double passband = level(mixed(22050, 1000), 1000) - level(mixed(44100, 1000), 1000);
+        Audio::Mixer native;
+        const auto pcm = tone(44100, 15000, 4096);
+        native.play(pcm, 44100, {});
+        std::vector<float> l(512), r(512);
+        native.render(l.data(), r.data(), 512);
+        bool unchanged = true;
+        for (size_t i = 0; i < 512; ++i) unchanged &= std::abs(l[i] - float((*pcm)[i * 2]) / 32768.0f) < 1e-4f;
+        if (!(image < -30 && std::abs(passband) < 0.5 && unchanged))
+            std::printf("    resampling: image %.1f dB, 1 kHz level change %.2f dB, 44.1 kHz unchanged %d\n", image, passband, unchanged);
+        check(image < -30 && std::abs(passband) < 0.5 && unchanged,
+              "a 22 kHz sound mixed at 44.1 kHz has no audible mirror image, keeps its level, and 44.1 kHz audio is untouched");
+    }
+
     // Games that mix sound effects into one OpenAL stream (Angry Birds Hatchery Island HD
     // queues already-mixed PCM on a single source) were reported as music-only, because every
     // stream voice is classified as music. A sharp energy rise on a stream that already had
@@ -1416,19 +1463,28 @@ int runFullSubsystemTests() {
             }
             const size_t outFrames = size_t(kChunk) * kChunks * 2 - 2;
             const std::vector<float> out = renderLeft(m, outFrames);
+            // The same stream as one buffer is the reference: both go through the same interpolation
+            // and anti-imaging filter, so only a seam at a buffer edge can make them differ.
+            Audio::Mixer single;
+            single.play(whole, 22050, {});
+            const std::vector<float> ref = renderLeft(single, outFrames);
             double worst = 0;
             size_t worstAt = 0;
             for (size_t j = 0; j < outFrames; ++j) {
-                const size_t k = j / 2;
-                const double s0 = double((*whole)[k * 2]) / 32768.0;
-                const double s1 = double((*whole)[(k + 1) * 2]) / 32768.0;
-                const double ideal = (j & 1) ? 0.5 * (s0 + s1) : s0;
-                const double e = std::fabs(double(out[j]) - ideal);
+                const double e = std::fabs(double(out[j]) - double(ref[j]));
                 if (e > worst) { worst = e; worstAt = j; }
             }
             const bool ok = worst < 1e-4;
             if (!ok) std::printf("    mixer stream stitching: worst error %.5f FS at output frame %zu\n", worst, worstAt);
             check(ok, "Mixer interpolates across queued stream buffer boundaries (no click at each buffer edge)");
+            // AudioQueueGetCurrentTime counts from the start across buffers (Tap Tap Revenge 2 times notes by it).
+            Audio::Mixer clock;
+            const uint32_t cv = clock.createStream({});
+            for (int c = 0; c < 3; ++c) clock.enqueue(cv, std::make_shared<std::vector<int16_t>>(2000, int16_t(0)), 44100, uint64_t(c + 1));
+            renderLeft(clock, 2500);
+            const double played = clock.streamSeconds(cv), inBuffer = clock.positionSeconds(cv);
+            check(std::abs(played - 2500.0 / 44100.0) < 1e-6 && std::abs(inBuffer - 500.0 / 44100.0) < 1e-6,
+                  "a queued stream's clock counts every finished buffer, not only the position in the current one");
         }
     }
 
@@ -2834,6 +2890,37 @@ int runFullSubsystemTests() {
         auto part=[&](const char* k){const uint32_t v=call(parts,"objectForKey:",{makeString(cx,k)});return v?utf8(cx,v):std::string("-");};
         check(part("NSLocaleLanguageCode")=="zh" && part("NSLocaleScriptCode")=="Hant" && part("NSLocaleCountryCode")=="TW",
               "+[NSLocale componentsFromLocaleIdentifier:] splits language, script and country");
+        // Canonical identifiers: language lower case, script title case, region upper case; '_' for
+        // locales, '-' for languages (Super Hexagon's Adobe AIR runtime asks for both).
+        auto canon=[&](const char* sel, const char* in){return utf8(cx, call(r.getClass("NSLocale"), sel, {makeString(cx, in)}));};
+        check(canon("canonicalLocaleIdentifierFromString:","EN-us")=="en_US" && canon("canonicalLocaleIdentifierFromString:","zh-hans-cn")=="zh_Hans_CN" &&
+              canon("canonicalLanguageIdentifierFromString:","en_US")=="en-US" && canon("canonicalLocaleIdentifierFromString:","fr")=="fr",
+              "+[NSLocale canonicalLocaleIdentifierFromString:] / canonicalLanguageIdentifierFromString: normalise case and separators");
+        // CFString encodings and Windows code pages (Microsoft's numbers): UTF-8 65001, Windows Latin 1
+        // 1252, Shift JIS 932, ISO Latin 1 28591; the reverse direction; unknown is kCFStringEncodingInvalidId.
+        auto cfc=[&](const char* fn, uint32_t v){return uint32_t(proc.callGuest(cpu, *proc.lookupSymbol(fn), {v}));};
+        check(cfc("_CFStringConvertEncodingToWindowsCodepage",0x08000100)==65001 && cfc("_CFStringConvertEncodingToWindowsCodepage",0x0500)==1252 &&
+              cfc("_CFStringConvertEncodingToWindowsCodepage",0x0A01)==932 && cfc("_CFStringConvertWindowsCodepageToEncoding",65001)==0x08000100 &&
+              cfc("_CFStringConvertWindowsCodepageToEncoding",28591)==0x0201 && cfc("_CFStringConvertWindowsCodepageToEncoding",12345)==0xFFFFFFFFu &&
+              cfc("_CFStringConvertEncodingToWindowsCodepage",0x7777)==0xFFFFFFFFu,
+              "CFStringConvertEncodingToWindowsCodepage / WindowsCodepageToEncoding use the standard code page numbers");
+        // Unicode normalization (Super Hexagon's AIR runtime precomposes its bundle path). Expected
+        // strings are the Unicode standard's: e + combining acute is U+00E9 composed; Hangul
+        // U+D55C is L U+1112 V U+1161 T U+11AB; marks sort by combining class (dot below 220
+        // before acute 230); the fi ligature and the Angstrom sign fold only in the K forms.
+        auto norm=[&](const char* sel, const std::u16string& in){return stringValue(cx, call(makeString(cx, in), sel));};
+        const bool nfc = norm("precomposedStringWithCanonicalMapping", u"e\u0301 \u1112\u1161\u11AB") == u"\u00E9 \uD55C" &&
+                         norm("precomposedStringWithCanonicalMapping", u"\uFB01\u212B") == u"\uFB01\u00C5";
+        const bool nfd = norm("decomposedStringWithCanonicalMapping", u"\u00E9\uD55C") == u"e\u0301\u1112\u1161\u11AB" &&
+                         norm("decomposedStringWithCanonicalMapping", u"a\u0301\u0323") == u"a\u0323\u0301";
+        const bool nfkc = norm("precomposedStringWithCompatibilityMapping", u"\uFB01 x\u00B2 \u212B") == u"fi x2 \u00C5";
+        const bool nfkd = norm("decomposedStringWithCompatibilityMapping", u"\uFB01\u212B") == u"fiA\u030A";
+        const bool ascii = norm("precomposedStringWithCanonicalMapping", u"/var/mobile/Game.app") == u"/var/mobile/Game.app";
+        const uint32_t editable = makeString(cx, std::u16string(u"A\u030A!"), false, true);
+        proc.callGuest(cpu, *proc.lookupSymbol("_CFStringNormalize"), {editable, 2});
+        const bool cfNormalize = stringValue(cx, editable) == u"\u00C5!";
+        check(nfc && nfd && nfkc && nfkd && ascii && cfNormalize,
+              "NSString precomposed/decomposed canonical and compatibility mappings and CFStringNormalize follow Unicode normalization");
 
         const uint32_t literal=makeString(cx,"keychain-service");
         const uint32_t pool=r.poolPush();
@@ -2843,6 +2930,59 @@ int runFullSubsystemTests() {
         const bool alive=same==literal && utf8(cx,same)=="keychain-service";
         call(same,"release");
         check(alive, "+[NSString stringWithString:] returns an immutable string itself, still valid after the pool drains");
+    }
+    // fcntl record locks with Darwin's 32-bit struct flock (fcntl.h: l_start and l_len 8 bytes each,
+    // l_pid, then short l_type and l_whence; F_RDLCK 1, F_UNLCK 2, F_WRLCK 3; F_GETLK 7, F_SETLK 8).
+    // LevelDB locks db/LOCK this way; the EINVAL it got made every Minecraft PE world fail to open.
+    {
+        auto call = [&](const char* sym, std::initializer_list<uint32_t> args) { return uint32_t(proc.callGuest(cpu, *proc.lookupSymbol(sym), args)); };
+        const std::string lockPath = proc.homePath() + "/fcntl-lock-test";
+        { std::ofstream touch(lockPath); }
+        const int fd = int(call("_open", {proc.allocCString(lockPath), 2 /* O_RDWR */}));
+        const uint32_t fl = proc.heap().allocZeroed(24);
+        proc.mem().write<uint16_t>(fl + 20, 3);   // F_WRLCK over the whole file from SEEK_SET 0
+        const bool locked = fd >= 0 && int(call("_fcntl", {uint32_t(fd), 8, fl})) == 0;
+        proc.mem().write<uint16_t>(fl + 20, 3);   // F_GETLK: the process's own lock never conflicts
+        const bool queried = fd >= 0 && int(call("_fcntl", {uint32_t(fd), 7, fl})) == 0 && proc.mem().read<uint16_t>(fl + 20) == 2;
+        proc.mem().write<uint16_t>(fl + 20, 2);   // F_UNLCK
+        const bool unlocked = fd >= 0 && int(call("_fcntl", {uint32_t(fd), 8, fl})) == 0;
+        if (fd >= 0) call("_close", {uint32_t(fd)});
+        std::remove(lockPath.c_str());
+        check(locked && queried && unlocked, "fcntl F_SETLK and F_GETLK take Darwin's struct flock (LevelDB's db/LOCK)");
+    }
+    // libstdc++ basic_streambuf / basic_ios / basic_iostream base constructors and buffer accessors
+    // (N.O.V.A. 2 builds its own std::stringstream from them).
+    {
+        auto call = [&](const char* sym, std::initializer_list<uint32_t> args) { return uint32_t(proc.callGuest(cpu, *proc.lookupSymbol(sym), args)); };
+        const std::string SB = "St15basic_streambufIcSt11char_traitsIcEE";
+        const uint32_t sb = proc.heap().allocZeroed(32), buf = proc.heap().allocZeroed(16), ios = proc.heap().allocZeroed(136);
+        std::memset(proc.mem().host(sb), 0x55, 32);
+        std::memset(proc.mem().host(ios), 0x55, 136);
+        call(("__ZN" + SB + "C2Ev").c_str(), {sb});
+        const bool cleared = proc.mem().read<uint32_t>(sb + 8) == 0 && proc.mem().read<uint32_t>(sb + 24) == 0;
+        call(("__ZN" + SB + "4setpEPcS3_").c_str(), {sb, buf, buf + 16});
+        call(("__ZN" + SB + "5pbumpEi").c_str(), {sb, 3});
+        call(("__ZN" + SB + "4setgEPcS3_S3_").c_str(), {sb, buf, buf, buf + 8});
+        call(("__ZN" + SB + "5gbumpEi").c_str(), {sb, 2});
+        const bool put = call(("__ZNK" + SB + "5pbaseEv").c_str(), {sb}) == buf && call(("__ZNK" + SB + "4pptrEv").c_str(), {sb}) == buf + 3 &&
+                         call(("__ZNK" + SB + "5epptrEv").c_str(), {sb}) == buf + 16;
+        const bool get = call(("__ZNK" + SB + "5ebackEv").c_str(), {sb}) == buf && call(("__ZNK" + SB + "4gptrEv").c_str(), {sb}) == buf + 2 &&
+                         call(("__ZNK" + SB + "5egptrEv").c_str(), {sb}) == buf + 8;
+        call("__ZNSt9basic_iosIcSt11char_traitsIcEEC2Ev", {ios});
+        const bool iosZero = proc.mem().read<uint32_t>(ios + 112) == 0 && proc.mem().read<uint32_t>(ios + 120) == 0 && proc.mem().read<uint32_t>(ios + 132) == 0;
+        check(cleared && put && get && iosZero, "libstdc++ streambuf base constructor and put/get area accessors; basic_ios() leaves its buffer unset");
+        for (uint32_t a : {sb, buf, ios}) proc.heap().free(a);
+    }
+    // getfsstat (Super Hexagon's startup): a null buffer asks for the count; a full buffer gets one
+    // struct statfs (272 bytes, 32-bit layout) with f_fstypename at 60 and f_mntonname at 75.
+    {
+        auto call = [&](const char* sym, std::initializer_list<uint32_t> args) { return uint32_t(proc.callGuest(cpu, *proc.lookupSymbol(sym), args)); };
+        const uint32_t buf = proc.heap().allocZeroed(272 * 2);
+        const int count = int(call("_getfsstat", {0, 0, 2 /* MNT_NOWAIT */}));
+        const int filled = int(call("_getfsstat", {buf, 272 * 2, 2}));
+        const bool tooSmall = int(call("_getfsstat", {buf, 100, 2})) == 0;
+        const bool named = proc.readCString(buf + 60) == "hfs" && proc.readCString(buf + 75) == "/" && proc.mem().read<uint32_t>(buf + 4) == 4096;
+        check(count == 1 && filled == 1 && tooSmall && named, "getfsstat counts and describes one mounted volume in Darwin's struct statfs");
     }
     {
         auto call = [&](const char* sym, std::initializer_list<uint32_t> args) { return uint32_t(proc.callGuest(cpu, *proc.lookupSymbol(sym), args)); };
@@ -3055,6 +3195,45 @@ int runFullSubsystemTests() {
         check(reported && once && snapshot, "a main thread waiting 5 s logs one Stall report with the lock, its holder and the wait chain; a stop logs a Snapshot");
     }
 
+    // UINibDecoder decodes geometry itself, as UIKit's does: iPhoto's NSCoder category replaces
+    // decodeCGRectForKey: with a string parser, and nibs it loaded stopped in characterAtIndex:.
+    {
+        const auto s = r.sel("decodeCGRectForKey:");
+        const auto nib = r.getClass("UINibDecoder"), coder = r.getClass("NSCoder");
+        check(nib && coder && r.lookupForSend(nib, s) != r.lookupForSend(coder, s),
+              "UINibDecoder has its own decodeCGRectForKey:, so an app's NSCoder category cannot change nib loading");
+    }
+
+    // NSArray getObjects:range: / getObjects: copy into the caller's buffer (Pocket God stopped on
+    // -[__NSArrayM getObjects:range:]). Expected: the objects at those indexes, in order.
+    {
+        using namespace Foundation;
+        const auto o0 = makeString(cx, "a"), o1 = makeString(cx, "b"), o2 = makeString(cx, "c");
+        const auto list = makeArray(cx, {o0, o1, o2});
+        const uint32_t buffer = proc.heap().allocZeroed(16);
+        r.send(cpu, list, "getObjects:range:", {buffer, 1, 2});
+        const bool ranged = proc.mem().read<uint32_t>(buffer) == o1 && proc.mem().read<uint32_t>(buffer + 4) == o2 &&
+                            proc.mem().read<uint32_t>(buffer + 8) == 0;
+        r.send(cpu, list, "getObjects:", {buffer});
+        const bool all = proc.mem().read<uint32_t>(buffer) == o0 && proc.mem().read<uint32_t>(buffer + 4) == o1 &&
+                         proc.mem().read<uint32_t>(buffer + 8) == o2;
+        check(ranged && all, "NSArray getObjects:range: and getObjects: copy the objects in order");
+    }
+    // Super Hexagon stops at launch on -[__NSDictionaryI objectsForKeys:notFoundMarker:].
+    {
+        using namespace Foundation;
+        const auto k1 = makeString(cx, "one"), k2 = makeString(cx, "two"), missing = makeString(cx, "three");
+        const auto v1 = makeNumberInt(cx, 1), v2 = makeNumberInt(cx, 2), marker = makeString(cx, "-");
+        const auto dict = makeDict(cx, {{k1, v1}, {k2, v2}});
+        bool ok = false, nilRaises = false;
+        try {
+            const auto got = arrayItems(cx, ObjC::id(r.send(cpu, dict, "objectsForKeys:notFoundMarker:", {makeArray(cx, {k2, missing, k1}), marker})));
+            ok = got == std::vector<ObjC::id>{v2, marker, v1};
+            try { r.send(cpu, dict, "objectsForKeys:notFoundMarker:", {makeArray(cx, {k1}), 0}); } catch (const std::exception&) { nilRaises = true; }
+        } catch (const std::exception& e) { std::printf("    %s\n", e.what()); }
+        check(ok && nilRaises, "NSDictionary objectsForKeys:notFoundMarker: keeps key order, fills the marker, rejects a nil marker");
+    }
+
     // #32: exercise Cocoa semantics rather than accepting placeholder class pointers.
     {
         using namespace Foundation;
@@ -3099,6 +3278,13 @@ int runFullSubsystemTests() {
             bool ok=true;
             auto expectRows=[&](uint32_t pred,std::vector<ObjC::id> want,const char* what){ if(matches(pred)!=want){ std::printf("    NSPredicate: %s\n",what); ok=false; } };
             expectRows(fmt("(%K == %@ || %K == %@)",{K,makeString(cx,"a"),K,makeString(cx,"b")}),{a1,a2,b3},"(%K == %@ || %K == %@)");
+            // iPhoto stops on "type == %lu": length modifiers name the C type; %lld reads two words (iOS packs them).
+            try {
+                expectRows(fmt("n == %lu",{2}),{a2},"%lu");
+                expectRows(fmt("n >= %ld AND n < %hd",{2,4}),{a2,b3},"%ld and %hd");
+                expectRows(fmt("n == %lld",{4,0}),{c4},"%lld reads a 64-bit argument");
+                expectRows(fmt("n == %qu OR n == %zu",{1,0,3}),{a1,b3},"%qu and %zu");
+            } catch(const std::exception& e){ std::printf("    NSPredicate length modifiers: %s\n",e.what()); ok=false; }
             // String operators and IN (Kindle stops on "%K BEGINSWITH %@").
             const auto T=makeString(cx,"title");
             auto book=[&](const char* title){return makeDict(cx,{{T,makeString(cx,title)}});};
@@ -3922,6 +4108,20 @@ int runFullSubsystemTests() {
         check(cmapTable != 0 && bogusTable == 0 && units == 1000 && ascent == 800 && descent == -200 &&
               capHeight == 700 && numGlyphs == 3 && advOk && advA == 600,
               "CGFontCopyTableForTag and CGFontGet* unscaled design metrics match TrueType tables");
+        {
+            // iPhoto: CTFontGetSize on a CTFont, and on the UIFont -[BLTextView setFont:] passes it.
+            const ObjC::id ui = ObjC::id(r.send(cpu, r.getClass("UIFont"), "systemFontOfSize:", {std::bit_cast<uint32_t>(13.0f)}));
+            const float ctSize = std::bit_cast<float>(uint32_t(call("_CTFontGetSize", {ct})));
+            const float uiSize = std::bit_cast<float>(uint32_t(call("_CTFontGetSize", {ui})));
+            check(ctSize == 20.0f && uiSize == 13.0f, "CTFontGetSize answers a CTFont's size and a bridged UIFont's pointSize");
+            const uint32_t bigger = uint32_t(call("_CTFontCreateCopyWithAttributes", {ct, std::bit_cast<uint32_t>(30.0f), 0, 0}));
+            const uint32_t same = uint32_t(call("_CTFontCreateCopyWithAttributes", {ct, 0, 0, 0}));
+            const uint32_t fromUI = uint32_t(call("_CTFontCreateCopyWithAttributes", {ui, std::bit_cast<uint32_t>(17.0f), 0, 0}));
+            auto sizeOf = [&](uint32_t f) { return std::bit_cast<float>(uint32_t(call("_CTFontGetSize", {f}))); };
+            check(bigger && same && fromUI && bigger != ct && sizeOf(bigger) == 30.0f && sizeOf(same) == 20.0f && sizeOf(fromUI) == 17.0f
+                  && sizeOf(ct) == 20.0f, "CTFontCreateCopyWithAttributes resizes a copy (0 keeps the size), also from a UIFont");
+            for (uint32_t f : {bigger, same, fromUI}) if (f) call("_CFRelease", {f});
+        }
         call("_CFRelease", {cmapTable});
         proc.heap().free(advBuf);
         proc.heap().free(testGlyphsMem);
@@ -4020,6 +4220,35 @@ int runFullSubsystemTests() {
                   proc.mem().read<uint32_t>(sec + 4) == 0xCAFEF00D,
                   "CTLineGetOffsetForStringIndex returns the summed advance as a float and writes secondaryOffset");
             proc.heap().free(sec);
+        }
+        {
+            // CTFramesetter: "AA AA AA" in a 40-wide box breaks into three lines ("AA ", "AA ", "AA",
+            // 12 per glyph), stacked downward from the top; the suggested size ignores trailing spaces.
+            // The attribute key is the real constant's value ("NSFont").
+            const uint32_t fontKey = Foundation::makeString(cx, "NSFont", true);
+            const uint32_t fsAttrs = Foundation::makeDict(cx, {{fontKey, ct}}, true);
+            const uint32_t text3 = Foundation::makeString(cx, "AA AA AA", true);
+            const uint32_t attr3 = uint32_t(call("_CFAttributedStringCreate", {0, text3, fsAttrs}));
+            const uint32_t fs = uint32_t(call("_CTFramesetterCreateWithAttributedString", {attr3}));
+            const uint32_t sizeOut = proc.heap().allocZeroed(8), fit = proc.heap().allocZeroed(8);
+            call("_CTFramesetterSuggestFrameSizeWithConstraints",
+                 {sizeOut, fs, 0, 0, 0, std::bit_cast<uint32_t>(40.0f), std::bit_cast<uint32_t>(1000.0f), fit});
+            const float sw = proc.mem().read<float>(sizeOut), sh = proc.mem().read<float>(sizeOut + 4);
+            const uint32_t path = uint32_t(call("_CGPathCreateWithRect", {0, 0, std::bit_cast<uint32_t>(40.0f), std::bit_cast<uint32_t>(1000.0f), 0}));
+            const uint32_t frame = uint32_t(call("_CTFramesetterCreateFrame", {fs, 0, 0, path, 0}));
+            const auto frameLines = Foundation::arrayItems(cx, uint32_t(call("_CTFrameGetLines", {frame})));
+            const uint32_t origins = proc.heap().allocZeroed(24), visible = proc.heap().allocZeroed(8);
+            call("_CTFrameGetLineOrigins", {frame, 0, 0, origins});
+            call("_CTFrameGetVisibleStringRange", {visible, frame});
+            const float y0 = proc.mem().read<float>(origins + 4), y1 = proc.mem().read<float>(origins + 12), y2 = proc.mem().read<float>(origins + 20);
+            const bool ok = frameLines.size() == 3 && sw == 24 && sh > 0 && proc.mem().read<int32_t>(fit + 4) == 8 &&
+                            proc.mem().read<int32_t>(visible + 4) == 8 && y0 < 1000 && y0 > y1 && y1 > y2;
+            if (!ok) std::printf("    CTFrame: lines %zu size %gx%g fit %d visible %d origins %g %g %g\n", frameLines.size(), sw, sh,
+                                 proc.mem().read<int32_t>(fit + 4), proc.mem().read<int32_t>(visible + 4), y0, y1, y2);
+            call("_CFRelease", {frame}); call("_CFRelease", {path}); call("_CFRelease", {fs}); call("_CFRelease", {attr3});
+            call("_CFRelease", {text3}); call("_CFRelease", {fsAttrs}); call("_CFRelease", {fontKey});
+            proc.heap().free(sizeOut); proc.heap().free(fit); proc.heap().free(origins); proc.heap().free(visible);
+            check(ok, "CTFramesetter breaks lines to the frame width, stacks them from the top and suggests the used size");
         }
         call("_CFRelease", {line});
         call("_CGContextRelease", {bitmap}); call("_CFRelease", {family}); call("_CFRelease", {copy});
@@ -4130,6 +4359,17 @@ int runFullSubsystemTests() {
               "safe-area insets shrink applicationFrame (top 44, bottom 34)");
         const ObjC::id sharedApp = u.app ? u.app : r.createInstance(r.getClass("UIApplication"));
         {
+            // UIInterfaceOrientationLandscapeRight == UIDeviceOrientationLandscapeLeft == 3 (and both LandscapeLeft/Right
+            // counterparts are 4): the device orientation matching the interface has the same number. Osmos sets the
+            // status bar from [UIDevice orientation] every frame; a swapped mapping flipped it forever.
+            const int saved = u.statusBarOrientation;
+            const ObjC::id device = ObjC::id(r.send(cpu, r.getClass("UIDevice"), "currentDevice"));
+            bool same = true;
+            for (int o : {3, 4}) { u.statusBarOrientation = o; same &= int32_t(r.send(cpu, device, "orientation")) == o; }
+            u.statusBarOrientation = saved;
+            check(same, "UIDevice orientation has the number of the matching interface orientation (3 = 3, 4 = 4)");
+        }
+        {
             // Subway Surfers: respondsTo registerForRemoteNotifications, then an NSInvocation for
             // isRegisteredForRemoteNotifications built from the class's method signature.
             const ObjC::id appCls = ObjC::id(r.getClass("UIApplication"));
@@ -4137,6 +4377,27 @@ int runFullSubsystemTests() {
             const uint32_t registered = r.send(cpu, sharedApp, "isRegisteredForRemoteNotifications") & 0xff;
             check(sig && registered == 0 && uint32_t(r.send(cpu, sharedApp, "currentUserNotificationSettings")) == 0,
                   "UIApplication has isRegisteredForRemoteNotifications (NO) with a method signature");
+        }
+        {
+            // Cut the Rope's Crystal SDK waits for an answer to registerForRemoteNotificationTypes:.
+            // With no push service the delegate hears the failure, later, on the main run loop.
+            int failures = 0; uint32_t code = 0; ObjC::id fromApp = 0;
+            ObjC::ClassBuilder del = r.defineClass("HVMPushDelegate", "NSObject");
+            del.method("application:didFailToRegisterForRemoteNotificationsWithError:", [&](Ctx& x) {
+                ++failures; fromApp = x.cpu.r[2]; code = uint32_t(r.send(x.cpu, x.cpu.r[3], "code"));
+            }, "v@:@@");
+            const ObjC::id pushDelegate = r.createInstance(del.cls());
+            auto& ux = UIKit::ui(cx);
+            const ObjC::id savedApp = ux.app, savedDelegate = ux.appDelegate;
+            ux.app = sharedApp; ux.appDelegate = pushDelegate;
+            r.send(cpu, sharedApp, "registerForRemoteNotificationTypes:", {7});
+            const bool notAtOnce = failures == 0;
+            for (int i = 0; i < 20 && failures == 0; ++i) Foundation::mainRunLoop(proc).runOnce(cpu, 0.01);
+            r.send(cpu, sharedApp, "registerForRemoteNotifications");
+            for (int i = 0; i < 20 && failures < 2; ++i) Foundation::mainRunLoop(proc).runOnce(cpu, 0.01);
+            ux.app = savedApp; ux.appDelegate = savedDelegate;
+            check(notAtOnce && failures == 2 && code == 3000 && fromApp == sharedApp,
+                  "registering for remote notifications answers didFailToRegister (NSCocoaErrorDomain 3000) on the run loop");
         }
         {
             // UIPickerView: a storyboard connects dataSource/delegate with setValue:forKey: (ROBLOX's login).
@@ -4203,6 +4464,15 @@ int runFullSubsystemTests() {
         r.send(cpu, sv, "setContentOffset:animated:", {UIKit::fbits(25), UIKit::fbits(60), 0});
         const Graphics::Rect b = UIKit::getRect(cx, sv, "bounds");
         check(std::abs(b.x - 25.0f) < 0.01f && std::abs(b.y - 60.0f) < 0.01f, "UIScrollView setContentOffset updates bounds.origin");
+        // iPhoto's BLTextView asks for panGestureRecognizer: the same recognizer each time, of the right class, whose view is the scroll view.
+        bool recognizers=false;
+        try {
+            const ObjC::id pan=ObjC::id(r.send(cpu,sv,"panGestureRecognizer")), pinch=ObjC::id(r.send(cpu,sv,"pinchGestureRecognizer"));
+            recognizers=pan && pinch && pan==ObjC::id(r.send(cpu,sv,"panGestureRecognizer"))
+                && r.isKindOf(pan,r.getClass("UIPanGestureRecognizer")) && r.isKindOf(pinch,r.getClass("UIPinchGestureRecognizer"))
+                && ObjC::id(r.send(cpu,pan,"view"))==sv;
+        } catch(const std::exception& e){ std::printf("    %s\n",e.what()); }
+        check(recognizers,"UIScrollView panGestureRecognizer/pinchGestureRecognizer are stable recognizers owned by the scroll view");
     }
 
     // 2b. UITableView & UITableViewCell
@@ -4558,6 +4828,198 @@ int runFullSubsystemTests() {
         check(ios2Left, "an app built for iPhone OS 2 keeps its portrait view in landscape");
         check(ownLeft, "a view the app already made landscape is not turned again");
         check(halves, "a controller with the two-step rotation callbacks gets both halves");
+
+        // A portrait app whose window-subview controller accepts landscape only (cocos2d's
+        // template, Forlorn): showing the window turns it to landscape right away, before the
+        // app builds its first scene. One that accepts portrait stays.
+        {
+            const bool savedByApp = u.orientationSetByApp;
+            const ObjC::id savedKey = u.keyWindow;
+            u.orientationSetByApp = false;
+            u.statusBarOrientation = 1;
+            u.accelFromHost = false;
+            const ObjC::id lc = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, legacy.cls(), r.selAlloc)), r.selInit));
+            const ObjC::id lw = ObjC::id(UIKit::sendRect(cx, ObjC::id(r.send(cpu, r.getClass("UIWindow"), r.selAlloc)), r.sel("initWithFrame:"), {0, 0, 320, 480}));
+            const ObjC::id lv = ObjC::id(r.send(cpu, lc, "view"));
+            r.send(cpu, lw, "addSubview:", {lv});
+            willTo = 0;
+            r.send(cpu, lw, "makeKeyAndVisible");
+            const auto lb = UIKit::getRect(cx, lv, "bounds");
+            const bool turnedNow = u.statusBarOrientation == 3 && willTo == 3 && lb.w > lb.h;
+            r.send(cpu, lw, "setHidden:", {1});
+            r.send(cpu, lv, "removeFromSuperview");
+            // A plain controller (accepts portrait) is left upright.
+            u.statusBarOrientation = 1;
+            const ObjC::id pc = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, r.getClass("UIViewController"), r.selAlloc)), r.selInit));
+            const ObjC::id pw = ObjC::id(UIKit::sendRect(cx, ObjC::id(r.send(cpu, r.getClass("UIWindow"), r.selAlloc)), r.sel("initWithFrame:"), {0, 0, 320, 480}));
+            r.send(cpu, pw, "addSubview:", {ObjC::id(r.send(cpu, pc, "view"))});
+            r.send(cpu, pw, "makeKeyAndVisible");
+            const bool stayed = u.statusBarOrientation == 1;
+            r.send(cpu, pw, "setHidden:", {1});
+            if (savedKey) r.send(cpu, savedKey, "makeKeyWindow");
+            u.statusBarOrientation = savedOrientation;
+            u.orientationSetByApp = savedByApp;
+            u.accelFromHost = savedHost;
+            if (!(turnedNow && stayed))
+                std::printf("    refused orientation: turned %d (bounds %gx%g, will %d) portrait stays %d\n", turnedNow, lb.w, lb.h, willTo, stayed);
+            check(turnedNow && stayed, "a shown window's controller that refuses portrait turns to landscape at once; one that accepts portrait stays");
+        }
+    }
+
+    // Appearance callbacks for a controller whose view the app adds with addSubview: by hand. An app
+    // that sends viewWillAppear: itself first (Trucks & Skulls' loading screen) gets no second set
+    // from UIKit; one that does not still gets them when its view enters a visible window.
+    {
+        static int willCount = 0, didCount = 0;
+        ObjC::ClassBuilder vcb = r.defineClass("HvmManualAppearanceVC", "UIViewController");
+        vcb.method("viewWillAppear:", [](Ctx& x) {
+               ++willCount;
+               ObjC::rt(x).sendSuper(x.cpu, x.cpu.r[0], UIKit::ui(x).viewController, x.cpu.r[1], {x.cpu.r[2]});
+           }, "v@:c")
+           .method("viewDidAppear:", [](Ctx&) { ++didCount; }, "v@:c");
+        auto& u = UIKit::ui(cx);
+        const ObjC::id savedKey = u.keyWindow;
+        const ObjC::id w = ObjC::id(UIKit::sendRect(cx, ObjC::id(r.send(cpu, r.getClass("UIWindow"), r.selAlloc)), r.sel("initWithFrame:"), {0, 0, 320, 480}));
+        r.send(cpu, w, "makeKeyAndVisible");
+        auto make = [&] { return ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, vcb.cls(), r.selAlloc)), r.selInit)); };
+        const ObjC::id manual = make();
+        const ObjC::id manualView = ObjC::id(r.send(cpu, manual, "view"));   // loaded first, as the game does
+        willCount = didCount = 0;
+        r.send(cpu, manual, "viewWillAppear:", {0});
+        r.send(cpu, w, "addSubview:", {manualView});
+        r.send(cpu, manual, "viewDidAppear:", {0});
+        const bool once = willCount == 1 && didCount == 1;
+        const ObjC::id plain = make();
+        willCount = didCount = 0;
+        r.send(cpu, w, "addSubview:", {ObjC::id(r.send(cpu, plain, "view"))});
+        const bool automatic = willCount == 1 && didCount == 1;
+        r.send(cpu, w, "setHidden:", {1});
+        if (savedKey) r.send(cpu, savedKey, "makeKeyWindow");
+        if (!(once && automatic)) std::printf("    appearance: manual once %d, plain automatic %d (will %d did %d)\n", once, automatic, willCount, didCount);
+        check(once && automatic, "a hand-added controller whose app sends viewWillAppear: itself is not sent a second set");
+    }
+
+    // Fill the screen: on a taller screen, a game whose drawn content stays within the shorter
+    // screen it was made for is shown like that screen (no empty strip, touches on the band); the
+    // first frame with content past it shows the whole screen from then on.
+    {
+        auto& u = UIKit::ui(cx);
+        const float savedH = u.screenH;
+        std::vector<ObjC::id> hiddenOthers;
+        for (ObjC::id w : std::vector<ObjC::id>(u.windows))
+            if (UIKit::viewData(cx, w).visible) { r.send(cpu, w, "setHidden:", {1}); hiddenOthers.push_back(w); }
+        auto fn = [&](const char* n, std::vector<uint32_t> a) { return uint32_t(proc.callGuest(cpu, *proc.lookupSymbol(n), a)); };
+        const uint32_t space = fn("_CGColorSpaceCreateDeviceRGB", {});
+        const uint32_t bitmap = fn("_CGBitmapContextCreate", {0, 4, 4, 8, 16, space, 1});
+        fn("_CGContextSetRGBFillColor", {bitmap, UIKit::fbits(1), 0, 0, UIKit::fbits(1)});
+        fn("_CGContextFillRect", {bitmap, 0, 0, UIKit::fbits(4), UIKit::fbits(4)});
+        const uint32_t image = fn("_CGBitmapContextCreateImage", {bitmap});
+        u.screenH = 693; u.fillActive = true; u.fillConfirmed = false; u.naturalH = 480; u.shownY = 0;
+        const ObjC::id win = ObjC::id(UIKit::sendRect(cx, ObjC::id(r.send(cpu, r.getClass("UIWindow"), r.selAlloc)), r.sel("initWithFrame:"), {0, 0, 320, 693}));
+        const ObjC::id art = ObjC::id(UIKit::sendRect(cx, ObjC::id(r.send(cpu, r.getClass("UIView"), r.selAlloc)), r.sel("initWithFrame:"), {0, 0, 320, 480}));
+        r.send(cpu, ObjC::id(r.send(cpu, art, "layer")), "setContents:", {image});
+        r.send(cpu, win, "addSubview:", {art});
+        r.send(cpu, win, "setHidden:", {0});
+        UIKit::compositeFrame(cx);
+        const bool band = u.framebuffer.height == int(480 * u.scale) && u.fillCropped();
+        // Content reaching past 480 points: the whole screen.
+        UIKit::sendRect(cx, art, r.sel("setFrame:"), {0, 0, 320, 693});
+        UIKit::compositeFrame(cx);
+        UIKit::compositeFrame(cx);
+        const bool whole = !u.fillCropped() && u.framebuffer.height == int(693 * u.scale);
+        r.send(cpu, win, "setHidden:", {1});
+        u.fillActive = false; u.fillConfirmed = false; u.screenH = savedH;
+        for (ObjC::id w : hiddenOthers) r.send(cpu, w, "setHidden:", {0});
+        fn("_CGImageRelease", {image}); fn("_CGContextRelease", {bitmap}); fn("_CGColorSpaceRelease", {space});
+        if (!(band && whole)) std::printf("    fill: band %d whole %d (%dx%d)\n", band, whole, u.framebuffer.width, u.framebuffer.height);
+        check(band && whole, "Fill the screen shows a game's shorter screen until its content goes past it");
+    }
+
+    // NIBArchive booleans: value type 5 is true and 4 is false. A view saved hidden in Interface
+    // Builder (UIHidden, 5) loads hidden, and one saved not opaque (UIOpaque, 4) loads not opaque.
+    {
+        std::vector<uint8_t> b(50, 0);
+        const char magic[] = "NIBArchive";
+        std::copy(magic, magic + 10, b.begin());
+        auto u32 = [&](uint32_t n) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(n >> (i * 8))); };
+        auto var = [&](uint32_t n) { b.push_back(uint8_t(n | 0x80)); };
+        auto set32 = [&](size_t off, uint32_t n) { for (int i = 0; i < 4; ++i) b[off + i] = uint8_t(n >> (i * 8)); };
+        const uint32_t objOff = uint32_t(b.size());
+        for (const auto& obj : {std::array<uint32_t, 3>{0, 0, 1}, {1, 1, 1}, {2, 2, 2}})   // class, first value, value count
+            for (uint32_t n : obj) var(n);
+        const uint32_t keyOff = uint32_t(b.size());
+        for (const std::string key : {"UINibTopLevelObjectsKey", "NS.objects", "UIHidden", "UIOpaque"}) {
+            var(uint32_t(key.size())); b.insert(b.end(), key.begin(), key.end());
+        }
+        const uint32_t valOff = uint32_t(b.size());
+        var(0); b.push_back(10); u32(1);   // root -> NSArray
+        var(1); b.push_back(10); u32(2);   // NSArray -> UIView
+        var(2); b.push_back(5);            // UIHidden = true
+        var(3); b.push_back(4);            // UIOpaque = false
+        const uint32_t clsOff = uint32_t(b.size());
+        for (const std::string cls : {"NSObject", "NSArray", "UIView"}) {
+            var(uint32_t(cls.size())); var(0);
+            b.insert(b.end(), cls.begin(), cls.end());
+        }
+        set32(18, 3); set32(22, objOff); set32(26, 4); set32(30, keyOff);
+        set32(34, 4); set32(38, valOff); set32(42, 3); set32(46, clsOff);
+        const std::string path = cx.proc.bundlePath() + "/HVMNibBools.nib";
+        bool hidden = false, opaque = true, loadedView = false;
+        if (FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fwrite(b.data(), 1, b.size(), f);
+            std::fclose(f);
+            const ObjC::id mainBundle = ObjC::id(r.send(cpu, r.getClass("NSBundle"), "mainBundle"));
+            const ObjC::id loaded = ObjC::id(r.send(cpu, mainBundle, "loadNibNamed:owner:options:", {Foundation::makeString(cx, "HVMNibBools"), 0, 0}));
+            if (loaded && uint32_t(r.send(cpu, loaded, "count")) == 1) {
+                const ObjC::id v = ObjC::id(r.send(cpu, loaded, "objectAtIndex:", {0}));
+                loadedView = r.isKindOf(v, r.getClass("UIView"));
+                hidden = r.send(cpu, v, "isHidden") & 0xff;
+                opaque = r.send(cpu, v, "isOpaque") & 0xff;
+            }
+        }
+        std::remove(path.c_str());
+        if (!(loadedView && hidden && !opaque)) std::printf("    nib booleans: view %d hidden %d opaque %d\n", loadedView, hidden, opaque);
+        check(loadedView && hidden && !opaque, "NIBArchive booleans: 5 is true (UIHidden loads hidden), 4 is false (UIOpaque off)");
+    }
+
+    // A freed small block is not handed straight back out (Dead Space read a hash table's freed
+    // bucket array right after it was replaced).
+    {
+        const uint32_t freed = proc.heap().alloc(48);
+        proc.heap().free(freed);
+        std::vector<uint32_t> next;
+        bool reused = false;
+        for (int i = 0; i < 32; ++i) { next.push_back(proc.heap().alloc(48)); reused |= next.back() == freed; }
+        for (uint32_t b : next) proc.heap().free(b);
+        // The same for a larger block (a hash table's bucket array in a big level).
+        const uint32_t bigFreed = proc.heap().alloc(16 * 1024);
+        proc.heap().free(bigFreed);
+        std::vector<uint32_t> bigNext;
+        bool bigReused = false;
+        for (int i = 0; i < 8; ++i) { bigNext.push_back(proc.heap().alloc(16 * 1024)); bigReused |= bigNext.back() == bigFreed; }
+        for (uint32_t b : bigNext) proc.heap().free(b);
+        check(!reused && !bigReused, "a freed block (small or up to 256 KB) waits before it is reused");
+    }
+
+    // CGSize / CGPoint dictionary round trip (Trucks & Skulls' level files store sizes this way).
+    {
+        auto fn = [&](const char* n, std::vector<uint32_t> a) { return uint32_t(proc.callGuest(cpu, *proc.lookupSymbol(n), a)); };
+        const uint32_t sizeDict = fn("_CGSizeCreateDictionaryRepresentation", {UIKit::fbits(48), UIKit::fbits(-12.5f)});
+        const uint32_t pointDict = fn("_CGPointCreateDictionaryRepresentation", {UIKit::fbits(3), UIKit::fbits(7)});
+        const uint32_t out = proc.heap().allocZeroed(8);
+        const bool sizeOk = fn("_CGSizeMakeWithDictionaryRepresentation", {sizeDict, out}) & 0xff;
+        const float sw = UIKit::bitsf(proc.mem().read<uint32_t>(out)), sh = UIKit::bitsf(proc.mem().read<uint32_t>(out + 4));
+        const bool pointOk = fn("_CGPointMakeWithDictionaryRepresentation", {pointDict, out}) & 0xff;
+        const float px = UIKit::bitsf(proc.mem().read<uint32_t>(out)), py = UIKit::bitsf(proc.mem().read<uint32_t>(out + 4));
+        // A point dictionary has no Width/Height: reading it as a size fails and leaves the output alone.
+        const bool wrongKind = fn("_CGSizeMakeWithDictionaryRepresentation", {pointDict, out}) & 0xff;
+        const bool ok = sizeOk && sw == 48 && sh == -12.5f && pointOk && px == 3 && py == 7 && !wrongKind &&
+                        UIKit::bitsf(proc.mem().read<uint32_t>(out)) == 3;
+        if (!ok) std::printf("    CG dictionaries: size %d %g,%g point %d %g,%g wrong kind %d\n", sizeOk, sw, sh, pointOk, px, py, wrongKind);
+        r.release(cpu, sizeDict);
+        r.release(cpu, pointDict);
+        proc.heap().free(out);
+        check(ok, "CGSize and CGPoint dictionary representations round-trip; a wrong dictionary is refused");
     }
 
     // Accelerate's vector routines on recorded sound (Talking John), and long long rounding.
@@ -5394,6 +5856,20 @@ int runFullSubsystemTests() {
             }
         };
         auto settle = [&] { const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(120); spin([&] { return std::chrono::steady_clock::now() >= until; }); };
+        // iPhone OS 3 apps wait for the preload notice after initWithContentURL: before they call
+        // -play (Cut the Rope's intro); a player that is played at once gets no notice.
+        int preloads = 0;
+        ObjC::ClassBuilder preloadObserver = r.defineClass("HVMPreloadObserver", "NSObject");
+        preloadObserver.method("preloaded:", [&](Ctx&) { ++preloads; }, "v@:@");
+        const ObjC::id observer = r.createInstance(preloadObserver.cls());
+        const ObjC::id center = ObjC::id(r.send(cpu, r.getClass("NSNotificationCenter"), "defaultCenter"));
+        r.send(cpu, center, "addObserver:selector:name:object:",
+               {observer, r.sel("preloaded:"), Foundation::makeString(cx, "MPMoviePlayerContentPreloadDidFinishNotification"), 0});
+        const auto waiting = newPlayer();
+        spin([&] { return preloads > 0; });
+        const bool preloadedOnce = preloads == 1;
+        r.send(cpu, center, "removeObserver:", {observer});
+        check(preloadedOnce && state(waiting) == 0, "a movie player made with a URL posts its preload-finished notice and waits for -play");
         const auto plain = newPlayer();
         r.send(cpu, plain, "play");
         const bool playsFirst = state(plain) == 1;
@@ -5446,6 +5922,18 @@ int runFullSubsystemTests() {
         check(asked && stillPlaying, "a movie file is handed to the host and stays playing");
         check(ignoresStranger && ended, "the movie ends when the host reports its own request finished, and the host is told to take it down");
         check(stopped, "a movie the game stops is taken down on the host");
+    }
+
+    // Tap Tap Revenge 2 asks UIImage for a folder: iOS answers nil; reading it as a file stopped the game.
+    {
+        const std::string folder = proc.homePath() + "/not-an-image.png";
+        std::filesystem::create_directories(folder);
+        bool nilNoThrow = false;
+        try {
+            nilNoThrow = uint32_t(r.send(cpu, r.getClass("UIImage"), "imageWithContentsOfFile:", {Foundation::makeString(cx, folder)})) == 0;
+        } catch (const std::exception& e) { std::printf("    %s\n", e.what()); }
+        std::filesystem::remove_all(folder);
+        check(nilNoThrow, "+[UIImage imageWithContentsOfFile:] on a folder answers nil");
     }
 
     // Photo-library presentation is a shared host service, with guest-main-loop delivery.
@@ -5805,6 +6293,35 @@ int runFullSubsystemTests() {
             if (parseTouch(bad)) { std::printf("    accepted a field with an embedded NUL\n"); ++wronglyAccepted; }
         check(fingerKept && defaultOne && maxFinger && wronglyAccepted == 0,
               "input-file touch lines keep their finger id (default 1) and reject a malformed finger field");
+    }
+
+    // `hvm run --frame-shm`: the HVF2 file tools/desktop.py maps (LiveFrame.hpp's layout; the
+    // Python reader is tested against the same bytes in tools/tests/test_desktop_frames.py).
+    // A 2x3 frame, then a 640x1200 one that needs more than the first 640x1136 of room.
+    {
+        const std::string path = (std::filesystem::temp_directory_path() / ("hvm-liveframe-" + std::to_string(::getpid()))).string();
+        bool layoutOk = false, grownOk = false;
+        {
+            LiveFrame live;
+            const bool opened = live.open(path);
+            uint8_t px[2 * 3 * 4];
+            for (int i = 0; i < int(sizeof px); ++i) px[i] = uint8_t(i * 7 + 1);
+            live.publish(px, 2, 3, 2.0f, 3);
+            auto readAll = [&] { std::ifstream in(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+            const std::string a = readAll();
+            auto u32 = [](const std::string& b, size_t at) { uint32_t v = 0; std::memcpy(&v, b.data() + at, 4); return v; };
+            float scale = 0; if (a.size() >= 20) std::memcpy(&scale, a.data() + 16, 4);
+            layoutOk = opened && a.size() == 64 + size_t(640) * 1136 * 4 && a.compare(0, 4, "HVF2") == 0 && u32(a, 4) == 2 &&
+                       u32(a, 8) == 2 && u32(a, 12) == 3 && scale == 2.0f && u32(a, 20) == 640u * 1136u * 4u && u32(a, 24) == 3 &&
+                       std::memcmp(a.data() + 64, px, sizeof px) == 0;
+            std::vector<uint8_t> big(size_t(640) * 1200 * 4, 0x5A);
+            live.publish(big.data(), 640, 1200, 2.0f, 1);
+            const std::string b = readAll();
+            grownOk = b.size() == 64 + big.size() && u32(b, 4) == 4 && u32(b, 8) == 640 && u32(b, 12) == 1200 && u32(b, 24) == 1 &&
+                      u32(b, 20) == uint32_t(big.size()) && uint8_t(b[64]) == 0x5A && uint8_t(b.back()) == 0x5A;
+        }
+        std::filesystem::remove(path);
+        check(layoutOk && grownOk, "--frame-shm HVF2 file: header, even sequence per whole frame, pixels, and growth for a larger frame");
     }
 
     // `hvm run --input-file` accel lines: three finite floats in g reach Process::setAcceleration
@@ -7364,6 +7881,52 @@ int runFullSubsystemTests() {
         const int afterOffW = int(proc.mem().read<int32_t>(q)), afterOffH = int(proc.mem().read<int32_t>(q + 4));
         check(stayW == grownW && stayH == grownH && afterOffW == grownW && afterOffH == grownH,
               "a smaller viewport and an offscreen FBO viewport leave the grown drawable size alone");
+        // N.O.V.A. 2: a larger viewport of another shape (a square texture pass) is clipped, as on iOS,
+        // instead of growing the drawable and squeezing every later frame.
+        callGL("_glViewport", {0, 0, 2048, 2048});
+        callGL("_glBindRenderbuffer", {0x8D41, colorRb});
+        callGL("_glGetRenderbufferParameteriv", {0x8D41, 0x8D42, q});
+        callGL("_glGetRenderbufferParameteriv", {0x8D41, 0x8D43, q + 4});
+        const int squareW = int(proc.mem().read<int32_t>(q)), squareH = int(proc.mem().read<int32_t>(q + 4));
+        check(squareW == grownW && squareH == grownH, "a larger viewport of another shape clips instead of growing the drawable");
+
+        // GLKit (Rayman Jungle Run): -[GLKView display] makes its context current, binds a framebuffer
+        // sized to bounds x scale with the viewport set, calls the delegate's glkView:drawInRect:, then
+        // presents. A GLKViewController's default view is a GLKView, running at 30 fps unless asked.
+        {
+            int draws = 0; uint32_t boundFbo = 0; int32_t vpW = 0, vpH = 0;
+            ObjC::ClassBuilder del = r.defineClass("HVMGLKDelegate", "NSObject");
+            del.method("glkView:drawInRect:", [&](Ctx& x) {
+                ++draws;
+                const uint32_t qv = proc.heap().allocZeroed(16);
+                callGL("_glGetIntegerv", {0x8CA6 /* FRAMEBUFFER_BINDING */, qv});
+                boundFbo = proc.mem().read<uint32_t>(qv);
+                callGL("_glGetIntegerv", {0x0BA2 /* VIEWPORT */, qv});
+                vpW = proc.mem().read<int32_t>(qv + 8); vpH = proc.mem().read<int32_t>(qv + 12);
+                proc.heap().free(qv);
+                (void)x;
+            }, "v@:@{CGRect={CGPoint=ff}{CGSize=ff}}");
+            const ObjC::id gctx = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, ctxCls, r.selAlloc)), "initWithAPI:", {2}));
+            const ObjC::id gv = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, r.getClass("GLKView"), r.selAlloc)), "initWithFrame:context:",
+                                                {UIKit::fbits(0), UIKit::fbits(0), UIKit::fbits(120), UIKit::fbits(80), gctx}));
+            const ObjC::id delegate = r.createInstance(del.cls());
+            r.send(cpu, gv, "setDelegate:", {delegate});
+            r.send(cpu, gv, "setDrawableDepthFormat:", {1});
+            r.send(cpu, win, "addSubview:", {gv});
+            r.send(cpu, gv, "display");
+            const int dw = int32_t(r.send(cpu, gv, "drawableWidth")), dh = int32_t(r.send(cpu, gv, "drawableHeight"));
+            const float scale = UIKit::ui(cx).scale;
+            const bool viewOk = draws == 1 && boundFbo != 0 && dw == int(std::lround(120 * scale)) && dh == int(std::lround(80 * scale)) &&
+                                vpW == dw && vpH == dh;
+            if (!viewOk) std::printf("    GLKView: draws %d fbo %u drawable %dx%d viewport %dx%d\n", draws, boundFbo, dw, dh, vpW, vpH);
+            check(viewOk, "GLKView display binds a bounds x scale framebuffer with its viewport and calls glkView:drawInRect:");
+            const ObjC::id glkvc = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, r.getClass("GLKViewController"), r.selAlloc)), "init"));
+            const ObjC::id vcView = ObjC::id(r.send(cpu, glkvc, "view"));
+            check(vcView && r.isKindOf(vcView, r.getClass("GLKView")) && int32_t(r.send(cpu, glkvc, "framesPerSecond")) == 30 &&
+                  (r.send(cpu, glkvc, "isPaused") & 0xFF) == 0,
+                  "GLKViewController makes a GLKView for its view and runs at 30 fps by default");
+            r.send(cpu, gv, "removeFromSuperview");
+        }
 
         r.send(cpu, win, "setHidden:", {1});
         r.send(cpu, ctxCls, "setCurrentContext:", {0});
@@ -8256,6 +8819,95 @@ int runFullSubsystemTests() {
               proc.mem().read<uint64_t>(fileOut + 16) == 4410 && proc.mem().read<uint32_t>(fileOut + 24) == 12 &&
               proc.mem().read<uint32_t>(fileOut + 28) == 3 && std::memcmp(proc.mem().host(pcmOut), wav.data() + 44, 12) == 0,
               "AudioFileOpenURL decoded LPCM packets retain sample bytes and packet/byte counts");
+#ifdef __linux__
+        // A long track opened through AudioFile is read through a decoder cursor. Decoding it
+        // whole at open kept the track's PCM and its file bytes alive until the app closed it.
+        {
+            auto residentKb = [] {
+                std::ifstream status("/proc/self/status");
+                std::string line;
+                while (std::getline(status, line))
+                    if (line.rfind("VmRSS:", 0) == 0) return uint64_t(std::strtoull(line.c_str() + 6, nullptr, 10));
+                return uint64_t(0);
+            };
+            constexpr uint32_t kLongFrames = 44100u * 180u;   // three minutes of 44.1 kHz stereo
+            // Expected samples come from this formula, not from the emulator: left is a sawtooth
+            // of period 20001, right is its negation.
+            auto leftAt = [](uint64_t i) { return int16_t(int64_t(i * 37 % 20001) - 10000); };
+            const std::string longPath = proc.homePath() + "/audiofile-long.wav";
+            // Writes a 44.1 kHz 16-bit WAV of `frames` frames: left = leftAt(i), right = -leftAt(i).
+            auto writeLongWav = [&](const std::string& path, uint16_t channels, uint32_t frames) {
+                std::vector<uint8_t> head(44, 0);
+                const uint16_t align = uint16_t(2 * channels), pcm = 1, bits = 16;
+                const uint32_t data = frames * align, riff = 36 + data, rate = 44100, byteRate = rate * align, fmtSize = 16;
+                std::memcpy(&head[0], "RIFF", 4); std::memcpy(&head[4], &riff, 4); std::memcpy(&head[8], "WAVEfmt ", 8);
+                std::memcpy(&head[16], &fmtSize, 4); std::memcpy(&head[20], &pcm, 2); std::memcpy(&head[22], &channels, 2);
+                std::memcpy(&head[24], &rate, 4); std::memcpy(&head[28], &byteRate, 4); std::memcpy(&head[32], &align, 2);
+                std::memcpy(&head[34], &bits, 2); std::memcpy(&head[36], "data", 4); std::memcpy(&head[40], &data, 4);
+                std::ofstream big(path, std::ios::binary);
+                big.write(reinterpret_cast<const char*>(head.data()), std::streamsize(head.size()));
+                std::vector<int16_t> block(4096 * 2);
+                for (uint64_t first = 0; first < frames; first += 4096) {
+                    const uint64_t n = std::min<uint64_t>(4096, frames - first);
+                    for (uint64_t k = 0; k < n; ++k) {
+                        block[k * channels] = leftAt(first + k);
+                        if (channels == 2) block[k * 2 + 1] = int16_t(-leftAt(first + k));
+                    }
+                    big.write(reinterpret_cast<const char*>(block.data()), std::streamsize(n * align));
+                }
+            };
+            writeLongWav(longPath, 2, kLongFrames);
+            const auto longURL = ObjC::id(r.send(cpu, r.getClass("NSURL"), "fileURLWithPath:", {Foundation::makeString(cx, longPath)}));
+            const uint64_t residentBefore = residentKb();
+            proc.mem().write<uint32_t>(fileOut, 0);
+            const auto longStatus = audioCall("_AudioFileOpenURL", {longURL, 1, 0, fileOut});
+            const auto longID = proc.mem().read<uint32_t>(fileOut);
+            // Reads up to 16 packets (the size of pcmOut) and checks each against the formula.
+            auto longReadMatches = [&](uint64_t first, uint32_t want, uint32_t expectGot) {
+                proc.mem().write<uint32_t>(fileOut + 24, want * 4);
+                proc.mem().write<uint32_t>(fileOut + 28, want);
+                const auto status = audioCall("_AudioFileReadPacketData",
+                                              {longID, 0, fileOut + 24, 0, uint32_t(first), uint32_t(first >> 32), fileOut + 28, pcmOut});
+                const uint32_t got = proc.mem().read<uint32_t>(fileOut + 28);
+                bool match = status == 0 && got == expectGot && proc.mem().read<uint32_t>(fileOut + 24) == expectGot * 4;
+                for (uint32_t k = 0; match && k < got; ++k) {
+                    match = proc.mem().read<int16_t>(pcmOut + k * 4) == leftAt(first + k) &&
+                            proc.mem().read<int16_t>(pcmOut + k * 4 + 2) == int16_t(-leftAt(first + k));
+                }
+                return match;
+            };
+            const bool readsOk = longStatus == 0 && longReadMatches(0, 16, 16) &&
+                                 longReadMatches(5'000'000, 16, 16) &&
+                                 longReadMatches(kLongFrames - 5, 16, 5);   // clipped at the end of the track
+            proc.mem().write<uint32_t>(fileOut + 4, 8);
+            audioCall("_AudioFileGetProperty", {longID, 0x70636E74, fileOut + 4, fileOut + 16});
+            const bool counted = proc.mem().read<uint64_t>(fileOut + 16) == kLongFrames;
+            const uint64_t residentAfter = residentKb();
+            const uint64_t grewKb = residentAfter > residentBefore ? residentAfter - residentBefore : 0;
+            check(readsOk && counted, "AudioFileOpenURL reads samples of a three-minute WAV at the start, middle and clipped end");
+            check(grewKb < 24 * 1024, "AudioFileOpenURL does not keep a three-minute track decoded in memory");
+            if (longStatus == 0) audioCall("_AudioFileClose", {longID});
+            std::remove(longPath.c_str());
+
+            // A mono file stays mono (apps size their buffers from the file's real layout): two
+            // bytes per packet, left channel only.
+            const std::string monoPath = proc.homePath() + "/audiofile-mono.wav";
+            writeLongWav(monoPath, 1, 160000);   // 320 KB, above the streaming threshold
+            const auto monoURL = ObjC::id(r.send(cpu, r.getClass("NSURL"), "fileURLWithPath:", {Foundation::makeString(cx, monoPath)}));
+            proc.mem().write<uint32_t>(fileOut, 0);
+            const auto monoStatus = audioCall("_AudioFileOpenURL", {monoURL, 1, 0, fileOut});
+            const auto monoID = proc.mem().read<uint32_t>(fileOut);
+            proc.mem().write<uint32_t>(fileOut + 24, 16 * 2);
+            proc.mem().write<uint32_t>(fileOut + 28, 16);
+            const auto monoRead = audioCall("_AudioFileReadPacketData", {monoID, 0, fileOut + 24, 0, 100000, 0, fileOut + 28, pcmOut});
+            bool monoMatch = monoStatus == 0 && monoRead == 0 && proc.mem().read<uint32_t>(fileOut + 28) == 16 &&
+                             proc.mem().read<uint32_t>(fileOut + 24) == 16 * 2;
+            for (uint32_t k = 0; monoMatch && k < 16; ++k) monoMatch = proc.mem().read<int16_t>(pcmOut + k * 2) == leftAt(100000 + k);
+            check(monoMatch, "AudioFileOpenURL streams a long mono WAV as two-byte packets");
+            if (monoStatus == 0) audioCall("_AudioFileClose", {monoID});
+            std::remove(monoPath.c_str());
+        }
+#endif
         // The packet table is answered, and a property AudioFile does not have is an error
         // that leaves the caller's buffer alone (Fruit Ninja sized a 1.7 GB buffer from the
         // garbage a silent "success" left behind). AudioQueue refuses such a buffer.
@@ -8286,6 +8938,17 @@ int runFullSubsystemTests() {
             proc.mem().write<uint32_t>(fl, 44);
             const auto flstStatus = audioCall("_AudioFileGetProperty", {fileID, 0x666C7374, fl, fl + 4});
             check(flstStatus != 0, "AudioFile does not offer a format list (FMOD would loop on decoded PCM)");
+            {
+                // Tap Tap Revenge 2: song progress = AudioQueueGetCurrentTime's mSampleTime / 'aqsr'.
+                // A 0 sample rate ended every song at once.
+                const uint32_t rate = proc.heap().allocZeroed(16);
+                proc.mem().write<uint32_t>(rate + 8, 8);
+                audioCall("_AudioQueueGetPropertySize", {q, 0x61717372, rate + 12});
+                const auto status = audioCall("_AudioQueueGetProperty", {q, 0x61717372, rate, rate + 8});
+                check(status == 0 && proc.mem().read<double>(rate) == 44100.0 && proc.mem().read<uint32_t>(rate + 12) == 8,
+                      "AudioQueue answers its device sample rate as a Float64 (the units of its sample time)");
+                proc.heap().free(rate);
+            }
             audioCall("_AudioQueueDispose", {q, 1});
             if (!(table && unknown && hugeStatus == uint32_t(-108)))
                 std::printf("    AudioFile: pnfo %d (%x) unknown %x/%x huge buffer %d\n", table, tableStatus, unknownStatus, infoStatus, int32_t(hugeStatus));
@@ -9022,6 +9685,20 @@ int runFullSubsystemTests() {
             check(utf16 && utf32 && fits && tooSmall && proc.mem().read<uint16_t>(out) == 'L' && proc.mem().read<uint16_t>(out + 4) == 0 &&
                   proc.mem().read<uint8_t>(out + 6) == 0x55,
                   "C strings in UTF-16 and UTF-32 carry no byte-order mark and end with a wide terminator");
+            {
+                // Reckless Racing: the deprecated getCString: and getCString:maxLength: (UTF-8, NUL-terminated;
+                // maxLength counts bytes before the NUL and never splits a character).
+                const ObjC::id cafe = Foundation::makeString(cx, "caf\xc3\xa9!");
+                const uint32_t buf = proc.heap().allocZeroed(16);
+                std::memset(proc.mem().host(buf), 0x55, 16);
+                sr.send(cpu, cafe, "getCString:", {buf});
+                const bool whole = proc.readCString(buf) == "caf\xc3\xa9!";
+                std::memset(proc.mem().host(buf), 0x55, 16);
+                sr.send(cpu, cafe, "getCString:maxLength:", {buf, 4});   // 4 bytes would cut the e-acute in half
+                const bool cut = proc.readCString(buf) == "caf" && proc.mem().read<uint8_t>(buf + 4) == 0x55;
+                proc.heap().free(buf);
+                check(whole && cut, "getCString: copies the UTF-8 string; getCString:maxLength: cuts at a character boundary");
+            }
             proc.heap().free(out);
             proc.heap().free(lit);
         }
@@ -9604,6 +10281,34 @@ int runFullSubsystemTests() {
             call("_inflateEnd", {zs});
             check(rc1 == 0 && rc2 == 0 && same && packedLen < text.size() / 4 && rc3 == 0 && zr == 1 && got == text,
                   "zlib compress/uncompress and streaming inflate on guest buffers");
+            // Input given before inflateInit, as zlib allows (Minecraft PE's world storage): the
+            // init keeps it. Before, it was cleared and every inflate answered Z_BUF_ERROR.
+            const uint32_t zs2 = proc.heap().allocZeroed(56);
+            proc.mem().write<uint32_t>(zs2 + 0, packed);
+            proc.mem().write<uint32_t>(zs2 + 4, packedLen);
+            const uint32_t rc4 = call("_inflateInit_", {zs2, ver, 56});
+            const uint32_t keptIn = proc.mem().read<uint32_t>(zs2 + 0), keptAvail = proc.mem().read<uint32_t>(zs2 + 4);
+            proc.mem().write<uint32_t>(zs2 + 12, out);
+            proc.mem().write<uint32_t>(zs2 + 16, uint32_t(text.size()) + 16);
+            const int32_t zr2 = int32_t(call("_inflate", {zs2, 0}));
+            const bool same2 = 16 == proc.mem().read<uint32_t>(zs2 + 16) && std::memcmp(proc.mem().host(out), text.data(), text.size()) == 0;
+            call("_inflateEnd", {zs2});
+            check(rc4 == 0 && keptIn == packed && keptAvail == packedLen && zr2 == 1 && same2,
+                  "zlib: input set before inflateInit is kept (Minecraft PE saved worlds)");
+
+            // fcvt/ecvt (Dead Space's end-of-level stats): digits without a point, decpt, sign.
+            const uint32_t dp = proc.heap().allocZeroed(8);
+            auto cvt = [&](const char* sym, double v, int nd) {
+                uint64_t b; std::memcpy(&b, &v, 8);
+                const uint32_t r = call(sym, {uint32_t(b), uint32_t(b >> 32), uint32_t(nd), dp, dp + 4});
+                return proc.readCString(r) + "/" + std::to_string(proc.mem().read<int32_t>(dp)) + "/" + std::to_string(proc.mem().read<int32_t>(dp + 4));
+            };
+            const std::string f1 = cvt("_fcvt", 10.25, 2), f2 = cvt("_fcvt", -0.0123, 3), f3 = cvt("_fcvt", 1234.5678, 1),
+                              e1 = cvt("_ecvt", 1234.5678, 3), e2 = cvt("_ecvt", 0.000125, 2);
+            check(f1 == "1025/2/0" && f2 == "12/-1/1" && f3 == "12346/4/0" && e1 == "123/4/0" && e2 == "13/-3/0",
+                  "fcvt/ecvt digits, decimal point and sign (Dead Space level end)");
+            if (f1 != "1025/2/0" || f2 != "12/-1/1" || f3 != "12346/4/0" || e1 != "123/4/0" || e2 != "13/-3/0")
+                std::fprintf(stderr, "cvt: %s %s %s %s %s\n", f1.c_str(), f2.c_str(), f3.c_str(), e1.c_str(), e2.c_str());
         }
 
         // sem_open and friends: one counting semaphore per name (Geometry Dash's worker threads).
@@ -10862,6 +11567,24 @@ int runFullSubsystemTests() {
             if (good.second != "<cfg v=2><item name=a & b>'x < y'</item><empty></empty>'<raw>'</cfg>") std::printf("    xml events: %s / %s\n", good.second.c_str(), bad.second.c_str());
             check(good.first && good.second == "<cfg v=2><item name=a & b>'x < y'</item><empty></empty>'<raw>'</cfg>" && !bad.first && bad.second.find("ERROR") != std::string::npos,
                   "NSXMLParser elements / attributes / entities / CDATA / self-closing / mismatched-tag error");
+            // Strings handed to the delegate are autoreleased into the caller's pool, as on iOS: a
+            // delegate that keeps one unretained can still use it after parse returns (Adobe AIR's
+            // extension descriptors), until the caller's pool drains.
+            {
+                uint32_t kept = 0;
+                ObjC::ClassBuilder keep = r.defineClass("HVMTestXMLKeeper", "NSObject");
+                keep.method("parser:foundCharacters:", [&](Ctx& cx) { kept = cx.cpu.r[3]; }, "v@:@@");
+                const ObjC::id keeper = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, keep.cls(), r.selAlloc)), "init"));
+                const uint32_t pool = r.poolPush();
+                const std::string xml = "<ext><platform>iPhone-ARM</platform></ext>";
+                const ObjC::id data = Foundation::makeData(x, xml.data(), uint32_t(xml.size()));
+                const ObjC::id parser = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, r.getClass("NSXMLParser"), r.selAlloc)), "initWithData:", {data}));
+                r.send(cpu, parser, "setDelegate:", {keeper});
+                const bool parsed = uint32_t(r.send(cpu, parser, "parse")) & 0xFF;
+                const bool alive = kept && Foundation::utf8(x, kept) == "iPhone-ARM";
+                r.poolPop(cpu, pool);
+                check(parsed && alive, "NSXMLParser strings outlive parse until the caller's autorelease pool drains");
+            }
         }
         {
             // GCController controllers returns empty array and completion blocks work
@@ -12529,6 +13252,25 @@ int runFullSubsystemTests() {
             bool mutableOK = mutableLookup() != 0;
             fs::remove(home + "/Mutable.tfc");
             check(mutableOK && !mutableLookup(), "sandbox bundle lookups do not retain stale mutable paths");
+            {
+                // Talking Larry plays "every image in this folder" in the order NSBundle returns them,
+                // as HFS+ gave them: name order. The host's directory order scrambled its animations.
+                fs::create_directories(home + "/Frames");
+                std::vector<std::string> want;
+                for (int i = 40; i-- > 0;) {   // created backwards, 40 so the host order is not sorted by chance
+                    char name[32]; std::snprintf(name, sizeof name, "eat%04d.jpg", i);
+                    put(home + "/Frames/" + name);
+                }
+                for (int i = 0; i < 40; ++i) { char name[32]; std::snprintf(name, sizeof name, "eat%04d.jpg", i); want.push_back(name); }
+                put(home + "/Frames/notes.txt");
+                const auto framesBundle = uint32_t(ar.send(acpu, ar.getClass("NSBundle"), "bundleWithPath:", {Foundation::makeString(ax, home)}));
+                const auto list = uint32_t(ar.send(acpu, framesBundle, "pathsForResourcesOfType:inDirectory:",
+                    {Foundation::makeString(ax, "jpg"), Foundation::makeString(ax, "Frames")}));
+                std::vector<std::string> got;
+                for (auto item : Foundation::arrayItems(ax, list)) got.push_back(fs::path(Foundation::utf8(ax, item)).filename().string());
+                check(got == want, "pathsForResourcesOfType:inDirectory: lists a folder's files in name order (animation frames)");
+                fs::remove_all(home + "/Frames");
+            }
             fs::create_directories(home + "/Documents");
             fs::create_directories(home + "/Mutable.app/CookedIPhone");
             fs::create_directories(bundle + "/Nested.app/CookedIPhone");
@@ -13225,6 +13967,43 @@ int runFullSubsystemTests() {
             Loader::LoadOptions options; options.loadAddress = 0x20000;
             return Loader::loadMachO(arena, file, "synthetic-starts.dylib", options).functionStarts;
         };
+        // A prebound executable's external relocation (Reckless Racing's vtables): the word already holds
+        // the symbol's link-time address (its n_value), which dyld subtracts before adding the real one.
+        // Without that, PiDisplay::GetType was called at twice its address.
+        auto externalReloc = [](uint32_t flags) {
+            std::vector<uint8_t> file(0x2000);
+            auto word = [&](size_t at, uint32_t value) { std::memcpy(file.data() + at, &value, 4); };
+            word(0, 0xFEEDFACEu); word(4, 12); word(8, 9); word(12, 6);            // MH_DYLIB, armv7
+            word(16, 4); word(20, 56 + 56 + 24 + 80); word(24, flags);
+            size_t at = 28;
+            auto segment = [&](const char* name, uint32_t vm, uint32_t off, uint32_t prot) {
+                word(at, 1); word(at + 4, 56); std::memcpy(file.data() + at + 8, name, std::strlen(name));
+                word(at + 24, vm); word(at + 28, 0x1000); word(at + 32, off); word(at + 36, 0x1000);
+                word(at + 40, prot); word(at + 44, prot); at += 56;
+            };
+            segment("__TEXT", 0x1000, 0, 5);
+            segment("__DATA", 0x2000, 0x1000, 3);
+            word(at, 2); word(at + 4, 24); word(at + 8, 0x800); word(at + 12, 1); word(at + 16, 0x900); word(at + 20, 16); at += 24;
+            word(at, 0xB); word(at + 4, 80);
+            word(at + 16, 0); word(at + 20, 1);                                    // one external defined symbol
+            word(at + 8 + 4 * 14, 0xA00); word(at + 8 + 4 * 15, 1);               // extreloff, nextrel
+            at += 80;
+            word(0x800, 1); file[0x804] = 0x0F; file[0x805] = 1;                  // _weak_fn: N_SECT | N_EXT, section 1
+            file[0x806] = 0x80; file[0x807] = 0;                                   // n_desc N_WEAK_DEF
+            word(0x808, 0x1100);                                                   // n_value
+            std::memcpy(file.data() + 0x901, "_weak_fn", 9);
+            word(0xA00, 0x1000); word(0xA04, (2u << 25) | (1u << 27));            // r_address 0x1000 from __TEXT, len 2, extern
+            word(0x1000, 0x1100);                                                  // the prebound value
+            try {
+                Memory::GuestArena arena;
+                Loader::LoadOptions options; options.loadAddress = 0x1000;   // at its link address: no slide
+                const auto img = Loader::loadMachO(arena, file, "synthetic-prebound.dylib", options);
+                for (const auto& b : img.binds) if (b.kind == Loader::BindKind::ExternalReloc && b.address == 0x2000) return b.addend;
+            } catch (const std::exception& e) { std::printf("    prebound: %s\n", e.what()); }
+            return int32_t(0x7FFFFFFF);
+        };
+        check(externalReloc(0x10 | 0x1) == -0x1100 && externalReloc(0x1) == 0,
+              "a prebound image's external relocation subtracts the prebound address (no doubled vtable pointers)");
         check(parseStarts({0x81, 0x02, 0x20, 0}) == std::vector<uint32_t>({0x20100, 0x20120}),
               "Mach-O function starts accumulate ULEB deltas before Thumb normalization and slide");
         check(parseStarts({0x81, 0x02, 0x80}).empty() &&
@@ -13465,6 +14244,125 @@ int runFullSubsystemTests() {
                       "present timing counts shown and failed direct presents and the time inside the driver");
             }
             pr.send(pcpu, ObjC::id(pctxCls), "setCurrentContext:", {0});
+        }
+        // Higher resolution: a 320x480 drawable on a 1179-pixel display is stored at 3x (capped by the
+        // setting); the game still reads 320x480 back, its viewport is scaled on the way in, and a
+        // depth buffer it sizes from the drawable is stored at the drawable's real size.
+        {
+            struct ScaleGL {
+                static int32_t& rbBinding() { static int32_t v = 0; return v; }
+                static std::map<int32_t, std::pair<int32_t, int32_t>>& sizes() { static std::map<int32_t, std::pair<int32_t, int32_t>> m; return m; }
+                static std::array<int32_t, 4>& viewport() { static std::array<int32_t, 4> v{}; return v; }
+                static void getIntegerv(uint32_t pname, int32_t* out) {
+                    if (pname == 0x8CA7) *out = rbBinding();                 // GL_RENDERBUFFER_BINDING
+                    else if (pname == 0x8CA6) *out = 1;                      // GL_FRAMEBUFFER_BINDING
+                    else if (pname == 0x0BA2) std::memcpy(out, viewport().data(), 16);
+                    else if (pname == 0x8069) *out = int32_t(texBinding());   // GL_TEXTURE_BINDING_2D
+                    else *out = 0;
+                }
+                static void bindRenderbuffer(uint32_t, uint32_t rb) { rbBinding() = int32_t(rb); }
+                static void renderbufferStorage(uint32_t, uint32_t, int32_t w, int32_t h) { sizes()[rbBinding()] = {w, h}; }
+                static void getRenderbufferParameteriv(uint32_t, uint32_t pname, int32_t* out) {
+                    auto& s = sizes()[rbBinding()];
+                    *out = pname == 0x8D42 ? s.first : pname == 0x8D43 ? s.second : pname == 0x8D44 ? 0x81A5 : 0;
+                }
+                static bool& depthIsTexture() { static bool v = false; return v; }
+                static uint32_t& texBinding() { static uint32_t v = 0; return v; }
+                static std::map<uint32_t, std::pair<int32_t, int32_t>>& texSizes() { static std::map<uint32_t, std::pair<int32_t, int32_t>> m; return m; }
+                static void attachmentParam(uint32_t, uint32_t attachment, uint32_t pname, int32_t* out) {
+                    // colour: renderbuffer 1 (the drawable); depth: renderbuffer 2, or texture 5
+                    const bool color = attachment == 0x8CE0, depth = attachment == 0x8D00;
+                    if (pname == 0x8CD0) *out = color ? 0x8D41 : depth ? (depthIsTexture() ? 0x1702 : 0x8D41) : 0;
+                    else if (pname == 0x8CD1) *out = color ? 1 : depth ? (depthIsTexture() ? 5 : 2) : 0;
+                }
+                static void bindTexture(uint32_t, uint32_t t) { texBinding() = t; }
+                static void texImage2D(uint32_t, int32_t, int32_t, int32_t w, int32_t h, int32_t, uint32_t, uint32_t, const void*) { texSizes()[texBinding()] = {w, h}; }
+                static void framebufferTexture2D(uint32_t, uint32_t, uint32_t, uint32_t, int32_t) {}
+                static void framebufferRenderbuffer(uint32_t, uint32_t, uint32_t, uint32_t) {}
+                static void viewportFn(int32_t a, int32_t b, int32_t c, int32_t d) { viewport() = {a, b, c, d}; }
+                static uint32_t getError() { return 0; }
+            };
+            struct ScalePlatform final : HostGL::Platform {
+                std::vector<std::pair<int, int>> stored;
+                const char* name() const override { return "resolution-test"; }
+                void* createContext(int, void*, bool& desktop) override { desktop = false; return new uint8_t(1); }
+                void destroyContext(void* p) override { delete static_cast<uint8_t*>(p); }
+                bool makeCurrent(void*) override { return true; }
+                void* proc(void*, const char* n) override {
+                    const std::string s = n;
+                    if (s == "glGetIntegerv") return reinterpret_cast<void*>(&ScaleGL::getIntegerv);
+                    if (s == "glBindRenderbuffer") return reinterpret_cast<void*>(&ScaleGL::bindRenderbuffer);
+                    if (s == "glRenderbufferStorage") return reinterpret_cast<void*>(&ScaleGL::renderbufferStorage);
+                    if (s == "glGetRenderbufferParameteriv") return reinterpret_cast<void*>(&ScaleGL::getRenderbufferParameteriv);
+                    if (s == "glGetFramebufferAttachmentParameteriv") return reinterpret_cast<void*>(&ScaleGL::attachmentParam);
+                    if (s == "glFramebufferRenderbuffer") return reinterpret_cast<void*>(&ScaleGL::framebufferRenderbuffer);
+                    if (s == "glViewport") return reinterpret_cast<void*>(&ScaleGL::viewportFn);
+                    if (s == "glGetError") return reinterpret_cast<void*>(&ScaleGL::getError);
+                    if (s == "glBindTexture") return reinterpret_cast<void*>(&ScaleGL::bindTexture);
+                    if (s == "glTexImage2D") return reinterpret_cast<void*>(&ScaleGL::texImage2D);
+                    if (s == "glFramebufferTexture2D") return reinterpret_cast<void*>(&ScaleGL::framebufferTexture2D);
+                    return nullptr;
+                }
+                bool drawableStorage(void*, uint32_t, int w, int h, bool& handled) override {
+                    handled = true; stored.push_back({w, h}); ScaleGL::sizes()[ScaleGL::rbBinding()] = {w, h}; return true;
+                }
+            };
+            auto plat = std::make_shared<ScalePlatform>();
+            ProcessConfig scfg;
+            scfg.homePath = "/tmp/hvm_gl_resolution";
+            scfg.hostGL = plat;
+            scfg.resolutionScale = 3;
+            scfg.displayShortSidePixels = 1179;
+            Process sproc(scfg);
+            auto& sr = ObjC::rt(sproc);
+            auto& scpu = sproc.mainThread().cpu;
+            const ObjC::Class sctxCls = sr.getClass("EAGLContext");
+            const ObjC::id sctx = ObjC::id(sr.send(scpu, ObjC::id(sr.send(scpu, ObjC::id(sctxCls), sr.selAlloc)), "initWithAPI:", {2}));
+            sr.send(scpu, ObjC::id(sctxCls), "setCurrentContext:", {sctx});
+            auto gl = [&](const char* n, std::vector<uint32_t> a) { return uint32_t(sproc.callGuest(scpu, *sproc.lookupSymbol(n), a)); };
+            ScaleGL::rbBinding() = 1;
+            // A viewport set before the drawable exists (as many games do at start-up) is scaled
+            // when the drawable is made larger: GL has one viewport per context.
+            gl("_glViewport", {0, 0, 320, 480});
+            HostGL::renderbufferStorageFromDrawable(sproc, sctx, 0x5151, 320, 480);
+            const auto earlyViewport = ScaleGL::viewport();
+            const uint32_t out = sproc.heap().allocZeroed(16);
+            gl("_glGetRenderbufferParameteriv", {0x8D41, 0x8D42, out});
+            const int32_t seenW = sproc.mem().read<int32_t>(out);
+            gl("_glViewport", {0, 0, 320, 480});
+            const auto hostViewport = ScaleGL::viewport();
+            gl("_glGetIntegerv", {0x0BA2, out});
+            const int32_t seenVw = sproc.mem().read<int32_t>(out + 8), seenVh = sproc.mem().read<int32_t>(out + 12);
+            gl("_glBindRenderbuffer", {0x8D41, 2});
+            gl("_glRenderbufferStorage", {0x8D41, 0x81A5, 320, 480});
+            gl("_glFramebufferRenderbuffer", {0x8D40, 0x8D00, 0x8D41, 2});
+            const auto depth = ScaleGL::sizes()[2];
+            gl("_glGetRenderbufferParameteriv", {0x8D41, 0x8D43, out});
+            const int32_t depthSeenH = sproc.mem().read<int32_t>(out);
+            // A depth texture made at the game's size and attached beside the drawable (Minecraft:
+            // Story Mode) is made again at the drawable's real size.
+            gl("_glBindTexture", {0x0DE1, 5});
+            const uint32_t stack = sproc.heap().allocZeroed(64 * 1024);   // glTexImage2D passes arguments on the stack
+            const uint32_t savedSp = scpu.r[13];
+            scpu.r[13] = stack + 64 * 1024 - 64;
+            gl("_glTexImage2D", {0x0DE1, 0, 0x1902, 320, 480, 0, 0x1902, 0x1405, 0});
+            ScaleGL::depthIsTexture() = true;
+            gl("_glFramebufferTexture2D", {0x8D40, 0x8D00, 0x0DE1, 5, 0});
+            ScaleGL::depthIsTexture() = false;
+            scpu.r[13] = savedSp;
+            sproc.heap().free(stack);
+            const auto depthTex = ScaleGL::texSizes()[5];
+            sproc.heap().free(out);
+            sr.send(scpu, ObjC::id(sctxCls), "setCurrentContext:", {0});
+            const bool ok = plat->stored.size() == 1 && plat->stored[0] == std::make_pair(960, 1440) && seenW == 320 &&
+                            hostViewport == std::array<int32_t, 4>{0, 0, 960, 1440} && seenVw == 320 && seenVh == 480 &&
+                            depth == std::make_pair(960, 1440) && depthSeenH == 480 &&
+                            earlyViewport == std::array<int32_t, 4>{0, 0, 960, 1440} && depthTex == std::make_pair(960, 1440);
+            if (!ok) std::printf("    resolution: depth texture %dx%d; early viewport %dx%d; stored %dx%d seen %d viewport %d,%d host %dx%d depth %dx%d seen %d\n",
+                                 depthTex.first, depthTex.second, earlyViewport[2], earlyViewport[3],
+                                 plat->stored.empty() ? 0 : plat->stored[0].first, plat->stored.empty() ? 0 : plat->stored[0].second, seenW,
+                                 seenVw, seenVh, hostViewport[2], hostViewport[3], depth.first, depth.second, depthSeenH);
+            check(ok, "higher resolution stores the drawable and its depth buffer larger while the game sees its own size; an earlier viewport follows");
         }
         FakeGL::mainId() = std::this_thread::get_id();
         auto platform = std::make_shared<ErrPlatform>();
@@ -13793,6 +14691,34 @@ int runFullSubsystemTests() {
         const uint32_t wideNext = proc.heap().allocZeroed(16);
         paint(wideNext, 16, 0xa5);
 
+        {
+            // Osmos: in C's printf family %S is a wchar_t* (as %ls), not Cocoa's UTF-16; and its paths go
+            // through CFStringCreateWithBytes(kCFStringEncodingUTF32LE) before fopen.
+            const uint32_t big = proc.heap().allocZeroed(64);
+            const auto r = wideRun("_swprintf", {big, 16, wideLiteral("%S/x"), wideLiteral("data")});
+            const bool cS = !r.failed && r.result == 6 && wideEquals(big, "data/x");
+            const uint32_t utf32 = wideLiteral("res/a.png");
+            const auto str = uint32_t(proc.callGuest(cpu, *proc.lookupSymbol("_CFStringCreateWithBytes"), {0, utf32, 9 * 4, 0x1C000100u, 0}));
+            const uint32_t back = proc.heap().allocZeroed(32);
+            const bool got = str && uint32_t(proc.callGuest(cpu, *proc.lookupSymbol("_CFStringGetCString"), {str, back, 32, 0x08000100u})) & 0xFF;
+            check(cS && got && proc.readCString(back) == "res/a.png",
+                  "swprintf's %S reads a wchar_t string; CFStringCreateWithBytes decodes kCFStringEncodingUTF32LE");
+            proc.heap().free(big); proc.heap().free(back);
+        }
+        {
+            // Rayman Jungle Run hands %ls a 16-bit string: as 32-bit wchar_t its pairs are no characters, and
+            // Apple's libc fails the call (-1, EILSEQ) instead of reading on until some zero word.
+            const uint32_t u16 = proc.heap().allocZeroed(16), out = proc.heap().allocZeroed(64);
+            proc.mem().write<uint16_t>(u16, 'A'); proc.mem().write<uint16_t>(u16 + 2, 'B'); proc.mem().write<uint16_t>(u16 + 4, 'C');
+            const uint32_t fmtNarrow = proc.allocCString("%ls_%d");
+            const auto bad = wideRun("_snprintf", {out, 64, fmtNarrow, u16, 7});
+            const uint32_t errnoCell = proc.currentThread().errnoAddr;
+            const uint32_t errnoNow = errnoCell ? proc.mem().read<uint32_t>(errnoCell) : 92;
+            const auto good = wideRun("_snprintf", {out, 64, fmtNarrow, wideLiteral("ok"), 7});
+            check(!bad.failed && bad.result == -1 && errnoNow == 92 && !good.failed && good.result == 4 && proc.readCString(out) == "ok_7",
+                  "snprintf fails with EILSEQ on a %ls argument that holds no Unicode characters");
+            proc.heap().free(u16); proc.heap().free(out);
+        }
         auto w = wideRun("_swprintf", {wideBuf, 4, wideExact});
         check(!w.failed && w.result == 3 && wideEquals(wideBuf, "123") && painted(wideNext, 16, 0xa5),
               "swprintf accepts an exact four-wchar heap fit");
@@ -14471,6 +15397,134 @@ int runFullSubsystemTests() {
             call("_mach_port_deallocate", {0x103, thread});
         }
         check(ok, "Mach exception queries preserve grouped thread metadata, swap ABI, isolation and checked output");
+    }
+    // Mach exception delivery (Super Hexagon's Adobe AIR runtime fills PROT_NONE tables from its
+    // exception thread). The faulting side runs on its own thread, as a guest fault does; this
+    // thread plays the app's handler with mach_msg. Message layouts are xnu's exc.defs for 32-bit
+    // ARM: exception_raise_state (2402) is simple, exception_raise (2401) carries thread and task
+    // port descriptors; replies are id + 100 with the RetCode after the NDR record.
+    {
+        ProcessConfig cfg; cfg.homePath = "/tmp/hvm-exception-delivery";
+        Process p(cfg); auto& c = p.mainThread().cpu;
+        c.r[13] = p.heap().allocZeroed(65536) + 65536 - 16;
+        auto call = [&](const char* n, std::initializer_list<uint32_t> a) { return uint32_t(p.callGuest(c, *p.lookupSymbol(n), a)); };
+        const auto b = p.heap().allocZeroed(4096);
+        auto word = [&](unsigned off) { return p.mem().read<uint32_t>(b + off); };
+        bool ok = true;
+        // Darwin's NDR_record: int_rep (byte 4) = 1, little-endian; the rest 0.
+        const auto ndr = p.lookupSymbol("_NDR_record");
+        ok &= ndr.has_value() && p.mem().read<uint32_t>(*ndr) == 0 && p.mem().read<uint32_t>(*ndr + 4) == 1;
+        CPU::Cpu fc{};
+        for (int i = 0; i < 13; ++i) fc.r[i] = 0x1000u + uint32_t(i);
+        fc.r[13] = 0x2000; fc.r[14] = 0x3001; fc.r[15] = 0x4000; fc.thumb = 1;
+        // No handler: not delivered.
+        ok &= !Runtime::deliverMachException(p, fc, 1, 2, 0xDEAD0, false);
+        ok &= call("_mach_port_allocate", {0x103, 1, b + 2048}) == 0;
+        const auto port = word(2048);
+        ok &= call("_mach_port_insert_right", {0x103, port, port, 20}) == 0;
+        // EXC_MASK_BAD_ACCESS, EXCEPTION_STATE, ARM_THREAD_STATE.
+        ok &= call("_task_set_exception_ports", {0x103, 2, port, 2, 1}) == 0;
+        std::atomic<int> handled{-1};
+        std::thread fault([&] { handled = Runtime::deliverMachException(p, fc, 1, 2, 0xDEAD0, false) ? 1 : 0; });
+        // MACH_RCV_MSG | MACH_RCV_TIMEOUT, 2 s.
+        const bool got = call("_mach_msg", {b, 0x102, 0, 1024, port, 2000, 0}) == 0;
+        ok &= got;
+        const uint32_t reply = word(8);
+        // Header: bits = MOVE_SEND_ONCE reply, not complex; size 56 + 17 words; local = handler port.
+        ok &= word(0) == 18 && word(4) == 56 + 68 && reply != 0 && word(12) == port && word(20) == 2402;
+        // NDR, exception, codeCnt, codes, flavor, count, state (pc at word 15, cpsr T bit).
+        ok &= word(24) == 0 && word(28) == 1 && word(32) == 1 && word(36) == 2 && word(40) == 2 && word(44) == 0xDEAD0;
+        ok &= word(48) == 1 && word(52) == 17 && word(56) == 0x1000 && word(56 + 13 * 4) == 0x2000 && word(56 + 15 * 4) == 0x4000 && (word(56 + 16 * 4) & 0x20);
+        // Reply: KERN_SUCCESS with a new pc in ARM state.
+        const uint32_t out = b + 1024;
+        p.mem().write<uint32_t>(out + 0, 18); p.mem().write<uint32_t>(out + 4, 44 + 68);
+        p.mem().write<uint32_t>(out + 8, got ? reply : 0); p.mem().write<uint32_t>(out + 12, 0);
+        p.mem().write<uint32_t>(out + 16, 0); p.mem().write<uint32_t>(out + 20, 2502);
+        p.mem().write<uint32_t>(out + 24, 0); p.mem().write<uint32_t>(out + 28, 1);
+        p.mem().write<uint32_t>(out + 32, 0); p.mem().write<uint32_t>(out + 36, 1); p.mem().write<uint32_t>(out + 40, 17);
+        for (int i = 0; i < 17; ++i) p.mem().write<uint32_t>(out + 44 + 4 * uint32_t(i), i == 15 ? 0x5678u : i == 16 ? 0x10u : 0x1000u + uint32_t(i));
+        ok &= call("_mach_msg", {out, 1, 44 + 68, 0, 0, 0, 0}) == 0;
+        fault.join();
+        ok &= handled == 1 && fc.r[15] == 0x5678 && fc.thumb == 0;
+        // EXCEPTION_DEFAULT: complex, two PORT_SEND descriptors (thread, task); a declining reply
+        // (KERN_FAILURE) leaves the fault to the signal handlers.
+        ok &= call("_task_set_exception_ports", {0x103, 2, port, 1, 0}) == 0;
+        handled = -1;
+        std::thread fault2([&] { handled = Runtime::deliverMachException(p, fc, 1, 1, 0x10, false) ? 1 : 0; });
+        const bool got2 = call("_mach_msg", {b, 0x102, 0, 1024, port, 2000, 0}) == 0;
+        ok &= got2 && word(0) == (18u | 0x80000000u) && word(4) == 76 && word(20) == 2401 && word(24) == 2;
+        ok &= word(28) == p.currentThread().id + 0x1000 && word(36) == (17u << 16) && word(40) == 0x103 && word(48) == (17u << 16);
+        ok &= word(56) == 1 && word(60) == 1 && word(64) == 2 && word(68) == 1 && word(72) == 0x10;
+        p.mem().write<uint32_t>(out + 0, 18); p.mem().write<uint32_t>(out + 4, 36);
+        p.mem().write<uint32_t>(out + 8, got2 ? word(8) : 0); p.mem().write<uint32_t>(out + 20, 2501);
+        p.mem().write<uint32_t>(out + 32, 5);
+        ok &= call("_mach_msg", {out, 1, 36, 0, 0, 0, 0}) == 0;
+        fault2.join();
+        ok &= handled == 0;
+        call("_task_set_exception_ports", {0x103, 2, 0, 0, 0});
+        call("_mach_port_destroy", {0x103, port});
+        // thread_get_state(ARM_EXCEPTION_STATE) on a thread stopped in a fault: EXC_BAD_ACCESS, the
+        // fault status and the address; zero when no exception is pending.
+        // Asked from another thread (the handler's), as a running thread is never stopped in a fault.
+        const auto self = call("_mach_thread_self", {});
+        const auto stack2 = p.heap().allocZeroed(65536) + 65536 - 16;
+        auto askFromHandler = [&] {
+            uint32_t rc = 0xFFFFFFFFu;
+            std::thread handler([&] {
+                CPU::Cpu hc{};
+                hc.r[13] = stack2;
+                rc = uint32_t(p.callGuest(hc, *p.lookupSymbol("_thread_get_state"), {self, 3, b + 3008, b + 3000}));
+            });
+            handler.join();
+            return rc;
+        };
+        p.mem().write<uint32_t>(b + 3000, 3);
+        ok &= askFromHandler() == 0 && word(3000) == 3 && word(3008) == 0 && word(3016) == 0;
+        const auto savedExit = c.exit; const auto savedInfo = c.exit_info;
+        c.exit = CPU::Exit::MemFault; c.exit_info = 0x103641f8;
+        p.mem().write<uint32_t>(b + 3000, 3);
+        const bool stateOk = askFromHandler() == 0;
+        c.exit = savedExit; c.exit_info = savedInfo;
+        ok &= stateOk && word(3008) == 1 && word(3016) == 0x103641f8;
+        check(ok, "Mach exception delivery: kernel-format requests, state and default replies, declined faults fall through");
+    }
+    // PROT_NONE mappings are inaccessible on whole host pages; MAP_FIXED commits inside a
+    // reservation are readable again and zeroed; munmap of what was mapped gives it back even
+    // when the heap rounded the block up.
+    {
+        ProcessConfig cfg; cfg.homePath = "/tmp/hvm-mmap-prot-none";
+        Process p(cfg); auto& c = p.mainThread().cpu;
+        c.r[13] = p.heap().allocZeroed(65536) + 65536 - 16;
+        auto call = [&](const char* n, std::initializer_list<uint32_t> a) { return uint32_t(p.callGuest(c, *p.lookupSymbol(n), a)); };
+        bool ok = true;
+        const uint32_t hostPage = uint32_t(std::max<size_t>(p.mem().hostPageSize(), 4096));
+        const uint32_t table = call("_mmap", {0, 0x504, 0, 0x1001, 0xFFFFFFFFu, 0, 0});   // MAP_ANON | MAP_SHARED, PROT_NONE
+        ok &= table != 0xFFFFFFFFu && (table % hostPage) == 0 && p.mem().protAt(table) == Memory::kProtReserved;
+        // munmap of what was mapped: the range is gone (no longer mapped at all).
+        ok &= call("_munmap", {table, 0x504}) == 0 && !p.mem().isMapped(table);
+        const uint32_t reserve = call("_mmap", {0, 0x200000, 0, 0x1002, 0xFFFFFFFFu, 0, 0});    // MAP_ANON | MAP_PRIVATE
+        ok &= reserve != 0xFFFFFFFFu && p.mem().protAt(reserve + 0x100000) == Memory::kProtReserved;
+        // A reservation asked for right after it is granted there (Adobe AIR grows its heap this way).
+        const uint32_t next = call("_mmap", {reserve + 0x200000, 0x200000, 0, 0x1002, 0xFFFFFFFFu, 0, 0});
+        ok &= next == reserve + 0x200000;
+        // An address already in use is not granted; another range is.
+        const uint32_t taken = call("_mmap", {reserve, 0x10000, 0, 0x1002, 0xFFFFFFFFu, 0, 0});
+        ok &= taken != 0xFFFFFFFFu && taken != reserve && (taken >= reserve + 0x400000 || taken + 0x10000 <= reserve);
+        ok &= call("_munmap", {next, 0x200000}) == 0 && !p.mem().isMapped(next) && call("_munmap", {taken, 0x10000}) == 0;
+        ok &= call("_mmap", {reserve + 0x20000, 0x20000, 3, 0x1012, 0xFFFFFFFFu, 0, 0}) == reserve + 0x20000;   // | MAP_FIXED, RW
+        ok &= p.mem().protAt(reserve + 0x20000) == Memory::kProtRW && p.mem().read<uint32_t>(reserve + 0x30000) == 0;
+        p.mem().write<uint32_t>(reserve + 0x30000, 0x1234);
+        ok &= call("_mmap", {reserve + 0x20000, 0x20000, 0, 0x1012, 0xFFFFFFFFu, 0, 0}) == reserve + 0x20000;   // decommit
+        ok &= p.mem().protAt(reserve + 0x30000) == Memory::kProtReserved && p.mem().read<uint32_t>(reserve + 0x30000) == 0;
+        // A heap-backed mapping (with access, no address asked for) is freed when the range covers
+        // what was mapped, even though the heap rounded the block up.
+        const uint32_t plain = call("_mmap", {0, 0x30000, 3, 0x1002, 0xFFFFFFFFu, 0, 0});
+        ok &= plain != 0xFFFFFFFFu && p.heap().blockSize(plain) >= 0x30000;
+        ok &= call("_munmap", {plain, 0x30000}) == 0 && p.heap().blockSize(plain) == 0;
+        // Part of a reservation can be given back; the rest stays.
+        ok &= call("_munmap", {reserve, 0x100000}) == 0 && !p.mem().isMapped(reserve) && p.mem().isMapped(reserve + 0x100000);
+        ok &= call("_munmap", {reserve + 0x100000, 0x100000}) == 0 && !p.mem().isMapped(reserve + 0x100000);
+        check(ok, "mmap PROT_NONE reservations fault on whole host pages, honour free addresses, MAP_FIXED recommits and decommits, munmap gives back what was mapped");
     }
     check(runNSStringSearchTests() == 0, "bounded character-set search contract");
     check(runLegacyGlyphTests() == 0, "legacy CGContext glyph outlines and ABI");

@@ -160,6 +160,7 @@ HVM_H(H_CbSkip) {
 // TBB/TBH: a = rn, c = rm, d = 1 for TBH, imm = PC value (insn + 4).
 // Writes the branch target to r15; followed by an indirect exit.
 HVM_H(H_TableBranch) {
+    c->mem_op = op;
     const uint32_t base = c->r[op->a], idx = c->r[op->c];
     const uint32_t off = op->d ? ld<uint16_t>(m, base + idx * 2) : ld<uint8_t>(m, base + idx);
     c->r[kPC] = op->imm + off * 2;
@@ -821,6 +822,7 @@ template <int K> inline void memStore(uint8_t* m, uint32_t a, uint32_t v) {
 // imm = signed immediate offset (REG = false) or shift amount (REG = true)
 template <int K, bool LOAD, int AM, bool REG>
 inline void B_Mem(Cpu* c, const Op* op, uint8_t* m) {
+    c->mem_op = op;
     const uint32_t base = c->r[op->b];
     uint32_t off;
     if constexpr (REG) {
@@ -846,6 +848,7 @@ HVM_H(H_Mem) { B_Mem<K, LOAD, AM, REG>(c, op, m); HVM_NEXT(); }
 // LDRD/STRD. a = rt, imm2 = rt2, b = rn, c = rm, d as H_Mem, imm offset/shift
 template <bool LOAD, int AM, bool REG>
 HVM_H(H_MemDual) {
+    c->mem_op = op;
     const uint32_t base = c->r[op->b];
     uint32_t off = REG ? c->r[op->c] : op->imm;
     if (REG && (op->d & 0x80)) off = 0u - off;
@@ -865,6 +868,7 @@ HVM_H(H_MemDual) {
 // LDM/STM. b = rn, imm = register list, d: bit0 increment, bit1 before, bit2 writeback
 template <bool LOAD>
 HVM_H(H_Multi) {
+    c->mem_op = op;
     const uint32_t list = op->imm, n = uint32_t(__builtin_popcount(list));
     const uint32_t base = c->r[op->b];
     const bool inc = op->d & 1, before = op->d & 2, wb = op->d & 4;
@@ -889,6 +893,7 @@ HVM_H(H_Multi) {
 // Fused LDM/POP {..., pc} + BranchIndirect(kPC).
 // a = insns retired, b = rn, c = no-interwork flag, d = mode, imm = register list
 HVM_H(H_MultiPopPc) {
+    c->mem_op = op;
     const uint32_t list = op->imm, n = uint32_t(__builtin_popcount(list));
     const uint32_t base = c->r[op->b];
     const bool inc = op->d & 1, before = op->d & 2, wb = op->d & 4;
@@ -919,16 +924,19 @@ HVM_H(H_MultiPopPc) {
 }
 
 // Fused pair of 32-bit offset loads: a = rt1, b = rn1, c = rt2, d = rn2, imm = off1, imm2 = off2
+// (fused only when rt1 is neither rn2 nor rt2). The first load completes before the second
+// starts, as two instructions do: a fault in the second leaves rt1 loaded, and Engine::faultPc
+// names the second instruction.
 HVM_H(H_Ldr2Imm) {
-    const uint32_t v1 = ld<uint32_t>(m, c->r[op->b] + op->imm);
-    const uint32_t v2 = ld<uint32_t>(m, c->r[op->d] + op->imm2);
-    c->r[op->a] = v1;
-    c->r[op->c] = v2;
+    c->mem_op = op;
+    c->r[op->a] = ld<uint32_t>(m, c->r[op->b] + op->imm);
+    c->r[op->c] = ld<uint32_t>(m, c->r[op->d] + op->imm2);
     HVM_NEXT();
 }
 
 // Fused pair of 32-bit offset stores: a = rt1, b = rn1, c = rt2, d = rn2, imm = off1, imm2 = off2
 HVM_H(H_Str2Imm) {
+    c->mem_op = op;
     st<uint32_t>(m, c->r[op->b] + op->imm, c->r[op->a]);
     st<uint32_t>(m, c->r[op->d] + op->imm2, c->r[op->c]);
     HVM_NEXT();
@@ -961,6 +969,7 @@ HVM_H(H_Add2Imm) {
 // Fused LDR rt, [rn, #imm] + ADD rd, rx, rm:
 // a = rt, b = rn, c = rd, d = rx, imm = ldr_off, imm2 = rm
 HVM_H(H_LdrAddReg) {
+    c->mem_op = op;
     c->r[op->a] = ld<uint32_t>(m, c->r[op->b] + op->imm);
     c->r[op->c] = c->r[op->d] + c->r[op->imm2];
     HVM_NEXT();
@@ -969,6 +978,7 @@ HVM_H(H_LdrAddReg) {
 // Fused LDR rt, [rn, #imm] + ADD/SUB rd, rx, #imm2:
 // a = rt, b = rn, c = rd, d = rx, imm = ldr_off, imm2 = ±add_imm
 HVM_H(H_LdrAddImm) {
+    c->mem_op = op;
     c->r[op->a] = ld<uint32_t>(m, c->r[op->b] + op->imm);
     c->r[op->c] = c->r[op->d] + op->imm2;
     HVM_NEXT();
@@ -977,6 +987,7 @@ HVM_H(H_LdrAddImm) {
 // Fused STR rt, [rn, #imm] + ADD/SUB rd, rx, #imm2:
 // a = rt, b = rn, c = rd, d = rx, imm = str_off, imm2 = ±add_imm
 HVM_H(H_StrAddImm) {
+    c->mem_op = op;
     st<uint32_t>(m, c->r[op->b] + op->imm, c->r[op->a]);
     c->r[op->c] = c->r[op->d] + op->imm2;
     HVM_NEXT();
@@ -987,6 +998,7 @@ HVM_H(H_StrAddImm) {
 // LDREX{B,H,,D}: a = rt, imm2 = rt2 (D only), b = rn, imm = offset. SZ in bytes.
 template <int SZ>
 HVM_H(H_Ldrex) {
+    c->mem_op = op;
     const uint32_t addr = c->r[op->b] + op->imm;
     uint64_t v;
     if constexpr (SZ == 1) v = __atomic_load_n(reinterpret_cast<uint8_t*>(m + uint64_t(addr)), __ATOMIC_ACQUIRE);
@@ -1002,6 +1014,7 @@ HVM_H(H_Ldrex) {
 // STREX{B,H,,D}: a = rd (status), c = rt, imm2 = rt2 (D only), b = rn, imm = offset.
 template <int SZ>
 HVM_H(H_Strex) {
+    c->mem_op = op;
     const uint32_t addr = c->r[op->b] + op->imm;
     uint32_t status = 1;
     if (c->excl_size == SZ && c->excl_addr == addr) {
@@ -1022,6 +1035,7 @@ HVM_H(H_Clrex) { c->excl_size = 0; HVM_NEXT(); }
 // SWP / SWPB: a = rt, c = rt2 (value), b = rn
 template <bool BYTE>
 HVM_H(H_Swp) {
+    c->mem_op = op;
     const uint32_t addr = c->r[op->b];
     if constexpr (BYTE) c->r[op->a] = __atomic_exchange_n(reinterpret_cast<uint8_t*>(m + uint64_t(addr)), uint8_t(c->r[op->c]), __ATOMIC_SEQ_CST);
     else c->r[op->a] = __atomic_exchange_n(reinterpret_cast<uint32_t*>(m + uint64_t(addr)), c->r[op->c], __ATOMIC_SEQ_CST);

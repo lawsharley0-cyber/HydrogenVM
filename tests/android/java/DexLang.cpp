@@ -163,6 +163,44 @@ int main(int argc, char** argv) {
     check("VM shutdown cancels an Object wait even while another thread holds the monitor",
           cancelled.get() && stopped);
 
+    // A thread that owes work to its own waiters (Android's GL thread folded into the activity
+    // thread, runtime/android/App.cpp pumpedLifecycle): libGDX's AndroidGraphics.pause() loops on
+    // `while (pause) synch.wait(4000)` until onDrawFrame clears the flag. The pump runs with the
+    // monitor released, may enter it and notify, and the wait returns at once as a spurious
+    // wakeup with ownership restored; a pump with nothing to do leaves the timed wait as it was.
+    {
+        std::atomic<int> pumps = 0;
+        std::atomic<bool> armed = true;
+        bool pausePending = false;
+        Arena* pumpHeap = nullptr;
+        uint32_t synch = 0;
+        Arena pumping(1024 * 1024, {}, {}, [&] {
+            if (!armed.load()) return false;
+            ++pumps;
+            pumpHeap->enter(synch);           // onDrawFrame: synchronized (synch) { pause = false; synch.notifyAll(); }
+            pausePending = false;
+            pumpHeap->notify(synch, true);
+            pumpHeap->leave(synch);
+            return true;
+        });
+        pumpHeap = &pumping;
+        synch = pumping.object(u"Ljava/lang/Object;");
+        pumping.enter(synch);
+        pausePending = true;
+        const auto pauseStart = std::chrono::steady_clock::now();
+        while (pausePending) pumping.wait(synch, 4000, 0);
+        const auto pauseTook = std::chrono::steady_clock::now() - pauseStart;
+        pumping.leave(synch);   // throws IllegalMonitorStateException if the wait lost ownership
+        armed.store(false);
+        pumping.enter(synch);
+        const auto timedStart = std::chrono::steady_clock::now();
+        pumping.wait(synch, 25, 0);
+        const auto timedTook = std::chrono::steady_clock::now() - timedStart;
+        pumping.leave(synch);
+        check("A wait pump runs its thread's owed work with the monitor free, and the wait returns without sleeping",
+              pumps.load() == 1 && pauseTook < 1s && timedTook >= 25ms);
+    }
+
     // Bit operations on Long and Integer per Java SE spec.
     bool bitsOk = true;
     bitsOk &= isWord(vm.callStatic(cls, u"longLeadingZeros", u"(J)I", std::array{wide(0)}), 64);

@@ -103,7 +103,11 @@ struct VCData : ObjC::HostObject {
     id segueTemplates = 0;           // retained NSArray of UIStoryboardSegueTemplate, from the nib
     id externalObjects = 0;          // retained: a storyboard view nib's UpstreamPlaceholder-N objects
     bool appeared = false, wantsFullScreen = false;
+    // The app sent viewWillAppear: itself to this parentless controller before its view was on
+    // screen: it drives the appearance callbacks, and vcAppearance leaves the controller alone.
+    bool appearanceByApp = false;
     int32_t legacyOrientation = 1;   // what rotateLegacyControllers last laid this controller out for
+    bool legacyAsked = false;        // rotateLegacyControllers asked whether it accepts the launch orientation
     int32_t modalStyle = 0;
 };
 
@@ -128,6 +132,14 @@ struct UIState {
     // Safe-area insets in portrait-framebuffer points (issue #281, mode 4). Approximation: they
     // shrink applicationFrame, the status bar and the root view; they are not safeAreaInsets.
     float safeTop = 0, safeLeft = 0, safeBottom = 0, safeRight = 0;
+    // "Fill the screen" (HVM_VIRTUAL_SCREEN_HEIGHT): the screen the game would have had (naturalH)
+    // and, until its drawn content goes past that height, the band of the taller screen that is
+    // shown (shownY, naturalH tall). A game made only for the shorter screen is shown like it, not
+    // with an empty strip; the first frame whose content reaches beyond it shows the whole screen.
+    bool fillActive = false, fillConfirmed = false;
+    float naturalH = 0, shownY = 0;
+    bool fillCropped() const { return fillActive && !fillConfirmed; }
+    float shownH() const { return fillCropped() ? naturalH : screenH; }
     bool statusBarHidden = false;
     int32_t statusBarOrientation = 1;   // UIInterfaceOrientationPortrait
     int32_t initialOrientation = 1;
@@ -147,6 +159,10 @@ struct UIState {
     uint64_t frames = 0;
     bool needsComposite = true;
     bool launched = false;
+    // The main nib's "Visible at Launch" windows: iOS shows them after didFinishLaunching
+    // returns, not while the nib loads (Osmos drew from layoutSubviews before its launch code ran).
+    bool deferLaunchWindows = false;
+    std::vector<id> launchWindows;
     // display links
     struct Link { id obj; id target; SEL sel; int interval; bool paused; int counter; };
     std::vector<Link> links;
@@ -314,6 +330,10 @@ bool sendBool(Ctx& x, id self, const char* sel, std::initializer_list<uint32_t> 
 
 void registerQuartzCore(Process& p, ObjC::Runtime& r);
 void registerUIGraphics(Process& p, ObjC::Runtime& r);
+// NSCoder's geometry decoders (decodeCGRectForKey: and the rest) on another coder class. UINibDecoder
+// has its own, as UIKit's does, so an app's NSCoder category that replaces them (iPhoto parses a
+// string) cannot change how nibs load.
+void addCoderGeometry(ObjC::ClassBuilder& b);
 void registerUIView(Process& p, ObjC::Runtime& r);
 void registerUIControls(Process& p, ObjC::Runtime& r);
 void registerUIApplication(Process& p, ObjC::Runtime& r);
@@ -325,6 +345,7 @@ void registerOpenGLES(Process& p, ObjC::Runtime& r);
 void registerUIWidgets(Process& p, ObjC::Runtime& r);
 void registerGameKit(Process& p, ObjC::Runtime& r);
 void registerMiscFrameworks(Process& p, ObjC::Runtime& r);
+void registerGLKit(Process& p, ObjC::Runtime& r);
 void registerLegacySdks(Process& p, ObjC::Runtime& r);
 void applyLegacySdkOverrides(Process& p, ObjC::Runtime& r);
 
@@ -338,7 +359,8 @@ id loadNib(Ctx& x, const std::string& name, id bundle, id owner, id externalObje
 void reevaluateRootOrientation(Ctx& x, const char* cause, bool rotation = false);
 // iOS 3-5 apps without a rootViewController: the controller whose view is a window's first
 // subview rotates (with willRotate/didRotate callbacks) to the interface orientation.
-void rotateLegacyControllers(Ctx& x, const char* cause);
+// refusedOnly: turn only a controller that refuses the orientation the app is in (a window being shown).
+void rotateLegacyControllers(Ctx& x, const char* cause, bool refusedOnly = false);
 // What UIAccelerometer reports: the host's reading, or until there is one, gravity for a
 // device held upright in the current interface orientation.
 std::array<double, 3> restingGravity(const UIState& u);

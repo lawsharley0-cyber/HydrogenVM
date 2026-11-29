@@ -136,6 +136,76 @@ inline int pairMemoryParts(Handler pair) {
     return -1;
 }
 
+// For fault reports when both ops of a pair touch memory: the guest address range the first op
+// accesses, worked out from the registers as they are at the fault. If the first op faulted, it
+// changed no register, so the range is exactly its access; the second op faulted otherwise
+// (the caller compares the fault address with the range). False when `pair` is not a pair whose
+// first op is a memory op.
+inline bool pairFirstAccess(Handler pair, const Op& op, const Cpu& c, uint32_t& ea, uint32_t& size) {
+    size_t first = kNumHot;
+    for (size_t a = 0; a < kNumHot && first == kNumHot; ++a)
+        for (size_t b = 0; b < kNumHot; ++b)
+            if (kPairTable[a][b] == pair) { first = a; break; }
+    if (first == kNumHot) return false;
+    const Handler h = kHotOps[first].h;
+    uint32_t off = op.imm;
+    if (h == &H_Mem<kMemW, true, kAmOffset, false> || h == &H_Mem<kMemW, false, kAmOffset, false>) size = 4;
+    else if (h == &H_Mem<kMemB, true, kAmOffset, false> || h == &H_Mem<kMemB, false, kAmOffset, false>) size = 1;
+    else if (h == &H_Mem<kMemH, true, kAmOffset, false>) size = 2;
+    else if (h == &H_Mem<kMemW, true, kAmOffset, true>) {
+        size = 4;
+        off = shiftImmDyn(c.r[op.c], op.d & 0x7F, op.imm, (c.nzcv >> 29) & 1);
+        if (op.d & 0x80) off = 0u - off;
+    } else return false;
+    ea = c.r[op.b] + off;
+    return true;
+}
+
+// For fault reports: the guest accesses an op makes, worked out from the registers as they are
+// now (an access that faults changes no register, so the faulting op's own address comes out
+// exactly). Covers the single loads/stores, the fused two-access ops and the first half of a
+// fused pair (its second half is the next op, described on its own). `base` is the register the
+// address comes from; `dest` the register a load writes (0xFF for stores). Returns how many
+// accesses were filled in (0: an op this does not describe).
+struct MemAccess { uint32_t ea, size; uint8_t base, dest; };
+inline int memAccesses(const Op& op, const Cpu& c, MemAccess out[2]) {
+    static constexpr uint32_t kSize[5] = {4, 1, 2, 1, 2};
+    for (int k = 0; k < 5; ++k)
+        for (int load = 0; load < 2; ++load)
+            for (int am = 0; am < 3; ++am)
+                for (int reg = 0; reg < 2; ++reg) {
+                    if (op.fn != memHandler(k, load != 0, am, reg != 0)) continue;
+                    uint32_t off = op.imm;
+                    if (reg) {
+                        off = shiftImmDyn(c.r[op.c], op.d & 0x7F, op.imm, (c.nzcv >> 29) & 1);
+                        if (op.d & 0x80) off = 0u - off;
+                    }
+                    const uint32_t base = c.r[op.b];
+                    out[0] = {am == kAmPost ? base : base + off, kSize[k], op.b, uint8_t(load ? op.a : 0xFF)};
+                    return 1;
+                }
+    if (op.fn == &H_Ldr2Imm || op.fn == &H_Str2Imm) {
+        const bool load = op.fn == &H_Ldr2Imm;
+        out[0] = {c.r[op.b] + op.imm, 4, op.b, uint8_t(load ? op.a : 0xFF)};
+        out[1] = {c.r[op.d] + op.imm2, 4, op.d, uint8_t(load ? op.c : 0xFF)};
+        return 2;
+    }
+    if (op.fn == &H_LdrAddReg || op.fn == &H_LdrAddImm) { out[0] = {c.r[op.b] + op.imm, 4, op.b, op.a}; return 1; }
+    if (op.fn == &H_StrAddImm) { out[0] = {c.r[op.b] + op.imm, 4, op.b, 0xFF}; return 1; }
+    uint32_t ea = 0, size = 0;
+    if (pairFirstAccess(op.fn, op, c, ea, size)) {
+        size_t first = kNumHot;
+        for (size_t a = 0; a < kNumHot && first == kNumHot; ++a)
+            for (size_t b = 0; b < kNumHot; ++b)
+                if (kPairTable[a][b] == op.fn) { first = a; break; }
+        const bool load = first < kNumHot && kHotOps[first].h != &H_Mem<kMemW, false, kAmOffset, false> &&
+                          kHotOps[first].h != &H_Mem<kMemB, false, kAmOffset, false>;
+        out[0] = {ea, size, op.b, uint8_t(load ? op.a : 0xFF)};
+        return 1;
+    }
+    return 0;
+}
+
 inline int hotIndex(Handler h) {
     for (size_t i = 0; i < kNumHot; ++i) if (kHotOps[i].h == h) return int(i);
     return -1;

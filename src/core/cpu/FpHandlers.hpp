@@ -412,6 +412,7 @@ HVM_H(H_Vmsr) { c->fpscr = c->r[op->a] & 0xFFC09F9Fu; HVM_NEXT(); }
 // VLDR/VSTR: a = first word (S index; D n → 2n), b = rn, imm = signed offset, d = words (1 or 2)
 template <bool LOAD>
 HVM_H(H_VLdrStr) {
+    c->mem_op = op;
     const uint32_t addr = c->r[op->b] + op->imm;
     // Fixed sizes so the copies compile to single loads/stores (no memcpy call).
     uint8_t* reg = vregs(c) + 4 * op->a;
@@ -427,6 +428,7 @@ HVM_H(H_VLdrStr) {
 // VLDM/VSTM: a = first word, imm = word count, b = rn, d: bit0 inc, bit2 wb (DB always writes back)
 template <bool LOAD>
 HVM_H(H_VLdmStm) {
+    c->mem_op = op;
     const uint32_t base = c->r[op->b], bytes = 4 * (op->imm + op->c);   // c: FLDMX/FSTMX format word
     const bool inc = op->d & 1;
     const uint32_t addr = inc ? base : base - bytes;

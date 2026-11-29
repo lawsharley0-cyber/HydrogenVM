@@ -241,6 +241,10 @@ id f_initWithCoder(Ctx& x, id self, SEL, id coder) {
 // ================================================================ UIImage ===
 
 std::vector<uint8_t> readFile(const std::string& p) {
+    // A directory is no image (Tap Tap Revenge 2 asks for one): iOS answers nil. Reading it as
+    // a stream threw on Linux and stopped the game.
+    std::error_code ec;
+    if (!fs::is_regular_file(p, ec)) return {};
     std::ifstream in(p, std::ios::binary);
     if (!in) return {};
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
@@ -939,6 +943,13 @@ void registerUIGraphics(Process& p, ObjC::Runtime& r) {
          .m<&cd_transform>("decodeCGAffineTransformForKey:", "{CGAffineTransform=ffffff}@:@")
          .m<&ce_rect>("encodeCGRect:forKey:", "v@:" + R + "@").m<&ce_point>("encodeCGPoint:forKey:", "v@:" + P + "@")
          .m<&ce_size>("encodeCGSize:forKey:", "v@:" + S + "@");
+}
+
+void addCoderGeometry(ObjC::ClassBuilder& b) {
+    const std::string S = "{CGSize=ff}", R = "{CGRect={CGPoint=ff}{CGSize=ff}}", P = "{CGPoint=ff}", E = "{UIEdgeInsets=ffff}";
+    b.m<&cd_rect>("decodeCGRectForKey:", R + "@:@").m<&cd_point>("decodeCGPointForKey:", P + "@:@")
+     .m<&cd_size>("decodeCGSizeForKey:", S + "@:@").m<&cd_insets>("decodeUIEdgeInsetsForKey:", E + "@:@")
+     .m<&cd_transform>("decodeCGAffineTransformForKey:", "{CGAffineTransform=ffffff}@:@");
 }
 
 } // namespace Hydrogen::Runtime::UIKit

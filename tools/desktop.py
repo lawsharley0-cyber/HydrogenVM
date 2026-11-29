@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Local desktop viewer for hvm; no server, guest network, or asset patches."""
+"""Local desktop viewer for hvm (iOS .ipa and Android .apk); no server, guest network, or asset patches."""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import plistlib
-import struct
+import shutil
 import subprocess
 import tempfile
 import time
@@ -16,6 +16,8 @@ import zipfile
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
 import pygame
 from desktop_audio import DesktopAudio
+from desktop_frames import (LiveFrameReader, is_landscape, parse_import_output, rotation_degrees,
+                            safe_container_name, touch_point, upright_size, write_report_zip)
 
 PINNED_CLASH_SHA256 = '29269ede437f39ffa62fb4234a1c323303ef417e7eb6ddc5c86f9be76e08fb3f'
 
@@ -28,11 +30,7 @@ def prepare_bundle(hvm, ipa, root, digest, log):
         if len(infos) != 1:
             raise ValueError('Expected one top-level app bundle')
         info = plistlib.loads(archive.read(infos[0]))
-        bundle_id = info['CFBundleIdentifier']
-        if not isinstance(bundle_id, str) or not bundle_id or bundle_id in ('.', '..'):
-            raise ValueError('Invalid bundle identifier')
-        for ch in '/\\:':
-            bundle_id = bundle_id.replace(ch, '_')
+        bundle_id = safe_container_name(info['CFBundleIdentifier'])
         app_name = infos[0].split('/')[1]
         executable = info['CFBundleExecutable']
         if Path(executable).name != executable or executable in ('.', '..'):
@@ -58,23 +56,39 @@ def prepare_bundle(hvm, ipa, root, digest, log):
         return bundle, container, info.get('CFBundleDisplayName') or info.get('CFBundleName') or app_name[:-4]
 
 
-def read_frame(path):
+def prepare_android(hvm, apk, root, digest, log):
+    """An APK has no Payload/ folder to read before importing, so a sandbox is found by the
+    APK's checksum, and a new one is imported into a staging folder first: importing never
+    replaces an existing container (its saves stay)."""
+    for stamp in sorted(root.glob('*/.hvm-client-sha256')):
+        if stamp.read_text().strip() == digest:
+            container = stamp.parent
+            bundles = [p for p in container.iterdir() if p.suffix == '.app' and (p / 'Info.plist').exists()]
+            if len(bundles) == 1:
+                with (bundles[0] / 'Info.plist').open('rb') as handle:
+                    info = plistlib.load(handle)
+                return bundles[0], container, info.get('CFBundleDisplayName') or info.get('CFBundleName') or bundles[0].stem
+    staging = root / f'.import-{uuid.uuid4().hex[:8]}'
+    staging.mkdir()
     try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        return None
-    if len(raw) < 16:
-        raise ValueError('Truncated live frame header')
-    magic, width, height, scale = struct.unpack_from('<4sIIf', raw)
-    if magic != b'HVF1' or not 0 < width <= 8192 or not 0 < height <= 8192 or not 0 < scale <= 8:
-        raise ValueError('Invalid live frame header')
-    if len(raw) != 16 + width * height * 4:
-        raise ValueError('Invalid live frame byte count')
-    # Guest framebuffer RGB is already premultiplied. Display it over black,
-    # without multiplying its alpha a second time.
-    surface = pygame.image.frombuffer(raw[16:], (width, height), 'RGBA').copy()
-    surface.set_alpha(None)
-    return surface, scale
+        result = subprocess.run([str(hvm), 'import', str(apk), str(staging)], capture_output=True, text=True)
+        log.write(result.stdout + result.stderr)
+        log.flush()
+        info = parse_import_output(result.stdout)
+        if result.returncode != 0 or info.get('runnable') != '1' or not info.get('bundle'):
+            raise ValueError('This APK cannot run: ' + (info.get('problem') or result.stderr.strip() or 'import failed'))
+        staged_bundle = Path(info['bundle'])
+        container = root / safe_container_name(info.get('id') or staged_bundle.parent.name)
+        if container.exists():
+            raise ValueError('A sandbox for this app belongs to another APK. Use a different --home; existing saves were preserved.')
+        shutil.move(str(staged_bundle.parent), str(container))
+        (container / '.hvm-client-sha256').write_text(digest + '\n')
+        return container / staged_bundle.name, container, info.get('display') or info.get('name') or staged_bundle.stem
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+ANDROID_SUFFIXES = ('.apk', '.xapk', '.apks', '.apkm')
 
 
 def viewport(window_size, image_size):
@@ -86,33 +100,53 @@ def viewport(window_size, image_size):
     return rect
 
 
-def point(position, rect, image_size, scale):
-    x = min(max((position[0] - rect.x) / rect.width, 0), 1)
-    y = min(max((position[1] - rect.y) / rect.height, 0), 1)
-    return x * image_size[0] / scale, y * image_size[1] / scale
+def point(position, rect, frame):
+    """A window position over the shown picture to the guest's portrait screen point."""
+    u = (position[0] - rect.x) / max(1, rect.width)
+    v = (position[1] - rect.y) / max(1, rect.height)
+    return touch_point(u, v, frame.orientation, frame.points)
+
+
+def upright_surface(frame):
+    """The guest picture as an opaque surface, turned upright for the interface orientation.
+    The guest RGB is already premultiplied: show it over black without using alpha again."""
+    surface = pygame.image.frombuffer(frame.pixels, (frame.width, frame.height), 'RGBX')
+    angle = rotation_degrees(frame.orientation)
+    return pygame.transform.rotate(surface, angle) if angle else surface.copy()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--hvm', required=True, type=Path)
-    parser.add_argument('--ipa', required=True, type=Path)
+    parser.add_argument('--app', '--ipa', dest='app', required=True, type=Path, help='An .ipa or an Android .apk (.xapk/.apks/.apkm)')
     parser.add_argument('--home', required=True, type=Path)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--pinned-clash', action='store_true')
-    parser.add_argument('--versioned-home', action='store_true', help='Keep each IPA hash in its own persistent sandbox')
+    parser.add_argument('--versioned-home', action='store_true', help='Keep each app checksum in its own persistent sandbox')
     parser.add_argument('--seconds', type=float, default=0, help='Automatically stop after this many seconds')
     parser.add_argument('--exit-on-stop', action='store_true')
     parser.add_argument('--tap', help='Schedule one touch through the live input bridge: X,Y@seconds')
     parser.add_argument('--mute', action='store_true', help='Disable the guest mixer output')
     parser.add_argument('--capture-audio', action='store_true', help='Save delivered audio as session/audio.wav')
     parser.add_argument('--loopback-network',action='store_true',help='Allow guest TCP only to loopback for a local peer')
-    parser.add_argument('--gpu',action='store_true',help='Use the shared host GLES backend')
+    parser.add_argument('--gpu', action='store_true', help='Require the shared host GLES backend (the default tries it and falls back to software)')
+    parser.add_argument('--software', action='store_true', help='Draw with the software renderer only')
+    parser.add_argument('--no-phone', action='store_true', help='Run as a Linux host rather than like the iPhone (4 KB pages, no memory limit)')
     parser.add_argument('--offline-clash',action='store_true',help='Use the session-owned offline service for the pinned Clash client')
     parser.add_argument('--loopback-alias',action='append',default=[],help='Resolve this guest hostname to loopback (requires --loopback-network)')
     args = parser.parse_args()
     if args.loopback_alias and not args.loopback_network:
         parser.error('--loopback-alias requires --loopback-network')
-    with args.ipa.open('rb') as stream:
+    if args.gpu and args.software:
+        parser.error('--gpu and --software exclude each other')
+    android = args.app.suffix.lower() in ANDROID_SUFFIXES
+    if android and args.pinned_clash:
+        parser.error('--pinned-clash takes the pinned IPA')
+    # Like the iPhone app by default: phone mode and the GPU path. The pinned Clash client keeps
+    # the settings its own workflow was measured with.
+    phone = not args.no_phone and not args.pinned_clash
+    gpu_wanted = args.gpu or (not args.software and not args.pinned_clash)
+    with args.app.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     if args.pinned_clash and digest != PINNED_CLASH_SHA256:
         parser.error('Pinned Clash client checksum does not match')
@@ -122,7 +156,8 @@ def main():
     session = args.out / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6])
     session.mkdir(parents=True)
     print(f'Logs, screenshots and report: {session}', flush=True)
-    print('Mouse: touch/drag | Type in guest fields | Ctrl+S: screenshot | Ctrl+B/F: background/foreground | Esc/close: save and stop', flush=True)
+    print('Mouse: touch/drag | Type in guest fields | Ctrl+S: screenshot | Ctrl+R: zip a bug report | '
+          'Ctrl+B/F: background/foreground | Esc/close: save and stop', flush=True)
     pygame.display.init()
     pygame.font.init()
     print(f'Display backend: {pygame.display.get_driver()}', flush=True)
@@ -132,50 +167,72 @@ def main():
     pygame.display.set_caption('HydrogenVM — starting app')
     font = pygame.font.Font(None, 24)
     clock = pygame.time.Clock()
-    surface, scale = None, 2.0
+    surface, frame = None, None
     pressed = False
     closing = False
     stop_sent = None
     failed = False
-    frame_stamp = None
     frame_count = 0
+    fps, fps_frames, fps_since = 0.0, 0, time.monotonic()
     scheduled = None
     touch_up = None
     if args.tap:
         xy, at = args.tap.split('@')
         scheduled = (*map(float, xy.split(',')), float(at))
-    with tempfile.TemporaryDirectory(prefix='hvm-desktop-') as temporary:
+    shm_root = Path('/dev/shm') if Path('/dev/shm').is_dir() and os.access('/dev/shm', os.W_OK) else None
+    with tempfile.TemporaryDirectory(prefix='hvm-desktop-') as temporary, \
+            tempfile.TemporaryDirectory(prefix='hvm-frames-', dir=shm_root) as frames_dir:
         ipc = Path(temporary)
         controls = ipc / 'input.txt'
         controls.touch()
-        frame = ipc / 'frame.rgba'
+        frame_path = Path(frames_dir) / 'frame.hvf2'
+        reader = LiveFrameReader(frame_path)
         with (session / 'runtime.log').open('w') as log, controls.open('a', buffering=1) as control:
-            bundle, container, display_name = prepare_bundle(args.hvm.resolve(), args.ipa.resolve(), args.home.resolve(), digest, log)
+            prepare = prepare_android if android else prepare_bundle
+            bundle, container, display_name = prepare(args.hvm.resolve(), args.app.resolve(), args.home.resolve(), digest, log)
             repository = Path(__file__).resolve().parent.parent
             commit = subprocess.run(['git', '-C', str(repository), 'rev-parse', 'HEAD'], capture_output=True, text=True)
             dirty = subprocess.run(['git', '-C', str(repository), 'status', '--porcelain'], capture_output=True, text=True)
             with args.hvm.open('rb') as binary:
                 engine_digest = hashlib.file_digest(binary, 'sha256').hexdigest()
-            (session / 'session.json').write_text(json.dumps({
-                'app': display_name, 'ipaSha256': digest, 'engineSha256': engine_digest,
+            details = {
+                'app': display_name, 'platform': 'android' if android else 'ios',
+                'appSha256': digest, 'ipaSha256': None if android else digest, 'engineSha256': engine_digest,
                 'sourceCommit': commit.stdout.strip() if commit.returncode == 0 else None,
                 'sourceTreeDirty': bool(dirty.stdout.strip()) if dirty.returncode == 0 else None,
-                'sandbox': str(container), 'hostOnly': True,
-            }, indent=2) + '\n')
-            command = [str(args.hvm.resolve()), 'run', str(bundle), '--home', str(container),
-                       '--frame-file', str(frame), '--input-file', str(controls),
-                       '--screenshot', str(session / 'final.png'), '--report', str(session / 'report.json')]
-            if args.loopback_network:command.append('--loopback-network')
-            if args.gpu:command.append('--gpu')
-            if args.offline_clash:command.append('--offline-clash')
-            for hostname in args.loopback_alias:command+=['--loopback-alias',hostname]
+                'sandbox': str(container), 'hostOnly': True, 'phoneMode': phone, 'gpu': gpu_wanted,
+            }
+
+            def write_details():
+                (session / 'session.json').write_text(json.dumps(details, indent=2) + '\n')
+
+            write_details()
+
+            def engine_command(gpu):
+                command = [str(args.hvm.resolve()), 'run', str(bundle), '--home', str(container),
+                           '--frame-shm', str(frame_path), '--input-file', str(controls),
+                           '--screenshot', str(session / 'final.png'), '--report', str(session / 'report.json')]
+                if phone: command.append('--phone')
+                if gpu: command.append('--gpu')
+                if args.loopback_network: command.append('--loopback-network')
+                if args.offline_clash: command.append('--offline-clash')
+                for hostname in args.loopback_alias: command += ['--loopback-alias', hostname]
+                return command
+
             audio = DesktopAudio(args.mute, session / 'audio.wav' if args.capture_audio else None)
             inherited = ()
+            audio_args = []
             if audio.writer:
                 inherited = (audio.writer.fileno(),)
-                command += ['--audio-fd', str(inherited[0])]
+                audio_args = ['--audio-fd', str(inherited[0])]
+            gpu_running = gpu_wanted
+
+            def launch(gpu):
+                log.flush()
+                return subprocess.Popen(engine_command(gpu) + audio_args, stdout=log, stderr=subprocess.STDOUT, pass_fds=inherited)
+
             try:
-                process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, pass_fds=inherited)
+                process = launch(gpu_running)
             except Exception:
                 audio.close(session / 'audio.json')
                 raise
@@ -213,25 +270,36 @@ def main():
                     pygame.image.save(surface, session / 'viewer-last.png')
 
             def close_connections():
+                reader.close()
                 audio.close(session / 'audio.json')
                 pygame.quit()
+
+            def gpu_unavailable():
+                try:
+                    return '--gpu: no host OpenGL ES' in (session / 'runtime.log').read_text(errors='replace')
+                except OSError:
+                    return False
 
             try:
                 running = True
                 while running:
-                    image_size = surface.get_size() if surface else (640, 1136)
-                    rect = viewport(window.get_size(), image_size)
+                    shown = upright_size(frame.width, frame.height, frame.orientation) if frame else (640, 1136)
+                    rect = viewport(window.get_size(), shown)
                     for event in pygame.event.get():
                         if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
                             closing = True
                             stop()
                         elif event.type == pygame.VIDEORESIZE:
-                            window = pygame.display.set_mode((max(160, event.w), max(284, event.h)), pygame.RESIZABLE)
+                            window = pygame.display.set_mode((max(160, event.w), max(160, event.h)), pygame.RESIZABLE)
                         elif event.type == pygame.KEYDOWN:
                             if event.key == pygame.K_s and event.mod & pygame.KMOD_CTRL and surface:
                                 path = session / f'screenshot-{time.time_ns()}.png'
                                 pygame.image.save(surface, path)
                                 print(f'Saved {path}', flush=True)
+                            elif event.key == pygame.K_r and event.mod & pygame.KMOD_CTRL:
+                                save_state()
+                                log.flush()
+                                print(f'Bug report: {write_report_zip(session)}', flush=True)
                             elif event.key == pygame.K_b and event.mod & pygame.KMOD_CTRL:
                                 send('background')
                             elif event.key == pygame.K_f and event.mod & pygame.KMOD_CTRL:
@@ -240,15 +308,15 @@ def main():
                             elif event.key in (pygame.K_RETURN,pygame.K_KP_ENTER):send('return')
                         elif event.type == pygame.TEXTINPUT:
                             send('text '+event.text.encode('utf-8').hex())
-                        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and surface and rect.collidepoint(event.pos):
+                        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and frame and rect.collidepoint(event.pos):
                             pressed = True
-                            x, y = point(event.pos, rect, image_size, scale)
+                            x, y = point(event.pos, rect, frame)
                             send(f'touch 0 {x} {y}')
-                        elif event.type == pygame.MOUSEMOTION and pressed:
-                            x, y = point(event.pos, rect, image_size, scale)
+                        elif event.type == pygame.MOUSEMOTION and pressed and frame:
+                            x, y = point(event.pos, rect, frame)
                             send(f'touch 1 {x} {y}')
-                        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and pressed:
-                            x, y = point(event.pos, rect, image_size, scale)
+                        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and pressed and frame:
+                            x, y = point(event.pos, rect, frame)
                             send(f'touch 3 {x} {y}')
                             pressed = False
                         elif event.type == pygame.WINDOWFOCUSLOST and pressed:
@@ -266,17 +334,33 @@ def main():
                         touch_up = None
                     if args.seconds > 0 and elapsed >= args.seconds:
                         stop()
-                    try:
-                        stamp = frame.stat().st_mtime_ns
-                        if stamp != frame_stamp:
-                            surface, scale = read_frame(frame)
-                            frame_stamp = stamp
-                            frame_count += 1
-                    except FileNotFoundError:
-                        pass
+                    latest = reader.poll()
+                    if latest:
+                        turned = frame is None or is_landscape(latest.orientation) != is_landscape(frame.orientation)
+                        frame, surface = latest, upright_surface(latest)
+                        frame_count += 1
+                        fps_frames += 1
+                        if turned:
+                            # Keep the window's size, turned to the picture's shape.
+                            w, h = window.get_size()
+                            if (w > h) != is_landscape(frame.orientation):
+                                window = pygame.display.set_mode((h, w), pygame.RESIZABLE)
+                    now = time.monotonic()
+                    if now - fps_since >= 1:
+                        fps, fps_frames, fps_since = fps_frames / (now - fps_since), 0, now
                     code = process.poll()
+                    if code == 2 and gpu_running and not args.gpu and frame is None and stop_sent is None and gpu_unavailable():
+                        # No host OpenGL ES here: run again with the software renderer.
+                        print('No host OpenGL ES on this machine; using the software renderer.', flush=True)
+                        gpu_running = False
+                        details['gpu'] = False
+                        write_details()
+                        reader.reset()
+                        process = launch(False)
+                        started = time.monotonic()
+                        code = None
                     if code is not None:
-                        pygame.display.set_caption(f'HydrogenVM — stopped ({code}); Ctrl+S saves screenshot, Esc closes')
+                        pygame.display.set_caption(f'HydrogenVM — stopped ({code}); Ctrl+S screenshot, Ctrl+R bug report, Esc closes')
                         if closing or args.exit_on_stop:
                             running = False
                     elif stop_sent:
@@ -286,17 +370,19 @@ def main():
                             process.terminate()
                             failed = True
                     else:
-                        pygame.display.set_caption(f'HydrogenVM — {display_name} | Ctrl+S screenshot | Ctrl+B/F background/foreground | Esc save/stop')
+                        pygame.display.set_caption(f'HydrogenVM — {display_name} — {fps:.0f} fps | Ctrl+S screenshot | '
+                                                   f'Ctrl+R bug report | Ctrl+B/F background/foreground | Esc save/stop')
                     window.fill((18, 20, 28))
                     if surface:
                         rect = viewport(window.get_size(), surface.get_size())
-                        window.blit(pygame.transform.scale(surface, rect.size), rect)
+                        scale = pygame.transform.smoothscale if rect.width < surface.get_width() else pygame.transform.scale
+                        window.blit(scale(surface, rect.size), rect)
                     else:
                         message = 'Stopped — see runtime.log' if code is not None else 'Waiting for the first frame…'
                         text = font.render(message, True, (220, 225, 235))
                         window.blit(text, (12, 24))
                     pygame.display.flip()
-                    clock.tick(30)
+                    clock.tick(60)
             finally:
                 kill_processes()
                 save_state()
