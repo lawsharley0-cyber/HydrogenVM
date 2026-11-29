@@ -103,9 +103,10 @@ struct Arena::Storage {
     }
 };
 
-Arena::Arena(size_t byteLimit, ClassAssignable classAssignable, std::function<void()> checkMonitorStop)
+Arena::Arena(size_t byteLimit, ClassAssignable classAssignable, std::function<void()> checkMonitorStop,
+             std::function<bool()> waitPump)
     : storage_(std::make_unique<Storage>(byteLimit)), classAssignable_(std::move(classAssignable)),
-      checkMonitorStop_(std::move(checkMonitorStop)) {}
+      checkMonitorStop_(std::move(checkMonitorStop)), waitPump_(std::move(waitPump)) {}
 Arena::~Arena() = default;
 
 uint32_t Arena::object(std::u16string type) {
@@ -256,8 +257,22 @@ void Arena::wait(uint32_t reference, int64_t millis, int32_t nanos) {
     object.depth = 0;
     object.owner = {};
     object.available.notify_one();
+    bool pumped = false;
+    if (waitPump_) {
+        // The monitor is free: the pump's work may enter it (and notify this very waiter).
+        lock.unlock();
+        try {
+            pumped = waitPump_();
+        } catch (...) {
+            lock.lock();
+            object.waiters.erase(waiter);
+            throw;
+        }
+        lock.lock();
+    }
     try {
-        waitForMonitor(waiter->condition, lock, deadline, checkMonitorStop_, [&] { return waiter->notified; });
+        if (!pumped)
+            waitForMonitor(waiter->condition, lock, deadline, checkMonitorStop_, [&] { return waiter->notified; });
     } catch (...) {
         object.waiters.erase(waiter);
         throw;

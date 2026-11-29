@@ -1496,6 +1496,27 @@ struct DexActivityDriver final : Driver {
     void lifecycle(Ctx& x, const char* method) {
         Dex::invokeActivity(j, x, launcher, activity, method, "()V", {});
     }
+    // onPause and onDestroy of a libGDX game wait for the GL thread's next onDrawFrame
+    // (AndroidGraphics.pause/destroy); here that thread is this one, so a wait during the
+    // callback draws that frame first (Dex::WaitPump). Without it the callback never returns:
+    // a backgrounded game froze and a closed one never saved.
+    void pumpedLifecycle(Ctx& x, const char* method) {
+        auto& pump = x.proc.service<Dex::WaitPump>();
+        {
+            std::lock_guard lock(pump.mu);
+            pump.thread = std::this_thread::get_id();
+            pump.work = [this, &x] { frame(x); };
+        }
+        struct Disarm {
+            Dex::WaitPump& pump;
+            ~Disarm() {
+                std::lock_guard lock(pump.mu);
+                pump.work = nullptr;
+                pump.thread = {};
+            }
+        } disarm{pump};
+        lifecycle(x, method);
+    }
 
     void checkPendingException(Ctx& x, const char* where) {
         const auto thrown = std::exchange(Dex::pendingException(x.proc), 0u);
@@ -1548,8 +1569,8 @@ struct DexActivityDriver final : Driver {
 
     void pause(Ctx& x) override {
         if (x.proc.stopping()) return;
-        lifecycle(x, "onPause");
-        lifecycle(x, "onStop");
+        pumpedLifecycle(x, "onPause");
+        pumpedLifecycle(x, "onStop");
     }
     void resume(Ctx& x) override {
         lifecycle(x, "onRestart");
@@ -1557,7 +1578,7 @@ struct DexActivityDriver final : Driver {
         lifecycle(x, "onResume");
     }
     void destroy(Ctx& x) override {
-        if (!x.proc.stopping()) lifecycle(x, "onDestroy");
+        if (!x.proc.stopping()) pumpedLifecycle(x, "onDestroy");
     }
 
     void frame(Ctx& x) override {
