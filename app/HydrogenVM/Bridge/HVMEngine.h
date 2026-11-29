@@ -112,8 +112,6 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 @property (nonatomic) NSInteger resolutionScale;
 /// With resolutionScale > 1: the display's short side in pixels, so the factor stops at what it can show.
 @property (nonatomic) NSInteger displayShortSidePixels;
-/// Phase E4: capture a checksummed guest-arena + CPU quick-save snapshot to `path`.
-- (BOOL)saveQuickSnapshotToPath:(NSString *)path;
 /// Test runs: check every GL call for errors and count draws (slower). Read the
 /// results from diagnostics (glErrors, glDraws, glEmptyPresents, glLastFrameDraws)
 /// and glErrorLog. Set before start.
