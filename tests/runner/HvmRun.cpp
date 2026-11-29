@@ -15,6 +15,7 @@
 #include "AudioOutput.hpp"
 #include "EntryTrace.hpp"
 #include "DesktopInput.hpp"
+#include "LiveFrame.hpp"
 #include "runtime/uikit/UIKit.hpp"
 #include <chrono>
 #include <cstdio>
@@ -75,7 +76,7 @@ int hvmRunMain(int argc, char** argv) {
     std::vector<LifeEvent> lifeEvents;
     bool safeModeRetry = false;
     std::string forceCrashWithout;
-    std::string screenshot, reportPath, frameFile, inputFile;
+    std::string screenshot, reportPath, frameFile, frameShm, inputFile;
     int audioFd = -1;
     std::string photoLibraryImage, documentImport;
     struct Gesture { float x1, y1, x2, y2; double at; bool drag; };
@@ -127,6 +128,8 @@ int hvmRunMain(int argc, char** argv) {
         }
         if (!std::strcmp(argv[i], "--report") && i + 1 < argc) { reportPath = argv[++i]; continue; }
         if (!std::strcmp(argv[i], "--frame-file") && i + 1 < argc) { frameFile = argv[++i]; continue; }
+        // --frame-shm PATH: every presented frame into a mapped file for tools/desktop.py (LiveFrame.hpp).
+        if (!std::strcmp(argv[i], "--frame-shm") && i + 1 < argc) { frameShm = argv[++i]; continue; }
         if (!std::strcmp(argv[i], "--document-import") && i+1<argc) { documentImport=argv[++i]; continue; }
         if (!std::strcmp(argv[i], "--photo-library-image") && i+1<argc) { photoLibraryImage=argv[++i]; continue; }
         if (!std::strcmp(argv[i], "--input-file") && i + 1 < argc) { inputFile = argv[++i]; continue; }
@@ -266,11 +269,22 @@ int hvmRunMain(int argc, char** argv) {
     Graphics::Image lastFrame;
     auto lastPublished = std::chrono::steady_clock::time_point{};
     std::atomic<Runtime::Process*> frameProcess{nullptr};
-    if (!screenshot.empty() || !frameFile.empty()) {
+    LiveFrame liveFrame;
+    if (!frameShm.empty() && !liveFrame.open(frameShm)) {
+        std::fprintf(stderr, "--frame-shm: cannot create %s\n", frameShm.c_str());
+        return 2;
+    }
+    if (!screenshot.empty() || !frameFile.empty() || !frameShm.empty()) {
         cfg.present = [&](const uint8_t* rgba, int w, int h) {
             std::lock_guard<std::mutex> lk(frameMu);
             lastFrame.width = w; lastFrame.height = h;
             lastFrame.rgba.assign(rgba, rgba + size_t(w) * size_t(h) * 4);
+            if (liveFrame.isOpen()) {
+                auto* active = frameProcess.load(std::memory_order_acquire);
+                const float scale = active ? Runtime::UIKit::ui(*active).scale : cfg.screenScale;
+                const int orientation = active ? Runtime::UIKit::ui(*active).statusBarOrientation : 1;
+                liveFrame.publish(rgba, w, h, scale, uint32_t(orientation >= 1 && orientation <= 4 ? orientation : 1));
+            }
             const auto now = std::chrono::steady_clock::now();
             if (!frameFile.empty() && now - lastPublished >= std::chrono::milliseconds(100)) {
                 // Atomic, capped-at-10-Hz preview. HVF1 + LE width/height/scale + RGBA.

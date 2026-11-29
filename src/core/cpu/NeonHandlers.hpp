@@ -691,6 +691,7 @@ inline void neonWriteback(Cpu* c, const Op* op, uint32_t bytes) {
 
 template <bool LOAD>
 HVM_H(H_NLdStMulti) {
+    c->mem_op = op;
     const uint32_t e = 1u << op->d, members = op->imm & 15, regs = (op->imm >> 4) & 15, inc = (op->imm >> 8) & 15;
     const uint32_t elems = 8 / e;
     uint32_t addr = c->r[op->b];
@@ -711,6 +712,7 @@ HVM_H(H_NLdStMulti) {
 
 template <bool LOAD>
 HVM_H(H_NLdStLane) {
+    c->mem_op = op;
     const uint32_t e = 1u << op->d, members = op->imm & 15, inc = (op->imm >> 8) & 15, lane = (op->imm >> 12) & 15;
     const bool all = (op->imm >> 16) & 1;
     const uint32_t regsAll = (op->imm >> 4) & 15;     // all-lanes VLD1: 1 or 2 registers

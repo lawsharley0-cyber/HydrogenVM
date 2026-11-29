@@ -1,6 +1,7 @@
 // HydrogenVM — NSString / NSMutableString (class cluster backed by UTF-16
 // host strings) and constant (literal) strings.
 #include "Foundation.hpp"
+#include "runtime/foundation/UnicodeNormalize.hpp"
 #include "runtime/libc/Format.hpp"
 #include <algorithm>
 #include <cmath>
@@ -717,6 +718,11 @@ id s_componentsSeparatedByCharacters(Ctx& x, id self, SEL, id set) {
 }
 id s_lowercase(Ctx& x, id self, SEL) { U16 v = sv(x, self); for (auto& c : v) c = lower(c); return makeString(x, v); }
 id s_uppercase(Ctx& x, id self, SEL) { U16 v = sv(x, self); for (auto& c : v) c = upper(c); return makeString(x, v); }
+// Unicode normalization forms (NFC, NFD, NFKC, NFKD) through the host Unicode engine.
+id s_precomposedCanonical(Ctx& x, id self, SEL) { return makeString(x, unicodeNormalize(sv(x, self), NormalizationForm::C)); }
+id s_decomposedCanonical(Ctx& x, id self, SEL) { return makeString(x, unicodeNormalize(sv(x, self), NormalizationForm::D)); }
+id s_precomposedCompatibility(Ctx& x, id self, SEL) { return makeString(x, unicodeNormalize(sv(x, self), NormalizationForm::KC)); }
+id s_decomposedCompatibility(Ctx& x, id self, SEL) { return makeString(x, unicodeNormalize(sv(x, self), NormalizationForm::KD)); }
 id s_capitalized(Ctx& x, id self, SEL) {
     U16 v = sv(x, self);
     bool start = true;
@@ -1142,6 +1148,8 @@ void registerStrings(Process& p, ObjC::Runtime& r) {
       .m<&s_trimming>("stringByTrimmingCharactersInSet:")
       .m<&s_componentsSeparatedByString>("componentsSeparatedByString:").m<&s_componentsSeparatedByCharacters>("componentsSeparatedByCharactersInSet:")
       .m<&s_lowercase>("lowercaseString").m<&s_uppercase>("uppercaseString").m<&s_capitalized>("capitalizedString")
+      .m<&s_precomposedCanonical>("precomposedStringWithCanonicalMapping").m<&s_decomposedCanonical>("decomposedStringWithCanonicalMapping")
+      .m<&s_precomposedCompatibility>("precomposedStringWithCompatibilityMapping").m<&s_decomposedCompatibility>("decomposedStringWithCompatibilityMapping")
       .m<&s_intValue>("intValue", "i@:").m<&s_intValue>("integerValue", "i@:").m<&s_longLongValue>("longLongValue", "q@:")
       .m<&s_floatValue>("floatValue", "f@:").m<&s_doubleValue>("doubleValue", "d@:").m<&s_boolValue>("boolValue", "c@:")
       .m<&s_self>("description").m<&s_self>("stringValue")

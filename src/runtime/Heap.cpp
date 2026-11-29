@@ -11,6 +11,79 @@ Heap::Heap(Memory::GuestArena& mem, uint32_t base, uint32_t limit)
     if (const char* q = std::getenv("HVM_HEAP_QUARANTINE")) quarantineMax_ = std::strtoul(q, nullptr, 10);
 }
 
+uint32_t Heap::mapRegion(uint32_t hint, uint32_t size) {
+    std::lock_guard<std::mutex> lk(mu_);
+    size = (size + 4095u) & ~4095u;
+    if (!size) return 0;
+    if (!zoneBase_) {
+        const uint32_t zb = limit_ - kMapZoneSize;
+        if (top_ > zb) return 0;   // malloc already uses that space
+        zoneBase_ = zb;
+        zoneEnd_ = limit_;
+        limit_ = zb;
+    }
+    auto isFree = [&](uint32_t a) {
+        if (a < zoneBase_ || uint64_t(a) + size > zoneEnd_) return false;
+        auto it = regions_.upper_bound(a);   // first region starting after a
+        if (it != regions_.end() && it->first < a + size) return false;
+        if (it != regions_.begin() && std::prev(it)->second > a) return false;
+        return true;
+    };
+    uint32_t addr = 0;
+    if (hint && !(hint & 4095u) && isFree(hint)) addr = hint;
+    if (!addr) {   // lowest gap, 64 KB aligned
+        uint32_t cur = zoneBase_;
+        for (auto& [s0, e0] : regions_) {
+            const uint32_t a = (cur + 0xFFFFu) & ~0xFFFFu;
+            if (uint64_t(a) + size <= s0) { addr = a; break; }
+            cur = std::max(cur, e0);
+        }
+        if (!addr) {
+            const uint32_t a = (cur + 0xFFFFu) & ~0xFFFFu;
+            if (uint64_t(a) + size <= zoneEnd_) addr = a;
+        }
+    }
+    if (!addr) return 0;
+    regions_[addr] = addr + size;
+    mem_.map(addr, size, Memory::kProtRW);
+    std::memset(mem_.host(addr), 0, size);
+    return addr;
+}
+
+bool Heap::claimRegion(uint32_t addr, uint32_t size) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!zoneBase_ || addr < zoneBase_ || addr >= zoneEnd_) return false;
+    uint32_t s0 = addr, e0 = uint32_t(std::min<uint64_t>(zoneEnd_, (uint64_t(addr) + size + 4095u) & ~uint64_t(4095u)));
+    // Merge with every region it touches or overlaps.
+    auto it = regions_.upper_bound(s0);
+    if (it != regions_.begin() && std::prev(it)->second >= s0) --it;
+    while (it != regions_.end() && it->first <= e0) {
+        s0 = std::min(s0, it->first);
+        e0 = std::max(e0, it->second);
+        it = regions_.erase(it);
+    }
+    regions_[s0] = e0;
+    return true;
+}
+
+bool Heap::unmapRegion(uint32_t addr, uint32_t size) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!zoneBase_ || addr < zoneBase_ || addr >= zoneEnd_) return false;
+    const uint32_t a = addr & ~4095u;
+    const uint32_t b = uint32_t(std::min<uint64_t>(zoneEnd_, (uint64_t(addr) + size + 4095u) & ~uint64_t(4095u)));
+    auto it = regions_.upper_bound(a);
+    if (it != regions_.begin()) --it;
+    while (it != regions_.end() && it->first < b) {
+        const uint32_t s0 = it->first, e0 = it->second;
+        if (e0 <= a) { ++it; continue; }
+        it = regions_.erase(it);
+        if (s0 < a) regions_[s0] = a;            // keep the part before
+        if (e0 > b) regions_[b] = e0;            // and after
+    }
+    if (b > a) mem_.unmap(a, b - a);
+    return true;
+}
+
 void Heap::ensureCommitted(uint32_t end) {
     if (end <= committed_) return;
     const uint32_t step = 4u << 20;   // commit 4 MB at a time

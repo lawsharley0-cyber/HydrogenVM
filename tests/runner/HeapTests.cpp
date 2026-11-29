@@ -1,4 +1,5 @@
 // Shared allocator regressions, separate from the actively edited GLES suite.
+#include <vector>
 #include "runtime/Process.hpp"
 #include <cstdio>
 #include <filesystem>
@@ -104,12 +105,19 @@ int main() {
                   !heap.copyCStringWithinAllocation(b + 8, "1234567890123456789012345678901234567890", 40) &&
                   !heap.copyCStringWithinAllocation(a + 8, "x", 1),
               "string bounds come from the small block containing the pointer");
+        // A freed small block waits behind the next kReuseDelay (64) frees of its class before it is
+        // handed out again, so a game that still touches a block just after freeing it keeps working.
+        const uint32_t fresh = heap.alloc(33);
+        check(fresh && fresh != a && heap.blockSize(fresh) == 48, "a just-freed small block is not handed out again at once");
+        std::vector<uint32_t> churn;
+        for (int i = 0; i < 64; ++i) churn.push_back(heap.alloc(40));
+        for (uint32_t q : churn) heap.free(q);
         const uint32_t again = heap.alloc(33);
-        check(again == a, "a freed small block is reused by its class");
+        check(again == a, "a freed small block is reused by its class once 64 later frees queue behind it");
         const uint32_t big2 = heap.alloc(3000);
         check(big2 && heap.blockSize(big2) == 3072 && heap.blockSize(big) == 5120,
               "big blocks share the space with aligned small runs");
-        heap.free(again); heap.free(b); heap.free(c); heap.free(big); heap.free(big2);
+        heap.free(again); heap.free(fresh); heap.free(b); heap.free(c); heap.free(big); heap.free(big2);
         check(heap.stats().liveBlocks == 0 && heap.stats().liveBytes == 0, "every block was released");
         // iOS's rounding: 16-byte steps to 496, 512-byte steps to 15 KB, then pages.
         check(heap.blockSize(heap.alloc(496)) == 496 && heap.blockSize(heap.alloc(497)) == 512 &&

@@ -240,6 +240,7 @@ int runC(const std::string& elf, const std::string& expectedPath) {
 #include <vector>
 namespace Hydrogen::Runtime { std::vector<uint8_t> hvmDigest(int alg, const std::string& s); }
 #include "runtime/libc/HostCrypto.hpp"
+#include "runtime/libc/MachPorts.hpp"
 #include "runtime/uikit/UIKit.hpp"
 #include "runtime/gl/HostGL.hpp"
 #include "runtime/foundation/Foundation.hpp"
@@ -250,6 +251,7 @@ namespace Hydrogen::Runtime { std::vector<uint8_t> hvmDigest(int alg, const std:
 #include "runtime/graphics/Shader.hpp"
 #include "TestFont.hpp"
 #include "DesktopInput.hpp"
+#include "LiveFrame.hpp"
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -2888,6 +2890,37 @@ int runFullSubsystemTests() {
         auto part=[&](const char* k){const uint32_t v=call(parts,"objectForKey:",{makeString(cx,k)});return v?utf8(cx,v):std::string("-");};
         check(part("NSLocaleLanguageCode")=="zh" && part("NSLocaleScriptCode")=="Hant" && part("NSLocaleCountryCode")=="TW",
               "+[NSLocale componentsFromLocaleIdentifier:] splits language, script and country");
+        // Canonical identifiers: language lower case, script title case, region upper case; '_' for
+        // locales, '-' for languages (Super Hexagon's Adobe AIR runtime asks for both).
+        auto canon=[&](const char* sel, const char* in){return utf8(cx, call(r.getClass("NSLocale"), sel, {makeString(cx, in)}));};
+        check(canon("canonicalLocaleIdentifierFromString:","EN-us")=="en_US" && canon("canonicalLocaleIdentifierFromString:","zh-hans-cn")=="zh_Hans_CN" &&
+              canon("canonicalLanguageIdentifierFromString:","en_US")=="en-US" && canon("canonicalLocaleIdentifierFromString:","fr")=="fr",
+              "+[NSLocale canonicalLocaleIdentifierFromString:] / canonicalLanguageIdentifierFromString: normalise case and separators");
+        // CFString encodings and Windows code pages (Microsoft's numbers): UTF-8 65001, Windows Latin 1
+        // 1252, Shift JIS 932, ISO Latin 1 28591; the reverse direction; unknown is kCFStringEncodingInvalidId.
+        auto cfc=[&](const char* fn, uint32_t v){return uint32_t(proc.callGuest(cpu, *proc.lookupSymbol(fn), {v}));};
+        check(cfc("_CFStringConvertEncodingToWindowsCodepage",0x08000100)==65001 && cfc("_CFStringConvertEncodingToWindowsCodepage",0x0500)==1252 &&
+              cfc("_CFStringConvertEncodingToWindowsCodepage",0x0A01)==932 && cfc("_CFStringConvertWindowsCodepageToEncoding",65001)==0x08000100 &&
+              cfc("_CFStringConvertWindowsCodepageToEncoding",28591)==0x0201 && cfc("_CFStringConvertWindowsCodepageToEncoding",12345)==0xFFFFFFFFu &&
+              cfc("_CFStringConvertEncodingToWindowsCodepage",0x7777)==0xFFFFFFFFu,
+              "CFStringConvertEncodingToWindowsCodepage / WindowsCodepageToEncoding use the standard code page numbers");
+        // Unicode normalization (Super Hexagon's AIR runtime precomposes its bundle path). Expected
+        // strings are the Unicode standard's: e + combining acute is U+00E9 composed; Hangul
+        // U+D55C is L U+1112 V U+1161 T U+11AB; marks sort by combining class (dot below 220
+        // before acute 230); the fi ligature and the Angstrom sign fold only in the K forms.
+        auto norm=[&](const char* sel, const std::u16string& in){return stringValue(cx, call(makeString(cx, in), sel));};
+        const bool nfc = norm("precomposedStringWithCanonicalMapping", u"e\u0301 \u1112\u1161\u11AB") == u"\u00E9 \uD55C" &&
+                         norm("precomposedStringWithCanonicalMapping", u"\uFB01\u212B") == u"\uFB01\u00C5";
+        const bool nfd = norm("decomposedStringWithCanonicalMapping", u"\u00E9\uD55C") == u"e\u0301\u1112\u1161\u11AB" &&
+                         norm("decomposedStringWithCanonicalMapping", u"a\u0301\u0323") == u"a\u0323\u0301";
+        const bool nfkc = norm("precomposedStringWithCompatibilityMapping", u"\uFB01 x\u00B2 \u212B") == u"fi x2 \u00C5";
+        const bool nfkd = norm("decomposedStringWithCompatibilityMapping", u"\uFB01\u212B") == u"fiA\u030A";
+        const bool ascii = norm("precomposedStringWithCanonicalMapping", u"/var/mobile/Game.app") == u"/var/mobile/Game.app";
+        const uint32_t editable = makeString(cx, std::u16string(u"A\u030A!"), false, true);
+        proc.callGuest(cpu, *proc.lookupSymbol("_CFStringNormalize"), {editable, 2});
+        const bool cfNormalize = stringValue(cx, editable) == u"\u00C5!";
+        check(nfc && nfd && nfkc && nfkd && ascii && cfNormalize,
+              "NSString precomposed/decomposed canonical and compatibility mappings and CFStringNormalize follow Unicode normalization");
 
         const uint32_t literal=makeString(cx,"keychain-service");
         const uint32_t pool=r.poolPush();
@@ -6260,6 +6293,35 @@ int runFullSubsystemTests() {
             if (parseTouch(bad)) { std::printf("    accepted a field with an embedded NUL\n"); ++wronglyAccepted; }
         check(fingerKept && defaultOne && maxFinger && wronglyAccepted == 0,
               "input-file touch lines keep their finger id (default 1) and reject a malformed finger field");
+    }
+
+    // `hvm run --frame-shm`: the HVF2 file tools/desktop.py maps (LiveFrame.hpp's layout; the
+    // Python reader is tested against the same bytes in tools/tests/test_desktop_frames.py).
+    // A 2x3 frame, then a 640x1200 one that needs more than the first 640x1136 of room.
+    {
+        const std::string path = (std::filesystem::temp_directory_path() / ("hvm-liveframe-" + std::to_string(::getpid()))).string();
+        bool layoutOk = false, grownOk = false;
+        {
+            LiveFrame live;
+            const bool opened = live.open(path);
+            uint8_t px[2 * 3 * 4];
+            for (int i = 0; i < int(sizeof px); ++i) px[i] = uint8_t(i * 7 + 1);
+            live.publish(px, 2, 3, 2.0f, 3);
+            auto readAll = [&] { std::ifstream in(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+            const std::string a = readAll();
+            auto u32 = [](const std::string& b, size_t at) { uint32_t v = 0; std::memcpy(&v, b.data() + at, 4); return v; };
+            float scale = 0; if (a.size() >= 20) std::memcpy(&scale, a.data() + 16, 4);
+            layoutOk = opened && a.size() == 64 + size_t(640) * 1136 * 4 && a.compare(0, 4, "HVF2") == 0 && u32(a, 4) == 2 &&
+                       u32(a, 8) == 2 && u32(a, 12) == 3 && scale == 2.0f && u32(a, 20) == 640u * 1136u * 4u && u32(a, 24) == 3 &&
+                       std::memcmp(a.data() + 64, px, sizeof px) == 0;
+            std::vector<uint8_t> big(size_t(640) * 1200 * 4, 0x5A);
+            live.publish(big.data(), 640, 1200, 2.0f, 1);
+            const std::string b = readAll();
+            grownOk = b.size() == 64 + big.size() && u32(b, 4) == 4 && u32(b, 8) == 640 && u32(b, 12) == 1200 && u32(b, 24) == 1 &&
+                      u32(b, 20) == uint32_t(big.size()) && uint8_t(b[64]) == 0x5A && uint8_t(b.back()) == 0x5A;
+        }
+        std::filesystem::remove(path);
+        check(layoutOk && grownOk, "--frame-shm HVF2 file: header, even sequence per whole frame, pixels, and growth for a larger frame");
     }
 
     // `hvm run --input-file` accel lines: three finite floats in g reach Process::setAcceleration
@@ -11505,6 +11567,24 @@ int runFullSubsystemTests() {
             if (good.second != "<cfg v=2><item name=a & b>'x < y'</item><empty></empty>'<raw>'</cfg>") std::printf("    xml events: %s / %s\n", good.second.c_str(), bad.second.c_str());
             check(good.first && good.second == "<cfg v=2><item name=a & b>'x < y'</item><empty></empty>'<raw>'</cfg>" && !bad.first && bad.second.find("ERROR") != std::string::npos,
                   "NSXMLParser elements / attributes / entities / CDATA / self-closing / mismatched-tag error");
+            // Strings handed to the delegate are autoreleased into the caller's pool, as on iOS: a
+            // delegate that keeps one unretained can still use it after parse returns (Adobe AIR's
+            // extension descriptors), until the caller's pool drains.
+            {
+                uint32_t kept = 0;
+                ObjC::ClassBuilder keep = r.defineClass("HVMTestXMLKeeper", "NSObject");
+                keep.method("parser:foundCharacters:", [&](Ctx& cx) { kept = cx.cpu.r[3]; }, "v@:@@");
+                const ObjC::id keeper = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, keep.cls(), r.selAlloc)), "init"));
+                const uint32_t pool = r.poolPush();
+                const std::string xml = "<ext><platform>iPhone-ARM</platform></ext>";
+                const ObjC::id data = Foundation::makeData(x, xml.data(), uint32_t(xml.size()));
+                const ObjC::id parser = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, r.getClass("NSXMLParser"), r.selAlloc)), "initWithData:", {data}));
+                r.send(cpu, parser, "setDelegate:", {keeper});
+                const bool parsed = uint32_t(r.send(cpu, parser, "parse")) & 0xFF;
+                const bool alive = kept && Foundation::utf8(x, kept) == "iPhone-ARM";
+                r.poolPop(cpu, pool);
+                check(parsed && alive, "NSXMLParser strings outlive parse until the caller's autorelease pool drains");
+            }
         }
         {
             // GCController controllers returns empty array and completion blocks work
@@ -15317,6 +15397,134 @@ int runFullSubsystemTests() {
             call("_mach_port_deallocate", {0x103, thread});
         }
         check(ok, "Mach exception queries preserve grouped thread metadata, swap ABI, isolation and checked output");
+    }
+    // Mach exception delivery (Super Hexagon's Adobe AIR runtime fills PROT_NONE tables from its
+    // exception thread). The faulting side runs on its own thread, as a guest fault does; this
+    // thread plays the app's handler with mach_msg. Message layouts are xnu's exc.defs for 32-bit
+    // ARM: exception_raise_state (2402) is simple, exception_raise (2401) carries thread and task
+    // port descriptors; replies are id + 100 with the RetCode after the NDR record.
+    {
+        ProcessConfig cfg; cfg.homePath = "/tmp/hvm-exception-delivery";
+        Process p(cfg); auto& c = p.mainThread().cpu;
+        c.r[13] = p.heap().allocZeroed(65536) + 65536 - 16;
+        auto call = [&](const char* n, std::initializer_list<uint32_t> a) { return uint32_t(p.callGuest(c, *p.lookupSymbol(n), a)); };
+        const auto b = p.heap().allocZeroed(4096);
+        auto word = [&](unsigned off) { return p.mem().read<uint32_t>(b + off); };
+        bool ok = true;
+        // Darwin's NDR_record: int_rep (byte 4) = 1, little-endian; the rest 0.
+        const auto ndr = p.lookupSymbol("_NDR_record");
+        ok &= ndr.has_value() && p.mem().read<uint32_t>(*ndr) == 0 && p.mem().read<uint32_t>(*ndr + 4) == 1;
+        CPU::Cpu fc{};
+        for (int i = 0; i < 13; ++i) fc.r[i] = 0x1000u + uint32_t(i);
+        fc.r[13] = 0x2000; fc.r[14] = 0x3001; fc.r[15] = 0x4000; fc.thumb = 1;
+        // No handler: not delivered.
+        ok &= !Runtime::deliverMachException(p, fc, 1, 2, 0xDEAD0, false);
+        ok &= call("_mach_port_allocate", {0x103, 1, b + 2048}) == 0;
+        const auto port = word(2048);
+        ok &= call("_mach_port_insert_right", {0x103, port, port, 20}) == 0;
+        // EXC_MASK_BAD_ACCESS, EXCEPTION_STATE, ARM_THREAD_STATE.
+        ok &= call("_task_set_exception_ports", {0x103, 2, port, 2, 1}) == 0;
+        std::atomic<int> handled{-1};
+        std::thread fault([&] { handled = Runtime::deliverMachException(p, fc, 1, 2, 0xDEAD0, false) ? 1 : 0; });
+        // MACH_RCV_MSG | MACH_RCV_TIMEOUT, 2 s.
+        const bool got = call("_mach_msg", {b, 0x102, 0, 1024, port, 2000, 0}) == 0;
+        ok &= got;
+        const uint32_t reply = word(8);
+        // Header: bits = MOVE_SEND_ONCE reply, not complex; size 56 + 17 words; local = handler port.
+        ok &= word(0) == 18 && word(4) == 56 + 68 && reply != 0 && word(12) == port && word(20) == 2402;
+        // NDR, exception, codeCnt, codes, flavor, count, state (pc at word 15, cpsr T bit).
+        ok &= word(24) == 0 && word(28) == 1 && word(32) == 1 && word(36) == 2 && word(40) == 2 && word(44) == 0xDEAD0;
+        ok &= word(48) == 1 && word(52) == 17 && word(56) == 0x1000 && word(56 + 13 * 4) == 0x2000 && word(56 + 15 * 4) == 0x4000 && (word(56 + 16 * 4) & 0x20);
+        // Reply: KERN_SUCCESS with a new pc in ARM state.
+        const uint32_t out = b + 1024;
+        p.mem().write<uint32_t>(out + 0, 18); p.mem().write<uint32_t>(out + 4, 44 + 68);
+        p.mem().write<uint32_t>(out + 8, got ? reply : 0); p.mem().write<uint32_t>(out + 12, 0);
+        p.mem().write<uint32_t>(out + 16, 0); p.mem().write<uint32_t>(out + 20, 2502);
+        p.mem().write<uint32_t>(out + 24, 0); p.mem().write<uint32_t>(out + 28, 1);
+        p.mem().write<uint32_t>(out + 32, 0); p.mem().write<uint32_t>(out + 36, 1); p.mem().write<uint32_t>(out + 40, 17);
+        for (int i = 0; i < 17; ++i) p.mem().write<uint32_t>(out + 44 + 4 * uint32_t(i), i == 15 ? 0x5678u : i == 16 ? 0x10u : 0x1000u + uint32_t(i));
+        ok &= call("_mach_msg", {out, 1, 44 + 68, 0, 0, 0, 0}) == 0;
+        fault.join();
+        ok &= handled == 1 && fc.r[15] == 0x5678 && fc.thumb == 0;
+        // EXCEPTION_DEFAULT: complex, two PORT_SEND descriptors (thread, task); a declining reply
+        // (KERN_FAILURE) leaves the fault to the signal handlers.
+        ok &= call("_task_set_exception_ports", {0x103, 2, port, 1, 0}) == 0;
+        handled = -1;
+        std::thread fault2([&] { handled = Runtime::deliverMachException(p, fc, 1, 1, 0x10, false) ? 1 : 0; });
+        const bool got2 = call("_mach_msg", {b, 0x102, 0, 1024, port, 2000, 0}) == 0;
+        ok &= got2 && word(0) == (18u | 0x80000000u) && word(4) == 76 && word(20) == 2401 && word(24) == 2;
+        ok &= word(28) == p.currentThread().id + 0x1000 && word(36) == (17u << 16) && word(40) == 0x103 && word(48) == (17u << 16);
+        ok &= word(56) == 1 && word(60) == 1 && word(64) == 2 && word(68) == 1 && word(72) == 0x10;
+        p.mem().write<uint32_t>(out + 0, 18); p.mem().write<uint32_t>(out + 4, 36);
+        p.mem().write<uint32_t>(out + 8, got2 ? word(8) : 0); p.mem().write<uint32_t>(out + 20, 2501);
+        p.mem().write<uint32_t>(out + 32, 5);
+        ok &= call("_mach_msg", {out, 1, 36, 0, 0, 0, 0}) == 0;
+        fault2.join();
+        ok &= handled == 0;
+        call("_task_set_exception_ports", {0x103, 2, 0, 0, 0});
+        call("_mach_port_destroy", {0x103, port});
+        // thread_get_state(ARM_EXCEPTION_STATE) on a thread stopped in a fault: EXC_BAD_ACCESS, the
+        // fault status and the address; zero when no exception is pending.
+        // Asked from another thread (the handler's), as a running thread is never stopped in a fault.
+        const auto self = call("_mach_thread_self", {});
+        const auto stack2 = p.heap().allocZeroed(65536) + 65536 - 16;
+        auto askFromHandler = [&] {
+            uint32_t rc = 0xFFFFFFFFu;
+            std::thread handler([&] {
+                CPU::Cpu hc{};
+                hc.r[13] = stack2;
+                rc = uint32_t(p.callGuest(hc, *p.lookupSymbol("_thread_get_state"), {self, 3, b + 3008, b + 3000}));
+            });
+            handler.join();
+            return rc;
+        };
+        p.mem().write<uint32_t>(b + 3000, 3);
+        ok &= askFromHandler() == 0 && word(3000) == 3 && word(3008) == 0 && word(3016) == 0;
+        const auto savedExit = c.exit; const auto savedInfo = c.exit_info;
+        c.exit = CPU::Exit::MemFault; c.exit_info = 0x103641f8;
+        p.mem().write<uint32_t>(b + 3000, 3);
+        const bool stateOk = askFromHandler() == 0;
+        c.exit = savedExit; c.exit_info = savedInfo;
+        ok &= stateOk && word(3008) == 1 && word(3016) == 0x103641f8;
+        check(ok, "Mach exception delivery: kernel-format requests, state and default replies, declined faults fall through");
+    }
+    // PROT_NONE mappings are inaccessible on whole host pages; MAP_FIXED commits inside a
+    // reservation are readable again and zeroed; munmap of what was mapped gives it back even
+    // when the heap rounded the block up.
+    {
+        ProcessConfig cfg; cfg.homePath = "/tmp/hvm-mmap-prot-none";
+        Process p(cfg); auto& c = p.mainThread().cpu;
+        c.r[13] = p.heap().allocZeroed(65536) + 65536 - 16;
+        auto call = [&](const char* n, std::initializer_list<uint32_t> a) { return uint32_t(p.callGuest(c, *p.lookupSymbol(n), a)); };
+        bool ok = true;
+        const uint32_t hostPage = uint32_t(std::max<size_t>(p.mem().hostPageSize(), 4096));
+        const uint32_t table = call("_mmap", {0, 0x504, 0, 0x1001, 0xFFFFFFFFu, 0, 0});   // MAP_ANON | MAP_SHARED, PROT_NONE
+        ok &= table != 0xFFFFFFFFu && (table % hostPage) == 0 && p.mem().protAt(table) == Memory::kProtReserved;
+        // munmap of what was mapped: the range is gone (no longer mapped at all).
+        ok &= call("_munmap", {table, 0x504}) == 0 && !p.mem().isMapped(table);
+        const uint32_t reserve = call("_mmap", {0, 0x200000, 0, 0x1002, 0xFFFFFFFFu, 0, 0});    // MAP_ANON | MAP_PRIVATE
+        ok &= reserve != 0xFFFFFFFFu && p.mem().protAt(reserve + 0x100000) == Memory::kProtReserved;
+        // A reservation asked for right after it is granted there (Adobe AIR grows its heap this way).
+        const uint32_t next = call("_mmap", {reserve + 0x200000, 0x200000, 0, 0x1002, 0xFFFFFFFFu, 0, 0});
+        ok &= next == reserve + 0x200000;
+        // An address already in use is not granted; another range is.
+        const uint32_t taken = call("_mmap", {reserve, 0x10000, 0, 0x1002, 0xFFFFFFFFu, 0, 0});
+        ok &= taken != 0xFFFFFFFFu && taken != reserve && (taken >= reserve + 0x400000 || taken + 0x10000 <= reserve);
+        ok &= call("_munmap", {next, 0x200000}) == 0 && !p.mem().isMapped(next) && call("_munmap", {taken, 0x10000}) == 0;
+        ok &= call("_mmap", {reserve + 0x20000, 0x20000, 3, 0x1012, 0xFFFFFFFFu, 0, 0}) == reserve + 0x20000;   // | MAP_FIXED, RW
+        ok &= p.mem().protAt(reserve + 0x20000) == Memory::kProtRW && p.mem().read<uint32_t>(reserve + 0x30000) == 0;
+        p.mem().write<uint32_t>(reserve + 0x30000, 0x1234);
+        ok &= call("_mmap", {reserve + 0x20000, 0x20000, 0, 0x1012, 0xFFFFFFFFu, 0, 0}) == reserve + 0x20000;   // decommit
+        ok &= p.mem().protAt(reserve + 0x30000) == Memory::kProtReserved && p.mem().read<uint32_t>(reserve + 0x30000) == 0;
+        // A heap-backed mapping (with access, no address asked for) is freed when the range covers
+        // what was mapped, even though the heap rounded the block up.
+        const uint32_t plain = call("_mmap", {0, 0x30000, 3, 0x1002, 0xFFFFFFFFu, 0, 0});
+        ok &= plain != 0xFFFFFFFFu && p.heap().blockSize(plain) >= 0x30000;
+        ok &= call("_munmap", {plain, 0x30000}) == 0 && p.heap().blockSize(plain) == 0;
+        // Part of a reservation can be given back; the rest stays.
+        ok &= call("_munmap", {reserve, 0x100000}) == 0 && !p.mem().isMapped(reserve) && p.mem().isMapped(reserve + 0x100000);
+        ok &= call("_munmap", {reserve + 0x100000, 0x100000}) == 0 && !p.mem().isMapped(reserve + 0x100000);
+        check(ok, "mmap PROT_NONE reservations fault on whole host pages, honour free addresses, MAP_FIXED recommits and decommits, munmap gives back what was mapped");
     }
     check(runNSStringSearchTests() == 0, "bounded character-set search contract");
     check(runLegacyGlyphTests() == 0, "legacy CGContext glyph outlines and ABI");

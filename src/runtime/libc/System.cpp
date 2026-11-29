@@ -372,6 +372,26 @@ int32_t s_uname(Ctx& x, GuestPtr u) {
 
 // ---------------------------------------------------------------- dyld ---
 
+// getsectdata(segname, sectname, &size): the main executable's section at its address in the
+// file (callers add _dyld_get_image_vmaddr_slide), and its size; NULL when there is no such section.
+// Adobe AIR finds its embedded ActionScript this way.
+uint32_t d_getsectdata(Ctx& x, GuestPtr seg, GuestPtr sect, GuestPtr size) {
+    const auto& img = x.proc.image();
+    const auto* s = img.findSection(x.proc.readCString(seg).c_str(), x.proc.readCString(sect).c_str());
+    if (!s) return 0;
+    if (size) x.mem.write<uint32_t>(size, s->size);
+    return s->addr - img.slide;
+}
+// getsectiondata(header, segname, sectname, &size): the section's address in memory (slid).
+// Only the main executable is a loaded Mach-O image here.
+uint32_t d_getsectiondata(Ctx& x, GuestPtr header, GuestPtr seg, GuestPtr sect, GuestPtr size) {
+    const auto& img = x.proc.image();
+    if (header != img.headerAddr) return 0;
+    const auto* s = img.findSection(x.proc.readCString(seg).c_str(), x.proc.readCString(sect).c_str());
+    if (!s) return 0;
+    if (size) x.mem.write<uint32_t>(size, s->size);
+    return s->addr;
+}
 uint32_t d_image_count(Ctx&) { return 1; }
 uint32_t d_image_header(Ctx& x, uint32_t i) { return i == 0 ? x.proc.image().headerAddr : 0; }
 uint32_t d_image_name(Ctx& x, uint32_t i) { return i == 0 ? x.proc.internCString(x.proc.guestExecutablePath()) : 0; }
@@ -885,6 +905,12 @@ int32_t f_closedir(Ctx& x, GuestPtr h) {
 
 // ------------------------------------------------------------------ mmap ---
 
+// Size of each mapping mmap made in the heap, by address, for munmap.
+struct MmapBlocks {
+    explicit MmapBlocks(Process&) {}
+    std::mutex mu;
+    std::unordered_map<uint32_t, uint32_t> size;
+};
 uint32_t m_mmap(Ctx& x, GuestPtr addr, uint32_t len, int32_t prot, uint32_t flags, int32_t fd, int64_t off) {
     if (!len) { setErrno(x, EINVAL); return 0xFFFFFFFFu; }
     const uint32_t sz = (len + 4095u) & ~4095u;
@@ -895,30 +921,78 @@ uint32_t m_mmap(Ctx& x, GuestPtr addr, uint32_t len, int32_t prot, uint32_t flag
             return 0xFFFFFFFFu;
         }
         x.mem.map(addr, sz, Memory::kProtRW);
-        if (!(flags & 0x1000) && fd >= 0) {
+        x.proc.heap().claimRegion(addr, sz);   // inside the reservation area: keep it marked used
+        const bool anon = (flags & 0x1000) || fd < 0;
+        if (!anon) {
             const ssize_t r = ::pread(fd, x.mem.host(addr), len, off_t(off));
             if (r < 0) return failD<uint32_t>(x, 0xFFFFFFFFu);
         } else if (prot != 0) {
             std::memset(x.mem.host(addr), 0, sz);
+        } else {
+            // MAP_FIXED | MAP_ANON with PROT_NONE: the range stays reserved but inaccessible (how
+            // runtimes give pages back inside a reservation). Its old contents are gone.
+            std::memset(x.mem.host(addr), 0, sz);
+            x.mem.protect(addr, sz, Memory::kProtNone);
         }
         return addr;
     }
-    const uint32_t align = len >= 65536u ? 65536u : 4096u;
-    const uint32_t a = x.proc.heap().allocAligned(sz ? sz : 4096u, align);
+    // An anonymous mapping with no access (a reservation, guard area or a table a runtime fills
+    // on first touch from its fault handler) gets whole host pages, so the protection holds on
+    // the phone's 16 KB pages too: a host page shared with ordinary memory gets their union.
+    const bool anon = (flags & 0x1000) || fd < 0;
+    const bool noAccess = anon && (prot & 7) == 0;
+    const uint32_t hostPage = uint32_t(std::max<size_t>(x.mem.hostPageSize(), 4096));
+    // Reservations and requests for an address go to the reservation area, where the address
+    // asked for is granted when it is free, as the kernel does: Adobe AIR grows its garbage-
+    // collected heap by reserving the range right after its previous one and needs it to be
+    // contiguous. When the area is full (or malloc already uses it) the heap serves the mapping.
+    if (anon && (noAccess || addr != 0)) {
+        const uint32_t regionSize = (sz + hostPage - 1) & ~(hostPage - 1);
+        if (const uint32_t r = x.proc.heap().mapRegion(addr, regionSize)) {
+            if (noAccess) x.mem.protect(r, regionSize, Memory::kProtNone);
+            return r;
+        }
+    }
+    const uint32_t mapSize = noAccess ? (sz + hostPage - 1) & ~(hostPage - 1) : sz;
+    uint32_t align = len >= 65536u ? 65536u : 4096u;
+    if (noAccess) align = std::max(align, hostPage);
+    const uint32_t a = x.proc.heap().allocAligned(mapSize, align);
     if (!a) {
         setErrno(x, ENOMEM);
         return 0xFFFFFFFFu;
     }
-    std::memset(x.mem.host(a), 0, sz ? sz : 4096u);
-    if (!(flags & 0x1000) && fd >= 0) {   // file mapping: read the contents (private copy)
+    std::memset(x.mem.host(a), 0, mapSize);
+    if (!anon) {   // file mapping: read the contents (private copy)
         const ssize_t r = ::pread(fd, x.mem.host(a), len, off_t(off));
         if (r < 0) { x.proc.heap().free(a); return failD<uint32_t>(x, 0xFFFFFFFFu); }
     }
+    {
+        auto& mb = x.proc.service<MmapBlocks>();
+        std::lock_guard<std::mutex> lk(mb.mu);
+        mb.size[a] = sz;   // what the guest mapped, in its 4 KB pages
+    }
+    if (noAccess) x.mem.protect(a, mapSize, Memory::kProtNone);
     return a;
 }
 int32_t m_munmap(Ctx& x, GuestPtr a, uint32_t len) {
+    if (x.proc.heap().unmapRegion(a, len)) return 0;   // the reservation area: any part of a region
+    // A mapping is given back when the range covers what was mapped there (the heap may have
+    // rounded the block up, so its block size can be larger than the mapping). Smaller pieces
+    // of a mapping stay committed.
+    const uint64_t pages = (uint64_t(len) + 4095u) & ~uint64_t(4095u);   // munmap works on whole pages
+    uint32_t mapped = 0;
+    {
+        auto& mb = x.proc.service<MmapBlocks>();
+        std::lock_guard<std::mutex> lk(mb.mu);
+        if (auto it = mb.size.find(a); it != mb.size.end()) mapped = it->second;
+        if (mapped && pages >= mapped) mb.size.erase(a);
+    }
     const uint32_t bsz = x.proc.heap().blockSize(a);
-    if (bsz && len >= bsz) x.proc.heap().free(a);
+    if (!bsz) return 0;
+    if ((mapped && pages >= mapped) || len >= bsz) {
+        x.mem.protect(a, bsz, Memory::kProtRW);   // the heap reuses the block: no leftover guard pages
+        x.proc.heap().free(a);
+    }
     return 0;
 }
 int32_t m_ok3(Ctx&, GuestPtr, uint32_t, int32_t) { return 0; }
@@ -988,6 +1062,13 @@ struct HandledFault {
 // Runs the app's SIGSEGV (or SIGBUS) handler for a fault on `c`; true when the
 // handler returned and the thread continues from the context it left.
 bool deliverGuestFault(Process& p, CPU::Cpu& c) {
+    // Darwin offers a fault to the Mach exception handler first (thread, then task); only when
+    // there is none, or it declines, does the BSD signal follow.
+    if (!p.isAndroid()) {
+        const uint32_t addr = c.exit_info;
+        // EXC_BAD_ACCESS; code: KERN_PROTECTION_FAILURE for a mapped page, KERN_INVALID_ADDRESS otherwise.
+        if (deliverMachException(p, c, 1, p.mem().isMapped(addr) ? 2u : 1u, addr, false)) return true;
+    }
     thread_local int depth = 0;
     thread_local uint32_t lastPc = 0, lastAddr = 0, repeats = 0;
     int sig = 11;
@@ -1370,6 +1451,8 @@ void registerLibcSystem(Process& p) {
     p.def<&s_uname>("_uname");
     p.def<&d_image_count>("__dyld_image_count");
     p.def<&d_image_header>("__dyld_get_image_header");
+    supportDef<&d_getsectdata>(p, "_getsectdata", SupportStatus::Real, "main executable section: address in the file and size");
+    supportDef<&d_getsectiondata>(p, "_getsectiondata", SupportStatus::Real, "section of the main executable's loaded image: address and size");
     p.def<&d_image_name>("__dyld_get_image_name");
     p.def<&d_image_slide>("__dyld_get_image_vmaddr_slide");
     p.def<&d_register_add_image>("__dyld_register_func_for_add_image");
@@ -1419,7 +1502,8 @@ void registerLibcSystem(Process& p) {
     for (const char* n : {"_readdir", "_readdir$INODE64"}) p.def<&f_readdir>(n);
     for (const char* n : {"_closedir", "_closedir$UNIX2003"}) p.def<&f_closedir>(n);
     p.def<&m_mmap>("_mmap");
-    p.def<&m_munmap>("_munmap");
+    supportDef<&m_munmap>(p, "_munmap", SupportStatus::Approx,
+        "Gives back reservation-area pages exactly; elsewhere frees a mapping when the range covers all of it (smaller pieces stay committed)");
     p.def<&m_mprotect>("_mprotect");
     supportDef<&m_ok3>(p, "_madvise", SupportStatus::Stub,
         "Returns success without applying a memory advice policy");
@@ -1465,7 +1549,10 @@ void registerLibcSystem(Process& p) {
     p.defineData("_vm_page_size", [&] { const uint32_t c = p.allocStatic(4); p.mem().write<uint32_t>(c, 4096); return c; }());
     p.defineData("_vm_page_mask", [&] { const uint32_t c = p.allocStatic(4); p.mem().write<uint32_t>(c, 4095); return c; }());
     p.defineData("_vm_page_shift", [&] { const uint32_t c = p.allocStatic(4); p.mem().write<uint32_t>(c, 12); return c; }());
-    p.defineData("_NDR_record", [&] { const uint32_t c = p.allocStatic(8); p.mem().write<uint64_t>(c, 0); return c; }());
+    // Darwin's NDR_record: mig_vers, if_vers, reserved1, mig_encoding = 0; int_rep = 1 (little-endian);
+    // char_rep, float_rep, reserved2 = 0. MIG code compares a message's NDR with this record and
+    // byte-swaps every integer when they differ.
+    p.defineData("_NDR_record", [&] { const uint32_t c = p.allocStatic(8); p.mem().write<uint64_t>(c, 0x0000000100000000ull); return c; }());
 }
 
 } // namespace Hydrogen::Runtime

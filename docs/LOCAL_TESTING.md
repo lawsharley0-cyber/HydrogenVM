@@ -25,9 +25,22 @@ through `wslpath`. The launchers are local workstation files, not bundled IPAs.
 Click and hold the left mouse button to touch/drag. Input is mapped from the
 resizable, letterboxed window to the guest's screen points. Type into a focused
 guest text field; Backspace and Return follow its original input delegate.
-Press **Ctrl+S** to save a screenshot, **Ctrl+B** to background the guest,
-**Ctrl+F** to foreground it, and **Esc**
-or close the window to request graceful save/stop. Relaunch with the same launcher
+Press **Ctrl+S** to save a screenshot, **Ctrl+R** to zip the session (logs,
+report, screenshots; not captured audio) as `<session>-report.zip` for a bug
+report, **Ctrl+B** to background the guest, **Ctrl+F** to foreground it, and **Esc**
+or close the window to request graceful save/stop.
+
+`tools/desktop.py --app` takes an `.ipa` or an Android `.apk` (`.xapk`, `.apks`,
+`.apkm`; `--ipa` still works). It runs the game the way the iPhone app does:
+phone mode (16 KB pages, the phone's memory limit, GLES1 emulation) and the GPU
+path. When the machine has no host OpenGL ES it says so and restarts with the
+software renderer. `--software` and `--no-phone` turn those off; the pinned Clash
+workflow keeps its own settings. The picture arrives through `--frame-shm` at the
+game's own rate (the window caption shows frames per second), and a landscape game
+is shown turned upright, with touches mapped back by the same table as the iPhone
+and Android apps (`app/HydrogenVM/PlayerGeometry.swift`). An APK sandbox is found
+by the APK's checksum; a new APK is imported into a staging folder first, so an
+existing sandbox and its saves are never replaced. Relaunch with the same launcher
 to reuse the sandbox. Guest audio now plays through the shared 44.1 kHz stereo
 mixer and SDL. On Ubuntu/WSLg install `libpulse0` (`sudo apt-get install libpulse0`);
 the viewer selects PulseAudio when `PULSE_SERVER` is set. Device initialization
@@ -104,9 +117,15 @@ or WSLg is needed for the visible window; automation can use
 `SDL_VIDEODRIVER=dummy` and run `tools/desktop.py` with `--seconds` and
 `--exit-on-stop`. Its optional `--tap X,Y@seconds` exercises the live input bridge.
 
-The CLI preview interface uses `--frame-file` and `--input-file`. Preview frames
-are atomic replacements at up to 10 Hz: `HVF1`, little-endian uint32 width/height,
-float32 screen scale, and RGBA bytes. The regular input file receives newline
+The CLI preview interface uses `--frame-shm` (or the older `--frame-file`) and
+`--input-file`. `--frame-shm PATH` maps PATH (the viewer puts it in `/dev/shm`) and
+rewrites it on every presented frame: `HVF2`, a sequence number that is odd while a
+frame is being written, little-endian uint32 width/height, float32 screen scale,
+uint32 pixel capacity and UIKit interface orientation, then RGBA from byte 64
+(`tests/runner/LiveFrame.hpp`; the reader is `tools/desktop_frames.py`). A reader
+copies the frame and accepts it when the sequence was even and unchanged. `--frame-file`
+previews are atomic replacements at up to 10 Hz: `HVF1`, little-endian uint32
+width/height, float32 screen scale, and RGBA bytes. The regular input file receives newline
 commands `touch PHASE X Y [FINGER]`, `accel X Y Z`, `background`, `foreground`, or `stop`. Phases are
 0 down, 1 move, 3 up, and 4 cancel. FINGER (0-10, default 1) names the finger, so two
 fingers can be down at once (hold a move button with one, look around with another).

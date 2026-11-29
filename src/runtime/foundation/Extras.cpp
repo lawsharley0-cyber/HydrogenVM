@@ -327,7 +327,8 @@ bool xml_parse(Ctx& x, id self, SEL) {
     if (responds("parserDidStartDocument:")) r.send(x.cpu, d, "parserDidStartDocument:", {self});
     std::vector<std::string> stack;
     size_t i = 0;
-    const uint32_t pool = r.poolPush();
+    // Strings and dictionaries handed to the delegate are autoreleased into the caller's pool, as on
+    // iOS: delegates keep them unretained until parse returns (Adobe AIR's extension descriptors).
     auto emitText = [&](const std::string& t) {
         if (t.empty() || !hasChars) return;
         r.send(x.cpu, d, "parser:foundCharacters:", {self, makeString(x, decodeEntities(t))});
@@ -341,19 +342,19 @@ bool xml_parse(Ctx& x, id self, SEL) {
         if (lt > i && !stack.empty()) emitText(s.substr(i, lt - i));
         if (s.compare(lt, 4, "<!--") == 0) {
             const size_t e = s.find("-->", lt + 4);
-            if (e == std::string::npos) { pos(lt); r.poolPop(x.cpu, pool); return fail(5, "Unterminated comment"); }
+            if (e == std::string::npos) { pos(lt); return fail(5, "Unterminated comment"); }
             if (hasComment) r.send(x.cpu, d, "parser:foundComment:", {self, makeString(x, s.substr(lt + 4, e - lt - 4))});
             i = e + 3;
         } else if (s.compare(lt, 9, "<![CDATA[") == 0) {
             const size_t e = s.find("]]>", lt + 9);
-            if (e == std::string::npos) { pos(lt); r.poolPop(x.cpu, pool); return fail(63, "Unterminated CDATA section"); }
+            if (e == std::string::npos) { pos(lt); return fail(63, "Unterminated CDATA section"); }
             const std::string body = s.substr(lt + 9, e - lt - 9);
             if (hasCData) r.send(x.cpu, d, "parser:foundCDATA:", {self, makeData(x, body.data(), uint32_t(body.size()))});
             else if (hasChars) r.send(x.cpu, d, "parser:foundCharacters:", {self, makeString(x, body)});
             i = e + 3;
         } else if (s.compare(lt, 2, "<?") == 0) {
             const size_t e = s.find("?>", lt + 2);
-            if (e == std::string::npos) { pos(lt); r.poolPop(x.cpu, pool); return fail(4, "Unterminated processing instruction"); }
+            if (e == std::string::npos) { pos(lt); return fail(4, "Unterminated processing instruction"); }
             i = e + 2;
         } else if (s.compare(lt, 2, "<!") == 0) {   // DOCTYPE (with an optional internal subset)
             int depth = 0;
@@ -366,10 +367,10 @@ bool xml_parse(Ctx& x, id self, SEL) {
             i = k + 1;
         } else if (s.compare(lt, 2, "</") == 0) {
             const size_t e = s.find('>', lt);
-            if (e == std::string::npos) { pos(lt); r.poolPop(x.cpu, pool); return fail(76, "Unterminated end tag"); }
+            if (e == std::string::npos) { pos(lt); return fail(76, "Unterminated end tag"); }
             std::string name = s.substr(lt + 2, e - lt - 2);
             while (!name.empty() && std::isspace(uint8_t(name.back()))) name.pop_back();
-            if (stack.empty() || stack.back() != name) { pos(lt); r.poolPop(x.cpu, pool); return fail(76, "Tag mismatch: </" + name + ">"); }
+            if (stack.empty() || stack.back() != name) { pos(lt); return fail(76, "Tag mismatch: </" + name + ">"); }
             stack.pop_back();
             if (hasEnd) r.send(x.cpu, d, "parser:didEndElement:namespaceURI:qualifiedName:", {self, makeString(x, name), 0, 0});
             i = e + 1;
@@ -378,12 +379,12 @@ bool xml_parse(Ctx& x, id self, SEL) {
             size_t k = lt + 1;
             while (k < s.size() && !std::isspace(uint8_t(s[k])) && s[k] != '>' && s[k] != '/') ++k;
             const std::string name = s.substr(lt + 1, k - lt - 1);
-            if (name.empty()) { pos(lt); r.poolPop(x.cpu, pool); return fail(68, "Invalid start tag"); }
+            if (name.empty()) { pos(lt); return fail(68, "Invalid start tag"); }
             std::vector<std::pair<id, id>> attrs;
             bool selfClose = false;
             for (;;) {
                 while (k < s.size() && std::isspace(uint8_t(s[k]))) ++k;
-                if (k >= s.size()) { pos(lt); r.poolPop(x.cpu, pool); return fail(73, "Unterminated start tag"); }
+                if (k >= s.size()) { pos(lt); return fail(73, "Unterminated start tag"); }
                 if (s[k] == '>') { ++k; break; }
                 if (s[k] == '/' && k + 1 < s.size() && s[k + 1] == '>') { selfClose = true; k += 2; break; }
                 size_t a = k;
@@ -397,7 +398,7 @@ bool xml_parse(Ctx& x, id self, SEL) {
                     if (k < s.size() && (s[k] == '"' || s[k] == '\'')) {
                         const char q = s[k];
                         const size_t e = s.find(q, k + 1);
-                        if (e == std::string::npos) { pos(k); r.poolPop(x.cpu, pool); return fail(38, "Unterminated attribute value"); }
+                        if (e == std::string::npos) { pos(k); return fail(38, "Unterminated attribute value"); }
                         av = s.substr(k + 1, e - k - 1);
                         k = e + 1;
                     } else {
@@ -415,7 +416,7 @@ bool xml_parse(Ctx& x, id self, SEL) {
             i = k;
         }
     }
-    r.poolPop(x.cpu, pool);
+   
     if (p.aborted) return fail(512, "Parsing aborted by the delegate");
     if (!stack.empty()) { pos(s.size()); return fail(5, "Unexpected end of document: <" + stack.back() + "> isn't closed"); }
     if (responds("parserDidEndDocument:")) r.send(x.cpu, d, "parserDidEndDocument:", {self});
