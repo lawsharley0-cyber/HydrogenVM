@@ -1,0 +1,73 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild -xctestrun /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/ColdStartPrompt_iphonesimulator26.5-arm64.xctestrun -destination "platform=iOS Simulator,id=7F81FA48-EEA2-44A5-AC62-55FB6DDF82EA" -parallel-testing-enabled NO -resultBundlePath build/cold-start-diagnostics/confirmation-2-1.xcresult test-without-building
+
+2026-11-30 23:36:32.698 xcodebuild[63681:160413] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+Writing result bundle at path:
+	/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-diagnostics/confirmation-2-1.xcresult
+
+2026-11-30 23:36:32.716 xcodebuild[63681:160413] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:iOS Simulator, arch:arm64, id:7F81FA48-EEA2-44A5-AC62-55FB6DDF82EA, OS:26.5, name:iPhone 17 Pro }
+{ platform:iOS Simulator, arch:x86_64, id:7F81FA48-EEA2-44A5-AC62-55FB6DDF82EA, OS:26.5, name:iPhone 17 Pro }
+2026-11-30 23:36:35.537 xcodebuild[63681:160413] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-11-30 23:36:39.756798+0000 ColdStartPromptUITests-Runner[63708:160772] [Default] Running tests...
+2026-11-30 23:36:39.834099+0000 ColdStartPromptUITests-Runner[63708:160994] [General] Failed to send CA Event for app launch measurements for ca_event_type: 0 event_name: com.apple.app_launch_measurement.FirstFramePresentationMetric
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'All tests' started at 2026-11-30 23:36:40.741.
+Test Suite 'ColdStartPromptUITests.xctest' started at 2026-11-30 23:36:40.741.
+Test Suite 'ColdStartPromptUITests' started at 2026-11-30 23:36:40.742.
+Test Case '-[ColdStartPromptUITests.ColdStartPromptUITests testAcceptSystemOpenConfirmation]' started.
+    t =     0.00s Start Test at 2026-11-30 23:36:40.743
+    t =     0.04s Set Up
+2026-11-30 23:36:40.785496+0000 ColdStartPromptUITests-Runner[63708:160998] [General] Failed to send CA Event for app launch measurements for ca_event_type: 1 event_name: com.apple.app_launch_measurement.ExtendedLaunchMetrics
+    t =     0.05s Waiting 10.0s for Alert (First Match) to exist
+objc[63708]: Class UIAccessibilityLoaderWebShared is implemented in both /Library/Developer/CoreSimulator/Volumes/iOS_23F77/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebCore.axbundle/WebCore (0x10912c310) and /Library/Developer/CoreSimulator/Volumes/iOS_23F77/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebKit.axbundle/WebKit (0x108b48398). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+    t =     1.05s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     1.06s         Checking existence of `Alert (First Match)`
+    t =     1.10s         Capturing element debug description
+    t =     2.12s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     2.12s         Checking existence of `Alert (First Match)`
+    t =     2.16s         Capturing element debug description
+    t =     3.05s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     3.05s         Checking existence of `Alert (First Match)`
+    t =     3.21s         Capturing element debug description
+    t =     4.05s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     4.06s         Checking existence of `Alert (First Match)`
+    t =     4.12s         Capturing element debug description
+    t =     5.05s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     5.06s         Checking existence of `Alert (First Match)`
+    t =     5.11s         Capturing element debug description
+    t =     6.05s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     6.05s         Checking existence of `Alert (First Match)`
+    t =     6.12s         Capturing element debug description
+    t =     7.07s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     7.07s         Checking existence of `Alert (First Match)`
+    t =     7.11s         Capturing element debug description
+    t =     8.05s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     8.05s         Checking existence of `Alert (First Match)`
+    t =     8.11s         Capturing element debug description
+    t =     9.05s     Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =     9.06s         Checking existence of `Alert (First Match)`
+    t =     9.17s         Capturing element debug description
+    t =    10.15s     Checking existence of `Alert (First Match)`
+    t =    10.69s Collecting debug information to assist test failure triage
+    t =    10.69s     Requesting snapshot of accessibility hierarchy for app with pid 21149
+    t =    10.88s Wait for com.lfull.HydrogenVM to become Running Foreground
+    t =    10.88s Tear Down
+Test Case '-[ColdStartPromptUITests.ColdStartPromptUITests testAcceptSystemOpenConfirmation]' passed (10.961 seconds).
+Test Suite 'ColdStartPromptUITests' passed at 2026-11-30 23:36:51.708.
+	 Executed 1 test, with 0 failures (0 unexpected) in 10.961 (10.966) seconds
+Test Suite 'ColdStartPromptUITests.xctest' passed at 2026-11-30 23:36:51.712.
+	 Executed 1 test, with 0 failures (0 unexpected) in 10.961 (10.971) seconds
+Test Suite 'All tests' passed at 2026-11-30 23:36:51.713.
+	 Executed 1 test, with 0 failures (0 unexpected) in 10.961 (10.972) seconds
+2026-11-30 23:36:52.225 xcodebuild[63681:160413] [MT] IDETestOperationsObserverDebug: 16.668 elapsed -- Testing started completed.
+2026-11-30 23:36:52.225 xcodebuild[63681:160413] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-11-30 23:36:52.225 xcodebuild[63681:160413] [MT] IDETestOperationsObserverDebug: 16.668 sec, +16.668 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-diagnostics/confirmation-2-1.xcresult
+
+** TEST EXECUTE SUCCEEDED **
+
+Testing started
