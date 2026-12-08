@@ -1,0 +1,4 @@
+[hvm-batch-start] starting headless batch test for 1 apps
+IOSurfaceClientSetSurfaceNotify failed e00002c7
+[hvm-batch-exit] batch test finished with 2 results
+com.lfull.HydrogenVM: 65281

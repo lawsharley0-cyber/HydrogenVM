@@ -1,9 +1,9 @@
 Command line invocation:
-    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild -project tools/tests/swiftui/SaveEditorHarness.xcodeproj -scheme ColdStartPrompt -configuration Debug -destination "platform=iOS Simulator,id=7F81FA48-EEA2-44A5-AC62-55FB6DDF82EA" -derivedDataPath /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts build-for-testing
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild -project tools/tests/swiftui/SaveEditorHarness.xcodeproj -scheme ColdStartPrompt -configuration Debug -destination "platform=iOS Simulator,id=8670E6AF-5319-4748-8377-A0562972F623" -derivedDataPath /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts build-for-testing
 
 --- xcodebuild: WARNING: Using the first of multiple matching destinations:
-{ platform:iOS Simulator, arch:arm64, id:7F81FA48-EEA2-44A5-AC62-55FB6DDF82EA, OS:26.5, name:iPhone 17 Pro }
-{ platform:iOS Simulator, arch:x86_64, id:7F81FA48-EEA2-44A5-AC62-55FB6DDF82EA, OS:26.5, name:iPhone 17 Pro }
+{ platform:iOS Simulator, arch:arm64, id:8670E6AF-5319-4748-8377-A0562972F623, OS:26.5, name:iPhone 17 Pro }
+{ platform:iOS Simulator, arch:x86_64, id:8670E6AF-5319-4748-8377-A0562972F623, OS:26.5, name:iPhone 17 Pro }
 ComputePackagePrebuildTargetDependencyGraph
 
 Prepare packages
@@ -31,8 +31,8 @@ ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/X
 
 ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
 
-Build description signature: 5d34b495276f1c8aa3ecbc7a7df70b25
-Build description path: /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/XCBuildData/5d34b495276f1c8aa3ecbc7a7df70b25.xcbuilddata
+Build description signature: 2dee1294b7b43c956c9a7e966d4de880
+Build description path: /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/XCBuildData/2dee1294b7b43c956c9a7e966d4de880.xcbuilddata
 ClangStatCache /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/SaveEditorHarness.xcodeproj
     /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -o /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache
@@ -45,13 +45,13 @@ CreateBuildDirectory /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-p
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/SaveEditorHarness.xcodeproj
     builtin-create-build-directory /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex
 
-WriteAuxiliaryFile /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness-21687b912146cd04356439338194737b-VFS-iphonesimulator/all-product-headers.yaml
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/SaveEditorHarness.xcodeproj
-    write-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness-21687b912146cd04356439338194737b-VFS-iphonesimulator/all-product-headers.yaml
-
 CreateBuildDirectory /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/SaveEditorHarness.xcodeproj
     builtin-create-build-directory /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator
+
+WriteAuxiliaryFile /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness-21687b912146cd04356439338194737b-VFS-iphonesimulator/all-product-headers.yaml
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/SaveEditorHarness.xcodeproj
+    write-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness-21687b912146cd04356439338194737b-VFS-iphonesimulator/all-product-headers.yaml
 
 CreateBuildDirectory /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/SaveEditorHarness.xcodeproj
@@ -234,39 +234,39 @@ SwiftDriver SaveEditorHarness normal arm64 com.apple.xcode.tools.swift.compiler 
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_stdbool-CEAHHUCT15J26H0NIAX3YU44R.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/ptrcheck-1QY3MQSM0QZ5G51YT0T2ODWXL.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_stdarg-7KNFZXN3KJEA0BO9NS95BFJX0.pcm
-
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_stddef-9AMP7TKNFNKWAWMH0VLSCTGF5.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_float-EGZA4BL84JFFLARVXB5UV8KJW.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/ptrauth-8I9O25GT8FGMMJ413BRBGXOQF.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/ptrcheck-1QY3MQSM0QZ5G51YT0T2ODWXL.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_AvailabilityInternal-5LREUD2W8XXZ8Z38FFQTKK1GQ.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/DeveloperToolsSupport-6N8FAXRQYCONA2YQVLO1G27IY.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/ptrauth-8I9O25GT8FGMMJ413BRBGXOQF.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_SwiftConcurrencyShims-43U5JOLYXGPVZ0RIQ83N825Y9.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/SwiftShims-FOVSYZJHIRY3LPOEK79NP1RM.pcm
 
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_stdarg-7KNFZXN3KJEA0BO9NS95BFJX0.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/DeveloperToolsSupport-6N8FAXRQYCONA2YQVLO1G27IY.pcm
+
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_DarwinFoundation1-E3PQBJ0MO59Q6P4OO2B1HJSJ7.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_limits-4A9SKLAS7HA0VVGXJELU66T32.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_float-EGZA4BL84JFFLARVXB5UV8KJW.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_DarwinFoundation2-1DT4YY8JEOBQCDW1E9AHMB881.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/SQLite3-2VBGOULMF725VWWOO8FSNJNBV.pcm
-
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/ExtensionFoundation-EX0VOKKQ6D56B0VPPTTRIES0F.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_limits-4A9SKLAS7HA0VVGXJELU66T32.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/SQLite3-2VBGOULMF725VWWOO8FSNJNBV.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_stdint-958SS1ENJII8R6EZ9D6QCFFW2.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/sys_types-ABXDCUKL2IWIYTCWO1QR4H5PZ.pcm
-
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_tgmath-HSQGZC33TSUXK4TXFNI0S8JT.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/sys_types-ABXDCUKL2IWIYTCWO1QR4H5PZ.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_Builtin_intrinsics-5ULBPUKBQMZHX0TQVYXT5JRJ7.pcm
 
@@ -286,95 +286,95 @@ SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenV
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/ObjectiveC-V5EOO1L0TVC7L8F6OKAX75LL.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Spatial-4G2Z236WA7426T46AUJTE58C4.pcm
-
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/os_object-AZM35K74F2V9NIXWMYUCOKYAC.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Spatial-4G2Z236WA7426T46AUJTE58C4.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/os_workgroup-3BX85U0WL4YSSFTZ63QXKGPF8.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Dispatch-3R3DL25IWB4TD6A7D8JSKHK7V.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/dnssd-80NETZRPRQAANF59NB7ITYILC.pcm
-
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreFoundation-3QZP6Y5KM9OG5P1YIKZZ7K3LI.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/XPC-EEGE5RN74GHH04WQE54UDC9TU.pcm
 
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/dnssd-80NETZRPRQAANF59NB7ITYILC.pcm
+
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/os-FGXPML85TI52M08KZOBXIW4G.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreGraphics-5TRRU5KW2IT0K99HFU7Y0XYXC.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Security-CKT43MR8RNZ6R0TF6HVEEN3OI.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreServices-808JFXKGQP6EZFXX0I865GY1F.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CFNetwork-4Z2D76G8L8Z9X7MVAX2JR5W7X.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreAudioTypes-A2C22GE417JLQ7R37SIEO6KLI.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CFNetwork-4Z2D76G8L8Z9X7MVAX2JR5W7X.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreGraphics-5TRRU5KW2IT0K99HFU7Y0XYXC.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreServices-808JFXKGQP6EZFXX0I865GY1F.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreAudio-EJNWS2CQI5X88AZP14CRVCNNJ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Security-CKT43MR8RNZ6R0TF6HVEEN3OI.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreText-AK8J01RKVJ54YRVZKDZKK8085.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/ImageIO-C3CVZXZ8GP7SU6OOHH71OYGQC.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreAudio-EJNWS2CQI5X88AZP14CRVCNNJ.pcm
-
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Foundation-D12NV3I6WICHMX1DWQIV2L08G.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/DataDetection-DLRM741S4VX04P6YTRTSUQDKP.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/UniformTypeIdentifiers-4Y5ATW9T2AWOXUVL0BT3CJC8E.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/UserNotifications-7ANY7AIT8S6RFER3EZTEBINOW.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreTransferable-B2096V1P4X8KECSJWXXVK6V1Q.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/OpenGLES-7WQW4SIAY5D0QMK3WNPDTCY0P.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Accessibility-CXI8Y4MKF48XRR64JI5RXGNDL.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_LocationEssentials-890IC60OPMGVW2ZKA3TUNHT0V.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/FileProvider-F263J2TJH4VRYQN3VXIMO2T2K.pcm
-
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/OSLog-DPJ4BF30PIFKSENKNU2K88V8Z.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Symbols-6U14BYJHY6YXD4M33LPP800SU.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreLocation-9066LLGNSC6JNNHOA9XL01OMN.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/IOSurface-1YWT235UT6YWZQQRLDLNLVBF1.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Network-8HYVOR1XVRG32O3ZYX2DGUEJQ.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/UserNotifications-7ANY7AIT8S6RFER3EZTEBINOW.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreData-706M0TZYKUR0LNGE7E91VXGPX.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreMotion-7QZGPSLRZKINXHYE0F0W8HJQE.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Metal-DHGH1OFO3IZ6YUDWI6M6VL2OC.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/AVRouting-6CZ1G6GEA1BE2WBC6CUDTBKZN.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreMIDI-DVRINIAF6QJ37N6GD2UMNOARB.pcm
-
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/UIUtilities-8VRPAVMFI1VKRQ2693LM9OUG6.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/FileProvider-F263J2TJH4VRYQN3VXIMO2T2K.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/LocalAuthentication-BA44FG418CMRQOF9T7Y5AZ4CV.pcm
 
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreTransferable-B2096V1P4X8KECSJWXXVK6V1Q.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Symbols-6U14BYJHY6YXD4M33LPP800SU.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/OpenGLES-7WQW4SIAY5D0QMK3WNPDTCY0P.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/DataDetection-DLRM741S4VX04P6YTRTSUQDKP.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/IOSurface-1YWT235UT6YWZQQRLDLNLVBF1.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/UniformTypeIdentifiers-4Y5ATW9T2AWOXUVL0BT3CJC8E.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreMIDI-DVRINIAF6QJ37N6GD2UMNOARB.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/_LocationEssentials-890IC60OPMGVW2ZKA3TUNHT0V.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Metal-DHGH1OFO3IZ6YUDWI6M6VL2OC.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Network-8HYVOR1XVRG32O3ZYX2DGUEJQ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreLocation-9066LLGNSC6JNNHOA9XL01OMN.pcm
+
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/AudioToolbox-1XXND0URS70K6WAMGSN2B06UW.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/AVRouting-6CZ1G6GEA1BE2WBC6CUDTBKZN.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreMotion-7QZGPSLRZKINXHYE0F0W8HJQE.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreVideo-DXZ5G243FHY7UARP9QGEWFH3E.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/QuartzCore-40GRYWV74SS7AS6XY9FUOERGN.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/UIUtilities-8VRPAVMFI1VKRQ2693LM9OUG6.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreMedia-41P1OMT1X54MPXEGVCCPS99FH.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/CoreImage-2AWQ5UXN0RRX6J1O8VJLNM5GQ.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/SwiftUICore-540BRXGGK8UMHNUDZTCM5U3G1.pcm
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/QuartzCore-40GRYWV74SS7AS6XY9FUOERGN.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/MediaToolbox-5GI4ZD27I1LU1P4B6A5IV5JG5.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/AVFAudio-E5KV8IY7AF5CBLPGK2QMOZP34.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/SwiftUICore-540BRXGGK8UMHNUDZTCM5U3G1.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/UIKit-4Y909H446ED148ALEUAI9DNZI.pcm
 
@@ -382,11 +382,11 @@ SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenV
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Photos-DXB19U0Z28RM9RFDXRQ54B18I.pcm
 
-SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/PhotosUI-AFUYDV206759H459WEXFDSGN.pcm
-
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/GameController-1VEDIUPIB115FXO2I3ZII2M8C.pcm
 
 SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/SwiftUI-21C3RBVY2DI8YH09DHWCBHWUF.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/PhotosUI-AFUYDV206759H459WEXFDSGN.pcm
 
 SwiftGeneratePch normal arm64 Compiling\ bridging\ header (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
 
@@ -395,6 +395,47 @@ SwiftDriverJobDiscovery normal arm64 Compiling bridging header (in target 'SaveE
 SwiftEmitModule normal arm64 Emitting\ module\ for\ SaveEditorHarness (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
 
 EmitSwiftModule normal arm64 (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 Compiling\ GlossTheme.swift,\ JSONSaveDocument.swift,\ PlayerActivity.swift,\ PlayerGeometry.swift,\ PlayerHarness.swift,\ PlayerOrientation.swift,\ PlayerOverlay.swift,\ PlayerViewport.swift,\ PlistSaveDocument.swift,\ ProblemReporter.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/GlossTheme.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/JSONSaveDocument.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerActivity.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerGeometry.swift /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/PlayerHarness.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerOrientation.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerOverlay.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerViewport.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlistSaveDocument.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/ProblemReporter.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/GlossTheme.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/JSONSaveDocument.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerActivity.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerGeometry.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/PlayerHarness.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerOrientation.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerOverlay.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerViewport.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlistSaveDocument.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    
+
+SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/ProblemReporter.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     
 
@@ -489,48 +530,6 @@ SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenV
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     
 
-SwiftCompile normal arm64 Compiling\ GlossTheme.swift,\ JSONSaveDocument.swift,\ PlayerActivity.swift,\ PlayerGeometry.swift,\ PlayerHarness.swift,\ PlayerOrientation.swift,\ PlayerOverlay.swift,\ PlayerViewport.swift,\ PlistSaveDocument.swift,\ ProblemReporter.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/GlossTheme.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/JSONSaveDocument.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerActivity.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerGeometry.swift /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/PlayerHarness.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerOrientation.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerOverlay.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerViewport.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlistSaveDocument.swift /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/ProblemReporter.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/GlossTheme.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/JSONSaveDocument.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerActivity.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerGeometry.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui/PlayerHarness.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerOrientation.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerOverlay.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlayerViewport.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/PlistSaveDocument.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
-SwiftCompile normal arm64 /Users/runner/work/HydrogenVM/HydrogenVM/app/HydrogenVM/ProblemReporter.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    
-
 SwiftDriverJobDiscovery normal arm64 Emitting module for SaveEditorHarness (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
 
 SwiftDriver\ Compilation\ Requirements SaveEditorHarness normal arm64 com.apple.xcode.tools.swift.compiler (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
@@ -607,7 +606,11 @@ SwiftDriver\ Compilation\ Requirements ColdStartPromptUITests normal arm64 com.a
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     builtin-Swift-Compilation-Requirements -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name ColdStartPromptUITests -Onone @/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.SwiftFileList -DHVM_DISABLE_ENGINE -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-generated-files.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-own-target-headers.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-project-headers.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-Swift.h -working-directory /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui -experimental-emit-module-separately -disable-cmo
 
-SwiftDriverJobDiscovery normal arm64 Compiling BinaryEditor.swift, ConsoleReport.swift, CrashReport.swift, EditorHarness.swift, FileBrowser.swift, FileEditorSession.swift, GameDocumentPicker.swift, GameKeyboard.swift, GameMoviePlayer.swift, GamePhotoPicker.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
+SwiftDriverJobDiscovery normal arm64 Compiling ColdStartPromptUITests.swift (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
+
+SwiftDriver\ Compilation ColdStartPromptUITests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    builtin-Swift-Compilation -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name ColdStartPromptUITests -Onone @/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.SwiftFileList -DHVM_DISABLE_ENGINE -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-generated-files.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-own-target-headers.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-project-headers.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-Swift.h -working-directory /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui -experimental-emit-module-separately -disable-cmo
 
 SwiftMergeGeneratedHeaders /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources/ColdStartPromptUITests-Swift.h /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-Swift.h (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
@@ -629,11 +632,7 @@ Copy /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Pro
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.swiftsourceinfo /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo
 
-SwiftDriverJobDiscovery normal arm64 Compiling ColdStartPromptUITests.swift (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
-
-SwiftDriver\ Compilation ColdStartPromptUITests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    builtin-Swift-Compilation -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name ColdStartPromptUITests -Onone @/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.SwiftFileList -DHVM_DISABLE_ENGINE -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -index-store-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Index.noindex/DataStore -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-generated-files.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-own-target-headers.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests-project-headers.hmap -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-Swift.h -working-directory /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui -experimental-emit-module-separately -disable-cmo
+SwiftDriverJobDiscovery normal arm64 Compiling BinaryEditor.swift, ConsoleReport.swift, CrashReport.swift, EditorHarness.swift, FileBrowser.swift, FileEditorSession.swift, GameDocumentPicker.swift, GameKeyboard.swift, GameMoviePlayer.swift, GamePhotoPicker.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
 
 SwiftDriverJobDiscovery normal arm64 Compiling RecentSaveFiles.swift, RunView.swift, SQLiteEditStore.swift, SaveCompression.swift, SaveConfigLine.swift, SaveFileStore.swift, SaveSnapshotStore.swift, SaveTextCodec.swift, VirtualController.swift (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
 
@@ -656,20 +655,20 @@ Ld /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Produ
 
 ExtractAppIntentsMetadata (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.7qrGHS/Metal.xctoolchain --module-name SaveEditorHarness --sdk-root /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk --xcode-version 17F113 --platform-family iOS --deployment-target 26.0 --bundle-identifier com.lfull.HydrogenVM.EditorHarness --output /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app --target-triple arm64-apple-ios26.0-simulator --binary-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/SaveEditorHarness --dependency-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/Objects-normal/arm64/SaveEditorHarness_dependency_info.dat --stringsdata-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/Objects-normal/arm64/SaveEditorHarness.SwiftFileList --metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/SaveEditorHarness.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/SaveEditorHarness.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/Objects-normal/arm64/SaveEditorHarness.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
-2026-11-30 23:35:33.182 appintentsmetadataprocessor[61634:154581] Starting appintentsmetadataprocessor export
-2026-11-30 23:35:33.193 appintentsmetadataprocessor[61634:154581] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.bCHvum/Metal.xctoolchain --module-name SaveEditorHarness --sdk-root /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk --xcode-version 17F113 --platform-family iOS --deployment-target 26.0 --bundle-identifier com.lfull.HydrogenVM.EditorHarness --output /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app --target-triple arm64-apple-ios26.0-simulator --binary-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/SaveEditorHarness --dependency-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/Objects-normal/arm64/SaveEditorHarness_dependency_info.dat --stringsdata-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/Objects-normal/arm64/SaveEditorHarness.SwiftFileList --metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/SaveEditorHarness.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/SaveEditorHarness.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/Objects-normal/arm64/SaveEditorHarness.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-08 00:06:48.850 appintentsmetadataprocessor[60795:153231] Starting appintentsmetadataprocessor export
+2026-12-08 00:06:48.873 appintentsmetadataprocessor[60795:153231] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
 
 CopySwiftLibs /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    builtin-swiftStdLibTool --copy --verbose --sign - --scan-executable /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/SaveEditorHarness.debug.dylib --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Frameworks --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/PlugIns --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/SystemExtensions --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Extensions --scan-folder /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/System/Library/Frameworks/GameController.framework --scan-folder /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/System/Library/Frameworks/PhotosUI.framework --scan-folder /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/System/Library/Frameworks/Security.framework --platform iphonesimulator --toolchain /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.7qrGHS/Metal.xctoolchain --toolchain /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Frameworks --strip-bitcode --strip-bitcode-tool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+    builtin-swiftStdLibTool --copy --verbose --sign - --scan-executable /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/SaveEditorHarness.debug.dylib --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Frameworks --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/PlugIns --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/SystemExtensions --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Extensions --scan-folder /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/System/Library/Frameworks/GameController.framework --scan-folder /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/System/Library/Frameworks/PhotosUI.framework --scan-folder /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/System/Library/Frameworks/Security.framework --platform iphonesimulator --toolchain /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.bCHvum/Metal.xctoolchain --toolchain /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Frameworks --strip-bitcode --strip-bitcode-tool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
 
 AppIntentsSSUTraining (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Info.plist --temp-dir-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/ssu --bundle-id com.lfull.HydrogenVM.EditorHarness --product-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app --extracted-metadata-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Metadata.appintents --metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/SaveEditorHarness.build/SaveEditorHarness.DependencyMetadataFileList --source-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/Info.plist --archive-ssu-assets
-2026-11-30 23:35:33.274 appintentsnltrainingprocessor[61638:154588] Parsing options for appintentsnltrainingprocessor
-2026-11-30 23:35:33.274 appintentsnltrainingprocessor[61638:154588] Starting AppIntents SSU YAML Generation
-2026-11-30 23:35:33.279 appintentsnltrainingprocessor[61638:154588] No AppShortcuts found - Skipping.
+2026-12-08 00:06:48.911 appintentsnltrainingprocessor[60804:153250] Parsing options for appintentsnltrainingprocessor
+2026-12-08 00:06:48.912 appintentsnltrainingprocessor[60804:153250] Starting AppIntents SSU YAML Generation
+2026-12-08 00:06:48.916 appintentsnltrainingprocessor[60804:153250] No AppShortcuts found - Skipping.
 
 CodeSign /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app/SaveEditorHarness.debug.dylib (in target 'SaveEditorHarness' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
@@ -704,42 +703,42 @@ Touch /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Pr
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     /usr/bin/touch -c /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/SaveEditorHarness.app
 
-Ld /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/ColdStartPromptUITests normal (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-ios26.0-simulator -bundle -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -L/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -L/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -F/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -iframework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -iframework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -filelist /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.LinkFileList -Xlinker -rpath -Xlinker @loader_path/Frameworks -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -dead_strip -Xlinker -object_path_lto -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_lto.o -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphonesimulator -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.swiftmodule @/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-linker-args.resp -Xlinker -needed_framework -Xlinker XCTest -framework XCTest -Xlinker -needed-lXCTestSwiftSupport -lXCTestSwiftSupport -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.xctest-Simulated.xcent -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.xctest-Simulated.xcent.der -Xlinker -no_adhoc_codesign -o /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/ColdStartPromptUITests
-
 ProcessInfoPlistFile /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Info.plist /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/empty-ColdStartPromptUITests.plist (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     builtin-infoPlistUtility /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/empty-ColdStartPromptUITests.plist -producttype com.apple.product-type.bundle.ui-testing -expandbuildsettings -format binary -platform iphonesimulator -additionalcontentfile /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ProductTypeInfoPlistAdditions.plist -o /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Info.plist
 
-CopySwiftLibs /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
+Ld /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/ColdStartPromptUITests normal (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    builtin-swiftStdLibTool --copy --verbose --sign - --scan-executable /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/ColdStartPromptUITests --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Frameworks --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/PlugIns --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/SystemExtensions --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Extensions --platform iphonesimulator --toolchain /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.7qrGHS/Metal.xctoolchain --toolchain /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Frameworks --strip-bitcode --scan-executable /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib --strip-bitcode-tool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-ios26.0-simulator -bundle -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -L/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -L/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -F/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator -iframework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -iframework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -filelist /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.LinkFileList -Xlinker -rpath -Xlinker @loader_path/Frameworks -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -dead_strip -Xlinker -object_path_lto -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_lto.o -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphonesimulator -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.swiftmodule @/Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests-linker-args.resp -Xlinker -needed_framework -Xlinker XCTest -framework XCTest -Xlinker -needed-lXCTestSwiftSupport -lXCTestSwiftSupport -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.xctest-Simulated.xcent -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.xctest-Simulated.xcent.der -Xlinker -no_adhoc_codesign -o /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/ColdStartPromptUITests
 
 ExtractAppIntentsMetadata (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.7qrGHS/Metal.xctoolchain --module-name ColdStartPromptUITests --sdk-root /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk --xcode-version 17F113 --platform-family iOS --deployment-target 26.0 --bundle-identifier com.lfull.HydrogenVM.ColdStartPromptUITests --output /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest --target-triple arm64-apple-ios26.0-simulator --binary-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/ColdStartPromptUITests --dependency-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_dependency_info.dat --stringsdata-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.SwiftFileList --metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
-2026-11-30 23:35:33.928 appintentsmetadataprocessor[61645:154642] Starting appintentsmetadataprocessor export
-2026-11-30 23:35:33.933 appintentsmetadataprocessor[61645:154642] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.bCHvum/Metal.xctoolchain --module-name ColdStartPromptUITests --sdk-root /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk --xcode-version 17F113 --platform-family iOS --deployment-target 26.0 --bundle-identifier com.lfull.HydrogenVM.ColdStartPromptUITests --output /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest --target-triple arm64-apple-ios26.0-simulator --binary-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/ColdStartPromptUITests --dependency-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests_dependency_info.dat --stringsdata-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.SwiftFileList --metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/Objects-normal/arm64/ColdStartPromptUITests.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-08 00:06:49.450 appintentsmetadataprocessor[60813:153301] Starting appintentsmetadataprocessor export
+2026-12-08 00:06:49.451 appintentsmetadataprocessor[60813:153301] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+
+CopySwiftLibs /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    builtin-swiftStdLibTool --copy --verbose --sign - --scan-executable /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/ColdStartPromptUITests --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Frameworks --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/PlugIns --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/SystemExtensions --scan-folder /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Extensions --platform iphonesimulator --toolchain /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.bCHvum/Metal.xctoolchain --toolchain /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Frameworks --strip-bitcode --scan-executable /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib --strip-bitcode-tool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
 
 AppIntentsSSUTraining (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Info.plist --temp-dir-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ssu --bundle-id com.lfull.HydrogenVM.ColdStartPromptUITests --product-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest --extracted-metadata-path /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Metadata.appintents --metadata-file-list /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Intermediates.noindex/SaveEditorHarness.build/Debug-iphonesimulator/ColdStartPromptUITests.build/ColdStartPromptUITests.DependencyMetadataFileList --source-file /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Info.plist --archive-ssu-assets
-2026-11-30 23:35:33.989 appintentsnltrainingprocessor[61646:154643] Parsing options for appintentsnltrainingprocessor
-2026-11-30 23:35:33.990 appintentsnltrainingprocessor[61646:154643] Starting AppIntents SSU YAML Generation
-2026-11-30 23:35:33.990 appintentsnltrainingprocessor[61646:154643] No AppShortcuts found - Skipping.
+2026-12-08 00:06:49.475 appintentsnltrainingprocessor[60814:153305] Parsing options for appintentsnltrainingprocessor
+2026-12-08 00:06:49.476 appintentsnltrainingprocessor[60814:153305] Starting AppIntents SSU YAML Generation
+2026-12-08 00:06:49.476 appintentsnltrainingprocessor[60814:153305] No AppShortcuts found - Skipping.
 
 MkDir /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     /bin/mkdir -p /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app
 
-CopyPlistFile /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/Info.plist /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/Info.plist (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    builtin-copyPlist --validate --convert xml1 --macro-expansion WRAPPEDPRODUCTNAME ColdStartPromptUITests-Runner --macro-expansion WRAPPEDPRODUCTBUNDLEIDENTIFIER com.lfull.HydrogenVM.ColdStartPromptUITests.xctrunner --macro-expansion TESTPRODUCTNAME ColdStartPromptUITests --macro-expansion TESTPRODUCTBUNDLEIDENTIFIER com.lfull.HydrogenVM.ColdStartPromptUITests --copy-value UIDeviceFamily /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Info.plist --outdir /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app -- /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/Info.plist
-
 CopyAndPreserveArchs /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/ColdStartPromptUITests-Runner (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/XCTRunner -output /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/ColdStartPromptUITests-Runner -extract arm64
+
+CopyPlistFile /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/Info.plist /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/Info.plist (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    builtin-copyPlist --validate --convert xml1 --macro-expansion WRAPPEDPRODUCTNAME ColdStartPromptUITests-Runner --macro-expansion WRAPPEDPRODUCTBUNDLEIDENTIFIER com.lfull.HydrogenVM.ColdStartPromptUITests.xctrunner --macro-expansion TESTPRODUCTNAME ColdStartPromptUITests --macro-expansion TESTPRODUCTBUNDLEIDENTIFIER com.lfull.HydrogenVM.ColdStartPromptUITests --copy-value UIDeviceFamily /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest/Info.plist --outdir /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app -- /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/Info.plist
 
 Copy /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PkgInfo /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/PkgInfo (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
@@ -784,10 +783,6 @@ CodeSign /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build
     
     /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest
 
-RegisterExecutionPolicyException /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
-    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
-    builtin-RegisterExecutionPolicyException /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest
-
 CodeSign /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
     
@@ -795,6 +790,10 @@ CodeSign /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build
     
     /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app
 /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app: replacing existing signature
+
+RegisterExecutionPolicyException /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
+    cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui
+    builtin-RegisterExecutionPolicyException /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest
 
 Touch /Users/runner/work/HydrogenVM/HydrogenVM/build/cold-start-prompts/Build/Products/Debug-iphonesimulator/ColdStartPromptUITests-Runner.app/PlugIns/ColdStartPromptUITests.xctest (in target 'ColdStartPromptUITests' from project 'SaveEditorHarness')
     cd /Users/runner/work/HydrogenVM/HydrogenVM/tools/tests/swiftui

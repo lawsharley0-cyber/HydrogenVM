@@ -1,44 +1,44 @@
 # HydrogenVM report — ff50a8d
 
-2026-11-30T23:06:22+00:00 · Apple M1 (Virtual) (arm64, Darwin 25.6.0)
+2026-12-07T23:36:04+00:00 · Apple M1 (Virtual) (arm64, Darwin 25.6.0)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 305.1s |
-| tools | 1 | 0 | 0 | 16.0s |
-| cpu | 15 | 0 | 0 | 0.5s |
-| ios | 6 | 0 | 0 | 3.6s |
-| bench | 5 | 0 | 0 | 22.8s |
+| build | 1 | 0 | 0 | 374.7s |
+| tools | 1 | 0 | 0 | 21.7s |
+| cpu | 15 | 0 | 0 | 0.4s |
+| ios | 6 | 0 | 0 | 3.7s |
+| bench | 5 | 0 | 0 | 20.4s |
 
 ## Speed
 
-CoreMark **1854.0** iterations/s (623.2 guest MIPS)
+CoreMark **1951.8** iterations/s (526.2 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **128.8%** | 773 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **96.6%** | 773 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **77.3%** | 618 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **40.7%** | 530 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **135.5%** | 813 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **101.7%** | 813 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **81.3%** | 651 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **42.9%** | 558 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 412 MIPS, ctests_arm 452 MIPS, ftests_vfp_thumb_softfp 479 MIPS, ftests_neon_thumb 340 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 417 MIPS, ctests_arm 444 MIPS, ftests_vfp_thumb_softfp 355 MIPS, ftests_neon_thumb 394 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
-| CTest | 0.28s | 0 | 0.00 ms | 0.00 ms | 0 |
-| CTestLegacy | 0.15s | 0 | 0.00 ms | 0.00 ms | 0 |
-| BinPlist | 0.20s | 0 | 0.00 ms | 0.00 ms | 0 |
-| ObjCTest | 0.18s | 0 | 0.00 ms | 0.00 ms | 0 |
-| FoundationTest | 1.28s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.26s | 34 | 0.89 ms | 6.71 ms | 0 |
+| CTest | 0.24s | 0 | 0.00 ms | 0.00 ms | 0 |
+| CTestLegacy | 0.21s | 0 | 0.00 ms | 0.00 ms | 0 |
+| BinPlist | 0.17s | 0 | 0.00 ms | 0.00 ms | 0 |
+| ObjCTest | 0.07s | 0 | 0.00 ms | 0.00 ms | 0 |
+| FoundationTest | 1.63s | 0 | 0.00 ms | 0.00 ms | 0 |
+| UIKitTest | 1.16s | 40 | 0.87 ms | 9.59 ms | 0 |
 
 ## Problems (53)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 40.7% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 42.9% of iPhone 5 single-core speed (goal: 100%)
 
 ### Warnings (52)
 
