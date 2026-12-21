@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -32,24 +33,44 @@ def main():
             return 1
         print('ok actual guest saving watchdog cannot be masked by timed-stop success')
 
-        # A main thread busy in a loading loop never takes the close request: it is closed
-        # without a crash report (nothing was saving), and the request is never delivered.
+        # A game that is still loading: closing it is not a crash (nothing was being saved), and
+        # leaving it is not forgotten. See the cases in shutdown_loading/main.m.
         subprocess.run([sys.executable, str(root / 'tools/ios_build.py'), 'app',
                         '--name', 'ShutdownLoading', '--out', str(out),
                         str(root / 'tests/ios/apps/shutdown_loading/main.m')], check=True, cwd=root)
-        report = out / 'loading-report.json'
-        result = subprocess.run([str(args.hvm.resolve()), 'run', str(out / 'ShutdownLoading.app'),
-            '--home', str(out / 'loading-home'), '--run-for', '1', '--graceful', '--report', str(report)],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=25, cwd=root)
-        record = json.loads(report.read_text())
-        if ('LOADING_STARTED' not in result.stdout or 'LOADING_TERMINATION_ENTERED' in result.stdout or
-            record.get('crashed') is not False or 'never took the stop request' not in result.stdout):
+
+        def loading(case, *options):
+            report = out / f'loading-{case or "launch"}.json'
+            started = time.monotonic()
+            result = subprocess.run([str(args.hvm.resolve()), 'run', str(out / 'ShutdownLoading.app'),
+                '--home', str(out / f'home-{case or "launch"}'), '--graceful', '--report', str(report),
+                *options, *(['--', case] if case else [])],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=25, cwd=root)
+            return result, json.loads(report.read_text()), time.monotonic() - started
+
+        def expect(name, result, record, passed):
+            if passed and record.get('crashed') is False:
+                print('ok', name)
+                return True
             print(result.stdout)
-            print('FAIL a main thread still loading must be closed without a crash report;',
-                  'actual', result.returncode, record.get('exitStatus'), record.get('crashed'))
-            return 1
-        print('ok a busy loading loop is closed without a crash report')
-        return 0
+            print('FAIL', name + '; actual', result.returncode, record.get('exitStatus'), record.get('crashed'))
+            return False
+
+        ok = True
+        result, record, seconds = loading('', '--run-for', '1')
+        ok &= expect('an app closed while it launches stops at once, without a crash report', result, record,
+                     'LOADING_STARTED' in result.stdout and 'LOADING_TERMINATION_ENTERED' not in result.stdout and
+                     'still loading and never took the stop request' in result.stdout and seconds < 5)
+        result, record, _ = loading('after-launch', '--run-for', '1')
+        ok &= expect('a busy loading loop is closed by the watchdog, without a crash report', result, record,
+                     'LOADING_AFTER_LAUNCH' in result.stdout and 'LOADING_TERMINATION_ENTERED' not in result.stdout and
+                     'busy (still loading) and never took the stop request' in result.stdout)
+        result, record, _ = loading('leave', '--lifecycle', 'bg@0.4,fg@2', '--run-for', '3')
+        order = [result.stdout.find(marker) for marker in
+                 ('LAUNCHED', 'ENTERED_BACKGROUND', 'ENTERED_FOREGROUND', 'LOADING_TERMINATION_ENTERED')]
+        ok &= expect('an app the player leaves while it launches is paused, and resumes on return', result, record,
+                     -1 not in order and order == sorted(order))
+        return 0 if ok else 1
 
 if __name__ == '__main__':
     raise SystemExit(main())

@@ -475,7 +475,7 @@ Test Lab run says nothing about these:
 | Keychain / secure storage | Tiny Tower | TL-H: `SecItemAdd/CopyMatching/Delete` round trip across relaunch |
 | Texture formats | NPOT, mipmaps, PVRTC, premultiplied alpha | TL-I: upload each format, read back |
 | Performance regressions | Only timing diagnostics, no thresholds; no frame-rate, allocation or syscall pressure | TL-J: fixed workloads with recorded MIPS/fps and a tolerance against `docs/dev-system/baselines/` |
-| Touch / lifecycle | Taps drive every real game; background/foreground, memory warnings | TL-K: injected touches (`--tap`), `applicationDidEnterBackground` |
+| Touch / lifecycle | Taps drive every real game; memory warnings | TL-K: injected touches (`--tap`). Leaving, returning and closing are covered outside this app: `tools/test_shutdown_watchdog.py` (iOS, also while the game is still launching) and `NativeLifecycleTest` in `tools/android_testlab.py` (Android native engines) |
 | Audio path | TL-D parses WAV only; mixer/AudioQueue/OpenAL untested end-to-end | TL-L: play through the mixer, compare PCM energy |
 | Big/odd archives | Empty zip entries, data descriptors, zip64, long names | Extend TL-A fixtures |
 | Crash handling | Interrupted-case protocol never exercised by a real crash | TL-M: deliberate crash case |

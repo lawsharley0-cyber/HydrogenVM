@@ -321,8 +321,13 @@ void Process::requestGracefulStop(double timeout) {
     // What every thread was doing when the player gave up: the log of a game that sat on a
     // loading screen then says what it was waiting for.
     logStopSnapshot("the player stopped the game");
-    if (!lifecycleHandler_) { requestStop(); return; }
-    lifecycleHandler_(Lifecycle::Terminate);
+    const auto handler = lifecycleHandler();
+    if (!handler) {
+        log(LogLevel::Info, "The app was still loading and never took the stop request; closing it, as iOS would");
+        requestStop();
+        return;
+    }
+    handler(Lifecycle::Terminate);
     // Watchdog: an app that doesn't get through its shutdown (or never runs its main loop) is stopped anyway.
     // Three outcomes at the deadline:
     //  - the main thread took the request and is still running guest code: it is saving, slower
@@ -469,18 +474,57 @@ private:
     std::thread thread_;
 };
 
+std::function<void(Process::Lifecycle)> Process::lifecycleHandler() {
+    std::lock_guard<std::mutex> lk(lifecycleHandlerMu_);
+    return lifecycleHandler_;
+}
+void Process::setLifecycleHandler(std::function<void(Lifecycle)> h) {
+    bool leftWhileLoading = false;
+    {
+        // The flag is read under the lock enterBackground() sets it under, so a request that races
+        // the installation is delivered exactly once, by one side or the other.
+        std::lock_guard<std::mutex> lk(lifecycleHandlerMu_);
+        lifecycleHandler_ = h;
+        leftWhileLoading = backgroundRequested_.load();
+    }
+    if (h && leftWhileLoading && !stopping()) h(Lifecycle::Background);
+}
 void Process::enterBackground() {
-    if (stopping() || backgroundRequested_.load() || !lifecycleHandler_) return;
+    if (stopping()) return;
+    std::function<void(Lifecycle)> handler;
+    {
+        std::lock_guard<std::mutex> lk(lifecycleHandlerMu_);
+        if (backgroundRequested_.exchange(true)) return;
+        handler = lifecycleHandler_;
+    }
     noteInput(SessionEvent::input(SessionEvent::Kind::Background));
-    backgroundRequested_ = true;
-    lifecycleHandler_(Lifecycle::Background);
+    if (handler) handler(Lifecycle::Background);
 }
 void Process::enterForeground() {
-    if (stopping() || !lifecycleHandler_) return;
+    if (stopping()) return;
+    std::function<void(Lifecycle)> handler;
+    {
+        std::lock_guard<std::mutex> lk(lifecycleHandlerMu_);
+        handler = lifecycleHandler_;
+        if (!handler && !backgroundRequested_.load()) return;   // still loading and never left
+        backgroundRequested_ = false;
+    }
     noteInput(SessionEvent::input(SessionEvent::Kind::Foreground));
-    backgroundRequested_ = false;
     setBackgrounded(false);
-    lifecycleHandler_(Lifecycle::Foreground);
+    if (handler) handler(Lifecycle::Foreground);
+}
+Process::OtherThreadsPaused::OtherThreadsPaused(Process& p) : p_(p) {
+    const uint32_t self = p.currentThread().id;
+    for (uint32_t id : p.liveThreadIds()) {
+        if (id == self) continue;
+        GuestThread* t = p.findThreadById(id);
+        if (!t || t->finished) continue;
+        p.engine().suspend(t->cpu);
+        paused_.push_back(t);
+    }
+}
+Process::OtherThreadsPaused::~OtherThreadsPaused() {
+    for (GuestThread* t : paused_) p_.engine().resume(t->cpu);
 }
 void Process::setBackgrounded(bool b) {
     {

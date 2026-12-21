@@ -211,6 +211,8 @@ void Process::checkStall(StallWatch& w, const char* snapshot) {
             out << "waiting " << secs(now - r.sinceMs) << " in " << r.in;
             if (r.object) out << " " << hex(r.object);
             if (r.owner) out << ", held by thread " << r.owner;
+        } else if (w.history[r.t->id].size() < 2) {
+            out << "not watched long enough to tell if it is running, near " << describeAddress(r.t->cpu.r[CPU::kPC]);
         } else if (!ran(r)) {
             out << "in HydrogenVM, no guest instructions in the last 5 s, near " << describeAddress(r.t->cpu.r[CPU::kPC]);
         } else {

@@ -669,17 +669,11 @@ void installLifecycle(Process& p) {
                 return;
             }
             pp->setBackgrounded(true);
-            const uint32_t self = pp->currentThread().id;
-            std::vector<GuestThread*> paused;
-            for (uint32_t id : pp->liveThreadIds()) {
-                if (id == self) continue;
-                if (GuestThread* t = pp->findThreadById(id)) {
-                    if (!t->finished) { pp->engine().suspend(t->cpu); paused.push_back(t); }
-                }
+            {
+                Process::OtherThreadsPaused others(*pp);
+                x.proc.log(LogLevel::Info, "The app is paused in the background");
+                pp->waitWhileBackgrounded();
             }
-            x.proc.log(LogLevel::Info, "The app is paused in the background");
-            pp->waitWhileBackgrounded();
-            for (GuestThread* t : paused) pp->engine().resume(t->cpu);
             pp->setBackgrounded(false);
             if (pp->stopping() || pp->gracefulStopRequested()) return;   // a queued Terminate follows
             if (!st->legacy) deliverLifecycle(x, "applicationWillEnterForeground:", "UIApplicationWillEnterForegroundNotification");

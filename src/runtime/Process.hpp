@@ -201,7 +201,11 @@ public:
     //    paused: main thread parked, other guest threads suspended, audio silenced.
     //  * enterForeground: resume, then will-enter-foreground -> did-become-active.
     enum class Lifecycle { Background, Foreground, Terminate };
-    void setLifecycleHandler(std::function<void(Lifecycle)> h) { lifecycleHandler_ = std::move(h); }
+    //
+    // The handler is installed once the app can take these events (UIKit: when launching is done).
+    // Before that, a background request is kept and delivered on installation, and a stop closes
+    // the app at once: it is still loading, so there is nothing to save.
+    void setLifecycleHandler(std::function<void(Lifecycle)> h);
     // Logs a "Snapshot:" of what every thread is waiting on (see StallReport.cpp); requestGracefulStop does this first.
     void logStopSnapshot(const char* why);
     void requestGracefulStop(double timeout = 5.0);
@@ -221,6 +225,18 @@ public:
     // Used by the lifecycle handler while the app is in the background (parks the caller).
     void waitWhileBackgrounded();
     void setBackgrounded(bool b);
+    // Parks every guest thread except the caller while the app is in the background, and lets them
+    // run again when destroyed. A game's own threads would otherwise keep drawing and using the CPU.
+    class OtherThreadsPaused {
+    public:
+        explicit OtherThreadsPaused(Process& p);
+        ~OtherThreadsPaused();
+        OtherThreadsPaused(const OtherThreadsPaused&) = delete;
+        OtherThreadsPaused& operator=(const OtherThreadsPaused&) = delete;
+    private:
+        Process& p_;
+        std::vector<GuestThread*> paused_;
+    };
     // Everything the app plays is mixed here; the platform renders it on its
     // audio thread through mixerPtr() (safe to keep after the Process ends).
     Audio::Mixer& mixer() { return *mixer_; }
@@ -621,7 +637,9 @@ private:
     GuestThread* mainThread_ = nullptr;
     std::unordered_map<uint32_t, std::unique_ptr<GuestThread>> threads_;
     std::vector<std::string> unimplementedImports_;
-    std::function<void(Lifecycle)> lifecycleHandler_;
+    std::function<void(Lifecycle)> lifecycleHandler_;   // guarded by lifecycleHandlerMu_: set by the guest's main thread, used by host threads
+    std::mutex lifecycleHandlerMu_;
+    std::function<void(Lifecycle)> lifecycleHandler();   // a copy; empty while the app is still loading
     struct Liveness { std::mutex mu; bool alive = true; };
     std::shared_ptr<Liveness> liveness_ = std::make_shared<Liveness>();   // for helper threads that outlive us
     std::atomic<bool> backgrounded_{false}, backgroundRequested_{false}, gracefulStop_{false}, terminating_{false}, stopDelivered_{false};

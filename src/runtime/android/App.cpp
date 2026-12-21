@@ -1675,14 +1675,15 @@ int runActivity(Process& p, CPU::Cpu& c) {
     if (!driver) throw std::runtime_error("This Android game's engine isn't supported yet (" + lib.name +
                                           " has no Java activity HydrogenVM knows how to play)");
     p.logf(LogLevel::Info, "Android: %s (%s), surface %dx%d", lib.name.c_str(), driver->name(), s.width, s.height);
-    const bool interpreted = j.interpretsDex.load(std::memory_order_relaxed);
-    if (interpreted) {
+    // The loop below consumes the lifecycle flags. Wake it to destroy a stopped activity.
+    const auto takeLifecycle = [&p] {
         p.setLifecycleHandler([&p](Process::Lifecycle event) {
-            // The activity thread consumes the lifecycle flags. Wake it to destroy a stopped activity.
             if (event == Process::Lifecycle::Terminate && p.backgrounded()) p.setBackgrounded(false);
         });
-    }
-    const auto stopActivity = [&] { return p.stopping() || (interpreted && p.gracefulStopRequested()); };
+    };
+    const bool interpreted = j.interpretsDex.load(std::memory_order_relaxed);
+    if (interpreted) takeLifecycle();
+    const auto stopActivity = [&] { return p.stopping() || p.gracefulStopRequested(); };
 
     // System.loadLibrary of each library calls its JNI_OnLoad, once, in load order.
     std::vector<std::pair<std::string, uint32_t>> onLoads;
@@ -1741,6 +1742,9 @@ int runActivity(Process& p, CPU::Cpu& c) {
     using clock = std::chrono::steady_clock;
     auto next = clock::now();
     bool paused = false;
+    // A native engine can take pause, resume and close from here on; closed any earlier, it is
+    // still loading and is stopped at once.
+    if (!interpreted) takeLifecycle();
     while (!stopActivity()) {
         if (p.backgroundRequested() && !paused) {
             p.mixer().setAllPaused(true);
@@ -1749,11 +1753,16 @@ int runActivity(Process& p, CPU::Cpu& c) {
             p.setBackgrounded(true);
         }
         if (paused) {
-            p.waitWhileBackgrounded();
+            {
+                Process::OtherThreadsPaused others(p);
+                p.log(LogLevel::Info, "Android: the game is paused in the background");
+                p.waitWhileBackgrounded();
+            }
             if (stopActivity()) break;
             driver->resume(x);
             p.mixer().setAllPaused(false);
             paused = false;
+            p.log(LogLevel::Info, "Android: the game resumed");
             next = clock::now();
         }
         std::deque<Ev> batch;
@@ -1798,6 +1807,9 @@ int runActivity(Process& p, CPU::Cpu& c) {
         if (next > now) std::this_thread::sleep_until(next);
         else if (now - next > 100ms) next = now;
     }
+    // Closing: onPause is where Android games save. Saying the request arrived gives a slow save
+    // more time before the watchdog in requestGracefulStop() stops it.
+    if (p.gracefulStopRequested()) p.noteStopDelivered();
     if (!paused) driver->pause(x);
     driver->destroy(x);
     return 0;
