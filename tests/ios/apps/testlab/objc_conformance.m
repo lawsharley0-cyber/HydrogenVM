@@ -1,5 +1,5 @@
 // Project-authored behavioral conformance fixtures, not copied Apple tests.
-// Topic mapping and pinned references: docs/T8_OBJC_TEST_DESIGN.md.
+// Topic mapping and pinned references: docs/archive/T8_OBJC_TEST_DESIGN.md.
 #import <Foundation/Foundation.h>
 #include <objc/runtime.h>
 #include <stdio.h>

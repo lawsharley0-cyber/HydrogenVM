@@ -2,10 +2,10 @@
 
 **Expansion plan (2026-11-17):** [EXPANSION_PLAN.md](EXPANSION_PLAN.md) adds the next phases (feedback-loop tools, Android breadth, automation, player experience, server revival, compatibility list) under the rules below.
 
-**This is the only plan.** It replaces the priorities, work loops and "next steps" in every older
-handoff (`HANDOFF.md`, `GROK_HANDOFF.md`, `GEMINI_HANDOFF.md`, `dev-system/MASTER_PLAN.md`,
-`dev-system/ROADMAP.md`). Those files stay as *reference* (VM layout, headless run recipes, architecture
-notes, per-game history). If one disagrees with this file, this file wins.
+**Take new work from the expansion plan; the rules for doing it are here.** Together they replace the
+priorities, work loops and "next steps" in every older handoff. Those files are in
+[archive/](archive/README.md) as *reference* (VM layout, headless run recipes, architecture notes,
+per-game history). If one disagrees with this file, this file wins.
 
 Evidence behind it: the research report [docs/research/COMPATIBILITY_STRATEGY_2026-10-30.md](research/COMPATIBILITY_STRATEGY_2026-10-30.md). Key
 numbers: of 172 hand-classified `src/` fixes, 1 was game-specific and 2 were CPU bugs; libc/libc++ 23%,
@@ -96,7 +96,7 @@ Start only after T1-T3 are merged. Write a one-page design first and wait for re
 1. One card per agent, one PR per card. Name the branch `agent/<card>-<tool>`.
 2. Cards that touch the same file do not run together. Safe parallel sets today: {T1, T3, T4}, then {T2, T5a, T5d, T6}. T2 and T1 both add the call ring: T1 lands it, T2 builds on it.
 3. Claim a card before starting: comment on its issue (the lock-file idea from parallel-agent builds, using git/GitHub as the arbiter). Before starting, an agent comments its card number on the tracking issue so duplicates (8 of 36 recent drafts were "Continue PR #N" re-dos) are visible.
-4. Open as a draft, mark ready once the gates pass and their output is in the PR body. CodeRabbit reviews; Copilot or the author fixes; Lawson adds `safe-to-automerge` (see `.github/copilot-instructions.md`).
+4. Open as a draft, mark ready once the gates pass and their output is in the PR body. CodeRabbit reviews; Copilot or the author fixes; [MERGING.md](MERGING.md) covers the rest.
 5. Rebase on `main` before asking for review; never merge another agent's branch into yours.
 
 **Which agent for which card (Claude, Codex, Antigravity).** Balance by capacity, not by equal counts. All three
@@ -109,7 +109,7 @@ can run on Lawson's desktop (WSL2) with the IPAs, so game cards are not limited 
 | **Antigravity (`agy`)** | T4 runner parts, T5b/T5c probing, sweeps with Lawson present | Use attended only: headless login and automation terms on personal accounts are unresolved |
 
 Cloud agents (Copilot coding agent, Jules, Cursor) take code-and-test cards that need no IPA. Swift/app
-work only counts after a macOS CI run proves it compiles (`[mac]` in the commit subject).
+work only counts after a macOS CI run proves it compiles (the `mac` label, or `[mac]` in the pull request's title).
 
 **The queue.** Cards are GitHub issues labelled `card`, `status:ready|in-progress|blocked|review`, optional
 `needs:game-run` and `hotspot`, with `Depends-on: #N` in the body. Agents pull their own work:

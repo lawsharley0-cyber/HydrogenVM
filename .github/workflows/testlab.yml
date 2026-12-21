@@ -9,7 +9,7 @@ name: Test Lab
 
 on:
   push:
-    branches: [main, codex/test-lab-v1]
+    branches: [main]
     paths:
       - 'src/**'
       - 'CMakeLists.txt'

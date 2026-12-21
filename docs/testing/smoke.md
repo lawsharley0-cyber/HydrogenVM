@@ -69,7 +69,7 @@ a permissive threshold is not evidence of correct rendering.
 
 Each scenario cites its evidence and has explicit TODOs where interaction
 timings are not documented/qualified. Angry Birds menu timings are documented
-in `docs/ANGRY_BIRDS_ISLAND_PLAYABILITY_2026-11-13.md`, despite the handoff's
+in `docs/games/angry-birds-island.md`, despite the handoff's
 earlier assumption that none existed. Groove currently asserts startup/data
 update, not song play. Minion Rush uses a historical alert tap. Army of
 Darkness uses the owner's approximate PLAY timing and verifies the documented

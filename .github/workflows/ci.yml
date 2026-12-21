@@ -1,14 +1,17 @@
 name: CI
 
-# Linux runs on every push. The macOS jobs (Apple-toolchain engine build + speed
-# on Apple Silicon, parallel device package, simulator builds/run) cost 10x the
-# Actions minutes on a private repo, so it runs when a commit message contains
-# "[mac]", when a pull request is labelled "mac" or its title contains "[mac]",
-# on manual dispatch, or once a week. The pull-request opt-in exists so the
-# simulator regressions (including the cold-start URL handoff) can gate a PR
-# without paying for the job on every one.
+# Linux runs once per change: on the pull request, and again on main after the
+# merge. (Until 2026-12-21 it also ran for the branch's own push, so every pull
+# request did the same 20 minutes twice.) For a branch without a pull request,
+# start it from the Actions tab. The macOS jobs (Apple-toolchain engine build +
+# speed on Apple Silicon, parallel device package, simulator builds/run) run when
+# a pull request is labelled "mac" or its title contains "[mac]", when a commit on
+# main says "[mac]", on manual dispatch, or once a week. The pull-request opt-in
+# exists so the simulator regressions (including the cold-start URL handoff) can
+# gate a PR without running the job on every one. See docs/MERGING.md.
 on:
   push:
+    branches: [main]
   pull_request:
     # Body edits (including bot summaries) must not cancel an active validation.
     # A changed opt-in title is picked up on synchronize, or add the mac label.
@@ -21,7 +24,9 @@ permissions:
   contents: read   # Build and test jobs never receive a repository-write token.
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A newer commit replaces the run of a pull request, but every merge to main keeps its own result:
+  # on November 20 four merges in two minutes left only the last one tested.
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -341,7 +346,8 @@ jobs:
     name: Publish macOS report (trusted main)
     runs-on: ubuntu-24.04
     needs: [macos]
-    if: ${{ always() && needs.macos.result != 'skipped' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
+    # A Mac job GitHub never found a runner for is "cancelled" and leaves nothing to publish.
+    if: ${{ always() && (needs.macos.result == 'success' || needs.macos.result == 'failure') && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
     permissions:
       contents: write
     steps:

@@ -10,7 +10,7 @@ own Apple ID, the same way other developer builds are installed.
 - A computer to sign the app: a Mac with Xcode, or Windows/Linux/Mac with
   **Sideloadly** or **AltStore**.
 - The unsigned build, `HydrogenVM-unsigned.ipa`. It is produced by the macOS CI
-  job (manual run from the Actions tab, or a `[mac]` commit). Download it from
+  job (a manual run from the Actions tab; **Device IPA only** is the quickest). Download it from
   the run's artifacts, or build it yourself on a Mac:
   ```sh
   brew install xcodegen

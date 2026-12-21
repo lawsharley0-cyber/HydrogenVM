@@ -9,7 +9,7 @@ findings; fullcompat has no baseline regressions; all 14 available must-launch
 games pass (21 missing fixtures skipped). Fresh 230 s gameplay earns
 553 m and survives a clean relaunch; average 7.23 ms, p99 23.33 ms, maximum
 69.74 ms. Phone qualification and frame outliers remain explicit notes.
-[Full reproduction and evidence](../CANABALT_PLAYABILITY_2026-11-13.md).
+[Full reproduction and evidence](../games/canabalt.md).
 November 13 priority-folder bench: Angry Birds Hatchery Island HD 1.7.0 passes
 the Linux playability loop on main `27f2d818` plus shared iPad-profile and
 legacy location-query fixes. Six-minute fresh session, earned first clear,
@@ -17,7 +17,7 @@ save/relaunch, music/effects, pinch and pause/resume pass; average 21.15 ms,
 p99 26.74 ms, with loading outliers and phone limits explicit. Gates: 805
 fulltest, 35 Test Lab, 47 support, 12 heap, 494 pytest (6 skipped; 725 subtests),
 no new stub findings, zero harness regressions, 14 available must-launch pass
-(21 missing fixtures skipped). [Evidence](../ANGRY_BIRDS_ISLAND_PLAYABILITY_2026-11-13.md).
+(21 missing fixtures skipped). [Evidence](../games/angry-birds-island.md).
 
 Latest November 6 draw continuation: [DRAW_CHECKPOINTS.md](../clash-royale/DRAW_CHECKPOINTS.md)
 records the new native draw save path, battle-avatar wallet correction, 41
@@ -326,7 +326,7 @@ A 4 KB Linux pass does not prove 16 KB iPhone permissions, precise fault behavio
 | Date | Decision | Who | Notes |
 |---|---|---|---|
 | 2026-10-30 | T2b maps registered ObjC IMPs through image symbolication without Process hotspot edits | codex, #258 | Shared synchronized naming state survives image rebinding; interior PCs require Mach-O function/symbol boundaries; aliases retained; 5 edit/build/test cycles including two test-assumption corrections and one build/edit race |
-| 2026-10-21 | Integration line for this system is `main` | Scope of this change | `docs/HANDOFF.md` still says `gemini-merge`. That edit is B-003, not a branch rename |
+| 2026-10-21 | Integration line for this system is `main` | Scope of this change | `docs/archive/HANDOFF.md` still says `gemini-merge`. That edit is B-003, not a branch rename |
 | 2026-10-21 | Scope is the audit backlog, Clash past the 65% load, and performance follow-ons found while speeding apps up | Scope of this change | Does not by itself implement those items |
 | 2026-10-21 | Harness fixtures are SHA-256 plus a directory. Three existing IPAs stay grandfathered. New ids cannot use a repo path | This change | Deleting the committed IPAs is still open |
 | 2026-10-21 | Issue generator is dry-run. Nothing is auto-filed | This change | No GitHub issues exist on the repo |
@@ -361,7 +361,7 @@ A 4 KB Linux pass does not prove 16 KB iPhone permissions, precise fault behavio
 
 ## October 22 save-editor continuation (PR #18)
 
-Group E is owned by `codex/file-save-overhaul` (PR #18). The shared C++ runtime is unchanged. See [FILE_EDITOR_HANDOFF.md](FILE_EDITOR_HANDOFF.md) for implemented behavior and the remaining ordered queue.
+Group E is owned by `codex/file-save-overhaul` (PR #18). The shared C++ runtime is unchanged. See [FILE_EDITOR_HANDOFF.md](../archive/FILE_EDITOR_HANDOFF.md) for implemented behavior and the remaining ordered queue.
 
 **Final tested source: `d3085f3`.**
 [Apple validation](https://github.com/lawsharley0-cyber/HydrogenVM/actions/runs/39881742994)

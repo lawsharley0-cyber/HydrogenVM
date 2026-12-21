@@ -104,7 +104,7 @@ Read `docs/research/android-support.md` first. Model:
 2. `docs/PLAN.md` — the iOS compatibility plan (T1–T8 cards).
 3. `docs/research/android-support.md` — Android architecture, symbol coverage, game table.
 4. `docs/TEST_LAB.md` ("Agent guide") before touching Test Lab.
-5. Only the other docs a task needs (`docs/GROK_HANDOFF.md` / `docs/GEMINI_HANDOFF.md` are
+5. Only the other docs a task needs (`docs/archive/GROK_HANDOFF.md` / `docs/archive/GEMINI_HANDOFF.md` are
    older reference: run recipes, per-game history; PLAN.md wins where they disagree).
 
 ## 4. Build and gates
@@ -142,10 +142,8 @@ in <host function>` names the host function that faulted).
 2. Run the gates. Commit with a message that says what broke and why.
 3. Open a PR with: the symptom, the cause, the fix, what you ran (gate numbers), and what you
    did **not** verify (usually "phone").
-4. Wait for CI. Required checks: Linux tests/report/CoreMark, Linux headless harness, Test
-   Lab Linux headless, ZIP+PCM+Mach-O ASan/UBSan, audit. The **`editor` check (file-editor
-   workflow) has failed on every branch for a while** (an `HVMSession`/journal test target
-   out of date); it is not caused by unrelated PRs. Fixing it is a welcome separate PR.
+4. Wait for CI. Every check has to be green, `editor` included: [MERGING.md](MERGING.md) lists them
+   and says what to do about a red one.
 5. Squash-merge once green.
 6. Build the IPA: `gh api -X POST repos/lawsharley0-cyber/HydrogenVM/actions/workflows/ipa.yml/dispatches -f ref=main`,
    wait for the run to complete with success, then give Lawson the artifact link

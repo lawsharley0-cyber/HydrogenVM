@@ -16,7 +16,7 @@
   per-turn timer autorelease pools. Each has failing runner/Test Lab coverage;
   latest-main fresh 230 s play earned 553 m and relaunch preserved scores.
   Integrated gates pass (806 fulltest, 39 Test Lab, 14 available must-launch);
-  see `docs/CANABALT_PLAYABILITY_2026-11-13.md`. Linux playable with frame
+  see `docs/games/canabalt.md`. Linux playable with frame
   outlier/device notes; draft for independent review, not merged by Codex.
   No game assets or saves
   in Git; no hotspot edit planned.
@@ -28,7 +28,7 @@
   query now pass runner/TL-AO/AP coverage and the six-minute Linux playability
   loop: earned clear, save/relaunch, audio, drag/pinch and average 21.15 ms.
   Fulltest805/TestLab35 and all available launch gates pass. See
-  `docs/ANGRY_BIRDS_ISLAND_PLAYABILITY_2026-11-13.md` for outlier/device notes.
+  `docs/games/angry-birds-island.md` for outlier/device notes.
   No game assets or save edits; parked Super Hexagon stays on its own branch.
 
 Latest owner-prioritized modding continuation: [MOD_LAB.md](../clash-royale/MOD_LAB.md) records the guest editor prototype, native wallet/relaunch/backup checks, reversible unit tuning and 45 focused tests. Custom cards and independent weapon/projectile visual size remain pending. The owner confirms the iPhone keyboard never appears; current main's custom UIKeyInput gap is documented for a shared-runtime fix. This supersedes earlier modding-after-playability scheduling; original training stays protected.
@@ -274,7 +274,7 @@ Groups A–E are exclusive. Two tasks with the same letter do not run together. 
 |---|---|---:|---:|---:|---:|---|---|---|---|
 | B-001 | Make GitHub Actions execute and publish a report for `HEAD`. The empty-step failure on `07fabbb` (run 39633887764) was real. Linux CI on `6af9976` published `runs/20261021-175201-39646696896-linux` (run 39646696896), and the compat harness passed (run 39646706013). | 5 | 5 | 1 | 25.0 | — | — | Yes, except another edit of the same workflow | Operational as of `6af9976`. macOS CI remains conditional |
 | B-002 | Run `fulltest`, the Python protocol tests, and a 3 second smoke of the three in-repo IPAs on `main`. | 5 | 4 | 1 | 20.0 | — | — | Yes, as its own workflow file | Operational. The compat job is green on `6af9976` and runs `fulltest`. Folding the same suites into `hvm_report.py` (default `--only` is still `cpu,ios,bench`) is Planned. macOS CI was not part of that green run |
-| B-003 | Reconcile `docs/ARCHITECTURE.md`, `docs/HANDOFF.md`, and `docs/DEVELOPMENT_AND_RELEASE.md` with the code. Preserve documented shader limits and `CCCrypt` policy; homogeneous clipping is now merged in PR #4. | 4 | 3 | 1 | 12.0 | — | None | Yes | Planned |
+| B-003 | Reconcile `docs/ARCHITECTURE.md`, `docs/archive/HANDOFF.md`, and `docs/DEVELOPMENT_AND_RELEASE.md` with the code. Preserve documented shader limits and `CCCrypt` policy; homogeneous clipping is now merged in PR #4. | 4 | 3 | 1 | 12.0 | — | None | Yes | Planned |
 | B-004 | One Mac compile of current `app/`. `06a7b16` changed the file browser, was marked `[mac]`, and Actions never started. | 4 | 4 | 2 | 8.0 | E | B-001 if no local Mac | Not with another `app/**` edit | Unsigned device IPA and simulator build/launch verified via Codemagic in PR #7. Signed iPhone guest gameplay remains unverified |
 | B-211 | Owner-priority file saving overhaul: verified writes, rolling backups, buffered SQLite, staged snapshots and reachable guarded Save controls. | 5 | 5 | 3 | 8.33 | E | None | Not with another app/** edit | Implemented in PR #18; Mac persistence, five UI tests, native compile and Linux gate pass on d3085f3. |
 

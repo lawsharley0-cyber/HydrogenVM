@@ -17,12 +17,11 @@ in cloud sessions.
    ```
    gh api "$R/commits/<sha>/check-runs?per_page=50" --jq '.check_runs[]|"\(.name): \(.status)/\(.conclusion)"' | sort -u
    ```
-   - Wait if any check is still in progress, unless it is only the known-broken `editor` check.
-   - A red "Linux — tests, report, CoreMark" check is acceptable only when its log shows an apt or
-     toolchain download stall *and* another run of the same check on this commit succeeded.
-   - Any other red check: read the log
-     (`gh api $R/actions/jobs/<id>/logs | grep -E "error|FAIL|Traceback"`), then stop and report or
-     fix. Don't merge.
+   - Every check must be finished and green, `editor` included. docs/MERGING.md says what each one
+     covers. GitHub enforces only three of them, and not for the owner's account, so check by hand.
+   - A red check: read the log (`gh api $R/actions/jobs/<id>/logs | grep -E "error|FAIL|Traceback"`),
+     fix the cause and don't merge. Only when the log itself shows GitHub's fault (a stalled download,
+     no runner available) re-run it once, and merge on the green result.
    - App (Swift) changes need a successful `Build unsigned device IPA` check or `ipa.yml` run on the
      branch.
 3. The PR body must contain the gate output (fulltest, Test Lab, Android Test Lab, lint, unittest).
@@ -38,4 +37,4 @@ in cloud sessions.
 5. Merge: `gh api -X PUT $R/pulls/$ARGUMENTS/merge -f merge_method=squash --jq .message`.
 6. For each issue the PR fixes, comment "Fixed in #N (merged); ships in the next IPA" and close it:
    `gh api -X PATCH $R/issues/<i> -f state=closed -f state_reason=completed`.
-7. Report in one line what merged, and any noise you merged through.
+7. Report in one line what merged.

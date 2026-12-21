@@ -46,7 +46,7 @@
       "fixtureRelPath": "ipas/ClashRoyale-2.1306.1.ipa",
       "optional": true,
       "seconds": 3,
-      "notes": "Pinned client from tools/clash_royale_probe.py. Not in git. Absence is a skip, not a pass. The harness does not download the third-party URL; using that URL is an owner decision. A 3 second smoke is not the two-launch 21903 probe. See docs/CLASH_ROYALE_RESTORATION.md."
+      "notes": "Pinned client from tools/clash_royale_probe.py. Not in git. Absence is a skip, not a pass. The harness does not download the third-party URL; using that URL is an owner decision. A 3 second smoke is not the two-launch 21903 probe. See docs/clash-royale/CLASH_ROYALE_RESTORATION.md."
     }
   ]
 }

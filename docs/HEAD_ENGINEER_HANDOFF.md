@@ -54,27 +54,17 @@ file is the how-to and the current state.
   - `unknown`: GitHub is still computing; retry in a few seconds.
 - **Not authenticated locally**: `gh auth login` (Lawson does this once on his machine).
 
-**Merge procedure** (or run `/merge-pr <n>`):
-```
-R=repos/lawsharley0-cyber/HydrogenVM
-gh api $R/pulls/<n> --jq '{draft,mergeable_state,head:.head.sha,base:.base.ref}'
-sha=$(gh api $R/pulls/<n> --jq .head.sha)
-gh api "$R/commits/$sha/check-runs?per_page=50" --jq '.check_runs[]|"\(.name): \(.status)/\(.conclusion)"' | sort -u
-gh api -X POST $R/pulls/<n>/ccr/ready_for_review        # if draft (this endpoint works through the proxy)
-gh api -X PUT  $R/pulls/<n>/merge -f merge_method=squash
-```
+**Merge procedure:** run `/merge-pr <n>`, or follow [MERGING.md](MERGING.md). It lists every check, says
+what to do about a red one (there are none to ignore) and what comes after a merge.
+
+With `R=repos/lawsharley0-cyber/HydrogenVM`:
+
+- **Draft:** `gh api -X POST $R/pulls/<n>/ccr/ready_for_review` (this endpoint works through the proxy).
 - **Stacked PRs** (A ← B ← C, each based on the previous): merge top-down with
   `-f merge_method=merge` into each parent branch, then squash the bottom one into `main`. Retarget
   any later PRs to `main`: `gh api -X PATCH $R/pulls/<n> -f base=main`.
-- **CI noise you may merge through** (always say so in your merge comment or summary):
-  - The `editor` / "File editor Apple validation" check is known broken.
-  - "Linux — tests, report, CoreMark" failing in **Install toolchain** with apt download stalls is a
-    mirror flake when another run of the same check on that commit succeeded.
-  - The Android Test Lab "IPv6 loopback" case fails on hosts without IPv6.
-- **Anything else red:** read the log first (`gh api $R/actions/jobs/<id>/logs | grep -E "error|FAIL"`).
-  Fix it, or send it back on the PR.
-
-**After merging:** close the issues the PR fixes, with a comment. Then build the IPA (§4).
+- The Android Test Lab's "IPv6 loopback" case fails on a machine without IPv6. That is about your
+  machine: it passes on GitHub.
 
 ## 4. Building the iPhone app and giving Lawson the link
 

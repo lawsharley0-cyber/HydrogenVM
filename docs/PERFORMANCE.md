@@ -51,8 +51,8 @@ tools/cm.sh build/hvm 5                     # best of 5 quick CoreMark runs (A/B
 
 Shared cloud VMs vary by ±10% from run to run. Compare builds with best-of-N,
 interleaved, rather than single runs. CI (`.github/workflows/ci.yml`) runs the
-report on Linux for every push. It runs on Apple Silicon macOS for commits
-containing `[mac]` and once a week. Each run commits its `report.md` and
+report on Linux for every pull request and merge. It runs on Apple Silicon macOS
+once a week, or when asked ([MERGING.md](MERGING.md)). Each run on `main` commits its `report.md` and
 `report.json` to the `ci-reports` branch, under `latest/<job>/` and
 `runs/<date>-<run>-<job>/`.
 

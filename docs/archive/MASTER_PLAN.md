@@ -294,7 +294,7 @@ agents working without one queue.
 ## 8. Tickets (opened 2026-10-23)
 
 The queue is GitHub issues labelled `agent:<name>` and `phase-<n>`. The owner library is listed
-by SHA-256 in [`library.json`](library.json) (IPAs are never committed).
+by SHA-256 in [`library.json`](../dev-system/library.json) (IPAs are never committed).
 
 | Issue | Agent | Item |
 |---|---|---|

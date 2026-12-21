@@ -2,14 +2,14 @@ name: Android APK
 
 # Builds the HydrogenVM Android app (android/): the emulator core compiled with the NDK for
 # arm64 phones, Android 12 or later, signed with the runner's debug key so it can be sideloaded.
-# Manual, or on a push that changes the Android app or the emulator core.
+# Runs for a pull request or a merge to main that changes the Android app or the emulator core, or by hand.
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'android/**'
-      - 'src/**'
-      - '.github/workflows/apk.yml'
+    branches: [main]
+    paths: ['android/**', 'src/**', '.github/workflows/apk.yml']
+  pull_request:
+    paths: ['android/**', 'src/**', '.github/workflows/apk.yml']
 
 permissions:
   contents: read
