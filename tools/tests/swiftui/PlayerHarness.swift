@@ -45,6 +45,7 @@ struct GlossToggleRow: View {
 }
 
 enum AppIcon {
+    static func cached(_ path: String) -> UIImage? { nil }
     static func load(_ path: String) -> UIImage? { UIImage(contentsOfFile: path) }
 }
 
@@ -106,6 +107,8 @@ final class HVMSession {
     var allowInternet = false
     var unlockFrameRate = false
     var useBlockCache = false
+    var resolutionScale = 1
+    var displayShortSidePixels = 0
     var safeModeFallback: String?
     var gles1Emulate = false
     var maxTextureSize: UInt32 = 0
