@@ -1972,6 +1972,8 @@ id bezier_make(Ctx& x,Class cls,SEL) { id result=rt(x).createInstance(cls);bezie
 id bezier_rect(Ctx& x,Class cls,SEL,CGRect rect) { id result=bezier_make(x,cls,0);path_addRect(x,bezier(x,result).path,0,rect);return result; }
 id bezier_oval(Ctx& x,Class cls,SEL,CGRect rect) { id result=bezier_make(x,cls,0);path_addEllipse(x,bezier(x,result).path,0,rect);return result; }
 id bezier_round(Ctx& x,Class cls,SEL,CGRect rect,float radius) { id result=bezier_make(x,cls,0);path_addRounded(x,bezier(x,result).path,0,rect,radius,radius);return result; }
+id bezier_round_corners(Ctx& x,Class cls,SEL,CGRect rect,uint32_t corners,CGSize radii) { id result=bezier_make(x,cls,0);pathOf(x,bezier(x,result).path)->addRoundedRect(toG(rect),radii.width,radii.height,corners);return result; }
+id bezier_from_arc(Ctx& x,Class cls,SEL,CGPoint center,float radius,float start,float end,bool clockwise) { id result=bezier_make(x,cls,0);pathOf(x,bezier(x,result).path)->arc(toG(center),radius,start,end,!clockwise);return result; }
 void bezier_set_path(Ctx& x,id self,SEL,id path) { id copy=path?path_copy(x,path):newPath(x); if(!copy)throw ObjC::ObjCError("invalid UIBezierPath CGPath");auto& b=bezier(x,self);rt(x).release(x.cpu,b.path);b.path=copy; }
 id bezier_from_path(Ctx& x,Class cls,SEL,id path) { id result=bezier_make(x,cls,0);bezier_set_path(x,result,0,path);return result; }
 id bezier_path(Ctx& x,id self,SEL) {return bezier(x,self).path;}
@@ -1980,7 +1982,8 @@ void bezier_move(Ctx& x,id self,SEL,CGPoint p) {path_moveTo(x,bezier(x,self).pat
 void bezier_line(Ctx& x,id self,SEL,CGPoint p) {path_lineTo(x,bezier(x,self).path,0,p.x,p.y);}
 void bezier_quad(Ctx& x,id self,SEL,CGPoint p,CGPoint c) {path_quadTo(x,bezier(x,self).path,0,c.x,c.y,p.x,p.y);}
 void bezier_curve(Ctx& x,id self,SEL,CGPoint p,CGPoint c1,CGPoint c2) {path_curveTo(x,bezier(x,self).path,0,c1.x,c1.y,c2.x,c2.y,p.x,p.y);}
-void bezier_arc(Ctx& x,id self,SEL,CGPoint center,float radius,float start,float end,bool clockwise) {pathOf(x,bezier(x,self).path)->arc(toG(center),radius,start,end,clockwise);}
+// UIKit's y axis points down, so its clockwise is CoreGraphics' counterclockwise.
+void bezier_arc(Ctx& x,id self,SEL,CGPoint center,float radius,float start,float end,bool clockwise) {pathOf(x,bezier(x,self).path)->arc(toG(center),radius,start,end,!clockwise);}
 void bezier_close(Ctx& x,id self,SEL) {path_close(x,bezier(x,self).path);}
 void bezier_clear(Ctx& x,id self,SEL) {*pathOf(x,bezier(x,self).path)=G::Path{};}
 void bezier_append(Ctx& x,id self,SEL,id other) {path_addPath(x,bezier(x,self).path,0,bezier(x,other).path);}
@@ -2006,10 +2009,19 @@ void bezier_draw(Ctx& x,id self,SEL sel) {
     doStroke(*d,path);ctx_restore(x,currentContext(x));
 }
 id bezier_copy(Ctx& x,id self,SEL,uint32_t) {id result=rt(x).createInstance(rt(x).classOf(self));auto& a=bezier(x,self);auto& b=bezier(x,result);bezier_set_path(x,result,0,a.path);b.style=a.style;b.evenOdd=a.evenOdd;return result;}
+void bezier_draw_blend(Ctx& x,id self,SEL sel,int32_t mode,float alpha) {
+    const id ctx=currentContext(x);auto* d=context(x,ctx);if(!d)return;
+    ctx_save(x,ctx);d->gs().blend=blendMode(mode);d->gs().alpha*=std::clamp(alpha,0.0f,1.0f);
+    bezier_draw(x,self,rt(x).sel(rt(x).selName(sel)=="fillWithBlendMode:alpha:"?"fill":"stroke"));ctx_restore(x,ctx);
+}
+id bezier_reversed(Ctx& x,id self,SEL) {id result=bezier_copy(x,self,0,0);auto* path=pathOf(x,bezier(x,result).path);*path=path->reversed();return Foundation::autoreleased(x,result);}
 void registerBezier(ObjC::Runtime& r) {
     auto b=r.defineClass("UIBezierPath","NSObject");
     b.cm<&bezier_make>("bezierPath").cm<&bezier_rect>("bezierPathWithRect:").cm<&bezier_oval>("bezierPathWithOvalInRect:")
      .cm<&bezier_round>("bezierPathWithRoundedRect:cornerRadius:").cm<&bezier_from_path>("bezierPathWithCGPath:")
+     .cm<&bezier_round_corners>("bezierPathWithRoundedRect:byRoundingCorners:cornerRadii:")
+     .cm<&bezier_from_arc>("bezierPathWithArcCenter:radius:startAngle:endAngle:clockwise:").m<&bezier_reversed>("bezierPathByReversingPath")
+     .m<&bezier_draw_blend>("fillWithBlendMode:alpha:").m<&bezier_draw_blend>("strokeWithBlendMode:alpha:")
      .m<&bezier_path>("CGPath").m<&bezier_set_path>("setCGPath:").m<&bezier_move>("moveToPoint:").m<&bezier_line>("addLineToPoint:")
      .m<&bezier_quad>("addQuadCurveToPoint:controlPoint:").m<&bezier_curve>("addCurveToPoint:controlPoint1:controlPoint2:")
      .m<&bezier_arc>("addArcWithCenter:radius:startAngle:endAngle:clockwise:").m<&bezier_close>("closePath").m<&bezier_clear>("removeAllPoints")
@@ -2024,6 +2036,9 @@ void registerBezier(ObjC::Runtime& r) {
 } // namespace
 
 // ================================================================ exports ===
+
+const G::Path* pathData(Ctx& x, id path) { return path ? pathOf(x, path) : nullptr; }
+id copyPath(Ctx& x, id path) { return path ? path_copy(x, path) : 0; }
 
 ContextData::~ContextData() { if (ownsData && guestData && proc) proc->heap().free(guestData); }
 

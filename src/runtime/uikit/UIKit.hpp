@@ -40,6 +40,17 @@ inline CATransform3D from2D(const G::Affine& a) {
 enum Gravity { kGravityResize, kGravityAspect, kGravityAspectFill, kGravityCenter, kGravityTop, kGravityBottom, kGravityLeft, kGravityRight,
                kGravityTopLeft, kGravityTopRight, kGravityBottomLeft, kGravityBottomRight };
 
+// What a CAShapeLayer draws: a path in the layer's own coordinates.
+struct ShapeData {
+    id path = 0;                     // retained: the layer's own copy
+    G::Color fill{0, 0, 0, 1}, stroke{0, 0, 0, 0};
+    bool hasFill = true, hasStroke = false, evenOdd = false;
+    float strokeStart = 0, strokeEnd = 1, lineWidth = 1, miterLimit = 10, dashPhase = 0;
+    int lineCap = 0, lineJoin = 0;   // butt / miter
+    id dashPattern = 0;              // retained NSArray of NSNumber, and the lengths read from it
+    std::vector<float> dash;
+};
+
 struct LayerData : ObjC::HostObject {
     G::Rect bounds;
     G::Point position;
@@ -63,7 +74,9 @@ struct LayerData : ObjC::HostObject {
     bool magnifyNearest = false;
     id delegate = 0;                 // not retained
     id superlayer = 0;               // not retained
-    id mask = 0;                     // retained (ignored when compositing, for now)
+    id mask = 0;                     // retained: its alpha says how much of this layer and its sublayers shows
+    uint32_t edgeAntialiasingMask = 15;
+    std::unique_ptr<ShapeData> shape;   // CAShapeLayer only
     std::vector<id> sublayers;       // retained
     G::ImagePtr backing;             // result of -display
     id name = 0;                     // retained

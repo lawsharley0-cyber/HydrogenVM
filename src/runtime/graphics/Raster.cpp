@@ -53,6 +53,8 @@ void Path::arc(Point c, float r, float a0, float a1, bool clockwise) {
     float sweep = a1 - a0;
     if (clockwise) { while (sweep > 0) sweep -= 2 * kPi; if (sweep < -2 * kPi) sweep = -2 * kPi; }
     else { while (sweep < 0) sweep += 2 * kPi; if (sweep > 2 * kPi) sweep = 2 * kPi; }
+    // A whole turn against the drawing direction (0 to 2*pi, clockwise) is still a full circle.
+    if (std::fabs(sweep) < 1e-4f && std::fabs(a1 - a0) > 1) sweep = clockwise ? -2 * kPi : 2 * kPi;
     const Point s{c.x + r * std::cos(a0), c.y + r * std::sin(a0)};
     if (hasCurrent) lineTo(s); else moveTo(s);
     const int n = std::max(2, int(std::fabs(sweep) * std::max(r, 1.0f) / 2.0f) + 2);
@@ -94,22 +96,24 @@ void Path::addEllipse(const Rect& r) {
     }
     close();
 }
-void Path::addRoundedRect(const Rect& r0, float rx, float ry) {
+void Path::addRoundedRect(const Rect& r0, float rx, float ry, unsigned corners) {
     const Rect r = r0.standardized();
     rx = std::min(rx, r.w / 2); ry = std::min(ry, r.h / 2);
-    if (rx <= 0 || ry <= 0) { addRect(r); return; }
+    if (rx <= 0 || ry <= 0 || !(corners & 15)) { addRect(r); return; }
     const int n = std::clamp(int((rx + ry) / 2) + 4, 4, 32);
-    auto corner = [&](float cx, float cy, float a0) {
+    bool first = true;   // always a subpath of its own, even after one that was left open
+    auto add = [&](Point p) { if (first) moveTo(p); else lineTo(p); first = false; };
+    auto corner = [&](unsigned bit, Point square, float cx, float cy, float a0) {
+        if (!(corners & bit)) { add(square); return; }
         for (int i = 0; i <= n; ++i) {
             const float t = a0 + (kPi / 2) * float(i) / float(n);
-            const Point p{cx + rx * std::cos(t), cy + ry * std::sin(t)};
-            if (subpaths.empty() || closed.back()) moveTo(p); else lineTo(p);
+            add({cx + rx * std::cos(t), cy + ry * std::sin(t)});
         }
     };
-    corner(r.maxX() - rx, r.y + ry, -kPi / 2);
-    corner(r.maxX() - rx, r.maxY() - ry, 0);
-    corner(r.x + rx, r.maxY() - ry, kPi / 2);
-    corner(r.x + rx, r.y + ry, kPi);
+    corner(2, {r.maxX(), r.y}, r.maxX() - rx, r.y + ry, -kPi / 2);
+    corner(8, {r.maxX(), r.maxY()}, r.maxX() - rx, r.maxY() - ry, 0);
+    corner(4, {r.x, r.maxY()}, r.x + rx, r.maxY() - ry, kPi / 2);
+    corner(1, {r.x, r.y}, r.x + rx, r.y + ry, kPi);
     close();
 }
 Rect Path::bounds() const {
@@ -126,6 +130,46 @@ Path Path::transformed(const Affine& t) const {
     for (auto& sp : out.subpaths) for (Point& p : sp) p = t.apply(p);
     out.current = t.apply(current);
     out.start = t.apply(start);
+    return out;
+}
+Path Path::reversed() const {
+    Path out;
+    for (size_t i = subpaths.size(); i-- > 0;) {
+        out.subpaths.emplace_back(subpaths[i].rbegin(), subpaths[i].rend());
+        out.closed.push_back(closed[i]);
+    }
+    out.hasCurrent = hasCurrent && !out.subpaths.empty();
+    if (out.hasCurrent) {
+        out.start = out.subpaths.back().front();
+        out.current = out.closed.back() ? out.start : out.subpaths.back().back();
+    }
+    return out;
+}
+Path Path::trimmed(float from, float to) const {
+    auto length = [](Point a, Point b) { return std::hypot(b.x - a.x, b.y - a.y); };
+    auto eachSegment = [&](auto&& f) {
+        for (size_t s = 0; s < subpaths.size(); ++s) {
+            const auto& pts = subpaths[s];
+            for (size_t i = 1; i < pts.size(); ++i) f(pts[i - 1], pts[i], i == 1);
+            if (closed[s] && pts.size() > 1) f(pts.back(), pts.front(), false);
+        }
+    };
+    float total = 0;
+    eachSegment([&](Point a, Point b, bool) { total += length(a, b); });
+    const float lo = std::clamp(from, 0.0f, 1.0f) * total, hi = std::clamp(to, 0.0f, 1.0f) * total;
+    Path out;
+    float at = 0;
+    bool drawing = false;
+    eachSegment([&](Point a, Point b, bool startsSubpath) {
+        const float len = length(a, b), s0 = std::max(lo, at), s1 = std::min(hi, at + len);
+        if (len > 0 && s1 > s0) {
+            auto on = [&](float d) { const float k = (d - at) / len; return Point{a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k}; };
+            if (!drawing || startsSubpath) out.moveTo(on(s0));
+            out.lineTo(on(s1));
+            drawing = true;
+        }
+        at += len;
+    });
     return out;
 }
 bool Path::contains(Point p, bool evenOdd) const {

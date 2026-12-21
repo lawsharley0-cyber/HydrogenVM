@@ -3141,6 +3141,119 @@ int runFullSubsystemTests() {
         check(((topR>200 && topB<50 && botB>200 && botR<50) || (topB>200 && topR<50 && botR>200 && botB<50)),
               "CAGradientLayer draws its colors along its axis");
         call(grad,"release");
+
+        // CAShapeLayer, CALayer.mask and blended path drawing. Each picture is a layer drawn into a clear
+        // 32x32 bitmap; bitmap rows run downwards while the context's y points up.
+        bool shapeFill=false,shapeStroke=false,shapeMask=false,softMask=false,maskOff=false,edges=false,blended=false;
+        const auto attempt=[](auto&& body){ try { body(); } catch(const std::exception& e) { std::printf("    %s\n",e.what()); } };
+        attempt([&]{
+            const auto layerOf=[&](const char* cls){
+                const uint32_t l=call(call(r.getClass(cls),"alloc"),"init");
+                call(l,"setBounds:",{0,0,f32(32),f32(32)});
+                call(l,"setPosition:",{f32(16),f32(16)});
+                return l;
+            };
+            const auto rectPath=[&](float px,float py,float w,float h){
+                const uint32_t p=fn("_CGPathCreateMutable",{});
+                fn("_CGPathAddRect",{p,0,f32(px),f32(py),f32(w),f32(h)});
+                return p;
+            };
+            struct Shot { std::vector<uint8_t> px; int at(int col,int y,int ch) const { return px[size_t((31-y)*32+col)*4+size_t(ch)]; } };
+            const auto shoot=[&](uint32_t l){
+                const uint32_t b=fn("_CGBitmapContextCreate",{0,32,32,8,128,sp2,1});
+                const uint32_t data=fn("_CGBitmapContextGetData",{b});
+                call(l,"renderInContext:",{b});
+                Shot s; s.px.resize(32*32*4);
+                std::memcpy(s.px.data(),proc.mem().host(data),s.px.size());
+                fn("_CGContextRelease",{b});
+                return s;
+            };
+            const uint32_t redC=call(call(r.getClass("UIColor"),"redColor"),"CGColor"), blueC=call(call(r.getClass("UIColor"),"blueColor"),"CGColor");
+
+            const uint32_t shape=layerOf("CAShapeLayer");
+            uint32_t path=rectPath(4,4,10,10);
+            call(shape,"setPath:",{path});
+            fn("_CGPathAddRect",{path,0,f32(20),f32(20),f32(8),f32(8)});   // the layer has its own copy by now
+            fn("_CGPathRelease",{path});
+            call(shape,"setFillColor:",{redC});
+            Shot s=shoot(shape);
+            shapeFill=s.at(8,8,0)==255 && s.at(8,8,3)==255 && s.at(2,2,3)==0 && s.at(24,24,3)==0;
+
+            path=fn("_CGPathCreateMutable",{});
+            fn("_CGPathMoveToPoint",{path,0,0,f32(24)});
+            fn("_CGPathAddLineToPoint",{path,0,f32(32),f32(24)});
+            call(shape,"setPath:",{path});
+            fn("_CGPathRelease",{path});
+            call(shape,"setFillColor:",{0});
+            call(shape,"setStrokeColor:",{blueC});
+            call(shape,"setLineWidth:",{f32(6)});
+            const Shot whole=shoot(shape);
+            call(shape,"setStrokeEnd:",{f32(0.5f)});   // half of a progress line
+            s=shoot(shape);
+            shapeStroke=whole.at(8,24,2)==255 && whole.at(24,24,2)==255 && whole.at(8,16,3)==0 &&
+                        s.at(8,24,2)==255 && s.at(24,24,3)==0;
+
+            // A masked layer shows only where its mask does, and so do its sublayers.
+            const uint32_t photo=layerOf("CALayer"), badge=layerOf("CALayer");
+            call(photo,"setBackgroundColor:",{redC});
+            call(badge,"setBounds:",{0,0,f32(32),f32(8)});
+            call(badge,"setPosition:",{f32(16),f32(16)});
+            call(badge,"setBackgroundColor:",{blueC});
+            call(photo,"addSublayer:",{badge});
+            path=rectPath(8,8,16,16);
+            call(shape,"setPath:",{path});
+            fn("_CGPathRelease",{path});
+            call(shape,"setStrokeColor:",{0});
+            call(shape,"setFillColor:",{redC});
+            call(photo,"setMask:",{shape});
+            s=shoot(photo);
+            shapeMask=call(photo,"mask")==shape && s.at(10,10,0)==255 && s.at(10,10,3)==255 && s.at(3,3,3)==0 &&
+                      s.at(16,16,2)==255 && s.at(3,16,3)==0 && s.at(28,16,3)==0;
+            // Any layer can be a mask: here half as strong, over the left half.
+            const uint32_t veil=layerOf("CALayer");
+            call(veil,"setBounds:",{0,0,f32(16),f32(32)});
+            call(veil,"setPosition:",{f32(8),f32(16)});
+            call(veil,"setBackgroundColor:",{blueC});
+            call(veil,"setOpacity:",{f32(0.5f)});
+            call(photo,"setMask:",{veil});
+            s=shoot(photo);
+            softMask=std::abs(s.at(4,4,3)-128)<=2 && std::abs(s.at(4,4,0)-128)<=2 && s.at(4,4,2)==0 && s.at(24,4,3)==0;
+            call(photo,"setMask:",{photo});   // undefined on iOS; must not hang here
+            call(photo,"setMask:",{0});
+            s=shoot(photo);
+            maskOff=call(photo,"mask")==0 && s.at(3,3,3)==255 && s.at(28,28,3)==255;
+            for(uint32_t l:{badge,photo,veil,shape}) call(l,"release");
+        });
+        attempt([&]{
+            // Talking Santa's postcard editor
+            const uint32_t l=call(call(r.getClass("CALayer"),"alloc"),"init");
+            const bool allEdges=call(l,"edgeAntialiasingMask")==15;
+            call(l,"setEdgeAntialiasingMask:",{5});
+            edges=allEdges && call(l,"edgeAntialiasingMask")==5;
+            call(l,"release");
+        });
+        attempt([&]{
+            // Copy at half strength replaces the red below it, and leaves the drawing settings as they were.
+            const uint32_t b=fn("_CGBitmapContextCreate",{0,32,32,8,128,sp2,1});
+            const uint32_t data=fn("_CGBitmapContextGetData",{b});
+            const auto pixel=[&](int col,int ch){return int(proc.mem().read<uint8_t>(data+uint32_t(16*128+col*4+ch)));};
+            fn("_UIGraphicsPushContext",{b});
+            call(call(r.getClass("UIColor"),"redColor"),"setFill");
+            call(call(r.getClass("UIBezierPath"),"bezierPathWithRect:",{0,0,f32(32),f32(32)}),"fill");
+            call(call(r.getClass("UIColor"),"blueColor"),"setFill");
+            call(call(r.getClass("UIBezierPath"),"bezierPathWithRect:",{0,0,f32(16),f32(32)}),"fillWithBlendMode:alpha:",{17,f32(0.5f)});
+            call(call(r.getClass("UIBezierPath"),"bezierPathWithRect:",{f32(24),0,f32(8),f32(32)}),"fill");
+            fn("_UIGraphicsPopContext",{});
+            blended=pixel(4,0)==0 && std::abs(pixel(4,2)-128)<=2 && std::abs(pixel(4,3)-128)<=2 && pixel(20,0)==255 && pixel(28,2)==255 && pixel(28,3)==255;
+            fn("_CGContextRelease",{b});
+        });
+        check(shapeFill, "CAShapeLayer fills its own copy of the path");
+        check(shapeStroke, "CAShapeLayer strokes its path, up to strokeEnd");
+        check(shapeMask, "a CAShapeLayer mask cuts a layer and its sublayers to its shape");
+        check(softMask, "any layer works as a mask, and a half transparent one lets half through");
+        check(maskOff, "removing a layer's mask shows all of it again");
+        check(edges, "CALayer.edgeAntialiasingMask starts as every edge and is kept");
+        check(blended, "-[UIBezierPath fillWithBlendMode:alpha:] applies to that one fill");
         fn("_CGContextRelease",{bm2}); fn("_CGContextRelease",{bm}); fn("_CGColorSpaceRelease",{sp2});
 
         const std::string wpath="/tmp/hvm-test-writestream-"+std::to_string(getpid());
@@ -3517,6 +3630,68 @@ int runFullSubsystemTests() {
             proc.heap().free(out);r.release(cpu,copy);
         }
         check(geometry,"UIBezierPath owns CGPath copies, contains points and returns ARMv7 CGRect bounds");
+        bool corners=false,added=false,arcs=false,cgCircles=false,circles=false,reversed=false;
+        const uint32_t bezier=r.getClass("UIBezierPath");
+        const auto f=[](float v){return std::bit_cast<uint32_t>(v);};
+        const auto has=[&](uint32_t path,float px,float py){return (call(path,"containsPoint:",{f(px),f(py)})&0xFF)!=0;};
+        const auto attempt=[](auto&& body){ try { body(); } catch(const std::exception& e) { std::printf("    %s\n",e.what()); } };
+        const float pi=3.14159265f;
+        attempt([&]{
+            // Crossy Road's Everyplay code: top left (1) and bottom right (8) rounded, the other two square.
+            const auto rounded=[&](uint32_t which){ return call(bezier,"bezierPathWithRoundedRect:byRoundingCorners:cornerRadii:",{0,0,f(20),f(20),which,f(8),f(8)}); };
+            const uint32_t some=rounded(1|8), none=rounded(0), every=rounded(~0u);
+            corners=!has(some,0.5f,0.5f) && !has(some,19.5f,19.5f) && has(some,19.5f,0.5f) && has(some,0.5f,19.5f) && has(some,10,10) &&
+                    has(none,0.5f,0.5f) && !has(every,0.5f,19.5f) && !has(every,19.5f,0.5f);
+        });
+        // Apple: from 0 to pi, clockwise YES draws the bottom half of the circle and NO the top half.
+        attempt([&]{
+            const uint32_t path=call(bezier,"bezierPath");
+            call(path,"addArcWithCenter:radius:startAngle:endAngle:clockwise:",{f(50),f(50),f(40),0,f(pi),1});
+            added=has(path,50,70) && !has(path,50,30);
+        });
+        attempt([&]{
+            const auto arc=[&](uint32_t clockwise){ return call(bezier,"bezierPathWithArcCenter:radius:startAngle:endAngle:clockwise:",{f(50),f(50),f(40),0,f(pi),clockwise}); };
+            const uint32_t bottom=arc(1), top=arc(0);
+            arcs=has(bottom,50,70) && !has(bottom,50,30) && has(top,50,30) && !has(top,50,70);
+        });
+        const auto isCircle=[&](uint32_t path){ return has(path,50,20) && has(path,50,80) && has(path,20,50) && has(path,80,50) && !has(path,5,5); };
+        attempt([&]{
+            bool ok=true;
+            for(uint32_t clockwise:{0u,1u}) {
+                const uint32_t cg=uint32_t(proc.callGuest(cpu,*proc.lookupSymbol("_CGPathCreateMutable"),{}));
+                proc.callGuest(cpu,*proc.lookupSymbol("_CGPathAddArc"),{cg,0,f(50),f(50),f(40),0,f(2*pi),clockwise});
+                ok=isCircle(call(bezier,"bezierPathWithCGPath:",{cg})) && ok;
+                proc.callGuest(cpu,*proc.lookupSymbol("_CGPathRelease"),{cg});
+            }
+            cgCircles=ok;
+        });
+        attempt([&]{
+            bool ok=true;
+            for(uint32_t clockwise:{0u,1u}) {
+                const uint32_t path=call(bezier,"bezierPath");
+                call(path,"addArcWithCenter:radius:startAngle:endAngle:clockwise:",{f(50),f(50),f(40),0,f(2*pi),clockwise});
+                ok=isCircle(path) && ok;
+            }
+            circles=ok;
+        });
+        attempt([&]{
+            const uint32_t line=call(bezier,"bezierPath");
+            call(line,"moveToPoint:",{f(1),f(2)});call(line,"addLineToPoint:",{f(10),f(2)});call(line,"addLineToPoint:",{f(10),f(30)});
+            const uint32_t back=call(line,"bezierPathByReversingPath");
+            const uint32_t pt=proc.heap().allocZeroed(8);
+            const auto endsAt=[&](uint32_t path,float px,float py){
+                proc.callGuest(cpu,r.lookup(r.classOf(path),r.sel("currentPoint")),{pt,path,r.sel("currentPoint")});
+                return proc.mem().read<float>(pt)==px && proc.mem().read<float>(pt+4)==py;
+            };
+            reversed=endsAt(back,1,2) && endsAt(line,10,30);
+            proc.heap().free(pt);
+        });
+        check(corners,"+[UIBezierPath bezierPathWithRoundedRect:byRoundingCorners:cornerRadii:] rounds only the chosen corners");
+        check(added,"-[UIBezierPath addArcWithCenter:...clockwise:YES] goes clockwise on screen");
+        check(arcs,"+[UIBezierPath bezierPathWithArcCenter:...] draws the half that Apple documents for each direction");
+        check(cgCircles,"CGPathAddArc over a whole turn is a full circle in both directions");
+        check(circles,"a UIBezierPath arc over a whole turn is a full circle in both directions");
+        check(reversed,"-[UIBezierPath bezierPathByReversingPath] ends where the path began and leaves the original alone");
     }
 
 
