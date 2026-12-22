@@ -235,6 +235,7 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     registerLibStdcxx(*this);
     registerLibcxx(*this);
     registerLibcPosix(*this);
+    registerLibcExtra(*this);
     registerZlib(*this);
     registerLibcNet(*this);
     registerCommonCrypto(*this);

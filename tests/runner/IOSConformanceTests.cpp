@@ -1,6 +1,7 @@
 // Independent contracts, not captured HydrogenVM outputs. Linux checks the
 // emulated 32-bit API; it is not a test of the host's malloc or iOS hardware.
 #include "runtime/foundation/Foundation.hpp"
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -244,6 +245,19 @@ int runIOSConformanceTests() {
         const auto number=Foundation::makeNumberInt(x,1234);
         check(Foundation::utf8(x,send(formatter,"stringFromNumber:",{number}))=="1234",
               "NoStyle formats an integer without grouping");
+        // A number that does not fit becomes the nearest limit and not-a-number becomes 0: how the
+        // phone's processor converts (Arm ARM, VCVT floating-point to integer).
+        const auto intOf=[&](double v){ return int32_t(send(Foundation::makeNumberDouble(x,v),"intValue")); };
+        check(intOf(3e9)==INT32_MAX && intOf(-3e9)==INT32_MIN && intOf(1e300)==INT32_MAX && intOf(NAN)==0 && intOf(-7.9)==-7,
+              "NSNumber intValue of a double limits like the phone");
+        check(int64_t(r.send(cpu,Foundation::makeNumberDouble(x,1e300),"longLongValue"))==INT64_MAX &&
+              int64_t(r.send(cpu,Foundation::makeNumberDouble(x,NAN),"longLongValue"))==0 &&
+              uint32_t(send(Foundation::makeNumberDouble(x,3e9),"unsignedIntValue"))==3000000000u,
+              "and so do longLongValue and unsignedIntValue");
+        const auto plain=r.getClass("NSObject");
+        const auto roomy=call("_class_createInstance",{plain,16});
+        check(call("_object_getIndexedIvars",{roomy})==roomy+call("_class_getInstanceSize",{plain}),
+              "object_getIndexedIvars is the space after the object's own fields");
         const auto locale=send(r.getClass("NSLocale"),"currentLocale");
         check(locale && !Foundation::utf8(x,send(locale,"localeIdentifier")).empty(),
               "NSLocale currentLocale has an identifier (no universal locale assumption)");

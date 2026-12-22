@@ -2,6 +2,7 @@
 // blocks (sizeof(FILE) == 88 on iOS) mapped to host FILE objects. stdout and
 // stderr go to the process log, line by line.
 #include "Format.hpp"
+#include "runtime/Support.hpp"
 #include "runtime/Process.hpp"
 #include "Network.hpp"
 #include <cerrno>
@@ -532,6 +533,97 @@ uint32_t f_tmpnam(Ctx& x, GuestPtr s) {
     return dest;
 }
 
+// ---- the less common half of <stdio.h>
+// The _l forms take a locale after the fixed arguments; there is one locale.
+int32_t f_printf_l(Ctx& x, GuestPtr, GuestPtr fmt, VarArgs va) { return f_printf(x, fmt, va); }
+int32_t f_fprintf_l(Ctx& x, GuestPtr fp, GuestPtr, GuestPtr fmt, VarArgs va) { return f_fprintf(x, fp, fmt, va); }
+int32_t f_sprintf_l(Ctx& x, GuestPtr buf, GuestPtr, GuestPtr fmt, VarArgs va) { return f_sprintf(x, buf, fmt, va); }
+int32_t f_snprintf_l(Ctx& x, GuestPtr buf, uint32_t n, GuestPtr, GuestPtr fmt, VarArgs va) { return f_snprintf(x, buf, n, fmt, va); }
+int32_t f_vsnprintf_l(Ctx& x, GuestPtr buf, uint32_t n, GuestPtr, GuestPtr fmt, VaList ap) { return f_vsnprintf(x, buf, n, fmt, ap); }
+int32_t f_asprintf_l(Ctx& x, GuestPtr out, GuestPtr, GuestPtr fmt, VarArgs va) { return f_asprintf(x, out, fmt, va); }
+int32_t f_vasprintf_l(Ctx& x, GuestPtr out, GuestPtr, GuestPtr fmt, VaList ap) { return f_vasprintf(x, out, fmt, ap); }
+int32_t f_sscanf_l(Ctx& x, GuestPtr s, GuestPtr, GuestPtr fmt, VarArgs va) { return f_sscanf(x, s, fmt, va); }
+int32_t f_vsscanf_l(Ctx& x, GuestPtr s, GuestPtr, GuestPtr fmt, VaList ap) { return f_vsscanf(x, s, fmt, ap); }
+int32_t f_vfscanf(Ctx& x, GuestPtr fp, GuestPtr fmt, VaList ap) { FileSource src(x, fp); ArgReader a(x.mem, ap.ptr); return scanGuest(x, src, x.proc.readCString(fmt), a); }
+
+// Formatted text straight to a file descriptor, through write() so that stdout and stderr reach the log.
+int32_t writeText(Ctx& x, int32_t fd, const std::string& s) {
+    const uint32_t buf = x.proc.allocCString(s);
+    const int32_t n = int32_t(x.proc.callGuest(x.cpu, *x.proc.lookupSymbol("_write"), {uint32_t(fd), buf, uint32_t(s.size())}));
+    x.proc.heap().free(buf);
+    return n;
+}
+int32_t f_dprintf(Ctx& x, int32_t fd, GuestPtr fmt, VarArgs va) { return writeText(x, fd, formatGuest(x.proc, x.proc.readCString(fmt), va.args)); }
+int32_t f_vdprintf(Ctx& x, int32_t fd, GuestPtr fmt, VaList ap) { ArgReader a(x.mem, ap.ptr); return writeText(x, fd, formatGuest(x.proc, x.proc.readCString(fmt), a)); }
+
+// ssize_t getdelim(char** line, size_t* capacity, int delimiter, FILE*): the buffer grows as needed.
+int32_t f_getdelim(Ctx& x, GuestPtr linep, GuestPtr capp, int32_t delim, GuestPtr fp) {
+    if (!linep || !capp) { setErrno(x, EINVAL); return -1; }
+    std::string text;
+    for (int c; (c = f_fgetc(x, fp)) != EOF;) { text.push_back(char(c)); if (c == (delim & 0xFF)) break; }
+    if (text.empty()) return -1;
+    uint32_t line = x.mem.read<uint32_t>(linep);
+    if (!line || x.mem.read<uint32_t>(capp) < text.size() + 1) {
+        const uint32_t cap = std::max<uint32_t>(128, uint32_t(text.size()) + 1);
+        const uint32_t grown = x.proc.heap().alloc(cap);
+        if (!grown) { setErrno(x, ENOMEM); return -1; }
+        if (line) x.proc.heap().free(line);
+        x.mem.write<uint32_t>(linep, line = grown);
+        x.mem.write<uint32_t>(capp, cap);
+    }
+    x.mem.copyIn(line, text.c_str(), text.size() + 1);
+    return int32_t(text.size());
+}
+int32_t f_getline(Ctx& x, GuestPtr linep, GuestPtr capp, GuestPtr fp) { return f_getdelim(x, linep, capp, '\n', fp); }
+// char* fgetln(FILE*, size_t* length): a line without a NUL, valid until the next call.
+uint32_t f_fgetln(Ctx& x, GuestPtr fp, GuestPtr lenp) {
+    static const char key = 0;
+    uint32_t& cell = x.proc.processSlot(&key);   // { line, capacity }
+    if (!cell) cell = x.proc.heap().allocZeroed(8);
+    const int32_t n = f_getdelim(x, cell, cell + 4, '\n', fp);
+    if (lenp) x.mem.write<uint32_t>(lenp, n < 0 ? 0 : uint32_t(n));
+    return n < 0 ? 0 : x.mem.read<uint32_t>(cell);
+}
+// Darwin's fpos_t is a 64-bit offset (Android's is not; BionicExtra.cpp has its own).
+int32_t f_fgetpos(Ctx& x, GuestPtr fp, GuestPtr pos) { const int64_t at = f_ftello(x, fp); if (at < 0) return -1; x.mem.write<int64_t>(pos, at); return 0; }
+int32_t f_fsetpos(Ctx& x, GuestPtr fp, GuestPtr pos) { return f_fseeko(x, fp, x.mem.read<int64_t>(pos), SEEK_SET); }
+int32_t f_getw(Ctx& x, GuestPtr fp) {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) { const int c = f_fgetc(x, fp); if (c == EOF) return -1; v |= uint32_t(c) << (8 * i); }
+    return int32_t(v);
+}
+int32_t f_putw(Ctx& x, int32_t v, GuestPtr fp) { return S(x).write(fp, &v, 4) == 4 ? 0 : -1; }
+int32_t f_fpurge(Ctx& x, GuestPtr fp) {
+    std::lock_guard<std::mutex> lk(S(x).mu);
+    auto* f = S(x).get(fp);
+    if (!f) return -1;
+    f->unget.clear();
+    f->pending.clear();
+    return 0;
+}
+// Wide output: one byte per character, as the wide printf family above.
+int32_t f_fputwc(Ctx& x, uint32_t c, GuestPtr fp) { const char ch = c < 0x80 ? char(c) : '?'; return S(x).write(fp, &ch, 1) ? int32_t(c) : -1; }
+int32_t f_putwchar(Ctx& x, uint32_t c) { return f_fputwc(x, c, S(x).sF + kFileSize); }
+int32_t f_fputws(Ctx& x, GuestPtr s, GuestPtr fp) { return outString(x, fp, readWString(x, s)) < 0 ? -1 : 0; }
+uint32_t f_fgetws(Ctx& x, GuestPtr buf, int32_t n, GuestPtr fp) {
+    int32_t i = 0;
+    while (i < n - 1) {
+        const int c = f_fgetc(x, fp);
+        if (c == EOF) break;
+        x.mem.write<uint32_t>(buf + uint32_t(i++) * 4, uint32_t(c));
+        if (c == '\n') break;
+    }
+    if (i <= 0) return 0;
+    x.mem.write<uint32_t>(buf + uint32_t(i) * 4, 0);
+    return buf;
+}
+int32_t f_fwide(Ctx&, GuestPtr, int32_t mode) { return mode; }
+int32_t f_vwprintf(Ctx& x, GuestPtr fmt, VaList ap) { ArgReader a(x.mem, ap.ptr); return outString(x, S(x).sF + kFileSize, formatGuest(x.proc, readWString(x, fmt), a)); }
+int32_t f_vfwprintf(Ctx& x, GuestPtr fp, GuestPtr fmt, VaList ap) { ArgReader a(x.mem, ap.ptr); return outString(x, fp, formatGuest(x.proc, readWString(x, fmt), a)); }
+// Each call here locks the stream table by itself; a longer lock held by the guest is not kept.
+void f_flockfile(Ctx&, GuestPtr) {}
+int32_t f_ftrylockfile(Ctx&, GuestPtr) { return 0; }
+
 } // namespace
 
 void registerLibcRegex(Process& p);
@@ -621,6 +713,46 @@ void registerLibcStdio(Process& p) {
     p.def<&f_swscanf>("_swscanf");
     p.def<&f_vswscanf>("_vswscanf");
     p.def<&f_tmpnam>("_tmpnam");
+    p.def<&f_printf_l>("_printf_l");
+    p.def<&f_fprintf_l>("_fprintf_l");
+    p.def<&f_sprintf_l>("_sprintf_l");
+    p.def<&f_snprintf_l>("_snprintf_l");
+    p.def<&f_vsnprintf_l>("_vsnprintf_l");
+    p.def<&f_asprintf_l>("_asprintf_l");
+    p.def<&f_vasprintf_l>("_vasprintf_l");
+    p.def<&f_sscanf_l>("_sscanf_l");
+    p.def<&f_vsscanf_l>("_vsscanf_l");
+    p.def<&f_vfscanf>("_vfscanf");
+    p.def<&f_dprintf>("_dprintf");
+    p.def<&f_vdprintf>("_vdprintf");
+    p.def<&f_getdelim>("_getdelim");
+    p.def<&f_getline>("_getline");
+    p.def<&f_fgetln>("_fgetln");
+    p.def<&f_fgetpos>("_fgetpos");
+    p.def<&f_fsetpos>("_fsetpos");
+    p.def<&f_getw>("_getw");
+    p.def<&f_putw>("_putw");
+    p.def<&f_fpurge>("_fpurge");
+    p.def<&f_fgetc>("_getc_unlocked");
+    p.def<&f_getchar>("_getchar_unlocked");
+    p.def<&f_fputc>("_putc_unlocked");
+    p.def<&f_putchar>("_putchar_unlocked");
+    p.def<&f_fgetc>("_fgetwc");
+    p.def<&f_fgetc>("_getwc");
+    p.def<&f_ungetc>("_ungetwc");
+    p.def<&f_fputwc>("_fputwc");
+    p.def<&f_fputwc>("_putwc");
+    p.def<&f_putwchar>("_putwchar");
+    p.def<&f_fputws>("_fputws");
+    p.def<&f_fgetws>("_fgetws");
+    p.def<&f_vwprintf>("_vwprintf");
+    p.def<&f_vfwprintf>("_vfwprintf");
+    supportDef<&f_setbuf>(p, "_setlinebuf", SupportStatus::Approx, "buffering is the host's; what is written is the same");
+    supportDef<&f_setvbuf>(p, "_setbuffer", SupportStatus::Approx, "buffering is the host's; what is written is the same");
+    supportDef<&f_fwide>(p, "_fwide", SupportStatus::Approx, "answers the asked orientation; streams have none");
+    for (const char* n : {"_flockfile", "_funlockfile"})
+        supportDef<&f_flockfile>(p, n, SupportStatus::Approx, "no lock across calls; each call locks by itself");
+    supportDef<&f_ftrylockfile>(p, "_ftrylockfile", SupportStatus::Approx, "no lock across calls; each call locks by itself");
     registerLibcRegex(p);
 }
 

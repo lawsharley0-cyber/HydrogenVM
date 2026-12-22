@@ -1,0 +1,311 @@
+// The less common half of the C library (Math.cpp, Stdio.cpp, Stdlib.cpp, LibcExtra.cpp). Expected
+// values come from the published algorithms, the C standard or another system's library, never from
+// the code under test. A function that is missing counts as a failed check, not a crash.
+#include "runtime/Process.hpp"
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+using namespace Hydrogen;
+using namespace Hydrogen::Runtime;
+
+namespace {
+
+struct Libc {
+    Process& p;
+    CPU::Cpu& cpu;
+    bool missing = false;
+    uint64_t call(const char* name, const std::vector<uint32_t>& args) {
+        const auto sym = p.lookupSymbol(name);
+        if (!sym) { std::printf("    missing: %s\n", name); missing = true; return 0xDEADBEEFDEADBEEFull; }
+        return p.callGuest(cpu, *sym, args);
+    }
+    uint32_t u(const char* name, const std::vector<uint32_t>& args) { return uint32_t(call(name, args)); }
+    int32_t i(const char* name, const std::vector<uint32_t>& args) { return int32_t(call(name, args)); }
+    static uint32_t bits(float v) { uint32_t b; std::memcpy(&b, &v, 4); return b; }
+    static void push(std::vector<uint32_t>& a, double v) { uint64_t b; std::memcpy(&b, &v, 8); a.push_back(uint32_t(b)); a.push_back(uint32_t(b >> 32)); }
+    float f(const char* name, std::initializer_list<float> v) {
+        std::vector<uint32_t> a;
+        for (float e : v) a.push_back(bits(e));
+        const uint32_t r = u(name, a);
+        float out; std::memcpy(&out, &r, 4); return out;
+    }
+    double d(const char* name, std::initializer_list<double> v) {
+        std::vector<uint32_t> a;
+        for (double e : v) push(a, e);
+        const uint64_t r = call(name, a);
+        double out; std::memcpy(&out, &r, 8); return out;
+    }
+    uint32_t mem(uint32_t n) { return p.heap().allocZeroed(n); }
+    uint32_t text(const std::string& s) { return p.allocCString(s); }
+    uint32_t wide(const std::string& s) {
+        const uint32_t a = mem(uint32_t(s.size() + 1) * 4);
+        for (uint32_t k = 0; k < s.size(); ++k) p.mem().write<uint32_t>(a + k * 4, uint8_t(s[k]));
+        return a;
+    }
+    std::string narrow(uint32_t a) { std::string s; if (a) for (uint32_t c; (c = p.mem().read<uint32_t>(a)); a += 4) s += char(c); return s; }
+};
+bool near(double a, double b) { return std::fabs(a - b) <= 1e-6 * std::max(1.0, std::fabs(b)); }
+
+} // namespace
+
+void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool, const char*)>& check) {
+    Libc c{p, cpu};
+    auto& m = p.mem();
+
+    check(int64_t(c.call("_llroundf", {Libc::bits(2.5f)})) == 3 && int64_t(c.call("_llroundf", {Libc::bits(-2.5f)})) == -3 &&
+          int64_t(c.call("_llroundf", {Libc::bits(NAN)})) == 0,
+          "llroundf rounds halves away from zero (Tiny Wings, #394)");
+    check(near(c.f("_erff", {0.5f}), 0.520499878) && near(c.f("_tgammaf", {4.5f}), 11.6317284) && near(c.f("_lgammaf", {4.5f}), 2.4537366) &&
+          near(c.f("_asinhf", {1}), 0.88137359) && near(c.f("_acoshf", {2}), 1.3169579) && near(c.f("_atanhf", {0.5f}), 0.54930614) &&
+          c.f("_fmaf", {2, 3, 4}) == 10 && c.d("_fma", {0.1, 10, -1}) == 0x1p-54 && c.f("_fdimf", {3, 1}) == 2 && c.f("_logbf", {8}) == 3,
+          "float forms of the less common math functions, and a fused multiply-add that rounds once");
+    {
+        const uint32_t q = c.mem(4);
+        std::vector<uint32_t> a;
+        Libc::push(a, -29); Libc::push(a, 3); a.push_back(q);
+        const uint64_t r = c.call("_remquo", a);
+        double rem; std::memcpy(&rem, &r, 8);
+        check(rem == 1 && m.read<int32_t>(q) == -10 && c.d("_sinl", {0.5}) == std::sin(0.5) && near(c.d("_j0", {1}), 0.76519768655) &&
+              c.i("_ilogbf", {Libc::bits(0)}) == INT32_MIN && c.i("_ilogbf", {Libc::bits(10)}) == 3,
+              "remquo's remainder and quotient, long double names, Bessel, ilogb of zero");
+    }
+
+    // Published first values: srandom(1) on Darwin, BSD and glibc; srand48(1) per POSIX.
+    c.call("_srandom", {1});
+    bool same = true;
+    for (int32_t want : {1804289383, 846930886, 1681692777, 1714636915, 1957747793}) same &= c.i("_random", {}) == want;
+    c.call("_srandom", {42});
+    for (int32_t want : {71876166, 708592740, 1483128881}) same &= c.i("_random", {}) == want;
+    check(same, "random() gives a phone's numbers for a seed, so a level built from a seed is the same level");
+    c.call("_srand48", {1});
+    same = true;
+    for (int32_t want : {89400484, 976015093, 1792756325, 721524505}) same &= c.i("_lrand48", {}) == want;
+    c.call("_srand48", {7});
+    same &= c.d("_drand48", {}) == 0.2664441967654092 && c.d("_drand48", {}) == 0.68203523019062118;
+    c.call("_srand48", {7});
+    same &= c.i("_mrand48", {}) == 1144369111 && c.i("_mrand48", {}) == -1365648288;
+    const uint32_t own = c.mem(8);
+    m.write<uint16_t>(own, 0x330E); m.write<uint16_t>(own + 2, 0xABCD); m.write<uint16_t>(own + 4, 0x1234);
+    const uint64_t e = c.call("_erand48", {own});
+    double ev; std::memcpy(&ev, &e, 8);
+    same &= ev == 0.39646477376027534 && c.i("_nrand48", {own}) == 1804928587 && c.i("_jrand48", {own}) == 1517566982;
+    check(same, "drand48, lrand48, mrand48 and the caller-state forms give POSIX's numbers");
+    if (p.lookupSymbol("android:rand")) {
+        c.call("android:srand", {1});
+        check(c.i("android:rand", {}) == 1804289383, "Android's rand() is random(), as in bionic");
+    }
+
+    // Sorting: records of { key, position }, compared by key only.
+    const uint32_t less = p.defineFunction("__test_libc_compare", [](Ctx& x) {
+        x.cpu.r[0] = uint32_t(int32_t(x.mem.read<uint32_t>(x.cpu.r[0])) - int32_t(x.mem.read<uint32_t>(x.cpu.r[1])));
+    });
+    const uint32_t lessBlock = p.defineFunction("__test_libc_compare_block", [](Ctx& x) {
+        x.cpu.r[0] = uint32_t(int32_t(x.mem.read<uint32_t>(x.cpu.r[1])) - int32_t(x.mem.read<uint32_t>(x.cpu.r[2])));
+    });
+    const uint32_t block = c.mem(20);
+    m.write<uint32_t>(block + 12, lessBlock);
+    const uint32_t n = 37, a = c.mem(n * 8);
+    auto fill = [&] { for (uint32_t k = 0; k < n; ++k) { m.write<uint32_t>(a + k * 8, (k * 7) % 5); m.write<uint32_t>(a + k * 8 + 4, k); } };
+    auto sorted = [&](bool stable) {
+        for (uint32_t k = 1; k < n; ++k) {
+            const uint32_t before = m.read<uint32_t>(a + k * 8 - 8), now = m.read<uint32_t>(a + k * 8);
+            if (before > now || (stable && before == now && m.read<uint32_t>(a + k * 8 - 4) > m.read<uint32_t>(a + k * 8 + 4))) return false;
+        }
+        return true;
+    };
+    fill(); bool ok = c.i("_mergesort", {a, n, 8, less}) == 0 && sorted(true);
+    fill(); ok &= c.i("_heapsort", {a, n, 8, less}) == 0 && sorted(false);
+    fill(); c.call("_qsort_b", {a, n, 8, block}); ok &= sorted(false);
+    const uint32_t key = c.mem(8);
+    m.write<uint32_t>(key, 3);
+    const uint32_t hit = c.u("_bsearch_b", {key, a, n, 8, block});
+    ok &= hit >= a && hit < a + n * 8 && m.read<uint32_t>(hit) == 3;
+    m.write<uint32_t>(key, 9);
+    ok &= c.u("_bsearch_b", {key, a, n, 8, block}) == 0;
+    check(ok, "mergesort keeps equal records in order; heapsort, qsort_b and bsearch_b");
+    const uint32_t list = c.mem(32), count = c.mem(4);
+    m.write<uint32_t>(list, 5); m.write<uint32_t>(list + 4, 9); m.write<uint32_t>(count, 2);
+    ok = c.u("_lfind", {key, list, count, 4, less}) == list + 4;
+    m.write<uint32_t>(key, 11);
+    ok &= c.u("_lfind", {key, list, count, 4, less}) == 0 && c.u("_lsearch", {key, list, count, 4, less}) == list + 8 && m.read<uint32_t>(count) == 3 && m.read<uint32_t>(list + 8) == 11;
+    check(ok, "lfind, and lsearch adding what it did not find");
+
+    ok = c.i("_ffs", {0}) == 0 && c.i("_ffs", {0x18}) == 4 && c.i("_fls", {0x18}) == 5 && c.i("_flsll", {0, 1}) == 33 && c.i("_ffsll", {0, 4}) == 35;
+    const uint32_t buf = c.mem(64);
+    ok &= c.u("_memccpy", {buf, c.text("ab.cd"), '.', 5}) == buf + 3 && p.readCString(buf) == "ab.";
+    const uint32_t hay = c.text("needle in hay");
+    ok &= c.u("_memmem", {hay, 13, c.text("in"), 2}) == hay + 7 && c.u("_memmem", {hay, 13, c.text("on"), 2}) == 0;
+    ok &= c.u("_stpncpy", {buf, c.text("xyz"), 6}) == buf + 3 && m.read<uint8_t>(buf + 5) == 0;
+    ok &= c.i("_digittoint", {'e'}) == 14 && c.i("_isblank", {'\t'}) && !c.i("_isblank", {'\n'});
+    const uint32_t dv = c.mem(16);
+    c.call("_lldiv", {dv, uint32_t(-17), UINT32_MAX, 5, 0});
+    ok &= m.read<int64_t>(dv) == -3 && m.read<int64_t>(dv + 8) == -2;
+    check(ok, "bit scans, memccpy, memmem, stpncpy, digittoint, lldiv");
+
+    const uint32_t line = c.wide("  one, two"), last = c.mem(4), sep = c.wide(" ,");
+    std::string words;
+    for (uint32_t t = c.u("_wcstok", {line, sep, last}); t && !c.missing; t = c.u("_wcstok", {0, sep, last})) words += c.narrow(t) + "|";
+    const uint32_t wb = c.mem(64);
+    ok = words == "one|two|" && c.i("_wcscasecmp", {c.wide("HeLLo"), c.wide("hEllO")}) == 0 && c.i("_wcsncasecmp", {c.wide("abc"), c.wide("ABD"), 3}) < 0;
+    ok &= c.u("_wcslcpy", {wb, c.wide("abcdef"), 4}) == 6 && c.narrow(wb) == "abc" && c.u("_wcslcat", {wb, c.wide("xy"), 5}) == 5 && c.narrow(wb) == "abcx";
+    ok &= c.narrow(c.u("_wcsdup", {c.wide("copy")})) == "copy" && c.u("_wcsspn", {c.wide("aab"), c.wide("a")}) == 2 && c.u("_wcsnlen", {c.wide("abc"), 2}) == 2;
+    ok &= c.i("_iswupper", {'A'}) && !c.i("_iswupper", {'a'}) && c.i("_iswpunct", {'!'}) && c.i("_iswctype", {'7', c.u("_wctype", {c.text("digit")})}) &&
+          !c.u("_wctype", {c.text("nonsense")}) && c.i("_wcwidth", {0x4E2D}) == 2;
+    check(ok, "wide strings: wcstok, compare without case, sized copies, classes");
+
+    const uint32_t fmt = c.text("%d-%s"), end = c.mem(4), num = c.text("2.5rest");
+    ok = c.i("_snprintf_l", {buf, 64, 0, fmt, 7, c.text("up")}) == 4 && p.readCString(buf) == "7-up";
+    const uint64_t dbits = c.call("_strtod_l", {num, end, 0});
+    double dval; std::memcpy(&dval, &dbits, 8);
+    ok &= dval == 2.5 && m.read<uint32_t>(end) == num + 3 && c.i("_strtol_l", {c.text("-42"), 0, 10, 0}) == -42 && int64_t(c.call("_strtoimax", {c.text("-9000000000"), 0, 10})) == -9000000000ll;
+    ok &= c.i("_isalpha_l", {'q', 0}) && !c.i("_isalpha_l", {'1', 0});
+    check(ok, "locale forms: snprintf_l, strtod_l, strtol_l, isalpha_l; strtoimax");
+
+    const uint32_t uuid = c.mem(16), other = c.mem(16), str = c.mem(40);
+    const char* kText = "01234567-89AB-4DEF-8123-456789ABCDEF";
+    ok = c.i("_uuid_parse", {c.text(kText), uuid}) == 0 && m.read<uint8_t>(uuid + 15) == 0xEF;
+    c.call("_uuid_unparse", {uuid, str});
+    ok &= p.readCString(str) == kText;
+    ok &= c.i("_uuid_parse", {c.text("not a uuid"), other}) == -1 && c.i("_uuid_is_null", {other}) == 1;
+    c.call("_uuid_generate", {other});
+    ok &= (m.read<uint8_t>(other + 6) >> 4) == 4 && (m.read<uint8_t>(other + 8) >> 6) == 2 && c.i("_uuid_compare", {uuid, other}) != 0;
+    c.call("_uuid_generate_time", {uuid});
+    ok &= (m.read<uint8_t>(uuid + 6) >> 4) == 1;
+    check(ok, "uuid_parse, uuid_unparse in capitals, version 4 and version 1");
+
+    // Elements { value, link }: the stack gives them back newest first, the queue oldest first.
+    const uint32_t els = c.mem(24), head = c.mem(16), fifo = c.mem(16);
+    for (uint32_t k = 0; k < 3; ++k) c.call("_OSAtomicEnqueue", {head, els + k * 8, 4});
+    ok = c.u("_OSAtomicDequeue", {head, 4}) == els + 16 && c.u("_OSAtomicDequeue", {head, 4}) == els + 8 && c.u("_OSAtomicDequeue", {head, 4}) == els && !c.u("_OSAtomicDequeue", {head, 4});
+    for (uint32_t k = 0; k < 3; ++k) c.call("_OSAtomicFifoEnqueue", {fifo, els + k * 8, 4});
+    ok &= c.u("_OSAtomicFifoDequeue", {fifo, 4}) == els;
+    c.call("_OSAtomicFifoEnqueue", {fifo, els, 4});
+    ok &= c.u("_OSAtomicFifoDequeue", {fifo, 4}) == els + 8 && c.u("_OSAtomicFifoDequeue", {fifo, 4}) == els + 16 && c.u("_OSAtomicFifoDequeue", {fifo, 4}) == els && !c.u("_OSAtomicFifoDequeue", {fifo, 4});
+    check(ok, "OSAtomicEnqueue is last in, first out; OSAtomicFifoEnqueue is first in, first out");
+
+    const uint32_t tm = c.mem(44);
+    const int32_t when[7] = {5, 4, 3, 2, 0, 106, 1};   // Mon Jan 2 03:04:05 2006
+    for (uint32_t k = 0; k < 7; ++k) m.write<int32_t>(tm + k * 4, when[k]);
+    ok = p.readCString(c.missing ? c.text("") : c.u("_asctime_r", {tm, buf})) == "Mon Jan  2 03:04:05 2006\n";
+    ok &= p.readCString(c.missing ? c.text("") : c.u("_dirname", {c.text("/a/b/c.txt")})) == "/a/b" &&
+          p.readCString(c.missing ? c.text("") : c.u("_dirname", {c.text("name")})) == ".";
+    check(ok, "asctime_r's fixed text; dirname");
+
+    // getline over a stream: a long line grows the buffer, the last line needs no newline.
+    const uint32_t fp = c.u("_tmpfile", {}), linep = c.mem(4), cap = c.mem(4);
+    c.call("_fputs", {c.text("first\n" + std::string(300, 'x') + "\nend"), fp});
+    c.call("_rewind", {fp});
+    std::vector<int32_t> sizes;
+    std::string tail;
+    for (int32_t got; !c.missing && (got = c.i("_getline", {linep, cap, fp})) > 0;) { sizes.push_back(got); tail = p.readCString(m.read<uint32_t>(linep)); }
+    check(sizes == std::vector<int32_t>{6, 301, 3} && tail == "end", "getline grows its buffer and returns an unfinished last line");
+    c.call("_fclose", {fp});
+
+    const uint32_t argv = c.mem(24);
+    const char* kArgs[] = {"game", "-v", "-ofile", "-n", "3", "rest"};
+    for (uint32_t k = 0; k < 6; ++k) m.write<uint32_t>(argv + k * 4, c.text(kArgs[k]));
+    std::string seen;
+    if (const auto optarg = p.lookupSymbol("_optarg")) {
+        for (int32_t o; (o = c.i("_getopt", {6, argv, c.text("vo:n:")})) != -1;) {
+            seen += char(o);
+            if (const uint32_t arg = m.read<uint32_t>(*optarg)) seen += "=" + p.readCString(arg);
+            seen += ";";
+        }
+        seen += std::to_string(m.read<int32_t>(*p.lookupSymbol("_optind")));
+    }
+    check(seen == "v;o=file;n=3;5", "getopt: joined and separate arguments, and where the rest starts");
+
+    // ---- std::string and std::wstring of libstdc++ 4.2, called from outside: the same steps on both
+    for (const bool wide : {false, true}) {
+        const std::string cls = wide ? "SbIwSt11char_traitsIwESaIwEE" : "Ss", w = wide ? "w" : "c", other = wide ? "RKS2_" : "RKSs";
+        const std::string it = wide ? "N9__gnu_cxx17__normal_iteratorIPwS2_EE" : "N9__gnu_cxx17__normal_iteratorIPcSsEE";
+        const std::string it2 = wide ? "S6_" : "S2_", alloc = wide ? "RKS1_" : "RKSaIcE";
+        const uint32_t unit = wide ? 4 : 1;
+        auto fn = [&](const std::string& name) { return "__ZN" + cls + name; };
+        auto cfn = [&](const std::string& name) { return "__ZNK" + cls + name; };
+        auto chars = [&](const std::string& s) { return wide ? c.wide(s) : c.text(s); };
+        auto make = [&](const std::string& s) { const uint32_t a = c.mem(4); c.u(fn("C1EPK" + w + alloc).c_str(), {a, chars(s), 0}); return a; };
+        auto data = [&](uint32_t s) { return m.read<uint32_t>(s); };
+        auto get = [&](uint32_t s) {
+            std::string out;
+            for (uint32_t k = 0, n = m.read<uint32_t>(data(s) - 12); k < n; ++k) out += char(wide ? m.read<uint32_t>(data(s) + k * 4) : m.read<uint8_t>(data(s) + k));
+            return out;
+        };
+        auto name = [&](const char* what) { return std::string(wide ? "std::wstring " : "std::string ") + what; };
+        auto expect = [&](bool ok, const char* what) { check(ok && !c.missing, name(what).c_str()); c.missing = false; };
+        auto throws = [&](const std::string& f, const std::vector<uint32_t>& args) {
+            const auto sym = p.lookupSymbol(f);
+            if (!sym) { c.missing = true; return false; }
+            try { p.callGuest(cpu, *sym, args); return false; } catch (...) { return true; }
+        };
+
+        // Writing through text[i] must not change a copy that shares the letters.
+        const uint32_t a = make("planet"), b = c.mem(4);
+        c.u(fn("C1ERKS" + std::string(wide ? "2_" : "s")).c_str(), {b, a});
+        const uint32_t at = c.u(fn("ixEm").c_str(), {b, 0});
+        if (wide) m.write<uint32_t>(at, 'P'); else m.write<uint8_t>(at, 'P');
+        expect(get(a) == "planet" && get(b) == "Planet", "text[0] = 'P' changes this string and not its copy");
+        const uint32_t end = c.u(fn("ixEm").c_str(), {a, 6}), none = make("");
+        expect((wide ? m.read<uint32_t>(end) : m.read<uint8_t>(end)) == 0 && c.u(fn("ixEm").c_str(), {none, 0}) == data(none), "text[text.size()] is the final 0, as on a phone");
+        expect(throws(fn("2atEm"), {a, 6}) && throws(cfn("2atEm"), {a, 6}), "at() throws past the end");
+
+        // Iterators: one letter out, one in (Plants vs. Zombies, #376).
+        uint32_t s = make("zoombie"), r = c.u(fn("5eraseE" + it).c_str(), {s, data(s) + 2 * unit});
+        expect(get(s) == "zombie" && r == data(s) + 2 * unit, "erase(iterator) removes one letter and returns its place");
+        r = c.u(fn("6insertE" + it + w).c_str(), {s, data(s) + 6 * unit, 's'});
+        expect(get(s) == "zombies" && r == data(s) + 6 * unit, "insert(iterator, letter)");
+        c.u(fn("6insertE" + it + "m" + w).c_str(), {s, data(s), 2, '!'});
+        expect(get(s) == "!!zombies", "insert(iterator, count, letter)");
+        c.u(fn("7replaceEmmm" + w).c_str(), {s, 0, 2, 3, '-'});
+        expect(get(s) == "---zombies", "replace(position, count, count, letter)");
+        c.u(fn("7replaceE" + it + it2 + "PK" + w).c_str(), {s, data(s), data(s) + 3 * unit, chars("5 ")});
+        expect(get(s) == "5 zombies", "replace(iterator, iterator, text)");
+        c.u(fn("7replaceE" + it + it2 + "m" + w).c_str(), {s, data(s), data(s) + unit, 2, '9'});
+        expect(get(s) == "99 zombies", "replace(iterator, iterator, count, letter)");
+        c.u(fn("7replaceE" + it + it2 + (wide ? "RKS2_" : "RKSs")).c_str(), {s, data(s), data(s) + 2 * unit, a});
+        expect(get(s) == "planet zombies", "replace(iterator, iterator, string)");
+
+        c.u(fn("6appendE" + other + "mm").c_str(), {s, a, 3, 99});
+        expect(get(s) == "planet zombiesnet", "append(string, position, count) stops at the end");
+        c.u(fn("7replaceEmm" + other + "mm").c_str(), {s, 6, 99, a, 0, 4});
+        expect(get(s) == "planetplan", "replace with a part of another string");
+        expect(c.u(cfn("5rfindE" + other + "m").c_str(), {s, make("plan"), 0xFFFFFFFF}) == 6 && c.u(cfn("5rfindE" + other + "m").c_str(), {s, make("plan"), 5}) == 0 &&
+               c.u(cfn("5rfindE" + other + "m").c_str(), {s, make("x"), 0xFFFFFFFF}) == 0xFFFFFFFF, "rfind(string) looks from the end");
+        expect(c.i(cfn("7compareEmmPK" + w + "m").c_str(), {s, 6, 4, chars("plant"), 4}) == 0 && c.i(cfn("7compareEmmPK" + w + "m").c_str(), {s, 6, 4, chars("plant"), 5}) < 0 &&
+               c.i(cfn("7compareEmm" + other + "mm").c_str(), {s, 0, 6, a, 1, 9}) > 0, "compare parts");
+        c.u(fn("6assignEm" + w).c_str(), {s, 3, 'z'});
+        expect(get(s) == "zzz", "assign(count, letter)");
+        expect(throws(fn("7replaceEmmm" + w), {s, 4, 0, 1, 'x'}) && get(s) == "zzz", "a position past the end throws and changes nothing");
+
+        const uint32_t made = c.mem(4), letters = chars("abcdef");
+        c.u(fn(std::string("C1IPK") + w + "EET_" + (wide ? "S6_" : "S2_") + alloc).c_str(), {made, letters + unit, letters + 4 * unit, 0});
+        expect(get(made) == "bcd" && c.u(cfn("8capacityEv").c_str(), {made}) >= 3, "made from two pointers");
+        const uint32_t back = c.mem(4);
+        c.u(fn("6rbeginEv").c_str(), {back, made});
+        const uint32_t first = m.read<uint32_t>(back);
+        c.u(cfn("4rendEv").c_str(), {back, made});
+        expect(first == data(made) + 3 * unit && m.read<uint32_t>(back) == data(made), "rbegin and rend");
+        const auto npos = p.lookupSymbol(fn("4nposE"));
+        expect(npos && m.read<uint32_t>(*npos) == 0xFFFFFFFF, "npos");
+        c.u(fn("5clearEv").c_str(), {made});
+        expect(get(made).empty(), "clear");
+    }
+    {
+        // Only wide strings lacked these: the searches and +=.
+        const std::string cls = "SbIwSt11char_traitsIwESaIwEE";
+        const uint32_t s = c.mem(4);
+        c.u(("__ZN" + cls + "C1EPKwRKS1_").c_str(), {s, c.wide("a-b_c"), 0});
+        auto q = [&](const char* n, const std::vector<uint32_t>& args) { return c.u(("__ZNK" + cls + n).c_str(), args); };
+        check(q("13find_first_ofEPKwm", {s, c.wide("_-"), 0}) == 1 && q("12find_last_ofEPKwm", {s, c.wide("_-"), 0xFFFFFFFF}) == 3 &&
+              q("17find_first_not_ofEwm", {s, 'a', 0}) == 1 && q("16find_last_not_ofEwm", {s, 'c', 0xFFFFFFFF}) == 3 &&
+              q("4findEPKwm", {s, c.wide("b_"), 0}) == 2 && q("5rfindEPKwm", {s, c.wide("z"), 0xFFFFFFFF}) == 0xFFFFFFFF && !c.missing,
+              "std::wstring searches");
+        c.u(("__ZN" + cls + "pLEPKw").c_str(), {s, c.wide("++")});
+        c.u(("__ZN" + cls + "pLEw").c_str(), {s, '!'});
+        check(c.narrow(m.read<uint32_t>(s)) == "a-b_c++!" && !c.missing, "std::wstring += text and a letter");
+        c.missing = false;
+    }
+}

@@ -779,6 +779,9 @@ void registerBionicExtra(Process& p) {
     A(p_eacces, "execl", "no child processes: EACCES");
     A(p_mremap, "mremap", "ENOMEM (callers fall back to a new mapping)");
     A(p_ok3, "setitimer", "accepted, no timer signal");
+    // rand() and srand() are random() and srandom() in bionic; Darwin's rand() is another generator.
+    p.defineData("android:rand", *p.lookupSymbol("_random"));
+    p.defineData("android:srand", *p.lookupSymbol("_srandom"));
     A(p_clockGetres, "clock_getres", "1 ns");
     A(p_null, "getgrnam", "no groups");
     A(p_null, "getgrgid", "no groups");

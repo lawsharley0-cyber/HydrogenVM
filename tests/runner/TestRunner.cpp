@@ -267,6 +267,7 @@ int runBlockCacheTests(const std::function<void(bool, const char*)>& check);
 int runQuickSaveTests(const std::function<void(bool, const char*)>& check);
 int runPageProtectionTests(const std::function<void(bool, const char*)>& check);
 int runSuspendTests();
+void runLibcExtraTests(Hydrogen::Runtime::Process& p, Hydrogen::CPU::Cpu& cpu, const std::function<void(bool, const char*)>& check);
 int runNSStringSearchTests();
 int runLegacyGlyphTests();
 int runPositionalFormatTests();
@@ -4801,6 +4802,8 @@ int runFullSubsystemTests() {
         }
         check(primes, "std::__1::__next_prime returns the smallest prime >= n");
     }
+
+    runLibcExtraTests(proc, cpu, [&](bool ok, const char* what) { check(ok, what); });
 
     // libc++ shared_ptr control blocks, timed condition waits, recursive_mutex and
     // hardware_concurrency (Minecraft PE: stubs left shared_ptr counts frozen and turned

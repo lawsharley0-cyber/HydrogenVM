@@ -242,6 +242,11 @@ Class o_getClass(Ctx& x, id o) { return rt(x).classOf(o); }
 Class o_setClass(Ctx& x, id o, Class c) { const Class old = rt(x).classOf(o); if (o) x.mem.write<uint32_t>(o, c); return old; }
 uint32_t o_getClassName(Ctx& x, id o) { return x.proc.internCString(o ? rt(x).objectClassName(o) : "nil"); }
 id c_createInstance(Ctx& x, Class c, uint32_t extra) { return rt(x).createInstance(c, extra); }
+// The extra bytes class_createInstance was asked for, right after the object's own.
+uint32_t o_indexedIvars(Ctx& x, id o) {
+    const ClassInfo* ci = o ? rt(x).info(rt(x).classOf(o)) : nullptr;
+    return ci ? o + ci->instanceSize : 0;
+}
 id o_dispose(Ctx& x, id o) { rt(x).disposeInstance(x.cpu, o); return 0; }
 id o_copy(Ctx& x, id o, uint32_t size) {
     const Runtime& r = rt(x);
@@ -643,6 +648,7 @@ void registerObjCApi(Process& p, Runtime& r) {
     p.def<&o_setClass>("_object_setClass");
     p.def<&o_getClassName>("_object_getClassName");
     p.def<&c_createInstance>("_class_createInstance");
+    p.def<&o_indexedIvars>("_object_getIndexedIvars");
     p.def<&o_dispose>("_object_dispose");
     p.def<&o_copy>("_object_copy");
     p.def<&s_register>("_sel_registerName");

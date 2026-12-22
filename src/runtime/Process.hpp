@@ -734,6 +734,7 @@ void registerUnwinder(Process& p);
 void registerLibStdcxx(Process& p);
 void registerLibcxx(Process& p);
 void registerLibcPosix(Process& p);
+void registerLibcExtra(Process& p);   // after the other libc files: it aliases some of theirs
 void registerZlib(Process& p);
 void registerLibcNet(Process& p);
 void registerCommonCrypto(Process& p);
