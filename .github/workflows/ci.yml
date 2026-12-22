@@ -283,7 +283,7 @@ jobs:
         run: |
           mkdir -p sim-batch-out
           tools/sim_test.sh app/xbuild/Release-iphonesimulator/HydrogenVM.app build/ios/UIKitTest.app \
-            "[hvm-batch-exit]" "" sim-batch-out
+            "[hvm-batch-exit] batch test finished with 2 results" "" sim-batch-out
           if [ -f sim-batch-out/batch_report.json ]; then
             python3 tools/triage.py ingest sim-batch-out/batch_report.json
           fi
