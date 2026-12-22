@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 /// One folder of a game: open, sort, find, select, import, rename and delete. Deleting always asks.
 struct FolderView: View {
     let app: InstalledApp
+    let save: GameSave
     let folder: URL
 
     @AppStorage("files.sort") private var sort = FolderSort.name
@@ -31,7 +32,7 @@ struct FolderView: View {
     }
 
     /// "Documents › slot1"; one part for the four top folders.
-    private var trail: String { FilePlace.trail(to: folder, home: app.dataDir, bundle: app.bundleDir) }
+    private var trail: String { FilePlace.trail(to: folder, home: save.home, bundle: app.bundleDir) }
     private var title: String { trail.contains(" › ") ? folder.lastPathComponent : trail }
     private var isGameContents: Bool { trail.hasPrefix(FilePlace.game.title) }
     private var shown: [FileItem] {
@@ -91,9 +92,9 @@ struct FolderView: View {
             NavigationLink(value: FilesRoute.folder(item.url)) { FileRow(item: item) }
         } else {
             Button {
-                var recents = RecentSaveFiles.load(bundleID: app.info.bundleIdentifier, container: app.dataDir)
-                recents.record(item.url, container: app.dataDir)
-                recents.save(bundleID: app.info.bundleIdentifier)
+                var recents = RecentSaveFiles.load(bundleID: app.recentsID(save), container: save.home)
+                recents.record(item.url, container: save.home)
+                recents.save(bundleID: app.recentsID(save))
                 editing = item
             } label: { FileRow(item: item) }
                 .buttonStyle(.plain)

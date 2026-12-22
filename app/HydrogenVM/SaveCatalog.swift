@@ -117,41 +117,47 @@ enum FilePlace: String, CaseIterable, Identifiable, Sendable {
 
     /// "Documents/slot1/save.dat" for a file below `home`; the file's name when it isn't below it.
     /// iOS names the same folder with and without /private, so both ways of writing it count.
-    static func relativePath(of url: URL, below home: URL) -> String {
+    static func relativePath(of url: URL, below home: URL) -> String { path(of: url, below: home) ?? url.lastPathComponent }
+
+    private static func path(of url: URL, below home: URL) -> String? {
         for (path, root) in [(url.path, home.path), (url.path, "/private" + home.path),
                              (url.resolvingSymlinksInPath().path, home.resolvingSymlinksInPath().path)] {
             if path.hasPrefix(root + "/") { return String(path.dropFirst(root.count + 1)) }
         }
-        return url.lastPathComponent
+        return nil
     }
 
     /// "Documents › slot1", as shown above a folder's files. The game's own folder reads
-    /// "Game contents" instead of "Name.app".
+    /// "Game contents" instead of "Name.app"; that folder need not be in the home (a save with mods).
     static func trail(to folder: URL, home: URL, bundle: URL) -> String {
-        var parts = relativePath(of: folder, below: home).split(separator: "/").map(String.init)
+        let path = path(of: folder, below: home) ?? path(of: folder, below: bundle.deletingLastPathComponent()) ?? folder.lastPathComponent
+        var parts = path.split(separator: "/").map(String.init)
         if parts.first == bundle.lastPathComponent { parts[0] = FilePlace.game.title }
         if parts.first == "tmp" { parts[0] = FilePlace.temporary.title }
         return parts.joined(separator: " › ")
     }
 }
 
-/// One backup of a game's Documents and Library, kept in the game's SaveBackups folder.
+/// One backup of a game's Documents and Library.
 struct SaveBackup: Identifiable, Hashable, Sendable {
     let url: URL
     let created: Date
     var id: URL { url }
     var name: String { Self.displayName(url.lastPathComponent) }
 
-    static func folder(home: URL) -> URL { home.appendingPathComponent("SaveBackups", isDirectory: true) }
+    /// The player's backups and the automatic ones, newest first.
+    static func all(of save: GameSave) -> [SaveBackup] {
+        (backups(in: save.backups) + backups(in: save.automatic)).sorted { $0.created > $1.created }
+    }
 
-    static func all(home: URL) -> [SaveBackup] {
+    private static func backups(in folder: URL) -> [SaveBackup] {
         let keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey, .isDirectoryKey]
-        let urls = (try? FileManager.default.contentsOfDirectory(at: folder(home: home), includingPropertiesForKeys: Array(keys))) ?? []
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
         return urls.compactMap { url in
             guard !url.lastPathComponent.hasPrefix("."), let values = try? url.resourceValues(forKeys: keys),
                   values.isDirectory == true else { return nil }
             return SaveBackup(url: url, created: values.creationDate ?? values.contentModificationDate ?? .distantPast)
-        }.sorted { $0.created > $1.created }
+        }
     }
 
     /// A new folder name: the label, the time and a few random characters, so names never clash.
@@ -171,9 +177,9 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     }
 
     @discardableResult
-    static func create(home: URL, label: String = "Backup") throws -> SaveBackup {
-        let target = folder(home: home).appendingPathComponent(folderName(label: label), isDirectory: true)
-        try SaveSnapshotStore.create(home: home, destination: target)
+    static func create(of save: GameSave, label: String = "Backup") throws -> SaveBackup {
+        let target = save.backups.appendingPathComponent(folderName(label: label), isDirectory: true)
+        try SaveSnapshotStore.create(home: save.home, destination: target)
         return SaveBackup(url: target, created: Date())
     }
 
@@ -181,43 +187,43 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
 
     static let automaticKey = "saves.autoBackup"
     static var automaticIsOn: Bool { UserDefaults.standard.object(forKey: automaticKey) as? Bool ?? true }
-    /// How many automatic backups a game keeps. The player's own are never deleted for them.
+    /// How many automatic backups a save keeps. The player's own are never deleted for them.
     static let automaticCount = 5
 
-    /// The folders of the backups the app made by itself, newest last, and what the save looked like then.
-    private struct AutomaticRecord: Codable { var folders: [String] = []; var stamps: [String: String] = [:] }
-    private static func recordFile(_ home: URL) -> URL { folder(home: home).appendingPathComponent(".automatic.json") }
-    private static func record(_ home: URL) -> AutomaticRecord {
-        (try? JSONDecoder().decode(AutomaticRecord.self, from: Data(contentsOf: recordFile(home)))) ?? AutomaticRecord()
+    /// The note in an automatic backup: its number, and path, size and time of every file it is a copy of. The numbers
+    /// go up. A date can't tell which backup is the newest, as some players set the clock back and forth.
+    private struct Note: Codable { var number = 0; var files: [String: String] = [:] }
+    private var note: Note { (SaveSnapshotStore.note(in: url).flatMap { try? JSONDecoder().decode(Note.self, from: $0) }) ?? Note() }
+
+    /// The backups the app made by itself, newest first: the only ones it may delete. What makes one automatic is the
+    /// folder it is in, which is not one of the game's, and never its name, which the player can give to any backup.
+    static func automaticOnes(of save: GameSave) -> [SaveBackup] {
+        backups(in: save.automatic).map { (backup: $0, number: $0.note.number) }.sorted { $0.number > $1.number }.map(\.backup)
     }
 
-    /// The backups the app made by itself, newest first: the only ones it may delete. They are known by the app's
-    /// own record, never by their name, which the player can give to any backup. Renaming one makes it the player's.
-    static func automaticOnes(home: URL) -> [SaveBackup] {
-        let folders = Set(record(home).folders)
-        return all(home: home).filter { folders.contains($0.url.lastPathComponent) }
-    }
+    /// One at a time: a game can be started again while the last start is still copying.
+    private static let making = NSLock()
 
     /// Before a game starts: a backup of its save, unless the last automatic one holds exactly this
     /// save or there is nothing to save yet. The oldest automatic ones make room afterwards, so a
     /// failed copy never costs an older backup.
     @discardableResult
-    static func automatic(home: URL) throws -> SaveBackup? {
-        let now = saveStamps(home, leavingOut: SaveSnapshotStore.notSaved(home: home))
-        guard !now.isEmpty else { return nil }
-        let last = record(home), backups = automaticOnes(home: home)
-        if last.stamps == now, backups.contains(where: { $0.url.lastPathComponent == last.folders.last }) { return nil }
-        let made = SaveBackup(url: folder(home: home).appendingPathComponent(folderName(label: "Automatic"), isDirectory: true), created: Date())
-        try SaveSnapshotStore.create(home: home, destination: made.url, .saveOnly)
-        do {
-            let folders = backups.reversed().map(\.url.lastPathComponent) + [made.url.lastPathComponent]
-            try JSONEncoder().encode(AutomaticRecord(folders: folders, stamps: now)).write(to: recordFile(home), options: .atomic)
-        } catch {
-            try? made.delete()   // one the record doesn't know would stay for ever
-            throw error
+    static func automatic(of save: GameSave) throws -> SaveBackup? {
+        try making.withLock {
+            let fm = FileManager.default
+            // What was half copied when the app was closed.
+            for name in (try? fm.contentsOfDirectory(atPath: save.automatic.path)) ?? [] where name.hasPrefix(".") {
+                try? fm.removeItem(at: save.automatic.appendingPathComponent(name))
+            }
+            let now = saveStamps(save.home, leavingOut: SaveSnapshotStore.notSaved(home: save.home))
+            let last = automaticOnes(of: save).first?.note
+            guard !now.isEmpty, last?.files != now else { return nil }
+            let made = SaveBackup(url: save.automatic.appendingPathComponent(folderName(label: "Automatic"), isDirectory: true), created: Date())
+            let note = try JSONEncoder().encode(Note(number: (last?.number ?? 0) + 1, files: now))
+            try SaveSnapshotStore.create(home: save.home, destination: made.url, .saveOnly, note: note)
+            for old in automaticOnes(of: save).dropFirst(automaticCount) { try? old.delete() }
+            return made
         }
-        for old in backups.dropFirst(automaticCount - 1) { try? old.delete() }
-        return made
     }
 
     /// Path, size and time of every file that can be part of a save.
@@ -233,15 +239,16 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     }
 
     /// Puts this backup back. What it replaces is kept as a backup of its own first.
-    func restore(home: URL) throws {
-        try Self.create(home: home, label: "Before restore")
-        try SaveSnapshotStore.restore(snapshot: url, home: home)
+    func restore(to save: GameSave) throws {
+        try Self.create(of: save, label: "Before restore")
+        try SaveSnapshotStore.restore(snapshot: url, home: save.home)
     }
 
-    func rename(to label: String) throws {
+    /// An automatic backup that gets a name is one of the player's from then on.
+    func rename(to label: String, of save: GameSave) throws {
         let label = try FileChanges.checked(label)
-        let name = Self.folderName(label: label, date: created)
-        try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true))
+        try FileManager.default.createDirectory(at: save.backups, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: url, to: save.backups.appendingPathComponent(Self.folderName(label: label, date: created), isDirectory: true))
     }
 
     func delete() throws { try FileManager.default.removeItem(at: url) }

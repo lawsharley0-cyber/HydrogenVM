@@ -15,6 +15,8 @@ final class RunModel {
     }
 
     let app: InstalledApp
+    /// The save that this session plays with: the game's own, or the one it has with mods.
+    private(set) var save: GameSave
     private(set) var frame: CGImage?
     /// The engine has presented GPU frames. A game drawn only on the GPU (Android games, which
     /// have no UIKit layer over them) never delivers a `frame`, yet it is on screen.
@@ -111,6 +113,7 @@ final class RunModel {
 
     init(app: InstalledApp) {
         self.app = app
+        self.save = app.save
         self.controllerLayout = VirtualControllerLayout.load(bundleID: app.info.bundleIdentifier)
     }
 
@@ -163,15 +166,15 @@ final class RunModel {
 
     /// Runs on the game's thread, so it is made outside the main actor. A backup that fails (no storage
     /// left) is no reason not to play: it is only written to the console.
-    private nonisolated static func prepare(_ mods: ModStore, _ modded: ModStore.Launch?, backingUp home: URL?) -> @Sendable () -> Void {
+    private nonisolated static func prepare(_ mods: ModStore, _ modded: ModStore.Launch?, backingUp save: GameSave?) -> @Sendable () -> Void {
         {
             mods.removeOldCopies()
             if let modded {
-                do { try SaveSnapshotStore.addGameData(from: mods.home, to: modded.home) }
+                do { try SaveSnapshotStore.addGameData(from: mods.home, to: modded.save.home) }
                 catch { console("[mods] the game's imported data could not be copied: \(error.localizedDescription)") }
             }
-            guard let home else { return }
-            do { try SaveBackup.automatic(home: home) }
+            guard let save else { return }
+            do { try SaveBackup.automatic(of: save) }
             catch { console("[backup] automatic backup failed: \(error.localizedDescription)") }
         }
     }
@@ -190,12 +193,13 @@ final class RunModel {
         // With mods on, the modded copy of the game runs, with saves of its own.
         let store = app.modStore
         let modded = store.start()
+        save = modded?.save ?? app.save
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
-                           homePath: (modded?.home ?? app.homeURL).path(percentEncoded: false))
+                           homePath: save.home.path(percentEncoded: false))
         activeMods = modded?.mods ?? []
         if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
         else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
-        s.beforeLaunch = Self.prepare(store, modded, backingUp: modded == nil && SaveBackup.automaticIsOn ? app.homeURL : nil)
+        s.beforeLaunch = Self.prepare(store, modded, backingUp: SaveBackup.automaticIsOn ? save : nil)
         s.afterExit = Self.release(modded)
         s.keepGoing = keepGoing
         s.playSession = true
@@ -309,7 +313,7 @@ final class RunModel {
                     fields["summary"] = fields["summary"] ?? crash.components(separatedBy: "\n").first
                     fields["report"] = crash
                     fields["bundleId"] = self.app.info.bundleIdentifier
-                    fields["recordingPath"] = self.session?.recordingPath ?? self.app.homeURL.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
+                    fields["recordingPath"] = self.session?.recordingPath ?? self.save.home.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
                     fields["memorySamples"] = self.memorySamples
                     if !self.activeMods.isEmpty { fields["mods"] = self.activeMods }
                     if let fb = self.activeFallback { fields["safeModeFallback"] = fb }
@@ -555,7 +559,7 @@ final class RunModel {
         memorySamples.append(["utc": ISO8601DateFormatter().string(from: Date()),
                               "availableBytes": HVMCrashJournal.availableMemory()])
         if memorySamples.count > 120 { memorySamples.removeFirst() }
-        let recPath = session?.recordingPath ?? app.homeURL.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
+        let recPath = session?.recordingPath ?? save.home.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
         let fields: [String: Any] = ["bundleId": app.info.bundleIdentifier, "appVersion": app.info.version, "mods": activeMods,
                                      "recordingPath": recPath,
                                      "deviceModel": CrashReport.deviceModel,
@@ -980,7 +984,7 @@ struct RunView: View {
             }
         }
         .sheet(isPresented: $showFiles, onDismiss: { if model.finished { dismiss() } }) {
-            GameFilesSheet(app: app)
+            GameFilesSheet(app: app, save: model.save)
         }
         .confirmationDialog("Save and stop the game to inspect files?", isPresented: $confirmInspect, titleVisibility: .visible) {
             Button("Save, Stop & Inspect") {

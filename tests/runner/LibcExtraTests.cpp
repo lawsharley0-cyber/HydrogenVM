@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -595,8 +596,9 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         if (!wasMapped) m.unmap(lastPage, 0x1000);
 
         // The last bytes of what the game may read: a function with a length looks at no more than that.
-        const uint32_t pages = c.u("_mmap", {0, 8192, 3, 0x1002, uint32_t(-1), 0, 0}), last = pages + 4095;
-        c.u("_mprotect", {pages + 4096, 4096, 0});
+        // (The page after them is gone. One that is only protected can still be read by HydrogenVM itself.)
+        const uint32_t page = uint32_t(m.hostPageSize()), pages = c.u("_mmap", {0, page * 2, 3, 0x1002, uint32_t(-1), 0, 0}), last = pages + page - 1;
+        m.unmap(pages + page, page);
         m.write<uint8_t>(last - 1, 0); m.write<uint8_t>(last, 'A');
         bool inside = false;
         try {
@@ -605,7 +607,9 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
                      c.i("_xmlStrncmp", {c.text("Abc"), c.text("Abd"), 3}) < 0 && c.i("_xmlStrcasecmp", {c.text("ABC"), c.text("ab")}) > 0 &&
                      m.read<uint8_t>(copy) == 0 && m.read<uint8_t>(copy + 1) == 'A' && m.read<uint8_t>(copy + 2) == 0;
         } catch (const CPU::GuestFault& f) { std::printf("    %s\n", f.what()); }
-        c.u("_munmap", {pages, 8192});
+        inside = inside && !m.isMapped(pages + page);
+        m.map(pages + page, page);
+        c.u("_munmap", {pages, page * 2});
         check(inside && !c.missing, "xmlStrncmp, xmlStrncasecmp and xmlStrndup read as many bytes as they are told");
         c.missing = false;
     }
@@ -787,7 +791,9 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
 
         // A recording that is played back has its own time. Here that is ten days from now: ids never go back in time,
         // and this process has made some already.
-        const std::string recording = "/tmp/hvm_uuid_" + std::to_string(getpid()) + ".hvmrec";
+        char folder[] = "/tmp/hvm-uuid-XXXXXX";
+        if (!mkdtemp(folder)) throw std::runtime_error("mkdtemp for the replay test failed");
+        const std::string recording = std::string(folder) + "/session.hvmrec";
         const int64_t then = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 864'000'000'000'000LL;
         std::ofstream(recording) << "HVMREC 1 seed=1 wall=" << then << " app=Test.app\n";
         int64_t ticks = 0;
@@ -799,7 +805,7 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
             const auto big = [&](uint32_t at, uint32_t n) { uint64_t v = 0; for (uint32_t k = 0; k < n; ++k) v = v << 8 | m.read<uint8_t>(id + at + k); return v; };
             ticks = int64_t((big(6, 2) & 0xFFF) << 48 | big(4, 2) << 32 | big(0, 4)) - 0x01B21DD213814000ll;
         }
-        std::filesystem::remove(recording);
+        std::filesystem::remove_all(folder);
         check(std::llabs(ticks - then / 100) < 100'000'000 && !c.missing, "uuid_generate_time tells the session's time");
         c.missing = false;
     }

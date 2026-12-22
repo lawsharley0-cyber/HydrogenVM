@@ -39,7 +39,7 @@ policy with no JIT entitlement.
 | `src/selftest/SelfTest.*` | Built-in smoke test + speed check (runs on device from the app) |
 | `app/HydrogenVM/HydrogenVMApp.swift`, `LibraryView.swift`, `LibraryStore.swift`, `GameDetailView.swift`, `SettingsView.swift`, `DiagnosticsView.swift`, `RunView.swift` | SwiftUI entry point, installed games and importing, a game's page, settings and device checks, guest viewport/lifecycle |
 | `app/HydrogenVM/GameFilesView.swift`, `FolderView.swift`, `FileModels.swift`, `SaveCatalog.swift` | Files & Saves: backups (also the automatic ones), saves, folders; what a file is and which files are saves |
-| `app/HydrogenVM/ModPackage.swift`, `ModStore.swift`, `ModsView.swift` | Mods: checking and unpacking a `.zip`, the modded copy of a game with its own save, the Mods page |
+| `app/HydrogenVM/ModPackage.swift`, `ModStore.swift`, `ModsView.swift` | Mods: checking and unpacking a `.zip`, the modded copy of a game with its own save (kept outside the game's folder), the Mods page |
 | `app/HydrogenVM/WhatsNewView.swift` | The What's New page; add an entry with every update players get |
 | `app/HydrogenVM/FileEditors.swift`, `BinaryEditor.swift`, `FileEditorSession.swift`, `SaveFileStore.swift`, `SaveCompression.swift`, `SaveTextCodec.swift`, `SaveConfigLine.swift`, `JSONSaveDocument.swift`, `PlistSaveDocument.swift`, `SQLiteEditStore.swift`, `SaveSnapshotStore.swift` | Buffered save editors, verified persistence, rolling backups and staged snapshot restore |
 | `app/HydrogenVM/Bridge/HVMEngine.h`, `HVMEngine.mm` | Objective-C++ API between the Swift shell and shared C++ runtime |

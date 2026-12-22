@@ -103,7 +103,10 @@ feeds them bad mods and shows that the game and its save stay byte for byte the 
   no longer fits can be switched off or removed on its own, also when several don't fit.
 - A mod's file can replace a file or be a new one. It never takes the place of a folder or a link of the game.
 - "Start Over" copies the real save first and only then lets go of the modded one, so an interruption loses
-  neither. It is refused while the modded game runs.
+  neither. It is refused while the modded game runs. The backups of the modded save stay.
+- A game can change everything in its own folder, so the list of mods, the modded copy and the automatic
+  backups are kept in the app's Application Support folder instead (`InstalledApp.keptDir`). Otherwise a game
+  could decide what is started next time, or which backups are deleted.
 - Android data (`.obb`) that is imported later reaches the modded copy when it next starts.
 - One file may be up to 500 MB, all together 2 GB and 20,000 files.
 - A mod with `options` is refused as "needs a newer version": choices are not built yet.
@@ -135,7 +138,7 @@ it off brings back the original, and the original save is byte-for-byte unchange
 - **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches, recordings
   and Android game data, keeps the last five, and never removes a backup the player made or renamed. Restoring
   one leaves alone whatever it left out; a backup the player made has the game's caches, and brings those
-  back. A modded copy's own save has no automatic backup yet.
+  back. A modded copy's own save gets them too, and has a Files & Saves page of its own, opened from the Mods page.
 - **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution. Not researched yet.
 - **Achievements** need a list per game that someone has to write. Not worth it until the library is steady.
 

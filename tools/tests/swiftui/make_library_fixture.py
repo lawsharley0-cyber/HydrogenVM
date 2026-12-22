@@ -69,11 +69,12 @@ def main(documents):
     preferences.mkdir(parents=True)
     (preferences / "test.hydrogenvm.skyracer.plist").write_bytes(plistlib.dumps({"music": True}))
     # A mod that was added and is still off, as ModStore.swift keeps it.
-    package = home / "Mods" / "packages" / "NIGHT"
+    mods = Path(documents).parent / "Library/Application Support/HydrogenVM/Games" / home.name / "Mods"
+    package = mods / "packages" / "NIGHT"
     package.mkdir(parents=True)
     (package / "Icon.png").write_bytes(png(114, cave))
     mod = {"id": "NIGHT", "info": {"name": "Night sky", "author": "HydrogenVM", "version": "1.0"}, "isOn": False, "files": 1}
-    (home / "Mods" / "list.json").write_text(json.dumps({"mods": [mod]}))
+    (mods / "list.json").write_text(json.dumps({"mods": [mod]}))
 
 
 if __name__ == "__main__":

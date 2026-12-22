@@ -1200,6 +1200,9 @@ std::string Process::hostPath(const std::string& guestPath) const {
     std::string p = guestPath;
     if (p == "~") p = guestHomePath_;
     else if (p.compare(0, 2, "~/") == 0) p = guestHomePath_ + p.substr(1);
+    // "<bundle>/../Documents" is the home's Documents, also when the home isn't next to the bundle (a game with mods).
+    // And ".." leads into no other game's folder. For a relative path absoluteGuestPath does the same.
+    if (p[0] == '/' && p.find("/..") != std::string::npos) p = std::filesystem::path(p).lexically_normal().string();
     // Already a host path: leave it alone.
     if (matchesPathPrefix(canonVar(p), canonVar(bundlePath())) || matchesPathPrefix(canonVar(p), canonVar(homePath_))) return p;
     // A relative guest path is relative to the guest's working directory ("/" at launch).

@@ -2,19 +2,21 @@ import Foundation
 
 /// One added mod. The list's order decides who wins when two change the same file: the lower one.
 struct Mod: Codable, Identifiable, Equatable, Sendable {
-    var id: String          // its folder under Mods/packages
+    var id: String          // its folder under packages
     var info: ModInfo
     var versions: [String]? // the versions of the game it is for, when it says so
     var isOn: Bool
     var files: Int
 }
 
-/// A game's mods, kept in `Mods` next to the game:
+/// A game's mods, kept in a folder of the app's own. Not in the game's home, where a game can change what it likes: the
+/// list decides what is started, and with which save.
 ///
-///     Mods/list.json                   the mods, in order, which are on, and the copy and the save that go with them
-///     Mods/packages/<id>/              a mod's files, laid out as in the game's folder
-///     Mods/games/<copy>/<Game>.app     a copy of the game with the mods that are on
-///     Mods/homes/<save>/               the modded game's own Documents and Library
+///     list.json                   the mods, in order, which are on, and the copy and the save that go with them
+///     packages/<id>/              a mod's files, laid out as in the game's folder
+///     games/<copy>/<Game>.app     a copy of the game with the mods that are on
+///     homes/<save>/               the modded game's own Documents and Library
+///     backups/, automatic/        the backups of that save. They stay when the player starts it over
 ///
 /// The game and its saves are only ever read. Every change makes a new copy (starting the save over: a new save), and
 /// counts from the moment the list names it: whatever fails or is interrupted before that leaves the old list with
@@ -26,22 +28,26 @@ struct ModStore: Sendable {
     let home: URL
     let bundle: URL
     let gameID: String
+    /// Where all this is kept.
+    let folder: URL
 
     private struct List: Codable { var mods: [Mod] = []; var built: String?; var copy: String?; var home: String? }
 
-    private var root: URL { home.appendingPathComponent("Mods", isDirectory: true) }
-    private var listFile: URL { root.appendingPathComponent("list.json") }
-    private var games: URL { root.appendingPathComponent("games", isDirectory: true) }
+    private var listFile: URL { folder.appendingPathComponent("list.json") }
+    private var games: URL { folder.appendingPathComponent("games", isDirectory: true) }
     private func game(_ copy: String) -> URL {
         games.appendingPathComponent(copy, isDirectory: true).appendingPathComponent(bundle.lastPathComponent, isDirectory: true)
     }
-    private var homes: URL { root.appendingPathComponent("homes", isDirectory: true) }
-    private func existingHome(_ list: List) -> URL? {
-        list.home.map { homes.appendingPathComponent($0, isDirectory: true) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+    private var homes: URL { folder.appendingPathComponent("homes", isDirectory: true) }
+    private func save(_ list: List) -> GameSave? {
+        guard let name = list.home, FileManager.default.fileExists(atPath: homes.appendingPathComponent(name).path) else { return nil }
+        return GameSave(home: homes.appendingPathComponent(name, isDirectory: true),
+                        backups: folder.appendingPathComponent("backups", isDirectory: true),
+                        automatic: folder.appendingPathComponent("automatic", isDirectory: true))
     }
     /// The modded game's own save, once it has one.
-    var moddedHome: URL? { existingHome(read()) }
-    func package(_ mod: Mod) -> URL { root.appendingPathComponent("packages", isDirectory: true).appendingPathComponent(mod.id, isDirectory: true) }
+    var moddedSave: GameSave? { save(read()) }
+    func package(_ mod: Mod) -> URL { folder.appendingPathComponent("packages", isDirectory: true).appendingPathComponent(mod.id, isDirectory: true) }
 
     /// One change at a time, from reading the list to writing it: two pages can show the same game.
     private static let changing = NSLock()
@@ -52,7 +58,7 @@ struct ModStore: Sendable {
 
     private func read() -> List { (try? JSONDecoder().decode(List.self, from: Data(contentsOf: listFile))) ?? List() }
     private func write(_ list: List) throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(list).write(to: listFile, options: .atomic)
     }
 
@@ -75,18 +81,18 @@ struct ModStore: Sendable {
     }
 
     struct Launch: Sendable {
-        let bundle: URL, home: URL, mods: [String]
+        let bundle: URL, save: GameSave, mods: [String]
         fileprivate let id = UUID()
         fileprivate var copyName: String { bundle.deletingLastPathComponent().lastPathComponent }
-        fileprivate var homeName: String { home.lastPathComponent }
+        fileprivate var homeName: String { save.home.lastPathComponent }
     }
 
     /// Where to start the game from: the modded copy and its own saves, or nil for the original.
     var launch: Launch? {
         let list = read()
-        guard list.mods.contains(where: \.isOn), let copy = list.copy, let home = existingHome(list), list.built == recipe(list.mods),
+        guard list.mods.contains(where: \.isOn), let copy = list.copy, let save = save(list), list.built == recipe(list.mods),
               FileManager.default.fileExists(atPath: game(copy).path) else { return nil }
-        return Launch(bundle: game(copy), home: home, mods: list.mods.filter(\.isOn).map(\.info.name))
+        return Launch(bundle: game(copy), save: save, mods: list.mods.filter(\.isOn).map(\.info.name))
     }
 
     /// The game starts now, from this. Until `ended`, its folders stay as they are.
@@ -106,8 +112,8 @@ struct ModStore: Sendable {
     @discardableResult
     func add(_ zip: URL) throws -> (mod: Mod, skipped: Int) {
         let id = UUID().uuidString
-        let folder = root.appendingPathComponent("packages", isDirectory: true).appendingPathComponent(id, isDirectory: true)
-        let result = try ModPackage.unpack(zip, for: bundle, gameID: gameID, into: folder)
+        let package = folder.appendingPathComponent("packages", isDirectory: true).appendingPathComponent(id, isDirectory: true)
+        let result = try ModPackage.unpack(zip, for: bundle, gameID: gameID, into: package)
         let mod = Mod(id: id, info: result.info, versions: result.versions, isOn: false, files: result.files)
         do {
             try Self.changing.withLock {
@@ -115,7 +121,7 @@ struct ModStore: Sendable {
                 list.mods.append(mod)
                 try write(list)
             }
-        } catch { try? FileManager.default.removeItem(at: folder); throw error }
+        } catch { try? FileManager.default.removeItem(at: package); throw error }
         return (mod, result.skipped)
     }
 
@@ -188,7 +194,7 @@ struct ModStore: Sendable {
                     }
                 }
                 // The modded game's save starts as a copy of the real one.
-                if list.copy != nil, existingHome(list) == nil {
+                if list.copy != nil, save(list) == nil {
                     try SaveSnapshotStore.create(home: home, destination: homes.appendingPathComponent(new), .everything)
                     list.home = new
                 }
@@ -236,7 +242,7 @@ struct ModStore: Sendable {
     }
 
     private func removeAll(but list: List) {
-        let fm = FileManager.default, bin = root.appendingPathComponent(".old", isDirectory: true)
+        let fm = FileManager.default, bin = folder.appendingPathComponent(".old", isDirectory: true)
         // Moved away first, which is quick, so that `start` doesn't wait and never answers a folder that is going.
         Self.runningLock.withLock {
             for (folder, kept) in [(games, [list.copy] + Self.running.map(\.copyName)), (homes, [list.home] + Self.running.map(\.homeName))] {

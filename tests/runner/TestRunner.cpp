@@ -13021,6 +13021,29 @@ int runFullSubsystemTests() {
         check(ok, "Path mapping keeps '/' when the app passes paths with a trailing slash, and accepts /private/var spellings");
     }
 
+    // A game with mods, and one in Test All Games, has its home somewhere else than next to its .app. Many games find
+    // their save with "<bundle>/../Documents"; that is the home all the same. And ".." leads into no other game's folder.
+    {
+        std::error_code ec;
+        const std::string root = "/tmp/hvm_paths_apart_" + std::to_string(getpid());
+        std::filesystem::create_directories(root + "/games/Game.app/data", ec);
+        std::filesystem::create_directories(root + "/other/Documents", ec);
+        ProcessConfig c;
+        c.homePath = root + "/home";
+        c.bundlePath = root + "/games/Game.app";
+        Process pp(c);
+        const std::string gh = pp.guestHomePath(), gb = pp.guestBundlePath(), save = root + "/home/Documents/s.dat";
+        bool ok = pp.hostPath(gb + "/../Documents/s.dat") == save && pp.hostPath("/private" + gb + "/data/../../Documents/s.dat") == save;
+        ok &= pp.hostPath(gb.substr(1) + "/../Documents/s.dat") == save && pp.hostPath("~/tmp/../Documents/s.dat") == save;
+        ok &= pp.hostPath(gb + "/data/../a.png") == root + "/games/Game.app/a.png" && pp.hostPath(gb + "/..data") == root + "/games/Game.app/..data";
+        check(ok, "\"<bundle>/../Documents\" is the game's Documents, wherever its home is");
+        ok = true;
+        for (const std::string& out : {gh + "/../other/Documents", gh + "/Documents/../../other/Documents", gb + "/../../other/Documents", std::string("/tmp/../../other/Documents"), std::string("~/../other/Documents")})
+            ok &= !std::filesystem::exists(pp.hostPath(out), ec);
+        check(ok, "\"..\" doesn't lead out of the game's own folders");
+        std::filesystem::remove_all(root, ec);
+    }
+
     // Phone mode (hvm run --phone): what the iPhone does where Linux differs. A Linux host's /proc
     // and /sys never reach the game; lookups ignore case like APFS (and only then); the arena
     // stops at the memory budget. (Bugs this catches: Dead Space #504 stale links, Alto #507 /proc.)

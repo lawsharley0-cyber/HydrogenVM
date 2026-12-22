@@ -1,5 +1,15 @@
 import Foundation
 
+/// One save of a game, the game's own or the one it has with mods, and where the backups of it are.
+struct GameSave: Hashable, Sendable {
+    /// Documents, Library and tmp. The game can change and delete whatever is in here.
+    let home: URL
+    /// The backups that the player makes.
+    let backups: URL
+    /// The ones that the app makes and deletes by itself. Never in a home: a game has no say in which ones go.
+    let automatic: URL
+}
+
 /// Copies, puts back and clears a game's Documents and Library as a whole.
 enum SaveSnapshotStore {
     private static let roots = ["Documents", "Library"]
@@ -19,11 +29,13 @@ enum SaveSnapshotStore {
         case backup         // all but an Android game's data
         case saveOnly       // an automatic backup: no recordings and caches either
     }
-    /// An empty file in a `saveOnly` copy. Without it, one of a game that had no caches yet looks like a full backup.
+    /// A file in every `saveOnly` copy. Without it, one of a game that had no caches yet looks like a full backup.
+    /// Whoever makes the copy can leave a note in it, which is there as soon as the copy is.
     private static let saveOnlyMark = ".save-only"
+    static func note(in snapshot: URL) -> Data? { try? Data(contentsOf: snapshot.appendingPathComponent(saveOnlyMark)) }
 
     /// A copy that is complete the moment it appears at `destination`.
-    static func create(home: URL, destination: URL, _ kind: Kind = .backup) throws {
+    static func create(home: URL, destination: URL, _ kind: Kind = .backup, note: Data = Data()) throws {
         let fm = FileManager.default
         let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: [gameData]; case .saveOnly: notSaved(home: home) }
         let parent = destination.deletingLastPathComponent()
@@ -37,7 +49,7 @@ enum SaveSnapshotStore {
             if fm.fileExists(atPath: source.path) { try copy(name, from: home, to: stage, leavingOut: leavingOut) }
             else { try fm.createDirectory(at: target, withIntermediateDirectories: false) }
         }
-        if kind == .saveOnly { try Data().write(to: stage.appendingPathComponent(saveOnlyMark)) }
+        if kind == .saveOnly { try note.write(to: stage.appendingPathComponent(saveOnlyMark)) }
         try fm.moveItem(at: stage, to: destination)
     }
 

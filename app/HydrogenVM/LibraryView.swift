@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// The screens one tap away from the library.
 enum LibraryRoute: Hashable {
     case game(InstalledApp)
-    case files(InstalledApp)
+    case files(InstalledApp, GameSave)
     case mods(InstalledApp)
 }
 
@@ -131,8 +131,8 @@ struct LibraryView: View {
                 path = NavigationPath()
                 store.delete(app)
             }
-        case .files(let app):
-            GameFilesView(app: app)
+        case .files(let app, let save):
+            GameFilesView(app: app, save: save)
         case .mods(let app):
             ModsView(app: app)
         }
@@ -177,7 +177,7 @@ struct LibraryView: View {
         } open: {
             path.append(LibraryRoute.game(app))
         } files: {
-            path.append(LibraryRoute.files(app))
+            path.append(LibraryRoute.files(app, app.save))
         } delete: {
             store.delete(app)
         }

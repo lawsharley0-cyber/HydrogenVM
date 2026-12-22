@@ -18,8 +18,9 @@ struct FileModelsTests {
 
     static func main() throws {
         let fm = FileManager.default
-        let home = fm.temporaryDirectory.appendingPathComponent("hvm-files-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: home) }
+        let root = fm.temporaryDirectory.appendingPathComponent("hvm-files-\(UUID().uuidString)", isDirectory: true)
+        let home = root.appendingPathComponent("com.example.birds", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
 
         @discardableResult
         func write(_ path: String, _ bytes: Data = Data("x".utf8), age: TimeInterval = 0) throws -> URL {
@@ -81,6 +82,10 @@ struct FileModelsTests {
         func trail(_ path: String) -> String { FilePlace.trail(to: home.appendingPathComponent(path), home: home, bundle: game) }
         check(trail("Documents/slot1") == "Documents › slot1" && trail("Birds.app/Data") == "Game contents › Data"
               && trail("tmp") == "Temporary", "where a folder is, in words")
+        // The modded save's home is somewhere else than the game.
+        let modded = root.appendingPathComponent("kept/homes/A")
+        check(FilePlace.trail(to: modded.appendingPathComponent("Documents/slot1"), home: modded, bundle: game) == "Documents › slot1"
+              && FilePlace.trail(to: game.appendingPathComponent("Data"), home: modded, bundle: game) == "Game contents › Data", "also for the save with mods")
 
         // MARK: Folders
         let folder = home.appendingPathComponent("Documents", isDirectory: true)
@@ -116,22 +121,23 @@ struct FileModelsTests {
         check(!fm.fileExists(atPath: folder.appendingPathComponent("art 2").path), "delete")
 
         // MARK: Backups
+        let birds = GameSave(home: home, backups: home.appendingPathComponent("SaveBackups"), automatic: root.appendingPathComponent("kept/AutomaticBackups"))
         check(SaveBackup.displayName(SaveBackup.folderName(label: "Before the boss")) == "Before the boss", "a label survives")
         check(SaveBackup.displayName("Snapshot 1 (2026-10-29T18-22-01Z)-0A1B2C3D") == "Snapshot 1", "an older backup's name")
         check(SaveBackup.displayName("2026-10-29T18-22-01Z-0A1B2C3D") == "Backup", "an older backup without a label")
         check(SaveBackup.displayName("Before restore-6F9619FF-8B86-D011-B42D-00C04FC964FF") == "Before a restore", "an older safety copy")
-        check(SaveBackup.all(home: home).isEmpty, "no backups yet")
-        let backup = try SaveBackup.create(home: home)
+        check(SaveBackup.all(of: birds).isEmpty, "no backups yet")
+        let backup = try SaveBackup.create(of: birds)
         try Data("changed".utf8).write(to: folder.appendingPathComponent("new.dat"))
-        try backup.restore(home: home)
+        try backup.restore(to: birds)
         check(try Data(contentsOf: folder.appendingPathComponent("new.dat")) == Data("x".utf8), "restore puts the save back")
-        let all = SaveBackup.all(home: home)
+        let all = SaveBackup.all(of: birds)
         check(all.count == 2 && all.contains { $0.name == "Before a restore" }, "a restore keeps what it replaced: \(all.map(\.name))")
         let safety = all.first { $0.name == "Before a restore" }!
-        try safety.restore(home: home)
+        try safety.restore(to: birds)
         check(try Data(contentsOf: folder.appendingPathComponent("new.dat")) == Data("changed".utf8), "so a restore can be undone")
-        try backup.rename(to: "Level 5")
-        check(SaveBackup.all(home: home).contains { $0.name == "Level 5" }, "rename a backup")
+        try backup.rename(to: "Level 5", of: birds)
+        check(SaveBackup.all(of: birds).contains { $0.name == "Level 5" }, "rename a backup")
         check(!SaveCatalog.scan(home: home).contains { $0.item.url.path.contains("SaveBackups") }, "backups are not listed as saves")
 
         // MARK: An Android game's imported .obb files are part of the game, not of its saves
@@ -140,11 +146,11 @@ struct FileModelsTests {
         try write(obb, Data("game".utf8))
         try write(shared, Data("level 1".utf8))
         func text(_ path: String) -> String? { (try? Data(contentsOf: home.appendingPathComponent(path))).map { String(decoding: $0, as: UTF8.self) } }
-        let android = try SaveBackup.create(home: home, label: "Android")
+        let android = try SaveBackup.create(of: birds, label: "Android")
         check(fm.fileExists(atPath: android.url.appendingPathComponent(shared).path), "a backup has the shared-storage save")
         check(!fm.fileExists(atPath: android.url.appendingPathComponent(obb).path), "a backup leaves out the .obb")
         try write(shared, Data("level 9".utf8))
-        try android.restore(home: home)
+        try android.restore(to: birds)
         check(text(shared) == "level 1" && text(obb) == "game", "restoring keeps the .obb")
         try write("tmp/a.dat")
         try write("Documents/Caches/sdcard/Android/obb/a.dat")
@@ -154,78 +160,125 @@ struct FileModelsTests {
         check(text(shared) == nil && text("Documents/new.dat") == nil && text("Library/Preferences/com.x.plist") == nil
               && text("tmp/a.dat") == nil, "a reset removes the saves")
         check(try fm.contentsOfDirectory(atPath: folder.path).isEmpty, "and everything in Documents")
-        check(SaveBackup.all(home: home).contains { $0.name == "Android" }, "a reset keeps the backups")
+        check(SaveBackup.all(of: birds).contains { $0.name == "Android" }, "a reset keeps the backups")
         try SaveSnapshotStore.reset(home: home.appendingPathComponent("never-played"))
 
         // MARK: Automatic backups
-        let played = home.appendingPathComponent("played", isDirectory: true)
+        let played = home.appendingPathComponent("played", isDirectory: true), kept = root.appendingPathComponent("kept/com.x/AutomaticBackups")
+        let ours = GameSave(home: played, backups: played.appendingPathComponent("SaveBackups"), automatic: kept)
         func save(_ path: String, _ text: String, day: Double) throws {
             let url = played.appendingPathComponent(path)
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url)
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000.25 + day * 86400)], ofItemAtPath: url.path)
         }
-        func automatic() -> [SaveBackup] { SaveBackup.automaticOnes(home: played) }
-        check(try SaveBackup.automatic(home: played) == nil, "a game that was never played needs no backup")
+        func automatic() -> [SaveBackup] { SaveBackup.automaticOnes(of: ours) }
+        check(try SaveBackup.automatic(of: ours) == nil, "a game that was never played needs no backup")
         try save("Library/HydrogenVM/last-session.hvmrec", "recording", day: 0)
         try save("Library/Caches/pictures/a.png", "cache", day: 0)
-        check(try SaveBackup.automatic(home: played) == nil, "recordings and caches are no save")
+        check(try SaveBackup.automatic(of: ours) == nil, "recordings and caches are no save")
         try save("Documents/game.sav", "level 1", day: 0)
         try save("Library/Caches/sdcard/Android/data/com.x/files/s.dat", "level 1", day: 0)
-        let first = try SaveBackup.automatic(home: played)
+        let first = try SaveBackup.automatic(of: ours)
         check(first?.name == "Automatic", "the first session with a save makes a backup")
         check(!fm.fileExists(atPath: first!.url.appendingPathComponent("Library/HydrogenVM").path), "without the emulator's recordings")
         check(try fm.contentsOfDirectory(atPath: first!.url.appendingPathComponent("Library/Caches").path) == ["sdcard"], "and without the game's caches")
-        check(try SaveBackup.automatic(home: played) == nil, "an unchanged save is not copied again")
+        check(try SaveBackup.automatic(of: ours) == nil, "an unchanged save is not copied again")
         try first!.delete()
-        check(try SaveBackup.automatic(home: played) != nil, "but it is when the player deleted that backup")
+        check(try SaveBackup.automatic(of: ours) != nil, "but it is when the player deleted that backup")
         try save("Library/HydrogenVM/last-session.hvmrec", "another recording", day: 1)
         try save("Library/Caches/pictures/b.png", "cache", day: 1)
-        check(try SaveBackup.automatic(home: played) == nil, "nor when only recordings and caches changed")
+        check(try SaveBackup.automatic(of: ours) == nil, "nor when only recordings and caches changed")
         try save("Library/Caches/sdcard/Android/data/com.x/files/s.dat", "level 2", day: 1)
-        check(try SaveBackup.automatic(home: played) != nil, "an Android game's save on its card counts, even at the same size")
-        let mine = try SaveBackup.create(home: played, label: "Before the boss")
+        check(try SaveBackup.automatic(of: ours) != nil, "an Android game's save on its card counts, even at the same size")
+        let mine = try SaveBackup.create(of: ours, label: "Before the boss")
         for day in 2...9 {
             try save("Documents/game.sav", "level \(day)", day: Double(day))
-            check(try SaveBackup.automatic(home: played) != nil, "a changed save is copied (day \(day))")
+            check(try SaveBackup.automatic(of: ours) != nil, "a changed save is copied (day \(day))")
         }
         check(automatic().count == SaveBackup.automaticCount, "only the last five automatic ones stay: \(automatic().count)")
         check(fm.fileExists(atPath: mine.url.path), "the player's own backup is never removed for them")
         let saved = Set(automatic().compactMap { try? String(contentsOf: $0.url.appendingPathComponent("Documents/game.sav"), encoding: .utf8) })
         check(saved == ["level 5", "level 6", "level 7", "level 8", "level 9"], "and they are the newest: \(saved)")
-        try automatic().first { (try? String(contentsOf: $0.url.appendingPathComponent("Documents/game.sav"), encoding: .utf8)) == "level 7" }!.restore(home: played)
+        try automatic().first { (try? String(contentsOf: $0.url.appendingPathComponent("Documents/game.sav"), encoding: .utf8)) == "level 7" }!.restore(to: ours)
         check(try String(contentsOf: played.appendingPathComponent("Documents/game.sav"), encoding: .utf8) == "level 7", "one can be put back")
         check(try String(contentsOf: played.appendingPathComponent("Library/HydrogenVM/last-session.hvmrec"), encoding: .utf8) == "another recording"
               && fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/pictures/b.png").path), "and what it left out stays as it is")
         // A backup with caches brings those back, and nothing newer.
         try save("Library/Caches/pictures/c.png", "newer", day: 1)
         try save("Library/Caches/newer/d.png", "newer", day: 1)
-        try mine.restore(home: played)
+        try mine.restore(to: ours)
         check(try fm.contentsOfDirectory(atPath: played.appendingPathComponent("Library/Caches/pictures").path).sorted() == ["a.png", "b.png"]
               && !fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/newer").path), "a backup's own caches replace the present ones")
         // Which of the two a backup is doesn't depend on whether the game had caches when it was made.
         try fm.removeItem(at: played.appendingPathComponent("Library/Caches"))
-        let mineWithout = try SaveBackup.create(home: played, label: "No caches yet")
+        let mineWithout = try SaveBackup.create(of: ours, label: "No caches yet")
         try save("Documents/game.sav", "level 10", day: 10)
-        guard let without = try SaveBackup.automatic(home: played) else { print("FAILED: a backup without caches"); exit(1) }
+        guard let without = try SaveBackup.automatic(of: ours) else { print("FAILED: a backup without caches"); exit(1) }
         try save("Library/Caches/later/e.png", "later", day: 10)
-        try without.restore(home: played)
+        try without.restore(to: ours)
         check(fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/later/e.png").path), "an automatic backup never takes the caches away")
-        try mineWithout.restore(home: played)
+        try mineWithout.restore(to: ours)
         check(!fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/later").path), "the player's own puts back that there were none")
         // The player's own backups never make room, whatever the player calls them.
-        try fm.setAttributes([.creationDate: Date(timeIntervalSince1970: 1), .modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: SaveBackup.create(home: played, label: "Automatic").url.path)
-        try SaveBackup.create(home: played, label: "Mine").rename(to: " Automatic ")
-        try automatic().last!.rename(to: "Level 4")
-        try automatic().last!.rename(to: "Automatic")
-        let own = Set(SaveBackup.all(home: played).map(\.url)).subtracting(automatic().map(\.url))
+        try fm.setAttributes([.creationDate: Date(timeIntervalSince1970: 1), .modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: SaveBackup.create(of: ours, label: "Automatic").url.path)
+        try SaveBackup.create(of: ours, label: "Mine").rename(to: " Automatic ", of: ours)
+        try automatic().last!.rename(to: "Level 4", of: ours)
+        try automatic().last!.rename(to: "Automatic", of: ours)
+        let own = Set(SaveBackup.all(of: ours).map(\.url)).subtracting(automatic().map(\.url))
         for day in 11...17 {
             try Data("level \(day)".utf8).write(to: played.appendingPathComponent("Documents/game.sav"))
-            try SaveBackup.automatic(home: played)
+            try SaveBackup.automatic(of: ours)
         }
         check(own.filter { SaveBackup(url: $0, created: Date()).name == "Automatic" }.count == 3 && own.allSatisfy { fm.fileExists(atPath: $0.path) },
               "the player's own stay, also those called Automatic, and so do renamed automatic ones")
         check(automatic().count == SaveBackup.automaticCount, "the automatic ones are still counted")
+
+        /// The next session, after `text` was saved.
+        func session(_ text: String, _ save: GameSave = ours) throws -> SaveBackup? {
+            try Data(text.utf8).write(to: save.home.appendingPathComponent("Documents/game.sav"))
+            return try SaveBackup.automatic(of: save)
+        }
+        // A game can write what it likes in its own folder, but nothing in there says which backups are deleted.
+        check(automatic().allSatisfy { !$0.url.path.hasPrefix(played.path + "/") }, "automatic backups are not in the game's own folder")
+        let target = own.first!.lastPathComponent
+        for name in [".automatic.json", ".save-only"] {
+            try Data("{\"folders\": [\"\(target)\"], \"stamps\": {}, \"number\": 0, \"files\": {}}".utf8).write(to: ours.backups.appendingPathComponent(name))
+            try Data("{\"number\": 0, \"files\": {}}".utf8).write(to: own.first!.appendingPathComponent(name))
+        }
+        for turn in 1...7 { _ = try session("turn \(turn)") }
+        check(own.allSatisfy { fm.fileExists(atPath: $0.path) }, "a game can't have the player's backups deleted")
+        // The app was closed in the middle of a copy, and before the oldest ones were deleted.
+        try fm.createDirectory(at: kept.appendingPathComponent(".snapshot-half/Documents"), withIntermediateDirectories: true)
+        for number in 1...3 { try fm.copyItem(at: automatic().last!.url, to: kept.appendingPathComponent("Automatic \(number)")) }
+        check(automatic().count == SaveBackup.automaticCount + 3, "as many as an interruption can leave")
+        check(try session("after it") != nil && automatic().count == SaveBackup.automaticCount, "the next start tidies that up")
+        check(try fm.contentsOfDirectory(atPath: kept.path).count == SaveBackup.automaticCount, "and leaves nothing half copied")
+        // Some games are played by setting the clock ahead. What was backed up then is not the newest for ever.
+        let back = try session("the clock is right again")
+        for backup in automatic() where backup.url.lastPathComponent != back?.url.lastPathComponent {
+            // A copy is younger, on systems where a folder's date of creation can't be set.
+            let later = kept.appendingPathComponent(SaveBackup.folderName(label: "Automatic"))
+            try fm.copyItem(at: backup.url, to: later)
+            try fm.setAttributes([.creationDate: Date.distantFuture, .modificationDate: Date.distantFuture], ofItemAtPath: later.path)
+            try fm.removeItem(at: backup.url)
+        }
+        check(back != nil && SaveBackup.all(of: ours).first?.url.lastPathComponent != back?.url.lastPathComponent, "going by the date, others are newer")
+        check(automatic().first?.url.lastPathComponent == back?.url.lastPathComponent, "a clock that was ahead doesn't cost the newest backup")
+        check(try SaveBackup.automatic(of: ours) == nil, "nor is the same save copied at every start")
+
+        // MARK: The save that a game has with mods
+        let mods = GameSave(home: root.appendingPathComponent("kept/com.x/Mods/homes/A"), backups: root.appendingPathComponent("kept/com.x/Mods/backups"),
+                            automatic: root.appendingPathComponent("kept/com.x/Mods/automatic"))
+        try SaveSnapshotStore.create(home: played, destination: mods.home, .everything)
+        let normal = SaveBackup.all(of: ours).count
+        guard let moddedOne = try session("modded 1", mods) else { print("FAILED: a modded save has automatic backups"); exit(1) }
+        _ = try session("modded 2", mods)
+        try SaveBackup.create(of: mods, label: "By hand")
+        check(SaveBackup.all(of: mods).count == 3 && SaveBackup.all(of: ours).count == normal, "it has backups of its own")
+        try moddedOne.restore(to: mods)
+        func progress(_ save: GameSave) -> String? { try? String(contentsOf: save.home.appendingPathComponent("Documents/game.sav"), encoding: .utf8) }
+        check(progress(mods) == "modded 1" && progress(ours) == "the clock is right again", "and going back to one leaves the normal save alone")
 
         print("file model tests passed: \(checks) checks")
     }

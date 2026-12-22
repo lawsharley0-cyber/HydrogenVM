@@ -125,6 +125,16 @@ struct InstalledApp: Identifiable, Hashable, Sendable {
     var dataDir: URL { homeURL }
     /// The installed `.app` bundle.
     var bundleDir: URL { URL(filePath: info.bundlePath) }
+    /// What the app keeps about this game outside the game's own folder: its mods and the automatic backups.
+    var keptDir: URL {
+        URL.applicationSupportDirectory.appending(path: "HydrogenVM/Games", directoryHint: .isDirectory)
+            .appending(path: homeURL.lastPathComponent, directoryHint: .isDirectory)
+    }
+    /// The game's own save. The one it has with mods is `modStore.moddedSave`.
+    var save: GameSave {
+        GameSave(home: homeURL, backups: homeURL.appending(path: "SaveBackups", directoryHint: .isDirectory),
+                 automatic: keptDir.appending(path: "AutomaticBackups", directoryHint: .isDirectory))
+    }
     /// Name shown in the library: the display name, or the bundle name when that is empty.
     var title: String { info.displayName.isEmpty ? info.name : info.displayName }
 }
@@ -449,7 +459,7 @@ final class LibraryStore {
     }
 
     func delete(_ app: InstalledApp) {
-        try? FileManager.default.removeItem(at: app.homeURL)
+        for folder in [app.homeURL, app.keptDir] { try? FileManager.default.removeItem(at: folder) }
         if let appSupport = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
             let ipaDir = appSupport.appendingPathComponent("HydrogenVM/IPAs/\(app.info.bundleIdentifier)", isDirectory: true)
             try? FileManager.default.removeItem(at: ipaDir)

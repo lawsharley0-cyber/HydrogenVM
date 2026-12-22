@@ -32,7 +32,7 @@ struct GameDetailView: View {
         self.reinstall = reinstall
         self.delete = delete
         let id = app.info.bundleIdentifier
-        _model = State(initialValue: GameFilesModel(home: app.dataDir, bundle: app.bundleDir))
+        _model = State(initialValue: GameFilesModel(save: app.save, bundle: app.bundleDir))
         _allowInternet = AppStorage(wrappedValue: false, RunModel.internetKey(id))
         _unlockFrameRate = AppStorage(wrappedValue: false, RunModel.unlockFPSKey(id))
         _higherResolution = AppStorage(wrappedValue: false, RunModel.higherResolutionKey(id))
@@ -140,7 +140,7 @@ struct GameDetailView: View {
 
     private var filesCard: some View {
         GlossCard {
-            NavigationLink(value: LibraryRoute.files(app)) {
+            NavigationLink(value: LibraryRoute.files(app, app.save)) {
                 GlossLinkLabel(title: "Files & Saves", systemImage: "folder", detail: filesDetail)
             }
             .buttonStyle(.plain)
@@ -211,10 +211,10 @@ struct GameDetailView: View {
     }
 
     private func reset(backingUp: Bool) {
-        let home = app.dataDir
+        let save = app.save
         model.perform("Resetting…", done: backingUp ? "Backed up and reset" : "Game reset") {
-            if backingUp { try SaveBackup.create(home: home, label: "Before reset") }
-            try SaveSnapshotStore.reset(home: home)
+            if backingUp { try SaveBackup.create(of: save, label: "Before reset") }
+            try SaveSnapshotStore.reset(home: save.home)
         }
     }
 }

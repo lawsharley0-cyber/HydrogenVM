@@ -21,7 +21,7 @@ struct ModsView: View {
             if model.needsRebuild { updatedSection }
             modsSection
             if !model.conflicts.isEmpty { conflictSection }
-            if model.hasOwnSave { saveSection }
+            if let save = model.save { saveSection(save) }
             helpSection
         }
         .glossList()
@@ -41,7 +41,7 @@ struct ModsView: View {
             Button("Start Over", role: .destructive) { model.resetSave() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Progress made with mods is removed, and replaced by a copy of your normal save.")
+            Text("Progress made with mods is removed, and replaced by a copy of your normal save. Its backups stay.")
         }
         .alert(model.message?.title ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK", role: .cancel) {}
@@ -94,8 +94,10 @@ struct ModsView: View {
         .listRowBackground(Gloss.card)
     }
 
-    private var saveSection: some View {
+    private func saveSection(_ save: GameSave) -> some View {
         Section {
+            NavigationLink(value: LibraryRoute.files(app, save)) { Text("Modded files and backups") }
+                .accessibilityIdentifier("mods-files")
             Button("Start the modded save over…", role: .destructive) { restarting = true }
         }
         .disabled(model.working != nil)
@@ -163,7 +165,9 @@ private struct ModsWorking: View {
 }
 
 extension InstalledApp {
-    var modStore: ModStore { ModStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier) }
+    var modStore: ModStore {
+        ModStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier, folder: keptDir.appending(path: "Mods", directoryHint: .isDirectory))
+    }
 }
 
 /// The list as shown, and the work behind it: copying a game can take a moment, so it is never done
@@ -177,7 +181,7 @@ final class ModsModel {
     private(set) var mods: [Mod] = []
     private(set) var conflicts: [(path: String, mods: [String])] = []
     private(set) var needsRebuild = false
-    private(set) var hasOwnSave = false
+    private(set) var save: GameSave?
     private(set) var working: String?
     var message: Message?
 
@@ -189,7 +193,7 @@ final class ModsModel {
         mods = store.mods
         conflicts = store.conflicts()
         needsRebuild = store.needsRebuild
-        hasOwnSave = store.moddedHome != nil
+        save = store.moddedSave
     }
 
     /// `work` answers something to tell the player, or nil.
