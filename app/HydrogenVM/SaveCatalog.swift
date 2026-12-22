@@ -211,21 +211,15 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     /// Path, size and time of every file that can be part of a save.
     private static func saveStamps(_ home: URL) -> [String: String] {
         var stamps: [String: String] = [:]
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
         for root in ["Documents", "Library"] {
-            let base = home.appendingPathComponent(root).resolvingSymlinksInPath()
-            let all = FileManager.default.enumerator(at: base, includingPropertiesForKeys: Array(keys))
-            while let url = all?.nextObject() as? URL {
-                let path = root + url.path.dropFirst(base.path.count)
+            FolderWalk.files(below: home.appendingPathComponent(root), skipping: { inside in
                 // The emulator's own files, a game's caches, and Android game data are no saves.
+                let path = root + "/" + inside
                 let isCache = path.hasPrefix("Library/Caches/") && path != "Library/Caches/sdcard" && !path.hasPrefix("Library/Caches/sdcard/")
-                guard let values = try? url.resourceValues(forKeys: keys) else { continue }
-                if isCache || path == "Library/HydrogenVM" || path == "Library/Caches/sdcard/Android/obb" {
-                    if values.isDirectory == true { all?.skipDescendants() }
-                    continue
-                }
-                guard values.isRegularFile == true else { continue }
-                stamps[path] = "\(values.fileSize ?? 0)/\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+                return isCache || path == "Library/HydrogenVM" || path == "Library/Caches/sdcard/Android/obb"
+            }) { inside, attributes in
+                let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+                stamps[root + "/" + inside] = "\(size)/\((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
             }
         }
         return stamps

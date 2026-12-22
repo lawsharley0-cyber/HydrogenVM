@@ -213,6 +213,30 @@ uint32_t m_wcsrtombs(Ctx& x, GuestPtr d, GuestPtr srcp, uint32_t n, GuestPtr) {
     x.mem.write<uint32_t>(srcp, s + n * 4);
     return n;
 }
+// The bounded forms also stop after `most` source characters.
+uint32_t m_mbsnrtowcs(Ctx& x, GuestPtr d, GuestPtr srcp, uint32_t most, uint32_t n, GuestPtr) {
+    const uint32_t s = x.mem.read<uint32_t>(srcp);
+    uint32_t i = 0;
+    for (; i < most && (!d || i < n); ++i) {
+        const uint8_t c = x.mem.read<uint8_t>(s + i);
+        if (d) x.mem.write<uint32_t>(d + i * 4, c);
+        if (!c) { if (d) x.mem.write<uint32_t>(srcp, 0); return i; }
+    }
+    if (d) x.mem.write<uint32_t>(srcp, s + i);
+    return i;
+}
+uint32_t m_wcsnrtombs(Ctx& x, GuestPtr d, GuestPtr srcp, uint32_t most, uint32_t n, GuestPtr) {
+    const uint32_t s = x.mem.read<uint32_t>(srcp);
+    uint32_t i = 0;
+    for (; i < most && (!d || i < n); ++i) {
+        const uint32_t c = x.mem.read<uint32_t>(s + i * 4);
+        if (c > 0xFF) { setErrno(x, 92 /* Darwin EILSEQ */); return UINT32_MAX; }
+        if (d) x.mem.write<uint8_t>(d + i, uint8_t(c));
+        if (!c) { if (d) x.mem.write<uint32_t>(srcp, 0); return i; }
+    }
+    if (d) x.mem.write<uint32_t>(srcp, s + i * 4);
+    return i;
+}
 
 // --------------------------------------------------------------- wide strings ---
 
@@ -350,6 +374,15 @@ float l_strtof(Ctx& x, GuestPtr s, GuestPtr e, GuestPtr) {
 int32_t l_strcoll(Ctx& x, GuestPtr a, GuestPtr b, GuestPtr) { return int32_t(lib(x, "_strcoll", {a, b})); }
 uint32_t l_strxfrm(Ctx& x, GuestPtr d, GuestPtr s, uint32_t n, GuestPtr) { return lib(x, "_strxfrm", {d, s, n}); }
 uint32_t l_strftime(Ctx& x, GuestPtr d, uint32_t n, GuestPtr f, GuestPtr tm, GuestPtr) { return lib(x, "_strftime", {d, n, f, tm}); }
+uint32_t l_localeconv(Ctx& x, GuestPtr) { return lib(x, "_localeconv", {}); }
+uint32_t l_towlower(Ctx& x, uint32_t c, GuestPtr) { return lib(x, "_towlower", {c}); }
+uint32_t l_towupper(Ctx& x, uint32_t c, GuestPtr) { return lib(x, "_towupper", {c}); }
+int32_t l_wcscoll(Ctx& x, GuestPtr a, GuestPtr b, GuestPtr) { return int32_t(lib(x, "_wcscoll", {a, b})); }
+uint32_t l_wcsxfrm(Ctx& x, GuestPtr d, GuestPtr s, uint32_t n, GuestPtr) { return lib(x, "_wcsxfrm", {d, s, n}); }
+// Message catalogues: a phone has none installed for games, so the caller's own text is used.
+uint32_t l_catopen(Ctx& x, GuestPtr, int32_t) { setErrno(x, 2 /* ENOENT */); return UINT32_MAX; }
+uint32_t l_catgets(Ctx&, uint32_t, int32_t, int32_t, GuestPtr fallback) { return fallback; }
+int32_t l_catclose(Ctx& x, uint32_t) { setErrno(x, 9 /* EBADF */); return -1; }
 uint32_t l_nl_langinfo(Ctx& x, int32_t item, GuestPtr) { return lib(x, "_nl_langinfo", {uint32_t(item)}); }
 
 // ------------------------------------------------------------------------ time ---
@@ -613,6 +646,11 @@ void registerLibcExtra(Process& p) {
     R(l_strtol, "strtol_l", "one locale"); R(l_strtoul, "strtoul_l", "one locale"); R(l_strtoll, "strtoll_l", "one locale"); R(l_strtoull, "strtoull_l", "one locale");
     R(l_strtod, "strtod_l", "one locale"); R(l_strtod, "strtold_l", "one locale; long double is double"); R(l_strtof, "strtof_l", "one locale"); R(l_atof, "atof_l", "one locale");
     R(l_strcoll, "strcoll_l", "one locale"); R(l_strxfrm, "strxfrm_l", "one locale"); R(l_strftime, "strftime_l", "one locale"); R(l_nl_langinfo, "nl_langinfo_l", "one locale");
+    R(l_localeconv, "localeconv_l", "one locale"); R(l_towlower, "towlower_l", "one locale"); R(l_towupper, "towupper_l", "one locale");
+    R(l_wcscoll, "wcscoll_l", "one locale"); R(l_wcsxfrm, "wcsxfrm_l", "one locale");
+    A(m_mbsnrtowcs, "mbsnrtowcs", "one byte per character"); A(m_wcsnrtombs, "wcsnrtombs", "one byte per character");
+    R(l_catopen, "catopen", "no message catalogue is installed: ENOENT"); R(l_catgets, "catgets", "the caller's own text");
+    R(l_catclose, "catclose", "no catalogue is ever open: EBADF");
 #define CLASS_L(TYPE, NAME) R(c_is_l<TYPE>, "is" NAME "_l", "one locale"); R(w_is_l<TYPE>, "isw" NAME "_l", "one locale");
     CLASS_L(1, "alnum") CLASS_L(2, "alpha") CLASS_L(3, "blank") CLASS_L(4, "cntrl") CLASS_L(5, "digit") CLASS_L(6, "graph")
     CLASS_L(7, "lower") CLASS_L(8, "print") CLASS_L(9, "punct") CLASS_L(10, "space") CLASS_L(11, "upper") CLASS_L(12, "xdigit")

@@ -801,6 +801,12 @@ template <bool W> uint32_t s_rbeginConst(Ctx& x, GuestPtr ret, GuestPtr self) { 
 uint32_t s_rendConst(Ctx& x, GuestPtr ret, GuestPtr self) { x.mem.write<uint32_t>(ret, dataOf(x, self)); return ret; }
 uint32_t s_getAllocator(Ctx&, GuestPtr ret, GuestPtr) { return ret; }   // std::allocator holds nothing
 
+// "text" + string, letter + string, string + string: a new string through r0.
+template <bool W> uint32_t s_sum(Ctx& x, GuestPtr ret, const typename Text<W>::Str& v) { x.mem.write<uint32_t>(ret, Text<W>::build(x, v)); return ret; }
+template <bool W> uint32_t s_plusC(Ctx& x, GuestPtr ret, GuestPtr a, GuestPtr b) { return s_sum<W>(x, ret, Text<W>::cstr(x, a) + Text<W>::get(x, b)); }
+template <bool W> uint32_t s_plusChar(Ctx& x, GuestPtr ret, uint32_t c, GuestPtr b) { return s_sum<W>(x, ret, Text<W>::fill(1, c) + Text<W>::get(x, b)); }
+template <bool W> uint32_t s_plusStr(Ctx& x, GuestPtr ret, GuestPtr a, GuestPtr b) { return s_sum<W>(x, ret, Text<W>::get(x, a) + Text<W>::get(x, b)); }
+
 // Members of the implementation, exported because its templates are.
 uint32_t s_rep(Ctx& x, GuestPtr self) { return dataOf(x, self) - kHdr; }
 uint32_t s_capacity(Ctx& x, GuestPtr self) { return x.mem.read<uint32_t>(s_rep(x, self) + 4); }
@@ -830,6 +836,10 @@ template <bool W> uint32_t r_clone(Ctx& x, GuestPtr rep, GuestPtr, uint32_t more
 }
 
 void registerRestOfString(Process& p) {
+    const std::string plusC = "__ZStplIcSt11char_traitsIcESaIcEESbIT_T0_T1_E", plusW = "__ZStplIwSt11char_traitsIwESaIwEESbIT_T0_T1_E";
+    p.def<&s_plusC<false>>(plusC + "PKS3_RKS6_"); p.def<&s_plusC<true>>(plusW + "PKS3_RKS6_");
+    p.def<&s_plusChar<false>>(plusC + "S3_RKS6_"); p.def<&s_plusChar<true>>(plusW + "S3_RKS6_");
+    p.def<&s_plusStr<false>>(plusC + "RKS6_S8_"); p.def<&s_plusStr<true>>(plusW + "RKS6_S8_");
     const uint32_t npos = p.defineDataBlock("__ZNSs4nposE", 4), wnpos = p.defineDataBlock("__ZNSbIwSt11char_traitsIwESaIwEE4nposE", 4);
     p.mem().write<uint32_t>(npos, kNpos);
     p.mem().write<uint32_t>(wnpos, kNpos);
@@ -1411,7 +1421,10 @@ void registerLibStdcxxContainers(Process& p) {
         return s ? s : x.proc.internCString("std::logic_error");
     }>("__ZNKSt11logic_error4whatEv");
 
-    for (const char* s : {"__ZNSt13runtime_errorC1ERKSs", "__ZNSt13runtime_errorC2ERKSs"}) {
+    for (const char* s : {"__ZNSt13runtime_errorC1ERKSs", "__ZNSt13runtime_errorC2ERKSs",
+                          "__ZNSt11range_errorC1ERKSs", "__ZNSt11range_errorC2ERKSs",
+                          "__ZNSt14overflow_errorC1ERKSs", "__ZNSt14overflow_errorC2ERKSs",
+                          "__ZNSt15underflow_errorC1ERKSs", "__ZNSt15underflow_errorC2ERKSs"}) {
         const uint32_t vp = vtRt + 8;
         p.defineFunction(s, [strExcCtor, vp](Ctx& x) { x.cpu.r[0] = strExcCtor(vp)(x, x.cpu.r[0], x.cpu.r[1]); });
     }
@@ -1419,10 +1432,16 @@ void registerLibStdcxxContainers(Process& p) {
                           // length_error etc. share logic_error's layout; their own type info isn't modelled.
                           "__ZNSt12length_errorC1ERKSs", "__ZNSt12length_errorC2ERKSs",
                           "__ZNSt12out_of_rangeC1ERKSs", "__ZNSt12out_of_rangeC2ERKSs",
-                          "__ZNSt16invalid_argumentC1ERKSs", "__ZNSt16invalid_argumentC2ERKSs"}) {
+                          "__ZNSt16invalid_argumentC1ERKSs", "__ZNSt16invalid_argumentC2ERKSs",
+                          "__ZNSt12domain_errorC1ERKSs", "__ZNSt12domain_errorC2ERKSs"}) {
         const uint32_t vp = vtLg + 8;
         p.defineFunction(s, [strExcCtor, vp](Ctx& x) { x.cpu.r[0] = strExcCtor(vp)(x, x.cpu.r[0], x.cpu.r[1]); });
     }
+    // The derived classes add no members, so their destructors are the base's.
+    for (const char* cls : {"12domain_error", "16invalid_argument", "12length_error", "12out_of_range",
+                            "11range_error", "14overflow_error", "15underflow_error"})
+        for (const char* v : {"D0Ev", "D1Ev", "D2Ev"})
+            if (const std::string name = std::string("__ZNSt") + cls + v; !p.lookupSymbol(name)) p.defineData(name, v[1] == '0' ? fnLgD0 : fnLgD1);
     p.mem().write<uint32_t>(vtExc + 8, fnExcD1);
     p.mem().write<uint32_t>(vtExc + 12, fnExcD0);
     p.mem().write<uint32_t>(vtExc + 16, fnExcWhat);

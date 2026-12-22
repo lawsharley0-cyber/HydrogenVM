@@ -117,3 +117,23 @@ enum SaveSnapshotStore {
     }
     #endif
 }
+
+/// The regular files below a folder, by their path inside it.
+enum FolderWalk {
+    /// `skipping` gets each path; a folder it skips is not entered. Paths come from the enumerator itself:
+    /// cutting a folder's own path off a file's fails on iOS, where the same place is both
+    /// "/var/…" and "/private/var/…".
+    static func files(below folder: URL, skipping: (String) -> Bool = { _ in false },
+                      each: (String, [FileAttributeKey: Any]) -> Void) {
+        guard let all = FileManager.default.enumerator(atPath: folder.resolvingSymlinksInPath().path) else { return }
+        while let path = all.nextObject() as? String {
+            let attributes = all.fileAttributes ?? [:]
+            let type = attributes[.type] as? FileAttributeType
+            if skipping(path) {
+                if type == .typeDirectory { all.skipDescendants() }
+            } else if type == .typeRegular {
+                each(path, attributes)
+            }
+        }
+    }
+}

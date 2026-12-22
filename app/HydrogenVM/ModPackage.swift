@@ -201,8 +201,8 @@ enum ModPackage {
 /// Where a mod's file belongs in the game.
 private struct GameFolder {
     private let executable: String?
-    private var files: Set<String> = []
-    private var byName: [String: [String]] = [:]
+    private let files: Set<String>
+    private let byName: [String: [String]]
     private let bundle: URL
 
     init(bundle: URL) {
@@ -210,14 +210,13 @@ private struct GameFolder {
         let info = (try? Data(contentsOf: bundle.appendingPathComponent("Info.plist")))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
         executable = info?["CFBundleExecutable"] as? String
-        let base = bundle.resolvingSymlinksInPath().path + "/"
-        let all = FileManager.default.enumerator(at: bundle.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isRegularFileKey])
-        while let url = all?.nextObject() as? URL {
-            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
-            let path = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count)) : url.lastPathComponent
+        var files: Set<String> = [], byName: [String: [String]] = [:]
+        FolderWalk.files(below: bundle) { path, _ in
             files.insert(path)
-            byName[url.lastPathComponent, default: []].append(path)
+            byName[(path as NSString).lastPathComponent, default: []].append(path)
         }
+        self.files = files
+        self.byName = byName
     }
 
     /// The same path in the game; else, for a .zip that is only loose files, the one file with that

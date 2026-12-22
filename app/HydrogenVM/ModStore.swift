@@ -167,12 +167,8 @@ struct ModStore: Sendable {
 
     /// Paths of the regular files below a folder, sorted.
     static func files(in folder: URL) -> [String] {
-        let base = folder.resolvingSymlinksInPath()
-        let all = FileManager.default.enumerator(at: base, includingPropertiesForKeys: [.isRegularFileKey])
         var paths: [String] = []
-        while let url = all?.nextObject() as? URL {
-            if (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true { paths.append(String(url.path.dropFirst(base.path.count + 1))) }
-        }
+        FolderWalk.files(below: folder) { path, _ in paths.append(path) }
         return paths.sorted()
     }
 }

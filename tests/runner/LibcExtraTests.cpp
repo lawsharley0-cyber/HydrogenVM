@@ -308,4 +308,122 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         check(c.narrow(m.read<uint32_t>(s)) == "a-b_c++!" && !c.missing, "std::wstring += text and a letter");
         c.missing = false;
     }
+    {
+        // Streams the way a game uses them: its own stream buffer, std::ostream around it, and the rest of <istream>.
+        const std::string t = "St11char_traitsIcE", sbName = "St15basic_streambufIc" + t + "E", textBuf = "St15basic_stringbufIc" + t + "SaIcEE";
+        auto str = [&](const std::string& v) { const uint32_t a = c.mem(4); c.u("__ZNSsC1EPKcRKSaIcE", {a, c.text(v), 0}); return a; };
+        auto bufferOf = [&](const std::string& v) { const uint32_t b = c.mem(64); c.u(("__ZN" + textBuf + "C1ERKSsSt13_Ios_Openmode").c_str(), {b, str(v), 8 | 16}); return b; };
+        auto textOf = [&](uint32_t b) { const uint32_t a = c.mem(4); c.u(("__ZNK" + textBuf + "3strEv").c_str(), {a, b}); return p.readCString(m.read<uint32_t>(a)); };
+        auto input = [&](const std::string& v) { const uint32_t in = c.mem(160); c.u(("__ZNSiC1EPSt15basic_streambufIc" + t + "E").c_str(), {in, bufferOf(v)}); return in; };
+        auto stateOf = [&](uint32_t stream) { return c.u(("__ZNKSt9basic_iosIc" + t + "E7rdstateEv").c_str(), {stream + m.read<uint32_t>(m.read<uint32_t>(stream) - 12)}); };
+
+        // A buffer class of the game's own: overflow() and xsputn() replaced in a copy of the base's vtable.
+        std::string taken;
+        const auto base = p.lookupSymbol("__ZTV" + sbName);
+        const uint32_t vtable = c.mem(14 * 4), own = c.mem(64), out = c.mem(160);
+        for (uint32_t k = 0; base && k < 14; ++k) m.write<uint32_t>(vtable + k * 4, m.read<uint32_t>(*base + 8 + k * 4));
+        m.write<uint32_t>(vtable + 13 * 4, p.registerHostFunction("test overflow", [&taken](Ctx& x) { taken += char(x.cpu.r[1]); x.cpu.r[0] = x.cpu.r[1]; }));
+        m.write<uint32_t>(vtable + 12 * 4, p.registerHostFunction("test xsputn", [&taken](Ctx& x) {
+            taken.append(reinterpret_cast<const char*>(x.mem.host(x.cpu.r[1])), x.cpu.r[2]); x.cpu.r[0] = x.cpu.r[2]; }));
+        c.u(("__ZN" + sbName + "C2Ev").c_str(), {own});
+        m.write<uint32_t>(own, vtable);
+        c.u(("__ZNSoC1EPSt15basic_streambufIc" + t + "E").c_str(), {out, own});
+        c.u("__ZNSolsEi", {out, 42});
+        c.u("__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St8_Setbase", {out, 16});
+        c.u("__ZNSolsEi", {out, 255});
+        c.u(("__ZN" + sbName + "5sputcEc").c_str(), {own, '!'});
+        c.u(("__ZN" + sbName + "5sputnEPKci").c_str(), {own, c.text("done"), 4});
+        check(taken == "42ff!done" && stateOf(out) == 0 && !c.missing, "std::ostream around a game's own stream buffer");
+        c.missing = false;
+
+        const uint32_t in = input("ab=cd\nrest"), got = c.mem(32);
+        c.u("__ZNSi3getEPcic", {in, got, 32, '='});
+        const bool first = p.readCString(got) == "ab" && c.u("__ZNKSi6gcountEv", {in}) == 2 && c.u("__ZNSi4peekEv", {in}) == '=';
+        c.u("__ZNSi3getEv", {in});
+        c.u("__ZNSi5ungetEv", {in});
+        const bool back = c.u("__ZNSi3getEv", {in}) == '=';
+        c.u("__ZNSi3getEPci", {in, got, 2});
+        const bool bounded = p.readCString(got) == "c";
+        c.u("__ZNSi7putbackEc", {in, 'c'});
+        const bool ready = c.i("__ZNSi8readsomeEPci", {in, got, 3}) == 3 && std::memcmp(m.host(got), "cd\n", 3) == 0;
+        check(first && back && bounded && ready && stateOf(in) == 0 && !c.missing, "istream get, unget, putback, readsome");
+        c.u("__ZNSi3getEPcic", {in, got, 32, 'r'});
+        check(stateOf(in) == 4 && m.read<uint8_t>(got) == 0, "istream::get with nothing before the delimiter sets failbit and still ends the text");
+        c.missing = false;
+
+        const uint32_t words = input("  sword 0x1F"), ios = words + 8;
+        c.u(("__ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_St5_Setw"), {words, 4});
+        c.u("__ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_PS3_", {words, got});
+        const bool cut = p.readCString(got) == "swo" && m.read<uint32_t>(ios + 8) == 0;
+        c.u("__ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_PS3_", {words, got});
+        const bool rest = p.readCString(got) == "rd";
+        const uint32_t cell = c.mem(4);
+        c.u("__ZNSirsERPv", {words, cell});
+        check(cut && rest && m.read<uint32_t>(cell) == 0x1F && stateOf(words) == 2 && !c.missing, "istream >> char* keeps to setw; >> void* reads hexadecimal");
+        c.missing = false;
+
+        const uint32_t from = bufferOf("score: 10"), to = bufferOf(""), copy = c.mem(160);
+        c.u(("__ZNSoC1EPSt15basic_streambufIc" + t + "E").c_str(), {copy, to});
+        c.u(("__ZNSolsEPSt15basic_streambufIc" + t + "E").c_str(), {copy, from});
+        const uint32_t pos = c.mem(136);
+        c.u("__ZNSo5tellpEv", {pos, copy});
+        check(textOf(to) == "score: 10" && m.read<uint64_t>(pos) == 9 && !c.missing, "ostream << streambuf copies it; tellp says where it is");
+        c.missing = false;
+
+        const uint32_t seek = bufferOf("0123456789");
+        c.u(("__ZN" + sbName + "10pubseekoffExSt12_Ios_SeekdirSt13_Ios_Openmode").c_str(), {pos, seek, uint32_t(-3), 0xFFFFFFFF, 2, 8});
+        const bool at7 = m.read<uint64_t>(pos) == 7 && c.u(("__ZN" + sbName + "5sgetcEv").c_str(), {seek}) == '7';
+        const bool next = c.u(("__ZN" + sbName + "6snextcEv").c_str(), {seek}) == '8' && c.u(("__ZN" + sbName + "6sbumpcEv").c_str(), {seek}) == '8' &&
+                          c.u(("__ZN" + sbName + "7sungetcEv").c_str(), {seek}) == '8' && c.u(("__ZN" + sbName + "8in_availEv").c_str(), {seek}) == 2;
+        check(at7 && next && !c.missing, "streambuf seek, look, step and step back");
+        c.missing = false;
+
+        auto constant = [&](const char* n) { const auto a = p.lookupSymbol(std::string("__ZNSt8ios_base") + n + "E"); return a ? m.read<uint32_t>(*a) : 0xDEADu; };
+        check(constant("2in") == 8 && constant("3out") == 16 && constant("6binary") == 4 && constant("3end") == 2 && constant("7failbit") == 4 &&
+              constant("9basefield") == 74 && constant("11adjustfield") == 176 && constant("10floatfield") == 260, "std::ios_base constants have libstdc++'s values");
+        const uint32_t a = c.u("__ZNSt8ios_base6xallocEv", {}), b = c.u("__ZNSt8ios_base6xallocEv", {});
+        const uint32_t cellA = c.u("__ZNSt8ios_base13_M_grow_wordsEib", {ios, 20, 1});
+        m.write<uint32_t>(cellA + 4, 77);
+        c.u("__ZNSt8ios_base13_M_grow_wordsEib", {ios, 30, 1});
+        check(b == a + 1 && m.read<uint32_t>(ios + 100) == 31 &&
+              m.read<uint32_t>(c.u("__ZNSt8ios_base13_M_grow_wordsEib", {ios, 20, 1}) + 4) == 77 && !c.missing, "ios_base::xalloc and iword keep their values when the array grows");
+        c.missing = false;
+
+        const uint32_t sum = c.mem(4);
+        c.u("__ZStplIcSt11char_traitsIcESaIcEESbIT_T0_T1_EPKS3_RKS6_", {sum, c.text("Level "), str("12")});
+        const bool textFirst = p.readCString(m.read<uint32_t>(sum)) == "Level 12";
+        c.u("__ZStplIcSt11char_traitsIcESaIcEESbIT_T0_T1_ES3_RKS6_", {sum, '#', str("12")});
+        const bool letterFirst = p.readCString(m.read<uint32_t>(sum)) == "#12";
+        c.u("__ZStplIcSt11char_traitsIcESaIcEESbIT_T0_T1_ERKS6_S8_", {sum, str("a"), str("b")});
+        check(textFirst && letterFirst && p.readCString(m.read<uint32_t>(sum)) == "ab" && !c.missing, "\"text\" + std::string");
+        c.missing = false;
+
+        const uint32_t error = c.mem(8);
+        c.u("__ZNSt11range_errorC1ERKSs", {error, str("too far")});
+        const bool what = p.readCString(uint32_t(p.callGuest(cpu, m.read<uint32_t>(m.read<uint32_t>(error) + 8), {error}))) == "too far";
+        c.u("__ZNSt11range_errorD1Ev", {error});
+        check(what && !c.missing, "std::range_error carries its text");
+        c.missing = false;
+    }
+    {
+        // new Object[3] and delete[]: built first to last, destroyed last to first, the count kept in front.
+        std::string order;
+        const uint32_t made = p.registerHostFunction("test ctor", [&order](Ctx& x) { x.mem.write<uint32_t>(x.cpu.r[0], 7); order += '+'; });
+        uint32_t array = 0;
+        const uint32_t gone = p.registerHostFunction("test dtor", [&order, &array](Ctx& x) { order += char('0' + (x.cpu.r[0] - array) / 12); });
+        array = c.u("___cxa_vec_new", {3, 12, 8, made, gone});
+        const bool built = !c.missing && order == "+++" && m.read<uint32_t>(array - 4) == 3 && m.read<uint32_t>(array + 24) == 7;
+        if (!c.missing) c.u("___cxa_vec_delete", {array, 12, 8, gone});
+        check(built && order == "+++210" && !c.missing, "new[] and delete[] of objects");
+        c.missing = false;
+    }
+    {
+        const uint32_t from = c.mem(4), wide = c.mem(64);
+        m.write<uint32_t>(from, c.text("abcdef"));
+        const uint32_t start = m.read<uint32_t>(from);
+        check(c.u("_mbsnrtowcs", {wide, from, 4, 16, 0}) == 4 && c.narrow(wide) == "abcd" && m.read<uint32_t>(from) == start + 4 &&
+              c.u("_towupper_l", {'q', 0}) == 'Q' && c.u("_localeconv_l", {0}) == c.u("_localeconv", {}) &&
+              c.u("_catgets", {0xFFFFFFFF, 1, 1, start}) == start && !c.missing, "bounded wide conversion, locale forms, message catalogues");
+        c.missing = false;
+    }
 }

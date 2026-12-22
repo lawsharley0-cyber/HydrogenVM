@@ -389,14 +389,14 @@ void seekImpl(Ctx& x, int part) {
     seekAt(x, part, x.cpu.r[0], int64_t((uint64_t(x.cpu.r[2]) << 32) | x.cpu.r[1]), x.cpu.r[3]);
 }
 
-// streampos istream::tellg(): fpos { long long off; mbstate_t state[128] } returned through r0; this in r1.
-void tellgImpl(Ctx& x) {
+// streampos istream::tellg() and ostream::tellp(): fpos { long long off; mbstate_t state[128] } returned through r0; this in r1.
+void tellImpl(Ctx& x, int part) {
     const uint32_t ret = x.cpu.r[0], self = x.cpu.r[1];
     int64_t pos = -1;
-    if (!isFileStream(x, self, 0)) {
-        pos = hvmStreamTell(x, self, kIn);
+    if (!isFileStream(x, self, part)) {
+        pos = hvmStreamTell(x, self, part == 0 ? kIn : kOut);
     } else {
-        const uint32_t obj = objectFor(x, self, 0);
+        const uint32_t obj = objectFor(x, self, part);
         std::FILE* f = fileOf(x, obj);
         if (f && !(state(x, obj) & (kFailbit | kBadbit))) pos = int64_t(std::ftell(f));
     }
@@ -405,9 +405,9 @@ void tellgImpl(Ctx& x) {
     x.cpu.r[0] = ret;
 }
 
-// istream& seekg(pos_type): the 136-byte fpos is passed by value.
-void seekgPos(Ctx& x) {   // the fpos starts in r1: its offset is r1:r2
-    seekAt(x, 0, x.cpu.r[0], int64_t((uint64_t(x.cpu.r[2]) << 32) | x.cpu.r[1]), 0);
+// istream& seekg(pos_type) and ostream& seekp(pos_type): the 136-byte fpos is passed by value.
+void seekPos(Ctx& x, int part) {   // the fpos starts in r1: its offset is r1:r2
+    seekAt(x, part, x.cpu.r[0], int64_t((uint64_t(x.cpu.r[2]) << 32) | x.cpu.r[1]), 0);
 }
 
 void noop(Ctx&) {}
@@ -436,7 +436,11 @@ int32_t hvmFilebufUnget(Ctx& x, uint32_t sb, int32_t c) {
     if (!hvmIsFilebuf(x, sb)) return -1;
     std::FILE* f = fileOf(x, objectFor(x, sb, 2));
     if (!f) return -1;
-    const int r = std::ungetc(c == -1 ? 0 : (c & 0xFF), f);
+    if (c == -1) {   // unget(): step back onto whichever character was read
+        if (std::ftell(f) <= 0 || std::fseek(f, -1, SEEK_CUR) != 0) return -1;
+        return hvmFilebufPeek(x, sb);
+    }
+    const int r = std::ungetc(c & 0xFF, f);
     return r == EOF ? -1 : (r & 0xFF);
 }
 int32_t hvmFilebufRead(Ctx& x, uint32_t sb, uint32_t buf, int32_t n) {
@@ -634,8 +638,10 @@ void registerLibStdcxx(Process& p) {
     p.def<&os_write>("__ZNSo5writeEPKci");
     p.defineFunction("__ZNSi5seekgExSt12_Ios_Seekdir", [](Ctx& x) { seekImpl(x, 0); });
     p.defineFunction("__ZNSo5seekpExSt12_Ios_Seekdir", [](Ctx& x) { seekImpl(x, 1); });
-    p.defineFunction("__ZNSi5tellgEv", [](Ctx& x) { tellgImpl(x); });
-    p.defineFunction("__ZNSi5seekgESt4fposI11__mbstate_tE", [](Ctx& x) { seekgPos(x); });
+    p.defineFunction("__ZNSi5tellgEv", [](Ctx& x) { tellImpl(x, 0); });
+    p.defineFunction("__ZNSo5tellpEv", [](Ctx& x) { tellImpl(x, 1); });
+    p.defineFunction("__ZNSo5seekpESt4fposI11__mbstate_tE", [](Ctx& x) { seekPos(x, 1); });
+    p.defineFunction("__ZNSi5seekgESt4fposI11__mbstate_tE", [](Ctx& x) { seekPos(x, 0); });
     registerLibStdcxxStreams(p);
     (void)noop;
 }

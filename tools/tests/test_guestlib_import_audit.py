@@ -107,7 +107,8 @@ class GuestLibImportAuditTests(unittest.TestCase):
         self.assertEqual(symbols["_setlocale"]["status"], "stubbed-dishonestly")
         self.assertEqual(symbols["_uselocale"]["status"], "present")  # xlocale per-thread slot (report fixes)
         self.assertEqual(symbols["_wcrtomb"]["status"], "present")  # implemented in #330 slice 1
-        self.assertEqual(symbols["_catopen"]["status"], "missing")
+        self.assertEqual(symbols["_catopen"]["status"], "present")  # LibcExtra.cpp: no catalogue is installed
+        self.assertEqual(symbols["_aligned_alloc"]["status"], "missing")  # newer than the 32-bit iOS versions
 
     def test_parser_and_scanner_with_synthetic_fixtures(self) -> None:
         import_audit = _load_import_audit()
@@ -338,6 +339,14 @@ class GuestLibImportAuditTests(unittest.TestCase):
             self.assertIn("present", text)
             self.assertIn("missing", text)
             self.assertIn("stubbed-dishonestly", text)
+
+    def test_functions_registered_through_the_short_macros_are_seen(self) -> None:
+        found = _load_import_audit().scan_hvm_registrations(REPO_ROOT)
+        for name, handler in (("_strtod_l", "l_strtod"), ("_isalpha_l", "c_is_l"), ("_iswalpha_l", "w_is_l"), ("_mbsnrtowcs", "m_mbsnrtowcs")):
+            with self.subTest(name=name):
+                self.assertEqual((found[name]["status"], found[name]["handler"]), ("present", handler))
+        self.assertIn("Approx", found["_mbsnrtowcs"]["note"])
+        self.assertNotIn("_NAME", found)
 
     def test_checked_in_report_doc_exists_and_matches_audit(self) -> None:
         self.assertTrue(REPORT_DOC.is_file(), f"Missing {REPORT_DOC}")
