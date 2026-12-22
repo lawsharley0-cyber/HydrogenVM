@@ -292,7 +292,8 @@ uint32_t w_wcsdup(Ctx& x, GuestPtr s) {
 }
 uint32_t w_wcpcpy(Ctx& x, GuestPtr d, GuestPtr s) {
     const uint32_t n = wlen(x, s);
-    std::memmove(x.mem.host(d), x.mem.host(s), size_t(n + 1) * 4);
+    const uint64_t bytes = (uint64_t(n) + 1) * 4;
+    std::memmove(span(x, d, bytes), span(x, s, bytes), size_t(bytes));
     return d + n * 4;
 }
 uint32_t w_wcpncpy(Ctx& x, GuestPtr d, GuestPtr s, uint32_t n) {

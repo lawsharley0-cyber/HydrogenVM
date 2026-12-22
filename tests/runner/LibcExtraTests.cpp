@@ -573,7 +573,8 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
             return false;
         };
         check(faults("_memmem", {end, 0x1000, small, 4}) && faults("_memmem", {small, 64, end, 32}) && faults("_uuid_clear", {end}) && faults("_uuid_copy", {small, end}) &&
-              faults("_uuid_compare", {end, small}) && faults("_uuid_is_null", {end}) && faults("_memset_pattern8", {small, end + 4, 16}) && !c.missing,
+              faults("_uuid_compare", {end, small}) && faults("_uuid_is_null", {end}) && faults("_memset_pattern8", {small, end + 4, 16}) &&
+              faults("_wcpcpy", {end, c.wide("abcdef")}) && !c.missing,
               "memory past the last address is a guest fault");
         c.missing = false;
     }
