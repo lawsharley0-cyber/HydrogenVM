@@ -42,6 +42,8 @@ targets:
       - ../../../app/HydrogenVM/SaveTextCodec.swift
       - ../../../app/HydrogenVM/SaveCompression.swift
       - ../../../app/HydrogenVM/SaveSnapshotStore.swift
+      - ../../../app/HydrogenVM/ModPackage.swift
+      - ../../../app/HydrogenVM/ModStore.swift
       - ../../../app/HydrogenVM/SQLiteEditStore.swift
       - ../../../app/HydrogenVM/SaveConfigLine.swift
       - ../../../app/HydrogenVM/JSONSaveDocument.swift

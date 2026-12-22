@@ -177,6 +177,60 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
         return SaveBackup(url: target, created: Date())
     }
 
+    // MARK: Automatic backups
+
+    static let automaticKey = "saves.autoBackup"
+    static var automaticIsOn: Bool { UserDefaults.standard.object(forKey: automaticKey) as? Bool ?? true }
+    static let automaticLabel = "Automatic"
+    /// How many automatic backups a game keeps. The player's own are never deleted for them.
+    static let automaticCount = 5
+    var isAutomatic: Bool { name == Self.automaticLabel }
+
+    /// What the save looked like when the last automatic backup was made, and that backup's folder.
+    private struct LastAutomatic: Codable { var folder: String; var stamps: [String: String] }
+
+    /// Before a game starts: a backup of its save, unless the last automatic one holds exactly this
+    /// save or there is nothing to save yet. The oldest automatic ones make room afterwards, so a
+    /// failed copy never costs an older backup.
+    @discardableResult
+    static func automatic(home: URL) throws -> SaveBackup? {
+        let now = saveStamps(home)
+        guard !now.isEmpty else { return nil }
+        let backups = all(home: home).filter(\.isAutomatic)
+        let record = folder(home: home).appendingPathComponent(".last-automatic.json")
+        if let last = try? JSONDecoder().decode(LastAutomatic.self, from: Data(contentsOf: record)), last.stamps == now,
+           backups.contains(where: { $0.url.lastPathComponent == last.folder }) { return nil }
+        let made = try create(home: home, label: automaticLabel)
+        // The emulator's own recording and code cache are large and no part of the save.
+        try? FileManager.default.removeItem(at: made.url.appendingPathComponent("Library/HydrogenVM"))
+        try? JSONEncoder().encode(LastAutomatic(folder: made.url.lastPathComponent, stamps: now)).write(to: record, options: .atomic)
+        for old in backups.dropFirst(automaticCount - 1) { try? old.delete() }
+        return made
+    }
+
+    /// Path, size and time of every file that can be part of a save.
+    private static func saveStamps(_ home: URL) -> [String: String] {
+        var stamps: [String: String] = [:]
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+        for root in ["Documents", "Library"] {
+            let base = home.appendingPathComponent(root).resolvingSymlinksInPath()
+            let all = FileManager.default.enumerator(at: base, includingPropertiesForKeys: Array(keys))
+            while let url = all?.nextObject() as? URL {
+                let path = root + url.path.dropFirst(base.path.count)
+                // The emulator's own files, a game's caches, and Android game data are no saves.
+                let isCache = path.hasPrefix("Library/Caches/") && path != "Library/Caches/sdcard" && !path.hasPrefix("Library/Caches/sdcard/")
+                guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+                if isCache || path == "Library/HydrogenVM" || path == "Library/Caches/sdcard/Android/obb" {
+                    if values.isDirectory == true { all?.skipDescendants() }
+                    continue
+                }
+                guard values.isRegularFile == true else { continue }
+                stamps[path] = "\(values.fileSize ?? 0)/\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+            }
+        }
+        return stamps
+    }
+
     /// Puts this backup back. What it replaces is kept as a backup of its own first.
     func restore(home: URL) throws {
         try Self.create(home: home, label: "Before restore")

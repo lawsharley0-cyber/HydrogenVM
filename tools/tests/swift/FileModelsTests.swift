@@ -157,6 +157,44 @@ struct FileModelsTests {
         check(SaveBackup.all(home: home).contains { $0.name == "Android" }, "a reset keeps the backups")
         try SaveSnapshotStore.reset(home: home.appendingPathComponent("never-played"))
 
+        // MARK: Automatic backups
+        let played = home.appendingPathComponent("played", isDirectory: true)
+        func save(_ path: String, _ text: String, day: Double) throws {
+            let url = played.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000.25 + day * 86400)], ofItemAtPath: url.path)
+        }
+        func automatic() -> [SaveBackup] { SaveBackup.all(home: played).filter(\.isAutomatic) }
+        check(try SaveBackup.automatic(home: played) == nil, "a game that was never played needs no backup")
+        try save("Library/HydrogenVM/last-session.hvmrec", "recording", day: 0)
+        try save("Library/Caches/pictures/a.png", "cache", day: 0)
+        check(try SaveBackup.automatic(home: played) == nil, "recordings and caches are no save")
+        try save("Documents/game.sav", "level 1", day: 0)
+        try save("Library/Caches/sdcard/Android/data/com.x/files/s.dat", "level 1", day: 0)
+        let first = try SaveBackup.automatic(home: played)
+        check(first?.name == "Automatic", "the first session with a save makes a backup")
+        check(!fm.fileExists(atPath: first!.url.appendingPathComponent("Library/HydrogenVM").path), "without the emulator's recordings")
+        check(try SaveBackup.automatic(home: played) == nil, "an unchanged save is not copied again")
+        try first!.delete()
+        check(try SaveBackup.automatic(home: played) != nil, "but it is when the player deleted that backup")
+        try save("Library/HydrogenVM/last-session.hvmrec", "another recording", day: 1)
+        try save("Library/Caches/pictures/b.png", "cache", day: 1)
+        check(try SaveBackup.automatic(home: played) == nil, "nor when only recordings and caches changed")
+        try save("Library/Caches/sdcard/Android/data/com.x/files/s.dat", "level 2", day: 1)
+        check(try SaveBackup.automatic(home: played) != nil, "an Android game's save on its card counts, even at the same size")
+        let mine = try SaveBackup.create(home: played, label: "Before the boss")
+        for day in 2...9 {
+            try save("Documents/game.sav", "level \(day)", day: Double(day))
+            check(try SaveBackup.automatic(home: played) != nil, "a changed save is copied (day \(day))")
+        }
+        check(automatic().count == SaveBackup.automaticCount, "only the last five automatic ones stay: \(automatic().count)")
+        check(fm.fileExists(atPath: mine.url.path), "the player's own backup is never removed for them")
+        let saved = Set(automatic().compactMap { try? String(contentsOf: $0.url.appendingPathComponent("Documents/game.sav"), encoding: .utf8) })
+        check(saved == ["level 5", "level 6", "level 7", "level 8", "level 9"], "and they are the newest: \(saved)")
+        try automatic().first { (try? String(contentsOf: $0.url.appendingPathComponent("Documents/game.sav"), encoding: .utf8)) == "level 7" }!.restore(home: played)
+        check(try String(contentsOf: played.appendingPathComponent("Documents/game.sav"), encoding: .utf8) == "level 7", "one can be put back")
+
         print("file model tests passed: \(checks) checks")
     }
 }

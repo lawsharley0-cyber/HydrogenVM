@@ -18,6 +18,7 @@ struct GameDetailView: View {
     @AppStorage private var fastLaunchCache: Bool
     @AppStorage private var softwareRenderer: Bool
     @AppStorage private var virtualControllerEnabled: Bool
+    @State private var modsDetail = "Change pictures, sounds and levels"
     @State private var makingShortcut = false
     @State private var configuringController = false
     @State private var confirmingReset = false
@@ -61,6 +62,7 @@ struct GameDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(FilesMessages(model: model))
         .task { await model.reload(sizes: false) }
+        .onAppear { modsDetail = Self.modsDetail(ModStore(home: app.dataDir, bundle: app.bundleDir)) }
         .sheet(isPresented: $makingShortcut) { AddToHomeScreenSheet(app: app) }
         .sheet(isPresented: $configuringController) {
             VirtualControllerConfigSheet(bundleID: app.info.bundleIdentifier, gameTitle: app.title)
@@ -129,6 +131,13 @@ struct GameDetailView: View {
         return "\(saves) · backed up \(last.created.formatted(.relative(presentation: .named)))"
     }
 
+    private static func modsDetail(_ store: ModStore) -> String {
+        if store.needsRebuild { return "Off: the game was updated. Open to switch them on again" }
+        let mods = store.mods, on = mods.filter(\.isOn).count
+        if mods.isEmpty { return "Change pictures, sounds and levels" }
+        return on == 0 ? "\(mods.count) added, all off" : "\(on) of \(mods.count) on"
+    }
+
     private var filesCard: some View {
         GlossCard {
             NavigationLink(value: LibraryRoute.files(app)) {
@@ -136,6 +145,12 @@ struct GameDetailView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-files")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.mods(app)) {
+                GlossLinkLabel(title: "Mods", systemImage: "paintbrush", detail: modsDetail)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-mods")
         }
         .padding(.top, 14)
     }

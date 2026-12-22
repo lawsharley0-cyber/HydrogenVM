@@ -47,6 +47,13 @@ jobs:
             tools/tests/swift/FileModelsTests.swift -lz
           set -o pipefail
           build/file-editor/file-model-tests 2>&1 | tee build/file-editor/file-models.log
+      - name: What a mod may change, and that the game and its save stay as they were (Swift 6)
+        run: |
+          xcrun swiftc -swift-version 6 -o build/file-editor/mod-tests \
+            app/HydrogenVM/ModPackage.swift app/HydrogenVM/ModStore.swift \
+            app/HydrogenVM/SaveSnapshotStore.swift tools/tests/swift/ModTests.swift -lz
+          set -o pipefail
+          build/file-editor/mod-tests 2>&1 | tee build/file-editor/mods.log
       - name: Test All Games selection, retest and report rules (Swift 6)
         run: |
           xcrun swiftc -swift-version 6 -o build/file-editor/batch-selection-tests \

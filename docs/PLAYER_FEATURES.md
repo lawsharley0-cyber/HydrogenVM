@@ -1,7 +1,8 @@
 # Ideas for player features
 
 Written 2026-12-21. What other emulators offer their players, what HydrogenVM already has, and what to
-add next, with the mod loader worked out first. Nothing here is built yet unless it says so. Efforts are
+add next, with the mod loader worked out first. Built since then: automatic save backups and the first
+version of the mod loader (2026-12-22, not yet tried on a phone). Nothing else here is built. Efforts are
 estimates. "Checked" means the code was read, not that the feature was tried.
 
 ## Already in the app
@@ -15,8 +16,8 @@ All Games. Quick save has engine code (E4) but no button.
 
 | # | Feature | What the player gets | Effort | Seen in |
 |---|---|---|---|---|
-| 1 | **Automatic save backups** | Every session starts with a copy of the save; "Restore an earlier save" on the game's page | 1–2 days | Delta makes backup save states by itself |
-| 2 | **Mod loader** | Add a `.zip`, switch it on, play; the original game and save stay as they were | about 1 week | Dolphin (Riivolution) |
+| 1 | **Automatic save backups** (built) | A session starts with a copy of the save if it changed; the last five are in Files & Saves | done | Delta makes backup save states by itself |
+| 2 | **Mod loader** (first version built) | Add a `.zip`, switch it on, play; the original game and save stay as they were | steps 4 and 5 below are left | Dolphin (Riivolution) |
 | 3 | **Mod maker's export** | "Copy this game's pictures and sounds to Files" to edit and re-import | 2 days, after 2 | PPSSPP saves textures while you play |
 | 4 | **Speed control** | Slow motion for hard parts, fast forward for grinding | about 1 week | Most emulators |
 | 5 | **Texture packs** | Sharper pictures even for games that pack their art into one big file | 1–2 weeks | Dolphin, PPSSPP |
@@ -89,12 +90,27 @@ but it means a damaged save is never the only one.
   server packs already have.
 - **Problem reports say which mods were on,** so a broken mod isn't mistaken for an emulator bug.
 
-### Steps, each one pull request
+### What the first version does
 
-1. `ModPackage.swift`: read, check and unpack a mod. Its tests feed it bad
-   mods: a path that escapes the folder, the wrong game, too large, a replaced program.
-2. `ModStore.swift`: the ordered list per game, building the modded copy, the separate save.
-3. The **Mods** section on the game's page, and opening `.zip` files from Files.
+`ModPackage.swift` reads, checks and unpacks a mod; `ModStore.swift` keeps the ordered list, builds the
+modded copy and gives it its own save; `ModsView.swift` is the **Mods** page. `tools/tests/swift/ModTests.swift`
+feeds them bad mods and shows that the game and its save stay byte for byte the same.
+
+- A plain `.zip` without a `mod.json` works too, as long as its files match the game's by path, or by a
+  name that exists only once.
+- The copy is made when a switch changes, not when the game starts, so starting stays fast. After a game
+  update the mods are off until the player applies them again.
+- One file may be up to 500 MB, all together 2 GB and 20,000 files.
+- A mod with `options` is refused as "needs a newer version": choices are not built yet.
+- Unity games on Android read their files from `base.apk`, which a mod can't replace, so mods can't change
+  those games yet.
+
+### Steps
+
+1. Done: read, check and unpack a mod.
+2. Done: the list, the modded copy, the separate save.
+3. Done: the **Mods** page, with a file picker. Left: opening a mod `.zip` from the Files app or the share
+   sheet, and `options`.
 4. `hvm run --mod <folder>` and the same in `tools/desktop.py`, so mods can be tried on a PC.
 5. The export from number 3, and a page on making a mod.
 

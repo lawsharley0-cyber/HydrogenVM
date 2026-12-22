@@ -86,6 +86,8 @@ final class RunModel {
     @ObservationIgnored private var retryAfter: TimeInterval?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var sessionStartTime: Date?
+    /// Names of the mods this session runs with; a problem report says so.
+    @ObservationIgnored private var activeMods: [String] = []
     @ObservationIgnored private var activeFallback: String?
     @ObservationIgnored private var triedFallbackThisRun = false
     @ObservationIgnored private var lastKeepGoing = false
@@ -159,13 +161,30 @@ final class RunModel {
         session?.movieFinished(requestId)
     }
 
+    /// Runs on the game's thread, so it is made outside the main actor. A backup that fails (no storage
+    /// left) is no reason not to play: it is only written to the console.
+    private nonisolated static func backUpSave(of home: URL) -> @Sendable () -> Void {
+        {
+            do { try SaveBackup.automatic(home: home) }
+            catch { console("[backup] automatic backup failed: \(error.localizedDescription)") }
+        }
+    }
+
     func start(keepGoing: Bool, detailedRecording: Bool = false) {
         guard session == nil else { return }
         lastKeepGoing = keepGoing
         sessionStartTime = Date()
         let fallback = activeFallback ?? Self.compatFallback(for: app.info.bundleIdentifier)
         activeFallback = fallback
-        let s = HVMSession(bundlePath: app.info.bundlePath, homePath: app.homeURL.path(percentEncoded: false))
+        // With mods on, the modded copy of the game runs, with saves of its own.
+        let store = ModStore(home: app.homeURL, bundle: app.bundleDir)
+        let modded = store.launch
+        let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
+                           homePath: (modded?.home ?? app.homeURL).path(percentEncoded: false))
+        activeMods = modded == nil ? [] : store.mods.filter(\.isOn).map(\.info.name)
+        if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
+        else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
+        if modded == nil, SaveBackup.automaticIsOn { s.beforeLaunch = Self.backUpSave(of: app.homeURL) }
         s.keepGoing = keepGoing
         s.playSession = true
         s.detailedRecording = detailedRecording
@@ -280,6 +299,7 @@ final class RunModel {
                     fields["bundleId"] = self.app.info.bundleIdentifier
                     fields["recordingPath"] = self.session?.recordingPath ?? self.app.homeURL.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
                     fields["memorySamples"] = self.memorySamples
+                    if !self.activeMods.isEmpty { fields["mods"] = self.activeMods }
                     if let fb = self.activeFallback { fields["safeModeFallback"] = fb }
                     if fields["logs"] == nil { fields["logs"] = self.log.suffix(3000).map(\.text) }
                     let usedInternet = self.session?.allowInternet ?? false

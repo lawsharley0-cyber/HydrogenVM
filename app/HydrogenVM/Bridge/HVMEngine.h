@@ -87,6 +87,9 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 - (instancetype)initWithBundlePath:(NSString *)bundlePath homePath:(NSString *)homePath;
 - (instancetype)init NS_UNAVAILABLE;
 
+/// Runs on the game's thread before the game does, e.g. to back up its save. The player can leave
+/// meanwhile, as during loading. Called once; takes effect at start.
+@property (nonatomic, copy, nullable) void (^beforeLaunch)(void);
 @property (nonatomic, copy, nullable) void (^onFrame)(CGImageRef image);
 /// The layer that shows the guest's OpenGL ES drawable when it renders on the GPU
 /// (useGPU). onFrame images are then an overlay with a transparent hole over it.

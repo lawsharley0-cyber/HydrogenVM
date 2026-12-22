@@ -102,6 +102,7 @@ final class HVMSession {
     var maxTextureSize: UInt32 = 0
     var memoryBudgetBytes: UInt64 = 0
     var recordingPath: String?
+    var beforeLaunch: (() -> Void)?
     var onFrame: ((CGImage) -> Void)?
     var onGLLayer: ((CALayer?) -> Void)?
     var onLog: ((String, HVMLogLevel) -> Void)?

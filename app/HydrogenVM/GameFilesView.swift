@@ -89,7 +89,7 @@ struct GameFilesView: View {
         } header: {
             Text("Backups")
         } footer: {
-            Text("A backup holds this game's saves and preferences. Make one before you change a file.")
+            Text("A backup holds this game's saves and preferences. \u{201C}Automatic\u{201D} ones are made when a game starts; make your own before you change a file.")
         }
         .listRowBackground(Gloss.card)
     }

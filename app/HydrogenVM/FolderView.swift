@@ -76,7 +76,8 @@ struct FolderView: View {
                     }
             }
         } header: {
-            if trail.contains(" › ") { Text(trail).textCase(nil) }
+            // Always there, so that the first row keeps its distance from the top bar.
+            Text(trail.contains(" › ") ? trail : " ").textCase(nil).accessibilityHidden(!trail.contains(" › "))
         } footer: {
             if isGameContents {
                 Text("These files are the game itself. Changing them can stop it from working. Reinstall, on the game's page under Fix a problem, puts them back.")

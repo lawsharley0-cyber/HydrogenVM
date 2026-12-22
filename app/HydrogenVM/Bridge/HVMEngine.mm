@@ -617,7 +617,11 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
         ? [recDir stringByAppendingPathComponent:@"blocks.hvbc"].UTF8String
         : "";
 
+    void (^beforeLaunch)(void) = _beforeLaunch;
+    _beforeLaunch = nil;
+
     spawnBigStack(^{
+        if (beforeLaunch) @autoreleasepool { beforeLaunch(); }
         RT::ProcessConfig cfg;
         cfg.bundlePath = bundle;
         cfg.homePath = home;
