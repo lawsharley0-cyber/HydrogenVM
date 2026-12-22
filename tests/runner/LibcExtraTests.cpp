@@ -494,6 +494,14 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         std::filesystem::remove(p.hostPath(folder + "/libxml-test.xml"));
         c.missing = false;
 
+        // libxml2 2.9.14 gives no tree for any of these; asked to recover, it keeps what it can. The stray "/" was read for ever.
+        bool refused = true;
+        for (const char* broken : {"<a>x<</a>", "<a / b='1'></a>", "<a><b></a>", "<a>", "<a", "<a b></a>", "<a/>x", "<a/><b/>", "x<a/>", "</a>", "<a><!-- </a>"})
+            refused &= c.u("_xmlParseDoc", {c.text(broken)}) == 0 && c.u("_xmlReadMemory", {c.text(broken), uint32_t(std::strlen(broken)), 0, 0, 0}) == 0;
+        const uint32_t kept = c.u("_xmlDocGetRootElement", {c.u("_xmlReadDoc", {c.text("<a / b='1'>x"), 0, 0, 1})});
+        check(refused && kept && textAt(m.read<uint32_t>(kept + 8)) == "a" && !c.missing, "a broken XML file is NULL, and with XML_PARSE_RECOVER what could be read");
+        c.missing = false;
+
         std::string events;
         auto hook = [&](const char* name, std::function<void(Ctx&)> f) { return p.registerHostFunction(name, std::move(f)); };
         const uint32_t handler = c.mem(32 * 4);

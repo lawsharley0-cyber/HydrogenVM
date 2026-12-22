@@ -692,9 +692,13 @@ void lx_docDumpMemory(Ctx& x, GuestPtr cur, GuestPtr memOut, GuestPtr sizeOut) {
     if (memOut) x.mem.write<uint32_t>(memOut, lx_strdupStr(x, s));
     if (sizeOut) x.mem.write<int32_t>(sizeOut, int32_t(s.size()));
 }
-GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr, int32_t) {
+int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s);
+GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr, int32_t options) {
+    constexpr int32_t kRecover = 1;
     if (!buffer || size <= 0) return 0;
     std::string s(reinterpret_cast<const char*>(x.mem.host(buffer)), size_t(size));
+    // A broken file is NULL, and only with XML_PARSE_RECOVER whatever could be read of it.
+    if (!(options & kRecover) && saxParse(x, 0, 0, s) != 0) return 0;
     if (s.size() >= 3 && uint8_t(s[0]) == 0xEF && uint8_t(s[1]) == 0xBB && uint8_t(s[2]) == 0xBF) s.erase(0, 3);
     const uint32_t doc = lx_newDoc(x, 0);
     std::vector<uint32_t> stack{doc};
@@ -759,6 +763,7 @@ GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr
                 if (k >= s.size()) break;
                 if (s[k] == '>') { ++k; break; }
                 if (s[k] == '/' && k + 1 < s.size() && s[k + 1] == '>') { selfClose = true; k += 2; break; }
+                if (s[k] == '/') { ++k; continue; }   // a stray one is no name, and would be read for ever
                 const size_t a = k;
                 while (k < s.size() && s[k] != '=' && !std::isspace(uint8_t(s[k])) && s[k] != '>' && s[k] != '/') ++k;
                 std::string an = s.substr(a, k - a);
@@ -793,10 +798,10 @@ GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr
     return doc;
 }
 GuestPtr lx_strdup(Ctx& x, GuestPtr cur);
-GuestPtr lx_parseText(Ctx& x, const std::string& text) {
+GuestPtr lx_parseText(Ctx& x, const std::string& text, int32_t options = 0) {
     if (text.empty()) return 0;
     const uint32_t copy = lx_strdupStr(x, text);
-    const uint32_t doc = lx_readMemory(x, copy, int32_t(text.size()), 0, 0, 0);
+    const uint32_t doc = lx_readMemory(x, copy, int32_t(text.size()), 0, 0, options);
     x.proc.heap().free(copy);
     return doc;
 }
@@ -807,6 +812,8 @@ std::string lx_fileText(Ctx& x, GuestPtr path) {
 GuestPtr lx_parseMemory(Ctx& x, GuestPtr buffer, int32_t size) { return lx_readMemory(x, buffer, size, 0, 0, 0); }
 GuestPtr lx_parseDoc(Ctx& x, GuestPtr text) { return text ? lx_parseText(x, x.proc.readCString(text)) : 0; }
 GuestPtr lx_parseFile(Ctx& x, GuestPtr path) { return lx_parseText(x, lx_fileText(x, path)); }
+GuestPtr lx_readDoc(Ctx& x, GuestPtr text, GuestPtr, GuestPtr, int32_t options) { return text ? lx_parseText(x, x.proc.readCString(text), options) : 0; }
+GuestPtr lx_readFile(Ctx& x, GuestPtr path, GuestPtr, int32_t options) { return lx_parseText(x, lx_fileText(x, path), options); }
 
 // The event parser (xmlSAXUserParseMemory): cocos2d-x reads its property lists, sprite sheets and maps with it.
 struct XmlTag { std::string name; std::vector<std::pair<std::string, std::string>> attributes; };
@@ -1072,8 +1079,8 @@ void registerLibXmlRest(Process& p) {
     p.def<&lx_parseMemory>("_xmlParseMemory");
     p.def<&lx_parseDoc>("_xmlParseDoc");
     p.def<&lx_parseFile>("_xmlParseFile");
-    p.def<&lx_parseDoc>("_xmlReadDoc");        // the encoding and options change nothing here
-    p.def<&lx_parseFile>("_xmlReadFile");
+    p.def<&lx_readDoc>("_xmlReadDoc");
+    p.def<&lx_readFile>("_xmlReadFile");
     p.def<&lx_saxMemory>("_xmlSAXUserParseMemory");
     p.def<&lx_saxFile>("_xmlSAXUserParseFile");
     p.def<&lx_getProp>("_xmlGetProp");
