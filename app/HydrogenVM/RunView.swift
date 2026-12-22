@@ -931,7 +931,7 @@ struct RunView: View {
             }
         }
         .sheet(isPresented: $showFiles, onDismiss: { if model.finished { dismiss() } }) {
-            FileBrowserView(app: app)
+            GameFilesSheet(app: app)
         }
         .confirmationDialog("Save and stop the game to inspect files?", isPresented: $confirmInspect, titleVisibility: .visible) {
             Button("Save, Stop & Inspect") {

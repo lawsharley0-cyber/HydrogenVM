@@ -20,7 +20,8 @@ enum HVMCrashJournal {
 }
 
 enum HVMEngine {
-    static func liveGuestArenaCount() -> UInt { 0 }
+    /// EDITOR_GAME_RUNNING=1: a game that is slow to end is still in memory.
+    static func liveGuestArenaCount() -> UInt { ProcessInfo.processInfo.environment["EDITOR_GAME_RUNNING"] == "1" ? 1 : 0 }
     static func wait(forGuestArenaRelease timeout: TimeInterval) -> Bool { true }
     static func chooseFallback(forCrashReport crashReport: String,
                                internetAccess: Bool,
@@ -30,23 +31,10 @@ enum HVMEngine {
     static func fallbackLabel(forId fallbackId: String) -> String? { nil }
 }
 
-struct GlossToggleRow: View {
-    let title: String
-    let hint: String
-    @Binding var isOn: Bool
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Gloss.ink)
-                Text(hint).font(.system(size: 12)).foregroundStyle(Gloss.inkSoft).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
 enum AppIcon {
     static func cached(_ path: String) -> UIImage? { nil }
     static func load(_ path: String) -> UIImage? { UIImage(contentsOfFile: path) }
+    static func decode(_ path: String) -> UIImage? { UIImage(contentsOfFile: path) }
 }
 
 @Observable @MainActor

@@ -281,3 +281,157 @@ struct GlossIcon: View {
         }
     }
 }
+
+/// A switch row with a one-line explanation under its title.
+struct GlossToggleRow: View {
+    let title: String
+    let hint: String
+    @Binding var isOn: Bool
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Gloss.ink)
+                Text(hint).font(.system(size: 12)).foregroundStyle(Gloss.inkSoft).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(GlossSwitchStyle())
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 60)
+    }
+}
+
+/// A row with an icon, a title, an optional explanation and a chevron. The label of a button or a
+/// navigation link.
+struct GlossLinkLabel: View {
+    let title: String
+    let systemImage: String
+    var detail: String? = nil
+    var tint: Color = Gloss.link
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(tint).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(tint == Gloss.link ? Gloss.ink : tint)
+                if let detail {
+                    Text(detail).font(.system(size: 12)).foregroundStyle(Gloss.inkSoft).multilineTextAlignment(.leading)
+                }
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Gloss.chevron)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 48)
+        .contentShape(.rect)
+    }
+}
+
+/// A tappable `GlossLinkLabel`.
+struct GlossLinkRow: View {
+    let title: String
+    let systemImage: String
+    var detail: String? = nil
+    var tint: Color = Gloss.link
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { GlossLinkLabel(title: title, systemImage: systemImage, detail: detail, tint: tint) }
+            .buttonStyle(.plain)
+    }
+}
+
+/// A line of explanation under a card or a button.
+struct GlossFootnote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12)).foregroundStyle(Gloss.inkSoft)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24).padding(.top, 6)
+    }
+}
+
+/// Native grouped lists and forms on the linen ground.
+extension View {
+    func glossList() -> some View {
+        scrollContentBackground(.hidden).background(LinenBackground())
+    }
+}
+
+/// The iPhone OS 6 switch: a capsule that reads ON (blue) or OFF (grey), with a round knob.
+struct GlossSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.label
+            Spacer(minLength: 8)
+            GlossSwitch(isOn: configuration.isOn) { configuration.isOn.toggle() }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+        .accessibilityAction { configuration.isOn.toggle() }
+    }
+}
+
+private struct GlossSwitch: View {
+    let isOn: Bool
+    let toggle: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var track: LinearGradient {
+        if isOn {
+            return LinearGradient(colors: [Color(red: 0.122, green: 0.384, blue: 0.788), Color(red: 0.298, green: 0.545, blue: 0.918)],
+                                  startPoint: .top, endPoint: .bottom)
+        }
+        return scheme == .dark
+            ? LinearGradient(colors: [Color(white: 0.22), Color(white: 0.33)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color(white: 0.89), Color(white: 0.98)], startPoint: .top, endPoint: .bottom)
+    }
+
+    var body: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) { toggle() }
+        } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(track)
+                    .overlay(Capsule().strokeBorder(.black.opacity(0.3), lineWidth: 1))
+                    .overlay(alignment: isOn ? .leading : .trailing) {
+                        Text(isOn ? "ON" : "OFF")
+                            .font(.system(size: 14, weight: .heavy))
+                            .foregroundStyle(isOn ? Color.white : (scheme == .dark ? Color(white: 0.75) : Color(white: 0.42)))
+                            .shadow(color: isOn ? .black.opacity(0.3) : Gloss.emboss, radius: 0, x: 0, y: isOn ? -1 : 1)
+                            .padding(.horizontal, isOn ? 12 : 9)
+                    }
+                Circle()
+                    .fill(LinearGradient(colors: [.white, Color(white: 0.89)], startPoint: .top, endPoint: .bottom))
+                    .overlay(Circle().strokeBorder(.black.opacity(0.28), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.3), radius: 1, x: 0, y: 1)
+                    .frame(width: 29, height: 29)
+            }
+            .frame(width: 79, height: 29)
+            .opacity(isEnabled ? 1 : 0.5)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A short status in a tinted capsule ("Ready", "Encrypted", ...).
+struct GlossStatusPill: View {
+    let text: String
+    let color: Color
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text).font(.system(size: 11, weight: .bold)).foregroundStyle(color)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.12), in: .capsule)
+        .overlay(Capsule().strokeBorder(color.opacity(0.4), lineWidth: 1))
+    }
+}

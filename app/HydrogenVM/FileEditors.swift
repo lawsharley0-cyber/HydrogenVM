@@ -1,595 +1,17 @@
 import SwiftUI
+import AVKit
 import UniformTypeIdentifiers
 import SQLite3
 import zlib
 
-// Per-app file explorer & advanced Game Save Editor:
-// - Save Editor Dashboard: auto-discovers game saves, NSUserDefaults plists, SQLite DBs,
-//   JSON/INI configs, and binary saves, plus one-tap Save Snapshot Backup & Restore.
-// - Plist & NSKeyedArchiver Editor: preserves CFKeyedArchiverUID references, inspects
-//   $objects graphs, and decodes/edits nested Data plists/JSON/text in-place.
-// - Interactive SQLite3 Database Editor: browse tables, edit cells in-place, run custom SQL.
-// - Structured JSON Tree Editor & INI/CFG Key-Value Editor.
-// - Binary / Hex Editor with Value Inspector (Int8/16/32/64, UInt, Float, Double, String),
-//   Cheat Value Scanner, and transparent Zlib/Gzip decompression & recompression.
-
-// MARK: - Model & File Detection
-
-struct FileItem: Identifiable, Hashable {
-    let url: URL
-    let isDirectory: Bool
-    let size: Int64
-    let modified: Date?
-    var id: URL { url }
-    var name: String { url.lastPathComponent }
-}
-
-enum FileKind: Equatable {
-    case folder, image, plist, sqlite, json, ini, text, compressed, binary
-
-    static let textExtensions: Set<String> = [
-        "txt", "xml", "lua", "js", "csv", "yml", "yaml", "log", "html", "htm", "css",
-        "md", "dat.txt", "sh", "lst", "tsv", "fnt", "atlas", "plist.txt", "glsl", "vsh", "fsh",
-    ]
-    static let iniExtensions: Set<String> = [
-        "ini", "cfg", "conf", "properties", "strings",
-    ]
-    static let sqliteExtensions: Set<String> = [
-        "sqlite", "sqlite3", "db", "sqlitedb", "db3",
-    ]
-    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff"]
-
-    init(url: URL, isDirectory: Bool) {
-        if isDirectory { self = .folder; return }
-        let ext = url.pathExtension.lowercased()
-        if Self.imageExtensions.contains(ext) { self = .image }
-        else if Self.sqliteExtensions.contains(ext) || FileKind.looksLikeSQLite(url) { self = .sqlite }
-        else if ext == "plist" || FileKind.looksLikePlist(url) { self = .plist }
-        else if ext == "json" || FileKind.looksLikeJSON(url) { self = .json }
-        else if Self.iniExtensions.contains(ext) { self = .ini }
-        else if Self.textExtensions.contains(ext) || FileKind.looksLikeText(url) { self = .text }
-        else if FileKind.looksLikeCompressed(url) { self = .compressed }
-        else { self = .binary }
-    }
-
-    var symbol: String {
-        switch self {
-        case .folder: "folder.fill"
-        case .image: "photo"
-        case .plist: "list.bullet.rectangle.portrait"
-        case .sqlite: "cylinder.split.1x2.fill"
-        case .json: "curlybraces.square"
-        case .ini: "slider.horizontal.3"
-        case .text: "doc.text"
-        case .compressed: "archivebox.fill"
-        case .binary: "memorychip"
-        }
-    }
-
-    var badgeLabel: String {
-        switch self {
-        case .folder: "Folder"
-        case .image: "Image"
-        case .plist: "Plist"
-        case .sqlite: "SQLite DB"
-        case .json: "JSON"
-        case .ini: "Config"
-        case .text: "Text"
-        case .compressed: "Zlib/Gzip"
-        case .binary: "Binary"
-        }
-    }
-
-    private static func head(_ url: URL, _ n: Int) -> Data {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return Data() }
-        defer { try? h.close() }
-        return (try? h.read(upToCount: n)) ?? Data()
-    }
-
-    static func looksLikeSQLite(_ url: URL) -> Bool {
-        let d = head(url, 16)
-        return d.starts(with: Array("SQLite format 3".utf8))
-    }
-
-    static func looksLikePlist(_ url: URL) -> Bool {
-        let d = head(url, 64)
-        if d.starts(with: Array("bplist".utf8)) { return true }
-        guard let s = String(data: d, encoding: .utf8) else { return false }
-        return s.contains("<plist") || s.contains("<!DOCTYPE plist")
-    }
-
-    static func looksLikeJSON(_ url: URL) -> Bool {
-        let d = head(url, 512)
-        guard !d.isEmpty, !d.contains(0), let s = String(data: d, encoding: .utf8) else { return false }
-        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")) && (trimmed.contains(":") || trimmed.contains("\""))
-    }
-
-    static func looksLikeCompressed(_ url: URL) -> Bool {
-        SaveCompressionFormat.detect(head(url, 4)) != .none
-    }
-
-    static func looksLikeText(_ url: URL) -> Bool {
-        let d = head(url, 4096)
-        if d.isEmpty { return true }
-        if d.contains(0) { return false }
-        return String(data: d, encoding: .utf8) != nil
-    }
-}
-
-// MARK: - Compression Helpers (Zlib / Gzip)
-
-// MARK: - Directory Model
-
-@MainActor
-@Observable
-final class DirectoryModel {
-    let url: URL
-    private(set) var items: [FileItem] = []
-    var error: String?
-
-    init(url: URL) { self.url = url }
-
-    func reload() {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey]
-        do {
-            let urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [])
-            items = urls.map { u in
-                let v = try? u.resourceValues(forKeys: Set(keys))
-                return FileItem(url: u, isDirectory: v?.isDirectory ?? false, size: Int64(v?.fileSize ?? 0),
-                                modified: v?.contentModificationDate)
-            }
-            .sorted { a, b in
-                if a.isDirectory != b.isDirectory { return a.isDirectory }
-                return a.name.localizedStandardCompare(b.name) == .orderedAscending
-            }
-        } catch {
-            items = []
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func run(_ what: () throws -> Void) {
-        do { try what() } catch { self.error = error.localizedDescription }
-        reload()
-    }
-
-    func delete(_ item: FileItem) { run { try FileManager.default.removeItem(at: item.url) } }
-
-    func rename(_ item: FileItem, to name: String) {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard validName(clean), clean != item.name else { return }
-        run { try FileManager.default.moveItem(at: item.url, to: url.appending(path: clean)) }
-    }
-
-    func duplicate(_ item: FileItem) {
-        run { try FileManager.default.copyItem(at: item.url, to: freeName(for: item.name, suffix: " copy")) }
-    }
-
-    func newFolder(named name: String) {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard validName(clean) else { return }
-        run { try FileManager.default.createDirectory(at: freeName(for: clean, suffix: ""), withIntermediateDirectories: false) }
-    }
-
-    func newFile(named name: String) {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard validName(clean) else { return }
-        run { try Data().write(to: freeName(for: clean, suffix: "")) }
-    }
-
-    func importFiles(_ urls: [URL]) {
-        run {
-            for src in urls {
-                let scoped = src.startAccessingSecurityScopedResource()
-                defer { if scoped { src.stopAccessingSecurityScopedResource() } }
-                let dst = freeName(for: src.lastPathComponent, suffix: "")
-                try FileManager.default.copyItem(at: src, to: dst)
-            }
-        }
-    }
-
-    private func validName(_ name: String) -> Bool {
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
-            error = "Use a single file or folder name without path separators."
-            return false
-        }
-        return true
-    }
-
-    private func freeName(for name: String, suffix: String) -> URL {
-        let base = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
-        var candidate = url.appending(path: suffix.isEmpty ? name : base + suffix + (ext.isEmpty ? "" : "." + ext))
-        var n = 2
-        while FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) {
-            candidate = url.appending(path: base + suffix + " \(n)" + (ext.isEmpty ? "" : "." + ext))
-            n += 1
-        }
-        return candidate
-    }
-}
-
-// MARK: - Root Container View
-
-struct FileBrowserView: View {
-    let app: InstalledApp
-    @Environment(\.dismiss) private var dismiss
-
-    enum Root: String, CaseIterable, Identifiable {
-        case saveEditor = "Save Editor"
-        case documents = "Documents"
-        case library = "Library"
-        case tmp = "tmp"
-        case bundle = "App Bundle"
-        var id: String { rawValue }
-        var icon: String {
-            switch self {
-            case .saveEditor: "wand.and.stars"
-            case .documents: "doc.on.doc"
-            case .library: "books.vertical"
-            case .tmp: "clock.arrow.circlepath"
-            case .bundle: "shippingbox"
-            }
-        }
-    }
-    @State private var root: Root = .saveEditor
-
-    private func rootURL(_ r: Root) -> URL {
-        switch r {
-        case .saveEditor: app.dataDir
-        case .documents: app.dataDir.appending(path: "Documents")
-        case .library: app.dataDir.appending(path: "Library")
-        case .tmp: app.dataDir.appending(path: "tmp")
-        case .bundle: app.bundleDir
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("Location", selection: $root) {
-                    ForEach(Root.allCases) { r in
-                        Label(r.rawValue, systemImage: r.icon).tag(r)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-
-                if root == .saveEditor {
-                    SaveEditorDashboardView(app: app)
-                } else {
-                    DirectoryView(url: rootURL(root), title: root.rawValue, isRoot: true)
-                        .id(root)
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Save Editor Dashboard & Snapshot Manager
-
-struct DiscoveredSaveFile: Identifiable, Hashable {
-    let item: FileItem
-    let relativePath: String
-    let category: Category
-    let kind: FileKind
-    var id: URL { item.url }
-
-    enum Category: String, CaseIterable {
-        case keychain = "Keychain Game Data & Credentials"
-        case preferences = "NSUserDefaults & Preferences"
-        case databases = "Databases (SQLite)"
-        case saveFiles = "Game Save Files & Worlds"
-        case configs = "JSON & Config Files"
-    }
-}
-
-struct SaveSnapshot: Identifiable {
-    let url: URL
-    let name: String
-    let created: Date
-    var id: URL { url }
-}
-
-struct SaveEditorDashboardView: View {
-    let app: InstalledApp
-    @State private var editingFile: FileItem?
-    @State private var discovered: [DiscoveredSaveFile] = []
-    @State private var snapshots: [SaveSnapshot] = []
-    @State private var searchText = ""
-    @State private var statusMessage: String?
-    @State private var newSnapshotLabel = ""
-    @State private var showingSnapshotPrompt = false
-    @State private var recents = RecentSaveFiles()
-
-    /// Files opened in this app's container. Another game's paths are never listed.
-    private var recentFiles: [URL] {
-        recents.visible(in: app.dataDir)
-    }
-
-    private var backupsDir: URL {
-        app.dataDir.appending(path: "SaveBackups")
-    }
-
-    private var filteredFiles: [DiscoveredSaveFile] {
-        guard !searchText.isEmpty else { return discovered }
-        return discovered.filter {
-            $0.item.name.localizedCaseInsensitiveContains(searchText) ||
-            $0.relativePath.localizedCaseInsensitiveContains(searchText) ||
-            $0.kind.badgeLabel.localizedCaseInsensitiveContains(searchText)
-        }
-    }
-
-    @ViewBuilder private var statusSection: some View {
-        if let msg = statusMessage {
-            Section {
-                HStack {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text(msg).font(.subheadline)
-                    Spacer()
-                    Button("Dismiss") { statusMessage = nil }.font(.caption)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var snapshotSection: some View {
-        // Snapshot Backup & Restore Section
-        Section {
-            Button {
-                newSnapshotLabel = "Snapshot \(snapshots.count + 1)"
-                showingSnapshotPrompt = true
-            } label: {
-                Label("Create Save Snapshot Backup", systemImage: "camera.on.rectangle.fill")
-                    .fontWeight(.medium)
-            }
-
-            if snapshots.isEmpty {
-                Text("No snapshots yet. Create a snapshot before modifying save files so you can restore in one tap.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(snapshots) { snap in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(snap.name).font(.subheadline.weight(.medium))
-                            Text(snap.created.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Restore") {
-                            restoreSnapshot(snap)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                    .swipeActions {
-                        Button("Delete", role: .destructive) {
-                            deleteSnapshot(snap)
-                        }
-                        Button("Zip Export") {
-                            exportZipSnapshot(snap)
-                        }
-                        .tint(.blue)
-                    }
-                }
-            }
-        } header: {
-            Text("Save State Snapshots (Documents + Library)")
-        }
-    }
-
-    @ViewBuilder private var closeGameNote: some View {
-        Section {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "info.circle.fill").foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Important: Close the game before saving edits").font(.caption.weight(.semibold))
-                    Text("If the game is still running in memory, it may overwrite save edits with RAM state upon exit.").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var recentSection: some View {
-        // Discovered Save Files by Category
-        if !recentFiles.isEmpty && searchText.isEmpty {
-            Section("Recent Files") {
-                ForEach(recentFiles, id: \.self) { url in
-                    Button {
-                        let item = FileItem(url: url, isDirectory: false, size: 0, modified: nil)
-                        editingFile = item
-                    } label: {
-                        HStack {
-                            Image(systemName: "clock.fill")
-                                .foregroundStyle(.tint)
-                            Text(url.lastPathComponent)
-                            Spacer()
-                            Text(url.deletingLastPathComponent().lastPathComponent)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var filesSection: some View {
-        if discovered.isEmpty {
-            ContentUnavailableView(
-                "No Save Files Found Yet",
-                systemImage: "tray",
-                description: Text("Launch \(app.title) first so it creates its save files, preferences, or databases in Documents and Library.")
-            )
-        } else {
-            ForEach(DiscoveredSaveFile.Category.allCases, id: \.rawValue) { cat in
-                let group = filteredFiles.filter { $0.category == cat }
-                if !group.isEmpty {
-                    Section(cat.rawValue) {
-                        ForEach(group) { entry in
-                            Button { editingFile = entry.item } label: { SaveFileRow(entry: entry) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // The list is split into sections so each stays small enough for the
-    // Swift type checker (one combined body timed out on the Mac build).
-    var body: some View {
-        List {
-            statusSection
-            snapshotSection
-            closeGameNote
-            recentSection
-            filesSection
-        }
-        .navigationTitle("\(app.title) — Save Editor")
-        .searchable(text: $searchText, prompt: "Search saves, plists, databases…")
-        .sheet(item: $editingFile, onDismiss: scanSandbox) { item in
-            FileEditorSheet(item: item)
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    scanSandbox()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-            }
-        }
-        .alert("New Save Snapshot", isPresented: $showingSnapshotPrompt) {
-            TextField("Label", text: $newSnapshotLabel)
-            Button("Create") { createSnapshot(label: newSnapshotLabel) }
-            Button("Cancel", role: .cancel) {}
-        }
-        .onChange(of: editingFile) { (_: FileItem?, newItem: FileItem?) in
-            guard let url = newItem?.url else { return }
-            recents.record(url, container: app.dataDir)
-            recents.save(bundleID: app.info.bundleIdentifier)
-        }
-        .onAppear {
-            recents = RecentSaveFiles.load(bundleID: app.info.bundleIdentifier, container: app.dataDir)
-            scanSandbox()
-        }
-    }
-
-    private func scanSandbox() {
-        var found: [DiscoveredSaveFile] = []
-        let fm = FileManager.default
-        let roots = ["Documents", "Library"]
-        let basePath = app.dataDir.path(percentEncoded: false)
-        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
-
-        for r in roots {
-            let dirURL = app.dataDir.appending(path: r)
-            guard let enumerator = fm.enumerator(
-                at: dirURL,
-                includingPropertiesForKeys: keys,
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-
-            for case let fileURL as URL in enumerator {
-                let vals = try? fileURL.resourceValues(forKeys: Set(keys))
-                if vals?.isDirectory == true { continue }
-                let size = Int64(vals?.fileSize ?? 0)
-                let item = FileItem(url: fileURL, isDirectory: false, size: size, modified: vals?.contentModificationDate)
-                let kind = FileKind(url: fileURL, isDirectory: false)
-                if kind == .image { continue }
-
-                var rel = fileURL.path(percentEncoded: false)
-                if rel.hasPrefix(basePath) {
-                    rel = String(rel.dropFirst(basePath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                }
-
-                let category: DiscoveredSaveFile.Category
-                if rel.contains("Keychains") || fileURL.lastPathComponent == "hvm-keychain.plist" {
-                    category = .keychain
-                } else if rel.contains("Library/Preferences") || fileURL.pathExtension.lowercased() == "plist" {
-                    category = .preferences
-                } else if kind == .sqlite {
-                    category = .databases
-                } else if kind == .json || kind == .ini || kind == .text {
-                    category = .configs
-                } else {
-                    category = .saveFiles
-                }
-                found.append(DiscoveredSaveFile(item: item, relativePath: rel, category: category, kind: kind))
-            }
-        }
-        discovered = found.sorted { a, b in
-            if a.category != b.category { return a.category.rawValue < b.category.rawValue }
-            return a.relativePath.localizedStandardCompare(b.relativePath) == .orderedAscending
-        }
-        loadSnapshots()
-    }
-
-    private func loadSnapshots() {
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.creationDateKey, .isDirectoryKey]
-        guard let urls = try? fm.contentsOfDirectory(at: backupsDir, includingPropertiesForKeys: keys) else {
-            snapshots = []
-            return
-        }
-        snapshots = urls.compactMap { u -> SaveSnapshot? in
-            let v = try? u.resourceValues(forKeys: Set(keys))
-            guard v?.isDirectory == true, !u.lastPathComponent.hasPrefix(".") else { return nil }
-            return SaveSnapshot(url: u, name: u.lastPathComponent, created: v?.creationDate ?? Date())
-        }.sorted { $0.created > $1.created }
-    }
-
-    private func createSnapshot(label: String) {
-        let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "/", with: "-")
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let folderName = (cleanLabel.isEmpty ? stamp : "\(cleanLabel) (\(stamp))") + "-" + UUID().uuidString.prefix(8)
-        let dest = backupsDir.appending(path: folderName)
-        do {
-            try SaveSnapshotStore.create(home: app.dataDir, destination: dest)
-            statusMessage = "Created snapshot '\(folderName)'"
-            loadSnapshots()
-        } catch {
-            statusMessage = "Snapshot error: \(error.localizedDescription)"
-        }
-    }
-
-    private func restoreSnapshot(_ snap: SaveSnapshot) {
-        do {
-            // Preserve the current state as a separate snapshot before replacing it.
-            let recovery = backupsDir.appending(path: "Before restore-" + UUID().uuidString)
-            try SaveSnapshotStore.create(home: app.dataDir, destination: recovery)
-            try SaveSnapshotStore.restore(snapshot: snap.url, home: app.dataDir)
-            statusMessage = "Restored snapshot '\(snap.name)'"
-            scanSandbox()
-        } catch { statusMessage = "Restore error: \(error.localizedDescription)" }
-    }
-
-    private func deleteSnapshot(_ snap: SaveSnapshot) {
-        do { try FileManager.default.removeItem(at: snap.url); loadSnapshots() }
-        catch { statusMessage = "Delete error: \(error.localizedDescription)" }
-    }
-
-    private func exportZipSnapshot(_ snap: SaveSnapshot) {
-        let dest = backupsDir.appendingPathComponent("\(snap.name).zip")
-        do {
-            try SaveSnapshotStore.exportZip(snapshot: snap.url, destination: dest)
-            statusMessage = "Exported zip to \(dest.lastPathComponent)"
-        } catch {
-            statusMessage = "Export error: \(error.localizedDescription)"
-        }
-    }
-}
+// The editors behind a tapped file, one per kind (the Files screens are GameFilesView.swift and
+// FolderView.swift):
+// - Property lists and NSKeyedArchiver saves, keeping CFKeyedArchiverUID links intact, with nested
+//   data edited in place.
+// - SQLite databases: browse tables, edit cells, run SQL.
+// - JSON trees, INI/CFG key-value files and plain text.
+// - Anything else as bytes, with a value scanner (BinaryEditor.swift).
+// Zlib and gzip files are unpacked for editing and packed again on save.
 
 // MARK: - Unified File Editor Router
 
@@ -621,29 +43,27 @@ struct FileEditorDestinationView: View {
     @Environment(FileEditorSession.self) private var document
 
     enum EditorMode: String, CaseIterable, Identifiable {
-        case auto = "Smart Editor"
-        case plist = "Plist"
-        case sqlite = "SQLite"
+        case auto = "Automatic"
+        case plist = "Property list"
+        case sqlite = "Database"
         case json = "JSON"
-        case ini = "Key-Value"
+        case ini = "Config"
         case text = "Text"
-        case binary = "Hex / Binary"
+        case binary = "Bytes"
         var id: String { rawValue }
-    }
-
-    private var defaultKind: FileKind {
-        FileKind(url: item.url, isDirectory: item.isDirectory)
     }
 
     var body: some View {
         Group {
             switch overrideMode ?? .auto {
             case .auto:
-                switch defaultKind {
+                switch item.kind {
                 case .folder:
-                    DirectoryView(url: item.url, title: item.name, isRoot: false)
+                    ContentUnavailableView("This is a folder", systemImage: "folder")
                 case .image:
                     ImagePreviewView(url: item.url)
+                case .sound, .video:
+                    MediaPreviewView(url: item.url)
                 case .plist:
                     PlistEditorView(url: item.url)
                 case .sqlite:
@@ -672,219 +92,46 @@ struct FileEditorDestinationView: View {
             }
         }
         .id(overrideMode ?? .auto)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if !item.isDirectory {
-                HStack {
-                    Menu {
-                        Picker("Open As", selection: Binding(
-                            get: { overrideMode ?? .auto },
-                            set: { document.ready = false; overrideMode = ($0 == .auto) ? nil : $0 }
-                        )) {
-                            ForEach(EditorMode.allCases) { mode in
-                                Text(mode.rawValue).tag(mode)
-                            }
-                        }
-                    } label: {
-                        Label("Open As", systemImage: "slider.horizontal.2.square")
-                    }
-                    .disabled(document.dirty)
-                    Spacer()
-                }
-                .font(.caption).padding(.horizontal).padding(.vertical, 6).background(.bar)
-            }
-        }
-    }
-}
-
-// MARK: - Directory Listing
-
-struct DirectoryView: View {
-    let url: URL
-    let title: String
-    let isRoot: Bool
-
-    @State private var editingFile: FileItem?
-    @State private var model: DirectoryModel
-    @State private var importing = false
-    @State private var prompt: Prompt?
-    @State private var promptText = ""
-
-    enum Prompt: Identifiable {
-        case newFolder, newFile, rename(FileItem)
-        var id: String {
-            switch self {
-            case .newFolder: "newFolder"
-            case .newFile: "newFile"
-            case .rename(let f): "rename:\(f.id)"
-            }
-        }
-        var title: String {
-            switch self {
-            case .newFolder: "New Folder"
-            case .newFile: "New File"
-            case .rename: "Rename"
-            }
-        }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
     }
 
-    init(url: URL, title: String, isRoot: Bool) {
-        self.url = url
-        self.title = title
-        self.isRoot = isRoot
-        _model = State(initialValue: DirectoryModel(url: url))
-    }
-
-    var body: some View {
-        List {
-            if model.items.isEmpty {
-                ContentUnavailableView("Empty Folder", systemImage: "folder",
-                                       description: Text("Use the + menu to import or create files."))
+    /// Everything that isn't editing or saving. Only on the file's first screen: "Open as" would
+    /// replace the editor under a screen opened from it.
+    private var menu: some View {
+        Menu {
+            Picker(selection: Binding(
+                get: { overrideMode ?? .auto },
+                set: { document.ready = false; overrideMode = ($0 == .auto) ? nil : $0 }
+            )) {
+                ForEach(EditorMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+            } label: {
+                Label("Open as", systemImage: "doc.badge.gearshape")
             }
-            ForEach(model.items) { item in
-                Group {
-                    if item.isDirectory {
-                        NavigationLink(value: item) { FileRow(item: item) }
-                    } else {
-                        Button { editingFile = item } label: { FileRow(item: item) }
-                            .foregroundStyle(.primary)
-                    }
-                }
-                .contextMenu { itemMenu(item) }
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) { model.delete(item) } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                    Button {
-                        promptText = item.name
-                        prompt = .rename(item)
-                    } label: {
-                        Label("Rename", systemImage: "pencil")
-                    }
-                    .tint(.orange)
-                }
-            }
-        }
-        .navigationTitle(title)
-        .navigationDestination(for: FileItem.self) { item in
-            if item.isDirectory {
-                DirectoryView(url: item.url, title: item.name, isRoot: false)
-            }
-        }
-        .sheet(item: $editingFile, onDismiss: { model.reload() }) { item in
-            FileEditorSheet(item: item)
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Button { importing = true } label: {
-                        Label("Import Files…", systemImage: "square.and.arrow.down")
-                    }
-                    Divider()
-                    Button {
-                        promptText = "untitled.txt"
-                        prompt = .newFile
-                    } label: {
-                        Label("New File…", systemImage: "doc.badge.plus")
-                    }
-                    Button {
-                        promptText = "New Folder"
-                        prompt = .newFolder
-                    } label: {
-                        Label("New Folder…", systemImage: "folder.badge.plus")
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                }
-
-                Button { model.reload() } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-            }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { res in
-            if case .success(let urls) = res { model.importFiles(urls) }
-        }
-        .alert(
-            prompt?.title ?? "",
-            isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } }),
-            presenting: prompt
-        ) { p in
-            TextField("Name", text: $promptText)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            Button("OK") {
-                commitPrompt(p)
-                prompt = nil
-            }
-            Button("Cancel", role: .cancel) { prompt = nil }
-        }
-        .alert("Error", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
-            Button("OK", role: .cancel) { model.error = nil }
-        } message: {
-            Text(model.error ?? "")
-        }
-        .onAppear { model.reload() }
-    }
-
-    @ViewBuilder
-    private func itemMenu(_ item: FileItem) -> some View {
-        ShareLink(item: item.url) {
-            Label("Export / Share…", systemImage: "square.and.arrow.up")
-        }
-        Button {
-            promptText = item.name
-            prompt = .rename(item)
+            .pickerStyle(.menu)
+            .disabled(document.dirty)
+            Button("Earlier versions", systemImage: "clock.arrow.circlepath") { document.showingBackups = true }
+                .disabled(document.dirty || !document.ready)
+            ShareLink(item: item.url)
         } label: {
-            Label("Rename…", systemImage: "pencil")
+            Label("File options", systemImage: "ellipsis.circle")
         }
-        Button { model.duplicate(item) } label: {
-            Label("Duplicate", systemImage: "plus.square.on.square")
-        }
-        Divider()
-        Button(role: .destructive) { model.delete(item) } label: {
-            Label("Delete", systemImage: "trash")
-        }
-    }
-
-    private func commitPrompt(_ p: Prompt) {
-        switch p {
-        case .newFolder: model.newFolder(named: promptText)
-        case .newFile: model.newFile(named: promptText)
-        case .rename(let item): model.rename(item, to: promptText)
-        }
+        .accessibilityIdentifier("file-options")
     }
 }
 
-private struct PromptInputHook: View {
-    @Binding var text: String
-    var body: some View { EmptyView() }
-}
-
-private struct FileRow: View {
-    let item: FileItem
-    var body: some View {
-        let kind = FileKind(url: item.url, isDirectory: item.isDirectory)
-        HStack(spacing: 12) {
-            Image(systemName: kind.symbol)
-                .font(.title3)
-                .foregroundStyle(item.isDirectory ? Color.accentColor : Color.secondary)
-                .frame(width: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name).lineLimit(1)
-                HStack(spacing: 8) {
-                    if !item.isDirectory {
-                        Text(kind.badgeLabel)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.tint)
-                        Text(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
-                    }
-                    if let m = item.modified {
-                        Text(m, style: .relative)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+/// The tools of one editor in a row under its title, with words: icons alone didn't say what they do.
+struct EditorTools<Tools: View>: ViewModifier {
+    @ViewBuilder let tools: Tools
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 10) {
+                tools
+                Spacer(minLength: 0)
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.horizontal).padding(.vertical, 6)
+            .background(.bar)
         }
     }
 }
@@ -895,7 +142,7 @@ private struct ImagePreviewView: View {
     let url: URL
     var body: some View {
         GeometryReader { geo in
-            if let data = try? Data(contentsOf: url), let img = UIImage(data: data) {
+            if let img = AppIcon.decode(url.path(percentEncoded: false)) {
                 ScrollView([.horizontal, .vertical]) {
                     Image(uiImage: img)
                         .interpolation(.none)
@@ -908,9 +155,29 @@ private struct ImagePreviewView: View {
             }
         }
         .navigationTitle(url.lastPathComponent)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
-        }
+        .modifier(PreviewCloseButton())
+    }
+}
+
+/// A game's sound or video, with the system's player.
+private struct MediaPreviewView: View {
+    let url: URL
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .navigationTitle(url.lastPathComponent)
+            .modifier(PreviewCloseButton())
+            .onAppear { if player == nil { player = AVPlayer(url: url) } }
+            .onDisappear { player?.pause() }
+    }
+}
+
+/// Editors bring their own Close button (`FileEditorToolbar`); a preview has nothing to save.
+private struct PreviewCloseButton: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    func body(content: Content) -> some View {
+        content.toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } } }
     }
 }
 
@@ -1012,12 +279,6 @@ struct TextEditorView: View {
                 .textInputAutocapitalization(.never)
         }
         .navigationTitle(url.lastPathComponent)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 18) {
-                ShareLink(item: url)
-                Spacer()
-            }
-        }
         .modifier(FileEditorRegistration(save: save))
         .alert("Save Failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
@@ -1144,31 +405,28 @@ struct KeyValueEditorView: View {
             }
         }
         .navigationTitle(url.lastPathComponent)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 18) {
-                Button {
-                    if rawMode {
-                        parseINI(rawText)
-                    } else {
-                        do { rawText = try serializeINI() } catch { self.error = error.localizedDescription; return }
-                    }
-                    rawMode.toggle()
-                } label: {
-                    Image(systemName: rawMode ? "list.bullet" : "doc.plaintext")
+        .modifier(EditorTools {
+            Button {
+                if rawMode {
+                    parseINI(rawText)
+                } else {
+                    do { rawText = try serializeINI() } catch { self.error = error.localizedDescription; return }
                 }
-                .disabled(url.pathExtension.lowercased() == "strings")
-                if !rawMode {
-                    Button {
-                        newKey = ""
-                        newVal = ""
-                        addingEntry = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                }
-                Spacer()
+                rawMode.toggle()
+            } label: {
+                Label(rawMode ? "Show as list" : "Show as text", systemImage: rawMode ? "list.bullet" : "doc.plaintext")
             }
-        }
+            .disabled(url.pathExtension.lowercased() == "strings")
+            if !rawMode {
+                Button {
+                    newKey = ""
+                    newVal = ""
+                    addingEntry = true
+                } label: {
+                    Label("Add a value", systemImage: "plus")
+                }
+            }
+        })
         .modifier(FileEditorRegistration(save: save))
         .alert("Add Config Key", isPresented: $addingEntry) {
             TextField("Section (optional)", text: $newSection)
@@ -1290,17 +548,13 @@ struct JSONEditorView: View {
             }
         }
         .navigationTitle(url.lastPathComponent)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 18) {
-                Button {
-                    toggleRawMode()
-                } label: {
-                    Image(systemName: rawMode ? "list.bullet.indent" : "curlybraces")
-                }
-                ShareLink(item: url)
-                Spacer()
+        .modifier(EditorTools {
+            Button {
+                toggleRawMode()
+            } label: {
+                Label(rawMode ? "Show as list" : "Show as text", systemImage: rawMode ? "list.bullet.indent" : "curlybraces")
             }
-        }
+        })
         .modifier(FileEditorRegistration(save: save))
         .alert("JSON Error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
@@ -1670,20 +924,10 @@ struct SQLiteEditorView: View {
             }
         }
         .navigationTitle(url.lastPathComponent)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 18) {
-                Button {
-                    showingSQLConsole = true
-                } label: {
-                    Label("Run SQL", systemImage: "terminal")
-                }
-                Button {
-                    loadTable(selectedTable)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-            }
-        }
+        .modifier(EditorTools {
+            Button("Run SQL", systemImage: "terminal") { showingSQLConsole = true }
+            Button("Reload", systemImage: "arrow.clockwise") { loadTable(selectedTable) }
+        })
         .modifier(FileEditorRegistration(save: save))
         .alert("Database Error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) { error = nil }
@@ -2013,8 +1257,8 @@ struct PlistEditorView: View {
         VStack(spacing: 0) {
             if let root, root.isKeyedArchiveRoot {
                 Picker("View Mode", selection: $viewMode) {
-                    Text("NSKeyedArchiver Objects").tag(ViewMode.smart)
-                    Text("Raw Plist Tree").tag(ViewMode.rawTree)
+                    Text("Objects").tag(ViewMode.smart)
+                    Text("Raw tree").tag(ViewMode.rawTree)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
@@ -2033,21 +1277,17 @@ struct PlistEditorView: View {
             }
         }
         .navigationTitle(url.lastPathComponent)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 18) {
-                Menu {
-                    Picker("Format", selection: Binding(get: { format }, set: { format = $0; document.markChanged() })) {
-                        Text("Binary Plist").tag(PropertyListSerialization.PropertyListFormat.binary)
-                        Text("XML Plist").tag(PropertyListSerialization.PropertyListFormat.xml)
-                    }
-                    .disabled(root?.isKeyedArchiveRoot == true)
-                } label: {
-                    Image(systemName: "gearshape")
+        .modifier(EditorTools {
+            Menu {
+                Picker("Format", selection: Binding(get: { format }, set: { format = $0; document.markChanged() })) {
+                    Text("Binary").tag(PropertyListSerialization.PropertyListFormat.binary)
+                    Text("XML").tag(PropertyListSerialization.PropertyListFormat.xml)
                 }
-                ShareLink(item: url)
-                Spacer()
+            } label: {
+                Label(format == .xml ? "Saved as XML" : "Saved as binary", systemImage: "doc.badge.gearshape")
             }
-        }
+            .disabled(root?.isKeyedArchiveRoot == true)
+        })
         .modifier(FileEditorRegistration(save: save))
         .alert("Save Failed", isPresented: Binding(get: { error != nil },
                                                     set: { if !$0 { error = nil } })) {
@@ -2551,42 +1791,4 @@ private struct NestedDataInspectorView: View {
         } catch { self.error = error.localizedDescription }
     }
 
-}
-
-
-
-/// One row of the save editor's file list (kept separate so the list body stays
-/// small enough for the Swift type checker).
-private struct SaveFileRow: View {
-    let entry: DiscoveredSaveFile
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: entry.kind.symbol)
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.item.name)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                Text(entry.relativePath)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(entry.kind.badgeLabel)
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.15), in: Capsule())
-                    .foregroundStyle(.tint)
-                Text(ByteCountFormatter.string(fromByteCount: entry.item.size, countStyle: .file))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
 }

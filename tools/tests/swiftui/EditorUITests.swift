@@ -48,7 +48,10 @@ final class EditorUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["disk-json"].label, "nested=false")
     }
 
+    /// Also: with a game still in memory, Save Changes says so first.
     func testReturningFromNestedJSONKeepsEdits() {
+        app.launchEnvironment["EDITOR_GAME_RUNNING"] = "1"
+        app.launch()
         openNestedJSON()
         turnOn(app.switches["enabled"])
         app.buttons["BackButton"].tap()
@@ -58,6 +61,16 @@ final class EditorUITests: XCTestCase {
         save.tap()
         XCTAssertTrue(app.buttons["Save Anyway"].waitForExistence(timeout: 5))
         app.buttons["Save Anyway"].tap()
+        app.buttons["editor-close"].tap()
+        XCTAssertTrue(app.staticTexts["disk-json"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["disk-json"].label, "nested=true")
+    }
+
+    func testSavingAsksNothingWhenNoGameIsInMemory() {
+        openNestedJSON()
+        turnOn(app.switches["enabled"])
+        app.buttons["save-changes"].tap()
+        XCTAssertFalse(app.buttons["Save Anyway"].waitForExistence(timeout: 2))
         app.buttons["editor-close"].tap()
         XCTAssertTrue(app.staticTexts["disk-json"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["disk-json"].label, "nested=true")

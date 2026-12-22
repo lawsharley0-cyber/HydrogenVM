@@ -62,7 +62,7 @@ targetTemplates:
       - sdk: QuartzCore.framework
       - sdk: Security.framework                    # TLS bridge for games allowed online (Bridge/TlsBridgeApple.mm)
       - sdk: GameController.framework              # On-screen GCVirtualController (VirtualController.swift)
-      - sdk: BackgroundTasks.framework             # Continued background imports (LibraryView.swift)
+      - sdk: BackgroundTasks.framework             # Continued background imports (LibraryStore.swift)
     settings:
       configs:
         Release:

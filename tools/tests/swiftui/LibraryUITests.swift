@@ -1,0 +1,207 @@
+import XCTest
+
+/// Walks through the real app, not a stand-in: library, game page, Files and Settings.
+/// .github/workflows/file-editor.yml installs the simulator build and the made-up games of
+/// make_library_fixture.py first. Each screen is attached to the results as a picture.
+@MainActor
+final class LibraryUITests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        app = XCUIApplication(bundleIdentifier: "com.lfull.HydrogenVM")
+        app.launch()
+    }
+
+    // MARK: Library and game page
+
+    func testLibraryLeadsToTheGamePageAndItsFiles() {
+        XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
+        XCTAssertTrue(button("Block Quest").exists)
+        shot("Library")
+        openGame("Sky Racer")
+        XCTAssertTrue(app.buttons["Play"].isEnabled)
+        XCTAssertTrue(app.staticTexts["To pause or quit, hold three fingers on the screen for a moment."].exists)
+        shot("Game page")
+        app.swipeUp()
+        shot("Game page, lower part")
+        app.swipeDown()
+        openFiles()
+        XCTAssertTrue(button("slot1.json").exists)
+        XCTAssertTrue(button("test.hydrogenvm.skyracer.plist").exists)
+        shot("Files")
+        back()
+        back()
+        XCTAssertTrue(button("Block Quest").waitForExistence(timeout: 5))
+    }
+
+    func testAGameThatCannotRunSaysWhy() {
+        openGame("Block Quest")
+        XCTAssertFalse(app.buttons["Play"].isEnabled)
+        let reason = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '64-bit only'")).firstMatch
+        XCTAssertTrue(reason.exists)
+        shot("Game that can't run")
+    }
+
+    func testDeletingAGameAsksFirst() {
+        XCTAssertTrue(button("Cave Diver").waitForExistence(timeout: 15))
+        button("Cave Diver").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Delete…"].waitForExistence(timeout: 5))
+        shot("Game menu")
+        app.buttons["Delete…"].tap()
+        XCTAssertTrue(app.buttons["Delete Game"].waitForExistence(timeout: 5))
+        shot("Delete game question")
+        app.buttons["Delete Game"].tap()
+        XCTAssertTrue(button("Cave Diver").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(button("Sky Racer").exists)
+    }
+
+    func testSettingsHoldsEverythingForAllGames() {
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.switches["Retry crashed games in Safe Mode"].exists)
+        shot("Settings")
+        app.swipeUp()
+        shot("Settings, lower part")
+        app.buttons["Advanced"].tap()
+        XCTAssertTrue(app.switches["Continue past missing functions"].waitForExistence(timeout: 5))
+        shot("Advanced")
+        back()
+        app.buttons["Check this iPhone"].tap()
+        XCTAssertTrue(app.buttons["Run self-test"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 5))
+    }
+
+    // MARK: Files
+
+    func testADeletedSaveComesBackFromABackup() {
+        openGame("Sky Racer")
+        openFiles()
+        app.buttons["files-back-up"].tap()
+        XCTAssertTrue(app.buttons["Restore"].firstMatch.waitForExistence(timeout: 10))
+        shot("Files with a backup")
+
+        openDocuments()
+        shot("Folder")
+        button("slots").tap()
+        XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 5))
+        button("slot1.json").swipeLeft()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Delete File"].waitForExistence(timeout: 5), "Deleting asks first.")
+        XCTAssertTrue(button("slot1.json").exists, "Nothing is gone before the answer.")
+        shot("Delete file question")
+        app.buttons["Delete File"].tap()
+        XCTAssertTrue(button("slot1.json").waitForNonExistence(timeout: 10))
+        back()
+        back()
+
+        app.buttons["Restore"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Restore Backup"].waitForExistence(timeout: 5))
+        shot("Restore question")
+        app.buttons["Restore Backup"].tap()
+        XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 10))
+        // What the restore replaced is a backup of its own.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Before a restore'")).firstMatch
+            .waitForExistence(timeout: 10))
+    }
+
+    func testResettingCanBackUpFirst() {
+        openGame("Sky Racer")
+        let reset = button("Reset game")
+        for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
+        reset.tap()
+        XCTAssertTrue(app.buttons["Back Up, Then Reset"].waitForExistence(timeout: 5))
+        shot("Reset question")
+        app.buttons["Back Up, Then Reset"].tap()
+        for _ in 0..<4 where !app.buttons["game-files"].isHittable { app.swipeDown() }
+        openFiles()
+        XCTAssertFalse(button("slot1.json").exists)
+        let backup = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Before reset'")).firstMatch
+        XCTAssertTrue(backup.waitForExistence(timeout: 10))
+        shot("Files after a reset")
+        app.buttons["Restore"].firstMatch.tap()
+        app.buttons["Restore Backup"].tap()
+        XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 10), "The backup brings the saves back.")
+    }
+
+    func testSelectingSeveralFiles() {
+        openGame("Sky Racer")
+        openFiles()
+        openDocuments()
+        app.buttons["folder-options"].tap()
+        shot("Folder menu")
+        app.buttons["Select"].tap()
+        XCTAssertTrue(app.buttons["Select all"].waitForExistence(timeout: 5))
+        app.buttons["Select all"].tap()
+        XCTAssertTrue(app.navigationBars["2 selected"].waitForExistence(timeout: 5))
+        shot("Selecting")
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Delete 2 Items"].waitForExistence(timeout: 5), "Deleting several asks first.")
+    }
+
+    func testFindingAndEditingAFile() {
+        openGame("Sky Racer")
+        openFiles()
+        let search = app.searchFields["Find a file"]
+        if !search.waitForExistence(timeout: 2) || !search.isHittable { app.swipeDown() }
+        search.tap()
+        search.typeText("SLOT1")
+        XCTAssertTrue(app.staticTexts["1 found"].waitForExistence(timeout: 10))
+        shot("Search")
+        button("slot1.json").tap()
+        XCTAssertTrue(app.buttons["save-changes"].waitForExistence(timeout: 10))
+        shot("Editor")
+        app.buttons["file-options"].tap()
+        XCTAssertTrue(app.buttons["Earlier versions"].waitForExistence(timeout: 5))
+        shot("Editor menu")
+    }
+
+    func testDarkAppearance() {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        openGame("Sky Racer")
+        shot("Dark game page")
+        openFiles()
+        shot("Dark Files")
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 5))
+        shot("Dark Settings")
+    }
+
+    // MARK: Helpers
+
+    /// A button whose label starts with `text`: rows read out their name first, then the details.
+    private func button(_ text: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+    }
+
+    private func openGame(_ name: String) {
+        XCTAssertTrue(button(name).waitForExistence(timeout: 15))
+        button(name).tap()
+        XCTAssertTrue(app.buttons["game-files"].waitForExistence(timeout: 5))
+    }
+
+    private func openFiles() {
+        app.buttons["game-files"].tap()
+        XCTAssertTrue(app.buttons["files-back-up"].waitForExistence(timeout: 5))
+        _ = app.staticTexts["Preferences"].waitForExistence(timeout: 3)   // the lists are read in the background
+    }
+
+    private func openDocuments() {
+        let place = app.buttons["files-place-documents"]
+        for _ in 0..<4 where !place.isHittable { app.swipeUp() }
+        place.tap()
+        XCTAssertTrue(button("slots").waitForExistence(timeout: 5))
+    }
+
+    private func back() { app.buttons["BackButton"].firstMatch.tap() }
+
+    private func shot(_ name: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+}

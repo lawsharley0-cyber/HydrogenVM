@@ -6,7 +6,7 @@
 
 **Architecture:** The guest binary stays unmodified. `main` already speaks loopback TCP and the login/home fixture. The missing peer messages, the M4A decoder, and earned-state persistence are the gap. The GLSL subset from local commit `65f7e0b` is superseded by `src/runtime/graphics/Shader.cpp` on `main`.
 
-**Tech stack:** C++20 engine (Clang or GCC), Python 3 unittest peers under `tools/`, SwiftUI save editor in `app/HydrogenVM/FileBrowser.swift`.
+**Tech stack:** C++20 engine (Clang or GCC), Python 3 unittest peers under `tools/`, SwiftUI save editor in `app/HydrogenVM/FileEditors.swift` (called `FileBrowser.swift` in the older notes below).
 
 ## Global constraints
 

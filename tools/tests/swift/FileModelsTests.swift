@@ -1,0 +1,162 @@
+import Foundation
+
+/// The rules behind the Files screens: what a file is, which files are saves, sorting, safe changes
+/// and backups. Compiled with FileModels.swift, SaveCatalog.swift, SaveSnapshotStore.swift and
+/// SaveCompression.swift; needs no phone.
+@main
+struct FileModelsTests {
+    nonisolated(unsafe) static var checks = 0
+
+    static func check(_ condition: Bool, _ message: String) {
+        checks += 1
+        if !condition { print("FAILED: \(message)"); exit(1) }
+    }
+
+    static func fails(_ work: () throws -> Void) -> Bool {
+        do { try work(); return false } catch { return true }
+    }
+
+    static func main() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("hvm-files-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: home) }
+
+        @discardableResult
+        func write(_ path: String, _ bytes: Data = Data("x".utf8), age: TimeInterval = 0) throws -> URL {
+            let url = home.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: url)
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000 - age)], ofItemAtPath: url.path)
+            return url
+        }
+
+        // MARK: What a file is
+        func kind(_ name: String, _ text: String) -> FileKind { FileKind.kind(extension: name, head: Data(text.utf8)) }
+        check(kind("dat", "SQLite format 3\0") == .sqlite, "a database is found by its contents")
+        check(kind("txt", "SQLite format 3\0") == .sqlite, "contents win over the extension")
+        check(kind("sav", "bplist00") == .plist, "a binary property list")
+        check(kind("sav", "<?xml version=\"1.0\"?><!DOCTYPE plist") == .plist, "an XML property list")
+        check(kind("sav", " {\"coins\": 5}") == .json, "JSON without the extension")
+        check(kind("sav", "{ not json") == .text, "a brace alone is not JSON")
+        check(kind("cfg", "a=1") == .ini && kind("", "level 3") == .text, "config and text")
+        check(FileKind.kind(extension: "sav", head: Data([0x78, 0x9C, 1, 0])) == .compressed, "zlib data")
+        check(FileKind.kind(extension: "sav", head: Data([1, 0, 0, 0])) == .binary, "plain data")
+        check(FileKind.kind(extension: "sav", head: Data()) == .text, "an empty file opens as text")
+        // The first 4096 bytes can end inside a character: 1 letter + 1365 three-byte characters = 4096.
+        let japanese = Data(("ab" + String(repeating: "あ", count: 2000)).utf8)
+        check(FileKind(url: try write("Documents/ja.sav", japanese), isDirectory: false) == .text, "long Japanese text is text")
+        check(FileKind(url: try write("Documents/bad.sav", Data([0xC3, 0x28, 0xA0, 0xA1, 0x41, 0x42])), isDirectory: false) == .binary,
+              "bytes that are no text stay data")
+        try fm.removeItem(at: home)
+
+        // MARK: Which files are saves
+        func group(_ path: String, _ kind: FileKind = .binary) -> SaveGroup? { SaveCatalog.group(path: path, kind: kind) }
+        check(group("Documents/slot1/save.dat") == .progress, "Documents")
+        check(group("Library/Application Support/game.db", .sqlite) == .progress, "Application Support")
+        check(group("Library/files/save.json", .json) == .progress, "an Android game's own folder")
+        check(group("Library/Caches/sdcard/Android/data/com.x/files/s.dat") == .progress, "an Android game's shared storage")
+        check(group("Library/Caches/sdcard/Android/obb/com.x/main.1.com.x.obb") == nil, "Android game data is no save")
+        check(group("Library/Caches/sdcard/Android/data/com.x/cache/a.dat") == nil, "an Android cache is no save")
+        check(group("Library/Caches/com.x/a.dat") == nil, "caches are no saves")
+        check(group("Library/Preferences/com.x.plist", .plist) == .preferences, "iOS preferences")
+        check(group("Library/shared_prefs/com.x.prefs", .text) == .preferences, "Android preferences")
+        check(group("Library/Keychains/hvm-keychain.plist", .plist) == .secure, "the keychain")
+        check(group("Documents/shot.png", .image) == nil && group("Documents/a.log", .text) == nil, "pictures and logs")
+        check(group("Documents/.hidden/a.dat") == nil && group("tmp/a.dat") == nil && group("save.dat") == nil, "hidden, temporary, outside")
+
+        try write("Documents/old.dat", age: 500)
+        try write("Documents/new.dat", age: 5)
+        try write("Documents/art/title.png")
+        try write("Library/Preferences/com.x.plist", Data("bplist00".utf8), age: 50)
+        try write("Library/Caches/skip.dat")
+        let saves = SaveCatalog.scan(home: home)
+        check(saves.map(\.item.name) == ["new.dat", "com.x.plist", "old.dat"], "newest first, nothing else: \(saves.map(\.item.name))")
+        check(saves[1].folder == "Library/Preferences" && saves[1].group == .preferences, "the folder is kept")
+        check(FilePlace.relativePath(of: URL(fileURLWithPath: "/private/var/a/b"), below: URL(fileURLWithPath: "/var/a")) == "b",
+              "/private and no /private are one place")
+        check(FilePlace.relativePath(of: URL(fileURLWithPath: "/Games/Birds2/x"), below: URL(fileURLWithPath: "/Games/Birds")) == "x",
+              "a folder with a longer name is another folder")
+
+        let game = home.appendingPathComponent("Birds.app", isDirectory: true)
+        func trail(_ path: String) -> String { FilePlace.trail(to: home.appendingPathComponent(path), home: home, bundle: game) }
+        check(trail("Documents/slot1") == "Documents › slot1" && trail("Birds.app/Data") == "Game contents › Data"
+              && trail("tmp") == "Temporary", "where a folder is, in words")
+
+        // MARK: Folders
+        let folder = home.appendingPathComponent("Documents", isDirectory: true)
+        try write("Documents/file10.dat", Data(count: 10), age: 20)
+        try write("Documents/file2.dat", Data(count: 900), age: 30)
+        func names(_ sort: FolderSort) throws -> [String] { FolderListing.sorted(try FolderListing.load(folder), by: sort).map(\.name) }
+        check(try names(.name) == ["art", "file2.dat", "file10.dat", "new.dat", "old.dat"], "folders first, 2 before 10")
+        check(try names(.newest) == ["art", "new.dat", "file10.dat", "file2.dat", "old.dat"], "newest first")
+        check(try Array(names(.largest).prefix(3)) == ["art", "file2.dat", "file10.dat"], "largest first")
+        check(FolderListing.search("FILE", in: [folder]).count == 2, "search ignores case")
+        check(FolderListing.search("title", in: [folder]).map(\.name) == ["title.png"], "search looks inside folders")
+        check(FolderListing.search("e", in: [folder], limit: 2).count == 2, "search stops at its limit")
+        let total = FolderListing.total(of: folder)
+        check(total == .init(files: 5, bytes: 913), "folder size: \(total)")
+
+        // MARK: Changes never replace a file
+        try FileChanges.duplicate(folder.appendingPathComponent("old.dat"))
+        try FileChanges.duplicate(folder.appendingPathComponent("old.dat"))
+        check(fm.fileExists(atPath: folder.appendingPathComponent("old copy.dat").path)
+              && fm.fileExists(atPath: folder.appendingPathComponent("old copy 2.dat").path), "copies are numbered")
+        try FileChanges.rename(folder.appendingPathComponent("old copy.dat"), to: " kept.dat ")
+        check(fm.fileExists(atPath: folder.appendingPathComponent("kept.dat").path), "rename trims spaces")
+        check(fails { try FileChanges.rename(folder.appendingPathComponent("kept.dat"), to: "new.dat") }, "rename never replaces")
+        for bad in ["", "  ", ".", "..", "a/b", "../up"] {
+            check(fails { try FileChanges.rename(folder.appendingPathComponent("kept.dat"), to: bad) }, "refused name '\(bad)'")
+        }
+        try FileChanges.copy([folder.appendingPathComponent("kept.dat")], into: folder)
+        check(fm.fileExists(atPath: folder.appendingPathComponent("kept 2.dat").path), "importing a taken name numbers it")
+        try FileChanges.newFolder("art", in: folder)
+        try FileChanges.newFile("note.txt", in: folder)
+        check(fm.fileExists(atPath: folder.appendingPathComponent("art 2").path), "a new folder never replaces one")
+        try FileChanges.delete([folder.appendingPathComponent("art 2"), folder.appendingPathComponent("note.txt")])
+        check(!fm.fileExists(atPath: folder.appendingPathComponent("art 2").path), "delete")
+
+        // MARK: Backups
+        check(SaveBackup.displayName(SaveBackup.folderName(label: "Before the boss")) == "Before the boss", "a label survives")
+        check(SaveBackup.displayName("Snapshot 1 (2026-10-29T18-22-01Z)-0A1B2C3D") == "Snapshot 1", "an older backup's name")
+        check(SaveBackup.displayName("2026-10-29T18-22-01Z-0A1B2C3D") == "Backup", "an older backup without a label")
+        check(SaveBackup.displayName("Before restore-6F9619FF-8B86-D011-B42D-00C04FC964FF") == "Before a restore", "an older safety copy")
+        check(SaveBackup.all(home: home).isEmpty, "no backups yet")
+        let backup = try SaveBackup.create(home: home)
+        try Data("changed".utf8).write(to: folder.appendingPathComponent("new.dat"))
+        try backup.restore(home: home)
+        check(try Data(contentsOf: folder.appendingPathComponent("new.dat")) == Data("x".utf8), "restore puts the save back")
+        let all = SaveBackup.all(home: home)
+        check(all.count == 2 && all.contains { $0.name == "Before a restore" }, "a restore keeps what it replaced: \(all.map(\.name))")
+        let safety = all.first { $0.name == "Before a restore" }!
+        try safety.restore(home: home)
+        check(try Data(contentsOf: folder.appendingPathComponent("new.dat")) == Data("changed".utf8), "so a restore can be undone")
+        try backup.rename(to: "Level 5")
+        check(SaveBackup.all(home: home).contains { $0.name == "Level 5" }, "rename a backup")
+        check(!SaveCatalog.scan(home: home).contains { $0.item.url.path.contains("SaveBackups") }, "backups are not listed as saves")
+
+        // MARK: An Android game's imported .obb files are part of the game, not of its saves
+        let obb = "Library/Caches/sdcard/Android/obb/com.x/main.1.com.x.obb"
+        let shared = "Library/Caches/sdcard/Android/data/com.x/files/s.dat"
+        try write(obb, Data("game".utf8))
+        try write(shared, Data("level 1".utf8))
+        func text(_ path: String) -> String? { (try? Data(contentsOf: home.appendingPathComponent(path))).map { String(decoding: $0, as: UTF8.self) } }
+        let android = try SaveBackup.create(home: home, label: "Android")
+        check(fm.fileExists(atPath: android.url.appendingPathComponent(shared).path), "a backup has the shared-storage save")
+        check(!fm.fileExists(atPath: android.url.appendingPathComponent(obb).path), "a backup leaves out the .obb")
+        try write(shared, Data("level 9".utf8))
+        try android.restore(home: home)
+        check(text(shared) == "level 1" && text(obb) == "game", "restoring keeps the .obb")
+        try write("tmp/a.dat")
+        try write("Documents/Caches/sdcard/Android/obb/a.dat")
+        try write("Documents/Library/Caches/sdcard/Android/obb/a.dat")
+        try SaveSnapshotStore.reset(home: home)
+        check(text(obb) == "game", "a reset keeps the .obb")
+        check(text(shared) == nil && text("Documents/new.dat") == nil && text("Library/Preferences/com.x.plist") == nil
+              && text("tmp/a.dat") == nil, "a reset removes the saves")
+        check(try fm.contentsOfDirectory(atPath: folder.path).isEmpty, "and everything in Documents")
+        check(SaveBackup.all(home: home).contains { $0.name == "Android" }, "a reset keeps the backups")
+        try SaveSnapshotStore.reset(home: home.appendingPathComponent("never-played"))
+
+        print("file model tests passed: \(checks) checks")
+    }
+}
