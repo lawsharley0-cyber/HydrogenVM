@@ -203,13 +203,12 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     /// failed copy never costs an older backup.
     @discardableResult
     static func automatic(home: URL) throws -> SaveBackup? {
-        let notSaved = SaveSnapshotStore.notSaved(home: home)
-        let now = saveStamps(home, leavingOut: notSaved)
+        let now = saveStamps(home, leavingOut: SaveSnapshotStore.notSaved(home: home))
         guard !now.isEmpty else { return nil }
         let last = record(home), backups = automaticOnes(home: home)
         if last.stamps == now, backups.contains(where: { $0.url.lastPathComponent == last.folders.last }) { return nil }
         let made = SaveBackup(url: folder(home: home).appendingPathComponent(folderName(label: "Automatic"), isDirectory: true), created: Date())
-        try SaveSnapshotStore.create(home: home, destination: made.url, leavingOut: notSaved)
+        try SaveSnapshotStore.create(home: home, destination: made.url, .saveOnly)
         do {
             let folders = backups.reversed().map(\.url.lastPathComponent) + [made.url.lastPathComponent]
             try JSONEncoder().encode(AutomaticRecord(folders: folders, stamps: now)).write(to: recordFile(home), options: .atomic)

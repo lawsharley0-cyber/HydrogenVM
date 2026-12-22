@@ -763,7 +763,8 @@ template <bool W> uint32_t s_copyOut(Ctx& x, GuestPtr self, GuestPtr to, uint32_
     const uint32_t size = q_size(x, self);
     checkPos(pos, size, "basic_string::copy");
     n = clip(size, pos, n);
-    if (n) std::memmove(x.mem.host(to), x.mem.host(dataOf(x, self) + pos * Text<W>::size), size_t(n) * Text<W>::size);
+    const uint64_t bytes = uint64_t(n) * Text<W>::size;
+    if (n) std::memmove(hostSpan(x, to, bytes), hostSpan(x, dataOf(x, self) + pos * Text<W>::size, bytes), size_t(bytes));
     return n;
 }
 enum class Seek { Find, RFind, FirstOf, LastOf, FirstNotOf, LastNotOf };
@@ -820,7 +821,10 @@ void ws_checkLength(Ctx& x, GuestPtr self, uint32_t n1, uint32_t n2, GuestPtr wh
 template <bool W> uint32_t s_disjunct(Ctx& x, GuestPtr self, GuestPtr s) { const uint32_t d = dataOf(x, self); return s < d || d + q_size(x, self) * Text<W>::size < s; }
 uint32_t s_setData(Ctx& x, GuestPtr self, GuestPtr data) { x.mem.write<uint32_t>(self, data); return data; }
 template <bool W> void s_leak(Ctx& x, GuestPtr self) { Text<W>::leak(x, self); }
-template <bool W> void s_move(Ctx& x, GuestPtr to, GuestPtr from, uint32_t n) { if (n) std::memmove(x.mem.host(to), x.mem.host(from), size_t(n) * Text<W>::size); }
+template <bool W> void s_move(Ctx& x, GuestPtr to, GuestPtr from, uint32_t n) {
+    const uint64_t bytes = uint64_t(n) * Text<W>::size;
+    if (n) std::memmove(hostSpan(x, to, bytes), hostSpan(x, from, bytes), size_t(bytes));
+}
 template <bool W> void s_fill(Ctx& x, GuestPtr to, uint32_t n, uint32_t c) {
     for (uint32_t i = 0; i < n; ++i) { if (W) x.mem.write<uint32_t>(to + i * 4, c); else x.mem.write<uint8_t>(to + i, uint8_t(c)); }
 }

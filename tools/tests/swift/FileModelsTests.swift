@@ -203,6 +203,16 @@ struct FileModelsTests {
         try mine.restore(home: played)
         check(try fm.contentsOfDirectory(atPath: played.appendingPathComponent("Library/Caches/pictures").path).sorted() == ["a.png", "b.png"]
               && !fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/newer").path), "a backup's own caches replace the present ones")
+        // Which of the two a backup is doesn't depend on whether the game had caches when it was made.
+        try fm.removeItem(at: played.appendingPathComponent("Library/Caches"))
+        let mineWithout = try SaveBackup.create(home: played, label: "No caches yet")
+        try save("Documents/game.sav", "level 10", day: 10)
+        guard let without = try SaveBackup.automatic(home: played) else { print("FAILED: a backup without caches"); exit(1) }
+        try save("Library/Caches/later/e.png", "later", day: 10)
+        try without.restore(home: played)
+        check(fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/later/e.png").path), "an automatic backup never takes the caches away")
+        try mineWithout.restore(home: played)
+        check(!fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/later").path), "the player's own puts back that there were none")
         // The player's own backups never make room, whatever the player calls them.
         try fm.setAttributes([.creationDate: Date(timeIntervalSince1970: 1), .modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: SaveBackup.create(home: played, label: "Automatic").url.path)
         try SaveBackup.create(home: played, label: "Mine").rename(to: " Automatic ")

@@ -40,6 +40,10 @@ struct Ctx {
     Memory::GuestArena& mem;
 };
 
+// Host memory for `n` guest bytes, for a copy the host makes at once. A page the game may not touch faults by
+// itself, but past the last address there is no page: that is checked here, and is a fault in the game.
+uint8_t* hostSpan(Ctx& x, uint32_t p, uint64_t n);
+
 // Sequential reader over a guest argument list: either the call's own
 // registers + stack (starting at a word index), or a va_list in memory.
 class ArgReader {

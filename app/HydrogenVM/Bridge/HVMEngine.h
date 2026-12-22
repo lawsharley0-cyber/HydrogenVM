@@ -90,6 +90,9 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 /// Runs on the game's thread before the game does, e.g. to back up its save. The player can leave
 /// meanwhile, as during loading. Called once; takes effect at start.
 @property (nonatomic, copy, nullable) void (^beforeLaunch)(void);
+/// Runs on the game's thread once the game is gone, however it ended. Unlike onExit it also runs when nothing
+/// holds on to this session any more, as after the player closed the game's screen.
+@property (nonatomic, copy, nullable) void (^afterExit)(void);
 @property (nonatomic, copy, nullable) void (^onFrame)(CGImageRef image);
 /// The layer that shows the guest's OpenGL ES drawable when it renders on the GPU
 /// (useGPU). onFrame images are then an overlay with a transparent hole over it.

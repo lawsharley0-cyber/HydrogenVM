@@ -99,7 +99,12 @@ feeds them bad mods and shows that the game and its save stay byte for byte the 
 - A plain `.zip` without a `mod.json` works too, as long as its files match the game's by path, or by a
   name that exists only once.
 - The copy is made when a switch changes, not when the game starts, so starting stays fast. After a game
-  update, or an edit of the game's own files, the mods are off until the player applies them again.
+  update, or an edit of the game's own files, the mods are off until the player applies them again. A mod that
+  no longer fits can be switched off or removed on its own, also when several don't fit.
+- A mod's file can replace a file or be a new one. It never takes the place of a folder or a link of the game.
+- "Start Over" copies the real save first and only then lets go of the modded one, so an interruption loses
+  neither. It is refused while the modded game runs.
+- Android data (`.obb`) that is imported later reaches the modded copy when it next starts.
 - One file may be up to 500 MB, all together 2 GB and 20,000 files.
 - A mod with `options` is refused as "needs a newer version": choices are not built yet.
 - Unity games on Android read their files from `base.apk`, which a mod can't replace, so mods can't change
@@ -129,7 +134,8 @@ it off brings back the original, and the original save is byte-for-byte unchange
   while the speed is not 1x.
 - **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches, recordings
   and Android game data, keeps the last five, and never removes a backup the player made or renamed. Restoring
-  one leaves alone whatever it left out. A modded copy's own save has no automatic backup yet.
+  one leaves alone whatever it left out; a backup the player made has the game's caches, and brings those
+  back. A modded copy's own save has no automatic backup yet.
 - **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution. Not researched yet.
 - **Achievements** need a list per game that someone has to write. Not worth it until the library is steady.
 

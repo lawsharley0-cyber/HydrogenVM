@@ -31,6 +31,7 @@ struct ModInfo: Codable, Equatable, Sendable {
 
 enum ModError: LocalizedError, Equatable {
     case notAZip, damaged, unsafePath(String), tooLarge, program(String), wrongGame(String), wrongVersion(String), nothingFits, tooNew, outdated(String)
+    case notAFile(String), playing
 
     var errorDescription: String? {
         switch self {
@@ -44,6 +45,8 @@ enum ModError: LocalizedError, Equatable {
         case .nothingFits: "None of the files in this .zip belong to this game."
         case .tooNew: "This mod needs a newer version of HydrogenVM."
         case .outdated(let name): "\u{201C}\(name)\u{201D} was made for another version of this game. Switch it off to use the other mods."
+        case .notAFile(let path): "This mod puts a file where the game has a folder or a link (\(path))."
+        case .playing: "The game is running, so its save was left as it is. Close the game first."
         }
     }
 }
@@ -132,13 +135,14 @@ struct ZipReader {
 enum ModPackage {
     /// Checks a .zip against the game and unpacks what fits into `folder`, laid out as in the game's
     /// folder. Nothing is left behind when it throws.
-    static func unpack(_ zip: URL, for bundle: URL, gameID: String, gameVersion: String, into folder: URL) throws -> (info: ModInfo, versions: [String]?, files: Int, skipped: Int) {
+    static func unpack(_ zip: URL, for bundle: URL, gameID: String, into folder: URL) throws -> (info: ModInfo, versions: [String]?, files: Int, skipped: Int) {
         let reader = try ZipReader(url: zip)
         // Extra folders that macOS adds.
         let entries = reader.entries.filter { !$0.path.hasPrefix("__MACOSX/") && !$0.path.hasSuffix(".DS_Store") }
         for entry in entries { try checkPath(entry) }
         guard !entries.isEmpty else { throw ModError.nothingFits }
 
+        let game = GameFolder(bundle: bundle)
         // Everything may lie in one outer folder, as it does when a folder was zipped.
         let manifestEntry = entries.filter { ($0.path as NSString).lastPathComponent == "mod.json" }.min { $0.path.count < $1.path.count }
         var root = manifestEntry.map { ($0.path as NSString).deletingLastPathComponent } ?? ""
@@ -149,19 +153,19 @@ enum ModPackage {
             manifest = read
             guard (manifest.schema ?? 1) <= 1, (manifest.options ?? []).isEmpty else { throw ModError.tooNew }
             if let id = manifest.game?.id, id != gameID { throw ModError.wrongGame(id) }
-            if let versions = manifest.game?.versions, !versions.isEmpty, !versions.contains(gameVersion) {
+            if let versions = manifest.game?.versions, !versions.isEmpty, !versions.contains(game.version) {
                 throw ModError.wrongVersion(versions.joined(separator: ", "))
             }
             let files = (manifest.files ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             if !files.isEmpty { root = root.isEmpty ? files : root + "/" + files }
         }
 
-        let game = GameFolder(bundle: bundle)
         var plan: [(ZipReader.Entry, String)] = [], skipped = 0
         for entry in entries where entry != manifestEntry {
             let path = root.isEmpty ? entry.path : entry.path.hasPrefix(root + "/") ? String(entry.path.dropFirst(root.count + 1)) : nil
             guard let path, let target = game.place(for: path, named: manifestEntry != nil) else { skipped += 1; continue }
             if game.isProtected(target) { throw ModError.program(target) }
+            guard GameFolder.takesFile(bundle.appendingPathComponent(target)) else { throw ModError.notAFile(target) }
             plan.append((entry, target))
         }
         guard !plan.isEmpty else { throw ModError.nothingFits }
@@ -202,6 +206,8 @@ enum ModPackage {
 
 /// Where a mod's file belongs in the game, and which files no mod may replace.
 struct GameFolder {
+    /// The version of the game that is installed now, as the app shows it.
+    let version: String
     private let executable: String?
     private let files: Set<String>
     private let byName: [String: [String]]
@@ -214,6 +220,7 @@ struct GameFolder {
         let info = (try? Data(contentsOf: bundle.appendingPathComponent("Info.plist")))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
         executable = info?["CFBundleExecutable"] as? String
+        version = info?["CFBundleShortVersionString"] as? String ?? info?["CFBundleVersion"] as? String ?? ""
         var files: Set<String> = [], byName: [String: [String]] = [:], byLowerCase: [String: [String]] = [:]
         FolderWalk.files(below: bundle) { path, _ in
             files.insert(path)
@@ -241,6 +248,12 @@ struct GameFolder {
         }
         let same = byName[(path as NSString).lastPathComponent] ?? []
         return same.count == 1 ? same[0] : nil
+    }
+
+    /// Whether a file can go here: nothing is here yet, or a file is. Replacing a folder would take away all that is in it.
+    static func takesFile(_ url: URL) -> Bool {
+        let type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
+        return type == nil || type == .typeRegular
     }
 
     /// The program, its libraries and signature, and the file that says what the game is.

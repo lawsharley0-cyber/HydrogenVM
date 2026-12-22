@@ -4,12 +4,15 @@
 #include "runtime/Process.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <tuple>
+#include <unistd.h>
 #include <vector>
 
 using namespace Hydrogen;
@@ -538,6 +541,9 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         check(sax("<a xmlns='urn:1'><b xmlns='urn:2'/></a>") == 0 && events == "[/b|urn:2][/a|urn:1]" && !c.missing, "also for a handler that only wants the ends");
         m.write<uint32_t>(handler + 30 * 4, 0);
         m.write<uint32_t>(handler + 27 * 4, 0);
+        // libxml2 2.9.14 answers 42 for a name given twice, and nothing against two prefixes of one namespace.
+        check(sax("<r a='1' b='2' a='3'/>") == 42 && events.empty() && sax("<r xmlns:p='u' xmlns:p='u'/>") == 42 && sax("<r><b a='1' a='2'>x</b><c/>y</r>") == 42 && events == "<r>xy" &&
+              c.u("_xmlParseDoc", {c.text("<r a='1' a='2'/>")}) == 0 && sax("<r xmlns:p='u' xmlns:q='u' p:a='1' q:a='2'/>") == 0 && !c.missing, "an attribute given twice is an error");
 
         // References. Every number and text here is what libxml2 2.9.14 answers.
         bool numbers = true;
@@ -567,7 +573,10 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
     }
     {
         // Memory that ends past the last address: the game's own mistake, so a fault in the game and not in HydrogenVM.
-        const uint32_t end = 0xFFFFFFF8u, small = c.mem(64);
+        // The last page itself can be used here, so that nothing but the end is wrong.
+        const uint32_t end = 0xFFFFFFF8u, small = c.mem(64), lastPage = 0xFFFFF000u;
+        const bool wasMapped = m.isMapped(lastPage);
+        if (!wasMapped) m.map(lastPage, 0x1000);
         const auto faults = [&](const char* name, const std::vector<uint32_t>& args) {
             try { c.u(name, args); } catch (const CPU::GuestFault& f) { return f.exit == CPU::Exit::MemFault; }
             return false;
@@ -576,7 +585,59 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
               faults("_uuid_compare", {end, small}) && faults("_uuid_is_null", {end}) && faults("_memset_pattern8", {small, end + 4, 16}) &&
               faults("_wcpcpy", {end, c.wide("abcdef")}) && !c.missing,
               "memory past the last address is a guest fault");
+        const std::string ws = "SbIwSt11char_traitsIwESaIwEE";
+        const uint32_t text = c.mem(4);
+        c.u(("__ZN" + ws + "C1EPKwRKS1_").c_str(), {text, c.wide("abcdef"), 0});
+        check(faults(("__ZN" + ws + "7_M_moveEPwPKwm").c_str(), {end, small, 8}) && faults(("__ZN" + ws + "7_M_moveEPwPKwm").c_str(), {small, end, 8}) &&
+              faults(("__ZNK" + ws + "4copyEPwmm").c_str(), {text, end, 6, 0}) && faults("__ZNSs7_M_moveEPcPKcm", {end, small, 32}) &&
+              faults("_xmlSAXUserParseMemory", {small, 0, end, 32}) && faults("_xmlParseMemory", {end, 32}) && faults("_xmlReadMemory", {end, 32, 0, 0, 0}) &&
+              faults("_xmlStrndup", {end, 32}) && !c.missing, "also for a wide string and an XML text");
+        if (!wasMapped) m.unmap(lastPage, 0x1000);
+
+        // The last bytes of what the game may read: a function with a length looks at no more than that.
+        const uint32_t pages = c.u("_mmap", {0, 8192, 3, 0x1002, uint32_t(-1), 0, 0}), last = pages + 4095;
+        c.u("_mprotect", {pages + 4096, 4096, 0});
+        m.write<uint8_t>(last - 1, 0); m.write<uint8_t>(last, 'A');
+        bool inside = false;
+        try {
+            const uint32_t copy = c.u("_xmlStrndup", {last - 1, 2});
+            inside = c.i("_xmlStrncmp", {last, c.text("Abc"), 1}) == 0 && c.i("_xmlStrncasecmp", {c.text("abc"), last, 1}) == 0 &&
+                     c.i("_xmlStrncmp", {c.text("Abc"), c.text("Abd"), 3}) < 0 && c.i("_xmlStrcasecmp", {c.text("ABC"), c.text("ab")}) > 0 &&
+                     m.read<uint8_t>(copy) == 0 && m.read<uint8_t>(copy + 1) == 'A' && m.read<uint8_t>(copy + 2) == 0;
+        } catch (const CPU::GuestFault& f) { std::printf("    %s\n", f.what()); }
+        c.u("_munmap", {pages, 8192});
+        check(inside && !c.missing, "xmlStrncmp, xmlStrncasecmp and xmlStrndup read as many bytes as they are told");
         c.missing = false;
+    }
+    {
+        // No memory left: nothing the game had is lost, and qsort, which can't fail, still sorts. In a process of its
+        // own, as a heap that was full once stays mapped, and other checks need an address that isn't.
+        ProcessConfig cfg;
+        cfg.homePath = "/tmp/hvm_full_" + std::to_string(getpid());
+        {
+            Process full(cfg);
+            CPU::Cpu cpu2;
+            Libc f{full, cpu2};
+            auto& fm = full.mem();
+            const uint32_t compare = f.mem(20), count = 300, width = 1000, records = f.mem(count * width), first = f.text(std::string(300000, 'a')), more = f.text("b");
+            fm.write<uint32_t>(compare + 12, full.registerHostFunction("compare block", [](Ctx& x) {
+                const uint32_t l = x.mem.read<uint32_t>(x.cpu.r[1]), r = x.mem.read<uint32_t>(x.cpu.r[2]);
+                x.cpu.r[0] = l < r ? uint32_t(-1) : l > r;
+            }));
+            for (uint32_t k = 0; k < count; ++k) for (uint32_t at : {0u, width - 4}) fm.write<uint32_t>(records + k * width + at, (k * 7919) % count);
+            std::vector<uint32_t> all;
+            for (uint32_t size = 256u << 20; size >= 1u << 16; size /= 2) while (const uint32_t a = full.heap().alloc(size)) all.push_back(a);
+            const bool none = !full.heap().alloc(count * width);
+            f.call("_qsort_b", {records, count, width, compare});
+            const bool same = f.u("_xmlStrcat", {first, more}) == first;
+            const uint32_t length = full.heap().blockSize(first) ? f.u("_strlen", {first}) : 0;
+            for (const uint32_t a : all) full.heap().free(a);
+            bool order = true;
+            for (uint32_t k = 0; k < count; ++k) for (uint32_t at : {0u, width - 4}) order &= fm.read<uint32_t>(records + k * width + at) == k;
+            check(none && order && !f.missing, "qsort_b sorts without memory for a copy");
+            check(none && same && length == 300000 && f.u("_strlen", {f.u("_xmlStrcat", {first, more})}) == 300001 && !f.missing, "xmlStrcat without memory leaves the first text as it was");
+        }
+        std::filesystem::remove_all(cfg.homePath);
     }
     {
         // A text in the current character set, the wide forms, and lines that stay until the next one of the same file.
@@ -594,18 +655,21 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         const bool latin = c.i("_fputwc", {0xE9, fp}) == 0xE9;
         m.write<uint32_t>(c.u("___error", {}), 0);
         const bool euro = c.i("_fputwc", {0x20AC, fp}) == -1 && m.read<int32_t>(c.u("___error", {})) == 92 && c.i("_fputws", {c.wide("ab"), fp}) >= 0;
+        const uint32_t odd = c.wide("cd?");
+        m.write<uint32_t>(odd + 8, 0x20AC);
+        const bool none = c.i("_fputws", {odd, fp}) == -1;   // Darwin converts the text before it writes any of it
         c.u("_fclose", {fp});
-        check(content(one) == "\xE9" "ab" && latin && euro && !c.missing, "fpurge drops what was not written yet; a wide character that is no byte can't be written");
+        check(content(one) == "\xE9" "ab" && latin && euro && none && !c.missing, "fpurge drops what was not written yet; a wide character that is no byte can't be written");
 
         fp = c.u("_fopen", {one, write}); c.u("_fputs", {c.text("first\nsecond\n"), fp}); c.u("_fclose", {fp});
         fp = c.u("_fopen", {two, write}); c.u("_fputs", {c.text("other\n"), fp}); c.u("_fclose", {fp});
-        const uint32_t a = c.u("_fopen", {one, read}), b = c.u("_fopen", {two, read});
         const auto blocks = p.heap().stats().liveBlocks;
+        const uint32_t a = c.u("_fopen", {one, read}), b = c.u("_fopen", {two, read});
         const uint32_t lineA = c.u("_fgetln", {a, length}), lengthA = m.read<uint32_t>(length), lineB = c.u("_fgetln", {b, length});
         const bool both = lineA && lineB && lineA != lineB && lengthA == 6 && std::memcmp(m.host(lineA), "first\n", 6) == 0 && std::memcmp(m.host(lineB), "other\n", 6) == 0;
         check(both && c.i("_ungetwc", {0x20AC, a}) == -1 && !c.missing, "fgetln keeps a line for each file");
         c.u("_fclose", {a}); c.u("_fclose", {b});
-        check(p.heap().stats().liveBlocks <= blocks, "and gives its memory back when the file is closed");
+        check(p.heap().stats().liveBlocks == blocks, "and gives its memory back when the file is closed");
         std::filesystem::remove(p.hostPath(folder + "/one.txt")); std::filesystem::remove(p.hostPath(folder + "/two.txt"));
         c.missing = false;
     }
@@ -647,18 +711,52 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         };
         check(putBack(8, 'a') == "a" && putBack(8, 'z') == "bad" && putBack(8 | 16, 'z') == "z" && !c.missing, "putback of another character needs a buffer for writing");
 
+        const auto live = [&] { return p.heap().stats().liveBlocks; };
+        const auto grow = [&](uint32_t ios, uint32_t slot, uint32_t value) { const uint32_t cell = c.u("__ZNSt8ios_base13_M_grow_wordsEib", {ios, slot, 1}); m.write<uint32_t>(cell + 4, value); return cell; };
+        const auto badFrees = p.heap().stats().badFrees;
         const uint32_t in = input("ab", 8);
-        const auto before = p.heap().stats();
-        const uint32_t cell = c.u("__ZNSt8ios_base13_M_grow_wordsEib", {in + 8, 40, 1});
-        m.write<uint32_t>(cell + 4, 7);
+        auto before = live();
+        grow(in + 8, 40, 7);
+        const bool grown = live() == before + 1;
         c.u("__ZNSiD1Ev", {in});
+        check(grown && live() == before && !c.missing, "a stream's iword() values go with the stream");
         c.u("__ZNSt8ios_baseD2Ev", {in + 8});
-        const uint32_t alone = c.mem(136);
-        c.u("__ZNSt8ios_baseC2Ev", {alone});
-        c.u("__ZNSt8ios_base13_M_grow_wordsEib", {alone, 40, 1});
+        const uint32_t alone = c.mem(136), base = c.mem(136);
+        c.u("__ZNSt8ios_baseC2Ev", {alone}); c.u("__ZNSt8ios_baseC2Ev", {base});
+        grow(alone, 40, 1); grow(base, 40, 1);
+        c.u("__ZNSt8ios_baseD2Ev", {base});
         c.u("__ZNSt9basic_iosIcSt11char_traitsIcEED0Ev", {alone});   // delete
-        const auto after = p.heap().stats();
-        check(after.liveBlocks == before.liveBlocks && after.badFrees == before.badFrees && !c.missing, "a stream's iword() values go with the stream, once");
+        check(live() == before + 1 && !c.missing, "and with the parts of one");   // `base` itself is left
+        // delete, by the stream itself and by its other parts
+        const std::string sb = "EPSt15basic_streambufIc" + t + "E";
+        bool deleted = true;
+        for (const auto& [name, ctor, ios, part] : std::vector<std::tuple<const char*, std::string, uint32_t, uint32_t>>{
+                 {"__ZNSiD0Ev", "__ZNSiC1" + sb, 8, 0}, {"__ZTv0_n12_NSiD0Ev", "__ZNSiC1" + sb, 8, 8}, {"__ZNSoD0Ev", "__ZNSoC1" + sb, 4, 0},
+                 {"__ZTv0_n12_NSoD0Ev", "__ZNSoC1" + sb, 4, 4}, {"__ZNSdD0Ev", "__ZNSdC1" + sb, 12, 0}, {"__ZThn8_NSdD0Ev", "__ZNSdC1" + sb, 12, 8}}) {
+            before = live();
+            const uint32_t s = c.mem(160);
+            c.u(ctor.c_str(), {s, 0});
+            grow(s + ios, 40, 1);
+            const auto had = live();
+            c.u(name, {s + part});
+            if (had != before + 2 || live() != before) { std::printf("    %s: %lld blocks, then %lld\n", name, (long long)(had - before), (long long)(live() - before)); deleted = false; }
+        }
+        check(deleted && !c.missing, "also when it is deleted");
+        // copyfmt() takes the values along, into storage of its own.
+        before = live();
+        const uint32_t from = c.mem(160), to = c.mem(160), small = c.mem(160);
+        for (const uint32_t s : {from, to, small}) c.u(("__ZNSiC1" + sb).c_str(), {s, 0});
+        grow(from + 8, 20, 77); grow(to + 8, 60, 5);
+        m.write<uint32_t>(m.read<uint32_t>(small + 8 + 104) + 3 * 8 + 4, 33);
+        const std::string copyfmt = "__ZNSt9basic_iosIc" + t + "E7copyfmtERKS2_";
+        const auto word = [&](uint32_t s, uint32_t slot) { return m.read<uint32_t>(s + 8 + 100) > slot ? m.read<uint32_t>(m.read<uint32_t>(s + 8 + 104) + slot * 8 + 4) : 0; };
+        c.u(copyfmt.c_str(), {to + 8, from + 8});
+        c.u(copyfmt.c_str(), {to + 8, to + 8});
+        const bool taken = word(to, 20) == 77 && word(to, 60) == 0 && m.read<uint32_t>(to + 8 + 104) != m.read<uint32_t>(from + 8 + 104);
+        c.u(copyfmt.c_str(), {from + 8, small + 8});
+        const bool shrunk = word(from, 3) == 33 && word(from, 20) == 0 && m.read<uint32_t>(from + 8 + 104) == from + 8 + 36 && word(to, 20) == 77;
+        for (const uint32_t s : {from, to, small}) c.u("__ZNSiD0Ev", {s});
+        check(taken && shrunk && live() == before && p.heap().stats().badFrees == badFrees && !c.missing, "copyfmt copies the iword() values, and nothing is freed twice");
 
         // begin() marks a string as not to be shared; it still has to be freed.
         const uint32_t s = c.mem(4), w = c.mem(4), wide = c.wide("a wide text"), text = c.text("a text longer than any inline buffer");
@@ -687,11 +785,22 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         double rem; std::memcpy(&rem, &r, 8);
         check(rem == std::remainder(1.7e308, 1e308) && m.read<int32_t>(q) == 2 && !c.missing, "remquo of the largest numbers");
 
-        const uint32_t id = c.mem(16);
-        c.u("_uuid_generate_time", {id});
-        const auto big = [&](uint32_t at, uint32_t n) { uint64_t v = 0; for (uint32_t k = 0; k < n; ++k) v = v << 8 | m.read<uint8_t>(id + at + k); return v; };
-        const int64_t ticks = int64_t((big(6, 2) & 0xFFF) << 48 | big(4, 2) << 32 | big(0, 4)) - 0x01B21DD213814000ll;
-        check(std::llabs(ticks - int64_t(p.wallNowNs() / 100)) < 20000000 && !c.missing, "uuid_generate_time tells the session's time");
+        // A recording that is played back has its own time. Here that is ten days from now: ids never go back in time,
+        // and this process has made some already.
+        const std::string recording = "/tmp/hvm_uuid_" + std::to_string(getpid()) + ".hvmrec";
+        const int64_t then = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 864'000'000'000'000LL;
+        std::ofstream(recording) << "HVMREC 1 seed=1 wall=" << then << " app=Test.app\n";
+        int64_t ticks = 0;
+        {
+            Session replay;
+            replay.startReplay(recording);
+            const uint32_t id = c.mem(16);
+            c.u("_uuid_generate_time", {id});
+            const auto big = [&](uint32_t at, uint32_t n) { uint64_t v = 0; for (uint32_t k = 0; k < n; ++k) v = v << 8 | m.read<uint8_t>(id + at + k); return v; };
+            ticks = int64_t((big(6, 2) & 0xFFF) << 48 | big(4, 2) << 32 | big(0, 4)) - 0x01B21DD213814000ll;
+        }
+        std::filesystem::remove(recording);
+        check(std::llabs(ticks - then / 100) < 100'000'000 && !c.missing, "uuid_generate_time tells the session's time");
         c.missing = false;
     }
 }

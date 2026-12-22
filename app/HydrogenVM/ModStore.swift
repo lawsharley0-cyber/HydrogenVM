@@ -11,13 +11,14 @@ struct Mod: Codable, Identifiable, Equatable, Sendable {
 
 /// A game's mods, kept in `Mods` next to the game:
 ///
-///     Mods/list.json                   the mods, in order, which are on, and which copy was made from them
+///     Mods/list.json                   the mods, in order, which are on, and the copy and the save that go with them
 ///     Mods/packages/<id>/              a mod's files, laid out as in the game's folder
 ///     Mods/games/<copy>/<Game>.app     a copy of the game with the mods that are on
-///     Mods/home/                       the modded game's own Documents and Library
+///     Mods/homes/<save>/               the modded game's own Documents and Library
 ///
-/// The game and its saves are only ever read. Every change makes a new copy, and counts from the moment the list
-/// names it: whatever fails or is interrupted before that leaves the old list with the old copy. When the game's own
+/// The game and its saves are only ever read. Every change makes a new copy (starting the save over: a new save), and
+/// counts from the moment the list names it: whatever fails or is interrupted before that leaves the old list with
+/// what it names. Folders that the list doesn't name are deleted, but never those of a running game. When the game's own
 /// files change (an update, or an edit under Files & Saves), the copy no longer fits: the original starts until the
 /// player applies the mods again. The copy costs no storage on iOS (APFS clones a file until one of the two changes),
 /// and is made when the player changes a switch, not when a game starts.
@@ -25,9 +26,8 @@ struct ModStore: Sendable {
     let home: URL
     let bundle: URL
     let gameID: String
-    let gameVersion: String
 
-    private struct List: Codable { var mods: [Mod] = []; var built: String?; var copy: String? }
+    private struct List: Codable { var mods: [Mod] = []; var built: String?; var copy: String?; var home: String? }
 
     private var root: URL { home.appendingPathComponent("Mods", isDirectory: true) }
     private var listFile: URL { root.appendingPathComponent("list.json") }
@@ -35,14 +35,20 @@ struct ModStore: Sendable {
     private func game(_ copy: String) -> URL {
         games.appendingPathComponent(copy, isDirectory: true).appendingPathComponent(bundle.lastPathComponent, isDirectory: true)
     }
-    var moddedHome: URL { root.appendingPathComponent("home", isDirectory: true) }
+    private var homes: URL { root.appendingPathComponent("homes", isDirectory: true) }
+    private func existingHome(_ list: List) -> URL? {
+        list.home.map { homes.appendingPathComponent($0, isDirectory: true) }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+    }
+    /// The modded game's own save, once it has one.
+    var moddedHome: URL? { existingHome(read()) }
     func package(_ mod: Mod) -> URL { root.appendingPathComponent("packages", isDirectory: true).appendingPathComponent(mod.id, isDirectory: true) }
 
     /// One change at a time, from reading the list to writing it: two pages can show the same game.
     private static let changing = NSLock()
-    /// The copy that the game on screen runs from. It is not deleted, whatever is changed meanwhile.
+    /// What games run from now. It is neither deleted nor replaced, whatever is changed meanwhile. A game that was
+    /// closed is still saving for a moment, while the player may already start it again.
     private static let runningLock = NSLock()
-    nonisolated(unsafe) private static var running: String?
+    nonisolated(unsafe) private static var running: [Launch] = []
 
     private func read() -> List { (try? JSONDecoder().decode(List.self, from: Data(contentsOf: listFile))) ?? List() }
     private func write(_ list: List) throws {
@@ -68,20 +74,30 @@ struct ModStore: Sendable {
         return (["\(count)/\(stamp)"] + mods.filter(\.isOn).map(\.id)).joined(separator: "\n")
     }
 
-    struct Launch: Sendable { let bundle: URL, home: URL, mods: [String] }
+    struct Launch: Sendable {
+        let bundle: URL, home: URL, mods: [String]
+        fileprivate let id = UUID()
+        fileprivate var copyName: String { bundle.deletingLastPathComponent().lastPathComponent }
+        fileprivate var homeName: String { home.lastPathComponent }
+    }
 
     /// Where to start the game from: the modded copy and its own saves, or nil for the original.
     var launch: Launch? {
-        let list = read(), fm = FileManager.default
-        guard list.mods.contains(where: \.isOn), let copy = list.copy, list.built == recipe(list.mods),
-              fm.fileExists(atPath: game(copy).path), fm.fileExists(atPath: moddedHome.path) else { return nil }
-        return Launch(bundle: game(copy), home: moddedHome, mods: list.mods.filter(\.isOn).map(\.info.name))
+        let list = read()
+        guard list.mods.contains(where: \.isOn), let copy = list.copy, let home = existingHome(list), list.built == recipe(list.mods),
+              FileManager.default.fileExists(atPath: game(copy).path) else { return nil }
+        return Launch(bundle: game(copy), home: home, mods: list.mods.filter(\.isOn).map(\.info.name))
     }
 
-    /// The game starts from this copy, or from the original.
-    static func started(_ launch: Launch?) {
-        runningLock.withLock { running = launch?.bundle.deletingLastPathComponent().lastPathComponent }
+    /// The game starts now, from this. Until `ended`, its folders stay as they are.
+    func start() -> Launch? {
+        Self.runningLock.withLock {
+            let launch = launch
+            if let launch { Self.running.append(launch) }
+            return launch
+        }
     }
+    static func ended(_ launch: Launch?) { runningLock.withLock { running.removeAll { $0.id == launch?.id } } }
 
     /// Mods are on but the copy no longer fits, because the game was updated or its files were edited since.
     var needsRebuild: Bool { mods.contains(where: \.isOn) && launch == nil }
@@ -91,7 +107,7 @@ struct ModStore: Sendable {
     func add(_ zip: URL) throws -> (mod: Mod, skipped: Int) {
         let id = UUID().uuidString
         let folder = root.appendingPathComponent("packages", isDirectory: true).appendingPathComponent(id, isDirectory: true)
-        let result = try ModPackage.unpack(zip, for: bundle, gameID: gameID, gameVersion: gameVersion, into: folder)
+        let result = try ModPackage.unpack(zip, for: bundle, gameID: gameID, into: folder)
         let mod = Mod(id: id, info: result.info, versions: result.versions, isOn: false, files: result.files)
         do {
             try Self.changing.withLock {
@@ -104,7 +120,7 @@ struct ModStore: Sendable {
     }
 
     func setOn(_ isOn: Bool, _ mod: Mod) throws {
-        try change { list in
+        try change(takingOff: !isOn) { list in
             guard let index = list.firstIndex(where: { $0.id == mod.id }) else { return }
             list[index].isOn = isOn
         }
@@ -118,25 +134,28 @@ struct ModStore: Sendable {
     }
 
     func remove(_ mod: Mod) throws {
-        try change { $0.removeAll { $0.id == mod.id } }
+        try change(takingOff: true) { $0.removeAll { $0.id == mod.id } }
         try? FileManager.default.removeItem(at: package(mod))
     }
 
     func rebuild() throws { try change { _ in } }
 
-    /// The modded game starts over from the original game's current save. The old one goes when the new one is ready.
+    /// The modded game starts over from the original game's current save. The old one goes when the list names the new one.
     func resetSave() throws {
         try Self.changing.withLock {
-            let fm = FileManager.default
-            let new = root.appendingPathComponent(".home-\(UUID().uuidString)"), old = root.appendingPathComponent(".old-\(UUID().uuidString)")
-            try SaveSnapshotStore.create(home: home, destination: new, leavingOut: [])
-            defer { for folder in [new, old] { try? fm.removeItem(at: folder) } }
-            let hadOne = fm.fileExists(atPath: moddedHome.path)
-            if hadOne { try fm.moveItem(at: moddedHome, to: old) }
-            do { try fm.moveItem(at: new, to: moddedHome) } catch {
-                if hadOne { try? fm.moveItem(at: old, to: moddedHome) }
-                throw error
-            }
+            let new = UUID().uuidString
+            var list = read()
+            let old = list.home
+            list.home = new
+            do {
+                try SaveSnapshotStore.create(home: home, destination: homes.appendingPathComponent(new), .everything)
+                // A game that was started meanwhile plays on in the old save, so that one stays.
+                try Self.runningLock.withLock {
+                    if let old, Self.running.contains(where: { $0.homeName == old }) { throw ModError.playing }
+                    try write(list)
+                }
+            } catch { try? FileManager.default.removeItem(at: homes.appendingPathComponent(new)); throw error }
+            removeAll(but: list)
         }
     }
 
@@ -147,30 +166,38 @@ struct ModStore: Sendable {
         return owners.filter { $0.value.count > 1 }.map { ($0.key, $0.value) }.sorted { $0.0 < $1.0 }
     }
 
-    private func change(_ edit: (inout [Mod]) -> Void) throws {
+    /// `takingOff`: the change only takes a mod away. That works even while another mod doesn't fit the updated game (two
+    /// such mods would keep each other on). The original starts until the rest can be applied.
+    private func change(takingOff: Bool = false, _ edit: (inout [Mod]) -> Void) throws {
         try Self.changing.withLock {
-            let fm = FileManager.default
+            let fm = FileManager.default, new = UUID().uuidString
             var list = read()
-            removeOld(but: list.copy)
             edit(&list.mods)
-            guard list.mods.contains(where: \.isOn) else {
-                (list.built, list.copy) = (nil, nil)
-                return try write(list)
-            }
-            let wanted = recipe(list.mods), new = UUID().uuidString, hadHome = fm.fileExists(atPath: moddedHome.path)
             do {
-                if list.built != wanted || !fm.fileExists(atPath: game(list.copy ?? "").path) {
-                    try build(list.mods, in: game(new))
-                    (list.built, list.copy) = (wanted, new)
+                let wanted = recipe(list.mods)
+                if wanted.isEmpty {
+                    (list.built, list.copy) = (nil, nil)
+                } else if list.built != wanted || !fm.fileExists(atPath: game(list.copy ?? "").path) {
+                    do {
+                        try build(list.mods, in: game(new))
+                        (list.built, list.copy) = (wanted, new)
+                    } catch let error as ModError {   // a mod that doesn't fit, not a full disk
+                        guard takingOff else { throw error }
+                        try? fm.removeItem(at: games.appendingPathComponent(new))
+                        (list.built, list.copy) = (nil, nil)
+                    }
                 }
-                // The modded game's saves start as a copy of the real ones.
-                if !hadHome { try SaveSnapshotStore.create(home: home, destination: moddedHome, leavingOut: []) }
+                // The modded game's save starts as a copy of the real one.
+                if list.copy != nil, existingHome(list) == nil {
+                    try SaveSnapshotStore.create(home: home, destination: homes.appendingPathComponent(new), .everything)
+                    list.home = new
+                }
                 try write(list)
             } catch {
-                try? fm.removeItem(at: games.appendingPathComponent(new))
-                if !hadHome { try? fm.removeItem(at: moddedHome) }   // the next try copies the save as it is then
+                for folder in [games, homes] { try? fm.removeItem(at: folder.appendingPathComponent(new)) }
                 throw error
             }
+            removeAll(but: list)
         }
     }
 
@@ -179,7 +206,7 @@ struct ModStore: Sendable {
         // Checked when the mod was added, but the game may have been updated since.
         let original = GameFolder(bundle: bundle)
         for mod in mods where mod.isOn {
-            if let versions = mod.versions, !versions.isEmpty, !versions.contains(gameVersion) { throw ModError.outdated(mod.info.name) }
+            if let versions = mod.versions, !versions.isEmpty, !versions.contains(original.version) { throw ModError.outdated(mod.info.name) }
             if Self.files(in: package(mod)).contains(where: original.isProtected) { throw ModError.outdated(mod.info.name) }
         }
         try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -194,30 +221,32 @@ struct ModStore: Sendable {
                 }
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
                 let target = copy.appendingPathComponent(path)
-                if (try? target.checkResourceIsReachable()) == true || (try? fm.destinationOfSymbolicLink(atPath: target.path)) != nil {
-                    try fm.removeItem(at: target)
-                }
+                guard GameFolder.takesFile(target) else { throw ModError.notAFile(path) }
+                if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
                 try fm.copyItem(at: package(mod).appendingPathComponent(path), to: target)
             }
         }
     }
 
-    /// Deletes the copies of earlier changes. A change leaves the one before it, as a game may just be starting from it.
+    /// Deletes what an earlier game ran from, and what an interrupted change left half made.
     func removeOldCopies() {
         guard Self.changing.try() else { return }   // a change is being made, and does this too
         defer { Self.changing.unlock() }
-        removeOld(but: read().copy)
+        removeAll(but: read())
     }
 
-    private func removeOld(but copy: String?) {
-        let fm = FileManager.default, running = Self.runningLock.withLock { Self.running }
-        for name in (try? fm.contentsOfDirectory(atPath: games.path)) ?? [] where name != copy && name != running {
-            try? fm.removeItem(at: games.appendingPathComponent(name))
+    private func removeAll(but list: List) {
+        let fm = FileManager.default, bin = root.appendingPathComponent(".old", isDirectory: true)
+        // Moved away first, which is quick, so that `start` doesn't wait and never answers a folder that is going.
+        Self.runningLock.withLock {
+            for (folder, kept) in [(games, [list.copy] + Self.running.map(\.copyName)), (homes, [list.home] + Self.running.map(\.homeName))] {
+                for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where !kept.contains(name) {
+                    try? fm.createDirectory(at: bin, withIntermediateDirectories: true)
+                    try? fm.moveItem(at: folder.appendingPathComponent(name), to: bin.appendingPathComponent(UUID().uuidString))
+                }
+            }
         }
-        // What an interrupted change left half made.
-        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(".") {
-            try? fm.removeItem(at: root.appendingPathComponent(name))
-        }
+        try? fm.removeItem(at: bin)
     }
 
     /// Paths of the regular files below a folder, sorted.

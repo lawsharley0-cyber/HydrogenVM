@@ -139,6 +139,12 @@ pthread_t spawnHostThread(std::function<void()> fn) {
 
 } // namespace
 
+uint8_t* hostSpan(Ctx& x, uint32_t p, uint64_t n) {
+    if (n && uint64_t(p) + n > Memory::GuestArena::kArenaSize)
+        throw CPU::GuestFault(CPU::Exit::MemFault, p, x.cpu.r[CPU::kPC], uint32_t(x.cpu.thumb), "invalid guest memory access (overflow)");
+    return x.mem.host(p);
+}
+
 // ----------------------------------------------------------- lifecycle ---
 
 Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProcessIdentity.fetch_add(1)), mixer_(std::make_shared<Audio::Mixer>()) {

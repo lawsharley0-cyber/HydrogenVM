@@ -11,7 +11,9 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <regex>
+#include <set>
 
 namespace Hydrogen::Runtime::Foundation {
 bool characterSetContains(Ctx& x, id set, char16_t c);
@@ -738,7 +740,7 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s);
 GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr, int32_t options) {
     constexpr int32_t kRecover = 1;
     if (!buffer || size <= 0) return 0;
-    std::string s(reinterpret_cast<const char*>(x.mem.host(buffer)), size_t(size));
+    std::string s(reinterpret_cast<const char*>(hostSpan(x, buffer, uint32_t(size))), size_t(size));
     // A broken file is NULL, and only with XML_PARSE_RECOVER whatever could be read of it.
     if (!(options & kRecover) && saxParse(x, 0, 0, s) != 0) return 0;
     if (s.size() >= 3 && uint8_t(s[0]) == 0xEF && uint8_t(s[1]) == 0xBB && uint8_t(s[2]) == 0xBF) s.erase(0, 3);
@@ -874,9 +876,14 @@ public:
     void open(const XmlTag& tag) {
         const uint32_t fn = field(names_ ? 29 : 14);
         if (names_) {   // a prefix means what it says until this element ends
-            outside_.push_back(uris_);
-            for (const auto& [name, uri] : tag.attributes)
-                if (name == "xmlns" || name.starts_with("xmlns:")) uris_[name.size() > 6 ? name.substr(6) : ""] = uri;
+            auto& before = outside_.emplace_back();
+            for (const auto& [name, uri] : tag.attributes) {
+                if (name != "xmlns" && !name.starts_with("xmlns:")) continue;
+                const std::string prefix = name.size() > 6 ? name.substr(6) : "";
+                const auto it = uris_.find(prefix);
+                before.emplace_back(prefix, it == uris_.end() ? std::nullopt : std::optional(it->second));
+                uris_[prefix] = uri;
+            }
         }
         if (!fn) return;
         begin();
@@ -915,7 +922,9 @@ public:
             const size_t name = text(names_ ? local : tag), pre = names_ && !prefix.empty() ? text(prefix) : kNone, uri = names_ ? uriText(prefix) : kNone;
             if (commit()) call(fn, names_ ? std::vector<uint32_t>{user_, at(name), at(pre), at(uri)} : std::vector<uint32_t>{user_, at(name)});
         }
-        if (!outside_.empty()) { uris_ = std::move(outside_.back()); outside_.pop_back(); }
+        if (outside_.empty()) return;
+        for (auto& [prefix, uri] : outside_.back()) if (uri) uris_[prefix] = std::move(*uri); else uris_.erase(prefix);
+        outside_.pop_back();
     }
     void characters(const std::string& value, bool cdata) {
         const uint32_t fn = cdata && field(25) ? field(25) : field(17);
@@ -960,11 +969,12 @@ private:
     std::string bytes_;
     std::vector<size_t> lists_;
     std::map<std::string, std::string> uris_;                   // what each prefix means here
-    std::vector<std::map<std::string, std::string>> outside_;   // and meant around each open element
+    // For each open element, what the prefixes that it gives a meaning of its own meant before (nothing: no value).
+    std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> outside_;
 };
 // Answers libxml2's error number, 0 for a well-formed document.
 int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
-    constexpr int32_t kNoMemory = 2, kEmpty = 4, kAfterEnd = 5, kLessThan = 38, kMismatch = 76, kUnfinished = 77;
+    constexpr int32_t kNoMemory = 2, kEmpty = 4, kAfterEnd = 5, kLessThan = 38, kTwice = 42, kMismatch = 76, kUnfinished = 77;
     if (s.starts_with("\xEF\xBB\xBF")) s.erase(0, 3);
     std::string text;   // XML 1.0, 2.11: every line ends in "\n"
     for (size_t i = 0; i < s.size(); ++i) if (s[i] != '\r') text += s[i]; else if (i + 1 >= s.size() || s[i + 1] != '\n') text += '\n';
@@ -1009,6 +1019,7 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
         } else {
             if (any && open.empty()) return kAfterEnd;
             XmlTag tag;
+            std::set<std::string> names;
             size_t k = lt + 1;
             while (k < s.size() && !space(k) && s[k] != '>' && s[k] != '/') tag.name += s[k++];
             bool closed = false, done = false;
@@ -1028,6 +1039,7 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
                 for (char& c : value) if (c == '\n' || c == '\t') c = ' ';   // attribute values are normalised first
                 if (value.find('<') != std::string::npos) broken = kLessThan;
                 tag.attributes.emplace_back(name, xmlText(value, ownEntities, broken));
+                if (!names.insert(name).second) broken = kTwice;
                 if (broken) calls.stop();
                 k = e + 1;
             }
@@ -1047,7 +1059,7 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
 }
 int32_t lx_saxMemory(Ctx& x, GuestPtr handler, GuestPtr user, GuestPtr buffer, int32_t size) {
     if (!handler || !buffer || size <= 0) return -1;
-    return saxParse(x, handler, user, std::string(reinterpret_cast<const char*>(x.mem.host(buffer)), size_t(size)));
+    return saxParse(x, handler, user, std::string(reinterpret_cast<const char*>(hostSpan(x, buffer, uint32_t(size))), size_t(size)));
 }
 int32_t lx_saxFile(Ctx& x, GuestPtr handler, GuestPtr user, GuestPtr path) {
     const std::string text = lx_fileText(x, path);
@@ -1111,9 +1123,14 @@ void lx_docDump5(Ctx& x, GuestPtr doc, GuestPtr memOut, GuestPtr sizeOut, GuestP
 int32_t compareText(Ctx& x, uint32_t a, uint32_t b, size_t n, bool fold) {
     if (a == b || !n) return 0;
     if (!a || !b) return a ? 1 : -1;
-    std::string l = x.proc.readCString(a).substr(0, n), r = x.proc.readCString(b).substr(0, n);
-    if (fold) for (std::string* t : {&l, &r}) for (char& c : *t) c = char(std::tolower(uint8_t(c)));
-    return l.compare(r);
+    // One by one: a text that is cut off by `n` need not end in a NUL, and what follows it may not be readable.
+    for (; n; --n, ++a, ++b) {
+        int32_t l = x.mem.read<uint8_t>(a), r = x.mem.read<uint8_t>(b);
+        if (fold) l = std::tolower(l), r = std::tolower(r);
+        if (l != r) return l - r;
+        if (!l) break;
+    }
+    return 0;
 }
 int32_t lx_strncmp(Ctx& x, GuestPtr a, GuestPtr b, int32_t n) { return n <= 0 ? 0 : compareText(x, a, b, size_t(n), false); }
 int32_t lx_strcasecmp(Ctx& x, GuestPtr a, GuestPtr b) { return compareText(x, a, b, SIZE_MAX, true); }
@@ -1127,10 +1144,14 @@ GuestPtr lx_strchr(Ctx& x, GuestPtr a, uint32_t c) {
     const size_t at = a ? x.proc.readCString(a).find(char(c)) : std::string::npos;
     return at == std::string::npos ? 0 : a + uint32_t(at);
 }
-GuestPtr lx_strndup(Ctx& x, GuestPtr a, int32_t n) { return a && n >= 0 ? lx_strdupStr(x, x.proc.readCString(a).substr(0, size_t(n))) : 0; }
+// Exactly `n` bytes, whatever they are, and a NUL.
+GuestPtr lx_strndup(Ctx& x, GuestPtr a, int32_t n) {
+    return a && n >= 0 ? lx_strdupStr(x, std::string(reinterpret_cast<const char*>(hostSpan(x, a, uint32_t(n))), size_t(n))) : 0;
+}
 GuestPtr lx_strcat(Ctx& x, GuestPtr a, GuestPtr b) {   // frees the first text, as libxml2's does
     if (!b) return a;
     const uint32_t joined = lx_strdupStr(x, (a ? x.proc.readCString(a) : "") + x.proc.readCString(b));
+    if (!joined) return a;   // no memory: the first text stays as it is
     lx_free(x, a);
     return joined;
 }

@@ -110,7 +110,8 @@ void destroy(Ctx& x, uint32_t obj) {
     if (it->second.f) std::fclose(it->second.f);
     // iword()/pword() past the built-in slots (LibStdcxxStreams.cpp, ios_growWords): zero unless they were used.
     const uint32_t words = it->second.kind == Kind::FileBuf ? 0 : obj + kVbase + 104;
-    if (words) { x.proc.heap().free(x.mem.read<uint32_t>(words)); x.mem.write<uint32_t>(words, 0); }
+    const uint32_t grown = words ? x.mem.read<uint32_t>(words) : 0;
+    if (grown && grown != obj + kVbase + 36) { x.proc.heap().free(grown); x.mem.write<uint32_t>(words, 0); }   // not the slots in the object
     s.objects.erase(it);
 }
 

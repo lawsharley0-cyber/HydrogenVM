@@ -627,8 +627,14 @@ int32_t f_fputwc(Ctx& x, uint32_t c, GuestPtr fp) {
 int32_t f_ungetwc(Ctx& x, int32_t c, GuestPtr fp) { return uint32_t(c) > 0xFF ? -1 : f_ungetc(x, c, fp); }
 int32_t f_putwchar(Ctx& x, uint32_t c) { return f_fputwc(x, c, S(x).sF + kFileSize); }
 int32_t f_fputws(Ctx& x, GuestPtr s, GuestPtr fp) {
-    for (uint32_t c; (c = x.mem.read<uint32_t>(s)); s += 4) if (f_fputwc(x, c, fp) < 0) return -1;
-    return 0;
+    // Written at once, so that no other thread's text gets in between. As in Darwin's, a character that can't be
+    // written is found before anything is.
+    std::string text;
+    for (uint32_t c; (c = x.mem.read<uint32_t>(s)); s += 4) {
+        if (c > 0xFF) { setErrno(x, 92 /* Darwin EILSEQ */); return -1; }
+        text += char(c);
+    }
+    return S(x).write(fp, text.data(), text.size()) == text.size() ? 0 : -1;
 }
 uint32_t f_fgetws(Ctx& x, GuestPtr buf, int32_t n, GuestPtr fp) {
     int32_t i = 0;

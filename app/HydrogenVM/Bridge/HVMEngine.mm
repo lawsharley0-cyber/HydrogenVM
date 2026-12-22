@@ -619,6 +619,8 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
 
     void (^beforeLaunch)(void) = _beforeLaunch;
     _beforeLaunch = nil;
+    void (^afterExit)(void) = _afterExit;
+    _afterExit = nil;
 
     spawnBigStack(^{
         if (beforeLaunch) @autoreleasepool { beforeLaunch(); }
@@ -794,6 +796,7 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
         hostLog(RT::LogLevel::Info, "[teardown] stopping host audio");
         stopAudio(core);
         hostLog(RT::LogLevel::Info, "[teardown] host audio stopped; queueing the exit callback");
+        if (afterExit) @autoreleasepool { afterExit(); }
         const bool userStopped = core->stopRequested;
         {
             std::lock_guard<std::mutex> lk(core->logMu);

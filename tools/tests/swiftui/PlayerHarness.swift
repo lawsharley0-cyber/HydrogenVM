@@ -103,6 +103,7 @@ final class HVMSession {
     var memoryBudgetBytes: UInt64 = 0
     var recordingPath: String?
     var beforeLaunch: (() -> Void)?
+    var afterExit: (() -> Void)?
     var onFrame: ((CGImage) -> Void)?
     var onGLLayer: ((CALayer?) -> Void)?
     var onLog: ((String, HVMLogLevel) -> Void)?

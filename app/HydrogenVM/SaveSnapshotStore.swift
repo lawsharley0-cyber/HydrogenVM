@@ -14,9 +14,18 @@ enum SaveSnapshotStore {
         return Set(caches.filter { $0 != "sdcard" }.map { "Library/Caches/" + $0 } + ["Library/HydrogenVM", gameData])
     }
 
+    enum Kind {
+        case everything     // the save that a modded game starts with
+        case backup         // all but an Android game's data
+        case saveOnly       // an automatic backup: no recordings and caches either
+    }
+    /// An empty file in a `saveOnly` copy. Without it, one of a game that had no caches yet looks like a full backup.
+    private static let saveOnlyMark = ".save-only"
+
     /// A copy that is complete the moment it appears at `destination`.
-    static func create(home: URL, destination: URL, leavingOut: Set<String> = [gameData]) throws {
+    static func create(home: URL, destination: URL, _ kind: Kind = .backup) throws {
         let fm = FileManager.default
+        let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: [gameData]; case .saveOnly: notSaved(home: home) }
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         let stage = parent.appendingPathComponent(".snapshot-\(UUID().uuidString)")
@@ -28,7 +37,30 @@ enum SaveSnapshotStore {
             if fm.fileExists(atPath: source.path) { try copy(name, from: home, to: stage, leavingOut: leavingOut) }
             else { try fm.createDirectory(at: target, withIntermediateDirectories: false) }
         }
+        if kind == .saveOnly { try Data().write(to: stage.appendingPathComponent(saveOnlyMark)) }
         try fm.moveItem(at: stage, to: destination)
+    }
+
+    /// Brings the Android data that was imported since `copy` was made of `home`. Of a file that both have, the newest
+    /// stays, and nothing is taken away: a game can also download its data itself.
+    static func addGameData(from home: URL, to copy: URL) throws {
+        let fm = FileManager.default
+        let source = home.appendingPathComponent(gameData), target = copy.appendingPathComponent(gameData)
+        var newer: [String] = []
+        FolderWalk.files(below: source) { path, attributes in
+            let has = (try? fm.attributesOfItem(atPath: target.appendingPathComponent(path).path))?[.modificationDate] as? Date
+            if let has, has >= attributes[.modificationDate] as? Date ?? .distantPast { return }
+            newer.append(path)
+        }
+        for path in newer {
+            let place = target.appendingPathComponent(path)
+            let stage = place.deletingLastPathComponent().appendingPathComponent(".new-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at: stage) }
+            try fm.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: source.appendingPathComponent(path), to: stage)
+            if fm.fileExists(atPath: place.path) { try fm.removeItem(at: place) }
+            try fm.moveItem(at: stage, to: place)
+        }
     }
 
     /// Copies `path`. What is left out is never copied, so nothing has to be removed again afterwards.
@@ -59,9 +91,8 @@ enum SaveSnapshotStore {
             try fm.copyItem(at: source, to: stage.appendingPathComponent("new-" + name))
         }
         // What the backup left out stays as it is now. A game may keep things in its caches that it can't download again.
-        let caches = (try? fm.contentsOfDirectory(atPath: snapshot.appendingPathComponent("Library/Caches").path)) ?? []
-        let hasCaches = caches.contains { $0 != "sdcard" }
-        for path in notSaved(home: home) where !(hasCaches && path.hasPrefix("Library/Caches/") && path != gameData) {
+        let saveOnly = fm.fileExists(atPath: snapshot.appendingPathComponent(saveOnlyMark).path)
+        for path in notSaved(home: home) where saveOnly || !path.hasPrefix("Library/Caches/") || path == gameData {
             let current = home.appendingPathComponent(path), kept = stage.appendingPathComponent("new-" + path)
             guard fm.fileExists(atPath: current.path), !fm.fileExists(atPath: kept.path) else { continue }
             try fm.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)

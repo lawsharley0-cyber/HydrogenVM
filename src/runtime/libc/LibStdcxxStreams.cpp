@@ -270,8 +270,26 @@ void b_clear(Ctx& x, GuestPtr ios, uint32_t st) {
     if (s & rd(x, ios + kExceptions)) x.proc.log(LogLevel::Warning, "basic_ios::clear: the app asked for an ios_base::failure exception (ignored)");
 }
 void b_setstate(Ctx& x, GuestPtr ios, uint32_t st) { b_clear(x, ios, rd(x, ios + kState) | st); }
+// iword()/pword() past the built-in slots live on the heap; the slots themselves are part of the object.
+void dropWords(Ctx& x, uint32_t ios) {
+    const uint32_t words = rd(x, ios + kWords);
+    if (rd(x, ios + kWordSize) <= 8 || !words || words == ios + 36) return;
+    x.proc.heap().free(words);
+    wr(x, ios + kWords, ios + 36);
+    wr(x, ios + kWordSize, 8);
+}
 uint32_t b_copyfmt(Ctx& x, GuestPtr ios, GuestPtr other) {
-    for (uint32_t off : {kPrecision, kWidth, kFlags, kExceptions}) wr(x, ios + off, rd(x, other + off));
+    if (ios == other) return ios;
+    // The iword()/pword() values come along, in storage of this stream's own. A file stream may have none yet.
+    const uint32_t count = std::min(rd(x, other + kWordSize), 0x10000u), words = rd(x, other + kWords);
+    const uint32_t grown = count > 8 ? x.proc.heap().alloc(count * 8) : 0, slots = grown ? grown : ios + 36;
+    if (count > 8 && !grown) { b_setstate(x, ios, kBad); return ios; }
+    dropWords(x, ios);
+    for (uint32_t i = 0; i < std::max(count, 8u) * 2; ++i) wr(x, slots + i * 4, i < count * 2 ? rd(x, words + i * 4) : 0);
+    wr(x, ios + kWords, slots);
+    wr(x, ios + kWordSize, std::max(count, 8u));
+    for (uint32_t off : {kPrecision, kWidth, kFlags, kExceptions, kTie}) wr(x, ios + off, rd(x, other + off));
+    if (const uint32_t locale = rd(x, other + kLocale)) wr(x, ios + kLocale, locale);
     x.mem.write<uint8_t>(ios + kFill, x.mem.read<uint8_t>(other + kFill));
     x.mem.write<uint8_t>(ios + kFillInit, x.mem.read<uint8_t>(other + kFillInit));
     return ios;
@@ -813,14 +831,6 @@ template <SS K> void ss_ctorStr(Ctx& x, GuestPtr self, GuestPtr str, uint32_t mo
 template <SS K> void ss_ctorStr2(Ctx& x, GuestPtr self, GuestPtr vtt, GuestPtr str, uint32_t mode) {
     ssConstruct(x, self, K, mode, guestStringValue(x, str), vtt);
 }
-// iword()/pword() past the built-in slots live on the heap; the slots themselves are part of the object.
-void dropWords(Ctx& x, uint32_t ios) {
-    const uint32_t words = rd(x, ios + kWords);
-    if (rd(x, ios + kWordSize) <= 8 || !words || words == ios + 36) return;
-    x.proc.heap().free(words);
-    wr(x, ios + kWords, ios + 36);
-    wr(x, ios + kWordSize, 8);
-}
 void deleteIos(Ctx& x, GuestPtr ios) { dropWords(x, ios); x.proc.heap().free(ios); }
 template <SS K> void ss_dtor(Ctx& x, GuestPtr self) { dropStringbuf(x, self + layoutOf(K).sb); dropWords(x, iosOf(x, self)); }
 template <SS K> void ss_dtorDelete(Ctx& x, GuestPtr self) { ss_dtor<K>(x, self); x.proc.heap().free(self); }
@@ -837,6 +847,9 @@ void thunkD1(Ctx& x, GuestPtr self) { ssAny_dtor(x, self + uint32_t(int32_t(rd(x
 void thunkD0(Ctx& x, GuestPtr self) { ssAny_dtorDelete(x, self + uint32_t(int32_t(rd(x, rd(x, self) - 12)))); }
 // ostream's / istream's own destructors: nothing to free (the streambuf belongs to someone else).
 void os_dtorDelete(Ctx& x, GuestPtr self) { x.proc.heap().free(topOf(x, self)); }
+// The same for libstdc++'s, whose iword() values go too. `self` can be any part of the stream.
+void stream_dtor(Ctx& x, GuestPtr self) { dropWords(x, iosOf(x, topOf(x, self))); }
+void stream_dtorDelete(Ctx& x, GuestPtr self) { const uint32_t obj = topOf(x, self); stream_dtor(x, self); x.proc.heap().free(obj); }
 
 // ---- libc++ (std::__1::) stream & string helpers
 [[noreturn]] void libcxx_throw_length_error(Ctx&, GuestPtr) { throw std::runtime_error("std::__1::length_error"); }
@@ -1768,8 +1781,8 @@ void registerLibStdcxxStreams(Process& p) {
         p.def<&ios_dtorDelete>(std::string(cls) + "D0Ev");
     }
     // Called through the ostream part's vtable (this + 8): non-virtual thunks to the whole object.
-    supportDef<&ios_dtorNop>(p, "__ZThn8_NSdD1Ev", SupportStatus::Real, "the iostream parts hold no host state; the stream buffer is the derived class's");
-    p.defineFunction("__ZThn8_NSdD0Ev", [](Ctx& x) { if (x.cpu.r[0]) x.proc.heap().free(x.cpu.r[0] - 8); });
+    p.def<&stream_dtor>("__ZThn8_NSdD1Ev");
+    p.def<&stream_dtorDelete>("__ZThn8_NSdD0Ev");
     {
         const std::string SB = "St15basic_streambufIcSt11char_traitsIcEE";
         p.def<&sb_ctor2>("__ZN" + SB + "C2Ev");
@@ -1915,14 +1928,11 @@ void registerLibStdcxxStreams(Process& p) {
     p.def<&o_flush>("__ZSt5flushIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_");
     // ostream / istream / iostream destructors (an app's own stream classes chain to these).
     for (const char* cls : {"So", "Si", "Sd"}) {
-        p.def<+[](Ctx& x, GuestPtr self) { dropWords(x, iosOf(x, self)); }>(std::string("__ZN") + cls + "D1Ev");
+        p.def<&stream_dtor>(std::string("__ZN") + cls + "D1Ev");
         p.def<&nop2>(std::string("__ZN") + cls + "D2Ev");
-        p.def<&os_dtorDelete>(std::string("__ZN") + cls + "D0Ev");
-        p.def<&nop1>(std::string("__ZTv0_n12_N") + cls + "D1Ev");
-        p.defineFunction(std::string("__ZTv0_n12_N") + cls + "D0Ev", [](Ctx& x) {
-            const uint32_t self = x.cpu.r[0];
-            os_dtorDelete(x, self + uint32_t(int32_t(rd(x, rd(x, self) - 12))));
-        });
+        p.def<&stream_dtorDelete>(std::string("__ZN") + cls + "D0Ev");
+        p.def<&stream_dtor>(std::string("__ZTv0_n12_N") + cls + "D1Ev");
+        p.def<&stream_dtorDelete>(std::string("__ZTv0_n12_N") + cls + "D0Ev");
     }
 
     // libc++ (std::__1::) stream & string support

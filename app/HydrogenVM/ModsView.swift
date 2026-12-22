@@ -163,7 +163,7 @@ private struct ModsWorking: View {
 }
 
 extension InstalledApp {
-    var modStore: ModStore { ModStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier, gameVersion: info.version) }
+    var modStore: ModStore { ModStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier) }
 }
 
 /// The list as shown, and the work behind it: copying a game can take a moment, so it is never done
@@ -189,7 +189,7 @@ final class ModsModel {
         mods = store.mods
         conflicts = store.conflicts()
         needsRebuild = store.needsRebuild
-        hasOwnSave = FileManager.default.fileExists(atPath: store.moddedHome.path(percentEncoded: false))
+        hasOwnSave = store.moddedHome != nil
     }
 
     /// `work` answers something to tell the player, or nil.
