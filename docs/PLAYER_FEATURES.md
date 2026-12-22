@@ -99,7 +99,7 @@ feeds them bad mods and shows that the game and its save stay byte for byte the 
 - A plain `.zip` without a `mod.json` works too, as long as its files match the game's by path, or by a
   name that exists only once.
 - The copy is made when a switch changes, not when the game starts, so starting stays fast. After a game
-  update the mods are off until the player applies them again.
+  update, or an edit of the game's own files, the mods are off until the player applies them again.
 - One file may be up to 500 MB, all together 2 GB and 20,000 files.
 - A mod with `options` is refused as "needs a newer version": choices are not built yet.
 - Unity games on Android read their files from `base.apk`, which a mod can't replace, so mods can't change

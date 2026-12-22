@@ -2,8 +2,10 @@
 // values come from the published algorithms, the C standard or another system's library, never from
 // the code under test. A function that is missing counts as a failed check, not a crash.
 #include "runtime/Process.hpp"
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -424,6 +426,101 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         check(c.u("_mbsnrtowcs", {wide, from, 4, 16, 0}) == 4 && c.narrow(wide) == "abcd" && m.read<uint32_t>(from) == start + 4 &&
               c.u("_towupper_l", {'q', 0}) == 'Q' && c.u("_localeconv_l", {0}) == c.u("_localeconv", {}) &&
               c.u("_catgets", {0xFFFFFFFF, 1, 1, start}) == start && !c.missing, "bounded wide conversion, locale forms, message catalogues");
+        c.missing = false;
+    }
+    {
+        // std::codecvt_utf8<wchar_t>, as std::wstring_convert calls it. The bytes are from RFC 3629 and the Unicode code charts.
+        const std::string cv = "__ZNKSt3__114__codecvt_utf8IwE";
+        const uint32_t self = c.mem(20), state = c.mem(128), fromNext = c.mem(4), toNext = c.mem(4), wide = c.mem(64), bytes = c.mem(64);
+        c.u("__ZNSt3__17codecvtIwc11__mbstate_tEC2Em", {self, 1});
+        m.write<uint32_t>(self + 12, 0x10FFFF);
+        const std::string text = "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";   // a, e acute, euro sign, a face
+        auto in = [&](const std::string& v, uint32_t room = 16) {
+            const uint32_t from = c.text(v);
+            const uint32_t r = c.u((cv + "5do_inER11__mbstate_tPKcS5_RS5_PwS7_RS7_").c_str(), {self, state, from, from + uint32_t(v.size()), fromNext, wide, wide + room * 4, toNext});
+            return std::array<uint32_t, 3>{r, m.read<uint32_t>(fromNext) - from, (m.read<uint32_t>(toNext) - wide) / 4};   // result, bytes read, characters made
+        };
+        using R = std::array<uint32_t, 3>;
+        check(in(text) == R{0, 10, 4} && m.read<uint32_t>(wide) == 'a' && m.read<uint32_t>(wide + 4) == 0xE9 && m.read<uint32_t>(wide + 8) == 0x20AC &&
+              m.read<uint32_t>(wide + 12) == 0x1F600 && !c.missing, "codecvt_utf8 reads one, two, three and four byte characters");
+        check(in(text, 2) == R{1, 3, 2} && in("a\xE2\x82") == R{1, 1, 1} && in("a\xC0\xAF") == R{2, 1, 1} && in("\xED\xA0\x80") == R{2, 0, 0} && !c.missing,
+              "codecvt_utf8 stops at a full buffer, a cut-off character and bytes that are not UTF-8");
+        in(text);
+        auto out = [&](uint32_t room) {
+            return c.u((cv + "6do_outER11__mbstate_tPKwS5_RS5_PcS7_RS7_").c_str(), {self, state, wide, wide + 16, fromNext, bytes, bytes + room, toNext});
+        };
+        const bool whole = out(64) == 0 && m.read<uint32_t>(toNext) == bytes + 10 && std::memcmp(m.host(bytes), text.data(), 10) == 0;
+        const bool full = out(5) == 1 && m.read<uint32_t>(fromNext) == wide + 8 && m.read<uint32_t>(toNext) == bytes + 3;
+        m.write<uint32_t>(wide + 4, 0xD800);
+        check(whole && full && out(64) == 2 && m.read<uint32_t>(fromNext) == wide + 4 && !c.missing, "codecvt_utf8 writes them back, and refuses half a UTF-16 pair");
+        m.write<uint32_t>(self + 16, 4);   // consume_header
+        const uint32_t from = c.text("\xEF\xBB\xBFhi");
+        check(in("\xEF\xBB\xBFhi") == R{0, 5, 2} && m.read<uint32_t>(wide) == 'h' &&
+              c.u((cv + "9do_lengthER11__mbstate_tPKcS5_m").c_str(), {self, state, from, from + 5, 1}) == 4 &&
+              c.u((cv + "13do_max_lengthEv").c_str(), {self}) == 7 && !c.missing, "codecvt_utf8 skips a byte order mark when told to");
+        c.missing = false;
+    }
+    {
+        const std::string xml = "<a><n> -12.5 </n><t>1e3</t></a>";
+        const uint32_t ctx = c.u("_xmlXPathNewContext", {c.u("_xmlParseMemory", {c.text(xml), uint32_t(xml.size())})});
+        auto number = [&](const char* path) {
+            const uint64_t r = c.call("_xmlXPathCastToNumber", {c.u("_xmlXPathEvalExpression", {c.text(path), ctx})});
+            double v; std::memcpy(&v, &r, 8); return v;
+        };
+        check(number("//n") == -12.5 && std::isnan(number("//t")) && std::isnan(number("//none")) && !c.missing, "xmlXPathCastToNumber");
+        const uint32_t count = c.mem(4);
+        m.write<uint32_t>(count, 99);
+        check(c.u("_objc_copyClassNamesForImage", {c.text("/usr/lib/none.dylib"), count}) == 0 && m.read<uint32_t>(count) == 0 && !c.missing,
+              "objc_copyClassNamesForImage: nothing for a library that isn't a file here");
+        c.missing = false;
+    }
+    {
+        // libxml2 as cocos2d-x and other games use it: files, attributes, saving, and the event parser.
+        auto textAt = [&](uint32_t a) { return a ? p.readCString(a) : std::string("(null)"); };
+        const std::string folder = p.guestHomePath() + "/Documents";
+        std::filesystem::create_directories(p.hostPath(folder));
+        const uint32_t path = c.text(folder + "/libxml-test.xml");
+        const uint32_t doc = c.u("_xmlParseDoc", {c.text("<save level=\"3\"><name>Tom</name>\n<item/><!-- x --></save>")}), root = c.u("_xmlDocGetRootElement", {doc});
+        check(textAt(c.u("_xmlGetProp", {root, c.text("level")})) == "3" && c.u("_xmlGetProp", {root, c.text("lives")}) == 0 &&
+              c.u("_xmlChildElementCount", {root}) == 2 && textAt(m.read<uint32_t>(c.u("_xmlNextElementSibling", {c.u("_xmlFirstElementChild", {root})}) + 8)) == "item" && !c.missing,
+              "xmlGetProp and the element functions");
+        c.u("_xmlSetProp", {root, c.text("level"), c.text("4 < 5")});
+        c.u("_xmlNewChild", {root, 0, c.text("note"), c.text("Tom & \"Jerry\" <3")});
+        const bool saved = c.i("_xmlSaveFile", {path, doc}) > 0;
+        const uint32_t again = c.u("_xmlDocGetRootElement", {c.u("_xmlParseFile", {path})});
+        check(saved && textAt(c.u("_xmlGetProp", {again, c.text("level")})) == "4 < 5" &&
+              textAt(c.u("_xmlNodeGetContent", {c.u("_xmlLastElementChild", {again})})) == "Tom & \"Jerry\" <3" &&
+              c.u("_xmlParseFile", {c.text(folder + "/none.xml")}) == 0 && !c.missing, "xmlSaveFile writes &, < and quotes so that xmlParseFile reads them back");
+        std::filesystem::remove(p.hostPath(folder + "/libxml-test.xml"));
+        c.missing = false;
+
+        std::string events;
+        auto hook = [&](const char* name, std::function<void(Ctx&)> f) { return p.registerHostFunction(name, std::move(f)); };
+        const uint32_t handler = c.mem(32 * 4);
+        m.write<uint32_t>(handler + 27 * 4, 0xDEEDBEAF);
+        m.write<uint32_t>(handler + 14 * 4, hook("sax start", [&](Ctx& x) {
+            events += "<" + x.proc.readCString(x.cpu.r[1]);
+            for (uint32_t a = x.cpu.r[2]; a && x.mem.read<uint32_t>(a); a += 8) events += " " + x.proc.readCString(x.mem.read<uint32_t>(a)) + "=" + x.proc.readCString(x.mem.read<uint32_t>(a + 4));
+            events += ">";
+        }));
+        m.write<uint32_t>(handler + 15 * 4, hook("sax end", [&](Ctx& x) { events += "</" + x.proc.readCString(x.cpu.r[1]) + ">"; }));
+        m.write<uint32_t>(handler + 17 * 4, hook("sax text", [&](Ctx& x) { events.append(reinterpret_cast<const char*>(x.mem.host(x.cpu.r[1])), x.cpu.r[2]); }));
+        auto sax = [&](const std::string& xml) { events.clear(); return c.i("_xmlSAXUserParseMemory", {handler, 77, c.text(xml), uint32_t(xml.size())}); };
+        const std::string plist = "<?xml version=\"1.0\"?>\r\n<!DOCTYPE plist [<!ELEMENT a (b)>]>\n<plist version=\"1.0\"><!-- <no> -->\n<key>a &amp; b</key><x:true c='1' d=\"&#233;\"/><![CDATA[<raw>]]></plist>\n";
+        check(sax(plist) == 0 && events == "<plist version=1.0>\n<key>a & b</key><x:true c=1 d=\xC3\xA9></x:true><raw></plist>" && !c.missing, "xmlSAXUserParseMemory reports elements, attributes and text in order");
+        // The numbers are what libxml2 2.9.14 answers.
+        check(sax("<a><b></a>") == 77 && sax("<a><b></a></a>") == 76 && sax("<a><b>") == 77 && sax("no xml") == 4 && sax("x<a/>") == 4 && sax("<a/>x") == 5 &&
+              sax("<a/><b/>") == 5 && sax("") == -1 && sax(" <a/>\n<!-- end -->\n") == 0 && !c.missing, "xmlSAXUserParseMemory says when a file is broken");
+        m.write<uint32_t>(handler + 29 * 4, hook("sax2 start", [&](Ctx& x) {
+            const uint32_t sp = x.cpu.r[CPU::kSP], count = x.mem.read<uint32_t>(sp + 8), a = x.mem.read<uint32_t>(sp + 16);
+            events += "[" + x.proc.readCString(x.cpu.r[1]) + "|" + (x.cpu.r[2] ? x.proc.readCString(x.cpu.r[2]) : "") + "|" + (x.cpu.r[3] ? x.proc.readCString(x.cpu.r[3]) : "");
+            for (uint32_t k = 0; k < count; ++k) {
+                const uint32_t from = x.mem.read<uint32_t>(a + k * 20 + 12), to = x.mem.read<uint32_t>(a + k * 20 + 16);
+                events += " " + x.proc.readCString(x.mem.read<uint32_t>(a + k * 20)) + "=" + std::string(reinterpret_cast<const char*>(x.mem.host(from)), to - from);
+            }
+            events += "]";
+        }));
+        check(sax("<s:map xmlns:s=\"urn:x\" w=\"10\"><t/></s:map>") == 0 && events == "[map|s|urn:x w=10][t||]" && !c.missing, "and to the namespace callbacks when the handler has them");
         c.missing = false;
     }
 }

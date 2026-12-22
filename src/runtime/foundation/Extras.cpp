@@ -2,7 +2,9 @@
 //   NSScanner, NSXMLParser (SAX, non-validating), NSURLResponse / NSHTTPURLResponse,
 //   NSHTTPCookie / NSHTTPCookieStorage (in-memory), NSURLProtocol (registration only),
 //   NSCache, NSDecimalNumber (double-backed approximation).
+#include <map>
 #include "Foundation.hpp"
+#include "runtime/Support.hpp"
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -632,17 +634,31 @@ void lx_nodeSetContent(Ctx& x, GuestPtr node, GuestPtr content) {
 void lx_nodeSetName(Ctx& x, GuestPtr node, GuestPtr name) {
     if (node && name) x.mem.write<uint32_t>(node + 8, lx_strdupStr(x, x.proc.readCString(name)));
 }
+std::string lx_escaped(const std::string& text, bool attribute) {
+    std::string out;
+    for (const char c : text) {
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else if (c == '\r') out += "&#13;";
+        else if (attribute && c == '"') out += "&quot;";
+        else if (attribute && c == '\n') out += "&#10;";
+        else if (attribute && c == '\t') out += "&#9;";
+        else out += c;
+    }
+    return out;
+}
 std::string lx_dumpNodeXml(Ctx& x, GuestPtr node) {
     if (!node) return {};
     const uint32_t type = x.mem.read<uint32_t>(node + 4);
     if (type == 9) return lx_dumpNodeXml(x, lx_docGetRoot(x, node));
     if (type == 3) {
         const uint32_t ct = x.mem.read<uint32_t>(node + 40);
-        return ct ? x.proc.readCString(ct) : "";
+        return ct ? lx_escaped(x.proc.readCString(ct), false) : "";
     }
     if (type == 2) {
         const uint32_t nm = x.mem.read<uint32_t>(node + 8);
-        return (nm ? x.proc.readCString(nm) : "") + "=\"" + lx_collectText(x, node) + "\"";
+        return (nm ? x.proc.readCString(nm) : "") + "=\"" + lx_escaped(lx_collectText(x, node), true) + "\"";
     }
     const uint32_t nm = x.mem.read<uint32_t>(node + 8);
     const std::string tag = nm ? x.proc.readCString(nm) : "node";
@@ -776,6 +792,329 @@ GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr
     }
     return doc;
 }
+GuestPtr lx_strdup(Ctx& x, GuestPtr cur);
+GuestPtr lx_parseText(Ctx& x, const std::string& text) {
+    if (text.empty()) return 0;
+    const uint32_t copy = lx_strdupStr(x, text);
+    const uint32_t doc = lx_readMemory(x, copy, int32_t(text.size()), 0, 0, 0);
+    x.proc.heap().free(copy);
+    return doc;
+}
+std::string lx_fileText(Ctx& x, GuestPtr path) {
+    std::ifstream in(x.proc.hostPath(path ? x.proc.readCString(path) : ""), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+GuestPtr lx_parseMemory(Ctx& x, GuestPtr buffer, int32_t size) { return lx_readMemory(x, buffer, size, 0, 0, 0); }
+GuestPtr lx_parseDoc(Ctx& x, GuestPtr text) { return text ? lx_parseText(x, x.proc.readCString(text)) : 0; }
+GuestPtr lx_parseFile(Ctx& x, GuestPtr path) { return lx_parseText(x, lx_fileText(x, path)); }
+
+// The event parser (xmlSAXUserParseMemory): cocos2d-x reads its property lists, sprite sheets and maps with it.
+struct XmlTag { std::string name; std::vector<std::pair<std::string, std::string>> attributes; };
+class SaxCalls {
+public:
+    SaxCalls(Ctx& x, GuestPtr handler, GuestPtr user) : x_(x), handler_(handler), user_(user) {
+        // libxml2 uses the namespace callbacks when the handler says it is version 2 and has them.
+        names_ = field(27) == 0xDEEDBEAF && (field(29) || field(30) || (!field(14) && !field(15)));
+    }
+    ~SaxCalls() { if (block_) x_.proc.heap().free(block_); }
+    void stop() { stopped_ = true; }
+    void document(bool start) { call(field(start ? 12 : 13), {user_}); }
+    void open(const XmlTag& tag) {
+        const uint32_t fn = field(names_ ? 29 : 14);
+        if (!fn) return;
+        begin();
+        if (!names_) {
+            const size_t name = text(tag.name), list = pointers(tag.attributes.empty() ? 0 : tag.attributes.size() * 2 + 1);
+            for (size_t i = 0; i < tag.attributes.size(); ++i) { point(list + i * 2, text(tag.attributes[i].first)); point(list + i * 2 + 1, text(tag.attributes[i].second)); }
+            commit();
+            call(fn, {user_, at(name), tag.attributes.empty() ? 0 : listAt(list)});
+            return;
+        }
+        // (ctx, name, prefix, URI, nb_namespaces, namespaces, nb_attributes, nb_defaulted, attributes)
+        std::vector<std::pair<std::string, std::string>> spaces, plain;
+        for (const auto& a : tag.attributes) (a.first == "xmlns" || a.first.starts_with("xmlns:") ? spaces : plain).push_back(a);
+        for (const auto& [name, uri] : spaces) uris_[name.size() > 6 ? name.substr(6) : ""] = uri;
+        const auto [prefix, local] = split(tag.name);
+        const size_t name = text(local), pre = prefix.empty() ? kNone : text(prefix), uri = uriText(prefix);
+        const size_t ns = pointers(spaces.size() * 2), list = pointers(plain.size() * 5);
+        for (size_t i = 0; i < spaces.size(); ++i) {
+            if (spaces[i].first.size() > 6) point(ns + i * 2, text(spaces[i].first.substr(6)));
+            point(ns + i * 2 + 1, text(spaces[i].second));
+        }
+        for (size_t i = 0; i < plain.size(); ++i) {
+            const auto [p, l] = split(plain[i].first);
+            const size_t value = text(plain[i].second);
+            point(list + i * 5, text(l));
+            if (!p.empty()) { point(list + i * 5 + 1, text(p)); point(list + i * 5 + 2, uriText(p)); }
+            point(list + i * 5 + 3, value);
+            point(list + i * 5 + 4, value + plain[i].second.size());   // the value's end
+        }
+        commit();
+        call(fn, {user_, at(name), at(pre), at(uri), uint32_t(spaces.size()), spaces.empty() ? 0 : listAt(ns), uint32_t(plain.size()), 0, plain.empty() ? 0 : listAt(list)});
+    }
+    void close(const std::string& tag) {
+        const uint32_t fn = field(names_ ? 30 : 15);
+        if (!fn) return;
+        begin();
+        const auto [prefix, local] = split(tag);
+        const size_t name = text(names_ ? local : tag), pre = names_ && !prefix.empty() ? text(prefix) : kNone, uri = names_ ? uriText(prefix) : kNone;
+        commit();
+        if (names_) call(fn, {user_, at(name), at(pre), at(uri)});
+        else call(fn, {user_, at(name)});
+    }
+    void characters(const std::string& value, bool cdata) {
+        const uint32_t fn = cdata && field(25) ? field(25) : field(17);
+        if (!fn || value.empty()) return;
+        begin();
+        const size_t t = text(value);
+        commit();
+        call(fn, {user_, at(t), uint32_t(value.size())});
+    }
+
+private:
+    static constexpr size_t kNone = SIZE_MAX;
+    static std::pair<std::string, std::string> split(const std::string& name) {
+        const size_t colon = name.find(':');
+        return colon == std::string::npos ? std::pair{std::string(), name} : std::pair{name.substr(0, colon), name.substr(colon + 1)};
+    }
+    uint32_t field(uint32_t i) { return handler_ ? x_.mem.read<uint32_t>(handler_ + i * 4) : 0; }
+    void call(uint32_t fn, const std::vector<uint32_t>& args) { if (fn && !stopped_) x_.proc.callGuest(x_.cpu, fn, args); }
+    // One callback's names and values, laid out in one block of guest memory that is used again for the next.
+    void begin() { bytes_.clear(); lists_.clear(); }
+    size_t text(const std::string& v) { const size_t a = bytes_.size(); bytes_.append(v); bytes_ += '\0'; return a; }
+    size_t uriText(const std::string& prefix) { const auto it = uris_.find(prefix); return it == uris_.end() ? kNone : text(it->second); }
+    size_t pointers(size_t n) { const size_t a = lists_.size(); lists_.resize(a + n, kNone); return a; }
+    void point(size_t slot, size_t textAt) { lists_[slot] = textAt; }
+    void commit() {
+        const uint32_t need = uint32_t(lists_.size() * 4 + bytes_.size());
+        if (need > room_) {
+            if (block_) x_.proc.heap().free(block_);
+            room_ = need * 2;
+            block_ = x_.proc.heap().alloc(room_);
+        }
+        for (size_t i = 0; i < lists_.size(); ++i) x_.mem.write<uint32_t>(listAt(i), at(lists_[i]));
+        if (!bytes_.empty()) std::memcpy(x_.mem.host(at(0)), bytes_.data(), bytes_.size());
+    }
+    uint32_t listAt(size_t i) { return block_ + uint32_t(i) * 4; }
+    uint32_t at(size_t textAt) { return textAt == kNone ? 0 : block_ + uint32_t(lists_.size() * 4 + textAt); }
+
+    Ctx& x_;
+    uint32_t handler_, user_, block_ = 0, room_ = 0;
+    bool names_ = false, stopped_ = false;
+    std::string bytes_;
+    std::vector<size_t> lists_;
+    std::map<std::string, std::string> uris_;
+};
+// Answers libxml2's error number, 0 for a well-formed document.
+int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
+    constexpr int32_t kEmpty = 4, kAfterEnd = 5, kMismatch = 76, kUnfinished = 77;
+    if (s.starts_with("\xEF\xBB\xBF")) s.erase(0, 3);
+    std::string text;   // XML 1.0, 2.11: every line ends in "\n"
+    for (size_t i = 0; i < s.size(); ++i) if (s[i] != '\r') text += s[i]; else if (i + 1 >= s.size() || s[i + 1] != '\n') text += '\n';
+    s.swap(text);
+    if (s.find('<') == std::string::npos) return kEmpty;
+    SaxCalls calls(x, handler, user);
+    std::vector<std::string> open;
+    const auto space = [&](size_t k) { return std::isspace(uint8_t(s[k])) != 0; };
+    calls.document(true);
+    bool any = false;
+    int32_t broken = 0;   // after a wrong end tag nothing more is reported, but the number is that of the last error
+    for (size_t i = 0; i < s.size();) {
+        const size_t lt = std::min(s.find('<', i), s.size());
+        if (open.empty() && s.find_first_not_of(" \t\n", i) < lt) return any ? kAfterEnd : kEmpty;
+        if (lt > i && !open.empty()) calls.characters(decodeEntities(s.substr(i, lt - i)), false);
+        if (lt == s.size()) break;
+        const auto until = [&](const char* mark, size_t from) { const size_t e = s.find(mark, from); return e == std::string::npos ? std::string::npos : e + std::strlen(mark); };
+        if (s.compare(lt, 4, "<!--") == 0) i = until("-->", lt + 4);
+        else if (s.compare(lt, 2, "<?") == 0) i = until("?>", lt + 2);
+        else if (s.compare(lt, 9, "<![CDATA[") == 0) {
+            i = until("]]>", lt + 9);
+            if (i != std::string::npos && !open.empty()) calls.characters(s.substr(lt + 9, i - lt - 12), true);
+        } else if (s.compare(lt, 2, "<!") == 0) {
+            int depth = 0;
+            size_t k = lt + 2;
+            for (; k < s.size() && !(s[k] == '>' && depth <= 0); ++k) depth += s[k] == '[' ? 1 : s[k] == ']' ? -1 : 0;
+            i = k < s.size() ? k + 1 : std::string::npos;
+        } else if (s.compare(lt, 2, "</") == 0) {
+            i = until(">", lt + 2);
+            if (i == std::string::npos) return kUnfinished;
+            std::string name = s.substr(lt + 2, i - lt - 3);
+            while (!name.empty() && std::isspace(uint8_t(name.back()))) name.pop_back();
+            if (open.empty()) return kAfterEnd;
+            if (open.back() != name) { broken = kMismatch; calls.stop(); }
+            open.pop_back();
+            calls.close(name);
+        } else {
+            if (any && open.empty()) return kAfterEnd;
+            XmlTag tag;
+            size_t k = lt + 1;
+            while (k < s.size() && !space(k) && s[k] != '>' && s[k] != '/') tag.name += s[k++];
+            bool closed = false, done = false;
+            while (k < s.size() && !done) {
+                if (space(k)) { ++k; continue; }
+                if (s[k] == '>') { ++k; done = true; break; }
+                if (s.compare(k, 2, "/>") == 0) { k += 2; closed = done = true; break; }
+                std::string name, value;
+                while (k < s.size() && s[k] != '=' && !space(k) && s[k] != '>' && s[k] != '/') name += s[k++];
+                while (k < s.size() && space(k)) ++k;
+                if (k >= s.size() || s[k] != '=' || name.empty()) return kUnfinished;
+                for (++k; k < s.size() && space(k);) ++k;
+                if (k >= s.size() || (s[k] != '"' && s[k] != '\'')) return kUnfinished;
+                const size_t e = s.find(s[k], k + 1);
+                if (e == std::string::npos) return kUnfinished;
+                value = s.substr(k + 1, e - k - 1);
+                for (char& c : value) if (c == '\n' || c == '\t') c = ' ';   // attribute values are normalised first
+                tag.attributes.emplace_back(name, decodeEntities(value));
+                k = e + 1;
+            }
+            if (!done || tag.name.empty()) return kUnfinished;
+            any = true;
+            calls.open(tag);
+            if (closed) calls.close(tag.name); else open.push_back(tag.name);
+            i = k;
+        }
+        if (i == std::string::npos) return kUnfinished;
+    }
+    if (!open.empty()) return kUnfinished;
+    if (broken) return broken;
+    calls.document(false);
+    return any ? 0 : kEmpty;
+}
+int32_t lx_saxMemory(Ctx& x, GuestPtr handler, GuestPtr user, GuestPtr buffer, int32_t size) {
+    if (!handler || !buffer || size <= 0) return -1;
+    return saxParse(x, handler, user, std::string(reinterpret_cast<const char*>(x.mem.host(buffer)), size_t(size)));
+}
+int32_t lx_saxFile(Ctx& x, GuestPtr handler, GuestPtr user, GuestPtr path) {
+    const std::string text = lx_fileText(x, path);
+    return !handler || text.empty() ? -1 : saxParse(x, handler, user, text);
+}
+
+GuestPtr lx_getProp(Ctx& x, GuestPtr node, GuestPtr name) { const uint32_t a = lx_hasProp(x, node, name); return a ? lx_nodeGetContent(x, a) : 0; }
+GuestPtr lx_getNsProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr) { return lx_getProp(x, node, name); }
+GuestPtr lx_setProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr value) {
+    const uint32_t a = lx_hasProp(x, node, name);
+    if (!a) return lx_newProp(x, node, name, value);
+    lx_nodeSetContent(x, a, value);
+    return a;
+}
+int32_t lx_removeProp(Ctx& x, GuestPtr attr) { if (!attr) return -1; lx_unlinkNode(x, attr); return 0; }
+int32_t lx_unsetProp(Ctx& x, GuestPtr node, GuestPtr name) { return lx_removeProp(x, lx_hasProp(x, node, name)); }
+GuestPtr lx_listText(Ctx& x, GuestPtr, GuestPtr list, int32_t) {
+    if (!list) return 0;
+    std::string out;
+    for (uint32_t n = list; n; n = x.mem.read<uint32_t>(n + 24)) out += lx_collectText(x, n);
+    return lx_strdupStr(x, out);
+}
+GuestPtr lx_newChild(Ctx& x, GuestPtr parent, GuestPtr ns, GuestPtr name, GuestPtr content) {
+    if (!parent || !name) return 0;
+    const uint32_t n = lx_newNode(x, ns ? ns : x.mem.read<uint32_t>(parent + 36), name);
+    if (content) lx_addChild(x, n, lx_newText(x, content));
+    return lx_addChild(x, parent, n);
+}
+void lx_addContent(Ctx& x, GuestPtr node, GuestPtr content) { if (node && content) lx_addChild(x, node, lx_newText(x, content)); }
+uint32_t elementFrom(Ctx& x, uint32_t n, uint32_t step) { while (n && x.mem.read<uint32_t>(n + 4) != 1) n = x.mem.read<uint32_t>(n + step); return n; }
+template <uint32_t Start, uint32_t Step> GuestPtr lx_element(Ctx& x, GuestPtr node) { return node ? elementFrom(x, x.mem.read<uint32_t>(node + Start), Step) : 0; }
+uint32_t lx_elementCount(Ctx& x, GuestPtr node) {
+    uint32_t n = 0;
+    for (uint32_t c = lx_element<12, 24>(x, node); c; c = lx_element<24, 24>(x, c)) ++n;
+    return n;
+}
+GuestPtr lx_lastChild(Ctx& x, GuestPtr node) { return node ? x.mem.read<uint32_t>(node + 16) : 0; }
+int32_t lx_isText(Ctx& x, GuestPtr node) { return node && x.mem.read<uint32_t>(node + 4) == 3; }
+int32_t lx_isBlank(Ctx& x, GuestPtr node) {
+    const uint32_t type = node ? x.mem.read<uint32_t>(node + 4) : 0;
+    return (type == 3 || type == 4) && lx_collectText(x, node).find_first_not_of(" \t\r\n") == std::string::npos;
+}
+int32_t lx_saveFile(Ctx& x, GuestPtr path, GuestPtr doc) {
+    if (!path || !doc) return -1;
+    const std::string text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + lx_dumpNodeXml(x, doc) + "\n";
+    std::ofstream out(x.proc.hostPath(x.proc.readCString(path)), std::ios::binary | std::ios::trunc);
+    return out.write(text.data(), std::streamsize(text.size())).flush() ? int32_t(text.size()) : -1;
+}
+int32_t lx_saveFile3(Ctx& x, GuestPtr path, GuestPtr doc, uint32_t) { return lx_saveFile(x, path, doc); }
+int32_t lx_saveFile4(Ctx& x, GuestPtr path, GuestPtr doc, GuestPtr, int32_t) { return lx_saveFile(x, path, doc); }
+void lx_docDump4(Ctx& x, GuestPtr doc, GuestPtr memOut, GuestPtr sizeOut, uint32_t) { lx_docDumpMemory(x, doc, memOut, sizeOut); }
+void lx_docDump5(Ctx& x, GuestPtr doc, GuestPtr memOut, GuestPtr sizeOut, GuestPtr, int32_t) { lx_docDumpMemory(x, doc, memOut, sizeOut); }
+// xmlStr…: NULL sorts before any text.
+int32_t compareText(Ctx& x, uint32_t a, uint32_t b, size_t n, bool fold) {
+    if (a == b || !n) return 0;
+    if (!a || !b) return a ? 1 : -1;
+    std::string l = x.proc.readCString(a).substr(0, n), r = x.proc.readCString(b).substr(0, n);
+    if (fold) for (std::string* t : {&l, &r}) for (char& c : *t) c = char(std::tolower(uint8_t(c)));
+    return l.compare(r);
+}
+int32_t lx_strncmp(Ctx& x, GuestPtr a, GuestPtr b, int32_t n) { return n <= 0 ? 0 : compareText(x, a, b, size_t(n), false); }
+int32_t lx_strcasecmp(Ctx& x, GuestPtr a, GuestPtr b) { return compareText(x, a, b, SIZE_MAX, true); }
+int32_t lx_strncasecmp(Ctx& x, GuestPtr a, GuestPtr b, int32_t n) { return n <= 0 ? 0 : compareText(x, a, b, size_t(n), true); }
+GuestPtr lx_strstr(Ctx& x, GuestPtr a, GuestPtr b) {
+    if (!a || !b) return 0;
+    const size_t at = x.proc.readCString(a).find(x.proc.readCString(b));
+    return at == std::string::npos ? 0 : a + uint32_t(at);
+}
+GuestPtr lx_strchr(Ctx& x, GuestPtr a, uint32_t c) {
+    const size_t at = a ? x.proc.readCString(a).find(char(c)) : std::string::npos;
+    return at == std::string::npos ? 0 : a + uint32_t(at);
+}
+GuestPtr lx_strndup(Ctx& x, GuestPtr a, int32_t n) { return a && n >= 0 ? lx_strdupStr(x, x.proc.readCString(a).substr(0, size_t(n))) : 0; }
+GuestPtr lx_strcat(Ctx& x, GuestPtr a, GuestPtr b) {   // frees the first text, as libxml2's does
+    if (!b) return a;
+    const uint32_t joined = lx_strdupStr(x, (a ? x.proc.readCString(a) : "") + x.proc.readCString(b));
+    lx_free(x, a);
+    return joined;
+}
+int32_t lx_blanksDefault(Ctx&, int32_t) { return 1; }
+int32_t lx_entitiesDefault(Ctx&, int32_t) { return 0; }
+void lx_nothing(Ctx&) {}
+GuestPtr lx_noError(Ctx&) { return 0; }
+
+void registerLibXmlRest(Process& p) {
+    using enum SupportStatus;
+    p.def<&lx_parseMemory>("_xmlParseMemory");
+    p.def<&lx_parseDoc>("_xmlParseDoc");
+    p.def<&lx_parseFile>("_xmlParseFile");
+    p.def<&lx_parseDoc>("_xmlReadDoc");        // the encoding and options change nothing here
+    p.def<&lx_parseFile>("_xmlReadFile");
+    p.def<&lx_saxMemory>("_xmlSAXUserParseMemory");
+    p.def<&lx_saxFile>("_xmlSAXUserParseFile");
+    p.def<&lx_getProp>("_xmlGetProp");
+    p.def<&lx_getProp>("_xmlGetNoNsProp");
+    supportDef<&lx_getNsProp>(p, "_xmlGetNsProp", Approx, "finds the attribute by name; its namespace isn't compared");
+    p.def<&lx_setProp>("_xmlSetProp");
+    p.def<&lx_unsetProp>("_xmlUnsetProp");
+    p.def<&lx_removeProp>("_xmlRemoveProp");
+    p.def<&lx_listText>("_xmlNodeListGetString");
+    p.def<&lx_newChild>("_xmlNewChild");
+    p.def<&lx_newChild>("_xmlNewTextChild");
+    p.def<&lx_addContent>("_xmlNodeAddContent");
+    p.def<&lx_element<12, 24>>("_xmlFirstElementChild");
+    p.def<&lx_element<24, 24>>("_xmlNextElementSibling");
+    p.def<&lx_element<28, 28>>("_xmlPreviousElementSibling");
+    p.def<&lx_element<16, 28>>("_xmlLastElementChild");
+    p.def<&lx_elementCount>("_xmlChildElementCount");
+    p.def<&lx_lastChild>("_xmlGetLastChild");
+    p.def<&lx_isText>("_xmlNodeIsText");
+    p.def<&lx_isBlank>("_xmlIsBlankNode");
+    p.def<&lx_saveFile>("_xmlSaveFile");
+    for (const char* n : {"_xmlSaveFormatFile", "_xmlSaveFileEnc"}) supportDef<&lx_saveFile3>(p, n, Approx, "always UTF-8, never indented");
+    supportDef<&lx_saveFile4>(p, "_xmlSaveFormatFileEnc", Approx, "always UTF-8, never indented");
+    for (const char* n : {"_xmlDocDumpFormatMemory", "_xmlDocDumpMemoryEnc"}) supportDef<&lx_docDump4>(p, n, Approx, "always UTF-8, never indented");
+    supportDef<&lx_docDump5>(p, "_xmlDocDumpFormatMemoryEnc", Approx, "always UTF-8, never indented");
+    p.def<&lx_strncmp>("_xmlStrncmp");
+    p.def<&lx_strcasecmp>("_xmlStrcasecmp");
+    p.def<&lx_strncasecmp>("_xmlStrncasecmp");
+    p.def<&lx_strstr>("_xmlStrstr");
+    p.def<&lx_strchr>("_xmlStrchr");
+    p.def<&lx_strndup>("_xmlStrndup");
+    p.def<&lx_strcat>("_xmlStrcat");
+    p.def<&lx_strdup>("_xmlCharStrdup");
+    supportDef<&lx_blanksDefault>(p, "_xmlKeepBlanksDefault", Approx, "the setting isn't used: blanks between elements are left out");
+    supportDef<&lx_entitiesDefault>(p, "_xmlSubstituteEntitiesDefault", Approx, "the setting isn't used: entities are always replaced");
+    supportDef<&lx_nothing>(p, "_xmlCheckVersion", Real, "only warns about a library older than the headers");
+    supportDef<&lx_nothing>(p, "_xmlSetGenericErrorFunc", Approx, "parse errors aren't reported to the app's function");
+    supportDef<&lx_nothing>(p, "_xmlResetLastError", Real, "no error is ever recorded");
+    supportDef<&lx_noError>(p, "_xmlGetLastError", Approx, "parse failures are told by the result only");
+}
+
 int32_t lx_strEqual(Ctx& x, GuestPtr a, GuestPtr b) {
     if (a == b) return 1;
     if (!a || !b) return 0;
@@ -812,6 +1151,22 @@ void lx_matchTagRec(Ctx& x, uint32_t node, const std::string& want, std::vector<
         if (recursive) lx_matchTagRec(x, c, want, out, true);
     }
 }
+// XPath 1.0, 4.4: the number of a node set is that of its first node's text; other text is not a number.
+double lx_xpathNumber(Ctx& x, GuestPtr object) {
+    const uint32_t set = object ? x.mem.read<uint32_t>(object + 4) : 0;
+    const uint32_t count = set ? x.mem.read<uint32_t>(set) : 0, nodes = count ? x.mem.read<uint32_t>(set + 8) : 0;
+    if (!nodes) return std::nan("");
+    const std::string text = lx_collectText(x, x.mem.read<uint32_t>(nodes));
+    const size_t from = text.find_first_not_of(" \t\r\n"), to = text.find_last_not_of(" \t\r\n");
+    if (from == std::string::npos) return std::nan("");
+    const std::string number = text.substr(from, to - from + 1);
+    // Digits with at most one point and a leading minus: no exponent, no plus, no hexadecimal.
+    const size_t digits = number[0] == '-' ? 1 : 0, point = number.find('.');
+    if (number.find_first_not_of("0123456789.", digits) != std::string::npos || number.find_first_of("0123456789") == std::string::npos ||
+        (point != std::string::npos && number.find('.', point + 1) != std::string::npos)) return std::nan("");
+    return std::strtod(number.c_str(), nullptr);
+}
+
 GuestPtr lx_xpathEval(Ctx& x, GuestPtr exprPtr, GuestPtr ctx) {
     if (!exprPtr || !ctx) return 0;
     std::string expr = x.proc.readCString(exprPtr);
@@ -1553,6 +1908,9 @@ void registerFoundationExtras(Process& p, ObjC::Runtime& r) {
     p.def<&lx_xpathEval>("_xmlXPathEval");
     p.def<&lx_xpathEval>("_xmlXPathEvalExpression");
     p.def<&lx_free>("_xmlXPathFreeObject");
+    p.def<&lx_xpathNumber>("_xmlXPathCastToNumber");
+    registerLibXmlRest(p);
+    p.defineDataBlock("_xmlLastError", 52);   // struct _xmlError, code 0: no error. Parse failures are told by the NULL result.
 }
 
 } // namespace Hydrogen::Runtime::Foundation

@@ -593,6 +593,22 @@ uint32_t c_copyClassList(Ctx& x, GuestPtr outCount) {
     if (outCount) x.mem.write<uint32_t>(outCount, uint32_t(all.size()));
     return arr;
 }
+// const char** objc_copyClassNamesForImage(const char* image, unsigned* outCount): malloc'ed, NULL-terminated.
+// Only the app itself has a class list; the system's frameworks are not files here.
+uint32_t c_copyClassNamesForImage(Ctx& x, GuestPtr image, GuestPtr outCount) {
+    const auto last = [](const std::string& path) { return path.substr(path.find_last_of('/') + 1); };
+    const auto* list = image && last(x.proc.readCString(image)) == last(x.proc.guestExecutablePath())
+                     ? x.proc.image().findSection("__DATA", "__objc_classlist") : nullptr;
+    const uint32_t count = list ? list->size / 4 : 0;
+    if (outCount) x.mem.write<uint32_t>(outCount, count);
+    if (!count) return 0;
+    const uint32_t names = x.proc.heap().allocZeroed((count + 1) * 4);
+    for (uint32_t i = 0; i < count; ++i)
+        x.mem.write<uint32_t>(names + i * 4, x.proc.internCString(rt(x).className(x.mem.read<uint32_t>(list->addr + i * 4))));
+    return names;
+}
+// The runtime passes this to dispatch_async_f(main queue) when an object must be destroyed there.
+void o_deallocHelper(Ctx& x, id o) { if (o) rt(x).send(x.cpu, o, "dealloc"); }
 void msgForward(Ctx& x) { rt(x).unrecognized(x.cpu.r[0], x.cpu.r[1]); x.cpu.r[0] = x.cpu.r[1] = 0; }
 int32_t z_zero(Ctx&) { return 0; }
 void z_void1(Ctx&, uint32_t) {}
@@ -649,6 +665,8 @@ void registerObjCApi(Process& p, Runtime& r) {
     p.def<&o_getClassName>("_object_getClassName");
     p.def<&c_createInstance>("_class_createInstance");
     p.def<&o_indexedIvars>("_object_getIndexedIvars");
+    p.def<&c_copyClassNamesForImage>("_objc_copyClassNamesForImage");
+    p.def<&o_deallocHelper>("__objc_deallocOnMainThreadHelper");
     p.def<&o_dispose>("_object_dispose");
     p.def<&o_copy>("_object_copy");
     p.def<&s_register>("_sel_registerName");

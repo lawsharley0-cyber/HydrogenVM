@@ -132,7 +132,7 @@ struct GameDetailView: View {
     }
 
     private static func modsDetail(_ store: ModStore) -> String {
-        if store.needsRebuild { return "Off: the game was updated. Open to switch them on again" }
+        if store.needsRebuild { return "Off: the game changed. Open to switch them on again" }
         let mods = store.mods, on = mods.filter(\.isOn).count
         if mods.isEmpty { return "Change pictures, sounds and levels" }
         return on == 0 ? "\(mods.count) added, all off" : "\(on) of \(mods.count) on"

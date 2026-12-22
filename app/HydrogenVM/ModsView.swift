@@ -57,7 +57,7 @@ struct ModsView: View {
         Section {
             Button("Switch the mods on again") { model.rebuild() }
         } footer: {
-            Text("The game was updated or reinstalled, so it runs without mods for now.")
+            Text("The game was updated, or its files were edited, so it runs without mods for now.")
         }
         .listRowBackground(Gloss.card)
     }

@@ -15,9 +15,10 @@ struct Mod: Codable, Identifiable, Equatable, Sendable {
 ///     Mods/game/<Game>.app      a copy of the game with the mods that are on
 ///     Mods/home/                the modded game's own Documents and Library
 ///
-/// The game and its saves are only ever read. If the player edits the game's own files, the copy keeps the
-/// old ones until a mod is switched off and on again. The copy costs no storage on iOS (APFS clones a file until
-/// one of the two changes), and is made when the player changes a switch, not when a game starts.
+/// The game and its saves are only ever read. When the game's own files change (an update, or an edit under
+/// Files & Saves), the copy no longer fits: the original starts until the player applies the mods again. The copy
+/// costs no storage on iOS (APFS clones a file until one of the two changes), and is made when the player
+/// changes a switch, not when a game starts.
 struct ModStore: Sendable {
     let home: URL
     let bundle: URL
@@ -41,10 +42,18 @@ struct ModStore: Sendable {
 
     /// What the modded copy was made from: the game itself and the mods that are on, in order.
     private func recipe(_ mods: [Mod]) -> String {
-        let info = bundle.appendingPathComponent("Info.plist")
-        let values = try? info.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let stamp = "\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)/\(values?.fileSize ?? 0)"
-        return ([stamp] + mods.filter(\.isOn).map(\.id)).joined(separator: "\n")
+        guard mods.contains(where: \.isOn) else { return "" }
+        // One number for every file's path, size and time (FNV-1a), added up so the order doesn't matter.
+        var stamp: UInt64 = 0, count = 0
+        FolderWalk.files(below: bundle) { path, attributes in
+            let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+            let time = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+            for byte in "\(path)/\(size)/\(time)".utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+            stamp &+= hash
+            count += 1
+        }
+        return (["\(count)/\(stamp)"] + mods.filter(\.isOn).map(\.id)).joined(separator: "\n")
     }
 
     /// Where to start the game from: the modded copy and its own saves, or nil for the original.
@@ -55,7 +64,7 @@ struct ModStore: Sendable {
         return (moddedBundle, moddedHome)
     }
 
-    /// Mods are on but the copy no longer fits, because the game was reinstalled or updated since.
+    /// Mods are on but the copy no longer fits, because the game was updated or its files were edited since.
     var needsRebuild: Bool { mods.contains(where: \.isOn) && launch == nil }
 
     /// Adds a mod, switched off. Answers it and how many files in the .zip have no place in the game.

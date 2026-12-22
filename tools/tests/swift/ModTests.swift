@@ -198,6 +198,17 @@ struct ModTests {
         check(store.launch == nil && store.needsRebuild, "after an update the old copy is not started")
         try store.rebuild()
         check(store.launch != nil && !store.needsRebuild, "the player can apply the mods again")
+        let level = bundle.appendingPathComponent("level.dat")
+        for (edit, what) in [("level 1", "a new file in the game"), ("level 2", "an edit of the game's own file")] {
+            try Data(edit.utf8).write(to: level)
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: edit == "level 1" ? 1_800_000_100 : 1_800_000_200)], ofItemAtPath: level.path)
+            check(store.launch == nil && store.needsRebuild, "after \(what) the old copy is not started")
+            try store.rebuild()
+            check(store.launch.flatMap { text($0.bundle.appendingPathComponent("level.dat")) } == edit, "and applying the mods again takes \(what) along")
+        }
+        try fm.removeItem(at: level)
+        check(store.needsRebuild, "a removed file counts too")
+        try store.rebuild()
         try fm.createSymbolicLink(at: bundle.appendingPathComponent("Out"), withDestinationURL: home.appendingPathComponent("Documents"))
         let sneaky = try add([named, File(path: "Out/game.sav", data: Data("owned".utf8))]).mod
         let list = store.mods
