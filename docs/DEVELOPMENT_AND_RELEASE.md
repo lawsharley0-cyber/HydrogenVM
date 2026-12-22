@@ -52,10 +52,10 @@ Run the compatibility harness against its committed baseline; optional fixture
 absence is a skip. Package-validator tests use synthetic archive metadata.
 
 The SwiftUI shell is `app/HydrogenVM/HydrogenVMApp.swift`, `LibraryView.swift`,
-`RunView.swift`, `DiagnosticsView.swift`, and `FileBrowser.swift`, with the bridge
+`GameDetailView.swift`, `GameFilesView.swift`, `SettingsView.swift` and `RunView.swift`, with the bridge
 in `app/HydrogenVM/Bridge/HVMEngine.h` and `HVMEngine.mm`. File-editor work uses
 `.github/workflows/file-editor.yml` for Swift persistence tests and an unsigned
-simulator compile. `dev-system/FILE_EDITOR_HANDOFF.md` lists the on-device editing
+simulator compile. `archive/FILE_EDITOR_HANDOFF.md` lists the on-device editing
 and close/reopen scenarios that compilation does not cover.
 
 ## Building and packaging HydrogenVM.ipa
@@ -65,8 +65,8 @@ and its iOS frontend. Guest game IPAs are imported separately; the desktop viewe
 and guest game assets are not bundled into the emulator's IPA.
 
 The existing `.github/workflows/ci.yml` Apple job uses macOS/Xcode, XcodeGen and
-the iPhoneOS SDK. It is requested by manual workflow dispatch, the schedule, or
-a pushed commit containing `[mac]`. It depends on the Linux job. A local Mac can
+the iPhoneOS SDK. It is requested by manual workflow dispatch, the schedule, the
+`mac` label or `[mac]` title on a pull request, or a `[mac]` commit on `main`. It depends on the Linux job. A local Mac can
 run the same build/package commands. A Windows WSL build is not an iOS build.
 The current project targets arm64 iPhones with iOS 26.0 or later.
 

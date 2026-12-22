@@ -586,12 +586,30 @@ Block* Engine::lookupOrDecode(uint32_t key) {
 
 uint32_t Engine::faultPc(const Cpu& c, const uintptr_t* regs, int nregs, uintptr_t hostPc) {
     const uint32_t blockPc = c.block_pc;
-    if (nregs <= 0 && !hostPc) return blockPc;
     std::lock_guard<std::mutex> lk(mu_);
     auto it = blocks_.find(blockPc | (c.thumb & 1u));
     if (it == blocks_.end() || it->second->ops.empty()) return blockPc;
     const std::vector<Op>& ops = it->second->ops;
     const size_t n = ops.size();
+    // Two offset loads (or stores) fused into one op carry the first instruction's address; the
+    // first access completes before the second starts, so when the fault is not in the first one's
+    // four bytes (worked out from the registers: had it faulted, it changed none), it is the
+    // second instruction, which follows the first.
+    auto opPc = [&](const Op& o, bool second) {
+        uint32_t pc = o.pc;
+        if (second) {
+            const uint32_t size1 = (c.thumb & 1) ? ((mem_.read<uint16_t>(pc) >> 11) >= 0x1D ? 4u : 2u) : 4u;
+            if (pc + size1 > pc && pc + size1 < it->second->end) pc += size1;
+        }
+        return pc >= blockPc && pc < it->second->end ? pc : blockPc;
+    };
+    auto secondAccess = [&](const Op& o) {
+        return (o.fn == &H_Ldr2Imm || o.fn == &H_Str2Imm) && uint32_t(c.exit_info - (c.r[o.b] + o.imm)) >= 4;
+    };
+    // 0. Every handler that touches guest memory records its op in mem_op before the access: when
+    //    that op is in this block, it is the faulting one.
+    if (c.mem_op >= ops.data() && c.mem_op < ops.data() + n) return opPc(*c.mem_op, secondAccess(*c.mem_op));
+    if (nregs <= 0 && !hostPc) return blockPc;
     // 1. Ops whose handler holds the faulting host instruction: the nearest handler entry at or
     //    below the host PC among this block's handlers (handlers are separate functions).
     uintptr_t bestFn = 0;
@@ -621,11 +639,55 @@ uint32_t Engine::faultPc(const Cpu& c, const uintptr_t* regs, int nregs, uintptr
     // this block; when registers do but none matches, the fault was in a helper the handler called.
     if (both.size() == 1) pick = both[0];
     else if (byReg.empty() && byFn.size() == 1) pick = byFn[0];
-    if (pick == n) return blockPc;
     // A fused pair runs ops[pick] and ops[pick + 1] in one handler; only memory ops fault, so when
     // just the second one touches memory, it is the faulting instruction.
     if (pick + 1 < n && pairMemoryParts(ops[pick].fn) == 2) ++pick;
+    int part = 0;   // which access of a two-access op (H_Ldr2Imm / H_Str2Imm) faulted
+    // 3. The address check, which confirms or replaces the guess above: an access that faults
+    //    changes no register, so the faulting op's address worked out from the registers now
+    //    (memAccesses) covers the fault address. Exception handlers that decode the faulting
+    //    instruction (Adobe AIR's lazily filled tables, Mono's null checks) need the exact one.
+    struct Hit { size_t op; int part; MemAccess a; };
+    std::vector<Hit> hits;
+    for (size_t i = 0; i < n; ++i) {
+        MemAccess acc[2];
+        const int na = memAccesses(ops[i], c, acc);
+        for (int k = 0; k < na; ++k)
+            if (uint32_t(c.exit_info - acc[k].ea) < acc[k].size) hits.push_back({i, k, acc[k]});
+    }
+    // Two candidates: the same base value at both means the earlier access would have faulted
+    // first; when a load between them set the later one's base register, the later one is the
+    // faulting one exactly when that load ran (its register holds what it loaded).
+    while (hits.size() > 1) {
+        const Hit a = hits[0], b = hits[1];
+        bool loaded = false, unknown = false;
+        MemAccess writer{};
+        for (size_t i = a.op; i <= b.op; ++i) {
+            MemAccess acc[2];
+            const int na = memAccesses(ops[i], c, acc);
+            if (na == 0) { unknown |= i != a.op && i != b.op; continue; }
+            const int from = i == a.op ? a.part + 1 : 0, to = i == b.op ? b.part - 1 : na - 1;
+            for (int k = from; k <= to; ++k)
+                if (acc[k].dest == b.a.base) { writer = acc[k]; loaded = true; }
+        }
+        bool dropLater;
+        if (loaded && writer.size == 4 && mem_.isMapped(writer.ea) && (mem_.protAt(writer.ea) & Memory::kProtRead))
+            dropLater = c.r[b.a.base] != mem_.read<uint32_t>(writer.ea);
+        else if (!loaded && !unknown) dropLater = true;
+        else dropLater = !(pick < n && pick == b.op);   // undecided: the earlier, unless the guess names the later
+        hits.erase(hits.begin() + (dropLater ? 1 : 0));
+    }
+    if (hits.size() == 1) { pick = hits[0].op; part = hits[0].part; }
+    if (pick == n) return blockPc;
     const uint32_t pc = ops[pick].pc;
+    // The second access of two offset loads (or stores) fused into one op: the second instruction,
+    // which follows the first.
+    if (part == 1) {
+        uint32_t size1 = 4;
+        if (c.thumb & 1) size1 = (mem_.read<uint16_t>(pc) >> 11) >= 0x1D ? 4 : 2;
+        const uint32_t pc2 = pc + size1;
+        if (pc2 > pc && pc2 >= blockPc && pc2 < it->second->end) return pc2;
+    }
     // Ops carry the address of their source instruction; it must lie inside this block.
     return pc >= blockPc && pc < it->second->end ? pc : blockPc;
 }

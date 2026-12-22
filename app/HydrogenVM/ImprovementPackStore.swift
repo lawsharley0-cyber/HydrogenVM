@@ -111,14 +111,14 @@ enum ImprovementPackStore {
     }
 }
 
-/// Settings section shown in DiagnosticsView for managing signed improvement packs.
+/// Settings section shown in SettingsView for managing signed improvement packs.
 struct ImprovementPackSettingsSection: View {
     @AppStorage(ImprovementPackStore.enabledKey) private var enabled = true
     @State private var activeVersion: String? = ImprovementPackStore.activePackVersion
     @State private var statusMessage = ""
 
     var body: some View {
-        Section("Improvement packs") {
+        Section {
             Toggle("Use signed improvement packs", isOn: $enabled)
             LabeledContent("Active pack", value: (enabled ? activeVersion : nil) ?? "Built-in tables")
             if activeVersion != nil {
@@ -131,6 +131,10 @@ struct ImprovementPackSettingsSection: View {
             if !statusMessage.isEmpty {
                 Text(statusMessage).font(.footnote).foregroundStyle(.secondary)
             }
+        } header: {
+            Text("Improvement packs")
+        } footer: {
+            Text("Small signed updates that help more games run, without reinstalling the app.")
         }
     }
 }

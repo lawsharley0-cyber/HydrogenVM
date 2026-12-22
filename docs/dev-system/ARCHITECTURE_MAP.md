@@ -167,7 +167,7 @@ Group E. Linux cannot compile this role. `tools/sim_test.sh` is the simulator ch
 |---|---|
 | Linux, 4 KB pages, no display | Engine build, CPU differential tests, `fulltest`, software framebuffer smokes, mixer levels over a socket |
 | Linux plus `tools/build_cctools.sh` | iOS stub-SDK guests and CoreMark. Not part of the harness job |
-| macOS with Xcode | `app/` device and simulator builds. The macOS job is skipped unless the commit message contains `[mac]`, the run is manual, or it is the Monday schedule. Linux CI started again on `6af9976` (run 39646696896); the empty-step failure on `07fabbb` (run 39633887764) was real and is not the current Linux state |
+| macOS with Xcode | `app/` device and simulator builds. The macOS job runs when asked for (see [MERGING.md](../MERGING.md)) and on the Monday schedule. Linux CI started again on `6af9976` (run 39646696896); the empty-step failure on `07fabbb` (run 39633887764) was real and is not the current Linux state |
 | iPhone, 16 KB pages | The memory-model hole, entitlements, device audio, Metal is not the GLES path (GLES is software) |
 
 ## Deliberate non-goals already in the code

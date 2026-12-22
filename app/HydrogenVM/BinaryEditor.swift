@@ -99,17 +99,9 @@ struct BinaryEditorView: View {
             .font(.system(.caption, design: .monospaced))
         }
         .navigationTitle(url.lastPathComponent)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 18) {
-                Button {
-                    showingScanner = true
-                } label: {
-                    Label("Value Scanner", systemImage: "magnifyingglass.circle")
-                }
-                ShareLink(item: url)
-                Spacer()
-            }
-        }
+        .modifier(EditorTools {
+            Button("Find a value", systemImage: "magnifyingglass") { showingScanner = true }
+        })
         .modifier(FileEditorRegistration(save: save))
         .sheet(isPresented: $showingScanner) {
             NavigationStack {

@@ -1,6 +1,6 @@
 # HydrogenVM: handoff for Gemini CLI (2026-10-25)
 
-> **SUPERSEDED for priorities and work order (2026-10-30): read [docs/PLAN.md](PLAN.md) first.** Everything below is reference only (machine layout, run recipes, architecture notes, per-game history). If anything here disagrees with PLAN.md, PLAN.md wins.
+> **SUPERSEDED for priorities and work order (2026-10-30): read [docs/PLAN.md](../PLAN.md) first.** Everything below is reference only (machine layout, run recipes, architecture notes, per-game history). If anything here disagrees with PLAN.md, PLAN.md wins.
 
 ## Latest continuation — 2026-10-26
 
@@ -49,7 +49,7 @@
 
 You are taking over engineering on **HydrogenVM**, a JIT-less emulator that runs 32-bit iOS `.ipa` games on modern iPhones. The repo is `lawsharley0-cyber/HydrogenVM`, branch `main`. The owner is **Lawson**. He tests on his iPhone with the `.ipa` that GitHub CI builds, runs the in-app **Test All Games**, and sends you the report. He wants **every game in his library to work reliably**. Talk to him in plain, short language. He is not a C++ developer.
 
-Read this file first, then `AGENTS.md` (working agreement) and `docs/GROK_HANDOFF.md` (older, longer notes: architecture, debugging recipes, history). `docs/TEST_LAB.md` ("Agent guide") when you touch Test Lab. This file wins where they disagree.
+Read this file first, then `AGENTS.md` (working agreement) and `docs/archive/GROK_HANDOFF.md` (older, longer notes: architecture, debugging recipes, history). `docs/TEST_LAB.md` ("Agent guide") when you touch Test Lab. This file wins where they disagree.
 
 ---
 
@@ -86,7 +86,7 @@ Read this file first, then `AGENTS.md` (working agreement) and `docs/GROK_HANDOF
 5. Fix it in the emulator, generally. Add the test. Re-run the game(s).
 6. Run the three gates (§6). All must pass.
 7. Commit; push with [mac] when a meaningful batch is ready (§7). Give Lawson the run link.
-8. Update the status table in this file (§5) and docs/GROK_HANDOFF.md if you learned something lasting.
+8. Update the status table in this file (§5) and docs/archive/GROK_HANDOFF.md if you learned something lasting.
 ```
 
 ## 2a. Evidence-first workbench (standing testing instruction)

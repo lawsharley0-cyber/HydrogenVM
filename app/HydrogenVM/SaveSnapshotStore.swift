@@ -1,7 +1,11 @@
 import Foundation
 
+/// Copies, puts back and clears a game's Documents and Library as a whole.
 enum SaveSnapshotStore {
     private static let roots = ["Documents", "Library"]
+    /// An Android game's imported .obb files: part of the game, up to gigabytes, so they are in no
+    /// backup and survive a restore and a reset.
+    private static let gameData = "Library/Caches/sdcard/Android/obb"
 
     static func create(home: URL, destination: URL) throws {
         let fm = FileManager.default
@@ -16,6 +20,8 @@ enum SaveSnapshotStore {
             if fm.fileExists(atPath: source.path) { try fm.copyItem(at: source, to: target) }
             else { try fm.createDirectory(at: target, withIntermediateDirectories: false) }
         }
+        let gameData = stage.appendingPathComponent(gameData)
+        if fm.fileExists(atPath: gameData.path) { try fm.removeItem(at: gameData) }
         try fm.moveItem(at: stage, to: destination)
     }
 
@@ -32,6 +38,11 @@ enum SaveSnapshotStore {
             let values = try source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isDirectory == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
             try fm.copyItem(at: source, to: stage.appendingPathComponent("new-" + name))
+        }
+        let gameData = home.appendingPathComponent(gameData), kept = stage.appendingPathComponent("new-" + Self.gameData)
+        if fm.fileExists(atPath: gameData.path), !fm.fileExists(atPath: kept.path) {
+            try fm.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: gameData, to: kept)
         }
         var movedOld: [String] = []
         var installed: [String] = []
@@ -60,6 +71,29 @@ enum SaveSnapshotStore {
             throw installError
         }
     }
+
+    /// Removes everything the game has saved, as if it was just imported.
+    static func reset(home: URL) throws {
+        let kept = gameData.split(separator: "/").map(String.init)
+        for name in roots + ["tmp"] {
+            try clear(home.appendingPathComponent(name), keeping: name == kept[0] ? kept.dropFirst() : [])
+        }
+    }
+
+    /// Empties `folder` except for `path` below it.
+    private static func clear(_ folder: URL, keeping path: ArraySlice<String>) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: folder.path) else { return }
+        for item in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            if item.lastPathComponent != path.first {
+                try fm.removeItem(at: item)
+            } else if path.count > 1 {
+                try clear(item, keeping: path.dropFirst())
+            }
+        }
+    }
+
+    #if canImport(Darwin)   // the file coordinator does the zipping
     /// Export the whole snapshot folder as a zip file.
     static func exportZip(snapshot: URL, destination: URL) throws {
         let coordinator = NSFileCoordinator()
@@ -81,4 +115,5 @@ enum SaveSnapshotStore {
             throw error
         }
     }
+    #endif
 }

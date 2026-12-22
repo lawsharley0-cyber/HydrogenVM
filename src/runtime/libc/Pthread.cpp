@@ -549,9 +549,16 @@ int32_t mt_getState(Ctx& x, uint32_t port, int32_t flavor, GuestPtr st, GuestPtr
         x.mem.write<uint32_t>(countPtr, n);
         return kKernSuccess;
     }
-    if (flavor == 3) {
+    if (flavor == 3) {   // ARM_EXCEPTION_STATE {exception, fsr, far}
         if (have < 3) return kKernInvalidArgument;
-        for (uint32_t i = 0; i < 3; ++i) x.mem.write<uint32_t>(st + i * 4, 0);
+        // While the thread is stopped in a memory fault (its Mach exception handler is running),
+        // this is that fault: EXC_BAD_ACCESS, a page permission-fault status and the address.
+        // Exception handlers read the address here (Adobe AIR checks it against its lazily filled
+        // tables). Otherwise there is no pending exception and the state is zero.
+        const bool fault = c.exit == CPU::Exit::MemFault;
+        x.mem.write<uint32_t>(st + 0, fault ? 1u : 0u);
+        x.mem.write<uint32_t>(st + 4, fault ? 0x0Fu : 0u);
+        x.mem.write<uint32_t>(st + 8, fault ? c.exit_info : 0u);
         x.mem.write<uint32_t>(countPtr, 3);
         return kKernSuccess;
     }

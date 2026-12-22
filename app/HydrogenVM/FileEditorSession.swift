@@ -10,6 +10,8 @@ final class FileEditorSession {
     var resetID = UUID()
     var saved = false
     var saveError: String?
+    /// The list of earlier versions of this file is open.
+    var showingBackups = false
     @ObservationIgnored var saveAction: (() -> Bool)?
     @ObservationIgnored var requestClose: (() -> Void)?
 
@@ -49,8 +51,6 @@ struct FileEditorControls: ViewModifier {
     @AppStorage("fileEditor.autoSave") private var autoSave = false
     @State private var showingClose = false
     @State private var showingRevert = false
-    @State private var showingBackups = false
-    @State private var showSavedBanner = false
     @State private var showingRunningWarning = false
     /// Warn once per editor session, not on every save.
     @State private var warnedAboutRunning = false
@@ -58,81 +58,63 @@ struct FileEditorControls: ViewModifier {
     private func commit() -> Bool { document.saveChanges() }
 
     func body(content: Content) -> some View {
+        @Bindable var document = document
         VStack(spacing: 0) {
             content
             if document.ready || document.dirty {
                 VStack(spacing: 8) {
-                    if showSavedBanner {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                            Text("Saved ✓")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.green)
-                        }
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 12)
-                        .background(Color.green.opacity(0.15), in: Capsule())
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-
-                    HStack {
-                        Toggle("Auto-save edits", isOn: $autoSave)
-                        Button("Backups") { showingBackups = true }
-                            .disabled(document.dirty || !document.ready)
-                    }
-                    .font(.caption)
                     HStack {
                         Label(document.dirty ? "Unsaved Changes" : (document.saved ? "Saved ✓" : "No Changes"),
                               systemImage: document.dirty ? "pencil.circle" : "checkmark.circle")
-                            .font(.caption)
+                            .foregroundStyle(document.saved ? Gloss.ok : Gloss.inkSoft)
                         Spacer()
+                        Toggle("Auto-save edits", isOn: $autoSave).fixedSize()
+                    }
+                    .font(.caption)
+                    HStack(spacing: 12) {
                         Button("Revert", role: .destructive) { showingRevert = true }
+                            .buttonStyle(.bordered)
                             .disabled(!document.dirty)
+                        // These screens open after a game has stopped, but one that is slow to end is
+                        // still in memory and can write its own save over this edit.
+                        Button {
+                            if !warnedAboutRunning && HVMEngine.liveGuestArenaCount() > 0 { showingRunningWarning = true }
+                            else { _ = commit() }
+                        } label: {
+                            Label("Save Changes", systemImage: "square.and.arrow.down.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("save-changes")
+                        .disabled(!document.dirty || !document.ready)
                     }
-                    Button { if warnedAboutRunning { _ = commit() } else { showingRunningWarning = true } } label: {
-                        Label("Save Changes", systemImage: "square.and.arrow.down.fill")
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("save-changes")
-                    .disabled(!document.dirty || !document.ready)
+                    .controlSize(.large)
                 }
                 .padding(12)
                 .background(.bar)
             }
         }
-            .onChange(of: document.saved) { _, isSaved in
-                if isSaved {
-                    withAnimation(.spring(duration: 0.3)) { showSavedBanner = true }
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        withAnimation { showSavedBanner = false }
-                    }
-                }
-            }
             .onAppear {
                 document.requestClose = {
                     if document.dirty { showingClose = true } else { dismiss() }
                 }
             }
-            .sheet(isPresented: $showingBackups) { FileBackupHistoryView(document: document) }
+            .sheet(isPresented: $document.showingBackups) { FileBackupHistoryView(document: document) }
             .interactiveDismissDisabled(document.dirty)
-            .confirmationDialog("Unsaved Changes", isPresented: $showingClose, titleVisibility: .visible) {
+            .alert("Unsaved Changes", isPresented: $showingClose) {
                 Button("Save & Close") { if commit() { dismiss() } }
                 Button("Discard Changes", role: .destructive) { document.revert(); dismiss() }
                 Button("Cancel", role: .cancel) {}
             }
-            .confirmationDialog("Discard edits and reload from disk?", isPresented: $showingRevert,
-                                titleVisibility: .visible) {
+            .alert("Discard edits and reload from disk?", isPresented: $showingRevert) {
                 Button("Discard Changes", role: .destructive) { document.revert() }
                 Button("Cancel", role: .cancel) {}
             }
-            .alert("Game May Be Running", isPresented: $showingRunningWarning) {
+            .alert("Game Still Running", isPresented: $showingRunningWarning) {
                 Button("Save Anyway") { warnedAboutRunning = true; _ = commit() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Edits made with the game running take effect on its next launch. If the game is still running in memory, it may overwrite these save edits with its own RAM state upon exit.")
+                Text("A game is still in memory and can write its own save over this one when it ends. Quit it first to be sure.")
             }
             .alert("Save Failed", isPresented: Binding(get: { document.saveError != nil },
                 set: { if !$0 { document.saveError = nil } })) {
@@ -172,11 +154,6 @@ struct FileEditorToolbar: ToolbarContent {
             Button("Close") { document.requestClose?() }
                 .accessibilityIdentifier("editor-close")
         }
-        ToolbarItem(id: "file-editor-save", placement: .topBarTrailing) {
-            Button("Save") { _ = document.saveChanges() }.bold()
-                .disabled(!document.dirty || !document.ready)
-                .accessibilityIdentifier("navigation-save")
-        }
         ToolbarItemGroup(placement: .keyboard) {
             Button("Done") {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -199,7 +176,7 @@ private struct FileBackupHistoryView: View {
     var body: some View {
         NavigationStack {
             List {
-                if backups.isEmpty { Text("No previous revisions yet.") }
+                if backups.isEmpty { Text("No earlier versions yet. Saving here keeps the last 10.") }
                 ForEach(backups, id: \.self) { backup in
                     HStack {
                         let date = (try? backup.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
@@ -210,14 +187,14 @@ private struct FileBackupHistoryView: View {
                     }
                 }
             }
-            .navigationTitle("Previous File Revisions")
+            .navigationTitle("Earlier Versions")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .onAppear {
                 do { backups = try document.store.backups() } catch { self.error = error.localizedDescription }
             }
-            .confirmationDialog("Restore this file revision?", isPresented: Binding(
-                get: { selected != nil }, set: { if !$0 { selected = nil } }), titleVisibility: .visible) {
-                Button("Restore Revision") {
+            .alert("Go back to this version?", isPresented: Binding(
+                get: { selected != nil }, set: { if !$0 { selected = nil } })) {
+                Button("Restore") {
                     guard let selected else { return }
                     do {
                         try SQLiteEditStore.requireCheckpointed(document.store.url)

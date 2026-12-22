@@ -4,7 +4,7 @@
   "bundle_id": "com.backflipstudios.armyofdarknessdefense",
   "version": "1.0.1",
   "ipa": "AoD_v1.0.1_os30.ipa",
-  "source": "Owner Codex handoff: PLAY 160,395 at about 20 seconds; docs/GEMINI_HANDOFF.md bundle id. Runner verifies Info.plist before launch.",
+  "source": "Owner Codex handoff: PLAY 160,395 at about 20 seconds; docs/archive/GEMINI_HANDOFF.md bundle id. Runner verifies Info.plist before launch.",
   "home_setup": "Fresh home.",
   "run_seconds": 90,
   "rss_limit_mb": 1024,

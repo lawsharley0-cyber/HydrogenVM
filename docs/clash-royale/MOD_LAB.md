@@ -134,7 +134,7 @@ separate relaunch with unchanged wallet/progression/source save. The latest
 updater's notification-property implementation resolves the older main's
 independently reproduced graceful-shutdown failure in those runs. The CLI
 input driver is private testing instrumentation, absent from the production
-source. Read `docs/KEYBOARD_COMPATIBILITY_2026-11-07.md` on that host branch.
+source. Read `docs/investigations/KEYBOARD_COMPATIBILITY_2026-11-07.md` on that host branch.
 GitHub/macOS compilation and actual iPhone keyboard/accessory presentation
 remain separate qualification; this guest IPA alone cannot change the host
 keyboard bridge. The earlier investigation details follow for provenance.

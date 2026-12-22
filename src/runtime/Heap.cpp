@@ -6,9 +6,82 @@
 namespace Hydrogen::Runtime {
 
 Heap::Heap(Memory::GuestArena& mem, uint32_t base, uint32_t limit)
-    : mem_(mem), base_(base), limit_(limit), top_(base), committed_(base), small_(kClasses + 1),
+    : mem_(mem), base_(base), limit_(limit), top_(base), committed_(base), small_(kClasses + 1), smallDelayed_(kClasses + 1),
       runClass_(((uint64_t(limit) - base) >> kRunShift) + 1, 0) {
     if (const char* q = std::getenv("HVM_HEAP_QUARANTINE")) quarantineMax_ = std::strtoul(q, nullptr, 10);
+}
+
+uint32_t Heap::mapRegion(uint32_t hint, uint32_t size) {
+    std::lock_guard<std::mutex> lk(mu_);
+    size = (size + 4095u) & ~4095u;
+    if (!size) return 0;
+    if (!zoneBase_) {
+        const uint32_t zb = limit_ - kMapZoneSize;
+        if (top_ > zb) return 0;   // malloc already uses that space
+        zoneBase_ = zb;
+        zoneEnd_ = limit_;
+        limit_ = zb;
+    }
+    auto isFree = [&](uint32_t a) {
+        if (a < zoneBase_ || uint64_t(a) + size > zoneEnd_) return false;
+        auto it = regions_.upper_bound(a);   // first region starting after a
+        if (it != regions_.end() && it->first < a + size) return false;
+        if (it != regions_.begin() && std::prev(it)->second > a) return false;
+        return true;
+    };
+    uint32_t addr = 0;
+    if (hint && !(hint & 4095u) && isFree(hint)) addr = hint;
+    if (!addr) {   // lowest gap, 64 KB aligned
+        uint32_t cur = zoneBase_;
+        for (auto& [s0, e0] : regions_) {
+            const uint32_t a = (cur + 0xFFFFu) & ~0xFFFFu;
+            if (uint64_t(a) + size <= s0) { addr = a; break; }
+            cur = std::max(cur, e0);
+        }
+        if (!addr) {
+            const uint32_t a = (cur + 0xFFFFu) & ~0xFFFFu;
+            if (uint64_t(a) + size <= zoneEnd_) addr = a;
+        }
+    }
+    if (!addr) return 0;
+    regions_[addr] = addr + size;
+    mem_.map(addr, size, Memory::kProtRW);
+    std::memset(mem_.host(addr), 0, size);
+    return addr;
+}
+
+bool Heap::claimRegion(uint32_t addr, uint32_t size) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!zoneBase_ || addr < zoneBase_ || addr >= zoneEnd_) return false;
+    uint32_t s0 = addr, e0 = uint32_t(std::min<uint64_t>(zoneEnd_, (uint64_t(addr) + size + 4095u) & ~uint64_t(4095u)));
+    // Merge with every region it touches or overlaps.
+    auto it = regions_.upper_bound(s0);
+    if (it != regions_.begin() && std::prev(it)->second >= s0) --it;
+    while (it != regions_.end() && it->first <= e0) {
+        s0 = std::min(s0, it->first);
+        e0 = std::max(e0, it->second);
+        it = regions_.erase(it);
+    }
+    regions_[s0] = e0;
+    return true;
+}
+
+bool Heap::unmapRegion(uint32_t addr, uint32_t size) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!zoneBase_ || addr < zoneBase_ || addr >= zoneEnd_) return false;
+    const uint32_t a = addr & ~4095u;
+    const uint32_t b = uint32_t(std::min<uint64_t>(zoneEnd_, (uint64_t(addr) + size + 4095u) & ~uint64_t(4095u)));
+    auto it = regions_.upper_bound(a);
+    if (it != regions_.begin()) --it;
+    while (it != regions_.end() && it->first < b) {
+        const uint32_t s0 = it->first, e0 = it->second;
+        if (e0 <= a) { ++it; continue; }
+        it = regions_.erase(it);
+        if (s0 < a) regions_[s0] = a;            // keep the part before
+        if (e0 > b) regions_[b] = e0;            // and after
+    }
+    if (b > a) mem_.unmap(a, b - a);
+    return true;
 }
 
 void Heap::ensureCommitted(uint32_t end) {
@@ -109,7 +182,8 @@ uint32_t Heap::alloc(uint32_t size) {
             const uint32_t run = carveRun(rounded);
             if (!run) {
                 // Out of fresh space: fall back to a big block (tracked in the maps).
-                const uint32_t b = bigAlloc(rounded);
+                uint32_t b = bigAlloc(rounded);
+                if (!b && !bigDelayed_.empty()) { flushBigDelayed(); b = bigAlloc(rounded); }
                 if (!b) return 0;
                 stats_.liveBytes += rounded; ++stats_.liveBlocks;
                 return b;
@@ -124,6 +198,7 @@ uint32_t Heap::alloc(uint32_t size) {
         stats_.liveBytes += rounded;
     } else {
         addr = bigAlloc(rounded);
+        if (!addr && !bigDelayed_.empty()) { flushBigDelayed(); addr = bigAlloc(rounded); }
         if (!addr) return 0;
         stats_.liveBytes += live_[addr];
     }
@@ -205,8 +280,29 @@ void Heap::free(uint32_t addr) {
     release(addr, size);
 }
 void Heap::release(uint32_t addr, uint32_t size) {
-    if (smallClassAt(addr)) small_[size / kAlign].push_back(addr);
-    else bigFree(addr, size);
+    if (smallClassAt(addr)) {
+        auto& delayed = smallDelayed_[size / kAlign];
+        delayed.push_back(addr);
+        if (delayed.size() <= kReuseDelay) return;
+        small_[size / kAlign].push_back(delayed.front());
+        delayed.pop_front();
+    } else if (size <= kBigDelayMax) {
+        bigDelayed_.emplace_back(addr, size);
+        bigDelayedBytes_ += size;
+        while (bigDelayed_.size() > kBigDelayCount || bigDelayedBytes_ > kBigDelayBytes) {
+            const auto [a, n] = bigDelayed_.front();
+            bigDelayed_.pop_front();
+            bigDelayedBytes_ -= n;
+            bigFree(a, n);
+        }
+    } else {
+        bigFree(addr, size);
+    }
+}
+void Heap::flushBigDelayed() {
+    for (const auto& [a, n] : bigDelayed_) bigFree(a, n);
+    bigDelayed_.clear();
+    bigDelayedBytes_ = 0;
 }
 
 uint32_t Heap::realloc(uint32_t addr, uint32_t size) {

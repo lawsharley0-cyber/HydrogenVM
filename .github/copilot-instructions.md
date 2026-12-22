@@ -1,7 +1,7 @@
 # Instructions for GitHub Copilot (coding agent and reviews)
 
-HydrogenVM is a JIT-less 32-bit iOS `.ipa` emulator. Read `docs/GEMINI_HANDOFF.md` for architecture,
-the test commands and the probe tool (`tools/hvm_probe.py`).
+HydrogenVM is a JIT-less emulator for 32-bit iOS and Android games. Read `AGENTS.md` for the rules and the
+test commands, `docs/ARCHITECTURE.md` for how it works, and `docs/README.md` to find anything else.
 
 ## Hard rules
 - No FairPlay decryption. Never implement ciphers; forward to host libraries.
@@ -15,9 +15,8 @@ the test commands and the probe tool (`tools/hvm_probe.py`).
 ## When asked to fix a PR
 1. Read every unresolved review comment (CodeRabbit and humans), plus the failing CI logs.
 2. Rebase on `main` if the branch is behind; resolve conflicts without dropping either side's intent.
-3. Fix the root cause, run `cmake --build` and the test runner locally as the handoff describes.
+3. Fix the root cause, run `cmake --build` and the test runner locally as `AGENTS.md` describes.
 4. Reply to each review thread with what changed. Do not mark a PR ready or add the merge label yourself.
 
 ## Merging
-Only the repository owner applies the `safe-to-automerge` label. GitHub merges (squash) once the
-required checks pass and review threads are resolved.
+You never merge. `docs/MERGING.md` says who does, and what has to be green first.

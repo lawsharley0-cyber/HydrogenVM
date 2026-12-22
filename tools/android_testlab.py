@@ -28,6 +28,8 @@ SRC = ROOT / "tests" / "android" / "testlab.c"
 NA_SRC = ROOT / "tests" / "android" / "native_activity_test.c"
 LIB = "libhvmtestlab.so"
 NA_LIB = "libhvmnativeactivity.so"
+LIFECYCLE_SRC = ROOT / "tests" / "android" / "native_lifecycle_test.c"
+LIFECYCLE_LIB = "libhvmnativelifecycle.so"
 CLANG_FLAGS = ["--target=armv7a-linux-androideabi19", "-march=armv7-a", "-mfloat-abi=softfp", "-marm",
                "-O1", "-fPIC", "-shared", "-nostdlib", "-fuse-ld=lld", "-ffreestanding",
                "-fno-builtin", "-fno-stack-protector", "-Wl,-soname," + LIB]
@@ -248,6 +250,8 @@ def main() -> int:
         props["HydrogenVMAndroidLauncherActivity"] = "test.Launcher"
         activity_plist.write_bytes(plistlib.dumps(props))
         shutil.copyfile(java / "activity.dex", activity_app / "classes.dex")
+        lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
+        unity4_app = build_bundle(work, java / "Unity4Driver.c", "libunity.so", "Unity4Driver.app", "Unity")
         runs = [
             run_import_check(args.hvm, work, args.timeout),
             run_java_check(work, args.timeout, "DexLayout", "DEX layout"),
@@ -273,11 +277,20 @@ def main() -> int:
             runs.append(run_once(args.hvm, activity_app, activity_home, phone, args.timeout,
                                  extra_args=["--run-for", "1", "--graceful"], mode_suffix=" (DEX activity)"))
             runs[-1]["group"] = "java"
+            unity4_home = work / ("unity4-home-phone" if phone else "unity4-home")
+            unity4_home.mkdir()
+            runs.append(run_once(args.hvm, unity4_app, unity4_home, phone, args.timeout,
+                                 extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (Unity 4 driver)"))
             na_home = work / ("na-home-phone" if phone else "na-home")
             na_home.mkdir()
             runs.append(run_once(args.hvm, na_app, na_home, phone, args.timeout,
                                  extra_args=["--tap", "100,100@0.5", "--for", "5s"],
                                  mode_suffix=" (NativeActivity)"))
+            lifecycle_home = work / ("lifecycle-home-phone" if phone else "lifecycle-home")
+            lifecycle_home.mkdir()
+            runs.append(run_once(args.hvm, lifecycle_app, lifecycle_home, phone, args.timeout,
+                                 extra_args=["--lifecycle", "bg@0.6,fg@1.2", "--run-for", "2", "--graceful"],
+                                 mode_suffix=" (native game paused, resumed and closed)"))
 
     (out / "report.json").write_text(json.dumps({"runs": runs}, indent=2))
     broken = failed = 0

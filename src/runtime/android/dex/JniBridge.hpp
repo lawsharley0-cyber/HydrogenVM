@@ -1,5 +1,8 @@
 #pragma once
 #include "runtime/android/Jni.hpp"
+#include <functional>
+#include <mutex>
+#include <thread>
 
 namespace Hydrogen::Runtime::Android::Dex {
 
@@ -14,5 +17,21 @@ bool instantiateFromJni(Jni& jni, Ctx& context, const std::string& cls, const st
                         const std::vector<JValue>& args, jobject& out);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);
 bool isAssignableFromJni(Process& process, const std::string& fromCls, const std::string& toCls);
+
+// Work one thread owes to code that waits on it. On Android a game's activity callbacks run on
+// the UI thread while GLSurfaceView draws on its own thread; HydrogenVM runs both on the activity
+// thread. libGDX's onPause and onDestroy wait for the next onDrawFrame to see their flag
+// (AndroidGraphics.pause/destroy), which on one thread never comes. While a lifecycle callback
+// runs, the driver arms this with one frame of drawing: an Object.wait on that thread draws the
+// frame first and then returns as a spurious wakeup, so the waiting loop sees the flag handled.
+struct WaitPump {
+    std::mutex mu;
+    std::thread::id thread;          // the thread whose waits may draw
+    std::function<void()> work;      // one frame; empty when unarmed
+    bool running = false;            // no nested draw from a wait inside the frame
+    explicit WaitPump(Process&) {}
+};
+// Called by Object.wait (Machine::Host::waitPump): runs the armed work if this is its thread.
+bool runWaitPump(Process& process);
 
 } // namespace Hydrogen::Runtime::Android::Dex

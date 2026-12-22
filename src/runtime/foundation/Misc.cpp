@@ -993,6 +993,33 @@ id loc_current(Ctx& x, id, SEL) { return singleton(x, M(x).currentLocale, M(x).l
 id loc_identifier(Ctx& x, id, SEL) { return makeString(x, "en_US"); }
 id locc_preferredLanguages(Ctx& x, id, SEL) { return makeArray(x, {makeString(x, "en")}); }
 id locc_available(Ctx& x, id, SEL) { return makeArray(x, {makeString(x, "en_US")}); }
+// +canonicalLocaleIdentifierFromString: / +canonicalLanguageIdentifierFromString:: the identifier's
+// parts with their standard case (language lower, a four-letter script title case, a region upper,
+// variants upper), joined by '_' for locales and '-' for languages ("EN-us" -> "en_US" / "en-US").
+std::string canonicalLocaleId(std::string in, char sep) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char ch : in) {
+        if (ch == '-' || ch == '_') { if (!cur.empty()) parts.push_back(cur); cur.clear(); }
+        else cur += ch;
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    std::string out;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        std::string t = parts[i];
+        const bool alpha = std::all_of(t.begin(), t.end(), [](char c) { return std::isalpha(uint8_t(c)); });
+        if (i == 0) for (char& c : t) c = char(std::tolower(uint8_t(c)));
+        else if (t.size() == 4 && alpha) {
+            for (char& c : t) c = char(std::tolower(uint8_t(c)));
+            t[0] = char(std::toupper(uint8_t(t[0])));
+        } else for (char& c : t) c = char(std::toupper(uint8_t(c)));
+        if (i) out += sep;
+        out += t;
+    }
+    return out;
+}
+id locc_canonicalLocale(Ctx& x, id, SEL, id str) { return str ? makeString(x, canonicalLocaleId(utf8(x, str), '_')) : 0; }
+id locc_canonicalLanguage(Ctx& x, id, SEL, id str) { return str ? makeString(x, canonicalLocaleId(utf8(x, str), '-')) : 0; }
 uint32_t locc_characterDirection(Ctx& x,id,SEL,id language) {
     const auto code=utf8(x,language);if(code.empty())return 0;
 #if defined(__APPLE__)
@@ -1467,7 +1494,8 @@ void registerMisc(Process& p, ObjC::Runtime& r) {
     loc.cm<&loc_current>("currentLocale").cm<&loc_current>("systemLocale").cm<&loc_current>("autoupdatingCurrentLocale")
        .cm<&locc_preferredLanguages>("preferredLanguages").cm<&locc_available>("availableLocaleIdentifiers")
        .cm<&locc_characterDirection>("characterDirectionForLanguage:")
-       .cm<&locc_withIdentifier>("localeWithLocaleIdentifier:").cm<&locc_components>("componentsFromLocaleIdentifier:");
+       .cm<&locc_withIdentifier>("localeWithLocaleIdentifier:").cm<&locc_components>("componentsFromLocaleIdentifier:")
+       .cm<&locc_canonicalLocale>("canonicalLocaleIdentifierFromString:").cm<&locc_canonicalLanguage>("canonicalLanguageIdentifierFromString:");
     loc.m<&loc_identifier>("localeIdentifier").m<&loc_objectForKey>("objectForKey:").m<&loc_initWithIdentifier>("initWithLocaleIdentifier:")
        .m<&loc_displayName>("displayNameForKey:value:").m<&retainedCopy>("copyWithZone:");
     for (const char* n : {"NSLocaleCountryCode", "NSLocaleLanguageCode", "NSLocaleCurrencyCode", "NSLocaleCurrencySymbol",

@@ -75,7 +75,7 @@ TL-L is a host-driven termination check and TL-AO uses an iPad-only fixture; 33 
 These cases reproduce shared framework failures found in BADLAND. Each was
 demonstrated failing before its runtime fix. Additional runner tests cover
 opaque quarter-turn presentation and the conservative shader translation rules.
-See [the investigation](BADLAND_PLAYABILITY_2026-11-12.md) for real-game evidence
+See [the investigation](games/badland.md) for real-game evidence
 and the remaining playability limits.
 
 ### Canabalt regressions
@@ -94,7 +94,7 @@ glyph clipping. TL-AA–TL-AG are the integrated BADLAND cases; this batch adds 
 ### Objective-C conformance (T8)
 
 TL-S–TL-W are project-authored behavioral ports of selected public API test
-scenarios. Their [design and pinned upstream references](T8_OBJC_TEST_DESIGN.md)
+scenarios. Their [design and pinned upstream references](archive/T8_OBJC_TEST_DESIGN.md)
 identify the scope; no Apple source, headers, macros or test harness was copied.
 They do not claim parity with the full modern objc4 suite.
 
@@ -370,7 +370,7 @@ no separate interactive-vs-automated implementation.
 | TL-C pixel accuracy on a 16 KB device | Linux GLES is the same software path, but device page layout differs | Phone run with Export JSON |
 | TL-D speaker playback | Mixer signal verified; actual sound requires a listener | Manual phone check |
 | TL-E two-launch persistence on device | hvm runs one process per case | On-device relaunch via the phone UI |
-| macOS/Apple-Silicon GLES code path | Linux has no Metal | macOS CI job (`[mac]` commit or Monday schedule) |
+| macOS/Apple-Silicon GLES code path | Linux has no Metal | macOS CI job (`mac` label on the pull request, or the Monday schedule) |
 | Interrupted-case from real crash (not forced termination) | Test only uses exit-code and timeout | A deliberate crash case (future milestone) |
 
 The Linux CI workflow marks these gaps in its step output.  A green CI run
@@ -475,7 +475,7 @@ Test Lab run says nothing about these:
 | Keychain / secure storage | Tiny Tower | TL-H: `SecItemAdd/CopyMatching/Delete` round trip across relaunch |
 | Texture formats | NPOT, mipmaps, PVRTC, premultiplied alpha | TL-I: upload each format, read back |
 | Performance regressions | Only timing diagnostics, no thresholds; no frame-rate, allocation or syscall pressure | TL-J: fixed workloads with recorded MIPS/fps and a tolerance against `docs/dev-system/baselines/` |
-| Touch / lifecycle | Taps drive every real game; background/foreground, memory warnings | TL-K: injected touches (`--tap`), `applicationDidEnterBackground` |
+| Touch / lifecycle | Taps drive every real game; memory warnings | TL-K: injected touches (`--tap`). Leaving, returning and closing are covered outside this app: `tools/test_shutdown_watchdog.py` (iOS, also while the game is still launching) and `NativeLifecycleTest` in `tools/android_testlab.py` (Android native engines) |
 | Audio path | TL-D parses WAV only; mixer/AudioQueue/OpenAL untested end-to-end | TL-L: play through the mixer, compare PCM energy |
 | Big/odd archives | Empty zip entries, data descriptors, zip64, long names | Extend TL-A fixtures |
 | Crash handling | Interrupted-case protocol never exercised by a real crash | TL-M: deliberate crash case |

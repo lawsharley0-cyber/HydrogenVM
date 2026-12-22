@@ -1,10 +1,13 @@
-// In-process Mach facilities for startup code. No host ports or exception delivery.
+// In-process Mach facilities for startup code: local ports and messages, exception-port
+// metadata, and delivery of guest faults to an app's own exception handler. No host ports.
 #include "runtime/Process.hpp"
 #include "runtime/Support.hpp"
 #include "MachPorts.hpp"
 #include <array>
 #include <deque>
 #include <chrono>
+#include <cstring>
+#include <unordered_set>
 
 namespace Hydrogen::Runtime {
 namespace {
@@ -26,6 +29,9 @@ struct IPC {
     uint32_t next = 0x20000;
     std::unordered_map<uint32_t, ExceptionActions> exceptionActions;
     std::unordered_map<uint32_t, std::deque<std::vector<uint8_t>>> receive;
+    // Send-once reply ports made for exception messages: the handler's reply
+    // (MACH_MSG_TYPE_MOVE_SEND_ONCE, no send right in the name space) goes here.
+    std::unordered_set<uint32_t> replyPorts;
 };
 int32_t allocate(Ctx& x, uint32_t owner, uint32_t right, GuestPtr out) {
     if (!task(x, owner)) return 16;
@@ -64,9 +70,12 @@ int32_t message(Ctx& x, GuestPtr buffer, uint32_t options, uint32_t sendSize, ui
         const uint32_t bits = x.mem.read<uint32_t>(buffer), length = x.mem.read<uint32_t>(buffer + 4);
         const uint32_t destination = x.mem.read<uint32_t>(buffer + 8);
         if ((bits & 0x80000000) || length < 24 || length > sendSize) return 0x10000010;
-        if ((bits & 0xff) != 19 || x.mem.read<uint32_t>(buffer + 12)) return 0x1000000a; // COPY_SEND, no reply-right transfer
+        // COPY_SEND to a port this task holds a send right for, or MOVE_SEND_ONCE to an
+        // exception reply port (a MIG server's reply). No reply-right transfer either way.
+        const bool toReply = ipc.replyPorts.count(destination) != 0;
+        if ((bits & 0xff) != (toReply ? 18u : 19u) || x.mem.read<uint32_t>(buffer + 12)) return 0x1000000a;
         auto it = ipc.receive.find(destination);
-        if (it == ipc.receive.end() || !hasMachSendRight(x.proc, destination)) return 0x10000003;
+        if (it == ipc.receive.end() || (!toReply && !hasMachSendRight(x.proc, destination))) return 0x10000003;
         if (it->second.size() >= 64) return 0x10000004;
         it->second.emplace_back(x.mem.host(buffer), x.mem.host(buffer) + length);
         ipc.cv.notify_all();
@@ -86,7 +95,9 @@ int32_t message(Ctx& x, GuestPtr buffer, uint32_t options, uint32_t sendSize, ui
             const auto bits = x.mem.read<uint32_t>(buffer);
             x.mem.write<uint32_t>(buffer + 8, reply);
             x.mem.write<uint32_t>(buffer + 12, receiveName);
-            x.mem.write<uint32_t>(buffer, (bits >> 8) & 0xff);
+            // The reply right's disposition becomes the remote one; a complex message stays complex
+            // (MIG servers check the bit before reading port descriptors).
+            x.mem.write<uint32_t>(buffer, ((bits >> 8) & 0xff) | (bits & 0x80000000u));
             it->second.pop_front(); return 0;
         }
         if (x.proc.stopping()) return 0x10004005;
@@ -94,8 +105,9 @@ int32_t message(Ctx& x, GuestPtr buffer, uint32_t options, uint32_t sendSize, ui
         ipc.cv.wait_for(lock, std::chrono::milliseconds(10));
     }
 }
-// Exception configuration is local metadata. Guest faults still use Engine
-// diagnostics; installing a non-null handler reports unavailable delivery.
+// Exception handlers are stored per thread and for the task. A guest memory fault
+// (EXC_BAD_ACCESS) is delivered to them as the kernel does (deliverMachException below);
+// other exception types are not raised by the emulator.
 // Public ABI: https://web.mit.edu/darwin/src/modules/xnu/osfmk/man/thread_get_exception_ports.html
 constexpr uint32_t kExceptionMask = 0x3ffe; // exception types 1..13
 bool exceptionTarget(Ctx& x, uint32_t target, bool isTask) {
@@ -167,7 +179,8 @@ int32_t setExceptionPorts(Ctx& x, uint32_t target, uint32_t mask, uint32_t port,
         auto& ipc = x.proc.service<IPC>(); std::lock_guard lock(ipc.mu);
         storeActions(ipc, target, mask, port, behavior, flavor);
     }
-    if (port) x.proc.reportMissing("Mach exception delivery (unavailable; metadata stored)");
+    // EXC_BAD_ACCESS (bit 1) is delivered; the other exception types are never raised here.
+    if (port && (mask & ~2u)) x.proc.reportDefaulted("Mach exceptions other than EXC_BAD_ACCESS are not raised (handler stored)");
     return 0;
 }
 template<bool IsTask>
@@ -180,8 +193,99 @@ int32_t exceptionPorts(Ctx& x, uint32_t target, uint32_t mask, uint32_t port, ui
         if (auto error = copyActions(x, ipc, target, IsTask, mask, masks, count, ports, behaviors, flavors)) return error;
         storeActions(ipc, target, mask, port, behavior, flavor);
     }
-    if (port) x.proc.reportMissing("Mach exception delivery (unavailable; metadata stored)");
+    // EXC_BAD_ACCESS (bit 1) is delivered; the other exception types are never raised here.
+    if (port && (mask & ~2u)) x.proc.reportDefaulted("Mach exceptions other than EXC_BAD_ACCESS are not raised (handler stored)");
     return 0;
+}
+
+// ---- Mach exception delivery ----------------------------------------------------------------
+// The kernel's side of exc.defs / mach_exc.defs (32-bit ARM). When a guest thread faults and its
+// thread or task has a handler for the exception, the kernel sends a MIG request to the handler's
+// port and suspends the thread until the reply: KERN_SUCCESS resumes it (from the state the reply
+// or thread_set_state left), anything else falls back to the BSD signal. Runtimes use this for
+// faults they expect: Adobe AIR's lazily initialised tables are PROT_NONE pages filled by its
+// exception thread on first touch.
+// Message layouts: xnu osfmk/mach/exc.defs, mach_exc.defs (request ids 2401-2403, 2405-2407;
+// replies +100), 32-bit mach_msg_header_t (24 bytes), mach_msg_port_descriptor_t (12 bytes),
+// NDR_record_t (8 bytes, little-endian integers), ARM_THREAD_STATE (flavor 1, 17 words: r0-r12,
+// sp, lr, pc, cpsr), ARM_VFP_STATE (2, 65 words), ARM_EXCEPTION_STATE (3: exception, fsr, far).
+constexpr uint32_t kMachMsgComplex = 0x80000000u, kPortDispositionSend = 17, kSendOnce = 18;
+void putWord(std::vector<uint8_t>& m, uint32_t v) {
+    const size_t at = m.size();
+    m.resize(at + 4);
+    std::memcpy(m.data() + at, &v, 4);
+}
+void putCode(std::vector<uint8_t>& m, uint32_t v, bool wide) {
+    putWord(m, v);
+    if (wide) putWord(m, 0);   // mach_exception_data_type_t is 64-bit; codes here are unsigned
+}
+void putPortDescriptor(std::vector<uint8_t>& m, uint32_t name) {
+    putWord(m, name);
+    putWord(m, 0);                                // pad1
+    putWord(m, kPortDispositionSend << 16);       // pad2:16, disposition:8 (PORT_SEND), type:8 (PORT_DESCRIPTOR)
+}
+// Writes the thread state the handler asked for; returns its word count.
+uint32_t putState(std::vector<uint8_t>& m, const CPU::Cpu& c, uint32_t flavor, uint32_t exception, uint32_t far, bool write) {
+    if (flavor == 1) {   // ARM_THREAD_STATE
+        for (int i = 0; i < 15; ++i) putWord(m, c.r[i]);
+        putWord(m, c.r[CPU::kPC]);
+        putWord(m, c.cpsr() | (c.thumb ? 0x20u : 0u));
+        return 17;
+    }
+    if (flavor == 2) {   // ARM_VFP_STATE: d0-d31 as 64 words, fpscr
+        uint32_t words[64];
+        std::memcpy(words, c.d, sizeof words);
+        for (uint32_t w : words) putWord(m, w);
+        putWord(m, c.fpscr);
+        return 65;
+    }
+    if (flavor == 3) {   // ARM_EXCEPTION_STATE
+        putWord(m, exception);
+        putWord(m, write ? 0x80Fu : 0x0Fu);   // FSR: permission fault, page; WnR for writes
+        putWord(m, far);
+        return 3;
+    }
+    return 0;
+}
+std::vector<uint8_t> exceptionRequest(const CPU::Cpu& c, uint32_t behavior, uint32_t flavor, uint32_t threadPort,
+                                      uint32_t exception, uint32_t code0, uint32_t code1, bool write, uint32_t& id) {
+    const bool wide = (behavior & 0x80000000u) != 0;      // MACH_EXCEPTION_CODES
+    const uint32_t mode = behavior & ~0x80000000u;        // 1 default, 2 state, 3 state + identity
+    id = (wide ? 2405u : 2401u) + (mode - 1);
+    const bool identity = mode != 2;
+    std::vector<uint8_t> m(24, 0);                         // header, filled below
+    if (identity) {
+        putWord(m, 2);                                     // msgh_body.msgh_descriptor_count
+        putPortDescriptor(m, threadPort);
+        putPortDescriptor(m, kTaskPort);
+    }
+    putWord(m, 0); putWord(m, 1);                          // NDR_record: int_rep (byte 4) = little-endian
+    putWord(m, exception);
+    putWord(m, 2);                                         // codeCnt
+    putCode(m, code0, wide);
+    putCode(m, code1, wide);
+    if (mode != 1) {
+        putWord(m, flavor);
+        const size_t cntAt = m.size();
+        putWord(m, 0);
+        const uint32_t n = putState(m, c, flavor, exception, code1, write);
+        std::memcpy(m.data() + cntAt, &n, 4);
+    }
+    return m;
+}
+// Applies a state reply (exception_raise_state[_identity]) to the faulting thread.
+void applyState(CPU::Cpu& c, const std::vector<uint8_t>& reply) {
+    if (reply.size() < 44) return;
+    uint32_t flavor, count;
+    std::memcpy(&flavor, reply.data() + 36, 4);
+    std::memcpy(&count, reply.data() + 40, 4);
+    if (flavor != 1 || count < 17 || reply.size() < 44 + 17 * 4) return;
+    uint32_t s[17];
+    std::memcpy(s, reply.data() + 44, sizeof s);
+    for (int i = 0; i < 16; ++i) c.r[i] = s[i];
+    c.setApsrFlags(s[16]);
+    c.thumb = ((s[16] >> 5) & 1) | (c.r[CPU::kPC] & 1);
+    c.r[CPU::kPC] &= ~1u;
 }
 
 // Clock services (Terraria #547): host_get_clock_service(host, id, &clock) then
@@ -243,17 +347,86 @@ void registerStartupMach(Process& p) {
     p.def<&insert>("_mach_port_insert_right");
     supportDef<&destroy>(p, "_mach_port_destroy", SupportStatus::Approx, "Destroys local receive endpoints and marks installed handler metadata dead; no host kernel ports");
     p.def<&message>("_mach_msg");
-    supportDef<&exceptionPorts<true>>(p, "_task_swap_exception_ports", SupportStatus::Approx, "Stores local exception metadata; guest Mach exception delivery is unavailable and reported for non-null handlers");
-    supportDef<&exceptionPorts<false>>(p, "_thread_swap_exception_ports", SupportStatus::Approx, "Stores local exception metadata; guest Mach exception delivery is unavailable and reported for non-null handlers");
-    supportDef<&setExceptionPorts<true>>(p, "_task_set_exception_ports", SupportStatus::Approx, "Stores local exception metadata; guest Mach exception delivery is unavailable and reported for non-null handlers");
-    supportDef<&setExceptionPorts<false>>(p, "_thread_set_exception_ports", SupportStatus::Approx, "Stores local exception metadata; guest Mach exception delivery is unavailable and reported for non-null handlers");
-    supportDef<&getExceptionPorts<true>>(p, "_task_get_exception_ports", SupportStatus::Approx, "Returns grouped local exception metadata and send-right copies; no host exception ports or guest exception delivery");
-    supportDef<&getExceptionPorts<false>>(p, "_thread_get_exception_ports", SupportStatus::Approx, "Returns grouped local exception metadata and send-right copies; no host exception ports or guest exception delivery");
+    supportDef<&exceptionPorts<true>>(p, "_task_swap_exception_ports", SupportStatus::Approx, "Stores exception handlers; EXC_BAD_ACCESS faults are delivered to them in the kernel's message format, other exception types are not raised");
+    supportDef<&exceptionPorts<false>>(p, "_thread_swap_exception_ports", SupportStatus::Approx, "Stores exception handlers; EXC_BAD_ACCESS faults are delivered to them in the kernel's message format, other exception types are not raised");
+    supportDef<&setExceptionPorts<true>>(p, "_task_set_exception_ports", SupportStatus::Approx, "Stores exception handlers; EXC_BAD_ACCESS faults are delivered to them in the kernel's message format, other exception types are not raised");
+    supportDef<&setExceptionPorts<false>>(p, "_thread_set_exception_ports", SupportStatus::Approx, "Stores exception handlers; EXC_BAD_ACCESS faults are delivered to them in the kernel's message format, other exception types are not raised");
+    supportDef<&getExceptionPorts<true>>(p, "_task_get_exception_ports", SupportStatus::Approx, "Returns grouped exception handlers and send-right copies; no host exception ports");
+    supportDef<&getExceptionPorts<false>>(p, "_thread_get_exception_ports", SupportStatus::Approx, "Returns grouped exception handlers and send-right copies; no host exception ports");
     p.def<&hostGetClockService>("_host_get_clock_service");
     p.def<&clockGetTime>("_clock_get_time");
     supportDef<&clockGetRes>(p, "_clock_get_attributes", SupportStatus::Real,
                              "the clocks' fixed resolutions: 1 ns uptime, 1 us calendar");
     p.def<&map>("_vm_map");
     p.def<&protect>("_vm_protect");
+}
+
+bool deliverMachException(Process& p, CPU::Cpu& c, uint32_t exception, uint32_t code0, uint32_t code1, bool write) {
+    if (exception == 0 || exception >= 14) return false;
+    GuestThread* t = &p.currentThread();
+    // A fault while this thread is already waiting on its handler (or the handler thread
+    // faulting on the same thing) is not delivered again: the kernel would deadlock there.
+    thread_local int depth = 0;
+    thread_local uint32_t lastPc = 0, lastAddr = 0, repeats = 0;
+    if (depth > 0) return false;
+    const uint32_t pc = c.r[CPU::kPC];
+    if (pc == lastPc && code1 == lastAddr) { if (++repeats > 8) return false; }   // the handler isn't fixing it
+    else { lastPc = pc; lastAddr = code1; repeats = 0; }
+    const uint32_t threadPort = t->id + 0x1000;
+    auto& ipc = p.service<IPC>();
+    std::unique_lock lock(ipc.mu);
+    ExceptionAction action{};
+    for (uint32_t target : {threadPort, kTaskPort}) {
+        auto it = ipc.exceptionActions.find(target);
+        if (it == ipc.exceptionActions.end()) continue;
+        const auto& a = it->second[exception];
+        if (a.port && a.port != 0xffffffffu) { action = a; break; }
+    }
+    if (!action.port) return false;
+    auto dest = ipc.receive.find(action.port);
+    if (dest == ipc.receive.end() || dest->second.size() >= 64) return false;
+    const uint32_t mode = action.behavior & ~0x80000000u;
+    if (mode < 1 || mode > 3) return false;
+    uint32_t id = 0;
+    std::vector<uint8_t> msg = exceptionRequest(c, action.behavior, action.flavor, threadPort, exception, code0, code1, write, id);
+    const uint32_t reply = ipc.next++;
+    ipc.receive.emplace(reply, std::deque<std::vector<uint8_t>>{});
+    ipc.replyPorts.insert(reply);
+    // Header as the receiver sees it after mach_msg's swap: remote = the send-once reply right,
+    // local = the handler's port (written by the receive path).
+    const uint32_t bits = (kSendOnce << 8) | (mode != 2 ? kMachMsgComplex : 0u), size = uint32_t(msg.size());
+    std::memcpy(msg.data() + 0, &bits, 4);
+    std::memcpy(msg.data() + 4, &size, 4);
+    std::memcpy(msg.data() + 8, &action.port, 4);
+    std::memcpy(msg.data() + 12, &reply, 4);
+    std::memcpy(msg.data() + 20, &id, 4);
+    dest->second.push_back(std::move(msg));
+    ipc.cv.notify_all();
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 4)
+        p.logf(LogLevel::Info, "Mach exception %u (code %u, address 0x%08x, pc 0x%08x) sent to the app's handler port 0x%x (behavior 0x%x, flavor %u)",
+               exception, code0, code1, pc, action.port, action.behavior, action.flavor);
+    p.perf().faultsToApp++;
+    std::vector<uint8_t> answer;
+    ++depth;
+    for (;;) {
+        auto it = ipc.receive.find(reply);
+        if (it == ipc.receive.end()) break;
+        if (!it->second.empty()) { answer = std::move(it->second.front()); break; }
+        if (p.stopping()) break;
+        ipc.cv.wait_for(lock, std::chrono::milliseconds(10));
+    }
+    --depth;
+    ipc.receive.erase(reply);
+    ipc.replyPorts.erase(reply);
+    if (answer.size() < 36) return false;
+    uint32_t replyId; int32_t retCode;
+    std::memcpy(&replyId, answer.data() + 20, 4);
+    std::memcpy(&retCode, answer.data() + 32, 4);
+    if (replyId != id + 100 || retCode != 0) return false;   // not handled: the BSD signal comes next
+    if (mode != 1) applyState(c, answer);
+    c.exit = CPU::Exit::None;
+    c.exit_info = 0;
+    return true;
 }
 }

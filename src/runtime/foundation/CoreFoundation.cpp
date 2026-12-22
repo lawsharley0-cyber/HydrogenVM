@@ -6,6 +6,8 @@
 // CF collections created with NULL callbacks hold raw pointers, not objects;
 // those get small host-side "raw" collections that never retain.
 #include "Foundation.hpp"
+#include "runtime/Support.hpp"
+#include "runtime/foundation/UnicodeNormalize.hpp"
 #include <cctype>
 #include "runtime/libc/Format.hpp"
 #include <cmath>
@@ -157,6 +159,8 @@ uint32_t toNS(uint32_t e) {
         case 0x10000100: return kNSUTF16BE;
         case 0x14000100: return kNSUTF16LE;
         case 0x0C000100: return kNSUTF32;
+        case 0x18000100: return kNSUTF32BE;   // kCFStringEncodingUTF32BE
+        case 0x1C000100: return kNSUTF32LE;   // kCFStringEncodingUTF32LE (Osmos converts its wchar_t paths with it)
         case 0x0500: return kNSWindowsCP1252;
         case 0: return kNSMacOSRoman;
         case 0x0BFF: return kNSNonLossyASCII;
@@ -174,6 +178,8 @@ uint32_t toCF(uint32_t e) {
         case kNSUTF16BE: return 0x10000100;
         case kNSUTF16LE: return 0x14000100;
         case kNSUTF32: return 0x0C000100;
+        case kNSUTF32BE: return 0x18000100;
+        case kNSUTF32LE: return 0x1C000100;
         case kNSWindowsCP1252: return 0x0500;
         case kNSMacOSRoman: return 0;
         default: return 0x08000100;
@@ -274,6 +280,31 @@ uint32_t s_ianaToEncoding(Ctx& x, id name) {
     for (auto& [k, v] : map) if (n == k) return v;
     return 0xFFFFFFFFu;
 }
+// CFStringConvertEncodingToWindowsCodepage / CFStringConvertWindowsCodepageToEncoding: the
+// CFStringEncoding constants (CFStringEncodingExt.h) and Microsoft's code page numbers. The
+// reverse direction takes the first entry, so 932/936/949/950 give the DOS encodings and 1200
+// gives UTF-16LE. Unknown: kCFStringEncodingInvalidId (0xFFFFFFFF).
+constexpr std::pair<uint32_t, uint32_t> kWindowsCodepages[] = {
+    {0x08000100, 65001}, {0x14000100, 1200}, {0x0100, 1200}, {0x10000100, 1201}, {0x1C000100, 12000}, {0x18000100, 12001},
+    {0x0600, 20127}, {0x0500, 1252}, {0x0501, 1250}, {0x0502, 1251}, {0x0503, 1253}, {0x0504, 1254}, {0x0505, 1255},
+    {0x0506, 1256}, {0x0507, 1257}, {0x0508, 1258}, {0x0510, 1361},
+    {0x0201, 28591}, {0x0202, 28592}, {0x0203, 28593}, {0x0204, 28594}, {0x0205, 28595}, {0x0206, 28596},
+    {0x0207, 28597}, {0x0208, 28598}, {0x0209, 28599}, {0x020D, 28603}, {0x020F, 28605},
+    {0x0400, 437}, {0x0405, 737}, {0x0406, 775}, {0x0410, 850}, {0x0411, 851}, {0x0412, 852}, {0x0413, 855},
+    {0x0414, 857}, {0x0415, 860}, {0x0416, 861}, {0x0417, 862}, {0x0418, 863}, {0x0419, 864}, {0x041A, 865},
+    {0x041B, 866}, {0x041C, 869}, {0x041D, 874}, {0x0420, 932}, {0x0421, 936}, {0x0422, 949}, {0x0423, 950},
+    {0x0A01, 932}, {0x0A03, 950}, {0x0A02, 20866}, {0x0A08, 21866}, {0x0A05, 52936}, {0x0632, 54936},
+    {0x0820, 50220}, {0x0840, 50225}, {0x0920, 51932}, {0x0930, 51936}, {0x0940, 51949},
+    {0x0000, 10000}, {0x0001, 10001}, {0x0002, 10002}, {0x0003, 10003}, {0x0004, 10004}, {0x0005, 10005},
+    {0x0006, 10006}, {0x0007, 10007}, {0x0019, 10008}, {0x001D, 10029}, {0x0023, 10081}, {0x0025, 10079}};
+uint32_t s_encodingToWindowsCodepage(Ctx&, uint32_t e) {
+    for (const auto& [enc, cp] : kWindowsCodepages) if (enc == e) return cp;
+    return 0xFFFFFFFFu;
+}
+uint32_t s_windowsCodepageToEncoding(Ctx&, uint32_t cp) {
+    for (const auto& [enc, page] : kWindowsCodepages) if (page == cp) return enc;
+    return 0xFFFFFFFFu;
+}
 uint32_t s_encodingToIANA(Ctx& x, uint32_t e) { return constString(x.proc, toNS(e) == kNSUTF8 ? "utf-8" : toNS(e) == kNSASCII ? "us-ascii" : "iso-8859-1"); }
 bool s_isEncodingAvailable(Ctx&, uint32_t) { return true; }
 
@@ -300,6 +331,11 @@ int32_t s_findAndReplace(Ctx& x, id s, id find, id repl, uint32_t loc, uint32_t 
 void s_lowercase(Ctx& x, id s, uint32_t) { send(x, s, "setString:", {uint32_t(send(x, s, "lowercaseString"))}); }
 void s_uppercase(Ctx& x, id s, uint32_t) { send(x, s, "setString:", {uint32_t(send(x, s, "uppercaseString"))}); }
 void s_capitalize(Ctx& x, id s, uint32_t) { send(x, s, "setString:", {uint32_t(send(x, s, "capitalizedString"))}); }
+// CFStringNormalize(string, form): kCFStringNormalizationFormD 0, KD 1, C 2, KC 3.
+void s_normalize(Ctx& x, id s, int32_t form) {
+    if (!s || form < 0 || form > 3) return;
+    send(x, s, "setString:", {uint32_t(makeString(x, unicodeNormalize(stringValue(x, s), NormalizationForm(form))))});
+}
 void s_trimWhitespace(Ctx& x, id s) {
     const id ws = id(send(x, R(x).getClass("NSCharacterSet"), "whitespaceAndNewlineCharacterSet"));
     send(x, s, "setString:", {uint32_t(send(x, s, "stringByTrimmingCharactersInSet:", {ws}))});
@@ -381,7 +417,6 @@ uint32_t s_createExternalRep(Ctx& x, uint32_t, id s, uint32_t enc, uint8_t) {
     const std::string b = encodeBytes(stringValue(x, s), toNS(enc), true, &ok);
     return makeData(x, b.data(), uint32_t(b.size()), true);
 }
-void s_normalize(Ctx&, id, uint32_t) {}
 void s_fold(Ctx& x, id s, uint32_t flags, id) { if (flags & 1) s_lowercase(x, s, 0); }
 bool s_transform(Ctx&, id, GuestPtr, id, bool) { return false; }
 
@@ -1308,6 +1343,10 @@ void registerCoreFoundation(Process& p, ObjC::Runtime& r) {
     p.def<&s_cfToNS>("_CFStringConvertEncodingToNSStringEncoding");
     p.def<&s_nsToCF>("_CFStringConvertNSStringEncodingToEncoding");
     p.def<&s_encodingToIANA>("_CFStringConvertEncodingToIANACharSetName");
+    supportDef<&s_encodingToWindowsCodepage>(p, "_CFStringConvertEncodingToWindowsCodepage", SupportStatus::Real,
+                                             "CFStringEncoding to Microsoft code page number (table)");
+    supportDef<&s_windowsCodepageToEncoding>(p, "_CFStringConvertWindowsCodepageToEncoding", SupportStatus::Real,
+                                             "Microsoft code page number to CFStringEncoding (table)");
     p.def<&s_ianaToEncoding>("_CFStringConvertIANACharSetNameToEncoding");
     p.def<&s_isEncodingAvailable>("_CFStringIsEncodingAvailable");
     p.def<&s_append>("_CFStringAppend");
@@ -1322,6 +1361,7 @@ void registerCoreFoundation(Process& p, ObjC::Runtime& r) {
     p.def<&s_lowercase>("_CFStringLowercase");
     p.def<&s_uppercase>("_CFStringUppercase");
     p.def<&s_capitalize>("_CFStringCapitalize");
+    p.def<&s_normalize>("_CFStringNormalize");
     p.def<&s_trimWhitespace>("_CFStringTrimWhitespace");
     p.def<&s_trim>("_CFStringTrim");
     p.def<&s_pad>("_CFStringPad");
@@ -1338,7 +1378,6 @@ void registerCoreFoundation(Process& p, ObjC::Runtime& r) {
     p.def<&s_makeConstant>("___CFStringMakeConstantString");
     p.def<&s_createFromExternalRep>("_CFStringCreateFromExternalRepresentation");
     p.def<&s_createExternalRep>("_CFStringCreateExternalRepresentation");
-    p.def<&s_normalize>("_CFStringNormalize");
     p.def<&s_fold>("_CFStringFold");
     p.def<&s_transform>("_CFStringTransform");
 

@@ -1,4 +1,4 @@
-# CodeRabbit: first-pass reviewer and fixer for every PR (use its Autofix on findings). Owner merges via GitHub auto-merge.
+# CodeRabbit: first-pass reviewer and fixer for every PR (use its Autofix on findings). Who merges, and when: docs/MERGING.md.
 # Docs: https://docs.coderabbit.ai/reference/configuration
 language: en-US
 reviews:

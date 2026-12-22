@@ -1,0 +1,113 @@
+import SwiftUI
+
+/// Keys of the settings that hold for every game.
+enum LibrarySettings {
+    static let layoutKey = "library.layout"
+    static let keepGoingKey = "player.keepGoing"
+    static let keepOriginalsKey = "keepIpaForReinstall"
+}
+
+/// Everything that holds for all games, in one place. What belongs to one game is on its page.
+struct SettingsView: View {
+    @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
+    @AppStorage(LibrarySettings.keepOriginalsKey) private var keepOriginals = true
+    /// Default display mode for games that have no setting of their own (PlayerSettings).
+    @AppStorage(PlayerSettings.scaleModeKey) private var scaleMode = PlayerScaleMode.fit.rawValue
+    @AppStorage(PlayerOverlay.settingKey) private var showOverlay = PlayerOverlay.settingDefault
+    @AppStorage("player.safeModeAlwaysRetry") private var safeModeAlwaysRetry = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                librarySection
+                playingSection
+                ImprovementPackSettingsSection()
+                moreSection
+            }
+            .glossList()
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var librarySection: some View {
+        Section {
+            Picker("Show games as", selection: $layout) {
+                Text("Icons").tag("icons")
+                Text("List").tag("list")
+            }
+            Toggle("Keep imported files", isOn: $keepOriginals)
+        } header: {
+            Text("Library")
+        } footer: {
+            Text("A kept .ipa or .apk lets you check and reinstall a game later. It takes the file's size in storage again.")
+        }
+    }
+
+    private var playingSection: some View {
+        Section {
+            Picker("Display mode", selection: $scaleMode) {
+                ForEach(PlayerScaleMode.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            Toggle("Retry crashed games in Safe Mode", isOn: $safeModeAlwaysRetry)
+            Toggle("Show speed and log over games", isOn: $showOverlay)
+        } header: {
+            Text("Playing")
+        } footer: {
+            Text("In a game, hold three fingers on the screen for a moment to pause, change the volume or quit.")
+        }
+    }
+
+    private var moreSection: some View {
+        Section {
+            NavigationLink("Problem reports") {
+                Form { ProblemReportSettings() }
+                    .glossList()
+                    .navigationTitle("Problem reports")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            NavigationLink("Advanced") { AdvancedSettingsView() }
+            NavigationLink("Check this iPhone") { DiagnosticsView() }
+            LabeledContent("Version", value: Self.version)
+        } header: {
+            Text("More")
+        }
+    }
+
+    /// "1.0 (abc1234)": the app's version and the engine build in it.
+    private static let version: String = {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        return "\(short) (\(HVMSession.emulatorCommit.prefix(7)))"
+    }()
+}
+
+/// Tools for finding out why a game fails.
+private struct AdvancedSettingsView: View {
+    @AppStorage(LibrarySettings.keepGoingKey) private var keepGoing = false
+    @AppStorage("hvm.zombies") private var zombies = false
+    @State private var testingAllGames = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Continue past missing functions", isOn: $keepGoing)
+            } footer: {
+                Text("A game that needs something HydrogenVM doesn't have yet carries on instead of stopping. It may misbehave later.")
+            }
+            Section {
+                Toggle("Name freed objects", isOn: $zombies)
+            } footer: {
+                Text("For crash reports: says which object was used after it was gone. Games run slower and use more memory.")
+            }
+            Section {
+                Button("Test all games…") { testingAllGames = true }
+            } footer: {
+                Text("Starts every game for a few seconds and lists which ones run.")
+            }
+        }
+        .glossList()
+        .navigationTitle("Advanced")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $testingAllGames) { BatchTestView(installedApps: LibraryStore.shared.apps) }
+    }
+}

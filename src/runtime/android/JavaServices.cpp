@@ -19,6 +19,7 @@
 #include <sstream>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <unordered_map>
 
@@ -167,9 +168,16 @@ void fmodThread(Ctx& x, uint32_t self) {
     Jni& j = jni(x.proc);
     const std::string kF = "org/fmod/FMODAudioDevice";
     const std::string runKey = "hvm.fmod.running." + std::to_string(self);
+    // The value is the start() this thread belongs to: a stop() then start() (Unity's
+    // restartFMODAudioDevice) ends this thread instead of leaving two of them mixing.
+    uint64_t generation;
+    {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        generation = j.staticFields[runKey];
+    }
     auto running = [&] {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
-        return j.staticFields[runKey] != 0 && !x.proc.stopping();
+        return generation != 0 && j.staticFields[runKey] == generation && !x.proc.stopping();
     };
     auto info = [&](uint32_t what) {
         JValue r = 0;
@@ -448,6 +456,83 @@ void registerJavaServices(Jni& j) {
         return JValue(0);
     });
 
+    // Unity 4.0/4.1's com.unity3d.player.PlayerPrefs (Subway Surfers 1.13), as the game's DEX
+    // has it: a SharedPreferences and one Editor, changes committed on the next read (Sync). The
+    // constructor calls the native InitPlayerPrefs(), where the player keeps this object and the
+    // Get/Set methods; until then its PlayerPrefs calls go through a null object.
+    {
+        const std::string kPp = "com/unity3d/player/PlayerPrefs";
+        auto field = [](Jni& j, jobject self, const char* name) -> uint64_t {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            JObject* o = j.get(self);
+            if (!o) return 0;
+            auto it = o->fields.find(name);
+            return it == o->fields.end() ? 0 : it->second;
+        };
+        auto setField = [](Jni& j, jobject self, const char* name, uint64_t v) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(self)) o->fields[name] = v;
+        };
+        auto sync = [field, setField, kEd](Jni& j, Ctx& x, jobject self) {
+            if (!field(j, self, "c")) return;
+            setField(j, self, "c", 0);
+            j.invoke(x, j.methodId(kEd, "commit", "()Z", false), jobject(field(j, self, "b")), {});
+        };
+        j.method(kPp, "<init>", "(Landroid/content/SharedPreferences;)V", [kPp, kSp, kEd, setField](Jni& j, Ctx& x, jobject self, const auto& a) {
+            const jobject prefs = jobject(a[0]);
+            const jobject editor = jobject(j.invoke(x, j.methodId(kSp, "edit", "()L" + kEd + ";", false), prefs, {}));
+            {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                if (JObject* o = j.get(self)) o->permanent = true;
+                if (JObject* o = j.get(prefs)) o->permanent = true;
+                if (JObject* o = j.get(editor)) o->permanent = true;
+            }
+            setField(j, self, "a", prefs);
+            setField(j, self, "b", editor);
+            setField(j, self, "c", 0);
+            j.callNative(x, kPp, "InitPlayerPrefs", self, {}, nullptr, "()V");
+            return JValue(0);
+        });
+        j.method(kPp, "Sync", "()V", [sync](Jni& j, Ctx& x, jobject self, const auto&) { sync(j, x, self); return JValue(0); });
+        // Getters: Sync, then the SharedPreferences getter of the same signature.
+        for (const auto& [name, getter, sig] : std::initializer_list<std::tuple<const char*, const char*, const char*>>{
+                 {"GetString", "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
+                 {"GetInt", "getInt", "(Ljava/lang/String;I)I"},
+                 {"GetFloat", "getFloat", "(Ljava/lang/String;F)F"}}) {
+            const std::string spGetter = getter, spSig = sig;
+            j.method(kPp, name, sig, [sync, field, kSp, spGetter, spSig](Jni& j, Ctx& x, jobject self, const auto& a) {
+                sync(j, x, self);
+                return j.invoke(x, j.methodId(kSp, spGetter, spSig, false), jobject(field(j, self, "a")), {a[0], a[1]});
+            });
+        }
+        j.method(kPp, "HasKey", "(Ljava/lang/String;)Z", [sync, field, kSp](Jni& j, Ctx& x, jobject self, const auto& a) {
+            sync(j, x, self);
+            return j.invoke(x, j.methodId(kSp, "contains", "(Ljava/lang/String;)Z", false), jobject(field(j, self, "a")), {a[0]});
+        });
+        // Setters: the Editor's putter, marked for the next Sync; they answer true.
+        for (const auto& [name, putter, sig] : std::initializer_list<std::tuple<const char*, const char*, const char*>>{
+                 {"SetString", "putString", "(Ljava/lang/String;Ljava/lang/String;)"},
+                 {"SetInt", "putInt", "(Ljava/lang/String;I)"},
+                 {"SetFloat", "putFloat", "(Ljava/lang/String;F)"}}) {
+            const std::string edPutter = putter, edSig = std::string(sig) + "L" + kEd + ";";
+            j.method(kPp, name, std::string(sig) + "Z", [field, setField, kEd, edPutter, edSig](Jni& j, Ctx& x, jobject self, const auto& a) {
+                j.invoke(x, j.methodId(kEd, edPutter, edSig, false), jobject(field(j, self, "b")), {a[0], a[1]});
+                setField(j, self, "c", 1);
+                return JValue(1);
+            });
+        }
+        j.method(kPp, "DeleteKey", "(Ljava/lang/String;)V", [field, setField, kEd](Jni& j, Ctx& x, jobject self, const auto& a) {
+            j.invoke(x, j.methodId(kEd, "remove", "(Ljava/lang/String;)L" + kEd + ";", false), jobject(field(j, self, "b")), {a[0]});
+            setField(j, self, "c", 1);
+            return JValue(0);
+        });
+        j.method(kPp, "DeleteAll", "()V", [field, setField, kEd](Jni& j, Ctx& x, jobject self, const auto&) {
+            j.invoke(x, j.methodId(kEd, "clear", "()L" + kEd + ";", false), jobject(field(j, self, "b")), {});
+            setField(j, self, "c", 1);
+            return JValue(0);
+        });
+    }
+
     // The launch Intent: MAIN, no data, no extras.
     const std::string kIntent = "android/content/Intent";
     j.method(kIntent, "getAction", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) {
@@ -651,6 +736,27 @@ void registerJavaServices(Jni& j) {
     for (const char* n : {"startActivityIndicator", "stopActivityIndicator"})
         j.method("com/unity3d/player/UnityPlayer", n, "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("com/unity3d/player/UnityPlayer", "getSplashMode", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    // UnityPlayer.restartFMODAudioDevice(): its FMODAudioDevice stopped and started again (the
+    // driver keeps the device it started in "hvm.unity.fmod").
+    j.method("com/unity3d/player/UnityPlayer", "restartFMODAudioDevice", "()V", [](Jni& j, Ctx& x, jobject, const auto&) {
+        jobject device;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            device = jobject(j.staticFields["hvm.unity.fmod"]);
+        }
+        if (!device) return JValue(0);
+        j.invoke(x, j.methodId("org/fmod/FMODAudioDevice", "stop", "()V", false), device, {});
+        j.invoke(x, j.methodId("org/fmod/FMODAudioDevice", "start", "()V", false), device, {});
+        return JValue(0);
+    });
+    // Unity 4 asks its Java side for the window size; the player answers with
+    // nativeResize(width, height, realWidth, realHeight). The window is the whole screen.
+    j.method("com/unity3d/player/UnityPlayer", "triggerResizeCall", "()V", [](Jni& j, Ctx& x, jobject self, const auto&) {
+        const Surface s = surfaceFor(x.proc);
+        j.callNative(x, "com/unity3d/player/UnityPlayer", "nativeResize", self,
+                     {uint32_t(s.width), uint32_t(s.height), uint32_t(s.width), uint32_t(s.height)}, nullptr, "(IIII)V");
+        return JValue(0);
+    });
     for (const char* ctx : {"android/content/Context", "android/app/Activity"})
         j.method(ctx, "setRequestedOrientation", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     // ReflectionHelper.getMethodID(class, name, signature, isStatic): a Method for FromReflectedMethod.
@@ -724,9 +830,12 @@ void registerJavaServices(Jni& j) {
         {
             std::lock_guard<std::recursive_mutex> lk(j.mu);
             if (j.staticFields[runKey]) return JValue(0);
-            j.staticFields[runKey] = 1;
+            j.staticFields[runKey] = ++j.staticFields["hvm.fmod.starts." + std::to_string(self)];
             if (JObject* o = j.get(self)) o->permanent = true;
         }
+        // FMOD Ex of Unity 4.0/4.1 keeps this device and its methods in fmodInitJni(), which the
+        // Java start() calls before starting the thread; later FMODs have no such native.
+        j.callNative(x, "org/fmod/FMODAudioDevice", "fmodInitJni", self, {}, nullptr, "()I");
         if (auto fn = p.lookupSymbol("__hvm_fmod_audio")) x.proc.startThread(*fn, self, 512u << 10, true);
         return JValue(0);
     });

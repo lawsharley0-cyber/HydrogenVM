@@ -8,7 +8,7 @@ import UIKit
 /// the log follow as comments (GitHub caps one body at 65,536 characters). Reports that can't be
 /// sent (no network, GitHub down) wait in a queue and go out on the next launch or send.
 ///
-/// It needs a GitHub token the player enters once on the Diagnostics tab: a fine-grained token
+/// It needs a GitHub token the player enters once in Settings, under Problem reports: a fine-grained token
 /// for this repository only, with Issues: Read and write. It is kept in the Keychain on this
 /// device and only ever sent to api.github.com.
 struct ProblemReport: Codable, Sendable, Identifiable {
@@ -158,7 +158,7 @@ enum ProblemReporter {
         case noToken, http(Int, String), badResponse
         var errorDescription: String? {
             switch self {
-            case .noToken: return "Add a GitHub token on the Diagnostics tab to send reports."
+            case .noToken: return "Add a GitHub token in Settings, under Problem reports, to send reports."
             case .http(let code, let text): return "GitHub answered \(code): \(text)"
             case .badResponse: return "GitHub sent an answer HydrogenVM couldn't read."
             }
@@ -343,7 +343,7 @@ struct SendReportButton: View {
     }
 }
 
-/// The Diagnostics tab's settings for reports: the token, a check, and the queue.
+/// Settings, Problem reports: the token, a check, and the queue.
 struct ProblemReportSettings: View {
     @State private var draft = ""
     @State private var hasToken = ProblemReporter.hasToken
@@ -377,8 +377,6 @@ struct ProblemReportSettings: View {
                     }
                 }
             }
-        } header: {
-            Text("Problem reports")
         } footer: {
             Text("With a token, \"Send report\" files a GitHub issue in \(ProblemReporter.repository) with the full report and log, in one tap. Use a fine-grained token for that repository only, with Issues: Read and write. It stays in this iPhone's Keychain.")
         }

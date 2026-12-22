@@ -238,7 +238,7 @@ Read first: `AGENTS.md`, this handoff, `docs/TEST_LAB.md`, then:
 | `docs/clash-royale/LOCAL_CLANS.md` | Current clan/mail/request storage, native anchors, actual tests, exact next blocker |
 | `docs/clash-royale/UI_AUDIT.md` | Reachable controls, phone crash, coverage and unresolved visual/audio reports |
 | `docs/clash-royale/GUEST_MOD_PROGRESS.md` | Guest-owned architecture, packaging, progression/recovery evidence |
-| `docs/CLASH_ROYALE_RESTORATION.md`, `docs/HANDOFF.md` | Project history; prefer newest dated sections |
+| `docs/clash-royale/CLASH_ROYALE_RESTORATION.md`, `docs/archive/HANDOFF.md` | Project history; prefer newest dated sections |
 | `docs/clash-royale/BOT_RESEARCH.md` | Pinned native AI findings, primary project comparisons, future evaluation plan |
 | `docs/dev-system/{STATUS,BACKLOG,MASTER_PLAN,ARCHITECTURE_MAP}.md` | Current gates, owner priorities and code ownership |
 | `docs/dev-system/USER_APP_REPORTS.md` | Broad app crash/performance/music reports; preserve them |

@@ -6,6 +6,7 @@
 #include "runtime/Support.hpp"
 #include "UIKit.hpp"
 #include "runtime/gl/HostGL.hpp"
+#include <bit>
 #include <chrono>
 #include <cstdio>
 
@@ -30,6 +31,12 @@ id l_initWithLayer(Ctx& x, id self, SEL, id other) {
         const LayerData& o = L(x, other);
         d.bounds = o.bounds; d.position = o.position; d.anchor = o.anchor; d.transform = o.transform; d.opacity = o.opacity;
         d.hidden = o.hidden; d.background = o.background; d.contentsScale = o.contentsScale;
+        d.edgeAntialiasingMask = o.edgeAntialiasingMask;
+        if (o.shape) {
+            d.shape = std::make_unique<ShapeData>(*o.shape);
+            d.shape->path = CG::copyPath(x, o.shape->path);
+            if (d.shape->dashPattern) rt(x).retain(x.cpu, d.shape->dashPattern);
+        }
     }
     return self;
 }
@@ -40,7 +47,8 @@ void l_dealloc(Ctx& x, id self, SEL) {
         for (id s : subs) { if (LayerData* sd = rt(x).hostIf<LayerData>(s)) sd->superlayer = 0; rt(x).release(x.cpu, s); }
         const id c = d->contents, m = d->mask, n = d->name, gc = d->gradientColors, gl = d->gradientLocations;
         d->contents = d->mask = d->name = d->gradientColors = d->gradientLocations = 0;
-        for (id o : {c, m, n, gc, gl}) if (o) rt(x).release(x.cpu, o);
+        const std::unique_ptr<ShapeData> shape = std::move(d->shape);
+        for (id o : {c, m, n, gc, gl, shape ? shape->path : 0, shape ? shape->dashPattern : 0}) if (o) rt(x).release(x.cpu, o);
     }
     dirty(x);
     rt(x).disposeInstance(x.cpu, self);
@@ -232,12 +240,16 @@ id l_name(Ctx& x, id self, SEL) { return L(x, self).name; }
 void l_setName(Ctx& x, id self, SEL, id n) { LayerData& d = L(x, self); const id o = d.name; d.name = n ? id(rt(x).send(x.cpu, n, "copy")) : 0; if (o) rt(x).release(x.cpu, o); }
 id l_mask(Ctx& x, id self, SEL) { return L(x, self).mask; }
 void l_setMask(Ctx& x, id self, SEL, id m) {
+    for (id k = m; k; k = L(x, k).mask)
+        if (k == self) { x.proc.reportMissing("CALayer mask that masks itself (ignored)"); return; }
     LayerData& d = L(x, self);
     const id o = d.mask;
     d.mask = m ? rt(x).retain(x.cpu, m) : 0;
     if (o) rt(x).release(x.cpu, o);
-    if (m) x.proc.reportMissing("CALayer mask (masks are ignored when compositing)");
+    dirty(x);
 }
+uint32_t l_edgeMask(Ctx& x, id self, SEL) { return L(x, self).edgeAntialiasingMask; }
+void l_setEdgeMask(Ctx& x, id self, SEL, uint32_t m) { L(x, self).edgeAntialiasingMask = m; }
 id l_self(Ctx&, id self, SEL) { return self; }
 void l_ignoreObj(Ctx&, id, SEL, id) {}
 void l_ignoreFloat(Ctx&, id, SEL, float) {}
@@ -474,6 +486,14 @@ void dl_dealloc(Ctx& x, id self, SEL) {
 struct Compositor {
     Ctx& x;
     G::Surface& dst;
+    // Vertical extent of drawn content in this frame (device pixels, before clipping): what
+    // "Fill the screen" uses to tell whether the game draws past its shorter screen.
+    float contentTop = 1e30f, contentBottom = -1e30f;
+    void noteContent(const G::Rect& r) {
+        if (r.w <= 0.5f || r.h <= 0.5f) return;
+        contentTop = std::min(contentTop, r.y);
+        contentBottom = std::max(contentBottom, r.y + r.h);
+    }
 
     // 9-slice / gravity aware contents drawing (layer bounds space → device via m)
     void drawContents(const LayerData& d, const G::Image& img, float imgScale, const G::Affine& m, const G::Clip& clip, float alpha) {
@@ -585,12 +605,83 @@ struct Compositor {
         G::drawImage(dst, img, im, c2, alpha, true);
     }
 
-    void render(id layer, const G::Affine& parentToDevice, const G::Clip& clip, float parentOpacity) {
+    // CAShapeLayer: fill, then stroke. The path is not limited to the bounds unless they clip.
+    void drawShape(const LayerData& d, const G::Affine& m, const G::Path& devShape, const G::Clip& clip0, float alpha) {
+        const ShapeData& s = *d.shape;
+        const G::Path* path = CG::pathData(x, s.path);
+        if (!path || path->empty()) return;
+        const G::Clip clip = d.masksToBounds ? G::intersectClip(clip0, devShape, false) : clip0;
+        if (s.hasFill && s.fill.a > 0) G::fillPath(dst, path->transformed(m), s.evenOdd, s.fill, clip, G::BlendMode::Normal, alpha);
+        if (!s.hasStroke || s.stroke.a <= 0 || s.lineWidth <= 0) return;
+        const bool whole = s.strokeStart <= 0 && s.strokeEnd >= 1;
+        const G::Path line = (whole ? *path : path->trimmed(s.strokeStart, s.strokeEnd)).transformed(m);
+        const float scale = std::sqrt(std::fabs(m.det()));
+        std::vector<float> dash = s.dash;
+        for (float& v : dash) v *= scale;
+        G::fillPath(dst, G::strokeToPath(line, std::max(s.lineWidth * scale, 0.35f), s.lineCap, s.lineJoin, s.miterLimit, dash, s.dashPhase * scale),
+                    false, s.stroke, clip, G::BlendMode::Normal, alpha);
+    }
+
+    // Where a layer tree can draw, in device pixels.
+    G::Rect extent(id layer, const G::Affine& parentToDevice) {
+        const LayerData& d = L(x, layer);
+        const G::Affine m = layerToSuper(d).then(parentToDevice);
+        G::Rect r = m.applyRect(d.bounds);
+        auto grow = [&r](const G::Rect& o) {
+            const float x0 = std::min(r.x, o.x), y0 = std::min(r.y, o.y);
+            r = {x0, y0, std::max(r.maxX(), o.maxX()) - x0, std::max(r.maxY(), o.maxY()) - y0};
+        };
+        if (d.shape) if (const G::Path* path = CG::pathData(x, d.shape->path); path && !path->empty()) {
+            const float out = d.shape->hasStroke ? d.shape->lineWidth * std::max(d.shape->miterLimit, 1.0f) : 0;
+            const G::Rect b = path->bounds();
+            grow(m.applyRect({b.x - out, b.y - out, b.w + 2 * out, b.h + 2 * out}));
+        }
+        const G::Affine base = sublayerBase(d, m);
+        for (id s : d.sublayers) grow(extent(s, base));
+        return r;
+    }
+
+    // The layer's mask is drawn on its own; its alpha at each pixel is how much of the layer shows.
+    G::Clip maskClip(id mask, const G::Affine& m, const G::Clip& clip) {
+        G::Path area;
+        const G::Rect e = extent(mask, m);
+        const float x0 = std::floor(e.x), y0 = std::floor(e.y);
+        area.addRect({x0, y0, std::ceil(e.maxX()) - x0, std::ceil(e.maxY()) - y0});
+        G::Clip out = G::intersectClip(clip, area, false);
+        const int w = out.x1 - out.x0, h = out.y1 - out.y0;
+        if (w <= 0 || h <= 0) return out;
+        std::vector<uint8_t> pixels(size_t(w) * size_t(h) * 4);
+        G::Surface s;
+        s.data = pixels.data(); s.width = w; s.height = h; s.stride = w * 4;
+        G::Clip all;
+        all.x1 = w; all.y1 = h;
+        Compositor{x, s}.render(mask, m.then(G::Affine::translate(-float(out.x0), -float(out.y0))), all, 1);
+        auto coverage = std::make_shared<std::vector<uint8_t>>(size_t(w) * size_t(h));
+        for (int y = 0; y < h; ++y)
+            for (int xx = 0; xx < w; ++xx) {
+                const size_t i = size_t(y) * size_t(w) + size_t(xx);
+                (*coverage)[i] = uint8_t(pixels[i * 4 + 3] * out.at(out.x0 + xx, out.y0 + y) / 255);
+            }
+        out.mask = std::move(coverage);
+        return out;
+    }
+
+    // Sublayer space to device: the layer's own transform, plus its sublayerTransform about the anchor.
+    static G::Affine sublayerBase(const LayerData& d, const G::Affine& m) {
+        if (std::memcmp(&d.sublayerTransform, &kIdentity, sizeof kIdentity) == 0) return m;
+        const G::Point ap{d.bounds.x + d.anchor.x * d.bounds.w, d.bounds.y + d.anchor.y * d.bounds.h};
+        return G::Affine::translate(-ap.x, -ap.y).then(affineOf(d.sublayerTransform)).then(G::Affine::translate(ap.x, ap.y)).then(m);
+    }
+
+    void render(id layer, const G::Affine& parentToDevice, const G::Clip& parentClip, float parentOpacity) {
         const LayerData& d = L(x, layer);
         if (d.hidden || d.opacity <= 0.001f) return;
-        if (clip.x1 <= clip.x0 || clip.y1 <= clip.y0) return;
+        if (parentClip.x1 <= parentClip.x0 || parentClip.y1 <= parentClip.y0) return;
         const float alpha = parentOpacity * std::clamp(d.opacity, 0.0f, 1.0f);
         const G::Affine m = layerToSuper(d).then(parentToDevice);
+        const G::Clip masked = d.mask ? maskClip(d.mask, m, parentClip) : G::Clip{};
+        const G::Clip& clip = d.mask ? masked : parentClip;
+        if (clip.x1 <= clip.x0 || clip.y1 <= clip.y0) return;
         // A quarter-turn maps rectangles to rectangles too. axisAligned() only
         // recognizes diagonal matrices, so using it alone sends landscape solid
         // backgrounds through the per-pixel path rasterizer unnecessarily.
@@ -601,6 +692,13 @@ struct Compositor {
         const G::Path devShape = shape.transformed(m);
 
         if (d.hostPresented) {
+            // Content extent: the part of the drawable the game draws into.
+            G::Rect drawn = d.bounds;
+            float used[4];
+            if (HostGL::drawableUsedRect(x.proc, layer, used))
+                drawn = {d.bounds.x + used[0] * d.bounds.w, d.bounds.y + used[1] * d.bounds.h,
+                         (used[2] - used[0]) * d.bounds.w, (used[3] - used[1]) * d.bounds.h};
+            noteContent(m.applyRect(drawn));
             // Tell the host where its GPU layer goes (rotated for landscape games).
             const float tm[6] = {m.a, m.b, m.c, m.d, m.tx, m.ty};
             HostGL::layerPlaced(x.proc, layer, tm, d.bounds.x, d.bounds.y, d.bounds.w, d.bounds.h, dst.width, dst.height);
@@ -634,10 +732,19 @@ struct Compositor {
         else if (d.externalContents) img = d.externalContents();
         else if (d.contents) { img = CG::imageOf(x, d.contents); }
         else if (d.backing) img = d.backing;
+        if (img && alpha > 0.01f) {
+            G::Rect drawn = d.bounds;
+            float used[4];
+            if (HostGL::drawableUsedRect(x.proc, layer, used))   // a GL layer read back (only GL layers have one)
+                drawn = {d.bounds.x + used[0] * d.bounds.w, d.bounds.y + used[1] * d.bounds.h,
+                         (used[2] - used[0]) * d.bounds.w, (used[3] - used[1]) * d.bounds.h};
+            noteContent(m.applyRect(drawn));
+        }
         if (img && img->width > 0) {
             const G::Clip c2 = d.cornerRadius > 0 && d.masksToBounds ? G::intersectClip(clip, devShape, false) : clip;
             drawContents(d, *img, imgScale > 0 ? imgScale : 1, m, c2, alpha);
         }
+        if (d.shape) drawShape(d, m, devShape, clip, alpha);
 
         // border (inside the bounds)
         if (d.borderWidth > 0 && d.border.a > 0) {
@@ -656,11 +763,7 @@ struct Compositor {
 
         if (d.sublayers.empty()) return;
         const G::Clip childClip = d.masksToBounds ? G::intersectClip(clip, devShape, false) : clip;
-        G::Affine childBase = m;
-        if (std::memcmp(&d.sublayerTransform, &kIdentity, sizeof kIdentity) != 0) {
-            const G::Point ap{d.bounds.x + d.anchor.x * d.bounds.w, d.bounds.y + d.anchor.y * d.bounds.h};
-            childBase = G::Affine::translate(-ap.x, -ap.y).then(affineOf(d.sublayerTransform)).then(G::Affine::translate(ap.x, ap.y)).then(m);
-        }
+        const G::Affine childBase = sublayerBase(d, m);
         // sort by zPosition (stable)
         std::vector<id> order = d.sublayers;
         std::stable_sort(order.begin(), order.end(), [&](id a, id b) { return L(x, a).zPosition < L(x, b).zPosition; });
@@ -745,7 +848,7 @@ void setNeedsComposite(Ctx& x) { dirty(x); }
 
 bool compositeFrame(Ctx& x) {
     auto& u = ui(x);
-    const int W = int(u.screenW * u.scale), H = int(u.screenH * u.scale);
+    const int W = int(u.screenW * u.scale), H = int(u.shownH() * u.scale);
     G::Image& fb = u.framebuffer;
     if (fb.width != W || fb.height != H) { fb.width = W; fb.height = H; fb.rgba.assign(size_t(W) * size_t(H) * 4, 0); }
     G::Surface s = fb.surface();
@@ -756,10 +859,28 @@ bool compositeFrame(Ctx& x) {
     std::vector<id> wins;
     for (id w : u.windows) if (viewData(x, w).visible) wins.push_back(w);
     std::stable_sort(wins.begin(), wins.end(), [&](id a, id b) { return viewData(x, a).windowLevel < viewData(x, b).windowLevel; });
-    const G::Affine screen = G::Affine::scale(u.scale, u.scale);
+    const bool cropped = u.fillCropped();
+    bool recompose = false;   // the shown band changed: draw again next frame
+    const G::Affine screen = cropped ? G::Affine::scale(u.scale, u.scale).then(G::Affine::translate(0, -u.shownY * u.scale))
+                                     : G::Affine::scale(u.scale, u.scale);
     for (id w : wins) c.render(viewLayer(x, w), screen, all, 1);
+    if (cropped && c.contentBottom > c.contentTop) {
+        // Content in the taller screen's points, clipped to the screen (an animation frame placed
+        // partly above the top, as Talking Larry's are, is not content below the shorter screen).
+        const float top = std::max(0.0f, c.contentTop / u.scale + u.shownY);
+        const float bottom = std::min(u.screenH, c.contentBottom / u.scale + u.shownY);
+        if (bottom - top > u.naturalH + 2) {
+            u.fillConfirmed = true;   // the game draws past the shorter screen: show all of it from now on
+            x.proc.logf(LogLevel::Info, "Fill the screen: the game draws over %.0f points; showing the whole %gx%g screen",
+                        bottom - top, u.screenW, u.screenH);
+            recompose = true;
+        } else if (top < u.shownY - 1 || bottom > u.shownY + u.naturalH + 1) {
+            u.shownY = std::clamp(top, 0.0f, u.screenH - u.naturalH);   // follow the content's band
+            recompose = true;
+        }
+    }
     if (!u.statusBarHidden) drawStatusBar(x, s);
-    u.needsComposite = false;
+    u.needsComposite = recompose;
     ++u.frames;
     return true;
 }
@@ -780,6 +901,7 @@ void displayPass(Ctx& x, id layer, IMP baseDrawRect) {
         if (should) r.send(x.cpu, layer, "display");
     }
     const std::vector<id> subs = d.sublayers;
+    if (const id mask = d.mask) displayPass(x, mask, baseDrawRect);   // a mask is not a sublayer, but its text or drawing counts
     for (id s : subs) displayPass(x, s, baseDrawRect);
 }
 }
@@ -939,6 +1061,56 @@ void gl_setEnd(Ctx& x, id self, SEL, CGPoint p) { L(x, self).gradientEnd = CG::t
 id gl_type(Ctx& x, id, SEL) { return Foundation::constString(x.proc, "axial"); }
 void gl_setType(Ctx&, id, SEL, id) {}
 
+// ---- CAShapeLayer
+ShapeData& shapeOf(Ctx& x, id l) {
+    LayerData& d = L(x, l);
+    if (!d.shape) d.shape = std::make_unique<ShapeData>();
+    return *d.shape;
+}
+id sl_init(Ctx& x, id self, SEL) { shapeOf(x, self); return self; }
+id sl_path(Ctx& x, id self, SEL) { return shapeOf(x, self).path; }
+void sl_setPath(Ctx& x, id self, SEL, id path) {
+    ShapeData& s = shapeOf(x, self);
+    const id old = s.path;
+    s.path = CG::copyPath(x, path);
+    if (old) rt(x).release(x.cpu, old);
+    dirty(x);
+}
+id sl_fillColor(Ctx& x, id self, SEL) { const ShapeData& s = shapeOf(x, self); return s.hasFill ? autoreleased(x, CG::createColor(x, s.fill)) : 0; }
+void sl_setFillColor(Ctx& x, id self, SEL, id c) { ShapeData& s = shapeOf(x, self); s.hasFill = c != 0; s.fill = CG::colorOf(x, c); dirty(x); }
+id sl_strokeColor(Ctx& x, id self, SEL) { const ShapeData& s = shapeOf(x, self); return s.hasStroke ? autoreleased(x, CG::createColor(x, s.stroke)) : 0; }
+void sl_setStrokeColor(Ctx& x, id self, SEL, id c) { ShapeData& s = shapeOf(x, self); s.hasStroke = c != 0; s.stroke = CG::colorOf(x, c); dirty(x); }
+template <float ShapeData::*F> float sl_float(Ctx& x, id self, SEL) { return shapeOf(x, self).*F; }
+template <float ShapeData::*F> void sl_setFloat(Ctx& x, id self, SEL, float v) { shapeOf(x, self).*F = v; dirty(x); }
+constexpr const char* kLineCaps[] = {"butt", "round", "square"};
+constexpr const char* kLineJoins[] = {"miter", "round", "bevel"};
+id sl_fillRule(Ctx& x, id self, SEL) { return makeString(x, shapeOf(x, self).evenOdd ? "even-odd" : "non-zero"); }
+void sl_setFillRule(Ctx& x, id self, SEL, id r) { shapeOf(x, self).evenOdd = r && utf8(x, r) == "even-odd"; dirty(x); }
+id sl_lineCap(Ctx& x, id self, SEL) { return makeString(x, kLineCaps[shapeOf(x, self).lineCap]); }
+void sl_setLineCap(Ctx& x, id self, SEL, id v) {
+    const std::string s = v ? utf8(x, v) : "butt";
+    for (int i = 0; i < 3; ++i) if (s == kLineCaps[i]) shapeOf(x, self).lineCap = i;
+    dirty(x);
+}
+id sl_lineJoin(Ctx& x, id self, SEL) { return makeString(x, kLineJoins[shapeOf(x, self).lineJoin]); }
+void sl_setLineJoin(Ctx& x, id self, SEL, id v) {
+    const std::string s = v ? utf8(x, v) : "miter";
+    for (int i = 0; i < 3; ++i) if (s == kLineJoins[i]) shapeOf(x, self).lineJoin = i;
+    dirty(x);
+}
+id sl_dashPattern(Ctx& x, id self, SEL) { return shapeOf(x, self).dashPattern; }
+void sl_setDashPattern(Ctx& x, id self, SEL, id a) {
+    std::vector<float> dash;
+    if (a) for (id n : Foundation::arrayItems(x, a)) dash.push_back(std::bit_cast<float>(uint32_t(rt(x).send(x.cpu, n, "floatValue"))));
+    const id copy = a ? id(rt(x).send(x.cpu, a, "copy")) : 0;
+    ShapeData& s = shapeOf(x, self);
+    const id old = s.dashPattern;
+    s.dashPattern = copy;
+    s.dash = std::move(dash);
+    if (old) rt(x).release(x.cpu, old);
+    dirty(x);
+}
+
 void registerQuartzCore(Process& p, ObjC::Runtime& r) {
     auto& u = ui(p);
     ObjC::ClassBuilder layer = r.defineClass("CALayer", "NSObject");
@@ -995,7 +1167,24 @@ void registerQuartzCore(Process& p, ObjC::Runtime& r) {
          .m<&l_ignoreObj>("setStyle:", "v@:@").m<&l_ignoreBool>("setAllowsEdgeAntialiasing:", "v@:c")
          .m<&l_ignoreBool>("setAllowsGroupOpacity:", "v@:c").m<&l_ignoreObj>("setCompositingFilter:", "v@:@")
          .m<&l_doubleSided>("isDoubleSided", "c@:").m<&l_setDoubleSided>("setDoubleSided:", "v@:c")
-         .m<&l_flipped>("isGeometryFlipped", "c@:").m<&l_setFlipped>("setGeometryFlipped:", "v@:c");
+         .m<&l_flipped>("isGeometryFlipped", "c@:").m<&l_setFlipped>("setGeometryFlipped:", "v@:c")
+         .m<&l_edgeMask>("edgeAntialiasingMask", "I@:");
+    supportMethod(p, layer, "CALayer", "setEdgeAntialiasingMask:", [](Ctx& x) { callWrapped<&l_setEdgeMask>(x); }, SupportStatus::Approx,
+                  "Kept and returned; every edge is always smoothed", "v@:I");
+
+    ObjC::ClassBuilder shape = r.defineClass("CAShapeLayer", "CALayer");
+    shape.m<&sl_init>("init").m<&sl_path>("path", "^{CGPath=}@:").m<&sl_setPath>("setPath:", "v@:^{CGPath=}")
+         .m<&sl_fillColor>("fillColor", "^{CGColor=}@:").m<&sl_setFillColor>("setFillColor:", "v@:^{CGColor=}")
+         .m<&sl_strokeColor>("strokeColor", "^{CGColor=}@:").m<&sl_setStrokeColor>("setStrokeColor:", "v@:^{CGColor=}")
+         .m<&sl_fillRule>("fillRule").m<&sl_setFillRule>("setFillRule:", "v@:@")
+         .m<&sl_lineCap>("lineCap").m<&sl_setLineCap>("setLineCap:", "v@:@")
+         .m<&sl_lineJoin>("lineJoin").m<&sl_setLineJoin>("setLineJoin:", "v@:@")
+         .m<&sl_dashPattern>("lineDashPattern").m<&sl_setDashPattern>("setLineDashPattern:", "v@:@")
+         .m<&sl_float<&ShapeData::strokeStart>>("strokeStart", "f@:").m<&sl_setFloat<&ShapeData::strokeStart>>("setStrokeStart:", "v@:f")
+         .m<&sl_float<&ShapeData::strokeEnd>>("strokeEnd", "f@:").m<&sl_setFloat<&ShapeData::strokeEnd>>("setStrokeEnd:", "v@:f")
+         .m<&sl_float<&ShapeData::lineWidth>>("lineWidth", "f@:").m<&sl_setFloat<&ShapeData::lineWidth>>("setLineWidth:", "v@:f")
+         .m<&sl_float<&ShapeData::miterLimit>>("miterLimit", "f@:").m<&sl_setFloat<&ShapeData::miterLimit>>("setMiterLimit:", "v@:f")
+         .m<&sl_float<&ShapeData::dashPhase>>("lineDashPhase", "f@:").m<&sl_setFloat<&ShapeData::dashPhase>>("setLineDashPhase:", "v@:f");
 
     for (const char* n : {"CAAnimation", "CAPropertyAnimation", "CABasicAnimation", "CAKeyframeAnimation", "CAAnimationGroup", "CATransition"}) {
         const std::string name = n;
@@ -1027,7 +1216,8 @@ void registerQuartzCore(Process& p, ObjC::Runtime& r) {
                           "kCAFilterTrilinear", "kCAOnOrderIn", "kCAOnOrderOut", "kCATransition", "kCAGravityResize",
                           "kCAGravityResizeAspect", "kCAGravityResizeAspectFill", "kCAGravityCenter", "kCAGravityTop",
                           "kCAGravityBottom", "kCAGravityLeft", "kCAGravityRight", "kCAGravityTopLeft", "kCAGravityTopRight",
-                          "kCAGravityBottomLeft", "kCAGravityBottomRight"}) {
+                          "kCAGravityBottomLeft", "kCAGravityBottomRight", "kCAFillRuleNonZero", "kCAFillRuleEvenOdd",
+                          "kCALineCapButt", "kCALineCapRound", "kCALineCapSquare", "kCALineJoinMiter", "kCALineJoinRound", "kCALineJoinBevel"}) {
         std::string v = n + 1;   // "CA…"; values match CA's strings for the ones that matter
         static const std::pair<const char*, const char*> vals[] = {
             {"kCAFilterLinear", "linear"}, {"kCAFilterNearest", "nearest"}, {"kCAFilterTrilinear", "trilinear"},
@@ -1040,7 +1230,9 @@ void registerQuartzCore(Process& p, ObjC::Runtime& r) {
             {"kCATransitionFromLeft", "fromLeft"}, {"kCATransitionFromRight", "fromRight"}, {"kCATransitionFromTop", "fromTop"},
             {"kCATransitionFromBottom", "fromBottom"}, {"kCAMediaTimingFunctionLinear", "linear"}, {"kCAMediaTimingFunctionEaseIn", "easeIn"},
             {"kCAMediaTimingFunctionEaseOut", "easeOut"}, {"kCAMediaTimingFunctionEaseInEaseOut", "easeInEaseOut"},
-            {"kCAMediaTimingFunctionDefault", "default"},
+            {"kCAMediaTimingFunctionDefault", "default"}, {"kCAFillRuleNonZero", "non-zero"}, {"kCAFillRuleEvenOdd", "even-odd"},
+            {"kCALineCapButt", "butt"}, {"kCALineCapRound", "round"}, {"kCALineCapSquare", "square"},
+            {"kCALineJoinMiter", "miter"}, {"kCALineJoinRound", "round"}, {"kCALineJoinBevel", "bevel"},
         };
         for (auto& [k, val] : vals) if (std::string(n) == k) v = val;
         const uint32_t cell = p.defineDataBlock(std::string("_") + n, 4);

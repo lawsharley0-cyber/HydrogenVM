@@ -4,7 +4,7 @@
 
 Phases match `IMPLEMENTATION_PLAN.md`. There is no calendar on this roadmap. Ordering is by dependency and by the no-parallel groups.
 
-Integration branch for this system: `main`. `docs/HANDOFF.md` separates current `main` integration from archived `gemini-merge` evidence (B-003).
+Integration branch for this system: `main`. `docs/archive/HANDOFF.md` separates current `main` integration from archived `gemini-merge` evidence (B-003).
 
 ## Phase 0 — Repository system
 
@@ -36,7 +36,7 @@ Depends on Phase 0. Can overlap Phase 1's doc work. Cannot overlap a broken Grou
 
 ## Phase 3 — Clash Royale past 65%
 
-Depends on an owner decision about the pinned client URL (`29269ede…`, recorded in the manifest). The engineering sequence is already written in `docs/CLASH_ROYALE_RESTORATION.md`: 21903 sector state, then whatever that client asks next, using the existing refusal for unsupported state. The harness smoke is not a substitute for the two-launch probe.
+Depends on an owner decision about the pinned client URL (`29269ede…`, recorded in the manifest). The engineering sequence is already written in `docs/clash-royale/CLASH_ROYALE_RESTORATION.md`: 21903 sector state, then whatever that client asks next, using the existing refusal for unsupported state. The harness smoke is not a substitute for the two-launch probe.
 
 This phase is in scope. It does not outrank a crash in Angry Birds, Tiny Tower, or Art of Glow if both are ready to start: they can run together only because they are different groups (C versus D/B).
 

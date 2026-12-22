@@ -1,7 +1,7 @@
 # HydrogenVM Architecture, Engineering Roadmap & AI Agent Decision Guide
 
 > **Repository:** [lawsharley0-cyber/HydrogenVM](https://github.com/lawsharley0-cyber/HydrogenVM)  
-> **Recommended Repo Path:** `docs/dev-system/AI_ENGINEERING_ROADMAP.md` (linked from root [`AGENTS.md`](https://github.com/lawsharley0-cyber/HydrogenVM/blob/main/AGENTS.md))  
+> **Recommended Repo Path:** `docs/archive/AI_ENGINEERING_ROADMAP.md` (linked from root [`AGENTS.md`](https://github.com/lawsharley0-cyber/HydrogenVM/blob/main/AGENTS.md))  
 > **Target Audience:** Autonomous AI coding agents (`cursor`, `codex`, `gemini`, `claude`) and human maintainers working on `HydrogenVM`.  
 > **Baseline Reference Commit:** `main` (`39904cb` / `6af9976` Linux headless baseline)
 
@@ -30,14 +30,14 @@ HydrogenVM is a **JIT-less 32-bit ARMv7 (`armv6` / `armv7` / `armv7s`) user-mode
 | **Objective-C Runtime & Cocoa Touch** | **Group D** | `src/runtime/objc/*`, `src/runtime/foundation/*`, `src/runtime/uikit/*` | Parses Mach-O `__objc_classlist`, `__objc_catlist`, and `__objc_protolist`. Implements `objc_msgSend` with inline method caches, ARC, weak tables, blocks, `NSRunLoop`, GCD, NIB/Storyboard unarchiving, persistent Keychain (`SecItem*`), and UIKit views/controllers. |
 | **2D/3D Graphics & GLSL ES Engine** | **Group B** | `src/runtime/graphics/Graphics.hpp`, `Raster.cpp`, `OpenGLES.cpp`, `Shader.hpp`, `Shader.cpp` | Software 64 Hz QuartzCore `CALayer` compositor, antialiased 2D path rasterizer, `CgBI` PNG decoder, and OpenGL ES 1.1 (fixed-function) + ES 2.0 (programmable shader compiler/VM with `MaxSlots = 2048` and software rasterizer). |
 | **Audio Subsystem** | **Group D** | `src/runtime/audio/*` | Emulates `AVAudioPlayer`, `AVAudioSession`, `AudioToolbox` (`AudioQueue`, `AudioServices`, `AudioFile`, `AudioUnit`), OpenAL (`alc*`/`al*`), and IMA ADPCM (`0x11`) / linear PCM decoding, streaming stereo PCM to `AVAudioEngine` on iOS. |
-| **Clash Wire & Offline Protocol** | **Group C** | `tools/clash_*.py`, `src/runtime/libc/Net.cpp`, `docs/CLASH_ROYALE_RESTORATION.md` | Deterministic local protocol bridge and state probes (`clash_home_probe.py`, `clash_protocol_probe.py`) for restoring offline execution of pinned 32-bit client builds. |
+| **Clash Wire & Offline Protocol** | **Group C** | `tools/clash_*.py`, `src/runtime/libc/Net.cpp`, `docs/clash-royale/CLASH_ROYALE_RESTORATION.md` | Deterministic local protocol bridge and state probes (`clash_home_probe.py`, `clash_protocol_probe.py`) for restoring offline execution of pinned 32-bit client builds. |
 | **iOS Host App Shell** | **Group E** | `app/project.yml`, `app/HydrogenVM/HydrogenVMApp.swift`, `LibraryView.swift`, `RunView.swift`, `DiagnosticsView.swift`, `FileBrowser.swift`, `Bridge/HVMEngine.h`, `Bridge/HVMEngine.mm` | Native iOS 26+ SwiftUI host application (`com.lfull.HydrogenVM`) providing `.ipa` import, app library, touch/accelerometer routing, live display, diagnostics, and an integrated multi-format save editor. |
 | **CLI, Fuzzer & Compat Harness** | **Infra** | `tools/hvm_compat.py`, `tools/decode_fuzz.py`, `src/runtime/FrameHistogram.hpp`, `docs/dev-system/baselines/linux-headless.json` | Headless CLI (`hvm`), unit/differential test runner (`hvm_tests`), 544k-encoding instruction fuzzer (`hvm_decodecheck`), and automated regression gate (`hvm_compat.py`). |
 
 ### 2.2 Critical Architectural Invariants (Never Violate)
 
 1. **Zero Runtime Code Generation (W^X Invariant):** Never emit `PROT_EXEC` memory or runtime machine code on host. All CPU performance optimizations must operate within ahead-of-time compiled C++ handler tables (`Handlers.hpp`, `FpHandlers.hpp`, `NeonHandlers.hpp`), basic-block IR lowering (`BlockBuilder.hpp`), and tail-call dispatch (`[[clang::musttail]]`).
-2. **32-Bit iOS APCS ABI Rules (`src/runtime/Abi.hpp`, `docs/HANDOFF.md`):**
+2. **32-Bit iOS APCS ABI Rules (`src/runtime/Abi.hpp`, `docs/archive/HANDOFF.md`):**
    - Unlike standard AAPCS, 32-bit Darwin/iOS APCS **does not align 64-bit integer arguments (`int64_t` / `uint64_t`) to even register pairs**. A function `void foo(int32_t a, int64_t b)` receives `a` in `r0` and `b` in `r1:r2` (not `r2:r3`), and on the stack `int64_t` arguments are 4-byte aligned.
    - Composite types (structs) larger than 4 bytes are returned via a caller-allocated buffer pointer passed in `r0` (shifting visible arguments to `r1..r3`).
 3. **Multi-Run Process Isolation:** On iOS, a user can start, stop, and launch another `.ipa` within the same host app lifetime. **Never store guest pointers or per-app state in function-local `static` or global C++ variables** that persist across `Process` instances without explicit teardown on session stop.
@@ -129,7 +129,7 @@ To expand compatibility from early iOS 3.0–4.x titles (*Angry Birds*, *Tiny To
 
 ### 5.3 Clash Royale Restoration Past 65% Load (`B-106` — Group C)
 
-- **Current State:** `tools/clash_home_probe.py` passes home acceptance, and 79 runtime checks + 12 Python protocol/home-state tests + 18 shader checks + 107 IMA ADPCM (`0x11`) WAV checks pass (`docs/CLASH_ROYALE_RESTORATION.md`).
+- **Current State:** `tools/clash_home_probe.py` passes home acceptance, and 79 runtime checks + 12 Python protocol/home-state tests + 18 shader checks + 107 IMA ADPCM (`0x11`) WAV checks pass (`docs/clash-royale/CLASH_ROYALE_RESTORATION.md`).
 - **Active Blocker (`21903 SectorStateMessage`):** The client stalls at 65% loading into Tutorial Mission `18000000` (`Npc1`, `FirstMatch`, `BasicDeck1`) inside `LogicGameMode::decode` (`0xd7804`) -> `LogicBattle::decode` (`0x14470`) -> `LogicGameObjectManager::decode` (`0x55c4c`).
 - **Execution Plan for Group C Agents (following [PR #13](https://github.com/lawsharley0-cyber/HydrogenVM/pull/13)):**
   1. Disassemble and trace the exact bit-stream reads in `LogicGameMode::decode`, `LogicBattle::decode`, and `LogicGameObjectManager::decode` from the pinned binary (`HVM_FIXTURE_ROOT`).
@@ -205,7 +205,7 @@ Future Group E agents must implement **all four layers** below in [`app/Hydrogen
 1. **Automated Backlog & Status Consistency Check (`tools/hvm_compat.py`):**
    - Add a lightweight `python3 tools/hvm_compat.py doctor` subcommand that checks whether `docs/dev-system/BACKLOG.md`, `STATUS.md`, and `IMPLEMENTATION_PLAN.md` reference valid commit SHAs and flags stale items when tests corresponding to a backlog ID are already passing.
 2. **Complete `B-003` Documentation Reconciliation:**
-   - Update `docs/ARCHITECTURE.md`, `docs/HANDOFF.md`, and `docs/DEVELOPMENT_AND_RELEASE.md` so file names match reality (e.g., `app/HydrogenVM/Bridge/HVMEngine.mm` and `LibraryView.swift` / `RunView.swift` rather than outdated `ContentView.swift` or `VMBridge.mm` references) while preserving the documented constraints on GLSL ES subsetting and `CCCrypt`.
+   - Update `docs/ARCHITECTURE.md`, `docs/archive/HANDOFF.md`, and `docs/DEVELOPMENT_AND_RELEASE.md` so file names match reality (e.g., `app/HydrogenVM/Bridge/HVMEngine.mm` and `LibraryView.swift` / `RunView.swift` rather than outdated `ContentView.swift` or `VMBridge.mm` references) while preserving the documented constraints on GLSL ES subsetting and `CCCrypt`.
 
 ## 7. Decision Framework & Playbook for Future AI Agents
 
@@ -213,7 +213,7 @@ Every future AI agent working in [`lawsharley0-cyber/HydrogenVM`](https://github
 
 ### Step 1: Pre-Flight Context & Collision Check
 Before creating a branch or editing any file:
-1. Read [`AGENTS.md`](https://github.com/lawsharley0-cyber/HydrogenVM/blob/main/AGENTS.md), [`docs/dev-system/STATUS.md`](https://github.com/lawsharley0-cyber/HydrogenVM/blob/main/docs/dev-system/STATUS.md), [`docs/dev-system/BACKLOG.md`](https://github.com/lawsharley0-cyber/HydrogenVM/blob/main/docs/dev-system/BACKLOG.md), and this document (`docs/dev-system/AI_ENGINEERING_ROADMAP.md`).
+1. Read [`AGENTS.md`](https://github.com/lawsharley0-cyber/HydrogenVM/blob/main/AGENTS.md), [`docs/dev-system/STATUS.md`](https://github.com/lawsharley0-cyber/HydrogenVM/blob/main/docs/dev-system/STATUS.md), [`docs/dev-system/BACKLOG.md`](https://github.com/lawsharley0-cyber/HydrogenVM/blob/main/docs/dev-system/BACKLOG.md), and this document (`docs/archive/AI_ENGINEERING_ROADMAP.md`).
 2. Inspect `git branch -r` and open Pull Requests to see which **Exclusive Ownership Group (`A`–`E`)** currently has active in-flight work:
    - **Group A (Memory & Faults):** `GuestArena.*`, load/store handlers, fault path, `mprotect`/`vm_protect` in `System.cpp`, `tests/asm/arm_mem.S`.
    - **Group B (Pixels & Shaders):** `Shader.cpp`, `Shader.hpp`, `OpenGLES.cpp`, `Raster.cpp`, GLES checks in `TestRunner.cpp`.
@@ -227,7 +227,7 @@ When asked to "improve HydrogenVM" or pick the next task autonomously, prioritiz
 
 | Priority Tier | What to Pick First | Concrete Next Candidates (as of `39904cb`) |
 | :--- | :--- | :--- |
-| **Tier 1: Immediate UX & Spec Blockers (`P0` + Urgent Bug Fixes)** | Fix unreachable user controls, resolve spec mismatches, reconcile stale docs/backlog statuses, and land ready PRs. | 1) **UX-1 (`FileBrowser.swift` Save Button Reachability — Group E)**: Add sticky bottom `.safeAreaInset(edge: .bottom)` `"Save Changes"` bar, `.keyboard` save toolbar, decluttered `.topBarTrailing`, and `"Save & Close"` prompt across `TextEditorView`, `KeyValueEditorView`, `JSONEditorView`, `PlistEditorView`, and `BinaryEditorView`.<br>2) **B-003**: Reconcile `docs/ARCHITECTURE.md`, `docs/HANDOFF.md`, `docs/DEVELOPMENT_AND_RELEASE.md`, and mark `B-103`, `B-108`, `B-110` as `Operational` in `BACKLOG.md`.<br>3) **Issue #14** (Group B, after PR #11/#12 merge): Unify `GL_MAX_VARYING_VECTORS` between `OpenGLES.cpp` and `Shader.cpp`. |
+| **Tier 1: Immediate UX & Spec Blockers (`P0` + Urgent Bug Fixes)** | Fix unreachable user controls, resolve spec mismatches, reconcile stale docs/backlog statuses, and land ready PRs. | 1) **UX-1 (`FileBrowser.swift` Save Button Reachability — Group E)**: Add sticky bottom `.safeAreaInset(edge: .bottom)` `"Save Changes"` bar, `.keyboard` save toolbar, decluttered `.topBarTrailing`, and `"Save & Close"` prompt across `TextEditorView`, `KeyValueEditorView`, `JSONEditorView`, `PlistEditorView`, and `BinaryEditorView`.<br>2) **B-003**: Reconcile `docs/ARCHITECTURE.md`, `docs/archive/HANDOFF.md`, `docs/DEVELOPMENT_AND_RELEASE.md`, and mark `B-103`, `B-108`, `B-110` as `Operational` in `BACKLOG.md`.<br>3) **Issue #14** (Group B, after PR #11/#12 merge): Unify `GL_MAX_VARYING_VECTORS` between `OpenGLES.cpp` and `Shader.cpp`. |
 | **Tier 2: P1 App Compatibility & Memory Safety** | Fix missing symbols, font/graphics APIs, memory permissions, and protocol blockers hit by real IPAs. | 1) **B-109** (Group D): Implement `CGFontCopyTableForTag` & `CGFontGet*` for *Tiny Tower*.<br>2) **B-111** (Group B): Implement `glPointSizePointerOES` for *Tiny Tower*.<br>3) **B-101** & **B-102** (Group A): 4 KB guest page permissions on 16 KB host pages + precise fault PC without unsafe C++ `siglongjmp`.<br>4) **B-106** (Group C): Complete `21903 SectorStateMessage` for *Clash Royale* past 65%. |
 | **Tier 3: P1/P2 Performance Multipliers** | Reduce frame time (`p95`/`p99`) and increase CPU CoreMark / MIPS with zero behavioral regressions. | 1) **B-105 / P-GFX-1 & P-GFX-3** (Group B): Upload-time texture conversion + 2x2 quad SIMD triangle rasterizer.<br>2) **P-CPU-1 & P-CPU-3** (Core): In-register budget pinning + Return Address Stack (`BL` / `BX LR` cache).<br>3) **B-208** (Group A): Replace linear `GuestArena::findFree` scan with interval tree. |
 | **Tier 4: Framework Expansion & Host App UX** | Expand iOS 6–10 C++ / framework support and improve the SwiftUI iOS player experience. | 1) **UX-2 & UX-3** (Group E): Dynamic landscape/portrait orientation + in-game quick save/snapshot HUD in `RunView.swift`.<br>2) **B-206 & B-207** (Group D): Positional `printf` (`%1$d`) and `libstdc++` filebuf virtuals.<br>3) **B-202** (Group D): `libc++` (`std::__1`) slice for *Minecraft: Story Mode*. |

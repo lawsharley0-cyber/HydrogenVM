@@ -117,10 +117,15 @@ struct Path {
     void close() { if (hasCurrent && !subpaths.empty()) { closed.back() = true; current = start; } }
     void addRect(const Rect& r) { moveTo({r.x, r.y}); lineTo({r.maxX(), r.y}); lineTo({r.maxX(), r.maxY()}); lineTo({r.x, r.maxY()}); close(); }
     void addEllipse(const Rect& r);
-    void addRoundedRect(const Rect& r, float rx, float ry);
+    // `corners` picks the rounded ones, as UIRectCorner does with y pointing down: 1 top left,
+    // 2 top right, 4 bottom left, 8 bottom right.
+    void addRoundedRect(const Rect& r, float rx, float ry, unsigned corners = 15);
     bool empty() const { return subpaths.empty(); }
     Rect bounds() const;
     Path transformed(const Affine& t) const;
+    Path reversed() const;
+    // The part between two fractions (0..1) of the whole length, as open subpaths.
+    Path trimmed(float from, float to) const;
     bool contains(Point p, bool evenOdd) const;
 };
 

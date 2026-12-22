@@ -37,8 +37,9 @@ policy with no JIT entitlement.
 | `src/runtime/uikit/` | CoreGraphics, QuartzCore (layer tree compositor), UIKit views/controls/scroll/table/nav/tab/text/gestures, nib & storyboard loading, OpenGL ES 1.1/2.0 (`OpenGLES.cpp`), audio & platform frameworks (`PlatformStubs.cpp`) |
 | `src/runtime/audio/` | Shared PCM/IMA decoding, audio queues, mixing and host-output integration |
 | `src/selftest/SelfTest.*` | Built-in smoke test + speed check (runs on device from the app) |
-| `app/HydrogenVM/HydrogenVMApp.swift`, `LibraryView.swift`, `RunView.swift`, `DiagnosticsView.swift` | SwiftUI entry point, installed app library, guest viewport/lifecycle, diagnostics |
-| `app/HydrogenVM/FileBrowser.swift`, `FileEditorSession.swift`, `SaveFileStore.swift`, `SaveCompression.swift`, `SaveTextCodec.swift`, `SaveConfigLine.swift`, `JSONSaveDocument.swift`, `PlistSaveDocument.swift`, `SQLiteEditStore.swift`, `SaveSnapshotStore.swift` | Sandbox browser and buffered save editors, verified persistence, rolling backups and staged snapshot restore |
+| `app/HydrogenVM/HydrogenVMApp.swift`, `LibraryView.swift`, `LibraryStore.swift`, `GameDetailView.swift`, `SettingsView.swift`, `DiagnosticsView.swift`, `RunView.swift` | SwiftUI entry point, installed games and importing, a game's page, settings and device checks, guest viewport/lifecycle |
+| `app/HydrogenVM/GameFilesView.swift`, `FolderView.swift`, `FileModels.swift`, `SaveCatalog.swift` | Files & Saves: backups, saves, folders; what a file is and which files are saves |
+| `app/HydrogenVM/FileEditors.swift`, `BinaryEditor.swift`, `FileEditorSession.swift`, `SaveFileStore.swift`, `SaveCompression.swift`, `SaveTextCodec.swift`, `SaveConfigLine.swift`, `JSONSaveDocument.swift`, `PlistSaveDocument.swift`, `SQLiteEditStore.swift`, `SaveSnapshotStore.swift` | Buffered save editors, verified persistence, rolling backups and staged snapshot restore |
 | `app/HydrogenVM/Bridge/HVMEngine.h`, `HVMEngine.mm` | Objective-C++ API between the Swift shell and shared C++ runtime |
 | `tests/` | Asm unit tests, C differential tests, runner, benchmark |
 
@@ -156,7 +157,7 @@ a good next addition; it wasn't installable in the environment this was built in
 `hvm_bench` on an x86-64 cloud VM (clang 18, so no `preserve_none`):
 ~320 MIPS on the integer suite, ~530 on VFP code, ~470 on NEON code (each NEON
 instruction does more work). Apple Silicon numbers still need measuring — the
-app's Diagnostics tab runs the self-test and reports MIPS on device.
+app's Settings → Check this iPhone runs the self-test and reports MIPS on device.
 
 Next optimisation candidates: superinstructions chosen from profiles (e.g.
 `CMP`+`B<c>`, `LDR`+`ADD`), per-register specialised handlers for the hottest
@@ -174,15 +175,22 @@ XcodeGen (`cd app && xcodegen`).
   extracted to `Documents/Apps/<bundle id>/<Name>.app`; its sandbox
   (`Documents/`, `Library/`, `tmp/`) sits beside it. Rows show the icon
   (CgBI icons decoded by the engine), version, minimum iOS, and why an app
-  can't run (encrypted, 64-bit only, …). Long-press for *Reset App Data* /
-  *Delete*. The gear menu toggles "continue past missing functions".
+  can't run (encrypted, 64-bit only, …). Tap a game for its page.
+* **Game page** — Play, Files & Saves, and everything that belongs to one game:
+  picture, controls, internet, *Fix a problem* (renderer, check files, reinstall,
+  record), Home Screen icon, reset, delete.
+* **Files & Saves** — backups first, then the saves in plain groups, then every
+  folder. `SaveCatalog.swift` decides what counts as a save and `FileModels.swift`
+  what a file is; both have no UI and are tested by `tools/tests/swift/FileModelsTests.swift`.
 * **Run screen** — starts an `HVMSession`: the guest runs on a 16 MB-stack
   thread; each composited frame (640×960 or 640×1136 RGBA) is handed to the UI
   as a `CGImage` (frames are dropped if the UI is behind), shown aspect-fit with
   touches mapped back to guest points (multi-touch), accelerometer from
   CoreMotion, a live colour-coded log, FPS, Stop, and a crash alert with a
   copyable report + log.
-* **Diagnostics** — 4 GB arena check + CPU self-test with MIPS.
+* **Settings** — everything that holds for all games: library layout, display mode,
+  Safe Mode, problem reports, improvement packs, advanced switches, and *Check this
+  iPhone* (4 GB arena check + CPU self-test with MIPS).
 
 `app/HydrogenVM/Bridge/HVMEngine.mm` also installs a CoreText text backend (real fonts in
 place of the built-in bitmap font) and an ImageIO decoder for JPEG/GIF/TIFF.
@@ -198,7 +206,7 @@ The C++ it calls is the same shared runtime the host test suite builds.
 1. `cd app && xcodegen`, open the project, pick your team under Signing &
    Capabilities (the two memory entitlements need a paid or free developer
    account that allows them; *extended virtual addressing* is required).
-2. Build to an iPhone. Check **Diagnostics** first: the arena check must pass
+2. Build to an iPhone. Open **Settings → Check this iPhone** first: the arena check must pass
    and the self-test reports MIPS.
 3. Import a decrypted 32-bit `.ipa` and tap it. If it crashes, *Copy Report*
    puts the crash report and the full log on the clipboard.

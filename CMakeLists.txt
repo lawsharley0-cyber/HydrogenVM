@@ -35,7 +35,10 @@ add_library(hvm_core STATIC
 target_include_directories(hvm_core PUBLIC src)
 execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   OUTPUT_VARIABLE HVM_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-target_compile_definitions(hvm_core PRIVATE HVM_COMMIT="${HVM_COMMIT}")
+# Only the two files that record the revision see it. As a definition of the whole library, every
+# commit changed every compile command and rebuilt all of it.
+set_source_files_properties(src/core/cpu/BlockCache.cpp src/runtime/Process.cpp
+  PROPERTIES COMPILE_DEFINITIONS "HVM_COMMIT=\"${HVM_COMMIT}\"")
 find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
 find_package(SQLite3 REQUIRED)

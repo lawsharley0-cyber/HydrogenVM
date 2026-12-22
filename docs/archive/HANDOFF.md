@@ -1,50 +1,50 @@
 # HydrogenVM — handoff (2026-10-20)
 
-November 11 music continuation. [Custom menu and battle music](clash-royale/CUSTOM_MUSIC_2026-11-11.md) records independent menu/battle assignments, training-preserving aliases, shared Files bridge and native validation status.
+November 11 music continuation. [Custom menu and battle music](../clash-royale/CUSTOM_MUSIC_2026-11-11.md) records independent menu/battle assignments, training-preserving aliases, shared Files bridge and native validation status.
 
-November 11 priority. Build [custom music](clash-royale/SANDBOX_ROADMAP_2026-11-10.md#next-milestone--custom-music) before Arrows. Start with Files import, menu playback, offline relaunch and restore.
+November 11 priority. Build [custom music](../clash-royale/SANDBOX_ROADMAP_2026-11-10.md#next-milestone--custom-music) before Arrows. Start with Files import, menu playback, offline relaunch and restore.
 
-November 11. [Custom spell creation](clash-royale/SPELL_FORGE_2026-11-11.md) covers Fireball and Rocket clones, private projectiles, Photos icons and native validation.
+November 11. [Custom spell creation](../clash-royale/SPELL_FORGE_2026-11-11.md) covers Fireball and Rocket clones, private projectiles, Photos icons and native validation.
 
-November 11. [Mod Lab workshop](clash-royale/MOD_WORKSHOP_2026-11-11.md) covers editor navigation, spell templates, mutation, preset exchange and the native comparison harness.
+November 11. [Mod Lab workshop](../clash-royale/MOD_WORKSHOP_2026-11-11.md) covers editor navigation, spell templates, mutation, preset exchange and the native comparison harness.
 
-November 10 update. [Spell Lab](clash-royale/SPELL_LAB_2026-11-10.md) documents the guest spell controls, save compatibility and native battle checks. [Sandbox roadmap](clash-royale/SANDBOX_ROADMAP_2026-11-10.md) includes custom music import.
+November 10 update. [Spell Lab](../clash-royale/SPELL_LAB_2026-11-10.md) documents the guest spell controls, save compatibility and native battle checks. [Sandbox roadmap](../clash-royale/SANDBOX_ROADMAP_2026-11-10.md) includes custom music import.
 
-November 10 sandbox direction: [SANDBOX_ROADMAP_2026-11-10.md](clash-royale/SANDBOX_ROADMAP_2026-11-10.md) records every discussed sandbox idea and primary research sources, including the owner's custom-music addition. Dedicated spell editing is the current first implementation step; all other entries are proposals. Keep original training and earned saves intact.
+November 10 sandbox direction: [SANDBOX_ROADMAP_2026-11-10.md](../clash-royale/SANDBOX_ROADMAP_2026-11-10.md) records every discussed sandbox idea and primary research sources, including the owner's custom-music addition. Dedicated spell editing is the current first implementation step; all other entries are proposals. Keep original training and earned saves intact.
 
-November 10 current: [Phone Photos](clash-royale/PHONE_PHOTOS_2026-11-10.md) adds a shared UIImagePickerController/PHPicker bridge and on-device custom-card art conversion. Both a new Hydrogen host and new Clash guest are required; preserve the existing instance/data. ART2 atomically selects immutable art generations and continues reading ART1. Runtime 690/26 Test Lab and 71 focused guest checks pass; physical iPhone Photos selection remains unqualified. Never redirect decompressed swfcache files.
+November 10 current: [Phone Photos](../clash-royale/PHONE_PHOTOS_2026-11-10.md) adds a shared UIImagePickerController/PHPicker bridge and on-device custom-card art conversion. Both a new Hydrogen host and new Clash guest are required; preserve the existing instance/data. ART2 atomically selects immutable art generations and continues reading ART1. Runtime 690/26 Test Lab and 71 focused guest checks pass; physical iPhone Photos selection remains unqualified. Never redirect decompressed swfcache files.
 
-November 9 current: [Card behavior + custom PNG images](clash-royale/MOD_CUSTOMIZATION_2026-11-09.md) records the Spawns controls, MCH1 optional profile, ART1 image packs, 67 focused checks, native two-troop deployment, image battle/relaunch and retained-file fallback. Overrides must match bundled res/sc source assets, never decompressed swfcache/sc files. PNG import currently uses the computer packer; static troop art and phone qualification limits are explicit. Keep original training and definition-linked saves intact.
+November 9 current: [Card behavior + custom PNG images](../clash-royale/MOD_CUSTOMIZATION_2026-11-09.md) records the Spawns controls, MCH1 optional profile, ART1 image packs, 67 focused checks, native two-troop deployment, image battle/relaunch and retained-file fallback. Overrides must match bundled res/sc source assets, never decompressed swfcache/sc files. PNG import currently uses the computer packer; static troop art and phone qualification limits are explicit. Keep original training and definition-linked saves intact.
 
-November 8 current: [CARD_FORGE_2026-11-08.md](clash-royale/CARD_FORGE_2026-11-08.md) records the working guest creator/loader, CRG2+FGR1 save contract, 59 focused tests, native creation/tuning/Use/battle/relaunch and save-preserving corruption guards. Branch `codex/clash-forge-runtime` starts at main `588eebb`; #366/#381 were closed and integrated through #382. Preserve newer engine/audio fixes. Main runtime gates: 682 fulltest/26 Test Lab. Phone creation and remaining mod/visual/performance work stay unqualified. Keyboard accessory follow-up is #390; its inherited skipped test must run before a Done claim.
+November 8 current: [CARD_FORGE_2026-11-08.md](../clash-royale/CARD_FORGE_2026-11-08.md) records the working guest creator/loader, CRG2+FGR1 save contract, 59 focused tests, native creation/tuning/Use/battle/relaunch and save-preserving corruption guards. Branch `codex/clash-forge-runtime` starts at main `588eebb`; #366/#381 were closed and integrated through #382. Preserve newer engine/audio fixes. Main runtime gates: 682 fulltest/26 Test Lab. Phone creation and remaining mod/visual/performance work stay unqualified. Keyboard accessory follow-up is #390; its inherited skipped test must run before a Done claim.
 
-> **SUPERSEDED for priorities and work order (2026-10-30): read [docs/PLAN.md](PLAN.md) first.** Everything below is reference only (machine layout, run recipes, architecture notes, per-game history). If anything here disagrees with PLAN.md, PLAN.md wins.
+> **SUPERSEDED for priorities and work order (2026-10-30): read [docs/PLAN.md](../PLAN.md) first.** Everything below is reference only (machine layout, run recipes, architecture notes, per-game history). If anything here disagrees with PLAN.md, PLAN.md wins.
 
-November 7 custom-card foundation: [CUSTOM_CARDS.md](clash-royale/CUSTOM_CARDS.md) records the append-only definition generator, save-prefix identity checks, 51 focused tests and native component probes. Generated Forge Knight data/name/ownership resolve; discovery achievements settle after relaunch. The end-user forge, mandatory guest registry/loader and custom-card battle qualification remain pending. Keep private probe saves away from the normal guest.
+November 7 custom-card foundation: [CUSTOM_CARDS.md](../clash-royale/CUSTOM_CARDS.md) records the append-only definition generator, save-prefix identity checks, 51 focused tests and native component probes. Generated Forge Knight data/name/ownership resolve; discovery achievements settle after relaunch. The end-user forge, mandatory guest registry/loader and custom-card battle qualification remain pending. Keep private probe saves away from the normal guest.
 
-November 7 keyboard continuation: shared host [PR #381](https://github.com/lawsharley0-cyber/HydrogenVM/pull/381) implements custom UIKeyInput and composed deletion. Clean latest-main integration passes 657 runtime checks/26 Test Lab cases and actual native clan edit/send/save/clean quit/relaunch. Phone presentation/macOS CI remain separate; guest Mod Lab/custom-card scope is recorded in [MOD_LAB.md](clash-royale/MOD_LAB.md).
+November 7 keyboard continuation: shared host [PR #381](https://github.com/lawsharley0-cyber/HydrogenVM/pull/381) implements custom UIKeyInput and composed deletion. Clean latest-main integration passes 657 runtime checks/26 Test Lab cases and actual native clan edit/send/save/clean quit/relaunch. Phone presentation/macOS CI remain separate; guest Mod Lab/custom-card scope is recorded in [MOD_LAB.md](../clash-royale/MOD_LAB.md).
 
-Latest owner-prioritized modding continuation: [MOD_LAB.md](clash-royale/MOD_LAB.md) records the guest editor prototype, native wallet/relaunch/backup checks, reversible unit tuning and 45 focused tests. Custom cards and independent weapon/projectile visual size remain pending. The owner confirms the iPhone keyboard never appears; current main's custom UIKeyInput gap is documented for a shared-runtime fix. This supersedes earlier modding-after-playability scheduling; original training stays protected.
+Latest owner-prioritized modding continuation: [MOD_LAB.md](../clash-royale/MOD_LAB.md) records the guest editor prototype, native wallet/relaunch/backup checks, reversible unit tuning and 45 focused tests. Custom cards and independent weapon/projectile visual size remain pending. The owner confirms the iPhone keyboard never appears; current main's custom UIKeyInput gap is documented for a shared-runtime fix. This supersedes earlier modding-after-playability scheduling; original training stays protected.
 
-Latest November 6 draw continuation: [DRAW_CHECKPOINTS.md](clash-royale/DRAW_CHECKPOINTS.md)
+Latest November 6 draw continuation: [DRAW_CHECKPOINTS.md](../clash-royale/DRAW_CHECKPOINTS.md)
 records the new native draw save path, battle-avatar wallet correction, 41
 focused checks and a controlled original 0–0 draw followed by two unchanged
 production relaunches. Natural/nonzero-crown draws and partial-crown losses
 remain unqualified; all-six-arena and remaining full-game audit limits still
 apply. Active draft PR is #366; optional modding remains after playability.
 
-November 6 current: read [PLAYABILITY_2026-11-06.md](clash-royale/PLAYABILITY_2026-11-06.md). All six arena content/entry and four later native defeat/relaunch paths now have scoped evidence; 40 tests and 85 sector comparisons pass. Draw/earned-win/reward/full-audit work remains; modding is a later phase. PR #138 was closed unmerged. The new separate local checkout is recorded there.
+November 6 current: read [PLAYABILITY_2026-11-06.md](../clash-royale/PLAYABILITY_2026-11-06.md). All six arena content/entry and four later native defeat/relaunch paths now have scoped evidence; 40 tests and 85 sector comparisons pass. Draw/earned-win/reward/full-audit work remains; modding is a later phase. PR #138 was closed unmerged. The new separate local checkout is recorded there.
 
-Newest continuation after `5040611`: [Arena 2 progression](clash-royale/ARENA_PROGRESSION.md)
+Newest continuation after `5040611`: [Arena 2 progression](../clash-royale/ARENA_PROGRESSION.md)
 adds original Bone Pit sectors, legal Arena-2 card pools, native thresholds and
 entry/result/return checks; 38 focused tests and 43 private sector comparisons.
 Boundary trophies are component fixtures, not an earned climb; Arenas 3–6,
 draw/partial-crown accounting and full audits remain open. The owner's new
-[random clan-event request](clash-royale/CLAN_EVENTS_PLAN.md) is recorded as planned
+[random clan-event request](../clash-royale/CLAN_EVENTS_PLAN.md) is recorded as planned
 multi-bot social work after core arena/results. Training remains original and
 advanced battle-AI refinement remains deferred. No shared src or device pass.
 
-Newest October 27 continuation after `f8505aa`: [STORE_PURCHASES.md](clash-royale/STORE_PURCHASES.md)
+Newest October 27 continuation after `f8505aa`: [STORE_PURCHASES.md](../clash-royale/STORE_PURCHASES.md)
 supersedes the shop chest/currency backlog below. Original Silver/Golden/Magical
 chests and all three Gem-for-Gold packs now have scoped native purchase/reveal/
 relaunch evidence. Controlled before/after checkpoint interruption preserves
@@ -61,7 +61,7 @@ quality/performance verdict. Earlier chronological evidence follows.
 ## Current agent handoff — October 26, 2026
 
 October 27 after `45f5a97`: read
-[Daily shop](clash-royale/DAILY_SHOP.md) for current card offers, native
+[Daily shop](../clash-royale/DAILY_SHOP.md) for current card offers, native
 purchases/limits, calendar policy, exact evidence and remaining Store work.
 36 guest tests and actual card purchase/relaunch/live-rollover checks pass. The
 owner explicitly requires **all seven original training names, decks, AI and
@@ -71,14 +71,14 @@ Trainer Earl pass. Next: shop chests/currency, later arenas/results and full
 device/UI/visual/audio/performance audits. No shared runtime edits this stage.
 
 October 27 continuation after `b638b88`: read
-[Arena opponents](clash-royale/ARENA_OPPONENTS.md) first for the latest native
+[Arena opponents](../clash-royale/ARENA_OPPONENTS.md) first for the latest native
 battle name fix, six arena-legal decks, fair mana/three spending profiles,
 GBO1 save format, exact private testing and remaining work. 33 guest tests and
 actual paid battle/relaunch checks pass; no new device/performance/audio-quality
 verdict. Daily shop and later arenas are next. Older source references below
 are historical; the current working branch is `codex/clash-offline-continuation`.
 
-Read [the complete October 26 handoff](clash-royale/AGENT_HANDOFF_2026-10-26.md)
+Read [the complete October 26 handoff](../clash-royale/AGENT_HANDOFF_2026-10-26.md)
 first. It records the guest-owned standalone goal, alpha emulator architecture,
 exact branch/pins/private state, all qualified progression/clan/mail/request work,
 test and recovery procedures, Apple results, current friendly-command blocker
@@ -94,7 +94,7 @@ and two real defeats without grants now persist. v27 repairs the saved arena
 refresh using the original native routine; the actual earned save graduates
 to Arena 1. Main 5968d88 is integrated at 5fbaa8d; fulltest 256/256, TestLab
 17/17, complete compatibility gate and full report pass locally. Read
-[UI_AUDIT.md](clash-royale/UI_AUDIT.md) for fresh/returning runs, audio captures,
+[UI_AUDIT.md](../clash-royale/UI_AUDIT.md) for fresh/returning runs, audio captures,
 Apple simulator warnings, hashes and exact remaining blockers. v31 adds actual
 Arena-1 victories: 65 trophies, three banked Silver chests, native entry fees
 and a 3/10 crown transfer retained across two clean launches. Later arenas,
@@ -105,8 +105,8 @@ owner order: local clans, post-training varied names, arena-appropriate varied
 bot decks/playstyles, daily original shop. Read the newest audit sections before
 using older blockers.
 
-October 25 UI/crash continuation: read [UI_AUDIT.md](clash-royale/UI_AUDIT.md)
-and the latest section in [GUEST_MOD_PROGRESS.md](clash-royale/GUEST_MOD_PROGRESS.md).
+October 25 UI/crash continuation: read [UI_AUDIT.md](../clash-royale/UI_AUDIT.md)
+and the latest section in [GUEST_MOD_PROGRESS.md](../clash-royale/GUEST_MOD_PROGRESS.md).
 The phone's v19 home abort identifies unported native command 516, now handled
 without bypassing original execution. v23 also fixes local profile and supplies
 offline help/settings notices. Three real upgrades in a private earned-player
@@ -126,7 +126,7 @@ graduation and arena/economy port remain unfinished; see UI_AUDIT.
 The owner requests the offline backend inside a separate Clash IPA, surviving
 ordinary emulator updates without a Clash-specific host service. This explicitly
 authorizes modifying an output copy of the game executable. Read
-[GUEST_MOD_PROGRESS.md](clash-royale/GUEST_MOD_PROGRESS.md) before continuing.
+[GUEST_MOD_PROGRESS.md](../clash-royale/GUEST_MOD_PROGRESS.md) before continuing.
 The new guest-code prototype runs on unmodified main `6884670` with no Clash
 service: three earned training victories, chest banking, guest-owned persistence,
 native card upgrade and aborted-reward recovery are reproduced. A deliberate
@@ -138,14 +138,14 @@ port. No proprietary/generated binaries, fixtures or player data are in Git.
 ## Codex Recovery & Continuation — October 25, 2026
 
 For the owner's importable guest-IPA request, read
-[OFFLINE_IPA.md](clash-royale/OFFLINE_IPA.md). The metadata package reaches the
+[OFFLINE_IPA.md](../clash-royale/OFFLINE_IPA.md). The metadata package reaches the
 original tutorial on a fresh local import without offline CLI flags. It still
 requires the updated emulator. The owner confirms a PR #138 iPhone build gets
 stuck at 50% / couldn't log in; neither packaging nor Linux tests resolve that
 device report. Preserve it and obtain the exact build/log before claiming a
 root cause. CI adds Apple-host offline socket/state and TL-O ABI checks.
 
-See [CODEX_RECOVERY_HANDOFF.md](clash-royale/CODEX_RECOVERY_HANDOFF.md) for the complete recovery report from Codex session `01a15ad7-5c8b-7222-ae87-545437c2d162`.
+See [CODEX_RECOVERY_HANDOFF.md](../clash-royale/CODEX_RECOVERY_HANDOFF.md) for the complete recovery report from Codex session `01a15ad7-5c8b-7222-ae87-545437c2d162`.
 Key verified additions:
 - Package-marker auto-configuration (`HydrogenVMOfflineBackend: clash-2.1306.1` in `Info.plist`), allowing modded offline IPAs to be imported directly without CLI flags (`tools/package_clash_offline.py`).
 - ARMv7 aggregate return ABI fix for `__sincosf_stret` (hidden `r0` pointer) and TestLab regression case `TL-O` (all 15 TestLab cases passing).
@@ -166,7 +166,7 @@ initial-facing correction alone does not close either phone observation.
 The owner explicitly prioritizes core offline Clash functionality. Draft
 [PR #138](https://github.com/lawsharley0-cyber/HydrogenVM/pull/138), branch
 `codex/clash-offline-continuation`, checkpoints the embedded backend and local
-Gemini work. Read [current evidence](clash-royale/PROGRESS.md) first. All seven
+Gemini work. Read [current evidence](../clash-royale/PROGRESS.md) first. All seven
 native training wins and the normal Arena 1 home transition were reproduced on
 Linux. Knight, Bomber and Arrows upgrades, a full eight-card deck, distinct
 chest identities, and actual interrupted-reward recovery are verified. The
@@ -301,9 +301,9 @@ document. The peer does not yet reply to mission requests. **No playable battle 
 working menu is verified.** This checkpoint supersedes login-only notes below.
 
 For the current user-requested Clash Royale work, read
-[`CLASH_ROYALE_RESTORATION.md`](CLASH_ROYALE_RESTORATION.md) first.
+[`CLASH_ROYALE_RESTORATION.md`](../clash-royale/CLASH_ROYALE_RESTORATION.md) first.
 Local desktop testing is available through `tools/local_test.sh` and
-`tools/desktop.py`; see [`LOCAL_TESTING.md`](LOCAL_TESTING.md). The task output
+`tools/desktop.py`; see [`LOCAL_TESTING.md`](../LOCAL_TESTING.md). The task output
 folder includes Windows launchers. The viewer preserves the sandbox by running
 an installed `.app` instead of re-importing its IPA on every launch.
 
@@ -386,7 +386,7 @@ tools/compat.py scan <ipas|apps|dirs> --out compat --seconds 30 [--relaunch] [--
   branch. Artifact downloads 403 from the Claude sandbox, so the user downloads them himself.
   The device artifact now requires successful package checks and the simulator
   test; `macos-results` holds diagnostics even on failure. See
-  [`DEVELOPMENT_AND_RELEASE.md`](DEVELOPMENT_AND_RELEASE.md). This updated Apple
+  [`DEVELOPMENT_AND_RELEASE.md`](../DEVELOPMENT_AND_RELEASE.md). This updated Apple
   build path has not been executed from the Windows workstation; Actions remains
   subject to the account billing block.
 * The iOS app is in `app/` (XcodeGen `project.yml`, Swift 6, iOS 26 target). Swift can only be

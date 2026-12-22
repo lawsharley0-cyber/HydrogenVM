@@ -59,7 +59,12 @@ struct ProcessConfig {
     // ties its game speed to the frame count, rather than to elapsed time, runs faster with it.
     bool unlockFrameRate = false;
     std::string blockCachePath; // optional Phase E1 persistent decoded-block cache file
-    int resolutionScale = 1;    // Phase E2 per-game HD scale multiplier (1 = native, 2 = 2x, 3 = 3x)
+    // Per-game "Higher resolution" (GPU only): the game's drawable is stored at up to this many times
+    // the size it asks for (1 = off, 2, 3); runtime/gl/HostGL.cpp keeps the game unaware of it.
+    int resolutionScale = 1;
+    // With resolutionScale > 1: the display's short side in pixels. The factor stops at what the
+    // display can show (a Retina game gets 2x on a 1179-pixel-wide iPhone, a 320x480 game 3x). 0: no limit.
+    uint32_t displayShortSidePixels = 0;
     // Phone mode (bench only: hvm run --phone): behave like the iPhone where it differs from a
     // Linux host. No /proc or /sys, case-insensitive file lookups (APFS), and a guest memory
     // budget past which the game is closed (as iOS would). The CLI adds 16 KB host pages,
@@ -196,7 +201,11 @@ public:
     //    paused: main thread parked, other guest threads suspended, audio silenced.
     //  * enterForeground: resume, then will-enter-foreground -> did-become-active.
     enum class Lifecycle { Background, Foreground, Terminate };
-    void setLifecycleHandler(std::function<void(Lifecycle)> h) { lifecycleHandler_ = std::move(h); }
+    //
+    // The handler is installed once the app can take these events (UIKit: when launching is done).
+    // Before that, a background request is kept and delivered on installation, and a stop closes
+    // the app at once: it is still loading, so there is nothing to save.
+    void setLifecycleHandler(std::function<void(Lifecycle)> h);
     // Logs a "Snapshot:" of what every thread is waiting on (see StallReport.cpp); requestGracefulStop does this first.
     void logStopSnapshot(const char* why);
     void requestGracefulStop(double timeout = 5.0);
@@ -208,10 +217,26 @@ public:
     // UIKit marks this immediately before willTerminate. Keep guest execution
     // available for the delegate/save flush, but suppress automatic callbacks.
     void beginTermination() { terminating_.store(true); }
+    // The guest's main thread has taken the stop request (its lifecycle handler started running).
+    void noteStopDelivered() { stopDelivered_.store(true); }
+    bool stopDelivered() const { return stopDelivered_.load(); }
+    uint64_t mainThreadInstructions() const;   // retired by the main thread, for progress checks
     bool terminating() const { return terminating_.load(); }
     // Used by the lifecycle handler while the app is in the background (parks the caller).
     void waitWhileBackgrounded();
     void setBackgrounded(bool b);
+    // Parks every guest thread except the caller while the app is in the background, and lets them
+    // run again when destroyed. A game's own threads would otherwise keep drawing and using the CPU.
+    class OtherThreadsPaused {
+    public:
+        explicit OtherThreadsPaused(Process& p);
+        ~OtherThreadsPaused();
+        OtherThreadsPaused(const OtherThreadsPaused&) = delete;
+        OtherThreadsPaused& operator=(const OtherThreadsPaused&) = delete;
+    private:
+        Process& p_;
+        std::vector<GuestThread*> paused_;
+    };
     // Everything the app plays is mixed here; the platform renders it on its
     // audio thread through mixerPtr() (safe to keep after the Process ends).
     Audio::Mixer& mixer() { return *mixer_; }
@@ -388,6 +413,8 @@ public:
     // Allocate `size` bytes of zeroed guest data and export it as `name`.
     uint32_t defineDataBlock(const std::string& name, uint32_t size);
     std::optional<uint32_t> lookupSymbol(const std::string& name) const;
+    // A copy of every host-registered symbol and its guest address (taken under the lock).
+    std::vector<std::pair<std::string, uint32_t>> symbolTable() const;
     // Import resolution may create placeholders; dynamic lookup only resolves
     // explicitly recognized constants. Return 0 to decline either request.
     enum class MissingSymbolMode { Import, DynamicLookup };
@@ -610,10 +637,12 @@ private:
     GuestThread* mainThread_ = nullptr;
     std::unordered_map<uint32_t, std::unique_ptr<GuestThread>> threads_;
     std::vector<std::string> unimplementedImports_;
-    std::function<void(Lifecycle)> lifecycleHandler_;
+    std::function<void(Lifecycle)> lifecycleHandler_;   // guarded by lifecycleHandlerMu_: set by the guest's main thread, used by host threads
+    std::mutex lifecycleHandlerMu_;
+    std::function<void(Lifecycle)> lifecycleHandler();   // a copy; empty while the app is still loading
     struct Liveness { std::mutex mu; bool alive = true; };
     std::shared_ptr<Liveness> liveness_ = std::make_shared<Liveness>();   // for helper threads that outlive us
-    std::atomic<bool> backgrounded_{false}, backgroundRequested_{false}, gracefulStop_{false}, terminating_{false};
+    std::atomic<bool> backgrounded_{false}, backgroundRequested_{false}, gracefulStop_{false}, terminating_{false}, stopDelivered_{false};
     std::mutex lifeMu_;
     std::condition_variable lifeCv_;
     std::mutex slotMu_;

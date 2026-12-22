@@ -85,6 +85,8 @@ G::ImagePtr imageOf(Ctx& x, id cgimage);
 id createImage(Ctx& x, G::ImagePtr img);           // +1
 G::Color colorOf(Ctx& x, id cgcolor);
 id createColor(Ctx& x, G::Color c);                // +1
+const G::Path* pathData(Ctx& x, id cgpath);        // null when it is not a CGPath
+id copyPath(Ctx& x, id cgpath);                    // +1
 G::ImagePtr contextImage(Ctx& x, id ctx);          // snapshot of a bitmap context's pixels
 
 // ---- UIKit graphics context stack (per thread)

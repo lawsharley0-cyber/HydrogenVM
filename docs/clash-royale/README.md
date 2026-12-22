@@ -14,7 +14,7 @@ on current main reaches a native three-crown NPC victory. Phone-local service,
 return-home processing and earned persistence remain open; the historical gap
 table below is not the current implementation inventory.
 
-Cold-start plan for the pinned Clash Royale client. Another agent should read this file, then [`TODO.md`](TODO.md), before editing code. This is the current plan against `main`. `docs/CLASH_ROYALE_RESTORATION.md`, `docs/HANDOFF.md`, and `docs/LOCAL_TESTING.md` are earlier snapshots written while the integration branch was `gemini-merge`. Where they disagree with this directory, follow this directory.
+Cold-start plan for the pinned Clash Royale client. Another agent should read this file, then [`TODO.md`](TODO.md), before editing code. This is the current plan against `main`. `docs/clash-royale/CLASH_ROYALE_RESTORATION.md`, `docs/archive/HANDOFF.md`, and `docs/LOCAL_TESTING.md` are earlier snapshots written while the integration branch was `gemini-merge`. Where they disagree with this directory, follow this directory.
 
 Tags used below:
 
@@ -82,7 +82,7 @@ These results are from local commit `a33f063` (merge of unpushed `65f7e0b` onto 
 | 26 captured shaders compile, including the arena shadow shader; 107 IMA WAV assets match libsndfile; 17 M4A assets plus two synthetic AAC samples match FFmpeg CLI with max difference 0 | REPORTED | Handoff section 5. Linux M4A check shares libavcodec with the CLI, so it checks demux and conversion |
 | Apple AudioToolbox M4A path compiled and played on a device | UNKNOWN | Handoff: that path was not compiled or device-tested |
 | A complete NPC win, rewards, return home, next mission, or earned progression | UNKNOWN | Handoff states these were not verified. Earlier runs saw a Knight deploy and combat audio on a noncanonical tutorial id `49000000` |
-| `GameMode::saveOffline` at `0x925b4` is `bx lr; nop` | REPORTED | Handoff and `docs/CLASH_ROYALE_RESTORATION.md`. `tools/clash_royale_probe.py` checks the Thumb prefix `7047`. This session had no IPA, so the bytes were not read again |
+| `GameMode::saveOffline` at `0x925b4` is `bx lr; nop` | REPORTED | Handoff and `docs/clash-royale/CLASH_ROYALE_RESTORATION.md`. `tools/clash_royale_probe.py` checks the Thumb prefix `7047`. This session had no IPA, so the bytes were not read again |
 | Identity token and the initial home JSON survive relaunch | REPORTED | Restoration doc and the home-probe tests. That is the initial fixture, not earned progress. Handoff saved-home SHA-256 `3a93d54bb5223790b0591424957381ec75e9d347a62be2295abc8ff5544b3ae8` |
 | Experimental desktop battle wrapper | UNKNOWN | Handoff: not smoke-tested. On `main` the probe also lacks `--npc-fixture`, and `desktop.py` does not forward loopback flags |
 | GitHub Actions for this working tree | UNKNOWN | Handoff: later Actions attempts hit billing limits before steps ran. Do not treat an old green run as current CI |

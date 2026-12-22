@@ -10,7 +10,7 @@ own Apple ID, the same way other developer builds are installed.
 - A computer to sign the app: a Mac with Xcode, or Windows/Linux/Mac with
   **Sideloadly** or **AltStore**.
 - The unsigned build, `HydrogenVM-unsigned.ipa`. It is produced by the macOS CI
-  job (manual run from the Actions tab, or a `[mac]` commit). Download it from
+  job (a manual run from the Actions tab; **Device IPA only** is the quickest). Download it from
   the run's artifacts, or build it yourself on a Mac:
   ```sh
   brew install xcodegen
@@ -44,18 +44,18 @@ own Apple ID, the same way other developer builds are installed.
   entitlements. If signing fails with an entitlement error, remove the two
   keys from `app/HydrogenVM/HydrogenVM.entitlements` for a free-account build.
   The app checks whether it can reserve the arena (`canReserveGuestArena`)
-  and reports it in the Diagnostics tab. Guest apps may run out of memory
+  and reports it under Settings → Check this iPhone. Guest apps may run out of memory
   without the larger arena.
 - A paid Apple Developer account removes the 7-day limit and supports the
   entitlements.
 
 ## First run checklist
 
-1. Open HydrogenVM. Check the **Diagnostics** tab: the self-test should pass
-   and the arena should be reported as reservable.
+1. Open HydrogenVM, then **Settings → Check this iPhone**: the self-test should pass
+   and the 4 GB of address space should be reported as available.
 2. Library tab → import an `.ipa` (Files app, or copy into the app's Documents
    through Finder file sharing).
-3. Run it. Report problems through the run log and the Diagnostics tab.
+3. Run it. Hold three fingers on the screen to pause or quit. After a crash, tap **Send report**.
 
 ## Known limits
 
