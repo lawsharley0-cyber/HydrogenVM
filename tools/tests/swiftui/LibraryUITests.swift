@@ -45,13 +45,20 @@ final class LibraryUITests: XCTestCase {
     }
 
     func testDeletingAGameAsksFirst() {
+        func ask(_ picture: String? = nil) {
+            button("Cave Diver").press(forDuration: 1.2)
+            XCTAssertTrue(app.buttons["Delete…"].waitForExistence(timeout: 5))
+            if let picture { shot(picture) }
+            app.buttons["Delete…"].tap()
+            XCTAssertTrue(app.buttons["Delete Game"].waitForExistence(timeout: 5))
+        }
         XCTAssertTrue(button("Cave Diver").waitForExistence(timeout: 15))
-        button("Cave Diver").press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Delete…"].waitForExistence(timeout: 5))
-        shot("Game menu")
-        app.buttons["Delete…"].tap()
-        XCTAssertTrue(app.buttons["Delete Game"].waitForExistence(timeout: 5))
+        ask("Game menu")
         shot("Delete game question")
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button("Cave Diver").exists, "Cancel keeps the game.")
+        ask()
         app.buttons["Delete Game"].tap()
         XCTAssertTrue(button("Cave Diver").waitForNonExistence(timeout: 10))
         XCTAssertTrue(button("Sky Racer").exists)
@@ -64,6 +71,10 @@ final class LibraryUITests: XCTestCase {
         shot("Settings")
         app.swipeUp()
         shot("Settings, lower part")
+        app.buttons["Problem reports"].tap()
+        XCTAssertTrue(app.navigationBars["Problem reports"].waitForExistence(timeout: 5))
+        shot("Problem reports")
+        back()
         app.buttons["Advanced"].tap()
         XCTAssertTrue(app.switches["Continue past missing functions"].waitForExistence(timeout: 5))
         shot("Advanced")
@@ -152,16 +163,17 @@ final class LibraryUITests: XCTestCase {
         shot("Search")
         button("slot1.json").tap()
         XCTAssertTrue(app.buttons["save-changes"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["slot1.json"].exists, "The editor says which file is open.")
         shot("Editor")
         app.buttons["file-options"].tap()
         XCTAssertTrue(app.buttons["Earlier versions"].waitForExistence(timeout: 5))
         shot("Editor menu")
     }
 
+    /// The workflow runs this one by itself, after it has switched the simulator to dark.
     func testDarkAppearance() {
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
         openGame("Sky Racer")
+        XCTAssertLessThan(brightness(), 0.5, "The app follows the phone's dark appearance.")
         shot("Dark game page")
         openFiles()
         shot("Dark Files")
@@ -171,6 +183,18 @@ final class LibraryUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// The average brightness of the whole screen, 0 (black) to 1 (white).
+    private func brightness() -> Double {
+        guard let picture = app.screenshot().image.cgImage,
+              let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 1 }
+        context.interpolationQuality = .medium
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard let pixel = context.data?.assumingMemoryBound(to: UInt8.self) else { return 1 }
+        return (Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])) / 765
+    }
 
     /// A button whose label starts with `text`: rows read out their name first, then the details.
     private func button(_ text: String) -> XCUIElement {

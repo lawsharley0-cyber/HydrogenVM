@@ -68,7 +68,7 @@ struct GameDetailView: View {
                     virtualControllerEnabled = VirtualControllerLayout.load(bundleID: app.info.bundleIdentifier).enabled
                 }
         }
-        .confirmationDialog("Reset \(app.title)?", isPresented: $confirmingReset, titleVisibility: .visible) {
+        .alert("Reset \(app.title)?", isPresented: $confirmingReset) {
             Button("Back Up, Then Reset") { reset(backingUp: true) }
             Button("Reset Without Backup", role: .destructive) { reset(backingUp: false) }
             Button("Cancel", role: .cancel) {}
@@ -250,13 +250,13 @@ private struct GameFixCard: View {
                              detail: "Plays the game and records it for a report") { confirmingRecording = true }
             }
         }
-        .confirmationDialog("Record this launch?", isPresented: $confirmingRecording, titleVisibility: .visible) {
+        .alert("Record this launch?", isPresented: $confirmingRecording) {
             Button("Record and play", action: record)
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The private replay can contain saves and network replies. GitHub reports include only the input recording.")
         }
-        .confirmationDialog("Reinstall \(app.title)?", isPresented: $confirmingReinstall, titleVisibility: .visible) {
+        .alert("Reinstall \(app.title)?", isPresented: $confirmingReinstall) {
             if let original = LibraryStore.keptOriginal(of: app) {
                 Button("Reinstall") { reinstall(original) }
             } else {

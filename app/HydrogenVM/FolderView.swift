@@ -58,6 +58,7 @@ struct FolderView: View {
         .autocorrectionDisabled()
         .toolbar { ToolbarItem(placement: .topBarTrailing) { options } }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
+        .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
         .modifier(dialogs)
         .refreshable { await reload() }
         .task { await reload() }
@@ -75,7 +76,7 @@ struct FolderView: View {
                     }
             }
         } header: {
-            Text(trail).textCase(nil)
+            if trail.contains(" › ") { Text(trail).textCase(nil) }
         } footer: {
             if isGameContents {
                 Text("These files are the game itself. Changing them can stop it from working. Reinstall, on the game's page under Fix a problem, puts them back.")
@@ -248,8 +249,8 @@ private struct FolderDialogs: ViewModifier {
                 Button("OK", action: commitName)
                 Button("Cancel", role: .cancel) {}
             }
-            .confirmationDialog(deleteTitle, isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } }),
-                                titleVisibility: .visible, presenting: deleting) { urls in
+            .alert(deleteTitle, isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } }),
+                   presenting: deleting) { urls in
                 Button(deleteLabel(urls), role: .destructive) { delete(urls) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in

@@ -101,13 +101,12 @@ struct FileEditorControls: ViewModifier {
             }
             .sheet(isPresented: $document.showingBackups) { FileBackupHistoryView(document: document) }
             .interactiveDismissDisabled(document.dirty)
-            .confirmationDialog("Unsaved Changes", isPresented: $showingClose, titleVisibility: .visible) {
+            .alert("Unsaved Changes", isPresented: $showingClose) {
                 Button("Save & Close") { if commit() { dismiss() } }
                 Button("Discard Changes", role: .destructive) { document.revert(); dismiss() }
                 Button("Cancel", role: .cancel) {}
             }
-            .confirmationDialog("Discard edits and reload from disk?", isPresented: $showingRevert,
-                                titleVisibility: .visible) {
+            .alert("Discard edits and reload from disk?", isPresented: $showingRevert) {
                 Button("Discard Changes", role: .destructive) { document.revert() }
                 Button("Cancel", role: .cancel) {}
             }
@@ -155,11 +154,6 @@ struct FileEditorToolbar: ToolbarContent {
             Button("Close") { document.requestClose?() }
                 .accessibilityIdentifier("editor-close")
         }
-        ToolbarItem(id: "file-editor-save", placement: .topBarTrailing) {
-            Button("Save") { _ = document.saveChanges() }.bold()
-                .disabled(!document.dirty || !document.ready)
-                .accessibilityIdentifier("navigation-save")
-        }
         ToolbarItemGroup(placement: .keyboard) {
             Button("Done") {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -198,8 +192,8 @@ private struct FileBackupHistoryView: View {
             .onAppear {
                 do { backups = try document.store.backups() } catch { self.error = error.localizedDescription }
             }
-            .confirmationDialog("Go back to this version?", isPresented: Binding(
-                get: { selected != nil }, set: { if !$0 { selected = nil } }), titleVisibility: .visible) {
+            .alert("Go back to this version?", isPresented: Binding(
+                get: { selected != nil }, set: { if !$0 { selected = nil } })) {
                 Button("Restore") {
                     guard let selected else { return }
                     do {

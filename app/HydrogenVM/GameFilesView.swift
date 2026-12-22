@@ -361,8 +361,7 @@ private struct BackupDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("Go back to this backup?", isPresented: shown(restoring), titleVisibility: .visible,
-                                presenting: restoring) { backup in
+            .alert("Go back to this backup?", isPresented: shown(restoring), presenting: restoring) { backup in
                 Button("Restore Backup") {
                     let home = model.home
                     model.perform("Restoring…", done: "Restored") { try backup.restore(home: home) }
@@ -371,8 +370,7 @@ private struct BackupDialogs: ViewModifier {
             } message: { backup in
                 Text("The game's saves become what they were on \(backup.created.formatted(date: .abbreviated, time: .shortened)). What you have now is backed up first, so you can undo this.")
             }
-            .confirmationDialog("Delete this backup?", isPresented: shown(deleting), titleVisibility: .visible,
-                                presenting: deleting) { backup in
+            .alert("Delete this backup?", isPresented: shown(deleting), presenting: deleting) { backup in
                 Button("Delete Backup", role: .destructive) {
                     model.perform("Deleting…", done: "Backup deleted") { try backup.delete() }
                 }

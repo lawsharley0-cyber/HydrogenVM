@@ -21,7 +21,6 @@ struct SettingsView: View {
             Form {
                 librarySection
                 playingSection
-                ProblemReportSettings()
                 ImprovementPackSettingsSection()
                 moreSection
             }
@@ -61,6 +60,12 @@ struct SettingsView: View {
 
     private var moreSection: some View {
         Section {
+            NavigationLink("Problem reports") {
+                Form { ProblemReportSettings() }
+                    .glossList()
+                    .navigationTitle("Problem reports")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
             NavigationLink("Advanced") { AdvancedSettingsView() }
             NavigationLink("Check this iPhone") { DiagnosticsView() }
             LabeledContent("Version", value: Self.version)

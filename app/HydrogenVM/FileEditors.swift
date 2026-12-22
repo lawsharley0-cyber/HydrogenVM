@@ -136,6 +136,20 @@ struct EditorTools<Tools: View>: ViewModifier {
     }
 }
 
+/// The title and toolbar of a list inside a file. Inside another editor that editor has them: adding
+/// them twice left an empty copy of each button and no room for the file's name.
+private struct ContainerBar: ViewModifier {
+    let title: String
+    let isEmbedded: Bool
+    func body(content: Content) -> some View {
+        if isEmbedded {
+            content
+        } else {
+            content.navigationTitle(title).toolbar { FileEditorToolbar() }
+        }
+    }
+}
+
 // MARK: - Image Preview
 
 private struct ImagePreviewView: View {
@@ -542,7 +556,7 @@ struct JSONEditorView: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
             } else if let root {
-                JSONContainerListView(node: root, isRoot: true, onMutate: { document.markChanged() })
+                JSONContainerListView(node: root, isEmbedded: true, onMutate: { document.markChanged() })
             } else {
                 ContentUnavailableView("Invalid JSON", systemImage: "exclamationmark.triangle")
             }
@@ -624,7 +638,8 @@ struct JSONEditorView: View {
 
 private struct JSONContainerListView: View {
     @Bindable var node: JSONNode
-    let isRoot: Bool
+    /// Shown inside another editor, which has the title and the toolbar.
+    let isEmbedded: Bool
     let onMutate: () -> Void
     @State private var searchText = ""
     @State private var addingKey = false
@@ -679,8 +694,7 @@ private struct JSONContainerListView: View {
             }
         }
         .searchable(text: $searchText, prompt: "Search JSON keys…")
-        .toolbar { FileEditorToolbar() }
-        .navigationTitle(isRoot ? "JSON Tree" : node.key)
+        .modifier(ContainerBar(title: node.key, isEmbedded: isEmbedded))
         .alert("New JSON Key", isPresented: $addingKey) {
             TextField("Key", text: $newKeyName)
             Button("Add") {
@@ -703,7 +717,7 @@ private struct JSONRowView: View {
         switch node.value {
         case .object, .array:
             NavigationLink {
-                JSONContainerListView(node: node, isRoot: false, onMutate: onMutate)
+                JSONContainerListView(node: node, isEmbedded: false, onMutate: onMutate)
             } label: {
                 HStack {
                     Text(node.key).font(.system(.body, design: .monospaced))
@@ -1269,7 +1283,7 @@ struct PlistEditorView: View {
                 if root.isKeyedArchiveRoot && viewMode == .smart {
                     KeyedArchiveObjectsView(root: root, onMutate: { document.markChanged() })
                 } else {
-                    PlistContainerView(node: root, isRoot: true, archiveRoot: root, onMutate: { document.markChanged() })
+                    PlistContainerView(node: root, isEmbedded: true, archiveRoot: root, onMutate: { document.markChanged() })
                 }
             } else {
                 ContentUnavailableView("Invalid Property List", systemImage: "exclamationmark.triangle",
@@ -1373,7 +1387,7 @@ private struct KeyedArchiveObjectsView: View {
                            let idx = PlistNode.uidIndex(ref),
                            idx < objects.count {
                             NavigationLink {
-                                PlistContainerView(node: objects[idx], isRoot: false, archiveRoot: root, onMutate: onMutate)
+                                PlistContainerView(node: objects[idx], isEmbedded: false, archiveRoot: root, onMutate: onMutate)
                             } label: {
                                 HStack {
                                     Text(entry.key).font(.system(.body, design: .monospaced).weight(.semibold))
@@ -1400,7 +1414,7 @@ private struct KeyedArchiveObjectsView: View {
                         switch objNode.value {
                         case .dict, .array:
                             NavigationLink {
-                                PlistContainerView(node: objNode, isRoot: false, archiveRoot: root, onMutate: onMutate)
+                                PlistContainerView(node: objNode, isEmbedded: false, archiveRoot: root, onMutate: onMutate)
                             } label: {
                                 HStack {
                                     Text("[\(idx)]")
@@ -1419,7 +1433,6 @@ private struct KeyedArchiveObjectsView: View {
                 }
             }
         }
-        .toolbar { FileEditorToolbar() }
         .searchable(text: $searchText, prompt: "Search classes, keys, or values…")
     }
 
@@ -1438,7 +1451,8 @@ private struct KeyedArchiveObjectsView: View {
 
 private struct PlistContainerView: View {
     @Bindable var node: PlistNode
-    let isRoot: Bool
+    /// Shown inside another editor, which has the title and the toolbar.
+    let isEmbedded: Bool
     var archiveRoot: PlistNode?
     let onMutate: () -> Void
 
@@ -1485,8 +1499,7 @@ private struct PlistContainerView: View {
             }
         }
         .searchable(text: $searchText, prompt: "Filter keys…")
-        .toolbar { FileEditorToolbar() }
-        .navigationTitle(isRoot ? "Plist" : node.key)
+        .modifier(ContainerBar(title: node.key, isEmbedded: isEmbedded))
         .alert("Add Key", isPresented: $addingKey) {
             TextField("Key name", text: $newKeyName)
             Button("Add") {
@@ -1551,7 +1564,7 @@ private struct PlistRowView: View {
             switch node.value {
             case .dict, .array:
                 NavigationLink {
-                    PlistContainerView(node: node, isRoot: false, archiveRoot: archiveRoot, onMutate: onMutate)
+                    PlistContainerView(node: node, isEmbedded: false, archiveRoot: archiveRoot, onMutate: onMutate)
                 } label: {
                     HStack {
                         Text(node.key).font(.system(.body, design: .monospaced))
@@ -1567,7 +1580,7 @@ private struct PlistRowView: View {
                    let objs = archiveRoot?.keyedArchiveObjects,
                    idx < objs.count {
                     NavigationLink {
-                        PlistContainerView(node: objs[idx], isRoot: false, archiveRoot: archiveRoot, onMutate: onMutate)
+                        PlistContainerView(node: objs[idx], isEmbedded: false, archiveRoot: archiveRoot, onMutate: onMutate)
                     } label: {
                         HStack {
                             Text(node.key).font(.system(.body, design: .monospaced))
@@ -1729,7 +1742,7 @@ private struct NestedDataInspectorView: View {
             switch mode {
             case .plist:
                 if let nestedPlist {
-                    PlistContainerView(node: nestedPlist, isRoot: false, archiveRoot: nestedPlist) {
+                    PlistContainerView(node: nestedPlist, isEmbedded: true, archiveRoot: nestedPlist) {
                         do {
                             let serialized = try PropertyListSerialization.data(
                             fromPropertyList: nestedPlist.toAny(),

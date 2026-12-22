@@ -66,17 +66,12 @@ enum Gloss {
         UINavigationBar.appearance().compactAppearance = bar
         UINavigationBar.appearance().tintColor = .white
 
+        // iOS draws the tab bar as light or dark glass, so only the selected tab gets a colour of ours.
         let tab = UITabBarAppearance()
-        tab.configureWithOpaqueBackground()
-        tab.backgroundImage = verticalGradient([UIColor(white: 0.235, alpha: 1), UIColor(white: 0.122, alpha: 1)], stops: [0, 1])
-        tab.shadowColor = UIColor(white: 0.07, alpha: 1)
-        let selected = UIColor(red: 0.612, green: 0.769, blue: 1.0, alpha: 1)              // #9cc4ff
-        let normal = UIColor(white: 0.72, alpha: 1)
+        let selected = adaptive(rgb(0x2f5f9e), rgb(0x80b3f5))                              // same as `link`
         for layout in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
             layout.selected.iconColor = selected
-            layout.selected.titleTextAttributes = [.foregroundColor: UIColor.white]
-            layout.normal.iconColor = normal
-            layout.normal.titleTextAttributes = [.foregroundColor: normal]
+            layout.selected.titleTextAttributes = [.foregroundColor: selected]
         }
         UITabBar.appearance().standardAppearance = tab
         UITabBar.appearance().scrollEdgeAppearance = tab

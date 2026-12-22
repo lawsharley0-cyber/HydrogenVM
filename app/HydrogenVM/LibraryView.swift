@@ -387,7 +387,7 @@ struct DeleteGameQuestion: ViewModifier {
     let delete: () -> Void
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("Delete \(app.title)?", isPresented: $isPresented, titleVisibility: .visible) {
+        content.alert("Delete \(app.title)?", isPresented: $isPresented) {
             Button("Delete Game", role: .destructive, action: delete)
             Button("Cancel", role: .cancel) {}
         } message: { Text("The game, its saves and its backups are removed. This can't be undone.") }
@@ -403,7 +403,7 @@ struct AppRow: View {
     static func status(_ info: HVMAppInfo) -> (text: String, color: Color) {
         if info.runnable { return ("Ready", Gloss.ok) }
         if info.encrypted { return ("Encrypted", Gloss.warn) }
-        if info.problem.localizedCaseInsensitiveContains("64") { return ("64-bit only", Gloss.bad) }
+        if info.problem.localizedCaseInsensitiveContains("64") { return ("64-bit only", Gloss.warn) }
         return ("Can't run", Gloss.warn)
     }
 
