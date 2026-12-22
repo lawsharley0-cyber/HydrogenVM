@@ -68,8 +68,9 @@ double remquo_d(Ctx& x, double a, double b, GuestPtr quo) {
     const double r = std::remainder(a, b);
     int32_t q = 0;
     if (std::isfinite(a) && std::isfinite(b) && b != 0) {
-        const double low = std::fmod(std::fabs(a), std::fabs(b) * 0x1p31);   // exact; keeps the low bits of the quotient
-        const double n = std::rint((low - (std::signbit(a) ? -r : r)) / std::fabs(b));
+        const double scale = std::fabs(b) > 0x1p900 ? 0x1p-200 : 1, d = std::fabs(b) * scale;   // so that nothing below overflows
+        const double low = std::fmod(std::fabs(a) * scale, d * 0x1p31);   // exact; keeps the low bits of the quotient
+        const double n = std::rint((low - (std::signbit(a) ? -r : r) * scale) / d);
         q = int32_t(uint32_t(int64_t(n)) & 0x7FFFFFFFu);
         if (std::signbit(a) != std::signbit(b)) q = -q;
     }

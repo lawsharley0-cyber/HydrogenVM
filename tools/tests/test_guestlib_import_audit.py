@@ -347,6 +347,8 @@ class GuestLibImportAuditTests(unittest.TestCase):
                 self.assertEqual((found[name]["status"], found[name]["handler"]), ("present", handler))
         self.assertIn("Approx", found["_mbsnrtowcs"]["note"])
         self.assertNotIn("_NAME", found)
+        # Capital letters in the symbol's own name.
+        self.assertEqual(found["_OSAtomicEnqueue"]["status"], "present")
 
     def test_checked_in_report_doc_exists_and_matches_audit(self) -> None:
         self.assertTrue(REPORT_DOC.is_file(), f"Missing {REPORT_DOC}")

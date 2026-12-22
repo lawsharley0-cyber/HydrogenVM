@@ -600,9 +600,9 @@ uint32_t c_copyClassNamesForImage(Ctx& x, GuestPtr image, GuestPtr outCount) {
     const auto* list = image && last(x.proc.readCString(image)) == last(x.proc.guestExecutablePath())
                      ? x.proc.image().findSection("__DATA", "__objc_classlist") : nullptr;
     const uint32_t count = list ? list->size / 4 : 0;
-    if (outCount) x.mem.write<uint32_t>(outCount, count);
-    if (!count) return 0;
-    const uint32_t names = x.proc.heap().allocZeroed((count + 1) * 4);
+    const uint32_t names = count ? x.proc.heap().allocZeroed((count + 1) * 4) : 0;
+    if (outCount) x.mem.write<uint32_t>(outCount, names ? count : 0);
+    if (!names) return 0;
     for (uint32_t i = 0; i < count; ++i)
         x.mem.write<uint32_t>(names + i * 4, x.proc.internCString(rt(x).className(x.mem.read<uint32_t>(list->addr + i * 4))));
     return names;

@@ -62,8 +62,7 @@ void dispose(Ctx& x, uint32_t data) {
     if (!data || data == emptyData(x)) return;
     const uint32_t rep = data - kHdr;
     const int32_t rc = int32_t(x.mem.read<uint32_t>(rep + 8));
-    if (rc < 0) return;
-    if (rc == 0) {
+    if (rc <= 0) {   // the only owner, also when it was marked unshareable
         x.proc.heap().free(rep);
     } else {
         x.mem.write<uint32_t>(rep + 8, uint32_t(rc - 1));
@@ -485,8 +484,7 @@ void wdispose(Ctx& x, uint32_t data) {
     if (!data || data == emptyWData(x)) return;
     const uint32_t rep = data - kHdr;
     const int32_t rc = int32_t(x.mem.read<uint32_t>(rep + 8));
-    if (rc < 0) return;
-    if (rc == 0) {
+    if (rc <= 0) {   // the only owner, also when it was marked unshareable
         x.proc.heap().free(rep);
     } else {
         x.mem.write<uint32_t>(rep + 8, uint32_t(rc - 1));

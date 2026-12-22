@@ -13,8 +13,8 @@
 //    virtual-base offset in the vtable (vptr[-3]) at ios_base+20. We give each
 //    stream a vtable whose virtual-base offset points at a private ios_base
 //    area inside the object, and keep the FILE* on the host side. The filebuf
-//    member (what is_open() receives) is at +8 (ifstream, ofstream) or +16
-//    (fstream: it is 8-byte aligned), and fstream's ostream subobject is at +8.
+//    member (what is_open() receives) is at +8 (ifstream, ofstream) or +12
+//    (fstream), read from the calls in Art of Glow, and fstream's ostream subobject is at +8.
 #include "runtime/Process.hpp"
 #include <cstdio>
 #include <mutex>
@@ -49,8 +49,10 @@ struct Streams {
 };
 Streams& S(Ctx& x) { return x.proc.service<Streams>(); }
 
-// filebuf holds an mbstate_t (with a long long), so it is 8-byte aligned.
-uint32_t filebufOffset(Kind k) { return k == Kind::InOut ? 16 : 8; }
+// Where the filebuf member is: first as real games have it, then where a compiler that aligns mbstate_t
+// to 4 (ofstream) or to 8 bytes (fstream) would put it.
+struct FilebufOffsets { uint32_t usual, other; };
+FilebufOffsets filebufOffsets(Kind k) { return k == Kind::In ? FilebufOffsets{8, 8} : k == Kind::Out ? FilebufOffsets{8, 4} : FilebufOffsets{12, 16}; }
 
 // The complete object for a pointer to the stream, its ostream part or its filebuf.
 uint32_t objectFor(Ctx& x, uint32_t p, int part /*0 stream, 1 ostream, 2 filebuf*/) {
@@ -65,7 +67,8 @@ uint32_t objectFor(Ctx& x, uint32_t p, int part /*0 stream, 1 ostream, 2 filebuf
     if (part == 2) {
         if (has(p, [](Kind k) { return k == Kind::FileBuf; })) return p;
         for (Kind k : {Kind::In, Kind::Out, Kind::InOut})
-            if (has(p - filebufOffset(k), [k](Kind kk) { return kk == k; })) return p - filebufOffset(k);
+            for (uint32_t at : {filebufOffsets(k).usual, filebufOffsets(k).other})
+                if (has(p - at, [k](Kind kk) { return kk == k; })) return p - at;
     }
     throw std::runtime_error("libstdc++: stream call on an object HydrogenVM didn't construct");
 }
@@ -90,8 +93,9 @@ void construct(Ctx& x, uint32_t obj, Kind k, uint32_t vtt) {
     }
     x.mem.write<uint32_t>(obj + kVbase + 4, 6);     // precision
     x.mem.write<uint32_t>(obj + kVbase + 12, 0x1002); // flags: skipws | dec
-    x.mem.write<uint32_t>(obj + kVbase + 120, obj + filebufOffset(k)); // _M_streambuf
-    x.mem.write<uint32_t>(obj + filebufOffset(k), s.vtFilebuf);         // so rdbuf()->virtual works
+    x.mem.write<uint32_t>(obj + kVbase + 120, obj + filebufOffsets(k).usual); // _M_streambuf
+    for (uint32_t at : {filebufOffsets(k).other, filebufOffsets(k).usual})
+        x.mem.write<uint32_t>(obj + at, s.vtFilebuf);                   // so rdbuf()->virtual works
     std::lock_guard<std::mutex> lk(s.mu);
     Stream& st = s.objects[obj];
     if (st.f) std::fclose(st.f);
@@ -104,6 +108,9 @@ void destroy(Ctx& x, uint32_t obj) {
     auto it = s.objects.find(obj);
     if (it == s.objects.end()) return;
     if (it->second.f) std::fclose(it->second.f);
+    // iword()/pword() past the built-in slots (LibStdcxxStreams.cpp, ios_growWords): zero unless they were used.
+    const uint32_t words = it->second.kind == Kind::FileBuf ? 0 : obj + kVbase + 104;
+    if (words) { x.proc.heap().free(x.mem.read<uint32_t>(words)); x.mem.write<uint32_t>(words, 0); }
     s.objects.erase(it);
 }
 
@@ -213,6 +220,8 @@ bool fb_isOpen(Ctx& x, GuestPtr filebuf) {
     if (!isFileStream(x, filebuf, 2)) return false;
     return fileOf(x, objectFor(x, filebuf, 2)) != nullptr;
 }
+
+bool st_isOpen(Ctx& x, GuestPtr stream) { return isFileStream(x, stream, 0) && fileOf(x, stream) != nullptr; }
 
 int whence(uint32_t dir) { return dir == 0 ? SEEK_SET : dir == 1 ? SEEK_CUR : SEEK_END; }
 
@@ -603,13 +612,10 @@ void registerLibStdcxx(Process& p) {
     p.def<&fb_open>(sym(fb, "4openEPKcSt13_Ios_Openmode"));
     p.def<&fb_close>(sym(fb, "5closeEv"));
     p.def<&fb_isOpen>("__ZNKSt13basic_filebufIcSt11char_traitsIcEE7is_openEv");
-    // ifstream/ofstream::is_open(): the filebuf member is at +8; fstream's at +16.
-    for (const char* cls : {in, out}) {
-        p.def<+[](Ctx& x, GuestPtr self) -> bool { return fb_isOpen(x, self + 8); }>(sym(cls, "7is_openEv"));
-        p.def<+[](Ctx& x, GuestPtr self) -> bool { return fb_isOpen(x, self + 8); }>(std::string("__ZNK") + cls + "7is_openEv");
+    for (const char* cls : {in, out, io}) {
+        p.def<&st_isOpen>(sym(cls, "7is_openEv"));
+        p.def<&st_isOpen>(std::string("__ZNK") + cls + "7is_openEv");
     }
-    p.def<+[](Ctx& x, GuestPtr self) -> bool { return fb_isOpen(x, self + 16); }>(sym(io, "7is_openEv"));
-    p.def<+[](Ctx& x, GuestPtr self) -> bool { return fb_isOpen(x, self + 16); }>(std::string("__ZNK") + io + "7is_openEv");
 
     // std::__basic_file<char>
     p.def<&bfile_ctor>("__ZNSt12__basic_fileIcEC1EP15__gthread_mutex");

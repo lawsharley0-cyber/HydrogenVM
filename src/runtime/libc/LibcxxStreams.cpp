@@ -566,7 +566,7 @@ void cvUtf8Out(Ctx& x) {
     uint32_t from = x.cpu.r[2], to = rd(x, sp + 4), res = cvOk;
     const uint32_t toEnd = rd(x, sp + 8);
     auto put = [&](std::initializer_list<uint32_t> bytes) {
-        if (toEnd - to < bytes.size()) { res = cvPartial; return false; }
+        if (to > toEnd || toEnd - to < bytes.size()) { res = cvPartial; return false; }
         for (const uint32_t b : bytes) x.mem.write<uint8_t>(to++, uint8_t(b));
         return true;
     };

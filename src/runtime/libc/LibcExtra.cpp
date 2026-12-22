@@ -30,6 +30,12 @@ namespace {
 inline void setErrno(Ctx& x, int e) { if (const uint32_t a = x.proc.currentThread().errnoAddr) x.mem.write<uint32_t>(a, uint32_t(e)); }
 int32_t hostResult(Ctx& x, int r) { if (r < 0) setErrno(x, darwinErrno(errno)); return r; }
 // Another library function by its exported name, with this call's thread.
+// Host memory for `n` guest bytes. Past the end of the 4 GB there is no page that could fault, so that is checked here.
+uint8_t* span(Ctx& x, GuestPtr p, uint64_t n) {
+    if (n && uint64_t(p) + n > Memory::GuestArena::kArenaSize)
+        throw CPU::GuestFault(CPU::Exit::MemFault, p, x.cpu.r[CPU::kPC], uint32_t(x.cpu.thumb), "invalid guest memory access (overflow)");
+    return x.mem.host(p);
+}
 uint32_t lib(Ctx& x, const char* symbol, std::initializer_list<uint32_t> args) {
     return uint32_t(x.proc.callGuest(x.cpu, *x.proc.lookupSymbol(symbol), args));
 }
@@ -44,6 +50,7 @@ bool mergeSort(Ctx& x, GuestPtr base, uint32_t n, uint32_t width, Compare compar
     if (n < 2 || !width) return true;
     const uint64_t bytes = uint64_t(n) * width;
     if (bytes > 0x40000000u) return false;
+    span(x, base, bytes);
     const uint32_t scratch = x.proc.heap().alloc(uint32_t(bytes));
     if (!scratch) return false;
     uint32_t from = base, to = scratch;
@@ -81,7 +88,20 @@ int32_t callBlock(Ctx& x, GuestPtr block, uint32_t a, uint32_t b) {
     return int32_t(x.proc.callGuest(x.cpu, x.mem.read<uint32_t>(block + 12), {block, a, b}));
 }
 void s_qsort_b(Ctx& x, GuestPtr base, uint32_t n, uint32_t width, GuestPtr block) {
-    mergeSort(x, base, n, width, [&](uint32_t a, uint32_t b) { return callBlock(x, block, a, b); });
+    const auto compare = [&](uint32_t a, uint32_t b) { return callBlock(x, block, a, b); };
+    if (mergeSort(x, base, n, width, compare)) return;
+    // qsort can't fail: without memory for a merge it sorts in place (heapsort).
+    span(x, base, uint64_t(n) * width);
+    const auto at = [&](uint32_t i) { return base + i * width; };
+    const auto swap = [&](uint32_t a, uint32_t b) { std::swap_ranges(x.mem.host(at(a)), x.mem.host(at(a)) + width, x.mem.host(at(b))); };
+    for (uint32_t end = n, start = n / 2; end > 1;) {
+        if (start) --start; else swap(--end, 0);
+        for (uint64_t root = start, child; (child = 2 * root + 1) < end; root = child) {
+            if (child + 1 < end && compare(at(uint32_t(child)), at(uint32_t(child + 1))) < 0) ++child;
+            if (compare(at(uint32_t(root)), at(uint32_t(child))) >= 0) break;
+            swap(uint32_t(root), uint32_t(child));
+        }
+    }
 }
 int32_t s_mergesort_b(Ctx& x, GuestPtr base, uint32_t n, uint32_t width, GuestPtr block) {
     if (mergeSort(x, base, n, width, [&](uint32_t a, uint32_t b) { return callBlock(x, block, a, b); })) return 0;
@@ -106,7 +126,7 @@ uint32_t s_lfind(Ctx& x, GuestPtr key, GuestPtr base, GuestPtr count, uint32_t w
 uint32_t s_lsearch(Ctx& x, GuestPtr key, GuestPtr base, GuestPtr count, uint32_t width, GuestPtr cmp) {
     if (const uint32_t found = s_lfind(x, key, base, count, width, cmp)) return found;
     const uint32_t n = x.mem.read<uint32_t>(count), at = base + n * width;
-    std::memcpy(x.mem.host(at), x.mem.host(key), width);
+    std::memcpy(span(x, at, width), span(x, key, width), width);
     x.mem.write<uint32_t>(count, n + 1);
     return at;
 }
@@ -140,12 +160,12 @@ uint32_t b_memccpy(Ctx& x, GuestPtr d, GuestPtr s, int32_t c, uint32_t n) {
 }
 void b_memset_pattern8(Ctx& x, GuestPtr d, GuestPtr pattern, uint32_t n) {
     uint8_t p[8];
-    std::memcpy(p, x.mem.host(pattern), 8);
+    std::memcpy(p, span(x, pattern, 8), 8);
     for (uint32_t i = 0; i < n; ++i) x.mem.write<uint8_t>(d + i, p[i & 7]);
 }
 uint32_t b_memmem(Ctx& x, GuestPtr hay, uint32_t hn, GuestPtr needle, uint32_t nn) {
     if (!nn || nn > hn) return 0;   // Darwin: an empty needle is not found
-    const uint8_t *h = x.mem.host(hay), *k = x.mem.host(needle);
+    const uint8_t *h = span(x, hay, hn), *k = span(x, needle, nn);
     const uint8_t* at = std::search(h, h + hn, k, k + nn);
     return at == h + hn ? 0 : hay + uint32_t(at - h);
 }
@@ -437,13 +457,12 @@ void u_random(Ctx& x, GuestPtr out) {
     x.mem.write<uint8_t>(out + 6, uint8_t((x.mem.read<uint8_t>(out + 6) & 0x0F) | 0x40));
     x.mem.write<uint8_t>(out + 8, uint8_t((x.mem.read<uint8_t>(out + 8) & 0x3F) | 0x80));
 }
+struct UuidClock { explicit UuidClock(Process&) {} std::mutex mu; uint64_t last = 0; };
 void u_time(Ctx& x, GuestPtr out) {
-    timespec now{};
-    ::clock_gettime(CLOCK_REALTIME, &now);
-    static std::mutex mu;
-    static uint64_t last = 0;
-    uint64_t t = uint64_t(now.tv_sec) * 10000000u + uint64_t(now.tv_nsec) / 100 + 0x01B21DD213814000ull;
-    { std::lock_guard<std::mutex> lk(mu); if (t <= last) t = last + 1; last = t; }
+    // 100 ns steps since 1582, from the session's clock, so that a replay makes the same ones.
+    uint64_t t = uint64_t(x.proc.wallNowNs()) / 100 + 0x01B21DD213814000ull;
+    UuidClock& clock = x.proc.service<UuidClock>();
+    { std::lock_guard<std::mutex> lk(clock.mu); if (t <= clock.last) t = clock.last + 1; clock.last = t; }
     lib(x, "_arc4random_buf", {out, 16});   // clock sequence and node
     const uint8_t head[8] = {uint8_t(t >> 24), uint8_t(t >> 16), uint8_t(t >> 8), uint8_t(t), uint8_t(t >> 40), uint8_t(t >> 32),
                              uint8_t(((t >> 56) & 0x0F) | 0x10), uint8_t(t >> 48)};
@@ -477,9 +496,9 @@ int32_t u_parse(Ctx& x, GuestPtr in, GuestPtr out) {
     x.mem.copyIn(out, v, 16);
     return 0;
 }
-void u_clear(Ctx& x, GuestPtr out) { std::memset(x.mem.host(out), 0, 16); }
-void u_copy(Ctx& x, GuestPtr d, GuestPtr s) { std::memmove(x.mem.host(d), x.mem.host(s), 16); }
-int32_t u_compare(Ctx& x, GuestPtr a, GuestPtr b) { return std::memcmp(x.mem.host(a), x.mem.host(b), 16); }
+void u_clear(Ctx& x, GuestPtr out) { std::memset(span(x, out, 16), 0, 16); }
+void u_copy(Ctx& x, GuestPtr d, GuestPtr s) { std::memmove(span(x, d, 16), span(x, s, 16), 16); }
+int32_t u_compare(Ctx& x, GuestPtr a, GuestPtr b) { return std::memcmp(span(x, a, 16), span(x, b, 16), 16); }
 int32_t u_is_null(Ctx& x, GuestPtr a) { for (uint32_t i = 0; i < 16; ++i) if (x.mem.read<uint8_t>(a + i)) return 0; return 1; }
 
 // -------------------------------------------------------------- OSAtomic queues ---

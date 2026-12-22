@@ -687,6 +687,8 @@ int32_t sb_xsgetn(Ctx& x, GuestPtr sb, GuestPtr s, int32_t n) {
 int32_t sb_pbackfail(Ctx& x, GuestPtr sb, int32_t c) {
     return withBuf(x, sb, [&](Buf& b) {
         if (!b.g) return kEofChar;
+        // A different character than the one that was read replaces it, but only in a buffer for writing.
+        if (c != kEofChar && b.s[b.g - 1] != char(c) && !(b.mode & mOut)) return kEofChar;
         --b.g;
         if (c != kEofChar) b.s[b.g] = char(c);
         return int32_t(uint8_t(b.s[b.g]));
@@ -811,12 +813,22 @@ template <SS K> void ss_ctorStr(Ctx& x, GuestPtr self, GuestPtr str, uint32_t mo
 template <SS K> void ss_ctorStr2(Ctx& x, GuestPtr self, GuestPtr vtt, GuestPtr str, uint32_t mode) {
     ssConstruct(x, self, K, mode, guestStringValue(x, str), vtt);
 }
-template <SS K> void ss_dtor(Ctx& x, GuestPtr self) { dropStringbuf(x, self + layoutOf(K).sb); }
+// iword()/pword() past the built-in slots live on the heap; the slots themselves are part of the object.
+void dropWords(Ctx& x, uint32_t ios) {
+    const uint32_t words = rd(x, ios + kWords);
+    if (rd(x, ios + kWordSize) <= 8 || !words || words == ios + 36) return;
+    x.proc.heap().free(words);
+    wr(x, ios + kWords, ios + 36);
+    wr(x, ios + kWordSize, 8);
+}
+void deleteIos(Ctx& x, GuestPtr ios) { dropWords(x, ios); x.proc.heap().free(ios); }
+template <SS K> void ss_dtor(Ctx& x, GuestPtr self) { dropStringbuf(x, self + layoutOf(K).sb); dropWords(x, iosOf(x, self)); }
 template <SS K> void ss_dtorDelete(Ctx& x, GuestPtr self) { ss_dtor<K>(x, self); x.proc.heap().free(self); }
 // Destructors reached through a vptr: adjust to the complete object first.
 uint32_t topOf(Ctx& x, uint32_t sub) { return sub + uint32_t(int32_t(rd(x, rd(x, sub) - 8))); }
 void ssAny_dtor(Ctx& x, GuestPtr self) {
     const uint32_t obj = topOf(x, self);
+    dropWords(x, iosOf(x, obj));
     for (uint32_t off : {4u, 8u, 12u}) if (ours(x, obj + off)) { dropStringbuf(x, obj + off); return; }
 }
 void ssAny_dtorDelete(Ctx& x, GuestPtr self) { const uint32_t obj = topOf(x, self); ssAny_dtor(x, self); x.proc.heap().free(obj); }
@@ -1192,14 +1204,15 @@ int32_t is_sync(Ctx& x, GuestPtr is) {
     addState(x, ios, kBad);
     return -1;
 }
-uint32_t is_backUp(Ctx& x, uint32_t is, int32_t c) {   // c: the character to put back, or -1 for whichever was read
+int32_t sb_sputbackc(Ctx& x, GuestPtr sb, uint32_t c);
+template <class StepBack> uint32_t is_backUp(Ctx& x, uint32_t is, StepBack stepBack) {
     const uint32_t ios = iosOf(x, is);
     wr(x, is + 4, 0);
-    if (readable(x, ios) && sbUngetc(x, rd(x, ios + kBuf), c) == kEofChar) addState(x, ios, kBad);
+    if (readable(x, ios) && stepBack(rd(x, ios + kBuf)) == kEofChar) addState(x, ios, kBad);
     return is;
 }
-uint32_t is_unget(Ctx& x, GuestPtr is) { return is_backUp(x, is, kEofChar); }
-uint32_t is_putback(Ctx& x, GuestPtr is, uint32_t c) { return is_backUp(x, is, int32_t(uint8_t(c))); }
+uint32_t is_unget(Ctx& x, GuestPtr is) { return is_backUp(x, is, [&](uint32_t sb) { return sbUngetc(x, sb, kEofChar); }); }
+uint32_t is_putback(Ctx& x, GuestPtr is, uint32_t c) { return is_backUp(x, is, [&](uint32_t sb) { return sb_sputbackc(x, sb, c); }); }
 int32_t sb_available(Ctx& x, GuestPtr sb) {
     const uint32_t g = rd(x, sb + 8), e = rd(x, sb + 12);
     if (!ours(x, sb) && g < e) return int32_t(e - g);
@@ -1316,6 +1329,7 @@ uint32_t ios_growWords(Ctx& x, GuestPtr ios, int32_t index, uint32_t) {
     if (index < 0 || index > 0xFFFF) { addState(x, ios, kBad); return ios + 28; }   // _M_word_zero
     if (uint32_t(index) < count) return words + uint32_t(index) * 8;
     const uint32_t grown = x.proc.heap().allocZeroed((uint32_t(index) + 1) * 8);
+    if (!grown) { addState(x, ios, kBad); return ios + 28; }
     std::memcpy(x.mem.host(grown), x.mem.host(words), size_t(count) * 8);
     if (words != ios + 36) x.proc.heap().free(words);
     wr(x, ios + kWords, grown);
@@ -1497,7 +1511,7 @@ static void registerRestOfStreams(Process& p) {
     p.def<&memberAt<4>>("__ZNKSt19basic_ostringstreamIc" + traits + "SaIcEE5rdbufEv");
     p.def<&memberAt<8>>("__ZNKSt19basic_istringstreamIc" + traits + "SaIcEE5rdbufEv");
     p.def<&memberAt<12>>("__ZNKSt18basic_stringstreamIc" + traits + "SaIcEE5rdbufEv");
-    p.def<&memberAt<4>>("__ZNKSt14basic_ofstreamIc" + traits + "E5rdbufEv");
+    p.def<&memberAt<8>>("__ZNKSt14basic_ofstreamIc" + traits + "E5rdbufEv");   // LibStdcxx.cpp: filebufOffsets
     p.def<&memberAt<8>>("__ZNKSt14basic_ifstreamIc" + traits + "E5rdbufEv");
     p.def<&memberAt<12>>("__ZNKSt13basic_fstreamIc" + traits + "E5rdbufEv");
 
@@ -1733,7 +1747,8 @@ void registerLibStdcxxStreams(Process& p) {
     // ios_base, basic_ios, locale
     p.def<&b_iosCtor>("__ZNSt8ios_baseC2Ev");
     p.def<&b_iosCtor>("__ZNSt8ios_baseC1Ev");
-    for (const char* v : {"D0Ev", "D1Ev", "D2Ev"}) p.def<&nop1>(std::string("__ZNSt8ios_base") + v);
+    p.def<&deleteIos>("__ZNSt8ios_baseD0Ev");
+    for (const char* v : {"D1Ev", "D2Ev"}) p.def<&dropWords>(std::string("__ZNSt8ios_base") + v);
     p.def<&b_basicIosCtor>("__ZNSt9basic_iosIcSt11char_traitsIcEEC1Ev");
     p.def<&b_basicIosCtor>("__ZNSt9basic_iosIcSt11char_traitsIcEEC2Ev");
     p.def<&b_init>("__ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E");
@@ -1770,8 +1785,6 @@ void registerLibStdcxxStreams(Process& p) {
         p.def<&sb_gbump>("__ZN" + SB + "5gbumpEi");
         p.def<&sb_pbump>("__ZN" + SB + "5pbumpEi");
     }
-    supportDef<&ios_dtorNop>(p, "__ZNSt9basic_iosIcSt11char_traitsIcEED1Ev", SupportStatus::Real, "basic_ios holds no host state here");
-    supportDef<&ios_dtorNop>(p, "__ZNSt9basic_iosIcSt11char_traitsIcEED2Ev", SupportStatus::Real, "basic_ios holds no host state here");
     p.def<&std_getlineDelim>("__ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_ES4_");
     p.def<&std_getline>("__ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E");
     p.def<&is_getlineDelim>("__ZNSi7getlineEPcic");
@@ -1804,7 +1817,8 @@ void registerLibStdcxxStreams(Process& p) {
     p.def<&is_ignore>("__ZNSi6ignoreEii");
     p.def<&is_ignoreN>("__ZNSi6ignoreEi");
     p.def<&is_ignore1>("__ZNSi6ignoreEv");
-    for (const char* v : {"D0Ev", "D1Ev", "D2Ev"}) p.def<&nop1>(std::string("__ZNSt9basic_iosIcSt11char_traitsIcEE") + v);
+    p.def<&deleteIos>("__ZNSt9basic_iosIcSt11char_traitsIcEED0Ev");
+    for (const char* v : {"D1Ev", "D2Ev"}) p.def<&dropWords>(std::string("__ZNSt9basic_iosIcSt11char_traitsIcEE") + v);
     p.def<&implCopyCtor>("__ZNSt6locale5_ImplC1ERKS0_m");
     p.def<&implCopyCtor>("__ZNSt6locale5_ImplC2ERKS0_m");
     for (const char* v : {"D1Ev", "D2Ev"}) p.def<&facetDtor>(std::string("__ZNSt6locale5_Impl") + v);
@@ -1901,7 +1915,7 @@ void registerLibStdcxxStreams(Process& p) {
     p.def<&o_flush>("__ZSt5flushIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_");
     // ostream / istream / iostream destructors (an app's own stream classes chain to these).
     for (const char* cls : {"So", "Si", "Sd"}) {
-        p.def<&nop1>(std::string("__ZN") + cls + "D1Ev");
+        p.def<+[](Ctx& x, GuestPtr self) { dropWords(x, iosOf(x, self)); }>(std::string("__ZN") + cls + "D1Ev");
         p.def<&nop2>(std::string("__ZN") + cls + "D2Ev");
         p.def<&os_dtorDelete>(std::string("__ZN") + cls + "D0Ev");
         p.def<&nop1>(std::string("__ZTv0_n12_N") + cls + "D1Ev");

@@ -2,12 +2,14 @@
 // values come from the published algorithms, the C standard or another system's library, never from
 // the code under test. A function that is missing counts as a failed check, not a crash.
 #include "runtime/Process.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace Hydrogen;
@@ -211,7 +213,7 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
     for (uint32_t k = 0; k < 6; ++k) m.write<uint32_t>(argv + k * 4, c.text(kArgs[k]));
     std::string seen;
     if (const auto optarg = p.lookupSymbol("_optarg")) {
-        for (int32_t o; (o = c.i("_getopt", {6, argv, c.text("vo:n:")})) != -1;) {
+        for (int32_t o; !c.missing && (o = c.i("_getopt", {6, argv, c.text("vo:n:")})) != -1;) {
             seen += char(o);
             if (const uint32_t arg = m.read<uint32_t>(*optarg)) seen += "=" + p.readCString(arg);
             seen += ";";
@@ -450,7 +452,7 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
             return c.u((cv + "6do_outER11__mbstate_tPKwS5_RS5_PcS7_RS7_").c_str(), {self, state, wide, wide + 16, fromNext, bytes, bytes + room, toNext});
         };
         const bool whole = out(64) == 0 && m.read<uint32_t>(toNext) == bytes + 10 && std::memcmp(m.host(bytes), text.data(), 10) == 0;
-        const bool full = out(5) == 1 && m.read<uint32_t>(fromNext) == wide + 8 && m.read<uint32_t>(toNext) == bytes + 3;
+        const bool full = out(5) == 1 && m.read<uint32_t>(fromNext) == wide + 8 && m.read<uint32_t>(toNext) == bytes + 3 && out(uint32_t(-1)) == 1 && m.read<uint32_t>(toNext) == bytes;
         m.write<uint32_t>(wide + 4, 0xD800);
         check(whole && full && out(64) == 2 && m.read<uint32_t>(fromNext) == wide + 4 && !c.missing, "codecvt_utf8 writes them back, and refuses half a UTF-16 pair");
         m.write<uint32_t>(self + 16, 4);   // consume_header
@@ -485,7 +487,7 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
               c.u("_xmlChildElementCount", {root}) == 2 && textAt(m.read<uint32_t>(c.u("_xmlNextElementSibling", {c.u("_xmlFirstElementChild", {root})}) + 8)) == "item" && !c.missing,
               "xmlGetProp and the element functions");
         c.u("_xmlSetProp", {root, c.text("level"), c.text("4 < 5")});
-        c.u("_xmlNewChild", {root, 0, c.text("note"), c.text("Tom & \"Jerry\" <3")});
+        c.u("_xmlNewChild", {root, 0, c.text("note"), c.text("Tom &amp; \"Jerry\" &lt;3")});
         const bool saved = c.i("_xmlSaveFile", {path, doc}) > 0;
         const uint32_t again = c.u("_xmlDocGetRootElement", {c.u("_xmlParseFile", {path})});
         check(saved && textAt(c.u("_xmlGetProp", {again, c.text("level")})) == "4 < 5" &&
@@ -529,6 +531,166 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
             events += "]";
         }));
         check(sax("<s:map xmlns:s=\"urn:x\" w=\"10\"><t/></s:map>") == 0 && events == "[map|s|urn:x w=10][t||]" && !c.missing, "and to the namespace callbacks when the handler has them");
+        check(sax("<a xmlns='urn:1'><b xmlns='urn:2'><i/></b><c/><d xmlns=''/></a>") == 0 && events == "[a||urn:1][b||urn:2][i||urn:2][c||urn:1][d||]" && !c.missing,
+              "a namespace ends with the element that declares it, and xmlns=\"\" takes it away");
+        m.write<uint32_t>(handler + 30 * 4, hook("sax2 end", [&](Ctx& x) { events += "[/" + x.proc.readCString(x.cpu.r[1]) + "|" + (x.cpu.r[3] ? x.proc.readCString(x.cpu.r[3]) : "") + "]"; }));
+        m.write<uint32_t>(handler + 29 * 4, 0);
+        check(sax("<a xmlns='urn:1'><b xmlns='urn:2'/></a>") == 0 && events == "[/b|urn:2][/a|urn:1]" && !c.missing, "also for a handler that only wants the ends");
+        m.write<uint32_t>(handler + 30 * 4, 0);
+        m.write<uint32_t>(handler + 27 * 4, 0);
+
+        // References. Every number and text here is what libxml2 2.9.14 answers.
+        bool numbers = true;
+        for (const auto& [text, error] : std::vector<std::pair<std::string, int32_t>>{
+                 {"<r>&bogus;</r>", 26}, {"<r a='&bogus;'/>", 26}, {"<!DOCTYPE r><r>&bogus;</r>", 26}, {"<!DOCTYPE r SYSTEM 'r.dtd'><r>&bogus;</r>", 0},
+                 {"<r>a & b</r>", 68}, {"<r>&;</r>", 68}, {"<r>&name x</r>", 23}, {"<r>&#0;</r>", 9}, {"<r>&#xZ;</r>", 9}, {"<r>&#65 </r>", 9}, {"<r>&#;</r>", 9},
+                 {"<r>&#x110000;</r>", 9}, {"<r>&#xD800;</r>", 9}, {"<r>&#1;</r>", 9}, {"<r><a>&bogus;</b>y</r>", 76}, {"<r>&#x41;&#66;&amp;&lt;&gt;&quot;&apos;</r>", 0}}) {
+            const int32_t got = sax(text);
+            if (got != error) { std::printf("    %s: %d, not %d\n", text.c_str(), got, error); numbers = false; }
+        }
+        check(numbers && sax("<r a='1 < 2'/>") != 0 && !c.missing, "a wrong reference in an XML file is an error");
+        check(sax("<r><a>1&bogus;2</a><b/>3</r>") == 26 && events == "<r><a>123" && sax("<r><a b='&bogus;'/></r>") == 26 && events == "<r>" && !c.missing,
+              "after it there are no more elements, but the text goes on");
+        const char* odd = "<r>x &bogus; y</r>";
+        const uint32_t mended = c.u("_xmlDocGetRootElement", {c.u("_xmlReadDoc", {c.text(odd), 0, 0, 1})});
+        check(c.u("_xmlParseDoc", {c.text(odd)}) == 0 && mended && textAt(c.u("_xmlNodeGetContent", {mended})) == "x  y" && !c.missing, "and there is no tree, or one without it");
+
+        const auto inside = [&](uint32_t node) { return textAt(c.u("_xmlNodeGetContent", {node})); };
+        const uint32_t top = c.u("_xmlDocGetRootElement", {c.u("_xmlParseDoc", {c.text("<r/>")})}), words = c.u("_xmlNewText", {c.text("ab")});
+        const bool child = inside(c.u("_xmlNewChild", {top, 0, c.text("n"), c.text("a &lt; b")})) == "a < b" && inside(c.u("_xmlNewTextChild", {top, 0, c.text("t"), c.text("a &lt; b")})) == "a &lt; b";
+        c.u("_xmlNodeAddContent", {words, c.text("cd &lt;")});
+        const bool longer = inside(words) == "abcd &lt;";
+        c.u("_xmlNodeSetContent", {top, c.text("1 &gt; 0")});
+        c.u("_xmlSetProp", {top, c.text("p"), c.text("&lt;")});
+        check(child && longer && inside(top) == "1 > 0" && textAt(c.u("_xmlGetProp", {top, c.text("p")})) == "&lt;" && !c.missing, "which libxml2 functions read references in their text, and which take it as it is");
+        c.missing = false;
+    }
+    {
+        // Memory that ends past the last address: the game's own mistake, so a fault in the game and not in HydrogenVM.
+        const uint32_t end = 0xFFFFFFF8u, small = c.mem(64);
+        const auto faults = [&](const char* name, const std::vector<uint32_t>& args) {
+            try { c.u(name, args); } catch (const CPU::GuestFault& f) { return f.exit == CPU::Exit::MemFault; }
+            return false;
+        };
+        check(faults("_memmem", {end, 0x1000, small, 4}) && faults("_memmem", {small, 64, end, 32}) && faults("_uuid_clear", {end}) && faults("_uuid_copy", {small, end}) &&
+              faults("_uuid_compare", {end, small}) && faults("_uuid_is_null", {end}) && faults("_memset_pattern8", {small, end + 4, 16}) && !c.missing,
+              "memory past the last address is a guest fault");
+        c.missing = false;
+    }
+    {
+        // A text in the current character set, the wide forms, and lines that stay until the next one of the same file.
+        const std::string folder = p.guestHomePath() + "/Documents";
+        std::filesystem::create_directories(p.hostPath(folder));
+        const uint32_t one = c.text(folder + "/one.txt"), two = c.text(folder + "/two.txt"), write = c.text("w"), read = c.text("r"), length = c.mem(4);
+        const auto content = [&](uint32_t path) {
+            const uint32_t fp = c.u("_fopen", {path, read}), room = c.mem(64), n = c.u("_fread", {room, 1, 63, fp});
+            c.u("_fclose", {fp});
+            return std::string(reinterpret_cast<const char*>(m.host(room)), std::min(n, 63u));
+        };
+        uint32_t fp = c.u("_fopen", {one, write});
+        c.u("_fputs", {c.text("thrown away"), fp});
+        c.u("_fpurge", {fp});
+        const bool latin = c.i("_fputwc", {0xE9, fp}) == 0xE9;
+        m.write<uint32_t>(c.u("___error", {}), 0);
+        const bool euro = c.i("_fputwc", {0x20AC, fp}) == -1 && m.read<int32_t>(c.u("___error", {})) == 92 && c.i("_fputws", {c.wide("ab"), fp}) >= 0;
+        c.u("_fclose", {fp});
+        check(content(one) == "\xE9" "ab" && latin && euro && !c.missing, "fpurge drops what was not written yet; a wide character that is no byte can't be written");
+
+        fp = c.u("_fopen", {one, write}); c.u("_fputs", {c.text("first\nsecond\n"), fp}); c.u("_fclose", {fp});
+        fp = c.u("_fopen", {two, write}); c.u("_fputs", {c.text("other\n"), fp}); c.u("_fclose", {fp});
+        const uint32_t a = c.u("_fopen", {one, read}), b = c.u("_fopen", {two, read});
+        const auto blocks = p.heap().stats().liveBlocks;
+        const uint32_t lineA = c.u("_fgetln", {a, length}), lengthA = m.read<uint32_t>(length), lineB = c.u("_fgetln", {b, length});
+        const bool both = lineA && lineB && lineA != lineB && lengthA == 6 && std::memcmp(m.host(lineA), "first\n", 6) == 0 && std::memcmp(m.host(lineB), "other\n", 6) == 0;
+        check(both && c.i("_ungetwc", {0x20AC, a}) == -1 && !c.missing, "fgetln keeps a line for each file");
+        c.u("_fclose", {a}); c.u("_fclose", {b});
+        check(p.heap().stats().liveBlocks <= blocks, "and gives its memory back when the file is closed");
+        std::filesystem::remove(p.hostPath(folder + "/one.txt")); std::filesystem::remove(p.hostPath(folder + "/two.txt"));
+        c.missing = false;
+    }
+    {
+        // Where a file stream's buffer is: read from the calls of a real game (Art of Glow), whose is_open() is inlined.
+        const std::string t = "IcSt11char_traitsIcEE", folder = p.guestHomePath() + "/Documents";
+        std::filesystem::create_directories(p.hostPath(folder));
+        const uint32_t path = c.text(folder + "/stream.txt");
+        bool found = true;
+        for (const auto& [cls, at, mode] : std::vector<std::tuple<std::string, uint32_t, uint32_t>>{{"14basic_ofstream", 8, 16}, {"14basic_ifstream", 8, 8}, {"13basic_fstream", 12, 8 | 16}}) {
+            const uint32_t s = c.mem(256);
+            c.u(("__ZNSt" + cls + t + "C1EPKcSt13_Ios_Openmode").c_str(), {s, path, mode});
+            const auto open = [&] { return c.u(("__ZNKSt13basic_filebuf" + t + "7is_openEv").c_str(), {s + at}) & 0xFF; };
+            const bool is = open() == 1, buffer = c.u(("__ZNKSt" + cls + t + "5rdbufEv").c_str(), {s}) == s + at;
+            c.u(("__ZNSt" + cls + t + "5closeEv").c_str(), {s});
+            if (!is || !buffer || open()) { std::printf("    %s: open %d, rdbuf %d\n", cls.c_str(), is, buffer); found = false; }
+            c.u(("__ZNSt" + cls + t + "D1Ev").c_str(), {s});
+        }
+        check(found && !c.missing, "is_open() and rdbuf() of ofstream, ifstream and fstream");
+        std::filesystem::remove(p.hostPath(folder + "/stream.txt"));
+        c.missing = false;
+    }
+    {
+        const std::string t = "St11char_traitsIcE", textBuf = "St15basic_stringbufIc" + t + "SaIcEE";
+        const auto input = [&](const char* v, uint32_t mode) {
+            const uint32_t s = c.mem(4), b = c.mem(64), in = c.mem(160);
+            c.u("__ZNSsC1EPKcRKSaIcE", {s, c.text(v), 0});
+            c.u(("__ZN" + textBuf + "C1ERKSsSt13_Ios_Openmode").c_str(), {b, s, mode});
+            c.u(("__ZNSiC1EPSt15basic_streambufIc" + t + "E").c_str(), {in, b});
+            return in;
+        };
+        // [stringbuf.virtuals]: a character that wasn't there can only be put back in a buffer for writing.
+        const auto putBack = [&](uint32_t mode, char letter) {
+            const uint32_t in = input("ab", mode);
+            c.u("__ZNSi3getEv", {in});
+            c.u("__ZNSi7putbackEc", {in, uint32_t(letter)});
+            const bool bad = m.read<uint32_t>(in + 8 + 20) & 1;
+            return bad ? std::string("bad") : std::string(1, char(c.u("__ZNSi3getEv", {in})));
+        };
+        check(putBack(8, 'a') == "a" && putBack(8, 'z') == "bad" && putBack(8 | 16, 'z') == "z" && !c.missing, "putback of another character needs a buffer for writing");
+
+        const uint32_t in = input("ab", 8);
+        const auto before = p.heap().stats();
+        const uint32_t cell = c.u("__ZNSt8ios_base13_M_grow_wordsEib", {in + 8, 40, 1});
+        m.write<uint32_t>(cell + 4, 7);
+        c.u("__ZNSiD1Ev", {in});
+        c.u("__ZNSt8ios_baseD2Ev", {in + 8});
+        const uint32_t alone = c.mem(136);
+        c.u("__ZNSt8ios_baseC2Ev", {alone});
+        c.u("__ZNSt8ios_base13_M_grow_wordsEib", {alone, 40, 1});
+        c.u("__ZNSt9basic_iosIcSt11char_traitsIcEED0Ev", {alone});   // delete
+        const auto after = p.heap().stats();
+        check(after.liveBlocks == before.liveBlocks && after.badFrees == before.badFrees && !c.missing, "a stream's iword() values go with the stream, once");
+
+        // begin() marks a string as not to be shared; it still has to be freed.
+        const uint32_t s = c.mem(4), w = c.mem(4), wide = c.wide("a wide text"), text = c.text("a text longer than any inline buffer");
+        const auto blocks = p.heap().stats().liveBlocks;
+        c.u("__ZNSsC1EPKcRKSaIcE", {s, text, 0});
+        c.u("__ZNSs5beginEv", {s});
+        c.u("__ZNSsD1Ev", {s});
+        c.u("__ZNSbIwSt11char_traitsIwESaIwEEC1EPKwRKS1_", {w, wide, 0});
+        c.u("__ZNSbIwSt11char_traitsIwESaIwEE5beginEv", {w});
+        c.u("__ZNSbIwSt11char_traitsIwESaIwEED1Ev", {w});
+        check(p.heap().stats().liveBlocks == blocks && !c.missing, "a std::string that was looked at with begin() is freed too");
+        c.missing = false;
+    }
+    {
+        const uint32_t made = p.registerHostFunction("test ctor 2", [](Ctx&) {});
+        const uint32_t array = c.u("___cxa_vec_new", {3, 12, 8, made, 0});
+        check(m.read<uint32_t>(array - 8) == 12 && m.read<uint32_t>(array - 4) == 3 && !c.missing, "new[] keeps the size of one element in front of the count, as ARM's C++ rules say");
+        std::string said;
+        try { c.u("__ZSt18__throw_bad_typeidv", {c.text("left in r0")}); } catch (const std::exception& e) { said = e.what(); }
+        check(said.find("bad_typeid") != std::string::npos && said.find("left in r0") == std::string::npos && !c.missing, "std::bad_typeid has no text of its own to read");
+
+        const uint32_t q = c.mem(4);
+        std::vector<uint32_t> a;
+        Libc::push(a, 1.7e308); Libc::push(a, 1e308); a.push_back(q);
+        const uint64_t r = c.call("_remquo", a);
+        double rem; std::memcpy(&rem, &r, 8);
+        check(rem == std::remainder(1.7e308, 1e308) && m.read<int32_t>(q) == 2 && !c.missing, "remquo of the largest numbers");
+
+        const uint32_t id = c.mem(16);
+        c.u("_uuid_generate_time", {id});
+        const auto big = [&](uint32_t at, uint32_t n) { uint64_t v = 0; for (uint32_t k = 0; k < n; ++k) v = v << 8 | m.read<uint8_t>(id + at + k); return v; };
+        const int64_t ticks = int64_t((big(6, 2) & 0xFFF) << 48 | big(4, 2) << 32 | big(0, 4)) - 0x01B21DD213814000ll;
+        check(std::llabs(ticks - int64_t(p.wallNowNs() / 100)) < 20000000 && !c.missing, "uuid_generate_time tells the session's time");
         c.missing = false;
     }
 }

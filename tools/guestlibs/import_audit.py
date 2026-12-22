@@ -536,7 +536,7 @@ def scan_hvm_registrations(repo_root: Path) -> dict[str, dict[str, str]]:
         r'supportDef<&\s*([A-Za-z0-9_:]+)\s*>\(\s*p\s*,\s*"([^"]+)"\s*,\s*SupportStatus::(Real|Approx|Stub|Unavailable)\s*,\s*"([^"]*)"'
     )
     # 3b. Match R(fn, "name", "why") / A(...) and CLASS_L(type, "name") (LibcExtra.cpp)
-    macro_re = re.compile(r'\b([RA])\(\s*([A-Za-z0-9_]+)(?:<\d+>)?\s*,\s*"([a-z0-9_]+)"\s*,\s*"([^"]*)"\s*\)')
+    macro_re = re.compile(r'\b([RA])\(\s*([A-Za-z0-9_]+)(?:<\d+>)?\s*,\s*"([A-Za-z0-9_]+)"\s*,\s*"([^"]*)"\s*\)')
     class_macro_re = re.compile(r'\bCLASS_L\(\s*\d+\s*,\s*"([a-z]+)"\s*\)')
     # 4. Match p.defineData("_sym", ...) or p.defineDataBlock("_sym", ...)
     data_re = re.compile(r'p\.defineData(?:Block)?\(\s*"([^"]+)"')

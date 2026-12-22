@@ -8,6 +8,9 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
+#if !defined(__APPLE__)
+#include <stdio_ext.h>
+#endif
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -24,7 +27,7 @@ struct Stdio {
     explicit Stdio(Process& p) : proc(p) {}
     Process& proc;
     std::mutex mu;
-    struct File { std::FILE* f = nullptr; int stream = 0; /*1 stdout 2 stderr*/ std::string pending; std::string unget; /* pushed-back bytes, the last one read first */ bool eof = false; uint64_t fileHandle = 0; int64_t bytesRead = 0; };
+    struct File { std::FILE* f = nullptr; int stream = 0; /*1 stdout 2 stderr*/ std::string pending; std::string unget; /* pushed-back bytes, the last one read first */ bool eof = false; uint64_t fileHandle = 0; int64_t bytesRead = 0; uint32_t line = 0; /* fgetln's { char*, capacity } */ };
     std::unordered_map<uint32_t, File> files;
     uint32_t sF = 0;   // __sF[3]
 
@@ -191,8 +194,10 @@ int32_t f_fclose(Ctx& x, GuestPtr fp) {
     if (f->stream) { S(x).flush(*f); return 0; }
     if (f->f) x.proc.recordFileClose(f->fileHandle);
     const int r = f->f ? std::fclose(f->f) : 0;
+    const uint32_t line = f->line;
     S(x).files.erase(fp);
     lk.unlock();
+    if (line) { x.proc.heap().free(x.mem.read<uint32_t>(line)); x.proc.heap().free(line); }
     x.proc.heap().free(fp);
     return r;
 }
@@ -549,6 +554,7 @@ int32_t f_vfscanf(Ctx& x, GuestPtr fp, GuestPtr fmt, VaList ap) { FileSource src
 // Formatted text straight to a file descriptor, through write() so that stdout and stderr reach the log.
 int32_t writeText(Ctx& x, int32_t fd, const std::string& s) {
     const uint32_t buf = x.proc.allocCString(s);
+    if (!buf) { setErrno(x, ENOMEM); return -1; }
     const int32_t n = int32_t(x.proc.callGuest(x.cpu, *x.proc.lookupSymbol("_write"), {uint32_t(fd), buf, uint32_t(s.size())}));
     x.proc.heap().free(buf);
     return n;
@@ -575,11 +581,16 @@ int32_t f_getdelim(Ctx& x, GuestPtr linep, GuestPtr capp, int32_t delim, GuestPt
     return int32_t(text.size());
 }
 int32_t f_getline(Ctx& x, GuestPtr linep, GuestPtr capp, GuestPtr fp) { return f_getdelim(x, linep, capp, '\n', fp); }
-// char* fgetln(FILE*, size_t* length): a line without a NUL, valid until the next call.
+// char* fgetln(FILE*, size_t* length): a line without a NUL, valid until the next call for the same file.
 uint32_t f_fgetln(Ctx& x, GuestPtr fp, GuestPtr lenp) {
-    static const char key = 0;
-    uint32_t& cell = x.proc.processSlot(&key);   // { line, capacity }
-    if (!cell) cell = x.proc.heap().allocZeroed(8);
+    uint32_t cell = 0;
+    {
+        std::lock_guard<std::mutex> lk(S(x).mu);
+        auto* f = S(x).get(fp);
+        if (f && !f->line) f->line = x.proc.heap().allocZeroed(8);
+        if (f) cell = f->line;
+    }
+    if (!cell) { if (lenp) x.mem.write<uint32_t>(lenp, 0); return 0; }
     const int32_t n = f_getdelim(x, cell, cell + 4, '\n', fp);
     if (lenp) x.mem.write<uint32_t>(lenp, n < 0 ? 0 : uint32_t(n));
     return n < 0 ? 0 : x.mem.read<uint32_t>(cell);
@@ -599,12 +610,26 @@ int32_t f_fpurge(Ctx& x, GuestPtr fp) {
     if (!f) return -1;
     f->unget.clear();
     f->pending.clear();
+#if defined(__APPLE__)
+    if (f->f) ::fpurge(f->f);
+#else
+    if (f->f) ::__fpurge(f->f);
+#endif
     return 0;
 }
 // Wide output: one byte per character, as the wide printf family above.
-int32_t f_fputwc(Ctx& x, uint32_t c, GuestPtr fp) { const char ch = c < 0x80 ? char(c) : '?'; return S(x).write(fp, &ch, 1) ? int32_t(c) : -1; }
+// In the C locale, which is the one there is, a character is one byte; one past 0xFF can't be written.
+int32_t f_fputwc(Ctx& x, uint32_t c, GuestPtr fp) {
+    if (c > 0xFF) { setErrno(x, 92 /* Darwin EILSEQ */); return -1; }
+    const char ch = char(c);
+    return S(x).write(fp, &ch, 1) ? int32_t(c) : -1;
+}
+int32_t f_ungetwc(Ctx& x, int32_t c, GuestPtr fp) { return uint32_t(c) > 0xFF ? -1 : f_ungetc(x, c, fp); }
 int32_t f_putwchar(Ctx& x, uint32_t c) { return f_fputwc(x, c, S(x).sF + kFileSize); }
-int32_t f_fputws(Ctx& x, GuestPtr s, GuestPtr fp) { return outString(x, fp, readWString(x, s)) < 0 ? -1 : 0; }
+int32_t f_fputws(Ctx& x, GuestPtr s, GuestPtr fp) {
+    for (uint32_t c; (c = x.mem.read<uint32_t>(s)); s += 4) if (f_fputwc(x, c, fp) < 0) return -1;
+    return 0;
+}
 uint32_t f_fgetws(Ctx& x, GuestPtr buf, int32_t n, GuestPtr fp) {
     int32_t i = 0;
     while (i < n - 1) {
@@ -739,7 +764,7 @@ void registerLibcStdio(Process& p) {
     p.def<&f_putchar>("_putchar_unlocked");
     p.def<&f_fgetc>("_fgetwc");
     p.def<&f_fgetc>("_getwc");
-    p.def<&f_ungetc>("_ungetwc");
+    p.def<&f_ungetwc>("_ungetwc");
     p.def<&f_fputwc>("_fputwc");
     p.def<&f_fputwc>("_putwc");
     p.def<&f_putwchar>("_putwchar");
