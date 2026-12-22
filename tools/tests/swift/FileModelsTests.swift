@@ -194,6 +194,19 @@ struct FileModelsTests {
         check(saved == ["level 5", "level 6", "level 7", "level 8", "level 9"], "and they are the newest: \(saved)")
         try automatic().first { (try? String(contentsOf: $0.url.appendingPathComponent("Documents/game.sav"), encoding: .utf8)) == "level 7" }!.restore(home: played)
         check(try String(contentsOf: played.appendingPathComponent("Documents/game.sav"), encoding: .utf8) == "level 7", "one can be put back")
+        // The player's own backups never make room, whatever the player calls them.
+        let own = try SaveBackup.create(home: played, label: "Mine")
+        let refused: Bool
+        do { try own.rename(to: " Automatic "); refused = false } catch { refused = true }
+        check(refused && SaveBackup.all(home: played).contains { $0.name == "Mine" }, "the player's own backup can't be called Automatic, which would let it be deleted")
+        try automatic().last!.rename(to: "Level 4")
+        try automatic().last!.rename(to: "Automatic")
+        for day in 11...17 {
+            try Data("level \(day)".utf8).write(to: played.appendingPathComponent("Documents/game.sav"))
+            try SaveBackup.automatic(home: played)
+        }
+        check(Set(SaveBackup.all(home: played).map(\.name)).isSuperset(of: ["Mine", "Level 4"]) && automatic().count == SaveBackup.automaticCount,
+              "the player's own and a renamed automatic one stay")
 
         print("file model tests passed: \(checks) checks")
     }

@@ -231,8 +231,17 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
         try SaveSnapshotStore.restore(snapshot: url, home: home)
     }
 
+    struct ReservedName: LocalizedError {
+        var errorDescription: String? {
+            "HydrogenVM uses the name \u{201C}\(SaveBackup.automaticLabel)\u{201D} for backups it deletes again when newer ones are made. Choose another name, so this one is kept."
+        }
+    }
+
     func rename(to label: String) throws {
-        let name = Self.folderName(label: try FileChanges.checked(label), date: created)
+        let label = try FileChanges.checked(label)
+        // Automatic backups are known by their name, and the oldest of them are deleted.
+        guard label != Self.automaticLabel || isAutomatic else { throw ReservedName() }
+        let name = Self.folderName(label: label, date: created)
         try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true))
     }
 
