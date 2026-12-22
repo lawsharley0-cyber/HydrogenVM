@@ -91,14 +91,14 @@ struct ModTests {
         let before = original()
         check(before.count == 9, "the made-up game is complete")
 
-        let store = ModStore(home: home, bundle: bundle)
+        let store = ModStore(home: home, bundle: bundle, gameID: "com.example.game", gameVersion: "1.4")
         var number = 0
         func add(_ files: [File], name: String = "mod", comment: String = "") throws -> (mod: Mod, skipped: Int) {
             number += 1
             let url = top.appendingPathComponent("zips/\(number)/\(name).zip")
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try zip(files, comment: comment).write(to: url)
-            return try store.add(url, gameID: "com.example.game", gameVersion: "1.4")
+            return try store.add(url)
         }
         func json(_ text: String) -> File { File(path: "mod.json", data: Data(text.utf8)) }
         let night = File(path: "sky.png", data: Data("night".utf8))
@@ -114,7 +114,7 @@ struct ModTests {
                   "program file \(path)")
         }
         let named = json(#"{"name": "Night", "author": "someone", "version": "2", "game": {"id": "com.example.game"}}"#)
-        for path in ["info.PLIST", "GAME", "extra.dylib", "lib/x.so", "classes2.DEX", "base.apk", "Frameworks/a.png", "_CodeSignature/CodeResources"] {
+        for path in ["info.PLIST", "GAME", "HELPER", "extra.dylib", "lib/x.so", "classes2.DEX", "base.apk", "Frameworks/a.png", "_CodeSignature/CodeResources"] {
             check(error { _ = try add([named, File(path: path, data: Data("x".utf8))]) } == .program(path), "a mod for this game can't add \(path)")
         }
         for magic: [UInt8] in [[0xCE, 0xFA, 0xED, 0xFE], [0xCF, 0xFA, 0xED, 0xFE], [0xCA, 0xFE, 0xBA, 0xBE], [0x7F, 0x45, 0x4C, 0x46], [0x64, 0x65, 0x78, 0x0A]] {
@@ -133,6 +133,7 @@ struct ModTests {
         check(error { _ = try add([File(path: "sky.png", data: long, deflate: true, size: 200_000)]) } == .damaged, "less data than promised")
         check(error { _ = try add([File(path: "sky.png", data: long, deflate: true, size: 600 << 20)]) } == .tooLarge, "a huge file")
         check(error { _ = try add((0..<5).map { File(path: "\($0).png", size: 450 << 20) }) } == .tooLarge, "too much altogether")
+        check(error { _ = try add([File(path: "sky.png", data: long, size: 10)]) } == .damaged, "an unpacked file that is longer than promised")
         check(error { _ = try add([File(path: "sky.png", data: long, crc: 1)]) } == .damaged, "a wrong checksum")
         check(error { _ = try add([File(path: "sky.png", data: long, encrypted: true)]) } == .damaged, "an encrypted file")
         // Cut or changed anywhere, a .zip is read or refused, never a crash.
@@ -170,27 +171,50 @@ struct ModTests {
         check(ModStore.files(in: store.package(full)) == ["New/extra.png", "sky.png"], "and says where its files are; it may add new ones")
 
         // MARK: On, off, order
+        /// What the game would start from right now. Every change makes a new copy.
+        func now() -> ModStore.Launch { guard let launch = store.launch else { print("FAILED: the copy should start"); exit(1) }; return launch }
+        func modded(_ path: String) -> String? { text(now().bundle.appendingPathComponent(path)) }
+        func progress() -> String? { text(store.moddedHome.appendingPathComponent("Documents/game.sav")) }
+        func copies() -> Int { ((try? fm.contentsOfDirectory(atPath: home.appendingPathComponent("Mods/games").path)) ?? []).count }
         try store.setOn(true, first.mod)
-        guard let launch = store.launch else { check(false, "a mod that is on starts the copy"); return }
-        check(launch.bundle.lastPathComponent == "My Game.app" && launch.bundle.path != bundle.path, "the copy has the game's name")
-        check(text(launch.bundle.appendingPathComponent("sky.png")) == "night", "with the mod's file")
-        check(try Data(contentsOf: launch.bundle.appendingPathComponent("Game")) == code, "and the game's own program")
-        check(text(launch.home.appendingPathComponent("Documents/game.sav")) == "level 7", "it starts from the player's save")
-        check(text(launch.home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/main.obb")) == "big", "an Android game's data is there")
-        try Data("level 9".utf8).write(to: launch.home.appendingPathComponent("Documents/game.sav"))
+        check(now().bundle.lastPathComponent == "My Game.app" && now().bundle.path != bundle.path, "the copy has the game's name")
+        check(now().mods == ["Night sky"], "and says which mods are in it")
+        check(modded("sky.png") == "night", "with the mod's file")
+        check(try Data(contentsOf: now().bundle.appendingPathComponent("Game")) == code, "and the game's own program")
+        check(progress() == "level 7", "it starts from the player's save")
+        check(text(now().home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/main.obb")) == "big", "an Android game's data is there")
+        try Data("level 9".utf8).write(to: store.moddedHome.appendingPathComponent("Documents/game.sav"))
         try store.setOn(true, full)
-        check(text(launch.bundle.appendingPathComponent("sky.png")) == "dusk", "of two mods the lower one wins")
+        check(modded("sky.png") == "dusk", "of two mods the lower one wins")
         check(store.conflicts().map(\.path) == ["sky.png"] && store.conflicts()[0].mods == ["Night sky", "Dusk"], "and the app can say so")
         try store.move(full, by: -1)
-        check(text(launch.bundle.appendingPathComponent("sky.png")) == "night", "the order can be changed")
-        check(text(launch.bundle.appendingPathComponent("New/extra.png")) == "new", "both stay on")
+        check(modded("sky.png") == "night" && now().mods == ["Dusk", "Night sky"], "the order can be changed")
+        check(modded("New/extra.png") == "new", "both stay on")
         try store.move(full, by: -1)
         check(store.mods.map(\.info.name) == ["Dusk", "Night sky"], "the first can't move further up")
+
+        // MARK: A change while a game starts or runs
+        let playing = now()
+        ModStore.started(playing)
         try store.setOn(false, full)
-        check(!fm.fileExists(atPath: launch.bundle.appendingPathComponent("New/extra.png").path), "a mod that is off leaves nothing")
-        check(text(launch.home.appendingPathComponent("Documents/game.sav")) == "level 9", "progress made with mods stays")
+        try store.setOn(true, full)
+        try store.setOn(false, full)
+        store.removeOldCopies()
+        check(text(playing.bundle.appendingPathComponent("New/extra.png")) == "new", "the copy a game runs from stays, whatever is changed meanwhile")
+        check(modded("New/extra.png") == nil, "a mod that is off leaves nothing")
+        ModStore.started(nil)
+        store.removeOldCopies()
+        check(copies() == 1 && modded("sky.png") == "night", "afterwards only the copy in use is left")
+        for _ in 0..<20 {   // two pages of the same game
+            DispatchQueue.concurrentPerform(iterations: 2) { try? store.setOn($0 == 0, $0 == 0 ? full : first.mod) }
+            check(now().mods == ["Dusk"] && modded("sky.png") == "dusk", "two changes at once both count")
+            DispatchQueue.concurrentPerform(iterations: 2) { try? store.setOn($0 == 1, $0 == 0 ? full : first.mod) }
+            check(now().mods == ["Night sky"] && modded("sky.png") == "night", "whichever comes first")
+        }
+        check(progress() == "level 9", "progress made with mods stays")
         try store.resetSave()
-        check(text(launch.home.appendingPathComponent("Documents/game.sav")) == "level 7", "until the player starts it over")
+        check(progress() == "level 7", "until the player starts it over")
+        check(text(store.moddedHome.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/main.obb")) == "big", "with the Android game's data")
         check(original() == before, "the game and its save are byte for byte the same")
 
         // MARK: A game update, and a copy that can't be made
@@ -204,20 +228,72 @@ struct ModTests {
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: edit == "level 1" ? 1_800_000_100 : 1_800_000_200)], ofItemAtPath: level.path)
             check(store.launch == nil && store.needsRebuild, "after \(what) the old copy is not started")
             try store.rebuild()
-            check(store.launch.flatMap { text($0.bundle.appendingPathComponent("level.dat")) } == edit, "and applying the mods again takes \(what) along")
+            check(modded("level.dat") == edit, "and applying the mods again takes \(what) along")
         }
         try fm.removeItem(at: level)
         check(store.needsRebuild, "a removed file counts too")
         try store.rebuild()
+        try store.setOn(true, full)
+        let update = ModStore(home: home, bundle: bundle, gameID: "com.example.game", gameVersion: "1.5")
+        try put("My Game.app/level.dat", Data("1.5".utf8))
+        check(error { try update.rebuild() } == .outdated("Dusk"), "a mod for 1.4 is not applied to 1.5")
+        try update.setOn(false, full)
+        check(now().mods == ["Night sky"], "and the others work once it is off")
+        try put("My Game.app/New/extra.png", code)
+        check(error { try store.setOn(true, full) } == .outdated("Dusk"), "nor may it replace what is a program since the update")
+        try fm.removeItem(at: bundle.appendingPathComponent("New"))
+        try fm.removeItem(at: level)
+        try store.rebuild()
+
+        /// What doesn't work leaves everything as it was.
+        func fails(_ what: String, _ expected: ModError? = nil, _ work: () throws -> Void) {
+            let list = store.mods, copy = store.launch?.bundle, save = progress()
+            var thrown: Error?
+            do { try work() } catch { thrown = error }
+            check(thrown != nil && (expected == nil || thrown as? ModError == expected), "\(what) is refused: \(String(describing: thrown))")
+            check(store.mods == list && store.launch?.bundle == copy && progress() == save, "and after \(what) the mods, the copy and its save are as they were")
+        }
         try fm.createSymbolicLink(at: bundle.appendingPathComponent("Out"), withDestinationURL: home.appendingPathComponent("Documents"))
-        let sneaky = try add([named, File(path: "Out/game.sav", data: Data("owned".utf8))]).mod
-        let list = store.mods
-        check(error { try store.setOn(true, sneaky) } == .unsafePath("Out/game.sav"), "a link in the game can't lead a mod out of the copy")
-        check(store.mods == list && store.launch != nil, "and the mods are as they were")
-        try fm.removeItem(at: bundle.appendingPathComponent("Out"))
-        try store.remove(sneaky)
+        try fm.createSymbolicLink(atPath: bundle.appendingPathComponent("In").path, withDestinationPath: ".")
+        try store.rebuild()
+        for path in ["Out/game.sav", "Out/New/game.sav", "In/Game"] {
+            let sneaky = try add([named, File(path: path, data: Data("owned".utf8))]).mod
+            fails("a mod that follows a link in the game (\(path))", .unsafePath(path)) { try store.setOn(true, sneaky) }
+            try store.remove(sneaky)
+        }
+        check(!fm.fileExists(atPath: home.appendingPathComponent("Documents/New").path), "not even a folder is made outside")
+        for name in ["Out", "In"] { try fm.removeItem(at: bundle.appendingPathComponent(name)) }
+        try store.rebuild()
+        let blocked = try add([named, File(path: "sky.png/x.png", data: Data("x".utf8))]).mod
+        fails("a file in the place of a folder") { try store.setOn(true, blocked) }
+        try store.remove(blocked)
+        if geteuid() != 0 {   // nothing is unreadable for root
+            let obb = home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/main.obb"), folder = home.appendingPathComponent("Mods")
+            func locked(_ url: URL, _ work: () throws -> Void) throws {
+                let mode = try fm.attributesOfItem(atPath: url.path)[.posixPermissions]!
+                try fm.setAttributes([.posixPermissions: url == obb ? 0 : 0o500], ofItemAtPath: url.path)
+                defer { try? fm.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path) }
+                try work()
+            }
+            try Data("level 8".utf8).write(to: store.moddedHome.appendingPathComponent("Documents/game.sav"))
+            try locked(folder) { fails("a list that can't be written") { try store.setOn(true, full) } }
+            try locked(obb) { fails("starting over without the game's data") { try store.resetSave() } }
+            check(progress() == "level 8", "so the old progress isn't lost for nothing")
+            try store.setOn(false, first.mod)
+            try fm.removeItem(at: store.moddedHome)
+            try locked(obb) { fails("a first start without the game's data") { try store.setOn(true, first.mod) } }
+            check(!fm.fileExists(atPath: store.moddedHome.path), "and no half-made save is left for the next try")
+            try store.setOn(true, first.mod)
+            check(progress() == "level 7", "which works")
+        }
+        try fm.removeItem(at: store.moddedHome)
+        check(store.launch == nil && store.needsRebuild, "without its own save the copy is not started")
+        try store.rebuild()
+        check(progress() == "level 7", "applying the mods again makes one")
+
         try store.remove(first.mod)
-        check(store.launch == nil && !fm.fileExists(atPath: home.appendingPathComponent("Mods/game").path), "with no mod on, the copy is gone")
+        store.removeOldCopies()
+        check(store.launch == nil && copies() == 0, "with no mod on, the copy is gone")
         check(original() == before, "and the original is still the same")
         check(try fm.contentsOfDirectory(atPath: home.appendingPathComponent("Mods").path).allSatisfy { !$0.hasPrefix(".") }, "no half-made copies are left")
 

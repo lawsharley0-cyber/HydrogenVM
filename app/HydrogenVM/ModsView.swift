@@ -162,6 +162,10 @@ private struct ModsWorking: View {
     }
 }
 
+extension InstalledApp {
+    var modStore: ModStore { ModStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier, gameVersion: info.version) }
+}
+
 /// The list as shown, and the work behind it: copying a game can take a moment, so it is never done
 /// on the main thread.
 @MainActor
@@ -170,8 +174,6 @@ final class ModsModel {
     struct Message { let title: String; let text: String }
 
     private let store: ModStore
-    private let gameID: String
-    private let gameVersion: String
     private(set) var mods: [Mod] = []
     private(set) var conflicts: [(path: String, mods: [String])] = []
     private(set) var needsRebuild = false
@@ -180,9 +182,7 @@ final class ModsModel {
     var message: Message?
 
     init(app: InstalledApp) {
-        store = ModStore(home: app.dataDir, bundle: app.bundleDir)
-        gameID = app.info.bundleIdentifier
-        gameVersion = app.info.version
+        store = app.modStore
     }
 
     func reload() {
@@ -206,11 +206,11 @@ final class ModsModel {
     }
 
     func add(_ url: URL) {
-        let store = store, id = gameID, version = gameVersion
+        let store = store
         perform("Checking the mod…", failure: "This mod can't be added") {
             let allowed = url.startAccessingSecurityScopedResource()
             defer { if allowed { url.stopAccessingSecurityScopedResource() } }
-            let added = try store.add(url, gameID: id, gameVersion: version)
+            let added = try store.add(url)
             do { try store.setOn(true, added.mod) } catch {
                 return Message(title: "Added, but not switched on", text: error.localizedDescription)
             }

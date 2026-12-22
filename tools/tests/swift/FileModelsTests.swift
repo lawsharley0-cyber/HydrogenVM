@@ -165,7 +165,7 @@ struct FileModelsTests {
             try Data(text.utf8).write(to: url)
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000.25 + day * 86400)], ofItemAtPath: url.path)
         }
-        func automatic() -> [SaveBackup] { SaveBackup.all(home: played).filter(\.isAutomatic) }
+        func automatic() -> [SaveBackup] { SaveBackup.automaticOnes(home: played) }
         check(try SaveBackup.automatic(home: played) == nil, "a game that was never played needs no backup")
         try save("Library/HydrogenVM/last-session.hvmrec", "recording", day: 0)
         try save("Library/Caches/pictures/a.png", "cache", day: 0)
@@ -175,6 +175,7 @@ struct FileModelsTests {
         let first = try SaveBackup.automatic(home: played)
         check(first?.name == "Automatic", "the first session with a save makes a backup")
         check(!fm.fileExists(atPath: first!.url.appendingPathComponent("Library/HydrogenVM").path), "without the emulator's recordings")
+        check(try fm.contentsOfDirectory(atPath: first!.url.appendingPathComponent("Library/Caches").path) == ["sdcard"], "and without the game's caches")
         check(try SaveBackup.automatic(home: played) == nil, "an unchanged save is not copied again")
         try first!.delete()
         check(try SaveBackup.automatic(home: played) != nil, "but it is when the player deleted that backup")
@@ -194,19 +195,27 @@ struct FileModelsTests {
         check(saved == ["level 5", "level 6", "level 7", "level 8", "level 9"], "and they are the newest: \(saved)")
         try automatic().first { (try? String(contentsOf: $0.url.appendingPathComponent("Documents/game.sav"), encoding: .utf8)) == "level 7" }!.restore(home: played)
         check(try String(contentsOf: played.appendingPathComponent("Documents/game.sav"), encoding: .utf8) == "level 7", "one can be put back")
+        check(try String(contentsOf: played.appendingPathComponent("Library/HydrogenVM/last-session.hvmrec"), encoding: .utf8) == "another recording"
+              && fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/pictures/b.png").path), "and what it left out stays as it is")
+        // A backup with caches brings those back, and nothing newer.
+        try save("Library/Caches/pictures/c.png", "newer", day: 1)
+        try save("Library/Caches/newer/d.png", "newer", day: 1)
+        try mine.restore(home: played)
+        check(try fm.contentsOfDirectory(atPath: played.appendingPathComponent("Library/Caches/pictures").path).sorted() == ["a.png", "b.png"]
+              && !fm.fileExists(atPath: played.appendingPathComponent("Library/Caches/newer").path), "a backup's own caches replace the present ones")
         // The player's own backups never make room, whatever the player calls them.
-        let own = try SaveBackup.create(home: played, label: "Mine")
-        let refused: Bool
-        do { try own.rename(to: " Automatic "); refused = false } catch { refused = true }
-        check(refused && SaveBackup.all(home: played).contains { $0.name == "Mine" }, "the player's own backup can't be called Automatic, which would let it be deleted")
+        try fm.setAttributes([.creationDate: Date(timeIntervalSince1970: 1), .modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: SaveBackup.create(home: played, label: "Automatic").url.path)
+        try SaveBackup.create(home: played, label: "Mine").rename(to: " Automatic ")
         try automatic().last!.rename(to: "Level 4")
         try automatic().last!.rename(to: "Automatic")
+        let own = Set(SaveBackup.all(home: played).map(\.url)).subtracting(automatic().map(\.url))
         for day in 11...17 {
             try Data("level \(day)".utf8).write(to: played.appendingPathComponent("Documents/game.sav"))
             try SaveBackup.automatic(home: played)
         }
-        check(Set(SaveBackup.all(home: played).map(\.name)).isSuperset(of: ["Mine", "Level 4"]) && automatic().count == SaveBackup.automaticCount,
-              "the player's own and a renamed automatic one stay")
+        check(own.filter { SaveBackup(url: $0, created: Date()).name == "Automatic" }.count == 3 && own.allSatisfy { fm.fileExists(atPath: $0.path) },
+              "the player's own stay, also those called Automatic, and so do renamed automatic ones")
+        check(automatic().count == SaveBackup.automaticCount, "the automatic ones are still counted")
 
         print("file model tests passed: \(checks) checks")
     }

@@ -181,43 +181,51 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
 
     static let automaticKey = "saves.autoBackup"
     static var automaticIsOn: Bool { UserDefaults.standard.object(forKey: automaticKey) as? Bool ?? true }
-    static let automaticLabel = "Automatic"
     /// How many automatic backups a game keeps. The player's own are never deleted for them.
     static let automaticCount = 5
-    var isAutomatic: Bool { name == Self.automaticLabel }
 
-    /// What the save looked like when the last automatic backup was made, and that backup's folder.
-    private struct LastAutomatic: Codable { var folder: String; var stamps: [String: String] }
+    /// The folders of the backups the app made by itself, newest last, and what the save looked like then.
+    private struct AutomaticRecord: Codable { var folders: [String] = []; var stamps: [String: String] = [:] }
+    private static func recordFile(_ home: URL) -> URL { folder(home: home).appendingPathComponent(".automatic.json") }
+    private static func record(_ home: URL) -> AutomaticRecord {
+        (try? JSONDecoder().decode(AutomaticRecord.self, from: Data(contentsOf: recordFile(home)))) ?? AutomaticRecord()
+    }
+
+    /// The backups the app made by itself, newest first: the only ones it may delete. They are known by the app's
+    /// own record, never by their name, which the player can give to any backup. Renaming one makes it the player's.
+    static func automaticOnes(home: URL) -> [SaveBackup] {
+        let folders = Set(record(home).folders)
+        return all(home: home).filter { folders.contains($0.url.lastPathComponent) }
+    }
 
     /// Before a game starts: a backup of its save, unless the last automatic one holds exactly this
     /// save or there is nothing to save yet. The oldest automatic ones make room afterwards, so a
     /// failed copy never costs an older backup.
     @discardableResult
     static func automatic(home: URL) throws -> SaveBackup? {
-        let now = saveStamps(home)
+        let notSaved = SaveSnapshotStore.notSaved(home: home)
+        let now = saveStamps(home, leavingOut: notSaved)
         guard !now.isEmpty else { return nil }
-        let backups = all(home: home).filter(\.isAutomatic)
-        let record = folder(home: home).appendingPathComponent(".last-automatic.json")
-        if let last = try? JSONDecoder().decode(LastAutomatic.self, from: Data(contentsOf: record)), last.stamps == now,
-           backups.contains(where: { $0.url.lastPathComponent == last.folder }) { return nil }
-        let made = try create(home: home, label: automaticLabel)
-        // The emulator's own recording and code cache are large and no part of the save.
-        try? FileManager.default.removeItem(at: made.url.appendingPathComponent("Library/HydrogenVM"))
-        try? JSONEncoder().encode(LastAutomatic(folder: made.url.lastPathComponent, stamps: now)).write(to: record, options: .atomic)
+        let last = record(home), backups = automaticOnes(home: home)
+        if last.stamps == now, backups.contains(where: { $0.url.lastPathComponent == last.folders.last }) { return nil }
+        let made = SaveBackup(url: folder(home: home).appendingPathComponent(folderName(label: "Automatic"), isDirectory: true), created: Date())
+        try SaveSnapshotStore.create(home: home, destination: made.url, leavingOut: notSaved)
+        do {
+            let folders = backups.reversed().map(\.url.lastPathComponent) + [made.url.lastPathComponent]
+            try JSONEncoder().encode(AutomaticRecord(folders: folders, stamps: now)).write(to: recordFile(home), options: .atomic)
+        } catch {
+            try? made.delete()   // one the record doesn't know would stay for ever
+            throw error
+        }
         for old in backups.dropFirst(automaticCount - 1) { try? old.delete() }
         return made
     }
 
     /// Path, size and time of every file that can be part of a save.
-    private static func saveStamps(_ home: URL) -> [String: String] {
+    private static func saveStamps(_ home: URL, leavingOut: Set<String>) -> [String: String] {
         var stamps: [String: String] = [:]
         for root in ["Documents", "Library"] {
-            FolderWalk.files(below: home.appendingPathComponent(root), skipping: { inside in
-                // The emulator's own files, a game's caches, and Android game data are no saves.
-                let path = root + "/" + inside
-                let isCache = path.hasPrefix("Library/Caches/") && path != "Library/Caches/sdcard" && !path.hasPrefix("Library/Caches/sdcard/")
-                return isCache || path == "Library/HydrogenVM" || path == "Library/Caches/sdcard/Android/obb"
-            }) { inside, attributes in
+            FolderWalk.files(below: home.appendingPathComponent(root), skipping: { leavingOut.contains(root + "/" + $0) }) { inside, attributes in
                 let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
                 stamps[root + "/" + inside] = "\(size)/\((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
             }
@@ -231,16 +239,8 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
         try SaveSnapshotStore.restore(snapshot: url, home: home)
     }
 
-    struct ReservedName: LocalizedError {
-        var errorDescription: String? {
-            "HydrogenVM uses the name \u{201C}\(SaveBackup.automaticLabel)\u{201D} for backups it deletes again when newer ones are made. Choose another name, so this one is kept."
-        }
-    }
-
     func rename(to label: String) throws {
         let label = try FileChanges.checked(label)
-        // Automatic backups are known by their name, and the oldest of them are deleted.
-        guard label != Self.automaticLabel || isAutomatic else { throw ReservedName() }
         let name = Self.folderName(label: label, date: created)
         try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true))
     }

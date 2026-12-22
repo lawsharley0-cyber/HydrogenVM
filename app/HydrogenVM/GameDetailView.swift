@@ -62,7 +62,7 @@ struct GameDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(FilesMessages(model: model))
         .task { await model.reload(sizes: false) }
-        .onAppear { modsDetail = Self.modsDetail(ModStore(home: app.dataDir, bundle: app.bundleDir)) }
+        .onAppear { modsDetail = Self.modsDetail(app.modStore) }
         .sheet(isPresented: $makingShortcut) { AddToHomeScreenSheet(app: app) }
         .sheet(isPresented: $configuringController) {
             VirtualControllerConfigSheet(bundleID: app.info.bundleIdentifier, gameTitle: app.title)

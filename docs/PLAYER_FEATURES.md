@@ -127,8 +127,9 @@ it off brings back the original, and the original save is byte-for-byte unchange
 - **Speed control.** The engine reads the time in about 25 files (checked). They have to go through one
   clock first; that is most of the work, and it also helps record and replay. Sound is muted or pitched
   while the speed is not 1x.
-- **Automatic backups.** `SaveSnapshotStore.create` and `restore` exist and already make a safety copy
-  before a restore (checked). This is calling them before a session, keeping the last five, and showing them.
+- **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches, recordings
+  and Android game data, keeps the last five, and never removes a backup the player made or renamed. Restoring
+  one leaves alone whatever it left out. A modded copy's own save has no automatic backup yet.
 - **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution. Not researched yet.
 - **Achievements** need a list per game that someone has to write. Not worth it until the library is steady.
 

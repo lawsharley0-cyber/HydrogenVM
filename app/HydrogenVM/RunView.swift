@@ -163,8 +163,10 @@ final class RunModel {
 
     /// Runs on the game's thread, so it is made outside the main actor. A backup that fails (no storage
     /// left) is no reason not to play: it is only written to the console.
-    private nonisolated static func backUpSave(of home: URL) -> @Sendable () -> Void {
+    private nonisolated static func prepare(_ mods: ModStore, backingUp home: URL?) -> @Sendable () -> Void {
         {
+            mods.removeOldCopies()
+            guard let home else { return }
             do { try SaveBackup.automatic(home: home) }
             catch { console("[backup] automatic backup failed: \(error.localizedDescription)") }
         }
@@ -177,14 +179,15 @@ final class RunModel {
         let fallback = activeFallback ?? Self.compatFallback(for: app.info.bundleIdentifier)
         activeFallback = fallback
         // With mods on, the modded copy of the game runs, with saves of its own.
-        let store = ModStore(home: app.homeURL, bundle: app.bundleDir)
+        let store = app.modStore
         let modded = store.launch
+        ModStore.started(modded)
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
                            homePath: (modded?.home ?? app.homeURL).path(percentEncoded: false))
-        activeMods = modded == nil ? [] : store.mods.filter(\.isOn).map(\.info.name)
+        activeMods = modded?.mods ?? []
         if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
         else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
-        if modded == nil, SaveBackup.automaticIsOn { s.beforeLaunch = Self.backUpSave(of: app.homeURL) }
+        s.beforeLaunch = Self.prepare(store, backingUp: modded == nil && SaveBackup.automaticIsOn ? app.homeURL : nil)
         s.keepGoing = keepGoing
         s.playSession = true
         s.detailedRecording = detailedRecording
@@ -505,7 +508,7 @@ final class RunModel {
         var body = "**App:** \(app.title) \(app.info.version) (`\(app.info.bundleIdentifier)`)\n"
         body += "**Emulator:** `\(HVMSession.emulatorCommit.prefix(12))` · renderer \(session?.useGPU == false ? "software" : "GPU")"
         body += " · \(fps) fps · p95 frame \(String(format: "%.1f", frameTimeP95)) ms\n"
-        body += "**Device:** \(CrashReport.deviceModel), iOS \(UIDevice.current.systemVersion)\n\n"
+        body += "**Device:** \(CrashReport.deviceModel), iOS \(UIDevice.current.systemVersion)\n\(modsLine)\n"
         let full = report.markdown(limit: 200_000)
         let short = report.markdown(limit: 3600 - body.count)
         body += short
@@ -526,7 +529,7 @@ final class RunModel {
         let report = ConsoleReport(lines: log.map { ($0.text, $0.level) })
         var summary = "**App:** \(app.title) \(app.info.version) (`\(app.info.bundleIdentifier)`) · \(app.info.isAndroid ? "Android" : "iOS")\n"
         summary += ProblemReporter.deviceLine + " · renderer \(session?.useGPU == false ? "software" : "GPU")"
-        summary += " · \(fps) fps · p95 frame \(String(format: "%.1f", frameTimeP95)) ms\n\n"
+        summary += " · \(fps) fps · p95 frame \(String(format: "%.1f", frameTimeP95)) ms\n\(modsLine)\n"
         summary += report.markdown(limit: 20_000)
         return ProblemReport(title: "[console] \(app.info.bundleIdentifier): \(report.headline ?? "problem report")",
                              summary: summary,
@@ -534,12 +537,17 @@ final class RunModel {
                                      .init(name: "log.txt", text: logText)])
     }
 
+    /// Which mods are on, for a report. The names are a stranger's, so they are shown as code: nothing in them is a link or a mention.
+    private var modsLine: String {
+        activeMods.isEmpty ? "" : "**Mods:** " + activeMods.map { "`" + $0.filter { !$0.isNewline && $0 != "`" } + "`" }.joined(separator: ", ") + "\n"
+    }
+
     private func sampleMemory() {
         memorySamples.append(["utc": ISO8601DateFormatter().string(from: Date()),
                               "availableBytes": HVMCrashJournal.availableMemory()])
         if memorySamples.count > 120 { memorySamples.removeFirst() }
         let recPath = session?.recordingPath ?? app.homeURL.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
-        let fields: [String: Any] = ["bundleId": app.info.bundleIdentifier, "appVersion": app.info.version,
+        let fields: [String: Any] = ["bundleId": app.info.bundleIdentifier, "appVersion": app.info.version, "mods": activeMods,
                                      "recordingPath": recPath,
                                      "deviceModel": CrashReport.deviceModel,
                                      "iOSVersion": UIDevice.current.systemVersion,

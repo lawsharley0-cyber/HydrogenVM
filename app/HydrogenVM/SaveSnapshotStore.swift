@@ -7,7 +7,15 @@ enum SaveSnapshotStore {
     /// backup and survive a restore and a reset.
     private static let gameData = "Library/Caches/sdcard/Android/obb"
 
-    static func create(home: URL, destination: URL) throws {
+    /// What lies in Documents and Library but is no save: the emulator's own recordings and code cache, the
+    /// game's caches (an Android game's card is in there too, and is a save), and an Android game's data.
+    static func notSaved(home: URL) -> Set<String> {
+        let caches = (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("Library/Caches").path)) ?? []
+        return Set(caches.filter { $0 != "sdcard" }.map { "Library/Caches/" + $0 } + ["Library/HydrogenVM", gameData])
+    }
+
+    /// A copy that is complete the moment it appears at `destination`.
+    static func create(home: URL, destination: URL, leavingOut: Set<String> = [gameData]) throws {
         let fm = FileManager.default
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -17,12 +25,23 @@ enum SaveSnapshotStore {
         for name in roots {
             let source = home.appendingPathComponent(name)
             let target = stage.appendingPathComponent(name)
-            if fm.fileExists(atPath: source.path) { try fm.copyItem(at: source, to: target) }
+            if fm.fileExists(atPath: source.path) { try copy(name, from: home, to: stage, leavingOut: leavingOut) }
             else { try fm.createDirectory(at: target, withIntermediateDirectories: false) }
         }
-        let gameData = stage.appendingPathComponent(gameData)
-        if fm.fileExists(atPath: gameData.path) { try fm.removeItem(at: gameData) }
         try fm.moveItem(at: stage, to: destination)
+    }
+
+    /// Copies `path`. What is left out is never copied, so nothing has to be removed again afterwards.
+    private static func copy(_ path: String, from home: URL, to stage: URL, leavingOut: Set<String>) throws {
+        let fm = FileManager.default
+        let source = home.appendingPathComponent(path), target = stage.appendingPathComponent(path)
+        guard leavingOut.contains(where: { $0.hasPrefix(path + "/") }),
+              try fm.attributesOfItem(atPath: source.path)[.type] as? FileAttributeType == .typeDirectory
+        else { return try fm.copyItem(at: source, to: target) }
+        try fm.createDirectory(at: target, withIntermediateDirectories: false)
+        for name in try fm.contentsOfDirectory(atPath: source.path) where !leavingOut.contains(path + "/" + name) {
+            try copy(path + "/" + name, from: home, to: stage, leavingOut: leavingOut)
+        }
     }
 
     /// Prepare every replacement first. Old folders remain available until all
@@ -39,10 +58,14 @@ enum SaveSnapshotStore {
             guard values.isDirectory == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
             try fm.copyItem(at: source, to: stage.appendingPathComponent("new-" + name))
         }
-        let gameData = home.appendingPathComponent(gameData), kept = stage.appendingPathComponent("new-" + Self.gameData)
-        if fm.fileExists(atPath: gameData.path), !fm.fileExists(atPath: kept.path) {
+        // What the backup left out stays as it is now. A game may keep things in its caches that it can't download again.
+        let caches = (try? fm.contentsOfDirectory(atPath: snapshot.appendingPathComponent("Library/Caches").path)) ?? []
+        let hasCaches = caches.contains { $0 != "sdcard" }
+        for path in notSaved(home: home) where !(hasCaches && path.hasPrefix("Library/Caches/") && path != gameData) {
+            let current = home.appendingPathComponent(path), kept = stage.appendingPathComponent("new-" + path)
+            guard fm.fileExists(atPath: current.path), !fm.fileExists(atPath: kept.path) else { continue }
             try fm.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.copyItem(at: gameData, to: kept)
+            try fm.copyItem(at: current, to: kept)
         }
         var movedOld: [String] = []
         var installed: [String] = []

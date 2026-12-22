@@ -30,7 +30,7 @@ struct ModInfo: Codable, Equatable, Sendable {
 }
 
 enum ModError: LocalizedError, Equatable {
-    case notAZip, damaged, unsafePath(String), tooLarge, program(String), wrongGame(String), wrongVersion(String), nothingFits, tooNew
+    case notAZip, damaged, unsafePath(String), tooLarge, program(String), wrongGame(String), wrongVersion(String), nothingFits, tooNew, outdated(String)
 
     var errorDescription: String? {
         switch self {
@@ -43,6 +43,7 @@ enum ModError: LocalizedError, Equatable {
         case .wrongVersion(let versions): "This mod is for version \(versions) of the game."
         case .nothingFits: "None of the files in this .zip belong to this game."
         case .tooNew: "This mod needs a newer version of HydrogenVM."
+        case .outdated(let name): "\u{201C}\(name)\u{201D} was made for another version of this game. Switch it off to use the other mods."
         }
     }
 }
@@ -95,10 +96,11 @@ struct ZipReader {
 
     /// One file's contents. Never more than the size the directory promised, whatever the data does.
     func contents(_ entry: Entry) throws -> Data {
-        let packed = data.subdata(in: data.startIndex + entry.offset..<data.startIndex + entry.offset + entry.packed)
+        // A view into the file, not a copy: a .zip can claim a large packed size for a tiny file.
+        let packed = data[(data.startIndex + entry.offset)..<(data.startIndex + entry.offset + entry.packed)]
         let result: Data
         switch entry.method {
-        case 0: result = packed
+        case 0 where entry.packed == entry.size: result = packed
         case 8: result = try Self.inflated(packed, size: entry.size)
         default: throw ModError.damaged
         }
@@ -130,7 +132,7 @@ struct ZipReader {
 enum ModPackage {
     /// Checks a .zip against the game and unpacks what fits into `folder`, laid out as in the game's
     /// folder. Nothing is left behind when it throws.
-    static func unpack(_ zip: URL, for bundle: URL, gameID: String, gameVersion: String, into folder: URL) throws -> (info: ModInfo, files: Int, skipped: Int) {
+    static func unpack(_ zip: URL, for bundle: URL, gameID: String, gameVersion: String, into folder: URL) throws -> (info: ModInfo, versions: [String]?, files: Int, skipped: Int) {
         let reader = try ZipReader(url: zip)
         // Extra folders that macOS adds.
         let entries = reader.entries.filter { !$0.path.hasPrefix("__MACOSX/") && !$0.path.hasSuffix(".DS_Store") }
@@ -180,7 +182,7 @@ enum ModPackage {
         let name = manifest.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let info = ModInfo(name: String((name.isEmpty ? zip.deletingPathExtension().lastPathComponent : name).prefix(80)),
                            author: manifest.author.map { String($0.prefix(80)) }, version: manifest.version.map { String($0.prefix(40)) })
-        return (info, plan.count, skipped)
+        return (info, manifest.game?.versions, plan.count, skipped)
     }
 
     private static func checkPath(_ entry: ZipReader.Entry) throws {
@@ -198,11 +200,13 @@ enum ModPackage {
     }
 }
 
-/// Where a mod's file belongs in the game.
-private struct GameFolder {
+/// Where a mod's file belongs in the game, and which files no mod may replace.
+struct GameFolder {
     private let executable: String?
     private let files: Set<String>
     private let byName: [String: [String]]
+    /// The files by their path in lower case: some file systems don't tell "Info.plist" from "info.plist".
+    private let byLowerCase: [String: [String]]
     private let bundle: URL
 
     init(bundle: URL) {
@@ -210,12 +214,14 @@ private struct GameFolder {
         let info = (try? Data(contentsOf: bundle.appendingPathComponent("Info.plist")))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
         executable = info?["CFBundleExecutable"] as? String
-        var files: Set<String> = [], byName: [String: [String]] = [:]
+        var files: Set<String> = [], byName: [String: [String]] = [:], byLowerCase: [String: [String]] = [:]
         FolderWalk.files(below: bundle) { path, _ in
             files.insert(path)
             byName[(path as NSString).lastPathComponent, default: []].append(path)
+            byLowerCase[path.lowercased(), default: []].append(path)
         }
         self.files = files
+        self.byLowerCase = byLowerCase
         self.byName = byName
     }
 
@@ -239,12 +245,13 @@ private struct GameFolder {
 
     /// The program, its libraries and signature, and the file that says what the game is.
     func isProtected(_ path: String) -> Bool {
-        // In lower case: some file systems don't tell "info.plist" from "Info.plist".
         let low = path.lowercased(), ext = (low as NSString).pathExtension
         if low == executable?.lowercased() || ["info.plist", "androidmanifest.xml", "embedded.mobileprovision"].contains(low) { return true }
         if ["dylib", "so", "dex", "jar", "apk"].contains(ext) || low.hasPrefix("_codesignature/") || low.hasPrefix("frameworks/") { return true }
-        guard files.contains(path), let handle = try? FileHandle(forReadingFrom: bundle.appendingPathComponent(path)) else { return false }
-        defer { try? handle.close() }
-        return ModPackage.isProgram((try? handle.read(upToCount: 4)) ?? Data())
+        return (byLowerCase[low] ?? []).contains { file in
+            guard let handle = try? FileHandle(forReadingFrom: bundle.appendingPathComponent(file)) else { return false }
+            defer { try? handle.close() }
+            return ModPackage.isProgram((try? handle.read(upToCount: 4)) ?? Data())
+        }
     }
 }
