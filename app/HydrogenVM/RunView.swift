@@ -740,6 +740,18 @@ final class RunModel {
     }
 }
 
+/// How the in-game controls come and go. A leaving view keeps taking touches until its animation has
+/// fully ended, after it already looks gone, so the first tap after closing the controls never
+/// reached the game.
+private struct PlayerControlsTransition: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .scaleEffect(phase.isIdentity ? 1 : 0.9, anchor: .topTrailing)
+            .opacity(phase.isIdentity ? 1 : 0)
+            .allowsHitTesting(phase.isIdentity)
+    }
+}
+
 struct RunView: View {
     let app: InstalledApp
     let keepGoing: Bool
@@ -1293,7 +1305,7 @@ struct RunView: View {
                         .stroke(.white.opacity(0.2), lineWidth: 1)
                 )
                 .shadow(color: .black.opacity(0.4), radius: 12, x: 0, y: 6)
-                .transition(.scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
+                .transition(PlayerControlsTransition())
             } else {
                 // Minimized HUD Pill Handle
                 Button {
@@ -1332,7 +1344,7 @@ struct RunView: View {
                 .accessibilityIdentifier("player-controls")
                 .accessibilityLabel("Player Controls")
                 .accessibilityValue(activityLabel)
-                .transition(.scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
+                .transition(PlayerControlsTransition())
             }
         }
     }
