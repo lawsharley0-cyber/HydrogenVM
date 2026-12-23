@@ -1283,11 +1283,16 @@ bool Process::makeFolder(const std::string& host) const {
 }
 
 bool Process::writeFile(const std::string& host, std::string_view bytes) const {
-    const std::string file = fenced(host), fresh = file + ".hvmtmp";
-    std::lock_guard<std::mutex> lk(writingMu_);   // two threads that save the same file don't take each other's
-    ::unlink(fresh.c_str());                      // left by an earlier try, or a link that the game put there
-    const int fd = ::open(fresh.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
-    if (fd < 0) return false;
+    const std::string file = fenced(host), folder = file.substr(0, file.rfind('/') + 1);
+    if (fenced(folder) != folder) return false;   // `host` is the home itself, which is in a folder of the app's
+    // First under a name next to it that nothing has: not the game, not another thread, not a try that was cut off.
+    std::string fresh;
+    int fd = -1;
+    for (unsigned n = 0; fd < 0; ++n) {
+        fresh = folder + ".hvmtmp" + std::to_string(n);
+        fd = ::open(fresh.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+        if (fd < 0 && errno != EEXIST && errno != EINTR) return false;
+    }
     bool ok = true;
     for (size_t at = 0; ok && at < bytes.size();) {
         const ssize_t n = ::write(fd, bytes.data() + at, bytes.size() - at);

@@ -4,6 +4,7 @@
 #include "runtime/foundation/Foundation.hpp"
 #include "runtime/libc/HttpClient.hpp"
 #include "runtime/objc/ObjC.hpp"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <map>
 #include <string>
 #include <unistd.h>
+#include <utility>
 
 using namespace Hydrogen;
 using namespace Hydrogen::Runtime;
@@ -66,7 +68,7 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
     for (const fs::path& game : {home, other}) put(game / "Documents/song.wav", sound);
     for (const char* name : {"same.db", "same.db-journal", "same.db-wal"}) put(other / "Documents" / name, "");   // of a game that was closed while it saved
     fs::create_directory_symlink(app, root / "alias");   // as /var is /private/var
-    const auto before = contents(other), backups = contents(app / "Library/Games/game/backups");
+    const auto before = contents(other), backups = contents(app / "Library/Games/game/backups"), kept = contents(home / "SaveBackups");
     {
         ProcessConfig cfg;
         cfg.homePath = home.string();
@@ -139,8 +141,10 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         const uint32_t list = uint32_t(rt.send(cpu, files, "contentsOfDirectoryAtPath:error:", {s(other.string()), 0}));
         locked = locked && !list && !call("_opendir", {t(other.string())}) && int32_t(call("_chdir", {t(other.string())})) == -1 &&
                  int32_t(call("_mkdir", {t((other / "new").string()), 0755})) == -1 && int32_t(call("_mkdir", {t(gh + "/savebackups"), 0755})) == -1 && int32_t(call("_rename", {t(other.string()), t(docs + "taken")})) == -1;
+        // On a disk that ignores case this is the folder that is there. So look at the names, not for one.
+        for (const auto& e : fs::directory_iterator(home, ec)) locked = locked && e.path().filename() != "savebackups";
         check(locked && !missing && contents(other) == before && contents(app / "Library/Games/game/backups") == backups &&
-              get(home / "SaveBackups/1/Documents/save.dat") == "kept" && !fs::exists(home / "savebackups"),
+              !kept.empty() && contents(home / "SaveBackups") == kept,
               "folder lock: another game's files and the backups aren't there for it");
 
         // Names that the system's calls read differently than they look, or not at all.
@@ -184,7 +188,10 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         check(locked && !missing && contents(other) == before, "folder lock: a link doesn't lead out of the game's folders, wherever it stands");
 
         // What HydrogenVM writes for the game, in a place or under a name the game has a say in.
-        for (const char* end : {".hvmtmp", ".tmp", ".tmp.tmp"})
+        for (const char* folder : {"Documents/", "Library/Preferences/"})   // the names that a file is first written under
+            for (int n = 0; n < 3; ++n) fs::create_symlink(other / "Documents/save.dat", home / (folder + (".hvmtmp" + std::to_string(n))), ec);
+        put(home / "Documents/own.dat.hvmtmp", "the game's");
+        for (const char* end : {".tmp", ".tmp.tmp"})
             for (const char* name : {"Documents/own.dat", "Documents/list.plist", "Library/Preferences/com.mine.plist", "Library/Preferences/HydrogenVM.UbiquitousKeyValueStore.plist"})
                 fs::create_symlink(other / "Documents/save.dat", home / (std::string(name) + end), ec);
         const uint32_t data = uint32_t(rt.send(cpu, s("bad"), "dataUsingEncoding:", {4}));
@@ -202,7 +209,18 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         const uint32_t cloud = uint32_t(rt.send(cpu, rt.getClass("NSUbiquitousKeyValueStore"), "defaultStore"));
         rt.send(cpu, cloud, "setObject:forKey:", {s("7"), s("n")});
         const bool wrote = uint32_t(rt.send(cpu, list1, "writeToFile:atomically:", {s(docs + "list.plist"), 1})) && uint32_t(rt.send(cpu, cloud, "synchronize")) &&
-                           !uint32_t(rt.send(cpu, data, "writeToFile:atomically:", {s(docs + "a"), 1})) && !fs::exists(home / "Documents/a.hvmtmp") && read(docs + "own.dat") == "bad" && get(home / "Documents/list.plist").find("entry") != std::string::npos;
+                           !uint32_t(rt.send(cpu, data, "writeToFile:atomically:", {s(docs + "a"), 1})) && !fs::exists(home / "Documents/.hvmtmp3") && read(docs + "own.dat") == "bad" && get(home / "Documents/list.plist").find("entry") != std::string::npos;
+        bool untouched = get(home / "Documents/own.dat.hvmtmp") == "the game's";
+        for (const char* folder : {"Documents/", "Library/Preferences/"})
+            for (int n = 0; n < 3; ++n) untouched = untouched && fs::is_symlink(home / (folder + (".hvmtmp" + std::to_string(n))));
+        // Its home is a folder of the game's, but not what is next to it, not even for a moment.
+        const auto longAgo = fs::file_time_type::clock::now() - std::chrono::hours(24);
+        fs::last_write_time(app / "Documents/Apps", longAgo, ec);
+        const auto nextTo = fs::last_write_time(app / "Documents/Apps", ec);
+        untouched = untouched && !uint32_t(rt.send(cpu, data, "writeToFile:atomically:", {s(gh), 1})) && fs::last_write_time(app / "Documents/Apps", ec) == nextTo;
+        // Nor is the name of the player's backups free for a file.
+        untouched = untouched && !uint32_t(rt.send(cpu, data, "writeToFile:atomically:", {s(gh + "/savebackups"), 1})) && contents(home / "SaveBackups") == kept;
+        for (const auto& e : fs::directory_iterator(home, ec)) untouched = untouched && e.path().filename() != "savebackups";
         // Their folders are links to where another game's would be made, then the game's own again.
         const std::vector<std::string> asides{"Library/Preferences", "tmp"};
         for (const std::string& folder : asides) {
@@ -223,6 +241,27 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         prefer("com.new");
         const bool later = get(home / "Library/Preferences/com.new.plist").find("<string>7</string>") != std::string::npos;
         check(hidden && own && wrote && later && locked && !missing && contents(other) == before, "folder lock: what is written for the game stays in its folders, and comes there again");
+        check(untouched, "writing a file for the game leaves every other file alone");
+
+        // A stream that can't write any more says so, and is no open one.
+        std::string events;
+        const uint32_t client = p.registerHostFunction("lock stream", [&](Ctx& x) { events += std::to_string(x.cpu.r[1]) + " "; });
+        const uint32_t stream = call("_CFWriteStreamCreateWithFile", {0, uint32_t(rt.send(cpu, rt.getClass("NSURL"), "fileURLWithPath:", {s(docs + "stream.txt")}))});
+        auto turn = [&] { for (int i = 0; i < 5; ++i) Foundation::mainRunLoop(p).runModeOnce(cpu, 0, "kCFRunLoopDefaultMode"); };
+        call("_CFWriteStreamSetClient", {stream, 31, client, p.heap().allocZeroed(20)});
+        call("_CFWriteStreamScheduleWithRunLoop", {stream, call("_CFRunLoopGetMain", {}), s("kCFRunLoopDefaultMode")});
+        const bool streams = call("_CFWriteStreamOpen", {stream}) == 1 && call("_CFWriteStreamWrite", {stream, t("abc"), 3}) == 3;
+        turn();
+        const std::string while_ = std::exchange(events, "");
+        fs::remove(home / "Documents/stream.txt", ec);
+        fs::create_symlink(other / "Documents/save.dat", home / "Documents/stream.txt", ec);
+        const bool ended = int32_t(call("_CFWriteStreamWrite", {stream, t("abc"), 3})) == -1 && call("_CFWriteStreamGetStatus", {stream}) == 7 && !call("_CFWriteStreamCanAcceptBytes", {stream});
+        turn();
+        const uint32_t why = call("_CFWriteStreamCopyError", {stream});
+        const int32_t number = why ? int32_t(rt.send(cpu, why, "code")) : 0;
+        call("_CFWriteStreamClose", {stream});
+        if (while_ != "1 4 4 " || events != "8 " || number != 20) std::printf("    %s, %s, %d\n", while_.c_str(), events.c_str(), number);
+        check(streams && while_ == "1 4 4 " && ended && events == "8 " && number == 20 && !missing && contents(other) == before, "a stream that can't write any more has an error and is told once");
 
         // A download, where its file can be made and where it can't.
         std::string file;   // what the delegate is told: the file's content and the error's number
@@ -299,7 +338,7 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         call("_sqlite3_open_v2", {t("file:" + theirs + "?vfs=unix"), inMemory, 0x46, 0});
         call("_sqlite3_exec", {p.mem().read<uint32_t>(inMemory), t("CREATE TABLE a(b)"), 0, 0, 0});
         const bool refused = sql("ATTACH '" + theirs + "' AS o") != 0 && sql("ATTACH '" + theirs.substr(0, 1) + "'||'" + theirs.substr(1) + "' AS o") != 0 &&
-                             (sql("ATTACH 'file:" + theirs + "?vfs=unix' AS o"), true) && sql("VACUUM INTO '" + theirs + "'") != 0 &&
+                             sql("ATTACH 'file:" + theirs + "?vfs=unix' AS o") != 0 && sql("VACUUM INTO '" + theirs + "'") != 0 &&
                              sql("PRAGMA temp_store_directory='" + (home / "Documents").string() + "'") != 0;   // it would be so for every game
         // Also when the name leads there only later.
         // Its other files come and go by the name it had when it was opened: a journal, and in the other way of saving a log.

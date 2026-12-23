@@ -622,7 +622,30 @@ std::string lx_collectText(Ctx& x, GuestPtr node) {
     return out;
 }
 GuestPtr lx_nodeGetContent(Ctx& x, GuestPtr node) { return lx_strdupStr(x, lx_collectText(x, node)); }
+// A node that is in no tree any more, with all it has. (xmlFreeNode and xmlFreeDoc only free the node itself so far.)
+void lx_freeTree(Ctx& x, uint32_t node) {
+    for (std::vector<uint32_t> left{node}; !left.empty();) {
+        const uint32_t n = left.back();
+        left.pop_back();
+        const auto field = [&](uint32_t at) { return x.mem.read<uint32_t>(n + at); };
+        for (uint32_t c = field(12); c; c = x.mem.read<uint32_t>(c + 24)) left.push_back(c);
+        if (field(4) != 2 /* XML_ATTRIBUTE_NODE */) {   // that one has no text, attributes and namespaces of its own
+            for (uint32_t a = field(44); a; a = x.mem.read<uint32_t>(a + 24)) left.push_back(a);
+            for (uint32_t ns = field(48), next; ns; ns = next) {
+                next = x.mem.read<uint32_t>(ns);
+                for (const uint32_t part : {x.mem.read<uint32_t>(ns + 8), x.mem.read<uint32_t>(ns + 12), ns}) lx_free(x, part);
+            }
+            lx_free(x, field(40));
+        }
+        lx_free(x, field(8));
+        lx_free(x, n);
+    }
+}
 void lx_setText(Ctx& x, uint32_t node, const std::string& text) {   // instead of all the node has inside
+    for (uint32_t c = x.mem.read<uint32_t>(node + 12), next; c; c = next) {
+        next = x.mem.read<uint32_t>(c + 24);
+        lx_freeTree(x, c);
+    }
     x.mem.write<uint32_t>(node + 12, 0);
     x.mem.write<uint32_t>(node + 16, 0);
     lx_addChild(x, node, lx_newNodeRaw(x, 3, "text", text));
@@ -631,6 +654,7 @@ void lx_nodeSetContent(Ctx& x, GuestPtr node, GuestPtr content) {
     if (!node) return;
     const std::string s = content ? x.proc.readCString(content) : "";
     if (x.mem.read<uint32_t>(node + 4) == 3) {
+        lx_free(x, x.mem.read<uint32_t>(node + 40));
         x.mem.write<uint32_t>(node + 40, lx_strdupStr(x, s));
         return;
     }
@@ -972,9 +996,14 @@ private:
     // For each open element, what the prefixes that it gives a meaning of its own meant before (nothing: no value).
     std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> outside_;
 };
+// The name of an element or attribute (XML 1.0, 2.3). Of the characters past ASCII every one is taken.
+bool xmlName(const std::string& s) {
+    const auto begins = [](char c) { return uint8_t(c) >= 0x80 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ':'; };
+    return !s.empty() && begins(s[0]) && std::all_of(s.begin(), s.end(), [&](char c) { return begins(c) || (c >= '0' && c <= '9') || c == '-' || c == '.'; });
+}
 // Answers libxml2's error number, 0 for a well-formed document.
 int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
-    constexpr int32_t kNoMemory = 2, kEmpty = 4, kAfterEnd = 5, kLessThan = 38, kTwice = 42, kMismatch = 76, kUnfinished = 77;
+    constexpr int32_t kNoMemory = 2, kEmpty = 4, kAfterEnd = 5, kLessThan = 38, kTwice = 42, kNoName = 68, kMismatch = 76, kUnfinished = 77;
     if (s.starts_with("\xEF\xBB\xBF")) s.erase(0, 3);
     std::string text;   // XML 1.0, 2.11: every line ends in "\n"
     for (size_t i = 0; i < s.size(); ++i) if (s[i] != '\r') text += s[i]; else if (i + 1 >= s.size() || s[i + 1] != '\n') text += '\n';
@@ -1021,7 +1050,9 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
             XmlTag tag;
             std::set<std::string> names;
             size_t k = lt + 1;
+            const int32_t noName = open.empty() ? kAfterEnd : kNoName;
             while (k < s.size() && !space(k) && s[k] != '>' && s[k] != '/') tag.name += s[k++];
+            if (k < s.size() && !xmlName(tag.name)) return noName;
             bool closed = false, done = false;
             while (k < s.size() && !done) {
                 if (space(k)) { ++k; continue; }
@@ -1030,7 +1061,8 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
                 std::string name, value;
                 while (k < s.size() && s[k] != '=' && !space(k) && s[k] != '>' && s[k] != '/') name += s[k++];
                 while (k < s.size() && space(k)) ++k;
-                if (k >= s.size() || s[k] != '=' || name.empty()) return kUnfinished;
+                if (k < s.size() && !xmlName(name)) return noName;
+                if (k >= s.size() || s[k] != '=') return kUnfinished;
                 for (++k; k < s.size() && space(k);) ++k;
                 if (k >= s.size() || (s[k] != '"' && s[k] != '\'')) return kUnfinished;
                 const size_t e = s.find(s[k], k + 1);
@@ -1043,7 +1075,7 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
                 if (broken) calls.stop();
                 k = e + 1;
             }
-            if (!done || tag.name.empty()) return kUnfinished;
+            if (!done) return kUnfinished;
             any = true;
             calls.open(tag);
             if (closed) calls.close(tag.name); else open.push_back(tag.name);
@@ -1074,7 +1106,7 @@ GuestPtr lx_setProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr value) {
     lx_setText(x, a, value ? x.proc.readCString(value) : "");
     return a;
 }
-int32_t lx_removeProp(Ctx& x, GuestPtr attr) { if (!attr) return -1; lx_unlinkNode(x, attr); return 0; }
+int32_t lx_removeProp(Ctx& x, GuestPtr attr) { if (!attr) return -1; lx_unlinkNode(x, attr); lx_freeTree(x, attr); return 0; }
 int32_t lx_unsetProp(Ctx& x, GuestPtr node, GuestPtr name) { return lx_removeProp(x, lx_hasProp(x, node, name)); }
 GuestPtr lx_listText(Ctx& x, GuestPtr, GuestPtr list, int32_t) {
     if (!list) return 0;

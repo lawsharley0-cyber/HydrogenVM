@@ -570,6 +570,48 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         c.u("_xmlNodeSetContent", {top, c.text("1 &gt; 0")});
         c.u("_xmlSetProp", {top, c.text("p"), c.text("&lt;")});
         check(child && longer && inside(top) == "1 > 0" && textAt(c.u("_xmlGetProp", {top, c.text("p")})) == "&lt;" && !c.missing, "which libxml2 functions read references in their text, and which take it as it is");
+
+        // The same names as in libxml2 2.9.14, and the same numbers for those that can't be one.
+        bool names = true;
+        for (const auto& [text, error] : std::vector<std::pair<std::string, int32_t>>{
+                 {"<1/>", 5}, {"<-a/>", 5}, {"<.a/>", 5}, {"<a$/>", 5}, {"<a,b/>", 5}, {"<a 1='x'/>", 5}, {"<a b$='1'/>", 5}, {"<a b='1' 2='2'>x</a>", 5}, {"<a><1/></a>", 68},
+                 {"<r1/>", 0}, {"<a-b.c _d='1'/>", 0}, {"<_:a :b='1'/>", 0}, {"<\xC3\xA9 \xE6\x97\xA5='1'>x</\xC3\xA9>", 0}}) {
+            const int32_t got = sax(text);
+            const bool tree = c.u("_xmlParseDoc", {c.text(text)}) != 0;
+            if (got != error || tree == (error != 0)) { std::printf("    %s: %d, not %d\n", text.c_str(), got, error); names = false; }
+        }
+        check(names && !c.missing, "what can be a name in an XML file");
+
+        // What is taken out of a tree is given back, but for a node that the game only unlinks: it frees that one itself.
+        const uint32_t key = c.text("key"), first = c.text("first"), second = c.text("second"), deep = c.text("a<b>c</b>");
+        const uint32_t branch = c.u("_xmlDocGetRootElement", {c.u("_xmlParseDoc", {c.text("<r/>")})}), piece = c.u("_xmlNewText", {first});
+        const auto fill = [&] {
+            const uint32_t inner = c.u("_xmlNewChild", {c.u("_xmlNewChild", {branch, 0, key, first}), 0, key, second});
+            c.u("_xmlNewProp", {inner, key, first});
+            c.u("_xmlNewNs", {inner, first, key});
+            c.u("_xmlNewNs", {inner, second, first});
+        };
+        c.u("_xmlNodeSetContent", {branch, first});
+        const uint64_t blocks = p.heap().stats().liveBlocks;
+        bool same = true;
+        for (int turn = 0; turn < 20; ++turn) {
+            c.u("_xmlSetProp", {branch, key, first});
+            const uint32_t attribute = c.u("_xmlHasProp", {branch, key});
+            same &= c.u("_xmlSetProp", {branch, key, second}) == attribute && c.u("_xmlHasProp", {branch, key}) == attribute;
+            c.i(turn % 2 ? "_xmlUnsetProp" : "_xmlRemoveProp", turn % 2 ? std::vector<uint32_t>{branch, key} : std::vector<uint32_t>{attribute});
+            same &= c.u("_xmlHasProp", {branch, key}) == 0;
+            fill();
+            c.u("_xmlNodeSetContent", {branch, turn % 2 ? deep : first});
+            c.u("_xmlNodeSetContent", {piece, second});
+        }
+        c.u("_xmlNodeSetContent", {branch, first});
+        const uint64_t after = p.heap().stats().liveBlocks;
+        if (after != blocks) std::printf("    %llu blocks, then %llu\n", static_cast<unsigned long long>(blocks), static_cast<unsigned long long>(after));
+        const uint32_t loose = c.u("_xmlNewProp", {branch, key, first});
+        c.u("_xmlUnlinkNode", {loose});
+        check(same && after == blocks && inside(branch) == "first" && inside(piece) == "second" && c.u("_xmlHasProp", {branch, key}) == 0 && inside(loose) == "first" && p.heap().blockSize(loose) &&
+              p.heap().blockSize(m.read<uint32_t>(loose + 12)) && !c.missing,
+              "what an XML tree doesn't need any more is freed, and an unlinked node isn't");
         c.missing = false;
     }
     {

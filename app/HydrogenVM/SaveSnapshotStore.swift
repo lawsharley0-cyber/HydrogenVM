@@ -15,6 +15,13 @@ enum SaveSnapshotStore {
     /// One at a time, whichever page or game start asks: a save isn't copied while it is put back, cleared or deleted.
     static let working = NSRecursiveLock()
 
+    /// What the player asks for on any page, done in that order. The lock alone lets whoever comes by first through:
+    /// Start Over could overtake a backup that still waits, and the progress would be gone.
+    static func inTurn<Answer: Sendable>(_ work: @escaping @Sendable () -> Answer) async -> Answer {
+        await withCheckedContinuation { done in asked.async { done.resume(returning: work()) } }
+    }
+    private static let asked = DispatchQueue(label: "HydrogenVM.saves", qos: .userInitiated)
+
     private static let roots = ["Documents", "Library"]
     /// An Android game's imported .obb files: part of the game, up to gigabytes, so they are in no
     /// backup and survive a restore and a reset.

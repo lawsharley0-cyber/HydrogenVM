@@ -196,14 +196,16 @@ final class ModsModel {
         hasSave = store.moddedSave != nil
     }
 
-    /// `work` answers something to tell the player, or nil.
-    private func perform(_ doing: String, failure: String, finished: @escaping () -> Void = {}, _ work: @escaping @Sendable () throws -> Message?) {
+    /// `work` answers something to tell the player, or nil. `onSave`: it changes the save, so it waits for a backup that the
+    /// player asked for before.
+    private func perform(_ doing: String, failure: String, onSave: Bool = false, finished: @escaping () -> Void = {}, _ work: @escaping @Sendable () throws -> Message?) {
         guard working == nil else { return }
         working = doing
         Task {
-            message = await Task.detached(priority: .userInitiated) { () -> Message? in
+            let job: @Sendable () -> Message? = {
                 do { return try work() } catch { return Message(title: failure, text: error.localizedDescription) }
-            }.value
+            }
+            message = onSave ? await SaveSnapshotStore.inTurn(job) : await Task.detached(priority: .userInitiated, operation: job).value
             working = nil
             reload()
             finished()
@@ -244,6 +246,6 @@ final class ModsModel {
     func resetSave() {
         let store = store
         // Its files may be on the screen by then.
-        perform("Copying your save…", failure: "That didn't work", finished: { LibraryStore.shared.startedOver += 1 }) { try store.resetSave(); return nil }
+        perform("Copying your save…", failure: "That didn't work", onSave: true, finished: { LibraryStore.shared.startedOver += 1 }) { try store.resetSave(); return nil }
     }
 }

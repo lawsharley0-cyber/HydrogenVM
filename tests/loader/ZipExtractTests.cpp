@@ -119,6 +119,33 @@ int main(int argc, char** argv) {
     check("unsafe_symlink_absolute", simple_archive({{"link", "/etc/passwd", true}}), "", true, 0);
     check("unsafe_symlink_relative", simple_archive({{"link", "../passwd", true}}), "", true, 0);
 
+    // The caller says where each file and folder goes: next to it here, and for one name nowhere.
+    {
+        const Bytes bytes = simple_archive({{"dir/", "", false}, {"dir/a.txt", "one", false}, {"b.txt", "two", false}, {"link", "b.txt", true}});
+        const fs::path path = root / "place.zip", asked = root / "out_place", other = root / "out_place_other";
+        fs::remove_all(asked);
+        fs::remove_all(other);
+        { std::ofstream file(path, std::ios::binary); file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())); }
+        const auto text = [](const fs::path& file) { std::ifstream in(file, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+        const auto report = [&](const char* name, bool ok) { std::printf("%s %s\n", ok ? "PASS" : "FAIL", name); ok ? ++passed : ++failed; };
+        size_t files = 0, calls = 0;
+        ZipReader zip(path.string());
+        try {
+            files = zip.extract("", asked.string(), true, [&](const std::string& file) { ++calls; return (other / fs::path(file).lexically_relative(asked)).string(); });
+        } catch (const std::exception& e) { std::printf("place: %s\n", e.what()); }
+        report("place_moves_files_and_folders", files == 3 && calls == 4 && !fs::exists(asked) && fs::is_directory(other / "dir") && text(other / "dir/a.txt") == "one" &&
+                                                    text(other / "b.txt") == "two" && fs::is_symlink(other / "link") && fs::read_symlink(other / "link") == "b.txt");
+        fs::remove_all(other);
+        for (const std::string refused : {"dir/", "b.txt", "link"}) {
+            bool threw = false;
+            const auto place = [&](const std::string& file) { return file.ends_with("/" + refused) ? "/dev/null/" + file : file; };   // as Process::fenced refuses
+            try { zip.extract("", asked.string(), true, place); } catch (const std::exception&) { threw = true; }
+            report(("place_refuses_" + refused).c_str(), threw && !fs::exists(fs::symlink_status(asked / refused)));
+            fs::remove_all(asked);
+        }
+        fs::remove(path);
+    }
+
     std::printf("ZIP extraction: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

@@ -246,6 +246,21 @@ struct ModTests {
         SaveSnapshotStore.working.unlock()
         over.wait()
         check(progress() == "level 7", "until the player starts it over")
+        // Also a backup that was asked for before, and is only slow to begin.
+        try Data("level 8".utf8).write(to: store.moddedSave!.home.appendingPathComponent("Documents/game.sav"))
+        let saved = store.moddedSave!.home, late = top.appendingPathComponent("asked for first"), asked = DispatchGroup()
+        for turn in 0..<2 {
+            asked.enter()
+            Task.detached {
+                await SaveSnapshotStore.inTurn {
+                    if turn == 0 { usleep(200_000); try? SaveSnapshotStore.create(home: saved, destination: late, .everything) } else { try? store.resetSave() }
+                }
+                asked.leave()
+            }
+            usleep(50_000)
+        }
+        asked.wait()
+        check(text(late.appendingPathComponent("Documents/game.sav")) == "level 8" && progress() == "level 7", "Start Over doesn't overtake a backup that was asked for first")
         // One that comes in between has all of the save or fails. It never passes off what is still there as all.
         for turn in 0..<40 {
             let home = store.moddedSave!.home, copy = top.appendingPathComponent("between/\(turn)")

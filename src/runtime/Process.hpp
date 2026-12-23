@@ -639,7 +639,6 @@ private:
     enum class Zone { Outside, App, Own, Home };   // of the app's folder: not this game's, this game's, its home itself
     struct Place { uint64_t device, file; Zone zone; };
     std::vector<Place> places_;   // the game's own folders and the app's; empty without a containerPath
-    mutable std::mutex writingMu_;   // writeFile
     std::string homePath_, executablePath_;
     std::string guestHomePath_, guestBundlePath_, guestExecutablePath_;
     mutable std::mutex cwdMu_;

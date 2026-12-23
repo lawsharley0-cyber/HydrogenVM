@@ -248,10 +248,10 @@ final class GameFilesModel {
         guard working == nil else { return }
         working = doing
         Task {
-            let failure = await Task.detached(priority: .userInitiated) { () -> String? in
+            let failure = await SaveSnapshotStore.inTurn { () -> String? in
                 do { try work() } catch { return error.localizedDescription }
                 return nil
-            }.value
+            }
             working = nil
             if let failure { error = failure } else { notice = done }
             await reload(sizes: !totals.isEmpty)

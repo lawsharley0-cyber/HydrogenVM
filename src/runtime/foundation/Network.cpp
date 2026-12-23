@@ -11,6 +11,7 @@
 #include "Foundation.hpp"
 #include "runtime/Support.hpp"
 #include "runtime/compat/Profiles.hpp"
+#include "runtime/libc/DarwinErrno.hpp"
 #include <fstream>
 #include <iterator>
 
@@ -136,6 +137,7 @@ struct Stream : ObjC::HostObject {
     id delegate = 0;
     RunLoop* loop = nullptr;
     bool errorPosted = false;
+    int32_t error = kENETDOWN;   // Darwin's number for why it is in kError
 };
 Stream* st(Ctx& x, id s) { return s ? R(x).hostIf<Stream>(s) : nullptr; }
 
@@ -168,6 +170,13 @@ void deliver(Ctx& x, id s, uint32_t event) {
     });
 }
 
+// A file that can't be opened or written: the stream is no open one any more, and whoever uses it is told.
+void streamFailed(Ctx& x, id s) {
+    Stream* h = st(x, s);
+    h->error = darwinErrno(errno ? errno : EIO);
+    h->status = kError;
+    deliver(x, s, evError);
+}
 bool streamOpen(Ctx& x, id s) {
     Stream* h = st(x, s);
     if (!h || h->status != kNotOpen) return false;
@@ -178,8 +187,9 @@ bool streamOpen(Ctx& x, id s) {
         return true;
     }
     if (h->kind == Stream::OutFile) {   // created or emptied on open, as CFWriteStream does without append
+        errno = 0;
         std::ofstream f(x.proc.fenced(h->path), std::ios::binary | std::ios::trunc);
-        if (!f) { h->status = kError; if (h->loop) deliver(x, s, evError); return false; }
+        if (!f) { streamFailed(x, s); return false; }
     }
     h->status = kOpen;
     if (h->loop) {
@@ -212,8 +222,9 @@ int32_t streamWrite(Ctx& x, id s, GuestPtr buf, int32_t n) {
     if (!h || h->input || h->status != kOpen || h->kind == Stream::Network) return -1;
     const uint8_t* p = x.mem.host(buf);
     if (h->kind == Stream::OutFile) {
+        errno = 0;
         std::ofstream f(x.proc.fenced(h->path), std::ios::binary | std::ios::app);
-        if (!f.write(reinterpret_cast<const char*>(p), std::max(n, 0))) return -1;
+        if (!f.write(reinterpret_cast<const char*>(p), std::max(n, 0)).flush()) { streamFailed(x, s); return -1; }
         deliver(x, s, evCanAccept);
         return n;
     }
@@ -226,7 +237,7 @@ id streamError(Ctx& x, id s) {
     Stream* h = st(x, s);
     if (!h || h->status != kError) return 0;
     const Class err = R(x).getClass("NSError");
-    return id(R(x).send(x.cpu, err, "errorWithDomain:code:userInfo:", {constString(x.proc, "NSPOSIXErrorDomain"), uint32_t(kENETDOWN), 0}));
+    return id(R(x).send(x.cpu, err, "errorWithDomain:code:userInfo:", {constString(x.proc, "NSPOSIXErrorDomain"), uint32_t(h->error), 0}));
 }
 
 // CF entry points
@@ -283,7 +294,7 @@ void cfs_getError(Ctx& x) {
     Stream* h = st(x, x.cpu.r[1]);
     const bool failed = h && h->status == kError;
     x.mem.write<uint32_t>(ret, failed ? 1 : 0);          // kCFStreamErrorDomainPOSIX
-    x.mem.write<uint32_t>(ret + 4, failed ? kENETDOWN : 0);
+    x.mem.write<uint32_t>(ret + 4, failed ? h->error : 0);
 }
 uint32_t cfs_copyError(Ctx& x, id s) { const id e = streamError(x, s); return e ? R(x).retain(x.cpu, e) : 0; }
 uint32_t cfs_hasBytes(Ctx& x, id s) { Stream* h = st(x, s); return h && h->input && h->status == kOpen && h->pos < h->data.size(); }
