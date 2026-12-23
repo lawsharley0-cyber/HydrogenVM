@@ -197,7 +197,7 @@ final class ModsModel {
     }
 
     /// `work` answers something to tell the player, or nil.
-    private func perform(_ doing: String, failure: String, _ work: @escaping @Sendable () throws -> Message?) {
+    private func perform(_ doing: String, failure: String, finished: @escaping () -> Void = {}, _ work: @escaping @Sendable () throws -> Message?) {
         guard working == nil else { return }
         working = doing
         Task {
@@ -206,6 +206,7 @@ final class ModsModel {
             }.value
             working = nil
             reload()
+            finished()
         }
     }
 
@@ -242,6 +243,7 @@ final class ModsModel {
     }
     func resetSave() {
         let store = store
-        perform("Copying your save…", failure: "That didn't work") { try store.resetSave(); return nil }
+        // Its files may be on the screen by then.
+        perform("Copying your save…", failure: "That didn't work", finished: { LibraryStore.shared.startedOver += 1 }) { try store.resetSave(); return nil }
     }
 }

@@ -426,7 +426,12 @@ int32_t e_glob(Ctx& x, GuestPtr pattern, int32_t flags, GuestPtr errfunc, GuestP
         if (errfunc || (flags & kAltDir)) x.proc.logf(LogLevel::Warning, "glob: error callbacks and GLOB_ALTDIRFUNC are not supported");
         if (!pattern || !g || (flags & kAltDir)) return -1;   // GLOB_NOSPACE
     }
+    // The folder at the start of the pattern is named like any path. What follows can match anything, so it isn't one yet:
+    // "none*/../save.dat" finds nothing, however it reads.
     const std::string pat = x.proc.readCString(pattern);
+    const size_t magic = pat.find_first_of("*?[{\\"), slash = magic == std::string::npos ? magic : pat.rfind('/', magic);
+    const size_t cut = magic == std::string::npos ? pat.size() : slash == std::string::npos ? 0 : slash + 1;
+    std::string folder = pat.substr(0, cut);
     int hf = 0;
     if (flags & kErr) hf |= GLOB_ERR;
     if (flags & kMark) hf |= GLOB_MARK;
@@ -439,15 +444,16 @@ int32_t e_glob(Ctx& x, GuestPtr pattern, int32_t flags, GuestPtr errfunc, GuestP
     const bool absolute = !pat.empty() && (pat[0] == '/' || (pat[0] == '~' && (flags & kTilde)));
     std::string from = absolute ? std::string() : x.proc.guestCwd();
     if (!absolute && !from.ends_with('/')) from += '/';
-    const std::string hostPat = x.proc.hostPath(from + pat);
+    std::string start = x.proc.hostPath(from + folder);
+    if (absolute && pat[0] == '~') folder = x.proc.guestPath(start);   // told as the full path
+    if (cut < pat.size() && !start.ends_with('/')) start += '/';
+    if (cut < pat.size() && cut && !folder.ends_with('/')) folder += '/';
     glob_t hg{};
-    const int r = ::glob(hostPat.c_str(), hf, nullptr, &hg);
+    const int r = ::glob((start + pat.substr(cut)).c_str(), hf, nullptr, &hg);
     std::vector<std::string> found;
     if (r == 0) for (size_t i = 0; i < hg.gl_pathc; ++i) {
         const std::string match = hg.gl_pathv[i];
-        if (x.proc.fenced(match) != match) continue;
-        const std::string guest = x.proc.guestPath(match);
-        found.push_back(guest.starts_with(from) ? guest.substr(from.size()) : guest);
+        if (x.proc.fenced(match) == match) found.push_back(folder + match.substr(start.size()));
     }
     ::globfree(&hg);
     if (r == GLOB_NOSPACE) return -1;

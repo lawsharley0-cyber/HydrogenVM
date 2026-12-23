@@ -58,13 +58,10 @@ struct Keychain {
         } catch (...) {}
     }
     void save() {
-        try {
-            const std::string file = path();
-            fs::create_directories(fs::path(file).parent_path());
-            auto root = Plist::Value::makeArray();
-            root->array = items;
-            Plist::writeXmlFile(*root, file);
-        } catch (...) {}
+        auto root = Plist::Value::makeArray();
+        root->array = items;
+        proc.makeFolder(proc.homePath() + "/Library/Keychains");
+        if (!proc.writeFile(path(), Plist::toXml(*root))) proc.log(LogLevel::Warning, "Keychain: can't write what the game keeps in it");
     }
 };
 
@@ -108,13 +105,8 @@ void syncTinyTowerKeychainToFile(Process& p, const Plist::Value& item) {
     const auto& s = dataVal->s;
     if (s.find("coins=") == std::string::npos && s.find("bux=") == std::string::npos) return;
 
-    const fs::path backupPath = p.fenced(p.homePath() + "/Documents/backup.txt");
-    std::error_code ec;
-    fs::create_directories(backupPath.parent_path(), ec);
-    std::ofstream out(backupPath, std::ios::binary);
-    if (out.is_open()) {
-        out.write(s.data(), s.size());
-    }
+    p.makeFolder(p.homePath() + "/Documents");
+    p.writeFile(p.homePath() + "/Documents/backup.txt", s);
 }
 
 std::string valueKey(const Plist::Value& v) { return Plist::toXml(v); }

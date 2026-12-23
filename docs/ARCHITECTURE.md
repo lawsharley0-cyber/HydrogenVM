@@ -180,7 +180,11 @@ XcodeGen (`cd app && xcodegen`).
   names, and `Process::fenced` turns one that leads to another game, a backup or
   the mods into a path where nothing exists. It follows links and is asked at
   every use. HydrogenVM's own code goes through it too when it opens a file in
-  the game's folders, or under a name that the game gives. The app's folder is
+  the game's folders, or under a name that the game gives: `Process::writeFile`
+  and `Process::makeFolder` do it themselves, and SQLite gets a file layer of its
+  own (`Sqlite.cpp`) that asks for each file SQLite opens. `SaveBackups` in the
+  game's home is the player's, so the game can't reach it, nor move its home
+  away with it. It is a check before each call, not a sandbox. The app's folder is
   `ProcessConfig::containerPath`; on the bench, `hvm run --phone` sets it. Rows
   show the icon
   (CgBI icons decoded by the engine), version, minimum iOS, and why an app

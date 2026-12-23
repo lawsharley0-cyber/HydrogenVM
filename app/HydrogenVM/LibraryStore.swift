@@ -163,6 +163,8 @@ final class LibraryStore {
     private(set) var importing: [String] = []
     private(set) var importItems: [ImportProgressItem] = []
     var lastError: String?
+    /// How often a game with mods has started over. A page that shows such a save asks again which one it is now.
+    var startedOver = 0
 
     static var appsDir: URL { URL.documentsDirectory.appending(path: "Apps", directoryHint: .isDirectory) }
 
@@ -408,6 +410,7 @@ final class LibraryStore {
         }
 
         let home = Self.appsDir.appending(path: packageID, directoryHint: .isDirectory)
+        let modded = apps.first { $0.homeURL.lastPathComponent == packageID }?.modStore.moddedSave?.home
         let stagedSize = max(1, fileSize)
 
         BackgroundImportCoordinator.shared.runImport(
@@ -422,7 +425,7 @@ final class LibraryStore {
             var message: String?
             do {
                 // Moved there whole: a game that starts meanwhile, or its copy with mods, never sees half of it.
-                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home)
+                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home, copy: modded)
                 report(stagedSize, "Copying \(name)…")
             } catch {
                 message = (error as NSError).localizedDescription

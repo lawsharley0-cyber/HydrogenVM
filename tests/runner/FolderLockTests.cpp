@@ -2,6 +2,7 @@
 // mods (ProcessConfig::containerPath). Everything is asked the way a game asks, and the other game's folder is compared
 // before and after.
 #include "runtime/foundation/Foundation.hpp"
+#include "runtime/libc/HttpClient.hpp"
 #include "runtime/objc/ObjC.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +33,14 @@ std::map<std::string, std::string> contents(const fs::path& folder) {
     for (const auto& e : fs::recursive_directory_iterator(folder, ec)) all[e.path().string()] = e.is_regular_file(ec) ? get(e.path()) : "";
     return all;
 }
+// A server that answers everything.
+struct Server : HttpClient {
+    void fetch(HttpRequest request, std::function<void(HttpResponse)> done) override {
+        HttpResponse r;
+        r.status = 200, r.url = request.url, r.body = "downloaded";
+        done(r);
+    }
+};
 } // namespace
 
 void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
@@ -40,9 +49,9 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
     fs::path root;
     for (const fs::path& place : {fs::temp_directory_path(), fs::current_path(), fs::path(std::getenv("HOME") ? std::getenv("HOME") : "/")}) {
         root = place / ("hvm_folder_lock_" + std::to_string(getpid()));
-        if (root.string().rfind("/tmp/", 0) != 0 && root.string().rfind("/var/tmp/", 0) != 0) break;
+        fs::remove_all(root, ec);
+        if (root.string().rfind("/tmp/", 0) != 0 && root.string().rfind("/var/tmp/", 0) != 0 && fs::create_directories(root, ec)) break;
     }
-    fs::remove_all(root, ec);
     const fs::path app = root / "app", home = app / "Documents/Apps/game", bundle = app / "Library/Games/game/Game.app", other = app / "Documents/Apps/other";
     put(other / "Documents/save.dat", "theirs");
     put(other / "Library/Preferences/com.other.plist", "<plist version=\"1.0\"><dict><key>theirs</key><string>1</string></dict></plist>");
@@ -50,6 +59,12 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
     put(home / "Documents/save.dat", "mine");
     put(bundle / "data/level.txt", "level");
     put(root / "outside.txt", "system");
+    fs::create_symlink(root / "outside.txt", other / "Documents/out", ec);
+    put(home / "SaveBackups/1/Documents/save.dat", "kept");
+    const uint32_t soundSize = 300000, header[] = {0x46464952, soundSize + 36, 0x45564157, 0x20746d66, 16, 0x20001, 44100, 176400, 0x100004, 0x61746164, soundSize};
+    const std::string sound = std::string(reinterpret_cast<const char*>(header), sizeof header) + std::string(soundSize, '\1');   // long enough to be read as it is played
+    for (const fs::path& game : {home, other}) put(game / "Documents/song.wav", sound);
+    for (const char* name : {"same.db", "same.db-journal", "same.db-wal"}) put(other / "Documents" / name, "");   // of a game that was closed while it saved
     fs::create_directory_symlink(app, root / "alias");   // as /var is /private/var
     const auto before = contents(other), backups = contents(app / "Library/Games/game/backups");
     {
@@ -57,6 +72,8 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         cfg.homePath = home.string();
         cfg.bundlePath = bundle.string();
         cfg.containerPath = app.string();
+        cfg.internetAccess = true;
+        cfg.httpClient = std::make_shared<Server>();
         std::string log;
         cfg.log = [&log](LogLevel, const std::string& line) { log += line + "\n"; };
         Process p(cfg);
@@ -114,15 +131,37 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
               "folder lock: a game reaches its own files by any name, and the system's");
         bool locked = true;
         for (const std::string& path : {save, (root / "alias/Documents/Apps/other/Documents/save.dat").string(), (home / "../other/Documents/save.dat").string(),
-                                        (app / "Library/Games/game/backups/1/Documents/save.dat").string()}) {
+                                        (app / "Library/Games/game/backups/1/Documents/save.dat").string(), (other / "Documents/out").string(),
+                                        gh + "/SaveBackups/1/Documents/save.dat", (home / "savebackups/new.dat").string()}) {
             locked = locked && read(path).empty();
             write(path);
         }
         const uint32_t list = uint32_t(rt.send(cpu, files, "contentsOfDirectoryAtPath:error:", {s(other.string()), 0}));
         locked = locked && !list && !call("_opendir", {t(other.string())}) && int32_t(call("_chdir", {t(other.string())})) == -1 &&
-                 int32_t(call("_mkdir", {t((other / "new").string()), 0755})) == -1 && int32_t(call("_rename", {t(other.string()), t(docs + "taken")})) == -1;
-        check(locked && !missing && contents(other) == before && contents(app / "Library/Games/game/backups") == backups,
+                 int32_t(call("_mkdir", {t((other / "new").string()), 0755})) == -1 && int32_t(call("_mkdir", {t(gh + "/savebackups"), 0755})) == -1 && int32_t(call("_rename", {t(other.string()), t(docs + "taken")})) == -1;
+        check(locked && !missing && contents(other) == before && contents(app / "Library/Games/game/backups") == backups &&
+              get(home / "SaveBackups/1/Documents/save.dat") == "kept" && !fs::exists(home / "savebackups"),
               "folder lock: another game's files and the backups aren't there for it");
+
+        // Names that the system's calls read differently than they look, or not at all.
+        const std::string cut = docs + "save.dat" + std::string(1, '\0') + "/more";
+        std::string deep = docs;
+        while (deep.size() < 5000) deep += "d/";
+        const uint32_t found = uint32_t(rt.send(cpu, files, "contentsAtPath:", {s(cut)}));
+        // Two links make a short path longer than one can be. Where it leads can't be looked at, but the file could be opened.
+        std::string half;
+        for (int i = 0; i < 12; ++i) half += std::string(200, 'n') + "/";
+        for (const char* at : {"Documents/", "Documents/long/"}) {
+            fs::create_directories(home / at / half, ec);
+            fs::create_directory_symlink(half, home / at / "long", ec);
+        }
+        fs::create_symlink(save, home / "Documents/long/long/evil", ec);
+        const bool tooLong = get(home / "Documents/long/long/evil") == "theirs" && read(docs + "long/long/evil").empty();
+        fs::remove_all(home / "Documents/long/long", ec);
+        fs::remove(home / "Documents/long", ec);
+        fs::remove_all(home / "Documents" / std::string(200, 'n'), ec);
+        check(!found && tooLong && !fs::exists(home / "Documents" / std::string(200, 'n')) && p.hostPath(cut).starts_with("/dev/null/") && p.hostPath(deep).starts_with("/dev/null/") && read(docs + "save.dat") == "mine",
+              "folder lock: a name with a NUL in it and one that is too long lead nowhere");
 
         // Links. The file at the end may not exist yet, a link may lead on to another one, and one that was fine can be moved.
         link("../../other/Documents", docs + "folder");
@@ -145,7 +184,9 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         check(locked && !missing && contents(other) == before, "folder lock: a link doesn't lead out of the game's folders, wherever it stands");
 
         // What HydrogenVM writes for the game, in a place or under a name the game has a say in.
-        fs::create_symlink(other / "Documents/save.dat", home / "Documents/own.dat.hvmtmp", ec);
+        for (const char* end : {".hvmtmp", ".tmp", ".tmp.tmp"})
+            for (const char* name : {"Documents/own.dat", "Documents/list.plist", "Library/Preferences/com.mine.plist", "Library/Preferences/HydrogenVM.UbiquitousKeyValueStore.plist"})
+                fs::create_symlink(other / "Documents/save.dat", home / (std::string(name) + end), ec);
         const uint32_t data = uint32_t(rt.send(cpu, s("bad"), "dataUsingEncoding:", {4}));
         rt.send(cpu, data, "writeToFile:atomically:", {s(docs + "own.dat"), 1});
         auto prefer = [&](const std::string& name) {
@@ -157,11 +198,79 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         prefer(theirName);
         prefer("com.mine");
         const bool own = get(home / "Library/Preferences/com.mine.plist").find("<string>7</string>") != std::string::npos;
-        fs::rename(home / "Library/Preferences", home / "Library/Kept", ec);
-        fs::create_directory_symlink(other / "Library/Preferences", home / "Library/Preferences", ec);
-        call("_CFPreferencesSetAppValue", {s("n"), s("8"), s("com.mine")});
+        const uint32_t list1 = uint32_t(rt.send(cpu, rt.getClass("NSArray"), "arrayWithObject:", {s("entry")}));
+        const uint32_t cloud = uint32_t(rt.send(cpu, rt.getClass("NSUbiquitousKeyValueStore"), "defaultStore"));
+        rt.send(cpu, cloud, "setObject:forKey:", {s("7"), s("n")});
+        const bool wrote = uint32_t(rt.send(cpu, list1, "writeToFile:atomically:", {s(docs + "list.plist"), 1})) && uint32_t(rt.send(cpu, cloud, "synchronize")) &&
+                           !uint32_t(rt.send(cpu, data, "writeToFile:atomically:", {s(docs + "a"), 1})) && !fs::exists(home / "Documents/a.hvmtmp") && read(docs + "own.dat") == "bad" && get(home / "Documents/list.plist").find("entry") != std::string::npos;
+        // Their folders are links to where another game's would be made, then the game's own again.
+        const std::vector<std::string> asides{"Library/Preferences", "tmp"};
+        for (const std::string& folder : asides) {
+            fs::rename(home / folder, home / "Library/Kept", ec);
+            fs::create_directory_symlink(folder == "tmp" ? other / "Documents" : other / "Library/New", home / folder, ec);
+            if (folder == "tmp") {
+                const int32_t shared = int32_t(call("_shm_open", {t("/seg"), 0x202, 0600}));
+                locked = shared == -1;
+                call("_tmpnam", {0});
+            } else {
+                call("_CFPreferencesSetAppValue", {s("n"), s("8"), s("com.mine")});
+                prefer("com.new");
+                rt.send(cpu, cloud, "synchronize");
+            }
+            fs::remove(home / folder, ec);
+            fs::rename(home / "Library/Kept", home / folder, ec);
+        }
         prefer("com.new");
-        check(hidden && own && !missing && contents(other) == before, "folder lock: preferences and a file written in two steps stay in the game's folders");
+        const bool later = get(home / "Library/Preferences/com.new.plist").find("<string>7</string>") != std::string::npos;
+        check(hidden && own && wrote && later && locked && !missing && contents(other) == before, "folder lock: what is written for the game stays in its folders, and comes there again");
+
+        // A download, where its file can be made and where it can't.
+        std::string file;   // what the delegate is told: the file's content and the error's number
+        int error = 1;
+        ObjC::ClassBuilder delegate = rt.defineClass("LockDownload", "NSObject");
+        delegate.method("URLSession:downloadTask:didFinishDownloadingToURL:", [&](Ctx& x) { file = get(Foundation::urlFilePath(x, x.mem.read<uint32_t>(x.cpu.r[CPU::kSP]))); }, "v@:@@@")
+                .method("URLSession:task:didCompleteWithError:", [&](Ctx& x) {
+                    const uint32_t e = x.mem.read<uint32_t>(x.cpu.r[CPU::kSP]);
+                    error = e ? int(int32_t(rt.send(x.cpu, e, "code"))) : 0;
+                }, "v@:@@@");
+        auto download = [&] {
+            file = "none", error = 1;
+            const uint32_t config = uint32_t(rt.send(cpu, rt.getClass("NSURLSessionConfiguration"), "defaultSessionConfiguration"));
+            const uint32_t me = uint32_t(rt.send(cpu, rt.getClass("LockDownload"), "new"));
+            const uint32_t session = uint32_t(rt.send(cpu, rt.getClass("NSURLSession"), "sessionWithConfiguration:delegate:delegateQueue:", {config, me, 0}));
+            const uint32_t url = uint32_t(rt.send(cpu, rt.getClass("NSURL"), "URLWithString:", {s("http://example.com/file")}));
+            rt.send(cpu, uint32_t(rt.send(cpu, session, "downloadTaskWithURL:", {url})), "resume");
+            for (int i = 0; i < 50 && error == 1; ++i) Foundation::mainRunLoop(p).runModeOnce(cpu, 0, "kCFRunLoopDefaultMode");
+            return file + " " + std::to_string(error);
+        };
+        const std::string arrived = download();
+        fs::rename(home / "tmp", home / "Library/Kept", ec);
+        fs::create_directory_symlink(other / "Documents", home / "tmp", ec);
+        const std::string refusedOne = download();
+        fs::remove(home / "tmp", ec);
+        fs::rename(home / "Library/Kept", home / "tmp", ec);
+        if (arrived != "downloaded 0" || refusedOne != "none -3000") std::printf("    %s, %s\n", arrived.c_str(), refusedOne.c_str());
+        check(arrived == "downloaded 0" && refusedOne == "none -3000" && contents(other) == before, "a download whose file can't be made is told as an error, not as a file");
+
+        // A long sound is opened again when it is to be decoded. The file can be another one by then.
+        auto openSound = [&](bool swapped) {
+            const uint32_t out = p.heap().allocZeroed(8);
+            const uint32_t url = uint32_t(rt.send(cpu, rt.getClass("NSURL"), "fileURLWithPath:", {s(docs + "song.wav")}));
+            const uint32_t opened = uint32_t(call("_AudioFileOpenURL", {url, 1, 0, out}));
+            if (swapped) fs::remove(home / "Documents/song.wav", ec), fs::create_symlink(other / "Documents/song.wav", home / "Documents/song.wav", ec);
+            return opened == 0 && uint32_t(call("_ExtAudioFileWrapAudioFileID", {p.mem().read<uint32_t>(out), 0, out + 4})) == 0;
+        };
+        const bool ownSound = openSound(false);
+        check(ownSound && !openSound(true) && fs::is_symlink(home / "Documents/song.wav"), "folder lock: a long sound isn't read through a link that came later");
+
+        // An interface file that is a folder: the file in it can be a link too.
+        fs::create_directories(bundle / "Page.nib", ec);
+        fs::create_symlink(other / "Documents/save.dat", bundle / "Page.nib/runtime.nib", ec);
+        fs::create_directories(bundle / "Other.nib", ec);
+        fs::create_symlink(other / "Documents/save.dat", bundle / "Other.nib/any.nib", ec);
+        for (const char* name : {"Page", "Other"})
+            try { rt.send(cpu, uint32_t(rt.send(cpu, rt.getClass("NSBundle"), "mainBundle")), "loadNibNamed:owner:options:", {s(name), 0, 0}); } catch (...) {}
+        check(log.find("nib " + bundle.string()) == std::string::npos, "folder lock: an interface file isn't read through a link either");
 
         // A database, and the ones its SQL names.
         const uint32_t out = p.heap().allocZeroed(4);
@@ -171,13 +280,52 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         const uint32_t db = p.mem().read<uint32_t>(out);
         auto sql = [&](const std::string& text) { return int32_t(call("_sqlite3_exec", {db, t(text), 0, 0, 0})); };
         const bool works = sql("CREATE TABLE a(b); INSERT INTO a VALUES(1); ATTACH ':memory:' AS m; CREATE TABLE m.c(d); VACUUM") == 0 &&
-                           sql("ATTACH '" + (home / "Documents/two.db").string() + "' AS two; CREATE TABLE two.e(f)") == 0;
+                           sql("ATTACH '" + docs + "two.db' AS two; CREATE TABLE two.e(f)") == 0 && fs::file_size(home / "Documents/two.db", ec) > 0;
+        // The name can also come with the call.
+        auto attach = [&](const std::string& file, const std::string& as) {
+            call("_sqlite3_prepare_v2", {db, t("ATTACH ? AS " + as), 0xffffffff, out, 0});
+            const uint32_t statement = p.mem().read<uint32_t>(out);
+            if (!statement) return -1;
+            call("_sqlite3_bind_text", {statement, 1, t(file), 0xffffffff, 0});
+            const int32_t rc = int32_t(call("_sqlite3_step", {statement}));
+            call("_sqlite3_finalize", {statement});
+            return rc;
+        };
+        const bool bound = attach(docs + "three.db", "three") == 101 && attach((other / "Documents/new.db").string(), "o") != 101 &&
+                           attach("file:" + (other / "Documents/new.db").string() + "?vfs=unix", "o") != 101;
         const std::string theirs = (other / "Documents/new.db").string();
+        const uint32_t inMemory = p.heap().allocZeroed(4);
+        const bool memory = call("_sqlite3_open", {t(":memory:"), inMemory}) == 0 && call("_sqlite3_exec", {p.mem().read<uint32_t>(inMemory), t("CREATE TABLE a(b)"), 0, 0, 0}) == 0;
+        call("_sqlite3_open_v2", {t("file:" + theirs + "?vfs=unix"), inMemory, 0x46, 0});
+        call("_sqlite3_exec", {p.mem().read<uint32_t>(inMemory), t("CREATE TABLE a(b)"), 0, 0, 0});
         const bool refused = sql("ATTACH '" + theirs + "' AS o") != 0 && sql("ATTACH '" + theirs.substr(0, 1) + "'||'" + theirs.substr(1) + "' AS o") != 0 &&
-                             sql("ATTACH 'file:" + theirs + "?vfs=unix' AS o") != 0 && sql("VACUUM INTO '" + theirs + "'") != 0 &&
-                             sql("PRAGMA temp_store_directory='" + other.string() + "'") != 0;
+                             (sql("ATTACH 'file:" + theirs + "?vfs=unix' AS o"), true) && sql("VACUUM INTO '" + theirs + "'") != 0 &&
+                             sql("PRAGMA temp_store_directory='" + (home / "Documents").string() + "'") != 0;   // it would be so for every game
+        // Also when the name leads there only later.
+        // Its other files come and go by the name it had when it was opened: a journal, and in the other way of saving a log.
+        const uint32_t third = p.heap().allocZeroed(4);
+        auto step = [&](const char* text) { return int32_t(call("_sqlite3_exec", {p.mem().read<uint32_t>(third), t(text), 0, 0, 0})); };
+        auto swap = [&](bool away) {
+            if (!away) fs::remove(home / "Documents/dbs", ec);
+            fs::rename(home / (away ? "Documents/dbs" : "Documents/moved-dbs"), home / (away ? "Documents/moved-dbs" : "Documents/dbs"), ec);
+            if (away) fs::create_directory_symlink(other / "Documents", home / "Documents/dbs", ec);
+        };
+        fs::create_directories(home / "Documents/dbs", ec);
+        bool swapped = true;
+        for (const bool log : {false, true}) {
+            call("_sqlite3_open", {t(docs + "dbs/same.db"), third});
+            swapped = swapped && step(log ? "PRAGMA journal_mode=WAL; INSERT INTO a VALUES(1)" : "CREATE TABLE a(b); BEGIN; INSERT INTO a VALUES(1)") == 0;
+            if (log) {   // before its first use
+                call("_sqlite3_close", {p.mem().read<uint32_t>(third)});
+                call("_sqlite3_open", {t(docs + "dbs/same.db"), third});
+            }
+            swap(true);
+            swapped = swapped && step(log ? "INSERT INTO a VALUES(2)" : "COMMIT") != 0;
+            call("_sqlite3_close", {p.mem().read<uint32_t>(third)});
+            swap(false);
+        }
         call("_sqlite3_close", {db});
-        check(openedOther != 0 && openedOwn == 0 && works && refused && !missing && log.find("ATTACH of " + theirs) != std::string::npos && contents(other) == before,
+        check(openedOther != 0 && openedOwn == 0 && works && bound && memory && refused && swapped && !missing && contents(other) == before,
               "folder lock: SQL can attach the game's own databases and no others");
 
         // glob(3): names in other folders aren't told, and "~" and a relative pattern start in the game's folders.
@@ -192,7 +340,9 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         const Names all{docs + "save.dat"};
         bool named = glob(docs + "s*.dat", 0) == all && glob("~/Documents/s*.dat", 0x800) == all && glob(docs.substr(1) + "s*.dat", 0) == Names{docs.substr(1) + "save.dat"} &&
                      glob((app / "Documents/Apps/*/Documents/s*.dat").string(), 0).empty() && glob(docs + "f*/*", 0).empty() && glob("{" + other.string() + "/*,x}", 0x80).empty();
-        named = named && call("_chdir", {t(docs)}) == 0 && glob("s*.dat", 0) == Names{"save.dat"} && call("_chdir", {t("/")}) == 0;
+        named = named && glob(docs + "none*/../save.dat", 0).empty() && glob(docs + "a*/../save.dat", 0) == Names{docs + "a/../save.dat"} && glob(docs + "save.dat", 0) == all &&
+                glob("~/Documents/save.dat", 0x800) == all && glob(docs + "a", 0x8) == Names{docs + "a/"};
+        named = named && call("_chdir", {t(docs)}) == 0 && glob("s*.dat", 0) == Names{"save.dat"} && glob("a/../s*.dat", 0) == Names{"a/../save.dat"} && call("_chdir", {t("/")}) == 0;
         check(named && !missing, "folder lock: glob finds the game's files only, also relative to the game's folder and its home");
 
         // Links that stay inside go on working, also through a file that is made only then.
@@ -206,14 +356,26 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         // NSFileManager's links. iOS gives the app's folder a new path with an update, and a copy with mods has a home of its own.
         rt.send(cpu, files, "createSymbolicLinkAtPath:withDestinationPath:error:", {s(docs + "a/kept"), s(docs + "save.dat"), 0});
         const uint32_t target = uint32_t(rt.send(cpu, files, "destinationOfSymbolicLinkAtPath:error:", {s(docs + "a/kept"), 0}));
-        const bool told = target && Foundation::utf8(x, target) == docs + "save.dat" && read(docs + "a/kept") == "mine";
+        bool told = target && Foundation::utf8(x, target) == docs + "save.dat" && read(docs + "a/kept") == "mine";
+        // The same in a folder that is reached through a link and is really somewhere else.
+        link("a/b", docs + "short");
+        for (const char* name : {"short/one", "short/two"}) {
+            if (std::string(name) == "short/one") link(docs + "save.dat", docs + name);
+            else rt.send(cpu, files, "createSymbolicLinkAtPath:withDestinationPath:error:", {s(docs + name), s(docs + "save.dat"), 0});
+            const uint32_t to = uint32_t(rt.send(cpu, files, "destinationOfSymbolicLinkAtPath:error:", {s(docs + name), 0}));
+            told = told && read(docs + name) == "mine" && to && Foundation::utf8(x, to) == docs + "save.dat";
+        }
         fs::create_directories(root / "moved", ec);
         fs::copy(home / "Documents", root / "moved/Documents", fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
         put(root / "moved/Documents/save.dat", "copy");
         check(told && get(root / "moved/Documents/a/kept") == "copy", "a link made with NSFileManager leads to the same file after the folder has moved");
 
         // A game that clears everything it can, its home included, can save again.
+        const bool stays = int32_t(call("_rename", {t(gh), t(p.guestBundlePath() + "/home")})) == -1 &&
+                           !uint32_t(rt.send(cpu, files, "moveItemAtPath:toPath:error:", {s(gh), s(p.guestBundlePath() + "/home"), 0})) && fs::exists(home / "Documents/save.dat");
         rt.send(cpu, files, "removeItemAtPath:error:", {s(gh), 0});
+        const bool kept = stays && get(home / "SaveBackups/1/Documents/save.dat") == "kept" && !fs::exists(home / "Documents");
+        fs::remove_all(home, ec);
         rt.send(cpu, files, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", {s(docs), 1, 0, 0});
         rt.send(cpu, data, "writeToFile:atomically:", {s(docs + "again.dat"), 1});
         const bool again = read(docs + "again.dat") == "bad";
@@ -221,7 +383,24 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         fs::create_directory_symlink(other, home, ec);
         const std::string through = read(docs + "save.dat");
         fs::remove(home, ec);
-        check(again && through.empty() && contents(other) == before, "folder lock: the home can be emptied and made again, but not swapped for a link");
+        check(kept && again && through.empty() && contents(other) == before,
+              "folder lock: the home can be emptied, without the player's backups in it, and made again, but not moved away or swapped for a link");
     }
+    // The same game twice, stopped the first time in the middle of a change to its database.
+    int32_t changed[2] = {-1, -1};
+    for (int32_t& result : changed) {
+        ProcessConfig cfg;
+        cfg.homePath = home.string();
+        cfg.bundlePath = bundle.string();
+        Process p(cfg);
+        auto& cpu = p.mainThread().cpu;
+        cpu.r[CPU::kSP] = p.heap().allocZeroed(65536) + 65536 - 256;
+        const uint32_t out = p.heap().allocZeroed(4);
+        auto call = [&](const char* name, std::initializer_list<uint32_t> args) { return uint32_t(p.callGuest(cpu, *p.lookupSymbol(name), args)); };
+        call("_sqlite3_open", {p.allocCString(p.guestHomePath() + "/Documents/left.db"), out});
+        result = int32_t(call("_sqlite3_exec", {p.mem().read<uint32_t>(out), p.allocCString("BEGIN IMMEDIATE; CREATE TABLE a(b)"), 0, 0, 0}));
+        call("_sqlite3_prepare_v2", {p.mem().read<uint32_t>(out), p.allocCString("SELECT * FROM a"), 0xffffffff, out, 0});
+    }
+    check(changed[0] == 0 && changed[1] == 0, "a database that a stopped game had open isn't locked when it starts again");
     fs::remove_all(root, ec);
 }

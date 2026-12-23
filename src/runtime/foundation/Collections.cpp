@@ -373,7 +373,7 @@ id a_valueForKey(Ctx& x, id self, SEL, id key) {
 bool a_writeToFile(Ctx& x, id self, SEL, id path, bool) {
     auto v = objectToPlist(x, self);
     if (!v) return false;
-    try { Plist::writeXmlFile(*v, x.proc.hostPath(utf8(x, path))); return true; } catch (...) { return false; }
+    return x.proc.writeFile(x.proc.hostPath(utf8(x, path)), Plist::toXml(*v));
 }
 bool a_writeToURL(Ctx& x, id self, SEL s, id url, bool a) { return a_writeToFile(x, self, s, id(rt(x).send(x.cpu, url, "path")), a); }
 
@@ -773,7 +773,7 @@ id d_mutableCopy(Ctx& x, id self, SEL s) { return d_mutableCopyWithZone(x, self,
 bool d_writeToFile(Ctx& x, id self, SEL, id path, bool) {
     auto v = objectToPlist(x, self);
     if (!v) return false;
-    try { Plist::writeXmlFile(*v, x.proc.hostPath(utf8(x, path))); return true; } catch (...) { return false; }
+    return x.proc.writeFile(x.proc.hostPath(utf8(x, path)), Plist::toXml(*v));
 }
 bool d_writeToURL(Ctx& x, id self, SEL s, id url, bool a) { return d_writeToFile(x, self, s, id(rt(x).send(x.cpu, url, "path")), a); }
 id d_keysSortedByValueUsingSelector(Ctx& x, id self, SEL, SEL s) {

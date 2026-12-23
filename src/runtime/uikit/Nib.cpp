@@ -408,8 +408,8 @@ std::string nibPath(Ctx& x, const std::string& name, id bundle) {
     if (fs::is_directory(p, ec)) {
         // nib bundles: runtime.nib (iOS 6+), or objects-<version>.nib variants
         for (const char* f : {"runtime.nib", "objects-8.0+.nib", "objects-13.0+.nib", "objects-11.0+.nib", "objects.nib", "keyedobjects.nib"})
-            if (fs::exists(fs::path(p) / f, ec)) return (fs::path(p) / f).string();
-        for (auto& e : fs::directory_iterator(p, ec)) if (e.path().extension() == ".nib") return e.path().string();
+            if (const std::string file = x.proc.fenced(p + "/" + f); fs::exists(file, ec)) return file;
+        for (auto& e : fs::directory_iterator(p, ec)) if (e.path().extension() == ".nib") return x.proc.fenced(e.path().string());
         return {};
     }
     return p;

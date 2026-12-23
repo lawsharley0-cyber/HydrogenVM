@@ -1501,14 +1501,14 @@ void cache_dealloc(Ctx& x, id self, SEL) {
 // No iCloud: the store is kept on the device, in the app's sandbox, so games that
 // save through it keep their progress across launches.
 struct KVSData : ObjC::HostObject { id dict = 0; };
-std::string kvsPath(Ctx& x) { return x.proc.fenced(x.proc.homePath() + "/Library/Preferences/HydrogenVM.UbiquitousKeyValueStore.plist"); }
+std::string kvsPath(Ctx& x) { return x.proc.homePath() + "/Library/Preferences/HydrogenVM.UbiquitousKeyValueStore.plist"; }
 KVSData& KVSD(Ctx& x, id self) {
     KVSData& d = R(x).host<KVSData>(self);
     if (!d.dict) {
         std::error_code ec;
-        if (std::filesystem::exists(kvsPath(x), ec)) {
+        if (const std::string file = x.proc.fenced(kvsPath(x)); std::filesystem::exists(file, ec)) {
             try {
-                if (auto v = Plist::parseFile(kvsPath(x)); v && v->type == Plist::Value::Type::Dict)
+                if (auto v = Plist::parseFile(file); v && v->type == Plist::Value::Type::Dict)
                     d.dict = R(x).retain(x.cpu, plistToObject(x, *v, true));
             } catch (const std::exception& e) {
                 x.proc.logf(LogLevel::Warning, "NSUbiquitousKeyValueStore: ignoring unreadable store: %s", e.what());
@@ -1521,17 +1521,10 @@ KVSData& KVSD(Ctx& x, id self) {
 bool kvsSave(Ctx& x, KVSData& d) {
     Plist::ValuePtr v = objectToPlist(x, d.dict);
     if (!v) return false;
-    std::error_code ec;
-    std::filesystem::create_directories(x.proc.homePath() + "/Library/Preferences", ec);
-    const std::string path = kvsPath(x), tmp = x.proc.fenced(path + ".tmp");
-    try {
-        Plist::writeXmlFile(*v, tmp);
-    } catch (const std::exception& e) {
-        x.proc.logf(LogLevel::Warning, "NSUbiquitousKeyValueStore: can't write %s: %s", path.c_str(), e.what());
-        return false;
-    }
-    std::filesystem::rename(tmp, path, ec);
-    return !ec;
+    x.proc.makeFolder(x.proc.homePath() + "/Library/Preferences");
+    if (x.proc.writeFile(kvsPath(x), Plist::toXml(*v))) return true;
+    x.proc.logf(LogLevel::Warning, "NSUbiquitousKeyValueStore: can't write %s", kvsPath(x).c_str());
+    return false;
 }
 id kvs_default(Ctx& x, id cls, SEL) {
     static const char sharedKey = 0; uint32_t& shared = x.proc.processSlot(&sharedKey);

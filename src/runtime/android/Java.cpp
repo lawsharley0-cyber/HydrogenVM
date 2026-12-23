@@ -16,8 +16,7 @@ namespace Hydrogen::Runtime::Android {
 namespace {
 
 std::string ensureDir(Process& p, const fs::path& host) {
-    std::error_code ec;
-    fs::create_directories(host, ec);
+    p.makeFolder(host.string());
     return p.guestPath(host.string());
 }
 std::string packageName(Process& p) {
@@ -119,10 +118,7 @@ void registerJavaPlatform(Jni& j) {
                 std::error_code ec;
                 if (!fs::exists(host, ec)) {
                     static constexpr uint8_t kEmptyZip[22] = {'P', 'K', 5, 6};
-                    if (std::FILE* f = std::fopen(host.c_str(), "wb")) {
-                        std::fwrite(kEmptyZip, 1, sizeof kEmptyZip, f);
-                        std::fclose(f);
-                    }
+                    p.writeFile(host, {reinterpret_cast<const char*>(kEmptyZip), sizeof kEmptyZip});
                 }
                 return JValue(j.newString(p.guestPath(p.config().bundlePath) + "/base.apk"));
             });

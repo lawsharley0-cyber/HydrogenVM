@@ -291,14 +291,12 @@ void registerJavaClasses(Jni& j) {
     const std::string kDir = "com/ea/blast/GetAppDataDirectoryDelegate";
     j.method(kDir, "GetAppDataDirectory", "()Ljava/lang/String;", [&p](Jni& j, Ctx&, jobject, const auto&) {
         const std::string host = p.homePath() + "/Documents";
-        std::error_code ec;
-        fs::create_directories(host, ec);
+        p.makeFolder(host);
         return JValue(j.newString(p.guestPath(host)));
     });
     j.method(kDir, "GetExternalStorageDirectory", "()Ljava/lang/String;", [&p](Jni& j, Ctx&, jobject, const auto&) {
         const std::string host = externalRoot(p);
-        std::error_code ec;
-        fs::create_directories(host, ec);
+        p.makeFolder(host);
         linkExternalData(p, host);
         return JValue(j.newString(p.guestPath(host)));
     });
@@ -791,8 +789,8 @@ struct UbisoftUafDriver final : Driver {
             const std::string host = x.proc.hostPath(obbFile);
             try {
                 Loader::ZipReader zip(host);
-                const size_t n = zip.extract("", files.string(), true);
-                std::ofstream(marker) << fs::path(host).filename().string() << "\n";
+                const size_t n = zip.extract("", files.string(), true, [&x](const std::string& file) { return x.proc.fenced(file); });
+                x.proc.writeFile(marker.string(), fs::path(host).filename().string() + "\n");
                 x.proc.logf(LogLevel::Info, "Android: unpacked %zu files of %s into the game's files folder", n,
                             fs::path(host).filename().c_str());
             } catch (const std::exception& e) {
@@ -1108,7 +1106,7 @@ struct Sdl12Driver final : Driver {
             if (e.path().extension() != ".zip") continue;
             try {
                 Loader::ZipReader zip(e.path().string());
-                zip.extract("", files.string(), true);
+                zip.extract("", files.string(), true, [&x](const std::string& file) { return x.proc.fenced(file); });
             } catch (const std::exception&) {}
         }
         const std::string rCls = pkg + "/DemoRenderer", aCls = pkg + "/AudioThread", vCls = pkg + "/DemoGLSurfaceView";
@@ -1186,10 +1184,7 @@ struct NativeActivityDriver final : Driver {
         const std::string internal = x.proc.homePath() + "/Documents";
         const std::string external = externalRoot(x.proc) + "/Android/data/" + pkg + "/files";
         const std::string obb = externalRoot(x.proc) + "/Android/obb/" + pkg;
-        std::error_code ec;
-        fs::create_directories(internal, ec);
-        fs::create_directories(external, ec);
-        fs::create_directories(obb, ec);
+        for (const std::string& folder : {internal, external, obb}) x.proc.makeFolder(folder);
         linkExternalData(x.proc, externalRoot(x.proc));
 
         callbacksPtr = x.proc.allocStatic(64);
@@ -1322,17 +1317,17 @@ struct AllegroDriver final : Driver {
         });
         j.method(kAct, "getResourcesDir", "()Ljava/lang/String;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
             const std::string d = tx.proc.homePath() + "/Documents";
-            std::error_code ec; fs::create_directories(d, ec);
+            tx.proc.makeFolder(d);
             return JValue(jni.newString(tx.proc.guestPath(d)));
         });
         j.method(kAct, "getPubDataDir", "()Ljava/lang/String;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
             const std::string d = tx.proc.homePath() + "/Documents";
-            std::error_code ec; fs::create_directories(d, ec);
+            tx.proc.makeFolder(d);
             return JValue(jni.newString(tx.proc.guestPath(d)));
         });
         j.method(kAct, "getTempDir", "()Ljava/lang/String;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
             const std::string d = tx.proc.homePath() + "/tmp";
-            std::error_code ec; fs::create_directories(d, ec);
+            tx.proc.makeFolder(d);
             return JValue(jni.newString(tx.proc.guestPath(d)));
         });
         j.method(kAct, "getApkPath", "()Ljava/lang/String;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
@@ -1379,8 +1374,7 @@ struct HyperRogueDriver final : Driver {
         j.quietClasses.insert(kHR);
         cls = j.classFor(kHR);
         const std::string files = x.proc.homePath() + "/Documents";
-        std::error_code ec;
-        fs::create_directories(files, ec);
+        x.proc.makeFolder(files);
         j.callNative(x, kHR, "setFilesDir", cls, {j.newString(x.proc.guestPath(files))});
         j.callNative(x, kHR, "initGame", cls, {});
     }

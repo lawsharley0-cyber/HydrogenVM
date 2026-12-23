@@ -1,6 +1,7 @@
 // HydrogenVM — minimal zip reader for .ipa files (stored + deflate, zip64).
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,7 +35,8 @@ public:
     // stripping the prefix. Rejects absolute paths and ".." components.
     // Returns the number of files written. With overwrite false, files that already exist
     // are left as they are (and not counted).
-    size_t extract(const std::string& prefix, const std::string& destDir, bool overwrite = true) const;
+    size_t extract(const std::string& prefix, const std::string& destDir, bool overwrite = true,
+                   const std::function<std::string(const std::string&)>& place = {}) const;
 
 private:
     void readRaw(uint64_t off, void* dst, size_t n) const;

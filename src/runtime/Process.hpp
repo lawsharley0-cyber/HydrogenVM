@@ -18,6 +18,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <typeindex>
 #include <unordered_map>
@@ -509,11 +510,19 @@ public:
     // Where a path the game names is on the host, already `fenced`.
     std::string hostPath(const std::string& guestPath) const;
     // `host`, or a path that nothing can exist at if it leads to a part of the app's own folder that isn't this game's.
-    // For a file HydrogenVM opens itself, in the game's folders or under a name the game gives.
+    // For a file HydrogenVM opens itself, in the game's folders or under a name the game gives. Ask right before each
+    // use, about the very path that is used, and keep the path itself, not the answer.
     std::string fenced(const std::string& host) const;
+    // Whether that is the game's home itself. iOS lets no game remove it or move it away, with what the player keeps in it.
+    bool isHome(const std::string& host) const;
+    // Both `fenced`. A folder with those above it; true if it is there. A file, whole or not at all.
+    bool makeFolder(const std::string& host) const;
+    bool writeFile(const std::string& host, std::string_view bytes) const;
     // What a link at host path `link` says to lead to `target`, a path as the game names it. An absolute one is kept
     // relative to the link, so that it still leads there when iOS moves the app's folder or the player's save is copied.
     std::string linkTarget(const std::string& target, const std::string& link) const;
+    // The other way round: the full path that the link leads to, as the game names it. "" if it isn't a link.
+    std::string linkDestination(const std::string& link) const;
     // Phone mode: a host path that doesn't exist, resolved the way APFS would (case-insensitive,
     // component by component, within the bundle or the home). Otherwise the path unchanged.
     std::string phoneCaseFold(const std::string& host) const;
@@ -627,8 +636,10 @@ private:
     std::unordered_map<std::string, uint32_t> guestExports_;
     Plist::ValuePtr infoPlist_;
     std::string mapPath(const std::string& guestPath) const;   // hostPath before `fenced`
-    struct Place { uint64_t device, file; bool own; };
+    enum class Zone { Outside, App, Own, Home };   // of the app's folder: not this game's, this game's, its home itself
+    struct Place { uint64_t device, file; Zone zone; };
     std::vector<Place> places_;   // the game's own folders and the app's; empty without a containerPath
+    mutable std::mutex writingMu_;   // writeFile
     std::string homePath_, executablePath_;
     std::string guestHomePath_, guestBundlePath_, guestExecutablePath_;
     mutable std::mutex cwdMu_;

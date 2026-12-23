@@ -40,11 +40,11 @@ struct Defaults {
         auto it = domains.find(name);
         if (it != domains.end()) return it->second;
         Domain d;
-        d.path = proc.fenced(prefsDir() + "/" + name + ".plist");   // the game picks the name of a suite
+        d.path = prefsDir() + "/" + name + ".plist";
         std::error_code ec;
-        if (fs::exists(d.path, ec)) {
+        if (const std::string file = proc.fenced(d.path); fs::exists(file, ec)) {   // the game picks the name of a suite
             try {
-                if (auto v = Plist::parseFile(d.path); v && v->type == Plist::Value::Type::Dict) d.values = v->dict;
+                if (auto v = Plist::parseFile(file); v && v->type == Plist::Value::Type::Dict) d.values = v->dict;
             } catch (const std::exception& e) {
                 proc.logf(LogLevel::Warning, "NSUserDefaults: can't read %s: %s", d.path.c_str(), e.what());
             }
@@ -79,18 +79,12 @@ struct Defaults {
     }
     bool save(Domain& d) {
         if (!d.dirty) return true;
-        std::error_code ec;
-        fs::create_directories(prefsDir(), ec);
+        proc.makeFolder(prefsDir());
         Plist::Value root;
         root.type = Plist::Value::Type::Dict;
         root.dict = d.values;
-        try {
-            const std::string tmp = proc.fenced(d.path + ".tmp"), path = proc.fenced(d.path);
-            Plist::writeXmlFile(root, tmp);
-            fs::rename(tmp, path, ec);
-            if (ec) return false;
-        } catch (const std::exception& e) {
-            proc.logf(LogLevel::Warning, "NSUserDefaults: can't write %s: %s", d.path.c_str(), e.what());
+        if (!proc.writeFile(d.path, Plist::toXml(root))) {
+            proc.logf(LogLevel::Warning, "NSUserDefaults: can't write %s", d.path.c_str());
             return false;
         }
         d.dirty = false;

@@ -454,7 +454,7 @@ id bundleFor(Ctx& x, const std::string& rawPath, bool main = false) {
     h->isMain = main;
     if (main && x.proc.infoPlist()) h->info = std::make_shared<Plist::Value>(*x.proc.infoPlist());
     else {
-        try { if (fs::exists(fs::path(path) / "Info.plist", ec)) h->info = Plist::parseFile((fs::path(path) / "Info.plist").string()); }
+        try { if (const std::string file = x.proc.fenced(path + "/Info.plist"); fs::exists(file, ec)) h->info = Plist::parseFile(file); }
         catch (const std::exception&) {}
     }
     if (!h->info) h->info = Plist::Value::makeDict();
@@ -917,7 +917,11 @@ bool fm_remove(Ctx& x, id, SEL, id path, GuestPtr err) {
     const std::string p = P(x, path);
     std::error_code ec;
     if (!fs::exists(fs::symlink_status(p, ec))) { ErrorOut::posix(x, err, ENOENT, p); return false; }
-    fs::remove_all(p, ec);
+    if (x.proc.isHome(p)) {   // all that is the game's in it
+        for (const auto& e : fs::directory_iterator(p, ec))
+            if (const std::string inside = e.path().string(); x.proc.fenced(inside) == inside) fs::remove_all(inside, ec);
+        fs::remove(p, ec);
+    } else fs::remove_all(p, ec);
     if (ec) { ErrorOut::posix(x, err, ec.value(), p); return false; }
     return true;
 }
@@ -938,6 +942,7 @@ bool fm_move(Ctx& x, id, SEL, id src, id dst, GuestPtr err) {
     const std::string a = P(x, src), b = P(x, dst);
     std::error_code ec;
     if (fs::exists(b, ec)) { ErrorOut::posix(x, err, EEXIST, b); return false; }
+    if (x.proc.isHome(a)) { ErrorOut::posix(x, err, EPERM, a); return false; }
     fs::rename(a, b, ec);
     if (ec) {
         fs::copy(a, b, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
@@ -963,11 +968,12 @@ bool fm_symlink(Ctx& x, id, SEL, id path, id dest, GuestPtr err) {
     return true;
 }
 id fm_destOfSymlink(Ctx& x, id, SEL, id path, GuestPtr err) {
-    std::error_code ec;
-    const fs::path link = P(x, path), target = fs::read_symlink(link, ec);
-    if (ec) { ErrorOut::posix(x, err, ec.value(), link.string()); return 0; }
     // The full path, as games make their links with one (Process::linkTarget has stored it relative to the link).
-    return makeString(x, x.proc.guestPath((link.parent_path() / target).lexically_normal().string()));
+    const std::string link = P(x, path), to = x.proc.linkDestination(link);
+    if (!to.empty()) return makeString(x, to);
+    struct stat st;
+    ErrorOut::posix(x, err, ::lstat(link.c_str(), &st) == 0 ? EINVAL : errno, link);
+    return 0;
 }
 id fm_contents(Ctx& x, id, SEL, id path, GuestPtr err) {
     const std::string p = P(x, path);
@@ -1097,8 +1103,7 @@ id fm_urlsForDirectory(Ctx& x, id, SEL, uint32_t dir, uint32_t mask) {
 id fm_urlForDirectory(Ctx& x, id, SEL, uint32_t dir, uint32_t mask, id, bool create, GuestPtr err) {
     auto paths = searchPaths(x, dir, mask ? mask : 1, true);
     if (paths.empty()) { ErrorOut::set(x, err, "NSCocoaErrorDomain", 4, "No such directory"); return 0; }
-    std::error_code ec;
-    if (create) fs::create_directories(paths[0], ec);
+    if (create) x.proc.makeFolder(paths[0]);
     return newURL(x, fileURLString(paths[0], true), 0);
 }
 id fm_displayName(Ctx& x, id, SEL, id p) { const std::string s = P(x, p); return makeString(x, s.substr(s.rfind('/') + 1)); }
@@ -1341,7 +1346,7 @@ uint32_t cfb_copyLocalizations(Ctx& x, id b) { return rt(x).retain(x.cpu, b_loca
 uint32_t cfb_copyPreferredLocalizations(Ctx& x, id) { return rt(x).retain(x.cpu, b_preferredLocalizations(x, 0, 0)); }
 uint32_t cfb_copyInfoDictForURL(Ctx& x, id url) {
     try {
-        auto v = Plist::parseFile(x.proc.hostPath(filePath(x, url)) + "/Info.plist");
+        auto v = Plist::parseFile(x.proc.fenced(x.proc.hostPath(filePath(x, url)) + "/Info.plist"));
         return v ? rt(x).retain(x.cpu, plistToObject(x, *v)) : 0;
     } catch (const std::exception&) { return 0; }
 }

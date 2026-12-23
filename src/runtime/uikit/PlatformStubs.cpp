@@ -1284,7 +1284,7 @@ void finishWriter(Ctx& x, AudioWriter& w) {
         b32(f.bytesPerPacket); b32(f.framesPerPacket); b32(f.channels); b32(f.bits);
         put("data", 4); b64(4 + w.data.size()); b32(0); put(w.data.data(), w.data.size());
     }
-    std::ofstream o(w.path, std::ios::binary | std::ios::trunc);
+    std::ofstream o(x.proc.fenced(w.path), std::ios::binary | std::ios::trunc);
     o.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
     if (!o) x.proc.logf(LogLevel::Warning, "AudioFile: could not write %s", w.path.c_str());
 }
@@ -1414,7 +1414,7 @@ int32_t eaf_wrap(Ctx& x, uint32_t afid, bool, GuestPtr out) {
     if ((af.mp3 || af.source) && af.decoded.stereoPcm.empty()) {
         std::shared_ptr<Audio::AudioSource> source;
         if (!af.path.empty()) {
-            source = Audio::openStream(af.path);
+            source = Audio::openStream(x.proc.fenced(af.path));
         } else {
             auto bytes = af.rawBytes;
             source = Audio::openStream(bytes);

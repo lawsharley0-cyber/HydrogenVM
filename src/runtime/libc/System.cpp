@@ -545,8 +545,7 @@ std::string shmHostPath(Ctx& x, GuestPtr name) {
     while (!n.empty() && n.front() == '/') n.erase(n.begin());
     for (char& c : n) if (c == '/' || c == '\0') c = '_';
     const std::string dir = x.proc.homePath() + "/tmp/.shm";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
+    x.proc.makeFolder(dir);
     return x.proc.fenced(dir + "/" + (n.empty() ? std::string("_") : n));
 }
 int32_t f_shmOpen(Ctx& x, GuestPtr name, uint32_t flags, VarArgs va) {

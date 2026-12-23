@@ -21,6 +21,9 @@
 #include <filesystem>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <strings.h>
+#include <fcntl.h>
+#include <climits>
 #include <unistd.h>
 #include <iomanip>
 #if defined(__APPLE__)
@@ -157,11 +160,27 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
         if (const char* gld = std::getenv("HVM_GUEST_LIB_DIR"); gld && *gld)
             cfg_.guestLibDir = gld;
     }
+    // The app passes directory URLs' paths, which end in '/'. Path mapping joins
+    // prefixes with the rest of a path, so keep both without a trailing slash
+    // (a trailing slash here turned ".../Documents" into "<UUID>Documents").
+    auto trimSlash = [](std::string s) { while (s.size() > 1 && s.back() == '/') s.pop_back(); return s; };
+    cfg_.bundlePath = trimSlash(cfg_.bundlePath);
+    homePath_ = trimSlash(cfg_.homePath.empty() ? fs::path(cfg_.bundlePath).parent_path().string() : cfg_.homePath);
+    std::error_code ec;
+    fs::create_directories(homePath_, ec);
+    if (!cfg_.containerPath.empty())
+        for (const auto& [folder, zone] : {std::pair{&homePath_, Zone::Home}, {&cfg_.bundlePath, Zone::Own}, {&cfg_.containerPath, Zone::App}})
+            if (struct stat st; ::stat(folder->c_str(), &st) == 0) places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), zone});
+    for (const char* d : {"Documents", "Library", "Library/Caches", "Library/Preferences", "tmp"}) makeFolder(homePath_ + "/" + d);
+
     if (!cfg_.replayPath.empty()) session_.startReplay(cfg_.replayPath);
     else if (!cfg_.recordPath.empty()) {
         std::string app = cfg_.bundlePath;
         if (const auto slash = app.find_last_of('/'); slash != std::string::npos) app = app.substr(slash + 1);
-        session_.startRecording(cfg_.recordPath, app, cfg_.detailedRecording, cfg_.inputRecordingPath);
+        // They are in the game's Library. Not a reason to not start the game when that is a link to somewhere else now.
+        if (fenced(cfg_.recordPath) == cfg_.recordPath && fenced(cfg_.inputRecordingPath) == cfg_.inputRecordingPath)
+            session_.startRecording(cfg_.recordPath, app, cfg_.detailedRecording, cfg_.inputRecordingPath);
+        else logf(LogLevel::Warning, "This session isn't recorded: %s is a link out of the game's folder", cfg_.recordPath.c_str());
     }
     if (cfg_.gles1Emulate) ::setenv("HVM_GL1_EMULATE", "1", 1);
     mem_ = std::make_unique<Memory::GuestArena>(cfg_.hostPageSize);
@@ -171,20 +190,6 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     mem_->map(kStaticBase, 1u << 20, Memory::kProtRW);
     staticTop_ = kStaticBase;
     staticEnd_ = kStaticBase + (1u << 20);
-
-    // The app passes directory URLs' paths, which end in '/'. Path mapping joins
-    // prefixes with the rest of a path, so keep both without a trailing slash
-    // (a trailing slash here turned ".../Documents" into "<UUID>Documents").
-    auto trimSlash = [](std::string s) { while (s.size() > 1 && s.back() == '/') s.pop_back(); return s; };
-    cfg_.bundlePath = trimSlash(cfg_.bundlePath);
-    homePath_ = trimSlash(cfg_.homePath.empty() ? fs::path(cfg_.bundlePath).parent_path().string() : cfg_.homePath);
-    std::error_code ec;
-    for (const char* d : {"Documents", "Library", "Library/Caches", "Library/Preferences", "tmp"})
-        fs::create_directories(fs::path(homePath_) / d, ec);
-    if (!cfg_.containerPath.empty())
-        for (const std::string* folder : {&homePath_, &cfg_.bundlePath, &cfg_.containerPath})
-            if (struct stat st; ::stat(folder->c_str(), &st) == 0)
-                places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), folder != &cfg_.containerPath});
 
     const auto digest = hvmDigest(1, homePath_);
     char uuidBuf[37];
@@ -223,7 +228,7 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
         try {
             const fs::path plist = fs::path(cfg_.bundlePath) / "Info.plist";
             if (fs::exists(plist))
-                if (auto info = Plist::parseFile(plist.string())) {
+                if (auto info = Plist::parseFile(fenced(plist.string()))) {
                     if (const std::string lib = info->getString("HydrogenVMAndroidLibrary"); !lib.empty())
                         cfg_.androidLib = (fs::path(cfg_.bundlePath) / lib).string();
                     else if (info->getString("MinimumOSVersion") == "Android" &&
@@ -257,7 +262,7 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     if (isAndroid()) Android::registerBionic(*this);
     Compat::initialize(*this);
     if (!cfg_.blockCachePath.empty() && engine_) {
-        const size_t n = engine_->loadBlockCache(cfg_.blockCachePath);
+        const size_t n = engine_->loadBlockCache(fenced(cfg_.blockCachePath));
         if (n) logf(LogLevel::Info, "BlockCache: loaded %zu cached blocks from %s", n, cfg_.blockCachePath.c_str());
     }
 }
@@ -287,7 +292,7 @@ Process::~Process() {
     }
     joinHostThreads(true);
     if (!cfg_.blockCachePath.empty() && !alive && engine_) {
-        engine_->saveBlockCache(cfg_.blockCachePath);
+        engine_->saveBlockCache(fenced(cfg_.blockCachePath));
     }
     unmapGuestDylibs();
     if (t_processIdentity == identity_) { t_thread = nullptr; t_processIdentity = 0; }
@@ -557,7 +562,7 @@ void Process::waitWhileBackgrounded() {
 void Process::load() {
     if (isAndroid()) { loadAndroid(); return; }
     const fs::path plist = fs::path(cfg_.bundlePath) / "Info.plist";
-    if (fs::exists(plist)) infoPlist_ = Plist::parseFile(plist.string());
+    if (fs::exists(plist)) infoPlist_ = Plist::parseFile(fenced(plist.string()));
     const auto offlineBackend = infoPlist_ ? infoPlist_->getString("HydrogenVMOfflineBackend") : "";
     if (!offlineBackend.empty()) {
         if (offlineBackend != "clash-2.1306.1")
@@ -570,7 +575,7 @@ void Process::load() {
     executablePath_ = (fs::path(cfg_.bundlePath) / exe).string();
     guestExecutablePath_ = guestBundlePath_ + "/" + exe;
 
-    const auto file = Loader::readFile(executablePath_);
+    const auto file = Loader::readFile(fenced(executablePath_));
     unsigned char digest[32];
 #if defined(__APPLE__)
     CC_SHA256(file.data(), CC_LONG(file.size()), digest);
@@ -672,7 +677,7 @@ std::vector<std::pair<std::string, bool>> peekDylibLoads(const std::vector<uint8
 
 void Process::loadAndroid() {
     const std::string name = fs::path(cfg_.androidLib).filename().string();
-    if (const fs::path plist = fs::path(cfg_.bundlePath) / "Info.plist"; fs::exists(plist)) infoPlist_ = Plist::parseFile(plist.string());
+    if (const fs::path plist = fs::path(cfg_.bundlePath) / "Info.plist"; fs::exists(plist)) infoPlist_ = Plist::parseFile(fenced(plist.string()));
     executablePath_ = cfg_.androidLib;
     guestExecutablePath_ = guestBundlePath_ + "/lib/" + name;
     setupEnvironment();
@@ -743,7 +748,7 @@ void Process::loadGuestDylibs() {
             }
 
             inProgress.insert(key);
-            const auto bytes = Loader::readFile(foundPath);
+            const auto bytes = Loader::readFile(fenced(foundPath));
             for (const auto& [depName, depWeak] : peekDylibLoads(bytes))
                 visitDylib(depName, depWeak, fs::path(foundPath).parent_path().string());
 
@@ -1205,21 +1210,29 @@ std::string Process::phoneCaseFold(const std::string& host) const {
 // and move them to where they lead elsewhere. (It is a check before the call, not a sandbox: iOS's own is around all.)
 std::string Process::fenced(const std::string& host) const {
     if (places_.empty() || host.empty() || host[0] != '/') return host;
-    namespace fs = std::filesystem;
-    enum Zone { Outside, App, Own };
-    std::vector<std::pair<fs::path, Zone>> at{{"/", Outside}};   // the folders walked into, one in the other
-    std::vector<std::string> rest;                               // the names still to come, the next one last
-    auto walk = [&rest](const fs::path& path) {
-        const std::vector<fs::path> names(path.begin(), path.end());
-        for (auto name = names.rbegin(); name != names.rend(); ++name) if (*name != "/" && !name->empty()) rest.push_back(name->string());
+    const std::string refused = "/dev/null" + host;   // a file, so nothing can be below it
+    // The call that follows stops at a NUL and refuses what is longer than PATH_MAX. Neither is walked.
+    if (host.size() >= PATH_MAX || host.find('\0') != std::string::npos) return refused;
+    std::string here;                                             // the folder walked into so far; "" is "/"
+    std::vector<std::pair<size_t, Zone>> at{{0, Zone::Outside}};  // the length of its path and its zone, for each one on the way
+    std::vector<std::string> rest;                                // the names still to come, the next one last
+    auto walk = [&rest](const std::string& path) {
+        for (size_t end = path.size(); end > 0;) {
+            const size_t slash = path.rfind('/', end - 1), from = slash == std::string::npos ? 0 : slash + 1;
+            if (from < end) rest.push_back(path.substr(from, end - from));
+            if (slash == std::string::npos) break;
+            end = slash;
+        }
     };
+    auto fromTop = [&] { here.clear(); at = {{0, Zone::Outside}}; };
     struct stat st;
     // Nearly every path is in one of the game's folders: no need to come from the top.
     std::string below = host;
-    for (const std::string* root : {&homePath_, &cfg_.bundlePath}) {
+    for (const auto& [root, zone] : {std::pair{&cfg_.bundlePath, Zone::Own}, {&homePath_, Zone::Home}}) {
         const std::string path = canonVar(host), start = canonVar(*root);
         if (!matchesPathPrefix(path, start) || (::lstat(root->c_str(), &st) == 0 && S_ISLNK(st.st_mode))) continue;
-        at = {{*root, Own}};
+        here = *root;
+        at = {{here.size(), zone}};
         below = path.substr(start.size());
         break;
     }
@@ -1229,27 +1242,61 @@ std::string Process::fenced(const std::string& host) const {
         rest.pop_back();
         if (name == ".") continue;
         if (name == "..") {
-            if (at.size() > 1) at.pop_back();
-            else if (at[0].first != "/") { walk(at[0].first.parent_path()); at = {{"/", Outside}}; }
+            if (at.size() > 1) at.pop_back(), here.resize(at.back().first);
+            else if (!here.empty()) { const std::string above = here.substr(0, here.rfind('/')); fromTop(); walk(above); }
             continue;
         }
-        const fs::path next = at.back().first / name;
-        Zone zone = at.back().second;
-        if (::lstat(next.c_str(), &st) == 0) {
+        // The player's own backups of this game are in its home. They are for when the game has spoiled its save.
+        const Zone in = at.back().second;
+        Zone zone = in != Zone::Home ? in : ::strcasecmp(name.c_str(), "SaveBackups") == 0 ? Zone::App : Zone::Own;
+        (here += '/') += name;
+        if (::lstat(here.c_str(), &st) == 0) {
             if (S_ISLNK(st.st_mode)) {
+                if (in == Zone::App) return refused;   // the link itself isn't this game's, wherever it leads
                 std::error_code ec;
-                const fs::path target = fs::read_symlink(next, ec);
-                if (ec || ++links > 40) return "/dev/null" + host;
-                if (target.is_absolute()) at = {{"/", Outside}};
+                const std::string target = std::filesystem::read_symlink(here, ec).string();
+                if (ec || ++links > 40) return refused;
+                if (target.starts_with('/')) fromTop();
+                else here.resize(at.back().first);
                 walk(target);
                 continue;
             }
             for (const Place& place : places_)
-                if (place.device == uint64_t(st.st_dev) && place.file == uint64_t(st.st_ino)) { zone = place.own ? Own : App; break; }
-        }
-        at.emplace_back(next, zone);
+                if (place.device == uint64_t(st.st_dev) && place.file == uint64_t(st.st_ino)) { zone = place.zone; break; }
+        } else if (errno == ENAMETOOLONG) return refused;   // it can't be looked at, so it isn't known where it leads
+        at.emplace_back(here.size(), zone);
     }
-    return at.back().second == App ? "/dev/null" + host : host;
+    return at.back().second == Zone::App ? refused : host;
+}
+
+bool Process::isHome(const std::string& host) const {
+    struct stat st;
+    if (places_.empty() || ::lstat(host.c_str(), &st) != 0) return false;
+    return std::ranges::any_of(places_, [&](const Place& p) { return p.zone == Zone::Home && p.device == uint64_t(st.st_dev) && p.file == uint64_t(st.st_ino); });
+}
+
+bool Process::makeFolder(const std::string& host) const {
+    std::error_code ec;
+    const std::string folder = fenced(host);
+    std::filesystem::create_directories(folder, ec);
+    return std::filesystem::is_directory(folder, ec);
+}
+
+bool Process::writeFile(const std::string& host, std::string_view bytes) const {
+    const std::string file = fenced(host), fresh = file + ".hvmtmp";
+    std::lock_guard<std::mutex> lk(writingMu_);   // two threads that save the same file don't take each other's
+    ::unlink(fresh.c_str());                      // left by an earlier try, or a link that the game put there
+    const int fd = ::open(fresh.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+    if (fd < 0) return false;
+    bool ok = true;
+    for (size_t at = 0; ok && at < bytes.size();) {
+        const ssize_t n = ::write(fd, bytes.data() + at, bytes.size() - at);
+        if (n > 0) at += size_t(n);
+        else ok = n < 0 && errno == EINTR;
+    }
+    ok = ::close(fd) == 0 && ok && ::rename(fresh.c_str(), file.c_str()) == 0;
+    if (!ok) ::unlink(fresh.c_str());
+    return ok;
 }
 
 std::string Process::hostPath(const std::string& guestPath) const { return fenced(mapPath(guestPath)); }
@@ -1310,9 +1357,26 @@ std::string Process::mapPath(const std::string& guestPath) const {
     return p;
 }
 
+// ".." in a link goes up from where its folder really is, so both ends are taken from the real folders.
+static std::string realFolder(const fs::path& path) {
+    std::error_code ec;
+    const fs::path found = fs::weakly_canonical(path, ec);
+    return ec ? path.string() : found.string();
+}
 std::string Process::linkTarget(const std::string& target, const std::string& link) const {
     if (target.empty() || target[0] != '/') return target;
-    return std::filesystem::path(canonVar(hostPath(target))).lexically_relative(std::filesystem::path(canonVar(link)).parent_path()).string();
+    std::string to = canonVar(hostPath(target));
+    for (const std::string* root : {&cfg_.bundlePath, &homePath_})
+        if (const std::string start = canonVar(*root); matchesPathPrefix(to, start)) { to = realFolder(*root) + to.substr(start.size()); break; }
+    return fs::path(to).lexically_relative(realFolder(fs::path(link).parent_path())).string();
+}
+std::string Process::linkDestination(const std::string& link) const {
+    std::error_code ec;
+    const std::string to = (fs::path(realFolder(fs::path(link).parent_path())) / fs::read_symlink(link, ec)).lexically_normal().string();
+    if (ec) return {};
+    for (const std::string* root : {&cfg_.bundlePath, &homePath_})
+        if (const std::string start = realFolder(*root); matchesPathPrefix(to, start)) return guestPath(*root + to.substr(start.size()));
+    return guestPath(to);
 }
 
 std::string Process::absoluteGuestPath(const std::string& path) const {

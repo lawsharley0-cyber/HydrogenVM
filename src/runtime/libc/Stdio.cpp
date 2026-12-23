@@ -311,7 +311,13 @@ int32_t f_fileno(Ctx& x, GuestPtr fp) {
 int32_t f_setvbuf(Ctx&, GuestPtr, GuestPtr, int32_t, uint32_t) { return 0; }
 void f_setbuf(Ctx&, GuestPtr, GuestPtr) {}
 int32_t f_remove(Ctx& x, GuestPtr path) { const int r = std::remove(x.proc.hostPath(x.proc.readCString(path)).c_str()); if (r) setErrno(x, errno); return r; }
-int32_t f_rename(Ctx& x, GuestPtr a, GuestPtr b) { const int r = std::rename(x.proc.hostPath(x.proc.readCString(a)).c_str(), x.proc.hostPath(x.proc.readCString(b)).c_str()); if (r) setErrno(x, errno); return r; }
+int32_t f_rename(Ctx& x, GuestPtr a, GuestPtr b) {
+    const std::string from = x.proc.hostPath(x.proc.readCString(a)), to = x.proc.hostPath(x.proc.readCString(b));
+    if (x.proc.isHome(from)) { setErrno(x, EPERM); return -1; }
+    const int r = std::rename(from.c_str(), to.c_str());
+    if (r) setErrno(x, errno);
+    return r;
+}
 uint32_t f_tmpfile(Ctx& x) { std::FILE* f = std::tmpfile(); return f ? newFile(x, f) : 0; }
 
 // ----------------------------------------------------------------- scanf ---
@@ -506,7 +512,7 @@ uint32_t f_tmpnam(Ctx& x, GuestPtr s) {
     namespace fs = std::filesystem;
     const fs::path dir = fs::path(x.proc.homePath()) / "tmp";
     std::error_code ec;
-    fs::create_directories(dir, ec);
+    x.proc.makeFolder(dir.string());
     auto& st = x.proc.service<TmpnamState>();
     std::lock_guard<std::mutex> lk(st.mu);
     // Darwin TMP_MAX (Apple Libc stdio.h, same value as FreeBSD) is 308915776.

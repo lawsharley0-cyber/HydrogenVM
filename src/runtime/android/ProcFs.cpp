@@ -33,16 +33,6 @@ std::string packageOf(Process& p) {
     return info ? info->getString("CFBundleIdentifier", "app") : std::string("app");
 }
 
-void writeFile(const fs::path& file, const std::string& text) {
-    const fs::path tmp = file.string() + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out.write(text.data(), std::streamsize(text.size()));
-    }
-    std::error_code ec;
-    fs::rename(tmp, file, ec);
-}
-
 double uptimeSeconds() {
     static const auto start = std::chrono::steady_clock::now();
     return 3600.0 + std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -136,22 +126,22 @@ std::string resolve(Process& p, const std::string& guest) {
     auto& pf = p.service<ProcFs>();
     std::lock_guard<std::mutex> lk(pf.mu);
     std::error_code ec;
+    auto write = [&p](const fs::path& file, const std::string& text) { p.writeFile(file.string(), text); };
     const std::string pkg = packageOf(p);
     if (pf.root.empty()) {
         pf.root = fs::path(p.homePath()) / "tmp" / ".hvm-proc";
-        fs::create_directories(pf.root / "self" / "fd", ec);
-        fs::create_directories(pf.root / "self" / "task", ec);
-        fs::create_directories(pf.root / "net", ec);
-        writeFile(pf.root / "cpuinfo", cpuinfo());
-        writeFile(pf.root / "meminfo", meminfo());
-        writeFile(pf.root / "self" / "auxv", auxv());
-        writeFile(pf.root / "self" / "cmdline", pkg + std::string(1, '\0'));
-        writeFile(pf.root / "self" / "comm", pkg.substr(0, 15) + "\n");
-        writeFile(pf.root / "net" / "dev", "Inter-|   Receive |  Transmit\n face |bytes packets|bytes packets\n");
-        fs::remove(pf.root / "self" / "exe", ec);
-        fs::create_symlink("/system/bin/app_process", pf.root / "self" / "exe", ec);
-        fs::remove(pf.root / std::to_string(kPid), ec);
-        fs::create_directory_symlink("self", pf.root / std::to_string(kPid), ec);
+        for (const char* folder : {"self/fd", "self/task", "net"}) p.makeFolder((pf.root / folder).string());
+        write(pf.root / "cpuinfo", cpuinfo());
+        write(pf.root / "meminfo", meminfo());
+        write(pf.root / "self" / "auxv", auxv());
+        write(pf.root / "self" / "cmdline", pkg + std::string(1, '\0'));
+        write(pf.root / "self" / "comm", pkg.substr(0, 15) + "\n");
+        write(pf.root / "net" / "dev", "Inter-|   Receive |  Transmit\n face |bytes packets|bytes packets\n");
+        for (const auto& [name, target] : {std::pair<std::string, const char*>{"self/exe", "/system/bin/app_process"}, {std::to_string(kPid), "self"}}) {
+            const std::string link = p.fenced((pf.root / name).string());
+            fs::remove(link, ec);
+            fs::create_symlink(target, link, ec);
+        }
     }
     // /proc/self, /proc/thread-self, /proc/<number> -> self.
     std::string rest = guest.size() > 5 ? guest.substr(6) : std::string();   // after "/proc/"
@@ -161,14 +151,14 @@ std::string resolve(Process& p, const std::string& guest) {
         const bool number = !first.empty() && first.find_first_not_of("0123456789") == std::string::npos;
         if (first == "thread-self" || number) rest = "self" + (slash == std::string::npos ? std::string() : rest.substr(slash));
     }
-    if (rest == "self/maps") writeFile(pf.root / "self" / "maps", maps(p));
-    else if (rest == "self/stat") writeFile(pf.root / "self" / "stat", selfStat(p, pkg));
-    else if (rest == "self/status") writeFile(pf.root / "self" / "status", status(p, pkg));
-    else if (rest == "stat") writeFile(pf.root / "stat", statAll());
+    if (rest == "self/maps") write(pf.root / "self" / "maps", maps(p));
+    else if (rest == "self/stat") write(pf.root / "self" / "stat", selfStat(p, pkg));
+    else if (rest == "self/status") write(pf.root / "self" / "status", status(p, pkg));
+    else if (rest == "stat") write(pf.root / "stat", statAll());
     else if (rest == "uptime") {
         char text[64];
         std::snprintf(text, sizeof text, "%.2f %.2f\n", uptimeSeconds(), uptimeSeconds() * 3);
-        writeFile(pf.root / "uptime", text);
+        write(pf.root / "uptime", text);
     }
     return rest.empty() ? pf.root.string() : (pf.root / rest).string();
 }

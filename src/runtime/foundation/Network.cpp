@@ -178,7 +178,7 @@ bool streamOpen(Ctx& x, id s) {
         return true;
     }
     if (h->kind == Stream::OutFile) {   // created or emptied on open, as CFWriteStream does without append
-        std::ofstream f(h->path, std::ios::binary | std::ios::trunc);
+        std::ofstream f(x.proc.fenced(h->path), std::ios::binary | std::ios::trunc);
         if (!f) { h->status = kError; if (h->loop) deliver(x, s, evError); return false; }
     }
     h->status = kOpen;
@@ -212,7 +212,7 @@ int32_t streamWrite(Ctx& x, id s, GuestPtr buf, int32_t n) {
     if (!h || h->input || h->status != kOpen || h->kind == Stream::Network) return -1;
     const uint8_t* p = x.mem.host(buf);
     if (h->kind == Stream::OutFile) {
-        std::ofstream f(h->path, std::ios::binary | std::ios::app);
+        std::ofstream f(x.proc.fenced(h->path), std::ios::binary | std::ios::app);
         if (!f.write(reinterpret_cast<const char*>(p), std::max(n, 0))) return -1;
         deliver(x, s, evCanAccept);
         return n;

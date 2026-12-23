@@ -594,9 +594,14 @@ void deliverTask(Ctx& x, id t, std::shared_ptr<HttpResponse> resp, bool offline)
         k->expected = k->received;
         if (k->download) {
             // A download lands in tmp/ as a file the handler may move; removed afterwards, as on iOS.
-            const std::string path = x.proc.fenced(x.proc.homePath() + "/tmp/CFNetworkDownload_" + std::to_string(k->ident) + ".tmp");
-            if (std::FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(resp->body.data(), 1, resp->body.size(), f); std::fclose(f); }
-            location = id(R(x).send(x.cpu, R(x).getClass("NSURL"), "fileURLWithPath:", {makeString(x, path)}));
+            const std::string folder = x.proc.homePath() + "/tmp", path = folder + "/CFNetworkDownload_" + std::to_string(k->ident) + ".tmp";
+            x.proc.makeFolder(folder);
+            if (x.proc.writeFile(path, {reinterpret_cast<const char*>(resp->body.data()), resp->body.size()}))
+                location = id(R(x).send(x.cpu, R(x).getClass("NSURL"), "fileURLWithPath:", {makeString(x, path)}));
+            else {
+                HttpResponse c; c.errorCode = -3000; c.error = "cannot create file";   // NSURLErrorCannotCreateFile
+                error = onlineError(x, url, c);
+            }
         }
     }
     setField(x, k->response, response);
@@ -614,7 +619,7 @@ void deliverTask(Ctx& x, id t, std::shared_ptr<HttpResponse> resp, bool offline)
             if (!resp->body.empty() && says("URLSession:dataTask:didReceiveData:"))
                 R(x).send(x.cpu, del, "URLSession:dataTask:didReceiveData:", {k->session, t, data});
         }
-        if (response && k->download && says("URLSession:downloadTask:didFinishDownloadingToURL:"))
+        if (location && says("URLSession:downloadTask:didFinishDownloadingToURL:"))
             R(x).send(x.cpu, del, "URLSession:downloadTask:didFinishDownloadingToURL:", {k->session, t, location});
         if (says("URLSession:task:didCompleteWithError:"))
             R(x).send(x.cpu, del, "URLSession:task:didCompleteWithError:", {k->session, t, error});

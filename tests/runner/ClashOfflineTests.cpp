@@ -398,6 +398,23 @@ int main() {
         }
     }
     {
+        // The folder of the save can become a link to another game's while the service runs.
+        ProcessConfig locked=cfg;locked.containerPath=root.string();
+        const fs::path folder=fs::path(cfg.homePath)/"Library/Application Support/HydrogenVM",moved=folder.string()+"-moved",other=root/"other";
+        fs::create_directories(other);
+        Process process(locked);ClashOffline service(process);SocketPeer client(service.port());
+        Bytes login;clashInt(login,0);clashInt(login,0);clashInt(login,-1);for(int n:{2,0,1306})clashVint(login,n);
+        client.send(10101,login);client.receive();client.receive();
+        fs::rename(folder,moved);fs::create_directory_symlink(other,folder);
+        const auto text=[&]{std::ifstream in(moved/saved.filename());return std::string(std::istreambuf_iterator<char>(in),{});};
+        const auto before=text();
+        Bytes turn;for(int n:{10,0,1,537,-1,-1,0,1,0})clashVint(turn,n);turn.push_back(0);clashInt(turn,-1);
+        bool told=false;try{client.send(14102,turn);told=client.receive().first!=21903;}catch(const std::runtime_error&){told=true;}
+        check(told && fs::is_empty(other) && text()==before,"progress isn't written through a link to another game's folder");
+        service.stop();
+        fs::remove(folder);fs::rename(moved,folder);
+    }
+    {
         // A packaged guest opts in through shared Process::load, without a CLI
         // flag or Apple-shell title/version heuristic. Pinning remains mandatory.
         const auto bundle=root/"packaged-app";fs::create_directories(bundle);

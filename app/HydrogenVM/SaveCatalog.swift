@@ -181,7 +181,7 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     /// How many automatic backups a save keeps. The player's own are never deleted for them.
     static let automaticCount = 5
 
-    /// The note in an automatic backup: its number, and path, size and time of every file it is a copy of. The numbers
+    /// The note in an automatic backup: its number, and what `saveStamps` says of the save it is a copy of. The numbers
     /// go up. A date can't tell which backup is the newest, as some players set the clock back and forth.
     private struct Note: Codable { var number = 0; var files: [String: String] = [:] }
     private var note: Note { (SaveSnapshotStore.note(in: url).flatMap { try? JSONDecoder().decode(Note.self, from: $0) }) ?? Note() }
@@ -216,11 +216,16 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// Path, size and time of every file that can be part of a save.
+    /// By path, size and time of every file that can be part of a save, and where every link in it leads.
     private static func saveStamps(_ home: URL, leavingOut: Set<String>) -> [String: String] {
         var stamps: [String: String] = [:]
         for root in ["Documents", "Library"] {
-            FolderWalk.files(below: home.appendingPathComponent(root), skipping: { leavingOut.contains(root + "/" + $0) }) { inside, attributes in
+            let folder = home.appendingPathComponent(root)
+            FolderWalk.files(below: folder, of: [.typeRegular, .typeSymbolicLink], skipping: { leavingOut.contains(root + "/" + $0) }) { inside, attributes in
+                if attributes[.type] as? FileAttributeType == .typeSymbolicLink {
+                    stamps[root + "/" + inside] = "-> " + ((try? FileManager.default.destinationOfSymbolicLink(atPath: folder.appendingPathComponent(inside).path)) ?? "")
+                    return
+                }
                 let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
                 stamps[root + "/" + inside] = "\(size)/\((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
             }

@@ -121,14 +121,10 @@ void loadPrefs(const Process& p, Prefs& pr) {
     }
 }
 void savePrefs(const Process& p, const Prefs& pr) {
-    std::error_code ec;
-    fs::create_directories(fs::path(pr.file).parent_path(), ec);
-    const std::string tmp = p.fenced(pr.file + ".tmp");
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        for (const auto& [k, v] : pr.values) out << v.first << '\t' << escape(k) << '\t' << escape(v.second) << '\n';
-    }
-    fs::rename(tmp, p.fenced(pr.file), ec);
+    std::string out;
+    for (const auto& [k, v] : pr.values) out += v.first + ("\t" + escape(k)) + "\t" + escape(v.second) + "\n";
+    p.makeFolder(fs::path(pr.file).parent_path().string());
+    if (!p.writeFile(pr.file, out)) p.logf(LogLevel::Warning, "SharedPreferences: can't write %s", pr.file.c_str());
 }
 std::shared_ptr<Prefs> prefsOf(Jni& j, jobject h) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);

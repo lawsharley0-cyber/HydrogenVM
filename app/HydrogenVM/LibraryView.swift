@@ -135,9 +135,7 @@ struct LibraryView: View {
         case .files(let app, let save):
             GameFilesView(app: app, save: save)
         case .moddedFiles(let app):
-            // The save it has with mods now: it may have been started over since the link was drawn.
-            let save = app.modStore.moddedSave ?? app.save
-            GameFilesView(app: app, save: save).id(save)
+            ModdedFilesView(app: app)
         case .mods(let app):
             ModsView(app: app)
         }
@@ -527,5 +525,16 @@ struct ImportProgressBanner: View {
             }
         }
         .accessibilityIdentifier("library-import-progress-banner")
+    }
+}
+
+/// The files of a game with mods, in the save it has now: that one can be started over while the page is open.
+private struct ModdedFilesView: View {
+    let app: InstalledApp
+
+    var body: some View {
+        let _ = LibraryStore.shared.startedOver
+        let save = app.modStore.moddedSave ?? app.save
+        GameFilesView(app: app, save: save).id(save)
     }
 }

@@ -307,6 +307,12 @@ struct FileModelsTests {
         }
         try SaveBackup(url: root.appendingPathComponent("linked/backup"), created: Date()).restore(to: ours)
         check(progress(ours) == "relative" && (try? String(contentsOf: link("full", in: played), encoding: .utf8)) == "relative", "a restored link leads to the restored file")
+        // Some games keep two saves and a link to the one that counts.
+        try SaveBackup.automatic(of: ours)
+        check(try SaveBackup.automatic(of: ours) == nil, "links that stayed the same are no reason for a backup")
+        try fm.removeItem(at: link("relative", in: played))
+        try fm.createSymbolicLink(atPath: link("relative", in: played).path, withDestinationPath: "../../other.sav")
+        check(try SaveBackup.automatic(of: ours) != nil, "a link that leads to another file now is one")
 
         // MARK: A save that is gone, and imported data
         // A page can still show the modded save that was just started over.
@@ -328,18 +334,31 @@ struct FileModelsTests {
             try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 86400)], ofItemAtPath: file.path)
         }
         try importData("version 2")
-        // What is left when the app was closed in the middle of the last try.
-        try Data("half".utf8).write(to: copy.appendingPathComponent(data).deletingLastPathComponent().appendingPathComponent(".new-main.obb"))
+        // A file that the game downloaded, under any name, and what is left when the app was closed in the middle of the last try.
+        let half = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-game-data"), its = copy.appendingPathComponent(data).deletingLastPathComponent()
+        try Data("downloaded".utf8).write(to: its.appendingPathComponent(".new-main.obb"))
+        try Data("half".utf8).write(to: half)
         try SaveSnapshotStore.addGameData(from: played, to: copy)
         check(copied() == "version 2", "a new import does too, also after the clock was set back")
-        check(try fm.contentsOfDirectory(atPath: copy.appendingPathComponent(data).deletingLastPathComponent().path) == ["main.obb"], "and nothing half copied stays")
+        check(try fm.contentsOfDirectory(atPath: its.path).sorted() == [".new-main.obb", "main.obb"] && !fm.fileExists(atPath: half.path), "nothing half copied stays, and nothing of the game's goes")
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 864000)], ofItemAtPath: copy.appendingPathComponent(data).path)
+        try Data("version 3".utf8).write(to: imported)
+        try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played, copy: copy)
+        try SaveSnapshotStore.addGameData(from: played, to: copy)
+        check(copied() == "version 3", "also over one that the game itself saved later")
+        let fresh = root.appendingPathComponent("fresh")
+        try Data("first".utf8).write(to: imported)
+        try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: fresh)
+        check(try String(contentsOf: fresh.appendingPathComponent(data), encoding: .utf8) == "first", "and for a game without any data yet")
         // A game can make the folder a link to where it isn't let in itself.
         let other = root.appendingPathComponent("other-game/Documents")
         try fm.createDirectory(at: other, withIntermediateDirectories: true)
-        for home in [copy, played] {
-            let folder = home.appendingPathComponent(data).deletingLastPathComponent()
-            try fm.removeItem(at: folder)
+        for (home, linked) in [(copy, "Library/Caches/sdcard"), (played, "Library/Caches/sdcard"), (copy, "Library/Caches/sdcard/Android/obb/com.x"), (played, "Library/Caches/sdcard/Android/obb/com.x")] {
+            let folder = home.appendingPathComponent(linked), aside = root.appendingPathComponent("aside")
+            try fm.moveItem(at: folder, to: aside)
+            defer { if linked.hasSuffix("sdcard") { try? fm.removeItem(at: folder); try? fm.moveItem(at: aside, to: folder) } else { try? fm.removeItem(at: aside) } }
             try fm.createSymbolicLink(at: folder, withDestinationURL: other)
+            if home == copy { try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 1728000)], ofItemAtPath: played.appendingPathComponent(data).path) }
             check(fails { home == copy ? try SaveSnapshotStore.addGameData(from: played, to: copy) : try importData("version 3") }
                   && (try? fm.contentsOfDirectory(atPath: other.path))?.isEmpty == true, "game data is never written through a link that leads out of the game's folder")
         }

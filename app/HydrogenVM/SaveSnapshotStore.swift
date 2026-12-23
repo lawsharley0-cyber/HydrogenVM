@@ -66,7 +66,7 @@ enum SaveSnapshotStore {
     private static func detachLinks(in copy: URL, copiedFrom home: URL) throws {
         let fm = FileManager.default
         var links: [String] = []
-        FolderWalk.files(below: copy, of: .typeSymbolicLink) { path, _ in links.append(path) }
+        FolderWalk.files(below: copy, of: [.typeSymbolicLink]) { path, _ in links.append(path) }
         for path in links {
             let link = copy.appendingPathComponent(path).path, target = try fm.destinationOfSymbolicLink(atPath: link)
             guard target.hasPrefix("/"), let inside = FolderWalk.path(of: URL(fileURLWithPath: target), below: home) else { continue }
@@ -85,15 +85,28 @@ enum SaveSnapshotStore {
         guard folder.resolvingSymlinksInPath().path.hasPrefix(home.resolvingSymlinksInPath().path + "/")
         else { throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: folder.path]) }
     }
-
-    /// Moves an imported file to `path` in a game's data. Its date makes it the newest, also when the clock was set back
-    /// since the one it replaces, as that is what `addGameData` goes by.
-    static func importGameData(_ file: URL, to path: String, home: URL) throws {
+    /// The folder that the game data at `path` belongs in, made if it isn't there. Each one on the way is checked before
+    /// the next is made in it, so nothing is made behind such a link either.
+    private static func folder(for path: String, in home: URL) throws -> URL {
         let fm = FileManager.default
-        let place = home.appendingPathComponent(gameData).appendingPathComponent(path), folder = place.deletingLastPathComponent()
-        let last = (try? fm.attributesOfItem(atPath: place.path))?[.modificationDate] as? Date ?? .distantPast
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        try checkInside(folder, home)
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        var folder = home
+        for name in (gameData + "/" + path).split(separator: "/").dropLast() {
+            folder.appendPathComponent(String(name))
+            if !fm.fileExists(atPath: folder.path) { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
+            try checkInside(folder, home)
+        }
+        return folder
+    }
+
+    /// Moves an imported file to `path` in a game's data. Its date makes it the newest, as that is what `addGameData` goes
+    /// by: also when the clock was set back since the one it replaces, or the game with mods (`copy`) has a later one.
+    static func importGameData(_ file: URL, to path: String, home: URL, copy: URL? = nil) throws {
+        let fm = FileManager.default
+        let last = [home, copy].compactMap { $0 }.compactMap {
+            (try? fm.attributesOfItem(atPath: $0.appendingPathComponent(gameData).appendingPathComponent(path).path))?[.modificationDate] as? Date
+        }.max() ?? .distantPast
+        let place = try folder(for: path, in: home).appendingPathComponent((path as NSString).lastPathComponent)
         try fm.setAttributes([.modificationDate: max(Date(), last.addingTimeInterval(1))], ofItemAtPath: file.path)
         try put(file, at: place)
     }
@@ -112,14 +125,13 @@ enum SaveSnapshotStore {
             newer.append(path)
         }
         if !newer.isEmpty { try checkInside(source, home) }
+        // Outside the game's folders, where any name can be the game's own. And always the same one, so what is left when
+        // the app is closed halfway makes room for the next try.
+        let stage = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-game-data")
+        defer { try? fm.removeItem(at: stage) }
         for path in newer {
-            let place = target.appendingPathComponent(path), folder = place.deletingLastPathComponent()
-            // Always the same name, so what is left when the app is closed halfway makes room for the next try.
-            let stage = folder.appendingPathComponent(".new-" + place.lastPathComponent)
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            try checkInside(folder, copy)
+            let place = try folder(for: path, in: copy).appendingPathComponent((path as NSString).lastPathComponent)
             try? fm.removeItem(at: stage)
-            defer { try? fm.removeItem(at: stage) }
             try fm.copyItem(at: source.appendingPathComponent(path), to: stage)
             try put(stage, at: place)
         }
@@ -238,7 +250,7 @@ enum SaveSnapshotStore {
     #endif
 }
 
-/// The regular files (or the links) below a folder, by their path inside it.
+/// The regular files (or what else is `wanted`) below a folder, by their path inside it.
 enum FolderWalk {
     /// Where `url` is below `home`, or nil. iOS names the same folder with and without /private, so both count.
     static func path(of url: URL, below home: URL) -> String? {
@@ -252,15 +264,15 @@ enum FolderWalk {
     /// `skipping` gets each path; a folder it skips is not entered. Paths come from the enumerator itself:
     /// cutting a folder's own path off a file's fails on iOS, where the same place is both
     /// "/var/…" and "/private/var/…".
-    static func files(below folder: URL, of wanted: FileAttributeType = .typeRegular, skipping: (String) -> Bool = { _ in false },
+    static func files(below folder: URL, of wanted: Set<FileAttributeType> = [.typeRegular], skipping: (String) -> Bool = { _ in false },
                       each: (String, [FileAttributeKey: Any]) -> Void) {
         guard let all = FileManager.default.enumerator(atPath: folder.resolvingSymlinksInPath().path) else { return }
         while let path = all.nextObject() as? String {
             let attributes = all.fileAttributes ?? [:]
-            let type = attributes[.type] as? FileAttributeType
+            let type = attributes[.type] as? FileAttributeType ?? .typeUnknown
             if skipping(path) {
                 if type == .typeDirectory { all.skipDescendants() }
-            } else if type == wanted {
+            } else if wanted.contains(type) {
                 each(path, attributes)
             }
         }

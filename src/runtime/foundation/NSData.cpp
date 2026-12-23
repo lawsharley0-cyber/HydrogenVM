@@ -217,9 +217,7 @@ bool d_isEqualToData(Ctx& x, id self, SEL, id o) { return o == self || (o && byt
 uint32_t d_hash(Ctx& x, id self, SEL) { DataData* d = dd(x, self); return d ? d->len : 0; }
 bool d_writeToFile(Ctx& x, id self, SEL, id path, bool) {
     const auto b = bytesOf(x, self);
-    const std::string p = x.proc.hostPath(utf8(x, path)), tmp = x.proc.fenced(p + ".hvmtmp");
-    { std::ofstream out(tmp, std::ios::binary | std::ios::trunc); if (!out) return false; out.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size())); if (!out) return false; }
-    return std::rename(tmp.c_str(), p.c_str()) == 0;
+    return x.proc.writeFile(x.proc.hostPath(utf8(x, path)), {reinterpret_cast<const char*>(b.data()), b.size()});
 }
 bool d_writeToFileOpts(Ctx& x, id self, SEL s, id path, uint32_t, GuestPtr) { return d_writeToFile(x, self, s, path, true); }
 bool d_writeToURL(Ctx& x, id self, SEL s, id url, bool a) { return d_writeToFile(x, self, s, id(rt(x).send(x.cpu, url, "path")), a); }
