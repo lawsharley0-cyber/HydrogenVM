@@ -627,6 +627,7 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
         RT::ProcessConfig cfg;
         cfg.bundlePath = bundle;
         cfg.homePath = home;
+        cfg.containerPath = NSHomeDirectory().UTF8String;   // the other games, backups and mods in it are not this game's
         cfg.recordPath = recordPath;
         cfg.detailedRecording = detailedRecording;
         cfg.inputRecordingPath = inputPath;

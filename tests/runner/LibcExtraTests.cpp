@@ -597,8 +597,10 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
 
         // The last bytes of what the game may read: a function with a length looks at no more than that.
         // (The page after them is gone. One that is only protected can still be read by HydrogenVM itself.)
-        const uint32_t page = uint32_t(m.hostPageSize()), pages = c.u("_mmap", {0, page * 2, 3, 0x1002, uint32_t(-1), 0, 0}), last = pages + page - 1;
-        m.unmap(pages + page, page);
+        // What goes has to be a whole page of the host's: the block itself can start in the middle of one.
+        const uint32_t page = uint32_t(m.hostPageSize()), pages = c.u("_mmap", {0, page * 3, 3, 0x1002, uint32_t(-1), 0, 0});
+        const uint32_t gone = (pages + page + page - 1) / page * page, last = gone - 1;
+        m.unmap(gone, page);
         m.write<uint8_t>(last - 1, 0); m.write<uint8_t>(last, 'A');
         bool inside = false;
         try {
@@ -607,9 +609,9 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
                      c.i("_xmlStrncmp", {c.text("Abc"), c.text("Abd"), 3}) < 0 && c.i("_xmlStrcasecmp", {c.text("ABC"), c.text("ab")}) > 0 &&
                      m.read<uint8_t>(copy) == 0 && m.read<uint8_t>(copy + 1) == 'A' && m.read<uint8_t>(copy + 2) == 0;
         } catch (const CPU::GuestFault& f) { std::printf("    %s\n", f.what()); }
-        inside = inside && !m.isMapped(pages + page);
-        m.map(pages + page, page);
-        c.u("_munmap", {pages, page * 2});
+        inside = inside && !m.isMapped(gone);
+        m.map(gone, page);
+        c.u("_munmap", {pages, page * 3});
         check(inside && !c.missing, "xmlStrncmp, xmlStrncasecmp and xmlStrndup read as many bytes as they are told");
         c.missing = false;
     }

@@ -92,6 +92,7 @@ std::optional<std::string> readFile(const std::string& path) {
 // unreachable, and the log says where to put it.
 std::optional<std::string> songFile(Ctx& x, const std::string& zipName) {
     namespace fs = std::filesystem;
+    if (zipName.empty() || zipName == ".." || zipName.find('/') != std::string::npos) return std::string(kUnreachable);   // a name, not a path
     std::error_code ec;
     fs::path base = fs::weakly_canonical(fs::path(x.proc.homePath()) / ".." / "..", ec);
     if (ec) base = fs::path(x.proc.homePath()) / ".." / "..";

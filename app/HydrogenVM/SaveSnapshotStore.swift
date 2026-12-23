@@ -12,6 +12,9 @@ struct GameSave: Hashable, Sendable {
 
 /// Copies, puts back and clears a game's Documents and Library as a whole.
 enum SaveSnapshotStore {
+    /// One at a time, whichever page or game start asks: a save isn't copied while it is put back, cleared or deleted.
+    static let working = NSRecursiveLock()
+
     private static let roots = ["Documents", "Library"]
     /// An Android game's imported .obb files: part of the game, up to gigabytes, so they are in no
     /// backup and survive a restore and a reset.
@@ -36,7 +39,11 @@ enum SaveSnapshotStore {
 
     /// A copy that is complete the moment it appears at `destination`.
     static func create(home: URL, destination: URL, _ kind: Kind = .backup, note: Data = Data()) throws {
+        working.lock()
+        defer { working.unlock() }
         let fm = FileManager.default
+        // A page can still show a save that was started over since. That is no empty save.
+        guard fm.fileExists(atPath: home.path) else { throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: home.path]) }
         let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: [gameData]; case .saveOnly: notSaved(home: home) }
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -49,13 +56,53 @@ enum SaveSnapshotStore {
             if fm.fileExists(atPath: source.path) { try copy(name, from: home, to: stage, leavingOut: leavingOut) }
             else { try fm.createDirectory(at: target, withIntermediateDirectories: false) }
         }
+        try detachLinks(in: stage, copiedFrom: home)
         if kind == .saveOnly { try note.write(to: stage.appendingPathComponent(saveOnlyMark)) }
         try fm.moveItem(at: stage, to: destination)
+    }
+
+    /// A link that a game made with a full path leads into `home`, so from the copy back into the save that was copied.
+    /// It becomes a relative one, which stays in the copy, wherever that goes. Relative ones do that already.
+    private static func detachLinks(in copy: URL, copiedFrom home: URL) throws {
+        let fm = FileManager.default
+        var links: [String] = []
+        FolderWalk.files(below: copy, of: .typeSymbolicLink) { path, _ in links.append(path) }
+        for path in links {
+            let link = copy.appendingPathComponent(path).path, target = try fm.destinationOfSymbolicLink(atPath: link)
+            guard target.hasPrefix("/"), let inside = FolderWalk.path(of: URL(fileURLWithPath: target), below: home) else { continue }
+            try fm.removeItem(atPath: link)
+            try fm.createSymbolicLink(atPath: link, withDestinationPath: String(repeating: "../", count: path.split(separator: "/").count - 1) + inside)
+        }
+    }
+
+    /// Puts a finished file in its place, over an older one if there is one: whoever looks finds a whole file.
+    private static func put(_ file: URL, at place: URL) throws {
+        guard rename(file.path, place.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    /// Fails if `folder`, in a game's `home`, is a link that the game made to somewhere else, such as another game's save.
+    private static func checkInside(_ folder: URL, _ home: URL) throws {
+        guard folder.resolvingSymlinksInPath().path.hasPrefix(home.resolvingSymlinksInPath().path + "/")
+        else { throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: folder.path]) }
+    }
+
+    /// Moves an imported file to `path` in a game's data. Its date makes it the newest, also when the clock was set back
+    /// since the one it replaces, as that is what `addGameData` goes by.
+    static func importGameData(_ file: URL, to path: String, home: URL) throws {
+        let fm = FileManager.default
+        let place = home.appendingPathComponent(gameData).appendingPathComponent(path), folder = place.deletingLastPathComponent()
+        let last = (try? fm.attributesOfItem(atPath: place.path))?[.modificationDate] as? Date ?? .distantPast
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try checkInside(folder, home)
+        try fm.setAttributes([.modificationDate: max(Date(), last.addingTimeInterval(1))], ofItemAtPath: file.path)
+        try put(file, at: place)
     }
 
     /// Brings the Android data that was imported since `copy` was made of `home`. Of a file that both have, the newest
     /// stays, and nothing is taken away: a game can also download its data itself.
     static func addGameData(from home: URL, to copy: URL) throws {
+        working.lock()
+        defer { working.unlock() }
         let fm = FileManager.default
         let source = home.appendingPathComponent(gameData), target = copy.appendingPathComponent(gameData)
         var newer: [String] = []
@@ -64,14 +111,17 @@ enum SaveSnapshotStore {
             if let has, has >= attributes[.modificationDate] as? Date ?? .distantPast { return }
             newer.append(path)
         }
+        if !newer.isEmpty { try checkInside(source, home) }
         for path in newer {
-            let place = target.appendingPathComponent(path)
-            let stage = place.deletingLastPathComponent().appendingPathComponent(".new-\(UUID().uuidString)")
+            let place = target.appendingPathComponent(path), folder = place.deletingLastPathComponent()
+            // Always the same name, so what is left when the app is closed halfway makes room for the next try.
+            let stage = folder.appendingPathComponent(".new-" + place.lastPathComponent)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try checkInside(folder, copy)
+            try? fm.removeItem(at: stage)
             defer { try? fm.removeItem(at: stage) }
-            try fm.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.copyItem(at: source.appendingPathComponent(path), to: stage)
-            if fm.fileExists(atPath: place.path) { try fm.removeItem(at: place) }
-            try fm.moveItem(at: stage, to: place)
+            try put(stage, at: place)
         }
     }
 
@@ -91,6 +141,8 @@ enum SaveSnapshotStore {
     /// Prepare every replacement first. Old folders remain available until all
     /// replacements succeed, and are moved back if installation fails.
     static func restore(snapshot: URL, home: URL) throws {
+        working.lock()
+        defer { working.unlock() }
         let fm = FileManager.default
         let stage = home.appendingPathComponent(".restore-\(UUID().uuidString)")
         try fm.createDirectory(at: stage, withIntermediateDirectories: false)
@@ -140,6 +192,8 @@ enum SaveSnapshotStore {
 
     /// Removes everything the game has saved, as if it was just imported.
     static func reset(home: URL) throws {
+        working.lock()
+        defer { working.unlock() }
         let kept = gameData.split(separator: "/").map(String.init)
         for name in roots + ["tmp"] {
             try clear(home.appendingPathComponent(name), keeping: name == kept[0] ? kept.dropFirst() : [])
@@ -184,12 +238,21 @@ enum SaveSnapshotStore {
     #endif
 }
 
-/// The regular files below a folder, by their path inside it.
+/// The regular files (or the links) below a folder, by their path inside it.
 enum FolderWalk {
+    /// Where `url` is below `home`, or nil. iOS names the same folder with and without /private, so both count.
+    static func path(of url: URL, below home: URL) -> String? {
+        for (path, root) in [(url.path, home.path), (url.path, "/private" + home.path),
+                             (url.resolvingSymlinksInPath().path, home.resolvingSymlinksInPath().path)] {
+            if path.hasPrefix(root + "/") { return String(path.dropFirst(root.count + 1)) }
+        }
+        return nil
+    }
+
     /// `skipping` gets each path; a folder it skips is not entered. Paths come from the enumerator itself:
     /// cutting a folder's own path off a file's fails on iOS, where the same place is both
     /// "/var/…" and "/private/var/…".
-    static func files(below folder: URL, skipping: (String) -> Bool = { _ in false },
+    static func files(below folder: URL, of wanted: FileAttributeType = .typeRegular, skipping: (String) -> Bool = { _ in false },
                       each: (String, [FileAttributeKey: Any]) -> Void) {
         guard let all = FileManager.default.enumerator(atPath: folder.resolvingSymlinksInPath().path) else { return }
         while let path = all.nextObject() as? String {
@@ -197,7 +260,7 @@ enum FolderWalk {
             let type = attributes[.type] as? FileAttributeType
             if skipping(path) {
                 if type == .typeDirectory { all.skipDescendants() }
-            } else if type == .typeRegular {
+            } else if type == wanted {
                 each(path, attributes)
             }
         }

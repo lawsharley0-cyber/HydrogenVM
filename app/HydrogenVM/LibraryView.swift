@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 enum LibraryRoute: Hashable {
     case game(InstalledApp)
     case files(InstalledApp, GameSave)
+    case moddedFiles(InstalledApp)
     case mods(InstalledApp)
 }
 
@@ -133,6 +134,10 @@ struct LibraryView: View {
             }
         case .files(let app, let save):
             GameFilesView(app: app, save: save)
+        case .moddedFiles(let app):
+            // The save it has with mods now: it may have been started over since the link was drawn.
+            let save = app.modStore.moddedSave ?? app.save
+            GameFilesView(app: app, save: save).id(save)
         case .mods(let app):
             ModsView(app: app)
         }

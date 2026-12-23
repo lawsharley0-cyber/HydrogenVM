@@ -149,6 +149,9 @@ struct ModStore: Sendable {
     /// The modded game starts over from the original game's current save. The old one goes when the list names the new one.
     func resetSave() throws {
         try Self.changing.withLock {
+            // A backup of the old save that is still being made or put back is finished first.
+            SaveSnapshotStore.working.lock()
+            defer { SaveSnapshotStore.working.unlock() }
             let new = UUID().uuidString
             var list = read()
             let old = list.home

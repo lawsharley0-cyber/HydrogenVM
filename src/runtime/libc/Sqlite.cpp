@@ -49,10 +49,22 @@ void dropBuffers(Ctx& x, Stmt& s) {
 }
 uint32_t keep(Ctx& x, Stmt& s, uint32_t g) { s.buffers.push_back(g); return g; }
 
+// SQL can name a file itself, which hostPath then hasn't seen: ATTACH (VACUUM INTO asks as one too), and where SQLite puts
+// its temporary files. Only a file in the game's folders under its full name on the host is let through.
+int filesInSql(void* process, int action, const char* name, const char*, const char*, const char*) {
+    const Process& p = *static_cast<const Process*>(process);
+    const std::string file = name ? name : "?";
+    if (action == SQLITE_PRAGMA) return sqlite3_stricmp(file.c_str(), "temp_store_directory") ? SQLITE_OK : SQLITE_DENY;
+    if (action != SQLITE_ATTACH || file.empty() || file == ":memory:" || (file[0] == '/' && p.hostPath(file) == file)) return SQLITE_OK;
+    p.logf(LogLevel::Warning, "SQLite: the game's ATTACH of %s is not supported", file.c_str());
+    return SQLITE_DENY;
+}
+
 int32_t openDb(Ctx& x, const std::string& path, GuestPtr out, int flags, bool v2) {
     sqlite3* db = nullptr;
     const std::string hostP = x.proc.hostPath(path);
     const int rc = v2 ? sqlite3_open_v2(hostP.c_str(), &db, flags, nullptr) : sqlite3_open(hostP.c_str(), &db);
+    if (db) sqlite3_set_authorizer(db, filesInSql, &x.proc);
     const uint32_t h = x.proc.heap().allocZeroed(16);
     {
         std::lock_guard<std::mutex> lk(Q(x).mu);

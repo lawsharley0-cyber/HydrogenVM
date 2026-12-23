@@ -407,10 +407,7 @@ final class LibraryStore {
             return
         }
 
-        let obbDir = Self.appsDir
-            .appending(path: packageID, directoryHint: .isDirectory)
-            .appending(path: "Library/Caches/sdcard/Android/obb/\(packageID)", directoryHint: .isDirectory)
-        let targetOBB = obbDir.appending(path: name)
+        let home = Self.appsDir.appending(path: packageID, directoryHint: .isDirectory)
         let stagedSize = max(1, fileSize)
 
         BackgroundImportCoordinator.shared.runImport(
@@ -424,14 +421,9 @@ final class LibraryStore {
         ) { report in
             var message: String?
             do {
-                try FileManager.default.createDirectory(at: obbDir, withIntermediateDirectories: true)
-                _ = try Self.copyWithProgress(
-                    from: staged,
-                    to: targetOBB,
-                    baseBytes: 0,
-                    phase: "Copying \(name)…",
-                    report: report
-                )
+                // Moved there whole: a game that starts meanwhile, or its copy with mods, never sees half of it.
+                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home)
+                report(stagedSize, "Copying \(name)…")
             } catch {
                 message = (error as NSError).localizedDescription
             }

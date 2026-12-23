@@ -40,7 +40,7 @@ struct Defaults {
         auto it = domains.find(name);
         if (it != domains.end()) return it->second;
         Domain d;
-        d.path = prefsDir() + "/" + name + ".plist";
+        d.path = proc.fenced(prefsDir() + "/" + name + ".plist");   // the game picks the name of a suite
         std::error_code ec;
         if (fs::exists(d.path, ec)) {
             try {
@@ -85,9 +85,9 @@ struct Defaults {
         root.type = Plist::Value::Type::Dict;
         root.dict = d.values;
         try {
-            const std::string tmp = d.path + ".tmp";
+            const std::string tmp = proc.fenced(d.path + ".tmp"), path = proc.fenced(d.path);
             Plist::writeXmlFile(root, tmp);
-            fs::rename(tmp, d.path, ec);
+            fs::rename(tmp, path, ec);
             if (ec) return false;
         } catch (const std::exception& e) {
             proc.logf(LogLevel::Warning, "NSUserDefaults: can't write %s: %s", d.path.c_str(), e.what());

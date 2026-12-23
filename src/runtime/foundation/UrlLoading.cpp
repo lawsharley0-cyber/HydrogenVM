@@ -594,7 +594,7 @@ void deliverTask(Ctx& x, id t, std::shared_ptr<HttpResponse> resp, bool offline)
         k->expected = k->received;
         if (k->download) {
             // A download lands in tmp/ as a file the handler may move; removed afterwards, as on iOS.
-            const std::string path = x.proc.homePath() + "/tmp/CFNetworkDownload_" + std::to_string(k->ident) + ".tmp";
+            const std::string path = x.proc.fenced(x.proc.homePath() + "/tmp/CFNetworkDownload_" + std::to_string(k->ident) + ".tmp");
             if (std::FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(resp->body.data(), 1, resp->body.size(), f); std::fclose(f); }
             location = id(R(x).send(x.cpu, R(x).getClass("NSURL"), "fileURLWithPath:", {makeString(x, path)}));
         }

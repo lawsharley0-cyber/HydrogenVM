@@ -238,8 +238,23 @@ struct ModTests {
         check(progress() == "level 9", "progress made with mods stays")
         let backups = store.moddedSave!.backups, played = store.moddedSave!.home
         try SaveSnapshotStore.create(home: played, destination: backups.appendingPathComponent("Before the boss"))
-        try store.resetSave()
+        // A backup of it is still being made: that one is finished first.
+        SaveSnapshotStore.working.lock()
+        let over = DispatchGroup()
+        DispatchQueue.global().async(group: over) { try? store.resetSave() }
+        check(over.wait(timeout: .now() + 0.3) == .timedOut && store.moddedSave?.home == played && progress() == "level 9", "a save that is being copied isn't taken away")
+        SaveSnapshotStore.working.unlock()
+        over.wait()
         check(progress() == "level 7", "until the player starts it over")
+        // One that comes in between has all of the save or fails. It never passes off what is still there as all.
+        for turn in 0..<40 {
+            let home = store.moddedSave!.home, copy = top.appendingPathComponent("between/\(turn)")
+            DispatchQueue.concurrentPerform(iterations: 2) {
+                if $0 == 0 { try? store.resetSave() } else { usleep(UInt32(turn * 100)); try? SaveSnapshotStore.create(home: home, destination: copy, .everything) }
+            }
+            check(!fm.fileExists(atPath: copy.path) || (text(copy.appendingPathComponent("Documents/game.sav")) == "level 7" && text(copy.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/main.obb")) == "big"),
+                  "a backup made while the save is started over is whole (turn \(turn))")
+        }
         check(store.moddedSave!.home != played && store.moddedSave!.backups == backups && text(backups.appendingPathComponent("Before the boss/Documents/game.sav")) == "level 9",
               "its backups stay for the new one")
         check(homes() == 1, "and the old save is gone then")

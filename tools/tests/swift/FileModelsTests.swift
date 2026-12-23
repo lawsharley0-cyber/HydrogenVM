@@ -254,6 +254,8 @@ struct FileModelsTests {
         check(automatic().count == SaveBackup.automaticCount + 3, "as many as an interruption can leave")
         check(try session("after it") != nil && automatic().count == SaveBackup.automaticCount, "the next start tidies that up")
         check(try fm.contentsOfDirectory(atPath: kept.path).count == SaveBackup.automaticCount, "and leaves nothing half copied")
+        for number in 1...3 { try fm.copyItem(at: automatic().last!.url, to: kept.appendingPathComponent("Automatic \(number)")) }
+        check(try SaveBackup.automatic(of: ours) == nil && automatic().count == SaveBackup.automaticCount, "also when nothing was played since")
         // Some games are played by setting the clock ahead. What was backed up then is not the newest for ever.
         let back = try session("the clock is right again")
         for backup in automatic() where backup.url.lastPathComponent != back?.url.lastPathComponent {
@@ -279,6 +281,74 @@ struct FileModelsTests {
         try moddedOne.restore(to: mods)
         func progress(_ save: GameSave) -> String? { try? String(contentsOf: save.home.appendingPathComponent("Documents/game.sav"), encoding: .utf8) }
         check(progress(mods) == "modded 1" && progress(ours) == "the clock is right again", "and going back to one leaves the normal save alone")
+
+        // MARK: Links that a game made in its save
+        // By their full path, as NSFileManager used to keep them, or relative; to a file, a folder and nothing.
+        let links = played.appendingPathComponent("Documents/links/deep")
+        try fm.createDirectory(at: links, withIntermediateDirectories: true)
+        let targets = ["full": played.appendingPathComponent("Documents/game.sav").path, "relative": "../../game.sav", "folder": played.appendingPathComponent("Library").path,
+                       "nothing": played.appendingPathComponent("Documents/none").path, "system": "/etc/hosts"]
+        for (name, target) in targets { try fm.createSymbolicLink(atPath: links.appendingPathComponent(name).path, withDestinationPath: target) }
+        func link(_ name: String, in home: URL) -> URL { home.appendingPathComponent("Documents/links/deep/" + name) }
+        for (kind, name) in [(SaveSnapshotStore.Kind.everything, "all"), (.backup, "backup"), (.saveOnly, "save")] {
+            let copy = root.appendingPathComponent("linked/" + name)
+            try SaveSnapshotStore.create(home: played, destination: copy, kind)
+            for name in ["full", "relative"] {   // written as a game does it: through the link
+                let file = try FileHandle(forWritingTo: link(name, in: copy))
+                try file.truncate(atOffset: 0); try file.write(contentsOf: Data(name.utf8)); try file.close()
+                check(try String(contentsOf: copy.appendingPathComponent("Documents/game.sav"), encoding: .utf8) == name && progress(ours) == "the clock is right again",
+                      "a \(name) link in a copy leads to the copy (\(kind))")
+            }
+            try Data("new".utf8).write(to: link("folder", in: copy).appendingPathComponent("new.txt"))
+            check(fm.fileExists(atPath: copy.appendingPathComponent("Library/new.txt").path) && !fm.fileExists(atPath: played.appendingPathComponent("Library/new.txt").path),
+                  "and so does one to a folder")
+            check(try fm.destinationOfSymbolicLink(atPath: link("nothing", in: copy).path) == "../../../Documents/none"
+                  && fm.destinationOfSymbolicLink(atPath: link("system", in: copy).path) == "/etc/hosts", "one that leads nowhere yet, and one out of the save")
+        }
+        try SaveBackup(url: root.appendingPathComponent("linked/backup"), created: Date()).restore(to: ours)
+        check(progress(ours) == "relative" && (try? String(contentsOf: link("full", in: played), encoding: .utf8)) == "relative", "a restored link leads to the restored file")
+
+        // MARK: A save that is gone, and imported data
+        // A page can still show the modded save that was just started over.
+        try fm.removeItem(at: mods.home)
+        let there = SaveBackup.all(of: mods).count
+        check(fails { try SaveBackup.create(of: mods) } && fails { try moddedOne.restore(to: mods) } && SaveBackup.all(of: mods).count == there
+              && !fm.fileExists(atPath: mods.home.path), "a save that is gone gives no empty backup, and isn't half put back")
+        let imported = root.appendingPathComponent("main.obb"), data = "Library/Caches/sdcard/Android/obb/com.x/main.obb", copy = root.appendingPathComponent("linked/all")
+        func importData(_ text: String) throws {
+            try Data(text.utf8).write(to: imported)
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: imported.path)   // it keeps the date of the download
+            try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played)
+        }
+        func copied() -> String? { try? String(contentsOf: copy.appendingPathComponent(data), encoding: .utf8) }
+        try importData("version 1")
+        try SaveSnapshotStore.addGameData(from: played, to: copy)
+        check(copied() == "version 1" && !fm.fileExists(atPath: imported.path), "imported data is moved in, and reaches the copy")
+        for file in [played, copy].map({ $0.appendingPathComponent(data) }) {   // both, as not every system's copy keeps the date
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 86400)], ofItemAtPath: file.path)
+        }
+        try importData("version 2")
+        // What is left when the app was closed in the middle of the last try.
+        try Data("half".utf8).write(to: copy.appendingPathComponent(data).deletingLastPathComponent().appendingPathComponent(".new-main.obb"))
+        try SaveSnapshotStore.addGameData(from: played, to: copy)
+        check(copied() == "version 2", "a new import does too, also after the clock was set back")
+        check(try fm.contentsOfDirectory(atPath: copy.appendingPathComponent(data).deletingLastPathComponent().path) == ["main.obb"], "and nothing half copied stays")
+        // A game can make the folder a link to where it isn't let in itself.
+        let other = root.appendingPathComponent("other-game/Documents")
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        for home in [copy, played] {
+            let folder = home.appendingPathComponent(data).deletingLastPathComponent()
+            try fm.removeItem(at: folder)
+            try fm.createSymbolicLink(at: folder, withDestinationURL: other)
+            check(fails { home == copy ? try SaveSnapshotStore.addGameData(from: played, to: copy) : try importData("version 3") }
+                  && (try? fm.contentsOfDirectory(atPath: other.path))?.isEmpty == true, "game data is never written through a link that leads out of the game's folder")
+        }
+        try fm.removeItem(at: copy.appendingPathComponent("Library/Caches/sdcard/Android/obb"))
+        try fm.removeItem(at: played.appendingPathComponent("Library/Caches/sdcard/Android/obb"))
+        try Data("the other game's".utf8).write(to: other.appendingPathComponent("its.sav"))
+        try fm.createSymbolicLink(at: played.appendingPathComponent("Library/Caches/sdcard/Android/obb"), withDestinationURL: other)
+        check(fails { try SaveSnapshotStore.addGameData(from: played, to: copy) }
+              && !fm.fileExists(atPath: copy.appendingPathComponent("Library/Caches/sdcard/Android/obb/its.sav").path), "nor read through one")
 
         print("file model tests passed: \(checks) checks")
     }

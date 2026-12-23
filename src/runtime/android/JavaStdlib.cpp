@@ -1156,10 +1156,10 @@ void registerJavaStdlib(Jni& j) {
     j.method(kCls, "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", [](Jni& j, Ctx& x, jobject, const auto& a) {
         std::string rel = str(j, a[0]);
         if (!rel.empty() && rel[0] == '/') rel.erase(0, 1);
-        const std::string path = x.proc.bundlePath() + "/" + rel;
+        const std::string path = x.proc.fenced(x.proc.bundlePath() + "/" + rel);
         std::FILE* f = std::fopen(path.c_str(), "rb");
         if (!f) {
-            const std::string apath = x.proc.bundlePath() + "/assets/" + rel;
+            const std::string apath = x.proc.fenced(x.proc.bundlePath() + "/assets/" + rel);
             f = std::fopen(apath.c_str(), "rb");
         }
         if (!f) return JValue(0);

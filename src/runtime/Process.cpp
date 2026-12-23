@@ -20,6 +20,7 @@
 #include <cxxabi.h>
 #include <filesystem>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <iomanip>
 #if defined(__APPLE__)
@@ -180,6 +181,10 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     std::error_code ec;
     for (const char* d : {"Documents", "Library", "Library/Caches", "Library/Preferences", "tmp"})
         fs::create_directories(fs::path(homePath_) / d, ec);
+    if (!cfg_.containerPath.empty())
+        for (const std::string* folder : {&homePath_, &cfg_.bundlePath, &cfg_.containerPath})
+            if (struct stat st; ::stat(folder->c_str(), &st) == 0)
+                places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), folder != &cfg_.containerPath});
 
     const auto digest = hvmDigest(1, homePath_);
     char uuidBuf[37];
@@ -1195,7 +1200,61 @@ std::string Process::phoneCaseFold(const std::string& host) const {
     return cur.string();
 }
 
-std::string Process::hostPath(const std::string& guestPath) const {
+// Follows every link on the way, also one whose target doesn't exist yet, and tells folders apart by what they are, not
+// by name: /var is /private/var, and some file systems ignore case. Asked again at every use, as a game can make links
+// and move them to where they lead elsewhere. (It is a check before the call, not a sandbox: iOS's own is around all.)
+std::string Process::fenced(const std::string& host) const {
+    if (places_.empty() || host.empty() || host[0] != '/') return host;
+    namespace fs = std::filesystem;
+    enum Zone { Outside, App, Own };
+    std::vector<std::pair<fs::path, Zone>> at{{"/", Outside}};   // the folders walked into, one in the other
+    std::vector<std::string> rest;                               // the names still to come, the next one last
+    auto walk = [&rest](const fs::path& path) {
+        const std::vector<fs::path> names(path.begin(), path.end());
+        for (auto name = names.rbegin(); name != names.rend(); ++name) if (*name != "/" && !name->empty()) rest.push_back(name->string());
+    };
+    struct stat st;
+    // Nearly every path is in one of the game's folders: no need to come from the top.
+    std::string below = host;
+    for (const std::string* root : {&homePath_, &cfg_.bundlePath}) {
+        const std::string path = canonVar(host), start = canonVar(*root);
+        if (!matchesPathPrefix(path, start) || (::lstat(root->c_str(), &st) == 0 && S_ISLNK(st.st_mode))) continue;
+        at = {{*root, Own}};
+        below = path.substr(start.size());
+        break;
+    }
+    walk(below);
+    for (int links = 0; !rest.empty();) {
+        const std::string name = std::move(rest.back());
+        rest.pop_back();
+        if (name == ".") continue;
+        if (name == "..") {
+            if (at.size() > 1) at.pop_back();
+            else if (at[0].first != "/") { walk(at[0].first.parent_path()); at = {{"/", Outside}}; }
+            continue;
+        }
+        const fs::path next = at.back().first / name;
+        Zone zone = at.back().second;
+        if (::lstat(next.c_str(), &st) == 0) {
+            if (S_ISLNK(st.st_mode)) {
+                std::error_code ec;
+                const fs::path target = fs::read_symlink(next, ec);
+                if (ec || ++links > 40) return "/dev/null" + host;
+                if (target.is_absolute()) at = {{"/", Outside}};
+                walk(target);
+                continue;
+            }
+            for (const Place& place : places_)
+                if (place.device == uint64_t(st.st_dev) && place.file == uint64_t(st.st_ino)) { zone = place.own ? Own : App; break; }
+        }
+        at.emplace_back(next, zone);
+    }
+    return at.back().second == App ? "/dev/null" + host : host;
+}
+
+std::string Process::hostPath(const std::string& guestPath) const { return fenced(mapPath(guestPath)); }
+
+std::string Process::mapPath(const std::string& guestPath) const {
     if (guestPath.empty()) return {};
     std::string p = guestPath;
     if (p == "~") p = guestHomePath_;
@@ -1217,7 +1276,7 @@ std::string Process::hostPath(const std::string& guestPath) const {
         if (!appSet) {
             std::error_code ec;
             const std::string inBundle = bundlePath() + "/" + std::filesystem::path(original).lexically_normal().string();
-            const std::string fromRoot = hostPath(p);
+            const std::string fromRoot = mapPath(p);
             if (!std::filesystem::exists(fromRoot, ec) && original.rfind("..", 0) != 0 && std::filesystem::exists(inBundle, ec))
                 return inBundle;
             return fromRoot;
@@ -1249,6 +1308,11 @@ std::string Process::hostPath(const std::string& guestPath) const {
         }
     }
     return p;
+}
+
+std::string Process::linkTarget(const std::string& target, const std::string& link) const {
+    if (target.empty() || target[0] != '/') return target;
+    return std::filesystem::path(canonVar(hostPath(target))).lexically_relative(std::filesystem::path(canonVar(link)).parent_path()).string();
 }
 
 std::string Process::absoluteGuestPath(const std::string& path) const {

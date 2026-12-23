@@ -40,6 +40,9 @@ struct HttpClient;
 struct ProcessConfig {
     std::string bundlePath;            // …/Foo.app
     std::string homePath;              // sandbox home (Documents/, Library/, tmp/ live here); default: bundle's parent
+    // The app's own folder: it holds every game, its backups and its mods. Of what is in there a game reaches its own
+    // home and program and nothing else (Process::fenced). Empty: no such limit.
+    std::string containerPath;
     // Android game (runtime/android/Android.hpp): the native library to run, extracted from the
     // APK. bundlePath is then the folder the APK's assets/ were extracted to.
     std::string androidLib;
@@ -503,7 +506,14 @@ public:
     const std::string& guestBundlePath() const { return guestBundlePath_; }
     const std::string& guestExecutablePath() const { return guestExecutablePath_; }
 
+    // Where a path the game names is on the host, already `fenced`.
     std::string hostPath(const std::string& guestPath) const;
+    // `host`, or a path that nothing can exist at if it leads to a part of the app's own folder that isn't this game's.
+    // For a file HydrogenVM opens itself, in the game's folders or under a name the game gives.
+    std::string fenced(const std::string& host) const;
+    // What a link at host path `link` says to lead to `target`, a path as the game names it. An absolute one is kept
+    // relative to the link, so that it still leads there when iOS moves the app's folder or the player's save is copied.
+    std::string linkTarget(const std::string& target, const std::string& link) const;
     // Phone mode: a host path that doesn't exist, resolved the way APFS would (case-insensitive,
     // component by component, within the bundle or the home). Otherwise the path unchanged.
     std::string phoneCaseFold(const std::string& host) const;
@@ -616,6 +626,9 @@ private:
     std::vector<Loader::Image> guestDylibs_;
     std::unordered_map<std::string, uint32_t> guestExports_;
     Plist::ValuePtr infoPlist_;
+    std::string mapPath(const std::string& guestPath) const;   // hostPath before `fenced`
+    struct Place { uint64_t device, file; bool own; };
+    std::vector<Place> places_;   // the game's own folders and the app's; empty without a containerPath
     std::string homePath_, executablePath_;
     std::string guestHomePath_, guestBundlePath_, guestExecutablePath_;
     mutable std::mutex cwdMu_;

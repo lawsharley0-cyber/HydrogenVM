@@ -21,7 +21,7 @@ struct ModsView: View {
             if model.needsRebuild { updatedSection }
             modsSection
             if !model.conflicts.isEmpty { conflictSection }
-            if let save = model.save { saveSection(save) }
+            if model.hasSave { saveSection }
             helpSection
         }
         .glossList()
@@ -94,9 +94,9 @@ struct ModsView: View {
         .listRowBackground(Gloss.card)
     }
 
-    private func saveSection(_ save: GameSave) -> some View {
+    private var saveSection: some View {
         Section {
-            NavigationLink(value: LibraryRoute.files(app, save)) { Text("Modded files and backups") }
+            NavigationLink(value: LibraryRoute.moddedFiles(app)) { Text("Modded files and backups") }
                 .accessibilityIdentifier("mods-files")
             Button("Start the modded save over…", role: .destructive) { restarting = true }
         }
@@ -181,7 +181,7 @@ final class ModsModel {
     private(set) var mods: [Mod] = []
     private(set) var conflicts: [(path: String, mods: [String])] = []
     private(set) var needsRebuild = false
-    private(set) var save: GameSave?
+    private(set) var hasSave = false
     private(set) var working: String?
     var message: Message?
 
@@ -193,7 +193,7 @@ final class ModsModel {
         mods = store.mods
         conflicts = store.conflicts()
         needsRebuild = store.needsRebuild
-        save = store.moddedSave
+        hasSave = store.moddedSave != nil
     }
 
     /// `work` answers something to tell the player, or nil.

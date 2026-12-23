@@ -250,7 +250,7 @@ std::vector<uint8_t> readFile(const std::string& p) {
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
 }
 G::ImagePtr loadFile(Ctx& x, const std::string& path) {
-    const auto b = readFile(path);
+    const auto b = readFile(x.proc.fenced(path));
     if (b.empty()) return nullptr;
     std::string err;
     auto img = G::decodeImage(b.data(), b.size(), &err);

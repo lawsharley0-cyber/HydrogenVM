@@ -223,6 +223,7 @@ int hvmRunMain(int argc, char** argv) {
         fs::create_directory_symlink(real, alias, ec);
         if (ec) { std::fprintf(stderr, "--phone: can't make the container alias (%s)\n", ec.message().c_str()); return 2; }
         home = alias.string();
+        cfg.containerPath = home;   // every game is in there, as on the phone, and each keeps to its own folder
         std::fprintf(stderr, "phone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, "
                              "%d MB memory, container %s\n", phoneMemoryMB, home.c_str());
     }

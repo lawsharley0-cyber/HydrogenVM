@@ -1501,7 +1501,7 @@ void cache_dealloc(Ctx& x, id self, SEL) {
 // No iCloud: the store is kept on the device, in the app's sandbox, so games that
 // save through it keep their progress across launches.
 struct KVSData : ObjC::HostObject { id dict = 0; };
-std::string kvsPath(Ctx& x) { return x.proc.homePath() + "/Library/Preferences/HydrogenVM.UbiquitousKeyValueStore.plist"; }
+std::string kvsPath(Ctx& x) { return x.proc.fenced(x.proc.homePath() + "/Library/Preferences/HydrogenVM.UbiquitousKeyValueStore.plist"); }
 KVSData& KVSD(Ctx& x, id self) {
     KVSData& d = R(x).host<KVSData>(self);
     if (!d.dict) {
@@ -1523,7 +1523,7 @@ bool kvsSave(Ctx& x, KVSData& d) {
     if (!v) return false;
     std::error_code ec;
     std::filesystem::create_directories(x.proc.homePath() + "/Library/Preferences", ec);
-    const std::string path = kvsPath(x), tmp = path + ".tmp";
+    const std::string path = kvsPath(x), tmp = x.proc.fenced(path + ".tmp");
     try {
         Plist::writeXmlFile(*v, tmp);
     } catch (const std::exception& e) {

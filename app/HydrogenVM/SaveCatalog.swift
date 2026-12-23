@@ -116,21 +116,12 @@ enum FilePlace: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// "Documents/slot1/save.dat" for a file below `home`; the file's name when it isn't below it.
-    /// iOS names the same folder with and without /private, so both ways of writing it count.
-    static func relativePath(of url: URL, below home: URL) -> String { path(of: url, below: home) ?? url.lastPathComponent }
-
-    private static func path(of url: URL, below home: URL) -> String? {
-        for (path, root) in [(url.path, home.path), (url.path, "/private" + home.path),
-                             (url.resolvingSymlinksInPath().path, home.resolvingSymlinksInPath().path)] {
-            if path.hasPrefix(root + "/") { return String(path.dropFirst(root.count + 1)) }
-        }
-        return nil
-    }
+    static func relativePath(of url: URL, below home: URL) -> String { FolderWalk.path(of: url, below: home) ?? url.lastPathComponent }
 
     /// "Documents › slot1", as shown above a folder's files. The game's own folder reads
     /// "Game contents" instead of "Name.app"; that folder need not be in the home (a save with mods).
     static func trail(to folder: URL, home: URL, bundle: URL) -> String {
-        let path = path(of: folder, below: home) ?? path(of: folder, below: bundle.deletingLastPathComponent()) ?? folder.lastPathComponent
+        let path = FolderWalk.path(of: folder, below: home) ?? FolderWalk.path(of: folder, below: bundle.deletingLastPathComponent()) ?? folder.lastPathComponent
         var parts = path.split(separator: "/").map(String.init)
         if parts.first == bundle.lastPathComponent { parts[0] = FilePlace.game.title }
         if parts.first == "tmp" { parts[0] = FilePlace.temporary.title }
@@ -201,15 +192,13 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
         backups(in: save.automatic).map { (backup: $0, number: $0.note.number) }.sorted { $0.number > $1.number }.map(\.backup)
     }
 
-    /// One at a time: a game can be started again while the last start is still copying.
-    private static let making = NSLock()
-
     /// Before a game starts: a backup of its save, unless the last automatic one holds exactly this
     /// save or there is nothing to save yet. The oldest automatic ones make room afterwards, so a
     /// failed copy never costs an older backup.
     @discardableResult
     static func automatic(of save: GameSave) throws -> SaveBackup? {
-        try making.withLock {
+        // A game can be started again while the last start is still copying.
+        try SaveSnapshotStore.working.withLock {
             let fm = FileManager.default
             // What was half copied when the app was closed.
             for name in (try? fm.contentsOfDirectory(atPath: save.automatic.path)) ?? [] where name.hasPrefix(".") {
@@ -217,11 +206,12 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
             }
             let now = saveStamps(save.home, leavingOut: SaveSnapshotStore.notSaved(home: save.home))
             let last = automaticOnes(of: save).first?.note
-            guard !now.isEmpty, last?.files != now else { return nil }
+            func makeRoom() { for old in automaticOnes(of: save).dropFirst(automaticCount) { try? old.delete() } }
+            guard !now.isEmpty, last?.files != now else { makeRoom(); return nil }
             let made = SaveBackup(url: save.automatic.appendingPathComponent(folderName(label: "Automatic"), isDirectory: true), created: Date())
             let note = try JSONEncoder().encode(Note(number: (last?.number ?? 0) + 1, files: now))
             try SaveSnapshotStore.create(home: save.home, destination: made.url, .saveOnly, note: note)
-            for old in automaticOnes(of: save).dropFirst(automaticCount) { try? old.delete() }
+            makeRoom()
             return made
         }
     }
@@ -240,6 +230,8 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
 
     /// Puts this backup back. What it replaces is kept as a backup of its own first.
     func restore(to save: GameSave) throws {
+        SaveSnapshotStore.working.lock()
+        defer { SaveSnapshotStore.working.unlock() }
         try Self.create(of: save, label: "Before restore")
         try SaveSnapshotStore.restore(snapshot: url, home: save.home)
     }

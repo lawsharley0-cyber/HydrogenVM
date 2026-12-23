@@ -111,8 +111,8 @@ std::string unescape(const std::string& s) {
     }
     return r;
 }
-void loadPrefs(Prefs& pr) {
-    std::ifstream in(pr.file);
+void loadPrefs(const Process& p, Prefs& pr) {
+    std::ifstream in(p.fenced(pr.file));
     std::string line;
     while (std::getline(in, line)) {
         const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
@@ -120,15 +120,15 @@ void loadPrefs(Prefs& pr) {
         pr.values[unescape(line.substr(2, b - 2))] = {line[0], unescape(line.substr(b + 1))};
     }
 }
-void savePrefs(const Prefs& pr) {
+void savePrefs(const Process& p, const Prefs& pr) {
     std::error_code ec;
     fs::create_directories(fs::path(pr.file).parent_path(), ec);
-    const std::string tmp = pr.file + ".tmp";
+    const std::string tmp = p.fenced(pr.file + ".tmp");
     {
         std::ofstream out(tmp, std::ios::trunc);
         for (const auto& [k, v] : pr.values) out << v.first << '\t' << escape(k) << '\t' << escape(v.second) << '\n';
     }
-    fs::rename(tmp, pr.file, ec);
+    fs::rename(tmp, p.fenced(pr.file), ec);
 }
 std::shared_ptr<Prefs> prefsOf(Jni& j, jobject h) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -367,7 +367,7 @@ void registerJavaServices(Jni& j) {
             }
             auto pr = std::make_shared<Prefs>();
             pr->file = (fs::path(p.homePath()) / "Library/shared_prefs" / (name + ".prefs")).string();
-            loadPrefs(*pr);
+            loadPrefs(p, *pr);
             const jobject h = j.newObject("android/content/SharedPreferences");
             std::lock_guard<std::recursive_mutex> lk(j.mu);
             if (JObject* o = j.get(h)) { o->permanent = true; o->host = pr; }
@@ -448,11 +448,11 @@ void registerJavaServices(Jni& j) {
         return JValue(self);
     });
     j.method(kEd, "commit", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto pr = prefsOf(j, self)) savePrefs(*pr);
+        if (auto pr = prefsOf(j, self)) savePrefs(j.proc, *pr);
         return JValue(1);
     });
     j.method(kEd, "apply", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto pr = prefsOf(j, self)) savePrefs(*pr);
+        if (auto pr = prefsOf(j, self)) savePrefs(j.proc, *pr);
         return JValue(0);
     });
 
@@ -922,7 +922,7 @@ void registerJavaServices(Jni& j) {
             if (path.rfind("file://", 0) == 0) path.erase(0, 7);
             std::string host = proc.hostPath(path);
             if (!fs::exists(host)) {
-                const std::string asset = proc.config().bundlePath + "/assets/" + path;
+                const std::string asset = proc.fenced(proc.bundlePath() + "/assets/" + path);
                 if (fs::exists(asset)) host = asset;
             }
             if (auto src = Audio::openStream(host)) {
@@ -1307,7 +1307,7 @@ void registerJavaServices(Jni& j) {
         std::string path = str(j, a[0]);
         std::string host = x.proc.hostPath(path);
         if (!fs::exists(host)) {
-            const std::string asset = x.proc.config().bundlePath + "/assets/" + path;
+            const std::string asset = x.proc.fenced(x.proc.bundlePath() + "/assets/" + path);
             if (fs::exists(asset)) host = asset;
         }
         return JValue(spStoreDecoded(j, x, self, *sp, readHostBytes(host)));

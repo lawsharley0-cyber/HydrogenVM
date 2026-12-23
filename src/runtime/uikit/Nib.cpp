@@ -399,7 +399,8 @@ std::string nibPath(Ctx& x, const std::string& name, id bundle) {
         // Stripping words such as "Landscape" from an arbitrary filename can
         // unexpectedly load an unrelated NIB from the same bundle.
         for (const std::string& cand : {base + "~iphone.nib", base + ".nib"}) {
-            if (fs::exists(bundlePath + "/" + cand, ec)) { p = bundlePath + "/" + cand; break; }
+            const std::string file = x.proc.fenced(bundlePath + "/" + cand);
+            if (fs::exists(file, ec)) { p = file; break; }
         }
     }
     if (p.empty()) return {};

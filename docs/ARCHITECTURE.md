@@ -175,7 +175,14 @@ XcodeGen (`cd app && xcodegen`).
 * **Library** — import `.ipa` files (the + button, *Open in…*, or drop them in
   HydrogenVM's folder in the Files app and pull to refresh). Each app is
   extracted to `Documents/Apps/<bundle id>/<Name>.app`; its sandbox
-  (`Documents/`, `Library/`, `tmp/`) sits beside it. Rows show the icon
+  (`Documents/`, `Library/`, `tmp/`) sits beside it. A game reaches those and
+  nothing else of the app's folder: `Process::hostPath` maps every path a game
+  names, and `Process::fenced` turns one that leads to another game, a backup or
+  the mods into a path where nothing exists. It follows links and is asked at
+  every use. HydrogenVM's own code goes through it too when it opens a file in
+  the game's folders, or under a name that the game gives. The app's folder is
+  `ProcessConfig::containerPath`; on the bench, `hvm run --phone` sets it. Rows
+  show the icon
   (CgBI icons decoded by the engine), version, minimum iOS, and why an app
   can't run (encrypted, 64-bit only, …). Tap a game for its page.
 * **Game page** — Play, Files & Saves, and everything that belongs to one game:

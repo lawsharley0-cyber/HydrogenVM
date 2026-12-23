@@ -435,15 +435,20 @@ int32_t e_glob(Ctx& x, GuestPtr pattern, int32_t flags, GuestPtr errfunc, GuestP
 #ifdef GLOB_BRACE
     if (flags & kBrace) hf |= GLOB_BRACE;
 #endif
-#ifdef GLOB_TILDE
-    if (flags & kTilde) hf |= GLOB_TILDE;
-#endif
-    const bool absolute = !pat.empty() && pat[0] == '/';
-    const std::string hostPat = absolute ? x.proc.hostPath(pat) : pat;
+    // "~" is the game's home (hostPath knows it), not the host's. Relative to the game's folder, not to the host's.
+    const bool absolute = !pat.empty() && (pat[0] == '/' || (pat[0] == '~' && (flags & kTilde)));
+    std::string from = absolute ? std::string() : x.proc.guestCwd();
+    if (!absolute && !from.ends_with('/')) from += '/';
+    const std::string hostPat = x.proc.hostPath(from + pat);
     glob_t hg{};
     const int r = ::glob(hostPat.c_str(), hf, nullptr, &hg);
     std::vector<std::string> found;
-    if (r == 0) for (size_t i = 0; i < hg.gl_pathc; ++i) found.push_back(absolute ? x.proc.guestPath(hg.gl_pathv[i]) : std::string(hg.gl_pathv[i]));
+    if (r == 0) for (size_t i = 0; i < hg.gl_pathc; ++i) {
+        const std::string match = hg.gl_pathv[i];
+        if (x.proc.fenced(match) != match) continue;
+        const std::string guest = x.proc.guestPath(match);
+        found.push_back(guest.starts_with(from) ? guest.substr(from.size()) : guest);
+    }
     ::globfree(&hg);
     if (r == GLOB_NOSPACE) return -1;
     if (r == GLOB_ABORTED) return -2;

@@ -46,7 +46,7 @@ struct GameFilesView: View {
     init(app: InstalledApp, save: GameSave) {
         self.app = app
         self.save = save
-        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir))
+        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir, isModded: save != app.save))
     }
 
     // One small section per property: a single long body is too much for the Swift type checker.
@@ -150,7 +150,7 @@ struct GameFilesView: View {
 
     private var placeSection: some View {
         Section {
-            ForEach(FilePlace.allCases) { place in
+            ForEach(model.places) { place in
                 NavigationLink(value: FilesRoute.folder(place.url(home: save.home, bundle: app.bundleDir))) {
                     PlaceRow(place: place, total: model.totals[place])
                 }
@@ -158,6 +158,8 @@ struct GameFilesView: View {
             }
         } header: {
             Text("All files")
+        } footer: {
+            if save != app.save { Text("The files of the game itself are on its normal Files & Saves page.") }
         }
         .listRowBackground(Gloss.card)
     }
@@ -212,6 +214,8 @@ struct GameFilesView: View {
 final class GameFilesModel {
     let save: GameSave
     let bundle: URL
+    /// The folders to show. With mods, the game itself is a copy that the next change of a mod replaces: no place to edit it.
+    let places: [FilePlace]
     private(set) var saves: [SaveEntry] = []
     private(set) var backups: [SaveBackup] = []
     private(set) var totals: [FilePlace: FolderListing.Total] = [:]
@@ -221,9 +225,10 @@ final class GameFilesModel {
     var notice: String?
     var error: String?
 
-    init(save: GameSave, bundle: URL) {
+    init(save: GameSave, bundle: URL, isModded: Bool = false) {
         self.save = save
         self.bundle = bundle
+        places = FilePlace.allCases.filter { $0 != .game || !isModded }
     }
 
     /// `sizes`: also add up each folder, which takes a while for a big game.
@@ -233,7 +238,7 @@ final class GameFilesModel {
         backups = await Task.detached(priority: .userInitiated) { SaveBackup.all(of: save) }.value
         loaded = true
         guard sizes else { return }
-        for place in FilePlace.allCases {
+        for place in places {
             let folder = place.url(home: save.home, bundle: bundle)
             totals[place] = await Task.detached(priority: .utility) { FolderListing.total(of: folder) }.value
         }
@@ -275,7 +280,7 @@ struct BackupsView: View {
     init(app: InstalledApp, save: GameSave) {
         self.app = app
         self.save = save
-        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir))
+        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir, isModded: save != app.save))
     }
 
     var body: some View {

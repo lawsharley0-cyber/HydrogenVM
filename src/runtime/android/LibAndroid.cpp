@@ -43,7 +43,7 @@ std::string assetPath(Process& p, std::string name) {
     while (!name.empty() && name.front() == '/') name.erase(name.begin());
     const fs::path rel = fs::path(name).lexically_normal();
     if (rel.empty() || *rel.begin() == "..") return {};
-    return root(p) + "/" + rel.string();
+    return p.fenced(root(p) + "/" + rel.string());
 }
 
 uint32_t m_fromJava(Ctx& x, GuestPtr, GuestPtr) {

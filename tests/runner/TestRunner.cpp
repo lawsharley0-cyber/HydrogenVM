@@ -271,6 +271,7 @@ void runLibcExtraTests(Hydrogen::Runtime::Process& p, Hydrogen::CPU::Cpu& cpu, c
 int runNSStringSearchTests();
 int runLegacyGlyphTests();
 int runPositionalFormatTests();
+void runFolderLockTests(const std::function<void(bool, const char*)>& check);
 int runLegacyAnimationTests();
 int runGuestCallBoundaryChild(int mode);
 int runThreadLifetimeTests();
@@ -15730,6 +15731,7 @@ int runFullSubsystemTests() {
     check(runNSStringSearchTests() == 0, "bounded character-set search contract");
     check(runLegacyGlyphTests() == 0, "legacy CGContext glyph outlines and ABI");
     check(runPositionalFormatTests() == 0, "positional formatting arguments and ABI");
+    runFolderLockTests([&](bool ok, const char* what) { check(ok, what); });
     check(runLegacyAnimationTests() == 0, "UIKit animation, window and timer-pool lifetime");
     check(runCompatProfileTests()==0,"documented compatibility profiles preserve existing predicates and defaults");
     check(runIOSConformanceTests() == 0, "source-cited iOS API conformance contracts");

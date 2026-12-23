@@ -940,7 +940,7 @@ bool fm_move(Ctx& x, id, SEL, id src, id dst, GuestPtr err) {
     if (fs::exists(b, ec)) { ErrorOut::posix(x, err, EEXIST, b); return false; }
     fs::rename(a, b, ec);
     if (ec) {
-        fs::copy(a, b, fs::copy_options::recursive, ec);
+        fs::copy(a, b, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
         if (!ec) fs::remove_all(a, ec);
     }
     if (ec) { ErrorOut::posix(x, err, ec.value(), a); return false; }
@@ -957,15 +957,17 @@ bool fm_link(Ctx& x, id, SEL, id src, id dst, GuestPtr err) {
 }
 bool fm_symlink(Ctx& x, id, SEL, id path, id dest, GuestPtr err) {
     std::error_code ec;
-    fs::create_symlink(P(x, dest), P(x, path), ec);
+    const std::string link = P(x, path);
+    fs::create_symlink(x.proc.linkTarget(dest ? utf8(x, dest) : std::string(), link), link, ec);
     if (ec) { ErrorOut::posix(x, err, ec.value(), P(x, path)); return false; }
     return true;
 }
 id fm_destOfSymlink(Ctx& x, id, SEL, id path, GuestPtr err) {
     std::error_code ec;
-    const fs::path t = fs::read_symlink(P(x, path), ec);
-    if (ec) { ErrorOut::posix(x, err, ec.value(), P(x, path)); return 0; }
-    return makeString(x, t.string());
+    const fs::path link = P(x, path), target = fs::read_symlink(link, ec);
+    if (ec) { ErrorOut::posix(x, err, ec.value(), link.string()); return 0; }
+    // The full path, as games make their links with one (Process::linkTarget has stored it relative to the link).
+    return makeString(x, x.proc.guestPath((link.parent_path() / target).lexically_normal().string()));
 }
 id fm_contents(Ctx& x, id, SEL, id path, GuestPtr err) {
     const std::string p = P(x, path);

@@ -106,7 +106,9 @@ feeds them bad mods and shows that the game and its save stay byte for byte the 
   neither. It is refused while the modded game runs. The backups of the modded save stay.
 - A game can change everything in its own folder, so the list of mods, the modded copy and the automatic
   backups are kept in the app's Application Support folder instead (`InstalledApp.keptDir`). Otherwise a game
-  could decide what is started next time, or which backups are deleted.
+  could decide what is started next time, or which backups are deleted. The engine keeps a game out of there
+  (`Process::fenced`), and a modded game out of the original's folder.
+- A link that a game made in its save leads to the same file in the copy, not back into the original save.
 - Android data (`.obb`) that is imported later reaches the modded copy when it next starts.
 - One file may be up to 500 MB, all together 2 GB and 20,000 files.
 - A mod with `options` is refused as "needs a newer version": choices are not built yet.
