@@ -133,26 +133,34 @@ size_t installApp(const std::string& staging, const std::string& container, cons
         for (const auto& entry : fs::directory_iterator(folder)) all.push_back(entry.path());
         return all;
     };
+    fs::create_directories(container);
+    // A link that the app made to another folder of its data is as good as a folder. One to anywhere else is not followed.
+    const auto isFolder = [home = fs::canonical(container)](const fs::path& place) {
+        if (!fs::is_symlink(place)) return fs::is_directory(place);
+        std::error_code ec;
+        const std::string to = fs::canonical(place, ec).lexically_relative(home).string();
+        return (to.starts_with("Documents/") || to.starts_with("Library/")) && fs::is_directory(place, ec);
+    };
+    const auto isProgram = [&](const fs::path& entry) { return entry.filename() == appName || (entry.extension() == ".app" && fs::is_directory(entry)); };
     size_t files = 0;
     const std::function<void(const fs::path&, const fs::path&)> moveIn = [&](const fs::path& from, const fs::path& to) {
         for (const auto& entry : entries(from)) {
-            if (from == staging && entry.filename() == appName) continue;
+            if (from == staging && isProgram(entry)) continue;   // a copy of an app's folder can have an old program in it
             const fs::path place = to / entry.filename();
-            const auto there = fs::symlink_status(place);
-            const bool folder = fs::is_directory(fs::symlink_status(entry));
-            if (fs::exists(there) && !(folder && fs::is_directory(there))) {
+            const bool folder = fs::is_directory(fs::symlink_status(entry)), into = folder && isFolder(place);
+            if (!into && fs::exists(fs::symlink_status(place))) {
                 if (!replace) continue;
-                if (folder) fs::remove(place);   // a file, or a link of the app's own. A link is not followed.
+                if (folder) fs::remove(place);
             }
-            if (folder) fs::create_directory(place), moveIn(entry, place);
+            if (folder && !into) fs::create_directory(place);
+            if (folder) moveIn(entry, place);
             else fs::rename(entry, place), ++files;
         }
     };
-    fs::create_directories(container);
     moveIn(staging, container);
     // An update can have another name.
     for (const auto& entry : entries(container))
-        if (entry.filename() == appName || (entry.extension() == ".app" && fs::is_directory(entry))) fs::rename(entry, fs::path(staging) / (entry.filename().string() + ".old"));
+        if (isProgram(entry)) fs::rename(entry, fs::path(staging) / (entry.filename().string() + ".old"));
     fs::rename(fs::path(staging) / appName, fs::path(container) / appName);
     return files;
 }

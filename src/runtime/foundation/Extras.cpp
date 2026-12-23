@@ -518,6 +518,7 @@ uint32_t lx_addProp(Ctx& x, uint32_t node, const std::string& name, uint32_t val
 GuestPtr lx_newProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr value) { return lx_addProp(x, node, name ? x.proc.readCString(name) : "", value); }
 GuestPtr lx_newNs(Ctx& x, GuestPtr node, GuestPtr href, GuestPtr prefix) {
     const uint32_t ns = x.proc.heap().allocZeroed(24);
+    if (!ns) return 0;
     x.mem.write<uint32_t>(ns + 4, 18 /* XML_NAMESPACE_DECL */);
     if (href) x.mem.write<uint32_t>(ns + 8, lx_strdupStr(x, x.proc.readCString(href)));
     if (prefix) x.mem.write<uint32_t>(ns + 12, lx_strdupStr(x, x.proc.readCString(prefix)));
@@ -535,6 +536,7 @@ GuestPtr lx_newNs(Ctx& x, GuestPtr node, GuestPtr href, GuestPtr prefix) {
 const char kXmlSpace[] = "http://www.w3.org/XML/1998/namespace";   // what the prefix "xml" stands for, always
 uint32_t lx_newXmlNs(Ctx& x, uint32_t node) {
     const uint32_t ns = lx_newNs(x, node, 0, 0);
+    if (!ns) return 0;
     x.mem.write<uint32_t>(ns + 8, lx_strdupStr(x, kXmlSpace));
     x.mem.write<uint32_t>(ns + 12, lx_strdupStr(x, "xml"));
     return ns;

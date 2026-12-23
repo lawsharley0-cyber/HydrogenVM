@@ -353,6 +353,14 @@ final class LibraryStore {
             do {
                 report(stagedSize / 3, "Extracting \(name)…")
                 let info = try HVMEngine.importAPK(staged.path(percentEncoded: false), intoDirectory: root)
+                // Data that came with the game also goes to the game with mods, like an .obb on its own. If that fails, it is
+                // told below, and a full disk there or here doesn't keep the other from being done.
+                let app = InstalledApp(info: info), mods = app.modStore
+                let shared = Result {
+                    for file in info.expansionFiles {
+                        try SaveSnapshotStore.shareGameData("\(info.bundleIdentifier)/\(file)", of: app.homeURL) { mods.moddedSave?.home }
+                    }
+                }
                 // Kept like an .ipa, so Reinstall and Verify work for Android games too.
                 let keep = UserDefaults.standard.object(forKey: LibrarySettings.keepOriginalsKey) as? Bool ?? true
                 if keep, let sha256 = staged.sha256 {
@@ -370,11 +378,7 @@ final class LibraryStore {
                         report: report
                     )
                 }
-                // Data that came with the game also goes to the game with mods, like an .obb on its own.
-                let app = InstalledApp(info: info), mods = app.modStore
-                for file in info.expansionFiles {
-                    try SaveSnapshotStore.shareGameData("\(info.bundleIdentifier)/\(file)", of: app.homeURL) { mods.moddedSave?.home }
-                }
+                try shared.get()
                 report(stagedSize, "Finished \(name)")
             } catch {
                 message = (error as NSError).localizedDescription

@@ -55,7 +55,9 @@ enum SaveSnapshotStore {
         let fm = FileManager.default
         // A page can still show a save that was started over since. That is no empty save.
         guard fm.fileExists(atPath: home.path) else { throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: home.path]) }
-        let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: [gameData]; case .saveOnly: notSaved(home: home) }
+        var leavingOut: Set<String> = switch kind { case .everything: []; case .backup: [gameData]; case .saveOnly: notSaved(home: home) }
+        // Where a game keeps its card in another of its folders and has a link to that.
+        if kind != .everything, let data = FolderWalk.path(of: home.appendingPathComponent(gameData).resolvingSymlinksInPath(), below: home) { leavingOut.insert(data) }
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         let stage = parent.appendingPathComponent(".snapshot-\(UUID().uuidString)")
@@ -182,7 +184,11 @@ enum SaveSnapshotStore {
         let saveOnly = fm.fileExists(atPath: snapshot.appendingPathComponent(saveOnlyMark).path)
         for path in notSaved(home: home) where saveOnly || !path.hasPrefix("Library/Caches/") || path == gameData {
             let current = home.appendingPathComponent(path), kept = fresh.appendingPathComponent(path)
-            guard fm.fileExists(atPath: current.path), !fm.fileExists(atPath: kept.path) else { continue }
+            guard fm.fileExists(atPath: current.path) else { continue }
+            if fm.fileExists(atPath: kept.path) {
+                guard path == gameData else { continue }
+                try fm.removeItem(at: kept)   // from an older backup. This isn't part of the save, and can have been updated since.
+            }
             try fm.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.copyItem(at: current, to: kept)
         }

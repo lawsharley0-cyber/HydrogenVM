@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
         };
         const fs::path home = appsRoot / "com.x";
         const std::string obb = "Library/Caches/sdcard/Android/obb/com.x/";
-        bool ok = false;
+        bool ok = false, links = false;
         try {
             Hydrogen::Loader::importApk(archive("1", {"main.obb"}), appsRoot.string());
             const std::map<std::string, std::string> saves = {
@@ -257,16 +257,28 @@ int main(int argc, char** argv) {
             ok = have == want && info.expansionFiles == std::vector<std::string>{"main.obb", "patch.obb", "extra.2.obb"} &&
                  std::distance(fs::directory_iterator(appsRoot), {}) == 1;
             if (!ok) for (const auto& [name, text] : have) std::printf("  %s '%s'\n", name.c_str(), text.c_str());
-            // The game has made its card a link. That isn't followed, and what it led to stays.
-            fs::rename(home / "Library/Caches/sdcard", home / "Documents/card", ec);
-            fs::create_symlink("../../Documents/card", home / "Library/Caches/sdcard", ec);
-            const auto card = files(home / "Documents");
+            // The game has moved its card to another of its folders and made a link to it: its data goes there, and the save stays in reach.
+            const fs::path card = home / "Library/Caches/sdcard";
+            fs::rename(card, home / "Documents/card");
+            fs::create_symlink("../../Documents/card", card);
             Hydrogen::Loader::importApk(archive("3", {"main.obb"}), appsRoot.string());
             have = files(home);
-            verdict(files(home / "Documents") == card && !fs::is_symlink(home / "Library/Caches/sdcard") && have[obb + "main.obb"] == "main.obb 3" && have["Library/files/b.sav"] == "b",
-                    "update_does_not_follow_the_games_links");
-        } catch (const std::exception& e) { std::printf("  exception: %s\n", e.what()); }
+            links = fs::is_symlink(card) && have["Documents/card/Android/obb/com.x/main.obb"] == "main.obb 3" && have["Documents/card/Android/data/com.x/files/c.sav"] == "c";
+            // A link out of its data isn't followed, whether to another game, the program or the player's backups. What is there stays.
+            for (const char* to : {"../../../com.y/Documents", "../../com.x.app", "../../SaveBackups", "../..", "../../Documents/far", "../../Documents/none"}) {
+                write(appsRoot / "com.y/Documents/y.sav", "y");
+                fs::remove(home / "Documents/far");
+                fs::create_symlink("../../com.y/Documents", home / "Documents/far");
+                fs::remove_all(card);
+                fs::create_symlink(to, card);
+                Hydrogen::Loader::importApk(archive("4", {"main.obb"}), appsRoot.string());
+                have = files(home);
+                links = links && !fs::is_symlink(card) && have[obb + "main.obb"] == "main.obb 4" && have["Library/files/b.sav"] == "b" && have["Documents/card/Android/data/com.x/files/c.sav"] == "c" &&
+                        files(home / "SaveBackups").size() == 1 && files(appsRoot / "com.y") == std::map<std::string, std::string>{{"Documents/y.sav", "y"}};
+            }
+        } catch (const std::exception& e) { links = false; std::printf("  exception: %s\n", e.what()); }
         verdict(ok, "android_update_with_data_keeps_the_save");
+        verdict(links, "update_follows_links_only_to_the_games_data");
         fs::remove_all(appsRoot, ec);
     }
     {
@@ -277,6 +289,9 @@ int main(int argc, char** argv) {
             z.add("Payload/MyApp.app/MyApp", "new");
             z.add("Container/Documents/data/new.dat", "new");
             z.add("Container/Documents/link/in.dat", "new");
+            z.add("Container/Documents/out/in.dat", "new");
+            z.add("Container/Old.app/old.dat", "new");   // a program, no data
+            z.add("Container/Documents/data/a.app/in.dat", "new");
             z.add("Container/Documents/alias", "data", 0120777);
             z.add(broken ? "Container/../out.dat" : "Container/Library/new.dat", "new");
             return save(z, root / "update.ipa");
@@ -287,6 +302,7 @@ int main(int argc, char** argv) {
         write(home / "Documents/save.dat", "player save");
         write(home / "Library/kept/more.dat", "more");
         fs::create_symlink("../Library/kept", home / "Documents/link", ec);
+        fs::create_symlink("../..", home / "Documents/out", ec);
         const auto before = files(home);
         bool refused = false, ok = false;
         try { importIpa(ipa(true), appsRoot.string()); } catch (const std::exception&) { refused = true; }
@@ -295,8 +311,9 @@ int main(int argc, char** argv) {
             const AppInfo info = importIpa(ipa(false), appsRoot.string());
             auto have = files(home);
             have.erase("MyApp.app/Info.plist");
-            ok = info.restoredDataFiles == 3 && have == std::map<std::string, std::string>{{"MyApp.app/MyApp", "new"}, {"Documents/save.dat", "player save"},
-                {"Documents/data/new.dat", "new"}, {"Documents/link", "-> ../Library/kept"}, {"Documents/alias", "-> data"}, {"Library/kept/more.dat", "more"}, {"Library/new.dat", "new"}};
+            ok = info.restoredDataFiles == 5 && have == std::map<std::string, std::string>{{"MyApp.app/MyApp", "new"}, {"Documents/save.dat", "player save"},
+                {"Documents/data/new.dat", "new"}, {"Documents/data/a.app/in.dat", "new"}, {"Documents/link", "-> ../Library/kept"}, {"Documents/alias", "-> data"}, {"Documents/out", "-> ../.."},
+                {"Library/kept/more.dat", "more"}, {"Library/kept/in.dat", "new"}, {"Library/new.dat", "new"}};
             if (!ok) for (const auto& [name, text] : have) std::printf("  %s '%s'\n", name.c_str(), text.c_str());
         } catch (const std::exception& e) { std::printf("  exception: %s\n", e.what()); }
         verdict(ok, "and_the_next_one_still_keeps_the_save");

@@ -438,19 +438,30 @@ struct FileModelsTests {
             try fm.createDirectory(at: progress.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.createSymbolicLink(atPath: linkedHome.appendingPathComponent("Library/Caches/sdcard").path, withDestinationPath: "../../Documents/card")
             try Data("level 1".utf8).write(to: progress)
-            func putData() throws {
+            func putData(_ version: String) throws {
                 try fm.createDirectory(at: linkedData.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Data("game".utf8).write(to: linkedData)
+                try Data(version.utf8).write(to: linkedData)
             }
-            if withData { try putData() }
+            if withData { try putData("game") }
+            let recording = linkedHome.appendingPathComponent("Library/HydrogenVM/log")
+            try fm.createDirectory(at: recording.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("1".utf8).write(to: recording)
             let snapshot = root.appendingPathComponent("card \(kind) \(withData)")
             try SaveSnapshotStore.create(home: linkedHome, destination: snapshot, kind)
-            if !withData { try putData() }
+            check(!fm.fileExists(atPath: snapshot.appendingPathComponent("Documents/card/Android/obb").path), "an Android game's data is in no backup, also where a link leads to it (\(kind), \(withData))")
+            // As in a backup from before that was so.
+            if withData { try fm.copyItem(at: card.appendingPathComponent("obb"), to: snapshot.appendingPathComponent("Documents/card/Android/obb")) }
+            let modded = root.appendingPathComponent("card modded \(kind) \(withData)")
+            try SaveSnapshotStore.create(home: linkedHome, destination: modded, .everything)
+            check((dataIn(modded) == "game") == withData, "the save that a modded game starts with has the game's data, also where a link leads to it")
+            try putData("game 2")
+            try Data("2".utf8).write(to: recording)
             try Data("level 2".utf8).write(to: progress)
             try SaveSnapshotStore.restore(snapshot: snapshot, home: linkedHome)
-            check((try? String(contentsOf: progress, encoding: .utf8)) == "level 1" && (try? String(contentsOf: linkedData, encoding: .utf8)) == "game" &&
+            check((try? String(contentsOf: progress, encoding: .utf8)) == "level 1" && (try? String(contentsOf: linkedData, encoding: .utf8)) == "game 2" &&
                   (try? fm.destinationOfSymbolicLink(atPath: linkedHome.appendingPathComponent("Library/Caches/sdcard").path)) == "../../Documents/card",
                   "a save with a link from one of its folders to another can be put back (\(kind), \(withData))")
+            check((try? String(contentsOf: recording, encoding: .utf8)) == (kind == .backup ? "1" : "2"), "what a backup has besides an Android game's data is put back, and the rest stays (\(kind))")
         }
 
         print("file model tests passed: \(checks) checks")
