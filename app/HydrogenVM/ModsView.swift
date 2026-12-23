@@ -201,15 +201,16 @@ final class ModsModel {
     private func perform(_ doing: String, failure: String, onSave: Bool = false, finished: @escaping () -> Void = {}, _ work: @escaping @Sendable () throws -> Message?) {
         guard working == nil else { return }
         working = doing
-        Task {
-            let job: @Sendable () -> Message? = {
-                do { return try work() } catch { return Message(title: failure, text: error.localizedDescription) }
-            }
-            message = onSave ? await SaveSnapshotStore.inTurn(job) : await Task.detached(priority: .userInitiated, operation: job).value
+        let job: @Sendable () -> Message? = {
+            do { return try work() } catch { return Message(title: failure, text: error.localizedDescription) }
+        }
+        let done: @MainActor (Message?) -> Void = { [self] answer in
+            message = answer
             working = nil
             reload()
             finished()
         }
+        if onSave { SaveSnapshotStore.inTurn(job, then: done) } else { Task { done(await Task.detached(priority: .userInitiated, operation: job).value) } }
     }
 
     func add(_ url: URL) {

@@ -350,6 +350,18 @@ struct FileModelsTests {
         try Data("first".utf8).write(to: imported)
         try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: fresh)
         check(try String(contentsOf: fresh.appendingPathComponent(data), encoding: .utf8) == "first", "and for a game without any data yet")
+        // Two imports of the same file at once, with the clock set back: the last one still has the newest date.
+        let newest = fresh.appendingPathComponent(data), ahead = Date(timeIntervalSinceNow: 86400)
+        for turn in 0..<200 {
+            try fm.setAttributes([.modificationDate: ahead], ofItemAtPath: newest.path)
+            DispatchQueue.concurrentPerform(iterations: 2) {
+                let file = root.appendingPathComponent("import-\($0).obb")
+                try? Data("import \($0)".utf8).write(to: file)
+                try? SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh)
+            }
+            let date = try fm.attributesOfItem(atPath: newest.path)[.modificationDate] as? Date
+            check((date ?? ahead).timeIntervalSince(ahead) > 1.5, "imports at the same time each get a date of their own (turn \(turn))")
+        }
         // A game can make the folder a link to where it isn't let in itself.
         let other = root.appendingPathComponent("other-game/Documents")
         try fm.createDirectory(at: other, withIntermediateDirectories: true)

@@ -16,11 +16,16 @@ enum SaveSnapshotStore {
     static let working = NSRecursiveLock()
 
     /// What the player asks for on any page, done in that order. The lock alone lets whoever comes by first through:
-    /// Start Over could overtake a backup that still waits, and the progress would be gone.
-    static func inTurn<Answer: Sendable>(_ work: @escaping @Sendable () -> Answer) async -> Answer {
-        await withCheckedContinuation { done in asked.async { done.resume(returning: work()) } }
+    /// Start Over could overtake a backup that still waits, and the progress would be gone. Call it right at the tap, not
+    /// from a task: its place in line is taken before this returns.
+    static func inTurn<Answer: Sendable>(_ work: @escaping @Sendable () -> Answer, then done: @escaping @MainActor (Answer) -> Void) {
+        asked.async {
+            let answer = work()
+            Task { @MainActor in done(answer) }
+        }
     }
     private static let asked = DispatchQueue(label: "HydrogenVM.saves", qos: .userInitiated)
+    private static let importing = NSLock()
 
     private static let roots = ["Documents", "Library"]
     /// An Android game's imported .obb files: part of the game, up to gigabytes, so they are in no
@@ -109,6 +114,9 @@ enum SaveSnapshotStore {
     /// Moves an imported file to `path` in a game's data. Its date makes it the newest, as that is what `addGameData` goes
     /// by: also when the clock was set back since the one it replaces, or the game with mods (`copy`) has a later one.
     static func importGameData(_ file: URL, to path: String, home: URL, copy: URL? = nil) throws {
+        // Two at once could both take the same next date, and the second would never reach the copy.
+        importing.lock()
+        defer { importing.unlock() }
         let fm = FileManager.default
         let last = [home, copy].compactMap { $0 }.compactMap {
             (try? fm.attributesOfItem(atPath: $0.appendingPathComponent(gameData).appendingPathComponent(path).path))?[.modificationDate] as? Date

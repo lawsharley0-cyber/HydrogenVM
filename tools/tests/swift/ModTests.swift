@@ -251,13 +251,10 @@ struct ModTests {
         let saved = store.moddedSave!.home, late = top.appendingPathComponent("asked for first"), asked = DispatchGroup()
         for turn in 0..<2 {
             asked.enter()
-            Task.detached {
-                await SaveSnapshotStore.inTurn {
-                    if turn == 0 { usleep(200_000); try? SaveSnapshotStore.create(home: saved, destination: late, .everything) } else { try? store.resetSave() }
-                }
+            SaveSnapshotStore.inTurn({
+                if turn == 0 { usleep(200_000); try? SaveSnapshotStore.create(home: saved, destination: late, .everything) } else { try? store.resetSave() }
                 asked.leave()
-            }
-            usleep(50_000)
+            }, then: { _ in })
         }
         asked.wait()
         check(text(late.appendingPathComponent("Documents/game.sav")) == "level 8" && progress() == "level 7", "Start Over doesn't overtake a backup that was asked for first")

@@ -4,6 +4,7 @@
 #include "runtime/foundation/Foundation.hpp"
 #include "runtime/libc/HttpClient.hpp"
 #include "runtime/objc/ObjC.hpp"
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 
@@ -243,6 +245,20 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         check(hidden && own && wrote && later && locked && !missing && contents(other) == before, "folder lock: what is written for the game stays in its folders, and comes there again");
         check(untouched, "writing a file for the game leaves every other file alone");
 
+        // Whole or not at all, also under a name that a file can have while it is written.
+        const std::string big(48u << 20, 'x'), temporary = (home / "Documents/.hvmtmp3").string();
+        std::atomic<bool> busy{true};
+        bool partly = false;
+        std::thread watch([&] {
+            std::error_code none;
+            while (busy) if (const auto size = fs::file_size(temporary, none); !none && size != big.size()) partly = true;
+        });
+        const bool written = p.writeFile(temporary, big);
+        busy = false;
+        watch.join();
+        check(written && !partly && fs::file_size(temporary, ec) == big.size(), "a file is never there by half while it is written");
+        fs::remove(temporary, ec);
+
         // A stream that can't write any more says so, and is no open one.
         std::string events;
         const uint32_t client = p.registerHostFunction("lock stream", [&](Ctx& x) { events += std::to_string(x.cpu.r[1]) + " "; });
@@ -383,6 +399,25 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
                 glob("~/Documents/save.dat", 0x800) == all && glob(docs + "a", 0x8) == Names{docs + "a/"};
         named = named && call("_chdir", {t(docs)}) == 0 && glob("s*.dat", 0) == Names{"save.dat"} && glob("a/../s*.dat", 0) == Names{"a/../save.dat"} && call("_chdir", {t("/")}) == 0;
         check(named && !missing, "folder lock: glob finds the game's files only, also relative to the game's folder and its home");
+
+        // ".." after a link is above where the link leads, not above the link. In the game's own folders too.
+        put(home / "Library/Deep/x.dat", "there");
+        put(home / "Documents/x.dat", "not this one");
+        fs::create_directories(home / "Library/Deep/in/most", ec);
+        link("../Library/Deep/in", docs + "away");
+        const std::string byLink = docs + "away/../x.dat", byHost = (home / "Documents").string() + "/away/most/../../x.dat";
+        bool above = read(byLink) == "there" && read(byHost) == "there" && read(docs + "away/most/../../../Deep/x.dat") == "there" && read(docs + "a/../x.dat") == "not this one";
+        for (const auto& [folder, name] : {std::pair{docs, "away/../x.dat"}, {docs + "away", "../x.dat"}, {docs + "a", "../away/./most/../../x.dat"}})
+            above = above && call("_chdir", {t(folder)}) == 0 && read(name) == "there";
+        above = above && call("_chdir", {t(docs)}) == 0 && call("_chdir", {t("away/..")}) == 0 && read("x.dat") == "there" && read("in/../x.dat") == "there" && call("_chdir", {t("/")}) == 0;
+        rt.send(cpu, data, "writeToFile:atomically:", {s(byLink), 1});
+        above = above && get(home / "Library/Deep/x.dat") == "bad" && get(home / "Documents/x.dat") == "not this one";
+        std::string far = docs;   // and a name that is far too long takes no time
+        for (int n = 0; n < 60000; ++n) far += "a/";
+        for (int n = 0; n < 60000; ++n) far += "../";
+        const auto began = std::chrono::steady_clock::now();
+        above = above && read(far + "x.dat") != "not this one" && std::chrono::steady_clock::now() - began < std::chrono::seconds(2);
+        check(above && !missing, "\"..\" after a link leads to the folder above its target");
 
         // Links that stay inside go on working, also through a file that is made only then.
         const bool made = link(docs + "save.dat", docs + "ok") == 0 && link("made.dat", docs + "later") == 0 && link(p.guestBundlePath() + "/data", docs + "data") == 0;

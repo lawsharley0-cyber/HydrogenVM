@@ -247,15 +247,14 @@ final class GameFilesModel {
     func perform(_ doing: String, done: String, _ work: @escaping @Sendable () throws -> Void) {
         guard working == nil else { return }
         working = doing
-        Task {
-            let failure = await SaveSnapshotStore.inTurn { () -> String? in
-                do { try work() } catch { return error.localizedDescription }
-                return nil
-            }
+        SaveSnapshotStore.inTurn({ () -> String? in
+            do { try work() } catch { return error.localizedDescription }
+            return nil
+        }, then: { [self] failure in
             working = nil
             if let failure { error = failure } else { notice = done }
-            await reload(sizes: !totals.isEmpty)
-        }
+            Task { await reload(sizes: !totals.isEmpty) }
+        })
     }
 
     func backUp() {

@@ -555,20 +555,34 @@ void lx_unlinkNode(Ctx& x, GuestPtr cur) {
     x.mem.write<uint32_t>(cur + 24, 0);
     x.mem.write<uint32_t>(cur + 28, 0);
 }
-GuestPtr lx_copyNode(Ctx& x, GuestPtr node, int32_t extended) {
-    if (!node) return 0;
+// `extended`: 0 only the node, 1 all it has, 2 its attributes and namespaces but no children. Then every namespace that is used
+// in the copy is the copy's own (`spaces`: from the old ones to those): the tree it came from can go. One that is declared
+// further up in that tree is declared at the top of the copy, as libxml2 does it.
+uint32_t lx_copyTree(Ctx& x, uint32_t node, int32_t extended, uint32_t top, std::map<uint32_t, uint32_t>& spaces) {
     const uint32_t type = x.mem.read<uint32_t>(node + 4);
     const uint32_t nm = x.mem.read<uint32_t>(node + 8);
     const uint32_t ct = x.mem.read<uint32_t>(node + 40);
     const uint32_t copy = lx_newNodeRaw(x, type, nm ? x.proc.readCString(nm) : "", ct ? x.proc.readCString(ct) : "");
-    x.mem.write<uint32_t>(copy + 36, x.mem.read<uint32_t>(node + 36));
-    if (extended) {
-        for (uint32_t a = x.mem.read<uint32_t>(node + 44); a; a = x.mem.read<uint32_t>(a + 24))
-            lx_addChild(x, copy, lx_copyNode(x, a, 1));
-        for (uint32_t c = x.mem.read<uint32_t>(node + 12); c; c = x.mem.read<uint32_t>(c + 24))
-            lx_addChild(x, copy, lx_copyNode(x, c, 1));
+    if (!extended) return copy;
+    if (!top) top = copy;
+    const auto declare = [&](uint32_t ns, uint32_t at) { return spaces[ns] = lx_newNs(x, at, x.mem.read<uint32_t>(ns + 8), x.mem.read<uint32_t>(ns + 12)); };
+    if (type == 1 /* XML_ELEMENT_NODE */)
+        for (uint32_t ns = x.mem.read<uint32_t>(node + 48); ns; ns = x.mem.read<uint32_t>(ns)) declare(ns, copy);
+    if (const uint32_t ns = x.mem.read<uint32_t>(node + 36)) {
+        const auto known = spaces.find(ns);
+        if (known != spaces.end()) x.mem.write<uint32_t>(copy + 36, known->second);
+        else if (x.mem.read<uint32_t>(top + 4) == 1) x.mem.write<uint32_t>(copy + 36, declare(ns, top));   // only an element can
     }
+    for (uint32_t a = x.mem.read<uint32_t>(node + 44); a; a = x.mem.read<uint32_t>(a + 24))
+        lx_addChild(x, copy, lx_copyTree(x, a, 1, top, spaces));
+    if (extended != 2)
+        for (uint32_t c = x.mem.read<uint32_t>(node + 12); c; c = x.mem.read<uint32_t>(c + 24))
+            lx_addChild(x, copy, lx_copyTree(x, c, 1, top, spaces));
     return copy;
+}
+GuestPtr lx_copyNode(Ctx& x, GuestPtr node, int32_t extended) {
+    std::map<uint32_t, uint32_t> spaces;
+    return node ? lx_copyTree(x, node, extended, 0, spaces) : 0;
 }
 void lx_setTreeDoc(Ctx& x, GuestPtr tree, GuestPtr doc) {
     if (!tree) return;

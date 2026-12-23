@@ -612,6 +612,38 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         check(same && after == blocks && inside(branch) == "first" && inside(piece) == "second" && c.u("_xmlHasProp", {branch, key}) == 0 && inside(loose) == "first" && p.heap().blockSize(loose) &&
               p.heap().blockSize(m.read<uint32_t>(loose + 12)) && !c.missing,
               "what an XML tree doesn't need any more is freed, and an unlinked node isn't");
+
+        // A copy has the namespaces that it uses, also when the tree it came from is gone. (As xmlCopyNode of 2.9.14 does it.)
+        // <r><b xmlns:p="u" xmlns="d" xmlns:q="n"><c z="3"><e/><f/></c></b></r>, with b and f in "d", c, its z and e in "u"
+        const uint32_t from = c.u("_xmlDocGetRootElement", {c.u("_xmlParseDoc", {c.text("<r><b><c><e/><f/></c></b></r>")})});
+        const uint32_t outer = c.u("_xmlFirstElementChild", {from}), middle = c.u("_xmlFirstElementChild", {outer}), leaf = c.u("_xmlFirstElementChild", {middle});
+        const uint32_t u = c.u("_xmlNewNs", {outer, c.text("u"), c.text("p")}), d = c.u("_xmlNewNs", {outer, c.text("d"), 0});
+        c.u("_xmlNewNs", {outer, c.text("n"), c.text("q")});
+        for (const auto& [node, ns] : {std::pair{outer, d}, {middle, u}, {leaf, u}, {c.u("_xmlNextElementSibling", {leaf}), d}}) c.u("_xmlSetNs", {node, ns});
+        const uint32_t z = c.u("_xmlNewNsProp", {middle, u, c.text("z"), c.text("3")});
+        const uint32_t part = c.u("_xmlCopyNode", {middle, 1}), whole = c.u("_xmlCopyNode", {outer, 1}), bare = c.u("_xmlCopyNode", {middle, 0}), start = c.u("_xmlCopyNode", {middle, 2});
+        const uint32_t alone = c.u("_xmlCopyNode", {z, 1}), all = c.u("_xmlCopyNode", {m.read<uint32_t>(from + 32), 1});
+        c.u("_xmlNodeSetContent", {from, first});
+        const auto space = [&](uint32_t node) {   // the namespace of a node, and whether its tree declares it
+            const uint32_t ns = m.read<uint32_t>(node + 36);
+            if (!ns) return std::string("none");
+            bool declared = false;
+            for (uint32_t up = node; up; up = m.read<uint32_t>(up + 20)) for (uint32_t d = m.read<uint32_t>(up + 48); d; d = m.read<uint32_t>(d)) declared |= d == ns;
+            if (!declared || !p.heap().blockSize(ns)) return std::string("lost");
+            return textAt(m.read<uint32_t>(ns + 12)) + "=" + textAt(m.read<uint32_t>(ns + 8));
+        };
+        const auto spaces = [&](uint32_t node) {
+            const uint32_t e = c.u("_xmlFirstElementChild", {node});
+            return space(node) + " " + space(c.u("_xmlHasProp", {node, c.text("z")})) + " " + space(e) + " " + space(c.u("_xmlNextElementSibling", {e}));
+        };
+        const auto declared = [&](uint32_t node) { int n = 0; for (uint32_t ns = m.read<uint32_t>(node + 48); ns; ns = m.read<uint32_t>(ns)) ++n; return std::to_string(n); };
+        const std::string copies = spaces(part) + " " + declared(part) + ", " + space(whole) + " " + spaces(c.u("_xmlFirstElementChild", {whole})) + " " + declared(whole) + ", " + space(bare) + ", " + space(start) +
+                                   ", " + spaces(c.u("_xmlFirstElementChild", {c.u("_xmlFirstElementChild", {c.u("_xmlDocGetRootElement", {all})})}));
+        const std::string wanted = "p=u p=u p=u (null)=d 2, (null)=d p=u p=u p=u (null)=d 3, none, p=u, p=u p=u p=u (null)=d";
+        if (copies != wanted) std::printf("    %s\n", copies.c_str());
+        const bool amount = !m.read<uint32_t>(bare + 12) && !m.read<uint32_t>(bare + 44) && !m.read<uint32_t>(start + 12) && textAt(c.u("_xmlGetProp", {start, c.text("z")})) == "3" &&
+                            inside(alone) == "3" && !m.read<uint32_t>(alone + 36) && !m.read<uint32_t>(alone + 48);
+        check(copies == wanted && amount && !c.missing, "a copy of an XML node owns the namespaces it uses");
         c.missing = false;
     }
     {

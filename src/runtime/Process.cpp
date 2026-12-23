@@ -1290,6 +1290,7 @@ bool Process::writeFile(const std::string& host, std::string_view bytes) const {
     int fd = -1;
     for (unsigned n = 0; fd < 0; ++n) {
         fresh = folder + ".hvmtmp" + std::to_string(n);
+        if (::strcasecmp(fresh.c_str(), file.c_str()) == 0) continue;   // `host` has such a name itself
         fd = ::open(fresh.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
         if (fd < 0 && errno != EEXIST && errno != EINTR) return false;
     }
@@ -1306,6 +1307,26 @@ bool Process::writeFile(const std::string& host, std::string_view bytes) const {
 
 std::string Process::hostPath(const std::string& guestPath) const { return fenced(mapPath(guestPath)); }
 
+// Takes "folder/.." out of a full path. After a link it stays, and all that comes behind it: ".." is then the folder above
+// where the link leads, which only the file system knows.
+std::string Process::foldParents(const std::string& path) const {
+    if (path.size() >= PATH_MAX) return path;   // no file has such a name
+    std::string out;
+    for (size_t at = 0; at < path.size();) {
+        const size_t end = std::min(path.find('/', at), path.size());
+        const std::string name = path.substr(at, end - at);
+        if (name == "..") {
+            struct stat st;
+            if (!out.empty() && ::lstat(mapPath(out).c_str(), &st) == 0 && S_ISLNK(st.st_mode)) return out + "/" + path.substr(at);
+            out.resize(out.empty() ? 0 : out.rfind('/'));
+        } else if (!name.empty() && name != ".") {
+            (out += '/') += name;
+        }
+        at = end + 1;
+    }
+    return out.empty() ? "/" : out;
+}
+
 std::string Process::mapPath(const std::string& guestPath) const {
     if (guestPath.empty()) return {};
     std::string p = guestPath;
@@ -1313,7 +1334,7 @@ std::string Process::mapPath(const std::string& guestPath) const {
     else if (p.compare(0, 2, "~/") == 0) p = guestHomePath_ + p.substr(1);
     // "<bundle>/../Documents" is the home's Documents, also when the home isn't next to the bundle (a game with mods).
     // And ".." leads into no other game's folder. For a relative path absoluteGuestPath does the same.
-    if (p[0] == '/' && p.find("/..") != std::string::npos) p = std::filesystem::path(p).lexically_normal().string();
+    if (p[0] == '/' && p.find("/..") != std::string::npos) p = foldParents(p);
     // Already a host path: leave it alone.
     if (matchesPathPrefix(canonVar(p), canonVar(bundlePath())) || matchesPathPrefix(canonVar(p), canonVar(homePath_))) return p;
     // A relative guest path is relative to the guest's working directory ("/" at launch).
@@ -1386,10 +1407,7 @@ std::string Process::linkDestination(const std::string& link) const {
 
 std::string Process::absoluteGuestPath(const std::string& path) const {
     if (path.empty() || path[0] == '/') return path;
-    const std::string cwd = guestCwd();
-    std::string joined = std::filesystem::path(cwd + (cwd.ends_with('/') ? "" : "/") + path).lexically_normal().string();
-    if (joined.size() > 1 && joined.ends_with('/')) joined.pop_back();
-    return joined;
+    return foldParents(guestCwd() + "/" + path);
 }
 
 std::string Process::guestPath(const std::string& hostPath) const {

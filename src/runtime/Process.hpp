@@ -636,6 +636,7 @@ private:
     std::unordered_map<std::string, uint32_t> guestExports_;
     Plist::ValuePtr infoPlist_;
     std::string mapPath(const std::string& guestPath) const;   // hostPath before `fenced`
+    std::string foldParents(const std::string& path) const;
     enum class Zone { Outside, App, Own, Home };   // of the app's folder: not this game's, this game's, its home itself
     struct Place { uint64_t device, file; Zone zone; };
     std::vector<Place> places_;   // the game's own folders and the app's; empty without a containerPath
