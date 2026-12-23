@@ -321,46 +321,34 @@ struct FileModelsTests {
         check(fails { try SaveBackup.create(of: mods) } && fails { try moddedOne.restore(to: mods) } && SaveBackup.all(of: mods).count == there
               && !fm.fileExists(atPath: mods.home.path), "a save that is gone gives no empty backup, and isn't half put back")
         let imported = root.appendingPathComponent("main.obb"), data = "Library/Caches/sdcard/Android/obb/com.x/main.obb", copy = root.appendingPathComponent("linked/all")
-        func importData(_ text: String) throws {
+        func importData(_ text: String, also: URL? = nil) throws {
             try Data(text.utf8).write(to: imported)
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: imported.path)   // it keeps the date of the download
-            try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played)
+            try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played) { also }
         }
-        func copied() -> String? { try? String(contentsOf: copy.appendingPathComponent(data), encoding: .utf8) }
-        try importData("version 1")
-        try SaveSnapshotStore.addGameData(from: played, to: copy)
-        check(copied() == "version 1" && !fm.fileExists(atPath: imported.path), "imported data is moved in, and reaches the copy")
-        for file in [played, copy].map({ $0.appendingPathComponent(data) }) {   // both, as not every system's copy keeps the date
-            try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 86400)], ofItemAtPath: file.path)
-        }
-        try importData("version 2")
+        func dataIn(_ home: URL) -> String? { try? String(contentsOf: home.appendingPathComponent(data), encoding: .utf8) }
+        try importData("version 1", also: copy)
+        check(dataIn(played) == "version 1" && dataIn(copy) == "version 1" && !fm.fileExists(atPath: imported.path), "imported data is moved in, also for the game with mods")
+        for file in [played, copy].map({ $0.appendingPathComponent(data) }) { try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 86400)], ofItemAtPath: file.path) }
         // A file that the game downloaded, under any name, and what is left when the app was closed in the middle of the last try.
         let half = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-game-data"), its = copy.appendingPathComponent(data).deletingLastPathComponent()
         try Data("downloaded".utf8).write(to: its.appendingPathComponent(".new-main.obb"))
         try Data("half".utf8).write(to: half)
-        try SaveSnapshotStore.addGameData(from: played, to: copy)
-        check(copied() == "version 2", "a new import does too, also after the clock was set back")
+        try importData("version 2", also: copy)
+        check(dataIn(played) == "version 2" && dataIn(copy) == "version 2", "whatever date the data has that is there")
         check(try fm.contentsOfDirectory(atPath: its.path).sorted() == [".new-main.obb", "main.obb"] && !fm.fileExists(atPath: half.path), "nothing half copied stays, and nothing of the game's goes")
-        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 864000)], ofItemAtPath: copy.appendingPathComponent(data).path)
-        try Data("version 3".utf8).write(to: imported)
-        try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played) { copy }
-        try SaveSnapshotStore.addGameData(from: played, to: copy)
-        check(copied() == "version 3", "also over one that the game itself saved later")
-        let fresh = root.appendingPathComponent("fresh")
+        let fresh = root.appendingPathComponent("fresh"), freshCopy = root.appendingPathComponent("fresh, with mods")
         try Data("first".utf8).write(to: imported)
         try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: fresh)
-        check(try String(contentsOf: fresh.appendingPathComponent(data), encoding: .utf8) == "first", "and for a game without any data yet")
-        // Two imports of the same file at once, with the clock set back: the last one still has the newest date.
-        let newest = fresh.appendingPathComponent(data), ahead = Date(timeIntervalSinceNow: 86400)
+        check(dataIn(fresh) == "first" && !fm.fileExists(atPath: freshCopy.path), "and for a game without any data yet, or without mods")
+        // Two imports of the same file at once: the game and its copy end up with the same one.
         for turn in 0..<200 {
-            try fm.setAttributes([.modificationDate: ahead], ofItemAtPath: newest.path)
             DispatchQueue.concurrentPerform(iterations: 2) {
                 let file = root.appendingPathComponent("import-\($0).obb")
                 try? Data("import \($0)".utf8).write(to: file)
-                try? SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh)
+                try? SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh) { freshCopy }
             }
-            let date = try fm.attributesOfItem(atPath: newest.path)[.modificationDate] as? Date
-            check((date ?? ahead).timeIntervalSince(ahead) > 1.5, "imports at the same time each get a date of their own (turn \(turn))")
+            check(dataIn(fresh)?.hasPrefix("import ") == true && dataIn(fresh) == dataIn(freshCopy), "imports at the same time come one after the other (turn \(turn))")
         }
         // Nor does one get lost in the folders of a save that is being put back. It comes when the old data has just been copied
         // for the new folders. The game's caches are copied too, so that there is some time left then.
@@ -368,51 +356,55 @@ struct FileModelsTests {
         for n in 0..<100 { try fm.createDirectory(at: fresh.appendingPathComponent("Library/Caches/\(n)"), withIntermediateDirectories: true) }
         try fm.createDirectory(at: fresh.appendingPathComponent("Documents"), withIntermediateDirectories: true)
         try SaveSnapshotStore.create(home: fresh, destination: earlier, .saveOnly)
-        for turn in 0..<20 {
-            let file = root.appendingPathComponent("import.obb"), restored = DispatchSemaphore(value: 0)
-            try Data("turn \(turn)".utf8).write(to: file)
-            DispatchQueue.global().async { try? SaveSnapshotStore.restore(snapshot: earlier, home: fresh); restored.signal() }
-            var seen = false
-            while !seen, restored.wait(timeout: .now()) == .timedOut {
+        var during = 0, turns = 0
+        while during < 20, turns < 200 {
+            turns += 1
+            let file = root.appendingPathComponent("import.obb"), ended = DispatchSemaphore(value: 0), restored = DispatchSemaphore(value: 0)
+            try Data("turn \(turns)".utf8).write(to: file)
+            DispatchQueue.global().async {
+                if (try? SaveSnapshotStore.restore(snapshot: earlier, home: fresh)) != nil { restored.signal() }
+                ended.signal()
+            }
+            var seen = false, over = false
+            while !seen, !over {
                 let stage = try fm.contentsOfDirectory(atPath: fresh.path).first { $0.hasPrefix(".restore-") }
                 seen = stage.map { fm.fileExists(atPath: fresh.appendingPathComponent($0 + "/new-" + data).path) } ?? false
+                over = ended.wait(timeout: .now()) == .success
             }
             try SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh)
-            if seen { restored.wait() }
-            check(try String(contentsOf: newest, encoding: .utf8) == "turn \(turn)", "an import while a save is put back is there afterwards (turn \(turn))")
+            if !over { ended.wait() }
+            during += over ? 0 : 1   // or it was put back before anyone looked, which says nothing
+            check(restored.wait(timeout: .now()) == .success && dataIn(fresh) == "turn \(turns)", "an import while a save is put back is there afterwards (turn \(turns))")
         }
+        check(during == 20, "and it really came in the middle (\(during) of \(turns))")
         // The game's copy with mods can be another one by the time that a long import gets there.
-        var current = root.appendingPathComponent("no such copy")
-        let later = { current }
-        current = copy
-        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 1296000)], ofItemAtPath: copy.appendingPathComponent(data).path)
-        try Data("version 4".utf8).write(to: imported)
+        try Data("version 3".utf8).write(to: imported)
         let waited = DispatchSemaphore(value: 0)
         try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played) {
             DispatchQueue.global().async { if !SaveSnapshotStore.working.try() { waited.signal() } else { SaveSnapshotStore.working.unlock() } }
             check(waited.wait(timeout: .now() + 5) == .success, "nothing starts over between looking for the copy and importing")
-            return later()
+            return copy
         }
-        try SaveSnapshotStore.addGameData(from: played, to: copy)
-        check(copied() == "version 4", "an import reaches the copy that the game has now")
+        check(dataIn(played) == "version 3" && dataIn(copy) == "version 3", "an import reaches the copy that the game has now")
+        // A folder of that name is in the way in the game with mods.
+        let taken = copy.appendingPathComponent(data)
+        try fm.removeItem(at: taken)
+        try fm.createDirectory(at: taken.appendingPathComponent("its own"), withIntermediateDirectories: true)
+        check(fails { try importData("version 4", also: copy) } && dataIn(played) == "version 3" && fm.fileExists(atPath: taken.appendingPathComponent("its own").path) && !fm.fileExists(atPath: half.path),
+              "an import that fails changes nothing, and leaves nothing")
+        try fm.removeItem(at: taken)
+        try importData("version 3", also: copy)
         // A game can make the folder a link to where it isn't let in itself.
         let other = root.appendingPathComponent("other-game/Documents")
         try fm.createDirectory(at: other, withIntermediateDirectories: true)
         for (home, linked) in [(copy, "Library/Caches/sdcard"), (played, "Library/Caches/sdcard"), (copy, "Library/Caches/sdcard/Android/obb/com.x"), (played, "Library/Caches/sdcard/Android/obb/com.x")] {
             let folder = home.appendingPathComponent(linked), aside = root.appendingPathComponent("aside")
             try fm.moveItem(at: folder, to: aside)
-            defer { if linked.hasSuffix("sdcard") { try? fm.removeItem(at: folder); try? fm.moveItem(at: aside, to: folder) } else { try? fm.removeItem(at: aside) } }
+            defer { try? fm.removeItem(at: folder); try? fm.moveItem(at: aside, to: folder) }
             try fm.createSymbolicLink(at: folder, withDestinationURL: other)
-            if home == copy { try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 1728000)], ofItemAtPath: played.appendingPathComponent(data).path) }
-            check(fails { home == copy ? try SaveSnapshotStore.addGameData(from: played, to: copy) : try importData("version 3") }
-                  && (try? fm.contentsOfDirectory(atPath: other.path))?.isEmpty == true, "game data is never written through a link that leads out of the game's folder")
+            check(fails { try importData("version 4", also: copy) } && (try? fm.contentsOfDirectory(atPath: other.path))?.isEmpty == true, "game data is never written through a link that leads out of the game's folder")
+            check(dataIn(home == copy ? played : copy) == "version 3" && fm.fileExists(atPath: imported.path), "and when one of the two can't have it, the other one isn't changed")
         }
-        try fm.removeItem(at: copy.appendingPathComponent("Library/Caches/sdcard/Android/obb"))
-        try fm.removeItem(at: played.appendingPathComponent("Library/Caches/sdcard/Android/obb"))
-        try Data("the other game's".utf8).write(to: other.appendingPathComponent("its.sav"))
-        try fm.createSymbolicLink(at: played.appendingPathComponent("Library/Caches/sdcard/Android/obb"), withDestinationURL: other)
-        check(fails { try SaveSnapshotStore.addGameData(from: played, to: copy) }
-              && !fm.fileExists(atPath: copy.appendingPathComponent("Library/Caches/sdcard/Android/obb/its.sav").path), "nor read through one")
 
         print("file model tests passed: \(checks) checks")
     }

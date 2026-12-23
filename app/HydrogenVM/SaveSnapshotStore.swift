@@ -110,47 +110,26 @@ enum SaveSnapshotStore {
         return folder
     }
 
-    /// Moves an imported file to `path` in a game's data. Its date makes it the newest, as that is what `addGameData` goes
-    /// by: also when the clock was set back since the one it replaces, or the game with mods (`copy`) has a later one.
-    /// That one is only asked for when it is this import's turn: an import can wait long, and Start Over gives a new home.
+    /// Moves an imported file to `path` in a game's data, and a copy into the data of the game with mods (`copy`), if it has
+    /// a save of its own. When that one can't have it, for example without room, the first isn't changed either. `copy` is only
+    /// asked when it is this import's turn: an import can wait long, and Start Over gives the game with mods a new save.
     static func importGameData(_ file: URL, to path: String, home: URL, copy: () -> URL? = { nil }) throws {
-        // Two at once could both take the same next date, and the second would never reach the copy. And while a save is put
-        // back, the file would be in a folder that is thrown away right after.
+        // While a save is put back, the file would be in a folder that is thrown away right after.
         working.lock()
         defer { working.unlock() }
-        let fm = FileManager.default
-        let last = [home, copy()].compactMap { $0 }.compactMap {
-            (try? fm.attributesOfItem(atPath: $0.appendingPathComponent(gameData).appendingPathComponent(path).path))?[.modificationDate] as? Date
-        }.max() ?? .distantPast
-        let place = try folder(for: path, in: home).appendingPathComponent((path as NSString).lastPathComponent)
-        try fm.setAttributes([.modificationDate: max(Date(), last.addingTimeInterval(1))], ofItemAtPath: file.path)
-        try put(file, at: place)
-    }
-
-    /// Brings the Android data that was imported since `copy` was made of `home`. Of a file that both have, the newest
-    /// stays, and nothing is taken away: a game can also download its data itself.
-    static func addGameData(from home: URL, to copy: URL) throws {
-        working.lock()
-        defer { working.unlock() }
-        let fm = FileManager.default
-        let source = home.appendingPathComponent(gameData), target = copy.appendingPathComponent(gameData)
-        var newer: [String] = []
-        FolderWalk.files(below: source) { path, attributes in
-            let has = (try? fm.attributesOfItem(atPath: target.appendingPathComponent(path).path))?[.modificationDate] as? Date
-            if let has, has >= attributes[.modificationDate] as? Date ?? .distantPast { return }
-            newer.append(path)
-        }
-        if !newer.isEmpty { try checkInside(source, home) }
-        // Outside the game's folders, where any name can be the game's own. And always the same one, so what is left when
-        // the app is closed halfway makes room for the next try.
-        let stage = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-game-data")
-        defer { try? fm.removeItem(at: stage) }
-        for path in newer {
-            let place = try folder(for: path, in: copy).appendingPathComponent((path as NSString).lastPathComponent)
+        let fm = FileManager.default, name = (path as NSString).lastPathComponent
+        let place = try folder(for: path, in: home).appendingPathComponent(name)
+        if let copy = copy() {
+            let second = try folder(for: path, in: copy).appendingPathComponent(name)
+            // Outside the game's folders, where any name can be the game's own. And always the same one, so what is left
+            // when the app is closed halfway makes room for the next try.
+            let stage = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-game-data")
             try? fm.removeItem(at: stage)
-            try fm.copyItem(at: source.appendingPathComponent(path), to: stage)
-            try put(stage, at: place)
+            defer { try? fm.removeItem(at: stage) }
+            try fm.copyItem(at: file, to: stage)
+            try put(stage, at: second)
         }
+        try put(file, at: place)
     }
 
     /// Copies `path`. What is left out is never copied, so nothing has to be removed again afterwards.

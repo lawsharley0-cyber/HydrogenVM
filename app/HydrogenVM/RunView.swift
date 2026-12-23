@@ -166,13 +166,9 @@ final class RunModel {
 
     /// Runs on the game's thread, so it is made outside the main actor. A backup that fails (no storage
     /// left) is no reason not to play: it is only written to the console.
-    private nonisolated static func prepare(_ mods: ModStore, _ modded: ModStore.Launch?, backingUp save: GameSave?) -> @Sendable () -> Void {
+    private nonisolated static func prepare(_ mods: ModStore, backingUp save: GameSave?) -> @Sendable () -> Void {
         {
             mods.removeOldCopies()
-            if let modded {
-                do { try SaveSnapshotStore.addGameData(from: mods.home, to: modded.save.home) }
-                catch { console("[mods] the game's imported data could not be copied: \(error.localizedDescription)") }
-            }
             guard let save else { return }
             do { try SaveBackup.automatic(of: save) }
             catch { console("[backup] automatic backup failed: \(error.localizedDescription)") }
@@ -199,7 +195,7 @@ final class RunModel {
         activeMods = modded?.mods ?? []
         if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
         else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
-        s.beforeLaunch = Self.prepare(store, modded, backingUp: SaveBackup.automaticIsOn ? save : nil)
+        s.beforeLaunch = Self.prepare(store, backingUp: SaveBackup.automaticIsOn ? save : nil)
         s.afterExit = Self.release(modded)
         s.keepGoing = keepGoing
         s.playSession = true

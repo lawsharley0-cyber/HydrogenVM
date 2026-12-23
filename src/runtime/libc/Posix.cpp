@@ -21,10 +21,12 @@ void setErr(Ctx& x, int e) { x.mem.write<uint32_t>(x.proc.currentThread().errnoA
 
 // ssize_t readlink(const char* path, char* buf, size_t size)
 int32_t p_readlink(Ctx& x, GuestPtr path, GuestPtr buf, uint32_t size) {
-    char tmp[4096];
-    const ssize_t n = ::readlink(x.proc.hostEntry(x.proc.readCString(path)).c_str(), tmp, std::min<size_t>(size, sizeof tmp));
-    if (n < 0) { setErr(x, errno == ENOENT ? 2 : errno == EINVAL ? 22 : errno == EACCES ? 13 : 22); return -1; }
-    x.mem.copyIn(buf, tmp, size_t(n));
+    const std::string link = x.proc.hostEntry(x.proc.readCString(path));
+    char first;
+    if (::readlink(link.c_str(), &first, 1) < 0) { setErr(x, errno == ENOENT ? 2 : errno == EINVAL ? 22 : errno == EACCES ? 13 : 22); return -1; }
+    const std::string to = x.proc.linkDestination(link);
+    const uint32_t n = std::min(size, uint32_t(to.size()));
+    x.mem.copyIn(buf, to.data(), n);
     return int32_t(n);
 }
 

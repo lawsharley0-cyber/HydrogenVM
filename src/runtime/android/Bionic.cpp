@@ -310,7 +310,7 @@ int32_t b_stat(Ctx& x, GuestPtr path, GuestPtr out) {
 }
 int32_t b_lstat(Ctx& x, GuestPtr path, GuestPtr out) {
     struct stat st;
-    if (::lstat(x.proc.hostEntry(x.proc.readCString(path)).c_str(), &st) < 0) return failHost<int32_t>(x);
+    if (x.proc.lookAt(x.proc.readCString(path), st) < 0) return failHost<int32_t>(x);
     storeStat(x, out, st);
     return 0;
 }

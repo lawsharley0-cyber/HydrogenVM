@@ -126,9 +126,10 @@ struct InstalledApp: Identifiable, Hashable, Sendable {
     /// The installed `.app` bundle.
     var bundleDir: URL { URL(filePath: info.bundlePath) }
     /// What the app keeps about this game outside the game's own folder: its mods and the automatic backups.
-    var keptDir: URL {
+    var keptDir: URL { Self.keptDir(homeURL.lastPathComponent) }
+    static func keptDir(_ home: String) -> URL {
         URL.applicationSupportDirectory.appending(path: "HydrogenVM/Games", directoryHint: .isDirectory)
-            .appending(path: homeURL.lastPathComponent, directoryHint: .isDirectory)
+            .appending(path: home, directoryHint: .isDirectory)
     }
     /// The game's own save. The one it has with mods is `modStore.moddedSave`.
     var save: GameSave {
@@ -410,7 +411,8 @@ final class LibraryStore {
         }
 
         let home = Self.appsDir.appending(path: packageID, directoryHint: .isDirectory)
-        let mods = apps.first { $0.homeURL.lastPathComponent == packageID }?.modStore
+        // Not from `apps`: files that were put in the app's folder are imported before that list is there.
+        let mods = InstalledApp.modStore(home: home, bundle: home, gameID: packageID)
         let stagedSize = max(1, fileSize)
 
         BackgroundImportCoordinator.shared.runImport(
@@ -424,8 +426,8 @@ final class LibraryStore {
         ) { report in
             var message: String?
             do {
-                // Moved there whole: a game that starts meanwhile, or its copy with mods, never sees half of it.
-                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home) { mods?.moddedSave?.home }
+                // Moved there whole, also for the game with mods: one that starts meanwhile never sees half of it.
+                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home) { mods.moddedSave?.home }
                 report(stagedSize, "Copying \(name)…")
             } catch {
                 message = (error as NSError).localizedDescription

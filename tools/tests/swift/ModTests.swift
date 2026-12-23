@@ -276,19 +276,27 @@ struct ModTests {
         check(original() == before, "the game and its save are byte for byte the same")
 
         // MARK: Android data that is imported later
+        @Sendable func importData(_ name: String, _ text: String, for store: ModStore) throws {
+            let file = top.appendingPathComponent("imported " + name)
+            try Data(text.utf8).write(to: file)
+            try SaveSnapshotStore.importGameData(file, to: "com.x/" + name, home: home) { store.moddedSave?.home }
+        }
         try Data("its own".utf8).write(to: store.moddedSave!.home.appendingPathComponent(data + "downloaded.obb"))
-        try put(data + "patch.obb", Data("patch".utf8))
-        try put(data + "main.obb", Data("bigger".utf8))
-        try SaveSnapshotStore.addGameData(from: home, to: store.moddedSave!.home)
+        try importData("patch.obb", "patch", for: store)
+        try importData("main.obb", "bigger", for: store)
         check(moddedData("main.obb") == "bigger" && moddedData("patch.obb") == "patch", "reaches the modded game too")
+        check(text(home.appendingPathComponent(data + "main.obb")) == "bigger" && text(home.appendingPathComponent(data + "patch.obb")) == "patch", "and the game itself")
         check(moddedData("downloaded.obb") == "its own" && progress() == "level 7", "which keeps its save and what it downloaded")
-        try put(data + "main.obb", Data("BIGGER".utf8))
-        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: home.appendingPathComponent(data + "main.obb").path)
-        try SaveSnapshotStore.addGameData(from: home, to: store.moddedSave!.home)
-        check(moddedData("main.obb") == "BIGGER", "also when a new file is as long as the old one")
-        try Data("a patch that the game downloaded".utf8).write(to: store.moddedSave!.home.appendingPathComponent(data + "patch.obb"))
-        try SaveSnapshotStore.addGameData(from: home, to: store.moddedSave!.home)
-        check(moddedData("patch.obb") == "a patch that the game downloaded", "but never in the place of something newer")
+        // The first mod is switched on just then: the modded game's save is copied before or after the import, never in between.
+        let some = top.appendingPathComponent("some.zip")
+        try zip([night]).write(to: some)
+        for turn in 0..<40 {
+            let other = ModStore(home: home, bundle: bundle, gameID: "com.example.game", folder: top.appendingPathComponent("first/\(turn)")), mod = try other.add(some).mod
+            DispatchQueue.concurrentPerform(iterations: 2) {
+                if $0 == 0 { try? other.setOn(true, mod) } else { usleep(UInt32(turn * 50)); try? importData("main.obb", "turn \(turn)", for: other) }
+            }
+            check(text(other.moddedSave!.home.appendingPathComponent(data + "main.obb")) == "turn \(turn)", "data that is imported while the first mod is switched on reaches the modded game (turn \(turn))")
+        }
         try put(data + "main.obb", Data("big".utf8))
         try fm.removeItem(at: home.appendingPathComponent(data + "patch.obb"))
 

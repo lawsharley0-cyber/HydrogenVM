@@ -969,7 +969,6 @@ bool fm_symlink(Ctx& x, id, SEL, id path, id dest, GuestPtr err) {
     return true;
 }
 id fm_destOfSymlink(Ctx& x, id, SEL, id path, GuestPtr err) {
-    // The full path, as games make their links with one (Process::linkTarget has stored it relative to the link).
     const std::string link = entry(x, path, false), to = x.proc.linkDestination(link);
     if (!to.empty()) return makeString(x, to);
     struct stat st;

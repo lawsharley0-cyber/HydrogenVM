@@ -1260,6 +1260,8 @@ std::string Process::fenced(const std::string& host, bool entry) const {
         rest.pop_back();
         if (name == ".") continue;
         if (name == "..") {
+            // Nothing is made on the way either, as making a folder "with those above it" would do with one that isn't there.
+            if (at.back().second == Zone::App && ::lstat(here.c_str(), &st) != 0) return refused;
             if (at.size() > 1) at.pop_back(), here.resize(at.back().first);
             else if (!here.empty()) { const std::string above = here.substr(0, here.rfind('/')); fromTop(); walk(above); }
             continue;
@@ -1336,7 +1338,7 @@ std::string Process::hostPath(const std::string& guestPath) const { return fence
 
 // Takes "folder/.." out of a full path. After a link it stays, and all that comes behind it: ".." is then the folder above
 // where the link leads, which only the file system knows. `onlyFolders`: it also stays after what is no folder. Then the
-// path leads nowhere, as it has to.
+// path leads nowhere, as it has to. A '/' at the end stays: what has one has to be a folder.
 std::string Process::foldParents(const std::string& path, bool onlyFolders) const {
     if (path.size() >= PATH_MAX) return path;   // no file has such a name
     std::string out;
@@ -1357,7 +1359,7 @@ std::string Process::foldParents(const std::string& path, bool onlyFolders) cons
         }
         at = end + 1;
     }
-    return out.empty() ? "/" : out;
+    return out.empty() || path.ends_with('/') || path.ends_with("/.") ? out + "/" : out;
 }
 
 std::string Process::mapPath(const std::string& guestPath) const {
@@ -1416,17 +1418,27 @@ std::string Process::mapPath(const std::string& guestPath) const {
     return p;
 }
 
+// What a link starts with that a game has made with a full path. It means nothing to the file system.
+static const std::string kWasFull = ".//";
 std::string Process::linkTarget(const std::string& target, const std::string& link) const {
     if (target.empty() || target[0] != '/') return target;
     std::string to = canonVar(hostPath(target));
     for (const std::string* root : {&cfg_.bundlePath, &homePath_})
         if (const std::string start = canonVar(*root); matchesPathPrefix(to, start)) { to = realFolder(*root) + to.substr(start.size()); break; }
-    return fs::path(to).lexically_relative(realFolder(fs::path(link).parent_path())).string();
+    to = fs::path(to).lexically_relative(realFolder(fs::path(link).parent_path())).string();
+    return to.empty() ? to : kWasFull + to;
 }
 std::string Process::linkDestination(const std::string& link) const {
     std::error_code ec;
-    const std::string to = (fs::path(realFolder(fs::path(link).parent_path())) / fs::read_symlink(link, ec)).lexically_normal().string();
-    return ec ? std::string() : gameName(to);
+    const std::string to = fs::read_symlink(link, ec).string();
+    if (ec || (!to.starts_with('/') && !to.starts_with(kWasFull))) return ec ? std::string() : to;
+    return gameName((fs::path(realFolder(fs::path(link).parent_path())) / to).lexically_normal().string());
+}
+int Process::lookAt(const std::string& guestPath, struct ::stat& out) const {
+    const std::string host = hostEntry(guestPath);
+    const int result = ::lstat(host.c_str(), &out);
+    if (result == 0 && S_ISLNK(out.st_mode)) out.st_size = off_t(linkDestination(host).size());
+    return result;
 }
 std::string Process::gameName(const std::string& realPath) const {
     for (const std::string* root : {&cfg_.bundlePath, &homePath_})

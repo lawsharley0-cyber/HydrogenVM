@@ -196,8 +196,12 @@ struct ModStore: Sendable {
                         (list.built, list.copy) = (nil, nil)
                     }
                 }
-                // The modded game's save starts as a copy of the real one.
-                if list.copy != nil, save(list) == nil {
+                // The modded game's save starts as a copy of the real one. Game data that is imported meanwhile waits until
+                // the list names it, or it would only reach the real one.
+                let first = list.copy != nil && save(list) == nil
+                if first { SaveSnapshotStore.working.lock() }
+                defer { if first { SaveSnapshotStore.working.unlock() } }
+                if first {
                     try SaveSnapshotStore.create(home: home, destination: homes.appendingPathComponent(new), .everything)
                     list.home = new
                 }

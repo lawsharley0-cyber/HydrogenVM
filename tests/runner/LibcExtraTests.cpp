@@ -2,6 +2,7 @@
 // values come from the published algorithms, the C standard or another system's library, never from
 // the code under test. A function that is missing counts as a failed check, not a crash.
 #include "runtime/Process.hpp"
+#include "runtime/objc/ObjC.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -556,6 +557,24 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
             if (got != error) { std::printf("    %s: %d, not %d\n", text.c_str(), got, error); numbers = false; }
         }
         check(numbers && sax("<r a='1 < 2'/>") != 0 && !c.missing, "a wrong reference in an XML file is an error");
+        // What a DOCTYPE has in quotes, in a comment or in an instruction doesn't end it. The numbers are libxml2's again.
+        bool typed = true;
+        auto& objc = ObjC::rt(p);
+        const uint32_t pool = uint32_t(objc.send(c.cpu, uint32_t(objc.send(c.cpu, objc.getClass("NSAutoreleasePool"), "alloc")), "init"));
+        for (const auto& [type, error] : std::vector<std::pair<std::string, int32_t>>{
+                 {"[<!ELEMENT r ANY><!-- ]> it's --><?x ]> \" ?><!ATTLIST r a CDATA ']>'>]>", 0}, {"SYSTEM 'a>b'>", 0}, {"SYSTEM \"a[b\">", 0}, {"[<!ENTITY e 'a>]'>]>", 0}, {"[<!ELEMENT r ANY>]>", 0},
+                 {"SYSTEM 'a>", 4}, {"[<!-- ]>", 4}, {"[<?x ]>", 4}, {"[", 4}}) {
+            const std::string text = "<!DOCTYPE r " + type + "<r a='1'>t</r>";
+            const int32_t got = sax(text);
+            const uint32_t tree = c.u("_xmlParseDoc", {c.text(text)}), first = tree ? c.u("_xmlDocGetRootElement", {tree}) : 0;
+            const uint32_t bytes = uint32_t(objc.send(c.cpu, objc.getClass("NSData"), "dataWithBytes:length:", {c.text(text), uint32_t(text.size())}));
+            const uint32_t reader = uint32_t(objc.send(c.cpu, uint32_t(objc.send(c.cpu, objc.getClass("NSXMLParser"), "alloc")), "initWithData:", {bytes}));
+            const bool cocoa = (uint32_t(objc.send(c.cpu, reader, "parse")) & 0xff) != 0;
+            const bool fine = error ? !tree && !cocoa : events == "<r a=1>t</r>" && first && textAt(m.read<uint32_t>(first + 8)) == "r" && textAt(c.u("_xmlNodeGetContent", {first})) == "t" && cocoa;
+            if (got != error || !fine) { std::printf("    %s: %d %s, not %d\n", text.c_str(), got, events.c_str(), error); typed = false; }
+        }
+        objc.send(c.cpu, pool, "drain");
+        check(typed && sax("<!DOCTYPE r [<!ENTITY e \"]>\">]><r>&e;</r>") == 0 && sax("<!DOCTYPE r [<!-- ]> --><!ENTITY e 'x'>]><r>&e;</r>") == 0 && !c.missing, "a DOCTYPE ends where it ends");
         check(sax("<r><a>1&bogus;2</a><b/>3</r>") == 26 && events == "<r><a>123" && sax("<r><a b='&bogus;'/></r>") == 26 && events == "<r>" && !c.missing,
               "after it there are no more elements, but the text goes on");
         const char* odd = "<r>x &bogus; y</r>";
@@ -618,15 +637,23 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
                                            "<r xmlns:p=\"1\"><c xmlns:p=\"2\"><p:d p:i=\"\"/></c><p:e/></r>", "<p:a xmlns:p=\"1\"><p:b xmlns:p=\"a&amp;b\"/><p:c>&lt;</p:c></p:a>", "<a:b:c :x=\"2\"/>"}) {
                 const uint32_t read = c.u("_xmlParseDoc", {c.text(text)});
                 const uint32_t file = c.text(folder + "/libxml-spaces.xml"), to = c.mem(4), size = c.mem(4);
+                const std::string onDisk = p.hostPath(folder + "/libxml-spaces.xml");
                 for (const char* save : {"_xmlSaveFile", "_xmlSaveFormatFile", "_xmlSaveFileEnc", "_xmlSaveFormatFileEnc", "_xmlDocDumpMemory", "_xmlDocDumpFormatMemory", "_xmlDocDumpMemoryEnc", "_xmlDocDumpFormatMemoryEnc"}) {
                     const bool toFile = std::string(save).starts_with("_xmlSave"), encoded = std::string(save).ends_with("Enc"), format = std::string(save).find("Format") != std::string::npos;
-                    if (toFile) c.u(save, encoded ? std::vector<uint32_t>{file, read, 0, 0} : std::vector<uint32_t>{file, read, 0});
+                    // Nothing of the one before is left that could be taken for this one's.
+                    std::filesystem::remove(onDisk);
+                    m.write<uint32_t>(to, 0);
+                    m.write<uint32_t>(size, 0);
+                    int32_t told = 0;
+                    if (toFile) told = c.i(save, encoded ? std::vector<uint32_t>{file, read, 0, 0} : std::vector<uint32_t>{file, read, 0});
                     else c.u(save, encoded ? std::vector<uint32_t>{read, to, size, 0, 0} : std::vector<uint32_t>{read, to, size, format});
-                    const uint32_t back = toFile ? c.u("_xmlParseFile", {file}) : c.u("_xmlParseDoc", {m.read<uint32_t>(to)});
+                    const uint32_t made = m.read<uint32_t>(to);
+                    const bool whole = toFile ? std::filesystem::exists(onDisk) && told == int32_t(std::filesystem::file_size(onDisk)) : made && p.readCString(made).size() == m.read<uint32_t>(size);
+                    const uint32_t back = !whole ? 0 : toFile ? c.u("_xmlParseFile", {file}) : c.u("_xmlParseDoc", {made});
                     const std::string got = back ? written(rootOf(back)) : "nothing";
                     if (got != text) { std::printf("    %s: %s, not %s\n", save, got.c_str(), text.c_str()); same = false; }
                 }
-                std::filesystem::remove(p.hostPath(folder + "/libxml-spaces.xml"));
+                std::filesystem::remove(onDisk);
             }
             check(same && !c.missing, "namespaces are kept when an XML file is read and saved");
             const uint32_t doc = c.u("_xmlParseDoc", {c.text("<p:r xmlns:p='u' xmlns='d' p:a='1' b='2'><c/><x xmlns=''/><q:z/><y xmlns:p='v' xmlns='w'><p:i/><i/></y><p:j/><k xmlns:p='x'/>"
@@ -651,6 +678,36 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
             const uint32_t copied = c.u("_xmlCopyNode", {doc, 1});
             check(usesOwn(doc) && usesOwn(copied) && m.read<uint32_t>(doc + 52) != m.read<uint32_t>(copied + 52) && namesIn(namesIn, rootOf(copied)) == wantedNames && written(rootOf(copied)) == written(rootOf(doc)) && !c.missing,
                   "a copied XML document has the namespace of xml:lang itself");
+            // Attributes of one name in several namespaces. All of it is what libxml2 2.9.14 answers.
+            const uint32_t many = c.u("_xmlParseDoc", {c.text("<r xmlns:p='u' xmlns:q='v' p:id='1' id='2' q:id='3' xml:lang='en'><c p:id='4'/></r>")}), top = rootOf(many), child = c.u("_xmlFirstElementChild", {top});
+            const auto look = [&](uint32_t node, const char* name) {
+                const uint32_t n = c.text(name);
+                std::string out = textAt(c.u("_xmlGetProp", {node, n})) + (c.u("_xmlHasProp", {node, n}) ? "+ " : "- ") + textAt(c.u("_xmlGetNoNsProp", {node, n}));
+                for (const char* in : {"", "u", "v", "w", xmlSpace.c_str()}) {
+                    const uint32_t address = *in ? c.text(in) : 0, attribute = c.u("_xmlHasNsProp", {node, n, address}), ns = attribute ? m.read<uint32_t>(attribute + 36) : 0;
+                    out += " " + textAt(c.u("_xmlGetNsProp", {node, n, address})) + (attribute && textAt(ns ? m.read<uint32_t>(ns + 8) : 0) == (*in ? in : "(null)") ? "+" : "-");
+                }
+                return out;
+            };
+            const std::string none = "(null)- (null) (null)- (null)- (null)- (null)- (null)-";
+            bool apart = look(top, "id") == "1+ 2 2+ 1+ 3+ (null)- (null)-" && look(top, "lang") == "en+ (null) (null)- (null)- (null)- (null)- en+" && look(top, "p:id") == none && look(top, "none") == none &&
+                         look(child, "id") == "4+ (null) (null)- 4+ (null)- (null)- (null)-" && look(child, "lang") == none;
+            for (const auto& [name, value] : {std::pair{"p:id", "5"}, {"id", "6"}, {"xml:lang", "de"}, {"xml:space", "preserve"}, {"z:id", "7"}, {"q:new", "8"}, {":x", "9"}})
+                for (const uint32_t node : {top, child}) apart = apart && c.u("_xmlSetProp", {node, c.text(name), c.text(value)});
+            const std::string set = written(top);
+            apart = apart && set == "<r xmlns:p=\"u\" xmlns:q=\"v\" p:id=\"5\" id=\"6\" q:id=\"3\" xml:lang=\"de\" xml:space=\"preserve\" z:id=\"7\" q:new=\"8\" :x=\"9\">"
+                                    "<c p:id=\"5\" id=\"6\" xml:lang=\"de\" xml:space=\"preserve\" z:id=\"7\" q:new=\"8\" :x=\"9\"/></r>";
+            std::string gone;
+            for (const char* name : {"id", "id", "new", "lang", "z:id", "p:id"}) gone += std::to_string(c.i("_xmlUnsetProp", {top, c.text(name)})) + " ";
+            for (const char* name : {"id", "id"}) gone += std::to_string(c.i("_xmlUnsetProp", {child, c.text(name)})) + " ";
+            const std::string left = written(top);
+            apart = apart && gone == "0 -1 -1 -1 0 -1 0 -1 " && left == "<r xmlns:p=\"u\" xmlns:q=\"v\" p:id=\"5\" q:id=\"3\" xml:lang=\"de\" xml:space=\"preserve\" q:new=\"8\" :x=\"9\">"
+                                                                      "<c p:id=\"5\" xml:lang=\"de\" xml:space=\"preserve\" z:id=\"7\" q:new=\"8\" :x=\"9\"/></r>";
+            if (!apart) std::printf("    %s\n    %s\n    %s\n", set.c_str(), gone.c_str(), left.c_str());
+            const uint32_t lone = rootOf(c.u("_xmlParseDoc", {c.text("<r xmlns='d'/>")}));   // an attribute is never in the default one
+            for (const auto& [name, value] : {std::pair{":x", "9"}, {"y", "8"}, {"z:", "7"}}) c.u("_xmlSetProp", {lone, c.text(name), c.text(value)});
+            apart = apart && written(lone) == "<r xmlns=\"d\" :x=\"9\" y=\"8\" z:=\"7\"/>";
+            check(apart && c.u("_xmlSearchNs", {many, child, c.text("xml")}) == m.read<uint32_t>(many + 52) && !c.missing, "attributes of the same name in different namespaces are told apart");
             const auto roomLeft = [&] { return p.heap().stats().liveBlocks; };
             const uint32_t plain = c.text("<r><c b='1'/></r>"), spaced = c.text("<r xmlns:p='u'><p:c b='1'/></r>");
             const uint64_t b0 = roomLeft();

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -444,6 +445,22 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
                 write(in + name);
             }
         check(nowhere && get(home / "Documents/x.dat") == "not this one" && !missing, "\"..\" after a folder that isn't there leads nowhere");
+        // Nor is it made in another game's folder, on the way to one of the game's own.
+        const std::string mineAgain = "/../../" + fs::relative(home, app / "Documents/Apps").string() + "/Documents/";
+        rt.send(cpu, files, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", {s(other.string() + "/none" + mineAgain + "made"), 1, 0, 0});
+        rt.send(cpu, files, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", {s(docs + "new/../made"), 1, 0, 0});
+        check(!fs::exists(other / "none") && contents(other) == before && fs::is_directory(home / "Documents/made") && !missing, "folder lock: no folder is made in another game's on the way to one of its own");
+        fs::remove_all(home / "Documents/made", ec);
+        fs::remove_all(home / "Documents/new", ec);
+
+        // A '/' at the end asks for a folder.
+        bool folders = call("_chdir", {t(docs)}) == 0;
+        for (const std::string& in : {std::string(), std::string("a/../"), docs, docs + "a/../", (home / "Documents/a/../").string()}) {
+            const uint32_t info = p.heap().allocZeroed(256);
+            for (const char* name : {"save.dat/", "save.dat/.", "none/"}) folders = folders && int32_t(call("_stat", {t(in + name), info})) == -1 && int32_t(call("_open", {t(in + name), 0})) == -1;
+            for (const char* name : {"save.dat", "a/", "a/."}) folders = folders && call("_stat", {t(in + name), info}) == 0;
+        }
+        check(folders && call("_chdir", {t("/")}) == 0 && !missing, "a file with a '/' behind its name isn't there");
 
         // The working directory is the folder, not the way to it.
         put(home / "Documents/a/x.dat", "in a");
@@ -496,6 +513,21 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         rt.send(cpu, files, "createSymbolicLinkAtPath:withDestinationPath:error:", {s(docs + "a/kept"), s(docs + "save.dat"), 0});
         const uint32_t target = uint32_t(rt.send(cpu, files, "destinationOfSymbolicLinkAtPath:error:", {s(docs + "a/kept"), 0}));
         bool told = target && Foundation::utf8(x, target) == docs + "save.dat" && read(docs + "a/kept") == "mine";
+        // A relative one is told as it was given, by both, and with the size that it has. A full one is told as such.
+        const auto answers = [&](const std::string& at, const std::string& to) {
+            const uint32_t said = uint32_t(rt.send(cpu, files, "destinationOfSymbolicLinkAtPath:error:", {s(at), 0}));
+            std::memset(p.mem().host(room), 0, 1024);
+            const int32_t length = int32_t(call("_readlink", {t(at), room, 1024})), size = int32_t(to.size());
+            const bool all = said && Foundation::utf8(x, said) == to && length == size && p.readCString(room) == to && call("_lstat", {t(at), st}) == 0 && p.mem().read<uint32_t>(st + 60) == to.size();
+            std::memset(p.mem().host(room), 0, 1024);
+            return all && call("_readlink", {t(at), room, 4}) == 4 && p.readCString(room) == to.substr(0, 4) && p.mem().read<uint32_t>(room + 4) == 0;
+        };
+        for (const std::string to : {"../save.dat", "./b/../../save.dat", "none/yet"}) {
+            fs::remove(home / "Documents/a/way", ec);
+            rt.send(cpu, files, "createSymbolicLinkAtPath:withDestinationPath:error:", {s(docs + "a/way"), s(to), 0});
+            told = told && answers(docs + "a/way", to) && read(docs + "a/way") == (to == "none/yet" ? "" : "mine");
+        }
+        told = told && answers(docs + "a/kept", docs + "save.dat") && answers(docs + "data", p.guestBundlePath() + "/data");
         // The same in a folder that is reached through a link and is really somewhere else.
         link("a/b", docs + "short");
         for (const char* name : {"short/one", "short/two"}) {
@@ -549,7 +581,7 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
             const auto call = [&](const char* name, std::initializer_list<std::string> args) {
                 std::vector<uint32_t> all;
                 for (const std::string& a : args) all.push_back(p->allocCString(a));
-                return p->callGuest(cpu, *p->lookupSymbol(name), all) == 0;
+                return uint32_t(p->callGuest(cpu, *p->lookupSymbol(name), all)) == 0;   // the other half is what was in r1
             };
             const uint32_t files = uint32_t(rt.send(cpu, rt.getClass("NSFileManager"), "defaultManager"));
             const auto ask = [&](const char* what, const std::string& a, const std::string& b = {}) {
@@ -576,9 +608,10 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
                 for (const std::string& name : {guest, folder.string(), guest + "/", guest + "//", guest + "/.", guest + "/in/..", alias, alias + "/"}) {
                     for (int way = 0; way < 12; ++way) {
                         for (const fs::path& all : {mine, program}) for (const auto& e : fs::directory_iterator(all, ec)) fs::remove_all(e.path(), ec);
+                        safe = safe && fs::is_empty(mine, ec) && fs::is_empty(program, ec);   // or it would stay for that reason
                         const uint64_t before = is(folder);
                         const std::string to = aside + "/taken", empty = aside + "/empty";
-                        call("_mkdir", {empty});
+                        fs::create_directory((aside == p->guestHomePath() ? mine : program) / "empty", ec);
                         const bool done = way == 0 ? call("_rmdir", {name}) : way == 1 ? call("_remove", {name}) : way == 2 ? call("_unlink", {name}) : way == 3 ? call("_rename", {name, to}) :
                                           way == 4 ? call("_rename", {empty, name}) : way == 5 ? ask("removeItemAtPath:error:", name) : way == 6 ? ask("moveItemAtPath:toPath:error:", name, to) :
                                           way == 7 ? ask("moveItemAtPath:toPath:error:", empty, name) : way == 8 ? call("_symlink", {theirs, name}) : way == 9 ? javaDelete(name) :
@@ -608,7 +641,7 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
             fs::create_directory_symlink(other, folder, ec);
             const auto p = start(container);
             const std::string save = (folder == mine ? p->guestHomePath() : p->guestBundlePath()) + "/Documents/save.dat";
-            refused = refused && p->hostPath(save).starts_with("/dev/null/") && p->hostPath((folder / "Documents/save.dat").string()).starts_with("/dev/null/") &&
+            refused = refused && fs::is_symlink(folder) && p->hostPath(save).starts_with("/dev/null/") && p->hostPath((folder / "Documents/save.dat").string()).starts_with("/dev/null/") &&
                       p->hostPath((other / "Documents/save.dat").string()).starts_with("/dev/null/") && !p->writeFile((folder / "Documents/save.dat").string(), "bad") && !p->makeFolder((folder / "Documents/new").string());
             fs::remove(folder, ec);
             fs::create_directories(folder, ec);

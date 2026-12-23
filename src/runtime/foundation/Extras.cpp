@@ -276,6 +276,22 @@ id xml_error(Ctx& x, id self, SEL) { return XP(x, self).error; }
 int32_t xml_line(Ctx& x, id self, SEL) { return int32_t(XP(x, self).line); }
 int32_t xml_column(Ctx& x, id self, SEL) { return int32_t(XP(x, self).column); }
 
+// Behind the '>' that ends a "<!DOCTYPE ... [ ... ]>", or npos. `i` is in it. What stands in quotes, in a comment or in an
+// instruction for a program is no mark.
+size_t xmlTypeEnd(const std::string& s, size_t i) {
+    for (int depth = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        const std::string end = c == '"' || c == '\'' ? std::string(1, c) : s.compare(i, 4, "<!--") == 0 ? "-->" : s.compare(i, 2, "<?") == 0 ? "?>" : "";
+        if (!end.empty()) {
+            const size_t at = s.find(end, i + (end == "-->" ? 4 : end.size()));
+            if (at == std::string::npos) return at;
+            i = at + end.size() - 1;
+        } else if (c == '[') ++depth;
+        else if (c == ']') --depth;
+        else if (c == '>' && depth <= 0) return i + 1;
+    }
+    return std::string::npos;
+}
 std::string decodeEntities(const std::string& s) {
     std::string out;
     out.reserve(s.size());
@@ -361,14 +377,8 @@ bool xml_parse(Ctx& x, id self, SEL) {
             if (e == std::string::npos) { pos(lt); return fail(4, "Unterminated processing instruction"); }
             i = e + 2;
         } else if (s.compare(lt, 2, "<!") == 0) {   // DOCTYPE (with an optional internal subset)
-            int depth = 0;
-            size_t k = lt + 2;
-            for (; k < s.size(); ++k) {
-                if (s[k] == '[') ++depth;
-                else if (s[k] == ']') --depth;
-                else if (s[k] == '>' && depth <= 0) break;
-            }
-            i = k + 1;
+            i = xmlTypeEnd(s, lt + 2);
+            if (i == std::string::npos) { pos(lt); return fail(4, "Unterminated document type"); }
         } else if (s.compare(lt, 2, "</") == 0) {
             const size_t e = s.find('>', lt);
             if (e == std::string::npos) { pos(lt); return fail(76, "Unterminated end tag"); }
@@ -498,13 +508,14 @@ GuestPtr lx_newNode(Ctx& x, GuestPtr ns, GuestPtr name) {
 GuestPtr lx_newText(Ctx& x, GuestPtr content) {
     return lx_newNodeRaw(x, 3 /* XML_TEXT_NODE */, "text", content ? x.proc.readCString(content) : "");
 }
-GuestPtr lx_newProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr value) {
-    const uint32_t attr = lx_newNodeRaw(x, 2 /* XML_ATTRIBUTE_NODE */, name ? x.proc.readCString(name) : "");
+uint32_t lx_addProp(Ctx& x, uint32_t node, const std::string& name, uint32_t value) {
+    const uint32_t attr = lx_newNodeRaw(x, 2 /* XML_ATTRIBUTE_NODE */, name);
     const uint32_t txt = lx_newText(x, value);
     lx_addChild(x, attr, txt);
     if (node) lx_addChild(x, node, attr);
     return attr;
 }
+GuestPtr lx_newProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr value) { return lx_addProp(x, node, name ? x.proc.readCString(name) : "", value); }
 GuestPtr lx_newNs(Ctx& x, GuestPtr node, GuestPtr href, GuestPtr prefix) {
     const uint32_t ns = x.proc.heap().allocZeroed(24);
     x.mem.write<uint32_t>(ns + 4, 18 /* XML_NAMESPACE_DECL */);
@@ -604,8 +615,11 @@ void lx_setTreeDoc(Ctx& x, GuestPtr tree, GuestPtr doc) {
         lx_setTreeDoc(x, c, doc);
 }
 void lx_setNs(Ctx& x, GuestPtr node, GuestPtr ns) { if (node) x.mem.write<uint32_t>(node + 36, ns); }
-GuestPtr lx_searchNs(Ctx& x, GuestPtr, GuestPtr node, GuestPtr prefix) {
-    const std::string want = prefix ? x.proc.readCString(prefix) : "";
+uint32_t lx_findNs(Ctx& x, uint32_t node, const std::string& want) {
+    if (want == "xml") {
+        const uint32_t doc = node ? x.mem.read<uint32_t>(node + 32) : 0;
+        return doc ? lx_xmlNs(x, doc) : 0;
+    }
     for (uint32_t n = node; n; n = x.mem.read<uint32_t>(n + 20)) {
         for (uint32_t ns = x.mem.read<uint32_t>(n + 48); ns; ns = x.mem.read<uint32_t>(ns)) {
             const uint32_t pf = x.mem.read<uint32_t>(ns + 12);
@@ -615,6 +629,7 @@ GuestPtr lx_searchNs(Ctx& x, GuestPtr, GuestPtr node, GuestPtr prefix) {
     }
     return 0;
 }
+GuestPtr lx_searchNs(Ctx& x, GuestPtr, GuestPtr node, GuestPtr prefix) { return lx_findNs(x, node, prefix ? x.proc.readCString(prefix) : ""); }
 GuestPtr lx_searchNsByHref(Ctx& x, GuestPtr, GuestPtr node, GuestPtr href) {
     if (!href) return 0;
     const std::string want = x.proc.readCString(href);
@@ -626,16 +641,17 @@ GuestPtr lx_searchNsByHref(Ctx& x, GuestPtr, GuestPtr node, GuestPtr href) {
     }
     return 0;
 }
-GuestPtr lx_hasProp(Ctx& x, GuestPtr node, GuestPtr name) {
-    if (!node || !name) return 0;
-    const std::string want = x.proc.readCString(name);
-    for (uint32_t a = x.mem.read<uint32_t>(node + 44); a; a = x.mem.read<uint32_t>(a + 24)) {
-        const uint32_t nm = x.mem.read<uint32_t>(a + 8);
-        if (nm && x.proc.readCString(nm) == want) return a;
+// The attribute with that name in the namespace with that address, or without a namespace if `space` is NULL.
+uint32_t lx_findProp(Ctx& x, uint32_t node, const std::string& name, uint32_t space, bool anySpace = false) {
+    const std::string address = space ? x.proc.readCString(space) : "";
+    for (uint32_t a = node ? x.mem.read<uint32_t>(node + 44) : 0; a; a = x.mem.read<uint32_t>(a + 24)) {
+        const uint32_t nm = x.mem.read<uint32_t>(a + 8), ns = x.mem.read<uint32_t>(a + 36), href = ns ? x.mem.read<uint32_t>(ns + 8) : 0;
+        if (nm && (anySpace || (space ? href && x.proc.readCString(href) == address : !ns)) && x.proc.readCString(nm) == name) return a;
     }
     return 0;
 }
-GuestPtr lx_hasNsProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr) { return lx_hasProp(x, node, name); }
+GuestPtr lx_hasProp(Ctx& x, GuestPtr node, GuestPtr name) { return name ? lx_findProp(x, node, x.proc.readCString(name), 0, true) : 0; }
+GuestPtr lx_hasNsProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr space) { return name ? lx_findProp(x, node, x.proc.readCString(name), space) : 0; }
 std::string lx_collectText(Ctx& x, GuestPtr node) {
     if (!node) return {};
     const uint32_t type = x.mem.read<uint32_t>(node + 4);
@@ -758,10 +774,7 @@ void lx_docDumpMemory(Ctx& x, GuestPtr cur, GuestPtr memOut, GuestPtr sizeOut) {
 bool xmlHasEntities(const std::string& s) {
     const size_t from = s.find("<!DOCTYPE");
     if (from == std::string::npos) return false;
-    int depth = 0;
-    size_t to = from;
-    for (; to < s.size() && !(s[to] == '>' && depth <= 0); ++to) depth += s[to] == '[' ? 1 : s[to] == ']' ? -1 : 0;
-    const std::string type = s.substr(from, to - from);
+    const std::string type = s.substr(from, xmlTypeEnd(s, from) - from);
     return type.find("<!ENTITY") != std::string::npos || type.find("SYSTEM") != std::string::npos || type.find("PUBLIC") != std::string::npos;
 }
 // Text with its references replaced. A wrong one is left out, and `error` is then libxml2's number for it.
@@ -851,14 +864,7 @@ GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr
             if (e == std::string::npos) break;
             i = e + 2;
         } else if (s.compare(lt, 2, "<!") == 0) {
-            int depth = 0;
-            size_t k = lt + 2;
-            for (; k < s.size(); ++k) {
-                if (s[k] == '[') ++depth;
-                else if (s[k] == ']') --depth;
-                else if (s[k] == '>' && depth <= 0) break;
-            }
-            i = k + 1;
+            i = std::min(xmlTypeEnd(s, lt + 2), s.size());
         } else if (s.compare(lt, 2, "</") == 0) {
             const size_t e = s.find('>', lt + 2);
             if (e == std::string::npos) break;
@@ -1089,10 +1095,7 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
             i = until("]]>", lt + 9);
             if (i != std::string::npos) calls.characters(s.substr(lt + 9, i - lt - 12), true);
         } else if (s.compare(lt, 2, "<!") == 0) {
-            int depth = 0;
-            size_t k = lt + 2;
-            for (; k < s.size() && !(s[k] == '>' && depth <= 0); ++k) depth += s[k] == '[' ? 1 : s[k] == ']' ? -1 : 0;
-            i = k < s.size() ? k + 1 : std::string::npos;
+            i = xmlTypeEnd(s, lt + 2);
         } else if (s.compare(lt, 2, "</") == 0) {
             i = until(">", lt + 2);
             if (i == std::string::npos) return kUnfinished;
@@ -1139,7 +1142,7 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
             if (closed) calls.close(tag.name); else open.push_back(tag.name);
             i = k;
         }
-        if (i == std::string::npos) return kUnfinished;
+        if (i == std::string::npos) return any ? kUnfinished : kEmpty;
     }
     if (calls.failed()) return kNoMemory;
     if (!open.empty()) return kUnfinished;
@@ -1157,15 +1160,24 @@ int32_t lx_saxFile(Ctx& x, GuestPtr handler, GuestPtr user, GuestPtr path) {
 }
 
 GuestPtr lx_getProp(Ctx& x, GuestPtr node, GuestPtr name) { const uint32_t a = lx_hasProp(x, node, name); return a ? lx_nodeGetContent(x, a) : 0; }
-GuestPtr lx_getNsProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr) { return lx_getProp(x, node, name); }
+GuestPtr lx_getNsProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr space) { const uint32_t a = lx_hasNsProp(x, node, name, space); return a ? lx_nodeGetContent(x, a) : 0; }
+GuestPtr lx_getNoNsProp(Ctx& x, GuestPtr node, GuestPtr name) { return lx_getNsProp(x, node, name, 0); }
 GuestPtr lx_setProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr value) {
-    const uint32_t a = lx_hasProp(x, node, name);
-    if (!a) return lx_newProp(x, node, name, value);
-    lx_setText(x, a, value ? x.proc.readCString(value) : "");
+    if (!node || !name) return 0;
+    std::string local = x.proc.readCString(name);
+    uint32_t ns = 0;   // "p:name" is in the namespace that p stands for here, and any other name in none
+    if (const size_t colon = local.find(':'); colon != std::string::npos && colon > 0 && colon + 1 < local.size())
+        if ((ns = lx_findNs(x, node, local.substr(0, colon)))) local.erase(0, colon + 1);
+    if (const uint32_t a = lx_findProp(x, node, local, ns ? x.mem.read<uint32_t>(ns + 8) : 0)) {
+        lx_setText(x, a, value ? x.proc.readCString(value) : "");
+        return a;
+    }
+    const uint32_t a = lx_addProp(x, node, local, value);
+    x.mem.write<uint32_t>(a + 36, ns);
     return a;
 }
 int32_t lx_removeProp(Ctx& x, GuestPtr attr) { if (!attr) return -1; lx_unlinkNode(x, attr); lx_freeTree(x, attr); return 0; }
-int32_t lx_unsetProp(Ctx& x, GuestPtr node, GuestPtr name) { return lx_removeProp(x, lx_hasProp(x, node, name)); }
+int32_t lx_unsetProp(Ctx& x, GuestPtr node, GuestPtr name) { return lx_removeProp(x, lx_hasNsProp(x, node, name, 0)); }
 GuestPtr lx_listText(Ctx& x, GuestPtr, GuestPtr list, int32_t) {
     if (!list) return 0;
     std::string out;
@@ -1260,8 +1272,8 @@ void registerLibXmlRest(Process& p) {
     p.def<&lx_saxMemory>("_xmlSAXUserParseMemory");
     p.def<&lx_saxFile>("_xmlSAXUserParseFile");
     p.def<&lx_getProp>("_xmlGetProp");
-    p.def<&lx_getProp>("_xmlGetNoNsProp");
-    supportDef<&lx_getNsProp>(p, "_xmlGetNsProp", Approx, "finds the attribute by name; its namespace isn't compared");
+    p.def<&lx_getNoNsProp>("_xmlGetNoNsProp");
+    p.def<&lx_getNsProp>("_xmlGetNsProp");
     p.def<&lx_setProp>("_xmlSetProp");
     p.def<&lx_unsetProp>("_xmlUnsetProp");
     p.def<&lx_removeProp>("_xmlRemoveProp");

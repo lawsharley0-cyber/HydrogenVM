@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
+#include <sys/stat.h>
 
 namespace Hydrogen::Runtime {
 
@@ -528,8 +529,10 @@ public:
     // What a link at host path `link` says to lead to `target`, a path as the game names it. An absolute one is kept
     // relative to the link, so that it still leads there when iOS moves the app's folder or the player's save is copied.
     std::string linkTarget(const std::string& target, const std::string& link) const;
-    // The other way round: the full path that the link leads to, as the game names it. "" if it isn't a link.
+    // The other way round: what the game said that the link leads to, a full path or a relative one. "" if it isn't a link.
     std::string linkDestination(const std::string& link) const;
+    // lstat for a game. The size of a link is the length of what readlink answers.
+    int lookAt(const std::string& guestPath, struct ::stat& out) const;
     // Phone mode: a host path that doesn't exist, resolved the way APFS would (case-insensitive,
     // component by component, within the bundle or the home). Otherwise the path unchanged.
     std::string phoneCaseFold(const std::string& host) const;

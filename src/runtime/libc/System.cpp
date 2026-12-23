@@ -797,7 +797,7 @@ int32_t f_stat(Ctx& x, GuestPtr path, GuestPtr out) {
 }
 int32_t f_lstat(Ctx& x, GuestPtr path, GuestPtr out) {
     struct stat st;
-    if (::lstat(x.proc.hostEntry(x.proc.readCString(path)).c_str(), &st) < 0) return failD<int32_t>(x);
+    if (x.proc.lookAt(x.proc.readCString(path), st) < 0) return failD<int32_t>(x);
     storeStat(x, out, st);
     return 0;
 }
@@ -812,7 +812,7 @@ int32_t f_access(Ctx& x, GuestPtr path, int32_t mode) { return ::access(x.proc.h
 int32_t f_mkdir(Ctx& x, GuestPtr path, uint32_t mode) { return ::mkdir(x.proc.hostPath(x.proc.readCString(path)).c_str(), mode & 0777) < 0 ? failD<int32_t>(x) : 0; }
 int32_t f_rmdir(Ctx& x, GuestPtr path) { return ::rmdir(x.proc.hostEntry(x.proc.readCString(path), true).c_str()) < 0 ? failD<int32_t>(x) : 0; }
 // symlink(target, linkpath). An absolute guest target is stored relative to the link (Process::linkTarget), so the
-// host resolves it inside the sandbox as the guest would. Relative targets are kept.
+// host resolves it inside the sandbox as the guest would. Relative targets are kept, and readlink answers with either.
 int32_t f_symlink(Ctx& x, GuestPtr target, GuestPtr linkPath) {
     if (!target || !linkPath) { setErrno(x, EFAULT); return -1; }
     std::string to = x.proc.readCString(target);

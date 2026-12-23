@@ -165,8 +165,9 @@ private struct ModsWorking: View {
 }
 
 extension InstalledApp {
-    var modStore: ModStore {
-        ModStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier, folder: keptDir.appending(path: "Mods", directoryHint: .isDirectory))
+    var modStore: ModStore { Self.modStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier) }
+    static func modStore(home: URL, bundle: URL, gameID: String) -> ModStore {
+        ModStore(home: home, bundle: bundle, gameID: gameID, folder: keptDir(home.lastPathComponent).appending(path: "Mods", directoryHint: .isDirectory))
     }
 }
 
