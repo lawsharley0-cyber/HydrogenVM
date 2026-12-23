@@ -182,9 +182,12 @@ XcodeGen (`cd app && xcodegen`).
   every use. HydrogenVM's own code goes through it too when it opens a file in
   the game's folders, or under a name that the game gives: `Process::writeFile`
   and `Process::makeFolder` do it themselves, and SQLite gets a file layer of its
-  own (`Sqlite.cpp`) that asks for each file SQLite opens. `SaveBackups` in the
-  game's home is the player's, so the game can't reach it, nor move its home
-  away with it. It is a check before each call, not a sandbox. The app's folder is
+  own (`Sqlite.cpp`) that asks for each file SQLite opens. A call about a name
+  itself (delete, rename, make or read a link) uses `Process::hostEntry`: a game
+  can take its own link away wherever that leads, but not its home or its `.app`
+  folder, where a link to another game's folder would be its own at the next
+  start. `SaveBackups` in the game's home is the player's, so the game can't
+  reach it. It is a check before each call, not a sandbox. The app's folder is
   `ProcessConfig::containerPath`; on the bench, `hvm run --phone` sets it. Rows
   show the icon
   (CgBI icons decoded by the engine), version, minimum iOS, and why an app

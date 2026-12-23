@@ -168,9 +168,7 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     homePath_ = trimSlash(cfg_.homePath.empty() ? fs::path(cfg_.bundlePath).parent_path().string() : cfg_.homePath);
     std::error_code ec;
     fs::create_directories(homePath_, ec);
-    if (!cfg_.containerPath.empty())
-        for (const auto& [folder, zone] : {std::pair{&homePath_, Zone::Home}, {&cfg_.bundlePath, Zone::Own}, {&cfg_.containerPath, Zone::App}})
-            if (struct stat st; ::stat(folder->c_str(), &st) == 0) places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), zone});
+    if (!cfg_.containerPath.empty()) findPlaces();
     for (const char* d : {"Documents", "Library", "Library/Caches", "Library/Preferences", "tmp"}) makeFolder(homePath_ + "/" + d);
 
     if (!cfg_.replayPath.empty()) session_.startReplay(cfg_.replayPath);
@@ -1205,10 +1203,30 @@ std::string Process::phoneCaseFold(const std::string& host) const {
     return cur.string();
 }
 
+// ".." in a link goes up from where its folder really is, so both ends are taken from the real folders.
+static std::string realFolder(const fs::path& path) {
+    std::error_code ec;
+    const fs::path found = fs::weakly_canonical(path, ec);
+    return ec ? path.string() : found.string();
+}
+
+void Process::findPlaces() {
+    for (const auto& [folder, zone] : {std::pair{&homePath_, Zone::Home}, {&cfg_.bundlePath, Zone::Own}, {&cfg_.containerPath, Zone::App}}) {
+        struct stat st;
+        if (::lstat(folder->c_str(), &st) != 0) continue;
+        // A link that a game has left in the place of one of its folders doesn't make the folder behind it the game's. Outside
+        // of the app's folder no game can make one: that is how whoever started this one reaches the folders.
+        if (S_ISLNK(st.st_mode) && matchesPathPrefix(realFolder(fs::path(*folder).parent_path()), realFolder(cfg_.containerPath)))
+            logf(LogLevel::Warning, "%s is a link, so the game can't use it", folder->c_str());
+        else if (::stat(folder->c_str(), &st) == 0) places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), zone});
+    }
+}
+
 // Follows every link on the way, also one whose target doesn't exist yet, and tells folders apart by what they are, not
 // by name: /var is /private/var, and some file systems ignore case. Asked again at every use, as a game can make links
 // and move them to where they lead elsewhere. (It is a check before the call, not a sandbox: iOS's own is around all.)
-std::string Process::fenced(const std::string& host) const {
+// `entry`: about the name at the end itself. A link there isn't followed, unless a '/' comes after it.
+std::string Process::fenced(const std::string& host, bool entry) const {
     if (places_.empty() || host.empty() || host[0] != '/') return host;
     const std::string refused = "/dev/null" + host;   // a file, so nothing can be below it
     // The call that follows stops at a NUL and refuses what is longer than PATH_MAX. Neither is walked.
@@ -1253,6 +1271,7 @@ std::string Process::fenced(const std::string& host) const {
         if (::lstat(here.c_str(), &st) == 0) {
             if (S_ISLNK(st.st_mode)) {
                 if (in == Zone::App) return refused;   // the link itself isn't this game's, wherever it leads
+                if (entry && rest.empty() && !host.ends_with('/')) return zone == Zone::App ? refused : host;
                 std::error_code ec;
                 const std::string target = std::filesystem::read_symlink(here, ec).string();
                 if (ec || ++links > 40) return refused;
@@ -1269,10 +1288,18 @@ std::string Process::fenced(const std::string& host) const {
     return at.back().second == Zone::App ? refused : host;
 }
 
-bool Process::isHome(const std::string& host) const {
+bool Process::isRoot(const std::string& host, Zone zone) const {
+    if (places_.empty()) return false;
+    std::string name = canonVar(host);
+    while (name.size() > 1 && name.ends_with('/')) name.pop_back();
+    if (name == canonVar(zone == Zone::Home ? homePath_ : cfg_.bundlePath)) return true;   // also when nothing is there now
     struct stat st;
-    if (places_.empty() || ::lstat(host.c_str(), &st) != 0) return false;
-    return std::ranges::any_of(places_, [&](const Place& p) { return p.zone == Zone::Home && p.device == uint64_t(st.st_dev) && p.file == uint64_t(st.st_ino); });
+    if (::lstat(host.c_str(), &st) != 0) return false;
+    return std::ranges::any_of(places_, [&](const Place& p) { return p.zone == zone && p.device == uint64_t(st.st_dev) && p.file == uint64_t(st.st_ino); });
+}
+std::string Process::hostEntry(const std::string& guestPath, bool change) const {
+    const std::string host = fenced(mapPath(guestPath), true);
+    return change && (isRoot(host, Zone::Home) || isRoot(host, Zone::Own)) ? "/dev/null" + host : host;
 }
 
 bool Process::makeFolder(const std::string& host) const {
@@ -1308,8 +1335,9 @@ bool Process::writeFile(const std::string& host, std::string_view bytes) const {
 std::string Process::hostPath(const std::string& guestPath) const { return fenced(mapPath(guestPath)); }
 
 // Takes "folder/.." out of a full path. After a link it stays, and all that comes behind it: ".." is then the folder above
-// where the link leads, which only the file system knows.
-std::string Process::foldParents(const std::string& path) const {
+// where the link leads, which only the file system knows. `onlyFolders`: it also stays after what is no folder. Then the
+// path leads nowhere, as it has to.
+std::string Process::foldParents(const std::string& path, bool onlyFolders) const {
     if (path.size() >= PATH_MAX) return path;   // no file has such a name
     std::string out;
     for (size_t at = 0; at < path.size();) {
@@ -1317,8 +1345,13 @@ std::string Process::foldParents(const std::string& path) const {
         const std::string name = path.substr(at, end - at);
         if (name == "..") {
             struct stat st;
-            if (!out.empty() && ::lstat(mapPath(out).c_str(), &st) == 0 && S_ISLNK(st.st_mode)) return out + "/" + path.substr(at);
-            out.resize(out.empty() ? 0 : out.rfind('/'));
+            if (!out.empty()) {
+                const bool there = ::lstat(mapPath(out).c_str(), &st) == 0;
+                // For a game the folders above its own are there, whatever this device has.
+                const bool above = matchesPathPrefix(guestHomePath_, canonVar(out)) || matchesPathPrefix(guestBundlePath_, canonVar(out));
+                if ((there && S_ISLNK(st.st_mode)) || (onlyFolders && !above && !(there && S_ISDIR(st.st_mode)))) return out + "/" + path.substr(at);
+                out.resize(out.rfind('/'));
+            }
         } else if (!name.empty() && name != ".") {
             (out += '/') += name;
         }
@@ -1334,7 +1367,7 @@ std::string Process::mapPath(const std::string& guestPath) const {
     else if (p.compare(0, 2, "~/") == 0) p = guestHomePath_ + p.substr(1);
     // "<bundle>/../Documents" is the home's Documents, also when the home isn't next to the bundle (a game with mods).
     // And ".." leads into no other game's folder. For a relative path absoluteGuestPath does the same.
-    if (p[0] == '/' && p.find("/..") != std::string::npos) p = foldParents(p);
+    if (p[0] == '/' && p.find("/..") != std::string::npos) p = foldParents(p, true);
     // Already a host path: leave it alone.
     if (matchesPathPrefix(canonVar(p), canonVar(bundlePath())) || matchesPathPrefix(canonVar(p), canonVar(homePath_))) return p;
     // A relative guest path is relative to the guest's working directory ("/" at launch).
@@ -1383,12 +1416,6 @@ std::string Process::mapPath(const std::string& guestPath) const {
     return p;
 }
 
-// ".." in a link goes up from where its folder really is, so both ends are taken from the real folders.
-static std::string realFolder(const fs::path& path) {
-    std::error_code ec;
-    const fs::path found = fs::weakly_canonical(path, ec);
-    return ec ? path.string() : found.string();
-}
 std::string Process::linkTarget(const std::string& target, const std::string& link) const {
     if (target.empty() || target[0] != '/') return target;
     std::string to = canonVar(hostPath(target));
@@ -1399,15 +1426,26 @@ std::string Process::linkTarget(const std::string& target, const std::string& li
 std::string Process::linkDestination(const std::string& link) const {
     std::error_code ec;
     const std::string to = (fs::path(realFolder(fs::path(link).parent_path())) / fs::read_symlink(link, ec)).lexically_normal().string();
-    if (ec) return {};
+    return ec ? std::string() : gameName(to);
+}
+std::string Process::gameName(const std::string& realPath) const {
     for (const std::string* root : {&cfg_.bundlePath, &homePath_})
-        if (const std::string start = realFolder(*root); matchesPathPrefix(to, start)) return guestPath(*root + to.substr(start.size()));
-    return guestPath(to);
+        if (const std::string start = realFolder(*root); matchesPathPrefix(realPath, start)) return guestPath(*root + realPath.substr(start.size()));
+    return guestPath(realPath);
+}
+
+int Process::changeFolder(const std::string& path) {
+    const std::string host = hostPath(absoluteGuestPath(path));
+    struct stat st;
+    if (::stat(host.c_str(), &st) != 0) return errno;
+    if (!S_ISDIR(st.st_mode)) return ENOTDIR;
+    setGuestCwd(gameName(realFolder(host)));
+    return 0;
 }
 
 std::string Process::absoluteGuestPath(const std::string& path) const {
     if (path.empty() || path[0] == '/') return path;
-    return foldParents(guestCwd() + "/" + path);
+    return foldParents(guestCwd() + "/" + path, false);
 }
 
 std::string Process::guestPath(const std::string& hostPath) const {

@@ -1417,13 +1417,11 @@ void registerJavaUi(Jni& j) {
     });
     j.method(kFile, "delete", "()Z", [&p, fpath](Jni& j, Ctx&, jobject self, const auto&) {
         std::error_code ec;
-        return JValue(fs::remove(p.hostPath(fpath(j, self)), ec) ? 1 : 0);
+        return JValue(fs::remove(p.hostEntry(fpath(j, self), true), ec) ? 1 : 0);
     });
     j.method(kFile, "renameTo", "(Ljava/io/File;)Z", [&p, fpath](Jni& j, Ctx&, jobject self, const auto& a) {
         std::error_code ec;
-        const std::string from = p.hostPath(fpath(j, self));
-        if (p.isHome(from)) return JValue(0);
-        fs::rename(from, p.hostPath(fpath(j, jobject(a[0]))), ec);
+        fs::rename(p.hostEntry(fpath(j, self), true), p.hostEntry(fpath(j, jobject(a[0])), true), ec);
         return JValue(ec ? 0 : 1);
     });
     j.method(kFile, "lastModified", "()J", [&p, fpath](Jni& j, Ctx&, jobject self, const auto&) {

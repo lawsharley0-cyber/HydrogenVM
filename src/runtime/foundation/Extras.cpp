@@ -520,6 +520,17 @@ GuestPtr lx_newNs(Ctx& x, GuestPtr node, GuestPtr href, GuestPtr prefix) {
     }
     return ns;
 }
+// The namespace of xml:space and xml:lang. No element declares it; it is the document's (xmlDoc.oldNs, +52).
+GuestPtr lx_xmlNs(Ctx& x, uint32_t doc) {
+    uint32_t ns = x.mem.read<uint32_t>(doc + 52);
+    if (!ns) {
+        ns = lx_newNs(x, 0, 0, 0);
+        x.mem.write<uint32_t>(ns + 8, lx_strdupStr(x, "http://www.w3.org/XML/1998/namespace"));
+        x.mem.write<uint32_t>(ns + 12, lx_strdupStr(x, "xml"));
+        x.mem.write<uint32_t>(doc + 52, ns);
+    }
+    return ns;
+}
 GuestPtr lx_newNsProp(Ctx& x, GuestPtr node, GuestPtr ns, GuestPtr name, GuestPtr value) {
     const uint32_t attr = lx_newProp(x, node, name, value);
     if (attr) x.mem.write<uint32_t>(attr + 36, ns);
@@ -568,6 +579,8 @@ uint32_t lx_copyTree(Ctx& x, uint32_t node, int32_t extended, uint32_t top, std:
     const auto declare = [&](uint32_t ns, uint32_t at) { return spaces[ns] = lx_newNs(x, at, x.mem.read<uint32_t>(ns + 8), x.mem.read<uint32_t>(ns + 12)); };
     if (type == 1 /* XML_ELEMENT_NODE */)
         for (uint32_t ns = x.mem.read<uint32_t>(node + 48); ns; ns = x.mem.read<uint32_t>(ns)) declare(ns, copy);
+    if (type == 9 /* XML_DOCUMENT_NODE */)
+        if (const uint32_t ns = x.mem.read<uint32_t>(node + 52)) spaces[ns] = lx_xmlNs(x, copy);
     if (const uint32_t ns = x.mem.read<uint32_t>(node + 36)) {
         const auto known = spaces.find(ns);
         if (known != spaces.end()) x.mem.write<uint32_t>(copy + 36, known->second);
@@ -691,6 +704,11 @@ std::string lx_escaped(const std::string& text, bool attribute) {
     }
     return out;
 }
+// The name of an element or attribute as it is written, with the prefix of its namespace.
+std::string lx_fullName(Ctx& x, uint32_t node) {
+    const uint32_t name = x.mem.read<uint32_t>(node + 8), ns = x.mem.read<uint32_t>(node + 36), prefix = ns ? x.mem.read<uint32_t>(ns + 12) : 0;
+    return (prefix ? x.proc.readCString(prefix) + ":" : "") + (name ? x.proc.readCString(name) : "");
+}
 std::string lx_dumpNodeXml(Ctx& x, GuestPtr node) {
     if (!node) return {};
     const uint32_t type = x.mem.read<uint32_t>(node + 4);
@@ -699,13 +717,14 @@ std::string lx_dumpNodeXml(Ctx& x, GuestPtr node) {
         const uint32_t ct = x.mem.read<uint32_t>(node + 40);
         return ct ? lx_escaped(x.proc.readCString(ct), false) : "";
     }
-    if (type == 2) {
-        const uint32_t nm = x.mem.read<uint32_t>(node + 8);
-        return (nm ? x.proc.readCString(nm) : "") + "=\"" + lx_escaped(lx_collectText(x, node), true) + "\"";
-    }
-    const uint32_t nm = x.mem.read<uint32_t>(node + 8);
-    const std::string tag = nm ? x.proc.readCString(nm) : "node";
+    if (type == 2) return lx_fullName(x, node) + "=\"" + lx_escaped(lx_collectText(x, node), true) + "\"";
+    const std::string tag = x.mem.read<uint32_t>(node + 8) ? lx_fullName(x, node) : "node";
     std::string out = "<" + tag;
+    for (uint32_t ns = type == 1 ? x.mem.read<uint32_t>(node + 48) : 0; ns; ns = x.mem.read<uint32_t>(ns)) {
+        const uint32_t href = x.mem.read<uint32_t>(ns + 8), pf = x.mem.read<uint32_t>(ns + 12);
+        const std::string prefix = pf ? x.proc.readCString(pf) : "";
+        if (href && prefix != "xml") out += " xmlns" + (pf ? ":" + prefix : "") + "=\"" + lx_escaped(x.proc.readCString(href), true) + "\"";
+    }
     for (uint32_t a = x.mem.read<uint32_t>(node + 44); a; a = x.mem.read<uint32_t>(a + 24))
         out += " " + lx_dumpNodeXml(x, a);
     uint32_t c = x.mem.read<uint32_t>(node + 12);
@@ -786,6 +805,18 @@ GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr
     const bool ownEntities = xmlHasEntities(s);
     int32_t ignored = 0;   // errors: saxParse has reported them, or the caller wants what can be read
     std::vector<uint32_t> stack{doc};
+    std::vector<std::pair<std::string, uint32_t>> spaces;   // the namespaces that are declared here, by prefix, the innermost last
+    std::vector<size_t> outside;                            // how many of them there are outside of each open element
+    // The local name and the namespace. A prefix that nothing declares is a part of the name, as in libxml2.
+    const auto nameAndSpace = [&](const std::string& name, bool attribute) -> std::pair<std::string, uint32_t> {
+        const size_t colon = name.find(':');
+        const bool prefixed = colon != std::string::npos && colon > 0 && colon + 1 < name.size();
+        const std::string prefix = prefixed ? name.substr(0, colon) : "", local = prefixed ? name.substr(colon + 1) : name;
+        if (prefix == "xml") return {local, lx_xmlNs(x, doc)};
+        if (prefixed || !attribute)   // an attribute without a prefix is in no namespace
+            for (auto s = spaces.rbegin(); s != spaces.rend(); ++s) if (s->first == prefix) return {local, s->second};
+        return {name, 0};
+    };
     size_t i = 0;
     auto addText = [&](const std::string& raw) {
         if (stack.size() <= 1 || raw.empty()) return;
@@ -831,16 +862,16 @@ GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr
         } else if (s.compare(lt, 2, "</") == 0) {
             const size_t e = s.find('>', lt + 2);
             if (e == std::string::npos) break;
-            if (stack.size() > 1) stack.pop_back();
+            if (stack.size() > 1) { stack.pop_back(); spaces.resize(outside.back()); outside.pop_back(); }
             i = e + 1;
         } else {
             size_t k = lt + 1;
             while (k < s.size() && !std::isspace(uint8_t(s[k])) && s[k] != '>' && s[k] != '/') ++k;
-            std::string rawTag = s.substr(lt + 1, k - lt - 1);
-            const size_t colon = rawTag.find(':');
-            const std::string localTag = colon == std::string::npos ? rawTag : rawTag.substr(colon + 1);
-            const uint32_t elem = lx_newNodeRaw(x, 1, localTag);
+            const std::string rawTag = s.substr(lt + 1, k - lt - 1);
+            const uint32_t elem = lx_newNodeRaw(x, 1, "");
             lx_addChild(x, stack.back(), elem);
+            std::vector<std::pair<std::string, std::string>> attributes;   // a namespace can be declared after them
+            const size_t spacesBefore = spaces.size();
             bool selfClose = false;
             for (;;) {
                 while (k < s.size() && std::isspace(uint8_t(s[k]))) ++k;
@@ -866,16 +897,27 @@ GuestPtr lx_readMemory(Ctx& x, GuestPtr buffer, int32_t size, GuestPtr, GuestPtr
                 }
                 if (an == "xmlns" || an.compare(0, 6, "xmlns:") == 0) {
                     const std::string pf = an.size() > 6 ? an.substr(6) : "";
-                    lx_newNs(x, elem, lx_strdupStr(x, av), pf.empty() ? 0 : lx_strdupStr(x, pf));
+                    if (pf == "xml" || (!pf.empty() && av.empty())) continue;   // not allowed: libxml2 leaves these out
+                    const uint32_t href = lx_strdupStr(x, av), prefix = pf.empty() ? 0 : lx_strdupStr(x, pf), ns = lx_newNs(x, elem, href, prefix);
+                    lx_free(x, href);
+                    lx_free(x, prefix);
+                    spaces.emplace_back(pf, av.empty() ? 0 : ns);   // xmlns="": in none from here on
                 } else if (!an.empty()) {
-                    const size_t ac = an.find(':');
-                    const std::string lan = ac == std::string::npos ? an : an.substr(ac + 1);
-                    const uint32_t attr = lx_newNodeRaw(x, 2, lan);
-                    lx_addChild(x, attr, lx_newNodeRaw(x, 3, "text", av));
-                    lx_addChild(x, elem, attr);
+                    attributes.emplace_back(an, av);
                 }
             }
-            if (!selfClose) stack.push_back(elem);
+            const auto [tagName, tagSpace] = nameAndSpace(rawTag, false);
+            x.mem.write<uint32_t>(elem + 8, lx_strdupStr(x, tagName));
+            x.mem.write<uint32_t>(elem + 36, tagSpace);
+            for (const auto& [name, value] : attributes) {
+                const auto [local, space] = nameAndSpace(name, true);
+                const uint32_t attr = lx_newNodeRaw(x, 2, local);
+                x.mem.write<uint32_t>(attr + 36, space);
+                lx_addChild(x, attr, lx_newNodeRaw(x, 3, "text", value));
+                lx_addChild(x, elem, attr);
+            }
+            if (selfClose) spaces.resize(spacesBefore);
+            else { stack.push_back(elem); outside.push_back(spacesBefore); }
             i = k;
         }
     }
@@ -1017,7 +1059,7 @@ bool xmlName(const std::string& s) {
 }
 // Answers libxml2's error number, 0 for a well-formed document.
 int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
-    constexpr int32_t kNoMemory = 2, kEmpty = 4, kAfterEnd = 5, kLessThan = 38, kTwice = 42, kNoName = 68, kMismatch = 76, kUnfinished = 77;
+    constexpr int32_t kNoMemory = 2, kEmpty = 4, kAfterEnd = 5, kLessThan = 38, kTwice = 42, kNoName = 68, kNoSpace = 65, kMismatch = 76, kUnfinished = 77;
     if (s.starts_with("\xEF\xBB\xBF")) s.erase(0, 3);
     std::string text;   // XML 1.0, 2.11: every line ends in "\n"
     for (size_t i = 0; i < s.size(); ++i) if (s[i] != '\r') text += s[i]; else if (i + 1 >= s.size() || s[i + 1] != '\n') text += '\n';
@@ -1043,8 +1085,9 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
         if (s.compare(lt, 4, "<!--") == 0) i = until("-->", lt + 4);
         else if (s.compare(lt, 2, "<?") == 0) i = until("?>", lt + 2);
         else if (s.compare(lt, 9, "<![CDATA[") == 0) {
+            if (open.empty()) return kAfterEnd;   // it is text, so it has to be in an element
             i = until("]]>", lt + 9);
-            if (i != std::string::npos && !open.empty()) calls.characters(s.substr(lt + 9, i - lt - 12), true);
+            if (i != std::string::npos) calls.characters(s.substr(lt + 9, i - lt - 12), true);
         } else if (s.compare(lt, 2, "<!") == 0) {
             int depth = 0;
             size_t k = lt + 2;
@@ -1086,8 +1129,9 @@ int32_t saxParse(Ctx& x, GuestPtr handler, GuestPtr user, std::string s) {
                 if (value.find('<') != std::string::npos) broken = kLessThan;
                 tag.attributes.emplace_back(name, xmlText(value, ownEntities, broken));
                 if (!names.insert(name).second) broken = kTwice;
-                if (broken) calls.stop();
                 k = e + 1;
+                if (k < s.size() && !space(k) && s[k] != '>' && s[k] != '/') broken = kNoSpace;
+                if (broken) calls.stop();
             }
             if (!done) return kUnfinished;
             any = true;

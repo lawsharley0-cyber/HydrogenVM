@@ -582,6 +582,84 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         }
         check(names && !c.missing, "what can be a name in an XML file");
 
+        // Also the numbers of libxml2 2.9.14.
+        bool strict = true;
+        for (const auto& [text, error] : std::vector<std::pair<std::string, int32_t>>{
+                 {"<![CDATA[x]]><r/>", 5}, {"  <![CDATA[x]]><r/>", 5}, {"<r/><![CDATA[x]]>", 5}, {"<r/><![CDATA[]]>", 5}, {"<!--c--><r><![CDATA[x]]></r><!--c-->", 0},
+                 {"<r a='1'b='2'/>", 65}, {"<r><s a=\"1\"b='2'>x</s></r>", 65}, {"<r a='1'b='2'><s/></r>", 65}, {"<r xmlns:p='u'p:a='1'/>", 65}, {"<r a='1'a='2'/>", 42}, {"<r a='1'?/>", 5},
+                 {"<r a='1'/>", 0}, {"<r a='1'></r>", 0}, {"<r a='1'\n\tb='2'/>", 0}, {"<r a='1' ></r>", 0}, {"<r a = '1' b\n=\n'2' />", 0}}) {
+            const int32_t got = sax(text);
+            const bool tree = c.u("_xmlParseDoc", {c.text(text)}) != 0;
+            if (got != error || tree == (error != 0)) { std::printf("    %s: %d, not %d\n", text.c_str(), got, error); strict = false; }
+        }
+        check(strict && sax("<r><a b='1'c='2'/>x<d/></r>") == 65 && events == "<r>x" && !c.missing, "attributes without a space between them, and CDATA outside of the elements, are errors");
+
+        {
+            // Namespaces are saved, and read again. Each text is what libxml2 2.9.14 writes for the same (but for the & in an address, which it leaves as "&#38;").
+            const auto written = [&](uint32_t node) {
+                const uint32_t buffer = c.u("_xmlBufferCreate", {});
+                c.u("_xmlNodeDump", {buffer, 0, node, 0, 0});
+                return textAt(c.u("_xmlBufferContent", {buffer}));
+            };
+            const auto rootOf = [&](uint32_t doc) { return c.u("_xmlDocGetRootElement", {doc}); };
+            const uint32_t space = c.u("_xmlNewNode", {0, c.text("r")}), x1 = c.u("_xmlNewNs", {space, c.text("urn:x&<\"y"), c.text("p")}), x2 = c.u("_xmlNewNs", {space, c.text("urn:d"), 0});
+            c.u("_xmlSetNs", {space, x1});
+            c.u("_xmlNewNsProp", {space, x1, c.text("a"), c.text("1 < 2")});
+            c.u("_xmlNewNsProp", {space, x2, c.text("b"), c.text("2")});
+            c.u("_xmlNewChild", {space, 0, c.text("c"), c.text("t")});
+            const uint32_t bareNs = c.u("_xmlNewChild", {space, x2, c.text("e"), 0});
+            c.u("_xmlSetNs", {bareNs, c.u("_xmlNewNs", {bareNs, 0, c.text("q")})});   // one without an address isn't declared
+            c.u("_xmlNewNs", {bareNs, c.text(""), 0});
+            c.u("_xmlNewNs", {bareNs, c.text("X"), c.text("xml")});
+            const std::string byHand = written(space), wantedByHand = "<p:r xmlns:p=\"urn:x&amp;&lt;&quot;y\" xmlns=\"urn:d\" p:a=\"1 &lt; 2\" b=\"2\"><p:c>t</p:c><q:e xmlns=\"\"/></p:r>";
+            bool same = byHand == wantedByHand;
+            if (!same) std::printf("    %s\n", byHand.c_str());
+            for (const std::string text : {"<p:r xmlns:p=\"u\" xmlns=\"d\" p:a=\"1\" b=\"2\"><c/><p:c/><x xmlns=\"\"><y/></x><q:z q:b=\"3\"/></p:r>", "<r xml:space=\"preserve\"><s xml:lang=\"en\"/></r>", "<r><c xmlns:p=\"1\"><p:d/></c><p:e/></r>",
+                                           "<r xmlns:p=\"1\"><c xmlns:p=\"2\"><p:d p:i=\"\"/></c><p:e/></r>", "<p:a xmlns:p=\"1\"><p:b xmlns:p=\"a&amp;b\"/><p:c>&lt;</p:c></p:a>", "<a:b:c :x=\"2\"/>"}) {
+                const uint32_t read = c.u("_xmlParseDoc", {c.text(text)});
+                const uint32_t file = c.text(folder + "/libxml-spaces.xml"), to = c.mem(4), size = c.mem(4);
+                for (const char* save : {"_xmlSaveFile", "_xmlSaveFormatFile", "_xmlSaveFileEnc", "_xmlSaveFormatFileEnc", "_xmlDocDumpMemory", "_xmlDocDumpFormatMemory", "_xmlDocDumpMemoryEnc", "_xmlDocDumpFormatMemoryEnc"}) {
+                    const bool toFile = std::string(save).starts_with("_xmlSave"), encoded = std::string(save).ends_with("Enc"), format = std::string(save).find("Format") != std::string::npos;
+                    if (toFile) c.u(save, encoded ? std::vector<uint32_t>{file, read, 0, 0} : std::vector<uint32_t>{file, read, 0});
+                    else c.u(save, encoded ? std::vector<uint32_t>{read, to, size, 0, 0} : std::vector<uint32_t>{read, to, size, format});
+                    const uint32_t back = toFile ? c.u("_xmlParseFile", {file}) : c.u("_xmlParseDoc", {m.read<uint32_t>(to)});
+                    const std::string got = back ? written(rootOf(back)) : "nothing";
+                    if (got != text) { std::printf("    %s: %s, not %s\n", save, got.c_str(), text.c_str()); same = false; }
+                }
+                std::filesystem::remove(p.hostPath(folder + "/libxml-spaces.xml"));
+            }
+            check(same && !c.missing, "namespaces are kept when an XML file is read and saved");
+            const uint32_t doc = c.u("_xmlParseDoc", {c.text("<p:r xmlns:p='u' xmlns='d' p:a='1' b='2'><c/><x xmlns=''/><q:z/><y xmlns:p='v' xmlns='w'><p:i/><i/></y><p:j/><k xmlns:p='x'/>"
+                                                             "<p:l/><m/><n xmlns:p='' p:o='3' xml:lang='en'/><p:s xml:space='preserve'/></p:r>")});
+            const std::string xmlSpace = "http://www.w3.org/XML/1998/namespace";
+            const auto namesIn = [&](auto& self, uint32_t node) -> std::string {
+                const uint32_t ns = m.read<uint32_t>(node + 36);
+                std::string out = textAt(m.read<uint32_t>(node + 8)) + (ns ? "=" + textAt(m.read<uint32_t>(ns + 8)) : std::string());
+                for (uint32_t a = m.read<uint32_t>(node + 44); a; a = m.read<uint32_t>(a + 24)) out += " @" + self(self, a);
+                if (m.read<uint32_t>(node + 4) == 1) for (uint32_t e = c.u("_xmlFirstElementChild", {node}); e; e = c.u("_xmlNextElementSibling", {e})) out += " " + self(self, e);
+                return out;
+            };
+            // As libxml2 2.9.14 reads it: a namespace ends with its element, and xmlns:p="" is left out.
+            const std::string names = namesIn(namesIn, rootOf(doc)), wantedNames = "r=u @a=u @b c=d x q:z y=w i=v i=w j=u k=d l=u m=d n=d @o=u @lang=" + xmlSpace + " s=u @space=" + xmlSpace;
+            if (names != wantedNames) std::printf("    %s\n", names.c_str());
+            check(names == wantedNames && !c.missing, "and an element or attribute that was read has its namespace");
+            // "xml" is the document's (+52), so a copy has one of its own.
+            const auto usesOwn = [&](uint32_t d) {
+                const uint32_t last = m.read<uint32_t>(rootOf(d) + 16), before = m.read<uint32_t>(last + 28), own = m.read<uint32_t>(d + 52);
+                return own && m.read<uint32_t>(c.u("_xmlHasProp", {last, c.text("space")}) + 36) == own && m.read<uint32_t>(c.u("_xmlHasProp", {before, c.text("lang")}) + 36) == own;
+            };
+            const uint32_t copied = c.u("_xmlCopyNode", {doc, 1});
+            check(usesOwn(doc) && usesOwn(copied) && m.read<uint32_t>(doc + 52) != m.read<uint32_t>(copied + 52) && namesIn(namesIn, rootOf(copied)) == wantedNames && written(rootOf(copied)) == written(rootOf(doc)) && !c.missing,
+                  "a copied XML document has the namespace of xml:lang itself");
+            const auto roomLeft = [&] { return p.heap().stats().liveBlocks; };
+            const uint32_t plain = c.text("<r><c b='1'/></r>"), spaced = c.text("<r xmlns:p='u'><p:c b='1'/></r>");
+            const uint64_t b0 = roomLeft();
+            c.u("_xmlParseDoc", {plain});
+            const uint64_t b1 = roomLeft();
+            c.u("_xmlParseDoc", {spaced});
+            check(roomLeft() - b1 == b1 - b0 + 3, "a namespace that is read takes no more memory than it has");   // itself, its address and its prefix
+        }
+
         // What is taken out of a tree is given back, but for a node that the game only unlinks: it frees that one itself.
         const uint32_t key = c.text("key"), first = c.text("first"), second = c.text("second"), deep = c.text("a<b>c</b>");
         const uint32_t branch = c.u("_xmlDocGetRootElement", {c.u("_xmlParseDoc", {c.text("<r/>")})}), piece = c.u("_xmlNewText", {first});

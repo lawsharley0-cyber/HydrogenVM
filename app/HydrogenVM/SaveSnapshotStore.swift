@@ -25,7 +25,6 @@ enum SaveSnapshotStore {
         }
     }
     private static let asked = DispatchQueue(label: "HydrogenVM.saves", qos: .userInitiated)
-    private static let importing = NSLock()
 
     private static let roots = ["Documents", "Library"]
     /// An Android game's imported .obb files: part of the game, up to gigabytes, so they are in no
@@ -113,12 +112,14 @@ enum SaveSnapshotStore {
 
     /// Moves an imported file to `path` in a game's data. Its date makes it the newest, as that is what `addGameData` goes
     /// by: also when the clock was set back since the one it replaces, or the game with mods (`copy`) has a later one.
-    static func importGameData(_ file: URL, to path: String, home: URL, copy: URL? = nil) throws {
-        // Two at once could both take the same next date, and the second would never reach the copy.
-        importing.lock()
-        defer { importing.unlock() }
+    /// That one is only asked for when it is this import's turn: an import can wait long, and Start Over gives a new home.
+    static func importGameData(_ file: URL, to path: String, home: URL, copy: () -> URL? = { nil }) throws {
+        // Two at once could both take the same next date, and the second would never reach the copy. And while a save is put
+        // back, the file would be in a folder that is thrown away right after.
+        working.lock()
+        defer { working.unlock() }
         let fm = FileManager.default
-        let last = [home, copy].compactMap { $0 }.compactMap {
+        let last = [home, copy()].compactMap { $0 }.compactMap {
             (try? fm.attributesOfItem(atPath: $0.appendingPathComponent(gameData).appendingPathComponent(path).path))?[.modificationDate] as? Date
         }.max() ?? .distantPast
         let place = try folder(for: path, in: home).appendingPathComponent((path as NSString).lastPathComponent)

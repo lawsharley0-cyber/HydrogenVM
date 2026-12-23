@@ -310,10 +310,9 @@ int32_t f_fileno(Ctx& x, GuestPtr fp) {
 }
 int32_t f_setvbuf(Ctx&, GuestPtr, GuestPtr, int32_t, uint32_t) { return 0; }
 void f_setbuf(Ctx&, GuestPtr, GuestPtr) {}
-int32_t f_remove(Ctx& x, GuestPtr path) { const int r = std::remove(x.proc.hostPath(x.proc.readCString(path)).c_str()); if (r) setErrno(x, errno); return r; }
+int32_t f_remove(Ctx& x, GuestPtr path) { const int r = std::remove(x.proc.hostEntry(x.proc.readCString(path), true).c_str()); if (r) setErrno(x, errno); return r; }
 int32_t f_rename(Ctx& x, GuestPtr a, GuestPtr b) {
-    const std::string from = x.proc.hostPath(x.proc.readCString(a)), to = x.proc.hostPath(x.proc.readCString(b));
-    if (x.proc.isHome(from)) { setErrno(x, EPERM); return -1; }
+    const std::string from = x.proc.hostEntry(x.proc.readCString(a), true), to = x.proc.hostEntry(x.proc.readCString(b), true);
     const int r = std::rename(from.c_str(), to.c_str());
     if (r) setErrno(x, errno);
     return r;

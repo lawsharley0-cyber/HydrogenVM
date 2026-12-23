@@ -109,8 +109,10 @@ feeds them bad mods and shows that the game and its save stay byte for byte the 
   could decide what is started next time, or which backups are deleted. The engine keeps a game out of there
   (`Process::fenced`), and a modded game out of the original's folder.
 - A link that a game made in its save leads to the same file in the copy, not back into the original save.
-- Android data (`.obb`) that is imported later reaches the modded copy when it next starts. If it can't be copied then (no
-  storage left), the game starts with the data it had, the console says so, and the next start tries again.
+- Android data (`.obb`) that is imported later reaches the modded copy when it next starts, file by file. If a file can't be
+  copied then (no storage left), the game starts with what it has, which can be some new files and some old ones, and the
+  console says so. The next start copies the ones that are still missing or older. A file that the game itself has
+  written since counts as newer and stays; importing the data once more replaces that one too.
 - One file may be up to 500 MB, all together 2 GB and 20,000 files.
 - A mod with `options` is refused as "needs a newer version": choices are not built yet.
 - Unity games on Android read their files from `base.apk`, which a mod can't replace, so mods can't change

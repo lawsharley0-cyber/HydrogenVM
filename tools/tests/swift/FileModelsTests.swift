@@ -343,7 +343,7 @@ struct FileModelsTests {
         check(try fm.contentsOfDirectory(atPath: its.path).sorted() == [".new-main.obb", "main.obb"] && !fm.fileExists(atPath: half.path), "nothing half copied stays, and nothing of the game's goes")
         try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 864000)], ofItemAtPath: copy.appendingPathComponent(data).path)
         try Data("version 3".utf8).write(to: imported)
-        try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played, copy: copy)
+        try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played) { copy }
         try SaveSnapshotStore.addGameData(from: played, to: copy)
         check(copied() == "version 3", "also over one that the game itself saved later")
         let fresh = root.appendingPathComponent("fresh")
@@ -362,6 +362,39 @@ struct FileModelsTests {
             let date = try fm.attributesOfItem(atPath: newest.path)[.modificationDate] as? Date
             check((date ?? ahead).timeIntervalSince(ahead) > 1.5, "imports at the same time each get a date of their own (turn \(turn))")
         }
+        // Nor does one get lost in the folders of a save that is being put back. It comes when the old data has just been copied
+        // for the new folders. The game's caches are copied too, so that there is some time left then.
+        let earlier = root.appendingPathComponent("fresh, earlier")
+        for n in 0..<100 { try fm.createDirectory(at: fresh.appendingPathComponent("Library/Caches/\(n)"), withIntermediateDirectories: true) }
+        try fm.createDirectory(at: fresh.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        try SaveSnapshotStore.create(home: fresh, destination: earlier, .saveOnly)
+        for turn in 0..<20 {
+            let file = root.appendingPathComponent("import.obb"), restored = DispatchSemaphore(value: 0)
+            try Data("turn \(turn)".utf8).write(to: file)
+            DispatchQueue.global().async { try? SaveSnapshotStore.restore(snapshot: earlier, home: fresh); restored.signal() }
+            var seen = false
+            while !seen, restored.wait(timeout: .now()) == .timedOut {
+                let stage = try fm.contentsOfDirectory(atPath: fresh.path).first { $0.hasPrefix(".restore-") }
+                seen = stage.map { fm.fileExists(atPath: fresh.appendingPathComponent($0 + "/new-" + data).path) } ?? false
+            }
+            try SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh)
+            if seen { restored.wait() }
+            check(try String(contentsOf: newest, encoding: .utf8) == "turn \(turn)", "an import while a save is put back is there afterwards (turn \(turn))")
+        }
+        // The game's copy with mods can be another one by the time that a long import gets there.
+        var current = root.appendingPathComponent("no such copy")
+        let later = { current }
+        current = copy
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 1296000)], ofItemAtPath: copy.appendingPathComponent(data).path)
+        try Data("version 4".utf8).write(to: imported)
+        let waited = DispatchSemaphore(value: 0)
+        try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played) {
+            DispatchQueue.global().async { if !SaveSnapshotStore.working.try() { waited.signal() } else { SaveSnapshotStore.working.unlock() } }
+            check(waited.wait(timeout: .now() + 5) == .success, "nothing starts over between looking for the copy and importing")
+            return later()
+        }
+        try SaveSnapshotStore.addGameData(from: played, to: copy)
+        check(copied() == "version 4", "an import reaches the copy that the game has now")
         // A game can make the folder a link to where it isn't let in itself.
         let other = root.appendingPathComponent("other-game/Documents")
         try fm.createDirectory(at: other, withIntermediateDirectories: true)

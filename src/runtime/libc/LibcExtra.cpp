@@ -552,7 +552,7 @@ std::string hostPath(Ctx& x, GuestPtr p) { return x.proc.hostPath(x.proc.readCSt
 int32_t f_creat(Ctx& x, GuestPtr path, uint32_t mode) { return hostResult(x, ::open(hostPath(x, path).c_str(), O_CREAT | O_TRUNC | O_WRONLY, mode_t(mode | 0600))); }
 int32_t f_truncate(Ctx& x, GuestPtr path, int64_t size) { return hostResult(x, ::truncate(hostPath(x, path).c_str(), off_t(size))); }
 int32_t f_acceptFd(Ctx& x, int32_t fd) { return hostResult(x, ::fcntl(fd, F_GETFD) < 0 ? -1 : 0); }
-int32_t f_acceptPath(Ctx& x, GuestPtr path) { struct stat st; return hostResult(x, ::lstat(hostPath(x, path).c_str(), &st)); }
+int32_t f_acceptPath(Ctx& x, GuestPtr path) { struct stat st; return hostResult(x, ::lstat(x.proc.hostEntry(x.proc.readCString(path)).c_str(), &st)); }
 uint32_t f_umask(Ctx& x, uint32_t mask) {
     static const char key = 0;
     uint32_t& stored = x.proc.processSlot(&key);   // mask + 1, so that 0 means "not set yet"

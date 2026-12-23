@@ -410,7 +410,7 @@ final class LibraryStore {
         }
 
         let home = Self.appsDir.appending(path: packageID, directoryHint: .isDirectory)
-        let modded = apps.first { $0.homeURL.lastPathComponent == packageID }?.modStore.moddedSave?.home
+        let mods = apps.first { $0.homeURL.lastPathComponent == packageID }?.modStore
         let stagedSize = max(1, fileSize)
 
         BackgroundImportCoordinator.shared.runImport(
@@ -425,7 +425,7 @@ final class LibraryStore {
             var message: String?
             do {
                 // Moved there whole: a game that starts meanwhile, or its copy with mods, never sees half of it.
-                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home, copy: modded)
+                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home) { mods?.moddedSave?.home }
                 report(stagedSize, "Copying \(name)…")
             } catch {
                 message = (error as NSError).localizedDescription

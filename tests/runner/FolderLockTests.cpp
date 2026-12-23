@@ -1,6 +1,7 @@
 // A game reaches its own home and program and nothing else of the app's folder: not the other games, the backups or the
 // mods (ProcessConfig::containerPath). Everything is asked the way a game asks, and the other game's folder is compared
 // before and after.
+#include "runtime/android/Jni.hpp"
 #include "runtime/foundation/Foundation.hpp"
 #include "runtime/libc/HttpClient.hpp"
 #include "runtime/objc/ObjC.hpp"
@@ -12,10 +13,14 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
+#include <sys/stat.h>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 using namespace Hydrogen;
 using namespace Hydrogen::Runtime;
@@ -247,16 +252,26 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
 
         // Whole or not at all, also under a name that a file can have while it is written.
         const std::string big(48u << 20, 'x'), temporary = (home / "Documents/.hvmtmp3").string();
-        std::atomic<bool> busy{true};
-        bool partly = false;
+        std::atomic<int> writes{0}, looks{0};   // an odd writes: it is being written
+        std::atomic<bool> over{false};
+        bool partly = false, written = true;
         std::thread watch([&] {
             std::error_code none;
-            while (busy) if (const auto size = fs::file_size(temporary, none); !none && size != big.size()) partly = true;
+            while (!over) {
+                const int during = writes;
+                if (const auto size = fs::file_size(temporary, none); !none && size != big.size()) partly = true;
+                if (during % 2 && during == writes) ++looks;
+            }
         });
-        const bool written = p.writeFile(temporary, big);
-        busy = false;
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30); written && looks < 20 && std::chrono::steady_clock::now() < until;) {
+            fs::remove(temporary, ec);
+            ++writes;
+            written = p.writeFile(temporary, big);
+            ++writes;
+        }
+        over = true;
         watch.join();
-        check(written && !partly && fs::file_size(temporary, ec) == big.size(), "a file is never there by half while it is written");
+        check(written && looks >= 20 && !partly && fs::file_size(temporary, ec) == big.size(), "a file is never there by half while it is written");
         fs::remove(temporary, ec);
 
         // A stream that can't write any more says so, and is no open one.
@@ -416,8 +431,58 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         for (int n = 0; n < 60000; ++n) far += "a/";
         for (int n = 0; n < 60000; ++n) far += "../";
         const auto began = std::chrono::steady_clock::now();
-        above = above && read(far + "x.dat") != "not this one" && std::chrono::steady_clock::now() - began < std::chrono::seconds(2);
+        const std::string farRead = read(far + "x.dat"), farName = far.substr(docs.size()) + "x.dat";
+        above = above && farRead.empty() && call("_chdir", {t(docs)}) == 0 && read(farName).empty() && call("_chdir", {t("/")}) == 0 && std::chrono::steady_clock::now() - began < std::chrono::seconds(2);
         check(above && !missing, "\"..\" after a link leads to the folder above its target");
+        // After nothing, or after a file, it leads nowhere. Only the parents of the game's folders needn't be on this device.
+        put(home / "Documents/x.dat", "not this one");
+        const std::string asGuest = "/var/mobile/Applications/../Applications/" + fs::path(gh).filename().string() + "/Documents/x.dat";
+        bool nowhere = read(docs + "a/../x.dat") == "not this one" && read(p.guestBundlePath() + "/../Documents/x.dat") == "not this one" && read(asGuest) == "not this one";
+        for (const std::string& in : {docs, (home / "Documents/").string()})
+            for (const char* name : {"none/../x.dat", "save.dat/../x.dat", "a/none/../../x.dat", "none/../a/../x.dat"}) {
+                nowhere = nowhere && read(in + name).empty();
+                write(in + name);
+            }
+        check(nowhere && get(home / "Documents/x.dat") == "not this one" && !missing, "\"..\" after a folder that isn't there leads nowhere");
+
+        // The working directory is the folder, not the way to it.
+        put(home / "Documents/a/x.dat", "in a");
+        put(home / "Library/Deep/in/x.dat", "elsewhere");
+        const uint32_t room = p.heap().allocZeroed(1024);
+        auto where = [&] { return call("_getcwd", {room, 1024}) ? p.readCString(room) : std::string(); };
+        auto turnTo = [&](const std::string& target) { fs::remove(home / "Documents/turn", ec); return link(target, docs + "turn") == 0; };
+        bool same = true;
+        for (const bool byClass : {false, true})
+            for (const auto& [to, folder, text] : {std::tuple{docs + "turn", docs + "a", "in a"}, {docs + "turn/..", gh + "/Documents", "not this one"}, {(home / "Documents/turn").string(), docs + "a", "in a"}}) {
+                same = same && turnTo("a") && (byClass ? uint32_t(rt.send(cpu, files, "changeCurrentDirectoryPath:", {s(to)})) & 0xff : call("_chdir", {t(to)}) == 0) && where() == folder && read("x.dat") == text &&
+                        turnTo("../Library/Deep/in") && where() == folder && read("x.dat") == text;
+                call("_chdir", {t("/")});
+            }
+        same = same && int32_t(call("_chdir", {t(docs + "save.dat")})) == -1 && int32_t(call("_chdir", {t(docs + "none")})) == -1;
+        check(same && where() == "/" && !missing, "the working directory stays the same folder when a link on the way to it changes");
+
+        // A link of the game's own is its to look at, move and take away, wherever it leads. What is there stays out of reach.
+        const uint32_t st = p.heap().allocZeroed(256), type = s("NSFileType");
+        bool itsOwn = true;
+        for (const std::string target : {"../../other/Documents/save.dat", "../../other", "../../../../Library/Games/game/backups", "../SaveBackups"}) {   // a full path would be kept as a harmless one
+            const std::string at = docs + "lead", to = docs + "led";
+            for (const char* how : {"_unlink", "_remove", "remove", "moved"}) {
+                itsOwn = itsOwn && link(target, at) == 0 && call("_lstat", {t(at), st}) == 0 && int32_t(call("_readlink", {t(at), room, 1024})) > 0 &&
+                         int32_t(call("_stat", {t(at), st})) == -1 && int32_t(call("_lstat", {t(at + "/"), st})) == -1 && read(at).empty() && link(docs + "save.dat", at) == -1;
+                const uint32_t about = uint32_t(rt.send(cpu, files, "attributesOfItemAtPath:error:", {s(at), 0}));
+                itsOwn = itsOwn && about && Foundation::utf8(x, uint32_t(rt.send(cpu, about, "objectForKey:", {type}))) == "NSFileTypeSymbolicLink";
+                if (how == std::string("moved")) {
+                    itsOwn = itsOwn && call("_rename", {t(at), t(to)}) == 0 && uint32_t(rt.send(cpu, files, "moveItemAtPath:toPath:error:", {s(to), s(at), 0})) &&
+                             !uint32_t(rt.send(cpu, files, "copyItemAtPath:toPath:error:", {s(docs + "save.dat"), s(at), 0})) && fs::is_symlink(home / "Documents/lead");
+                    put(home / "tmp/new", "mine");
+                    itsOwn = itsOwn && call("_rename", {t(gh + "/tmp/new"), t(at)}) == 0 && read(at) == "mine" && call("_unlink", {t(at)}) == 0;
+                } else if (how[0] == '_') itsOwn = itsOwn && call(how, {t(at)}) == 0;
+                else itsOwn = itsOwn && uint32_t(rt.send(cpu, files, "removeItemAtPath:error:", {s(at), 0}));
+                itsOwn = itsOwn && !fs::exists(fs::symlink_status(home / "Documents/lead", ec)) && !fs::exists(fs::symlink_status(home / "Documents/led", ec));
+            }
+        }
+        check(itsOwn && !missing && contents(other) == before && contents(app / "Library/Games/game/backups") == backups && contents(home / "SaveBackups") == kept,
+              "folder lock: a game can take its own link away, wherever that leads");
 
         // Links that stay inside go on working, also through a file that is made only then.
         const bool made = link(docs + "save.dat", docs + "ok") == 0 && link("made.dat", docs + "later") == 0 && link(p.guestBundlePath() + "/data", docs + "data") == 0;
@@ -459,6 +524,107 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         fs::remove(home, ec);
         check(kept && again && through.empty() && contents(other) == before,
               "folder lock: the home can be emptied, without the player's backups in it, and made again, but not moved away or swapped for a link");
+    }
+    // Its home and its program's folder aren't the game's to take away or to replace. With a link to another game's folder in
+    // their place, that one would be taken for its own at the next start.
+    {
+        const fs::path mine = app / "Documents/Apps/second", program = app / "Library/Games/second/S.app";
+        fs::create_directories(program, ec);
+        const auto start = [&](const fs::path& container) {
+            ProcessConfig cfg;
+            cfg.homePath = mine.string();
+            cfg.bundlePath = program.string();
+            cfg.containerPath = container.string();
+            auto p = std::make_unique<Process>(cfg);
+            p->mainThread().cpu.r[CPU::kSP] = p->heap().allocZeroed(65536) + 65536 - 256;
+            if (!p->currentThread().errnoAddr) p->currentThread().errnoAddr = p->heap().allocZeroed(4);
+            return p;
+        };
+        const auto is = [&](const fs::path& folder) { struct stat st; return ::lstat(folder.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? uint64_t(st.st_ino) : 0; };
+        {
+            const auto p = start(app);
+            auto& cpu = p->mainThread().cpu;
+            Ctx x{*p, cpu, p->mem()};
+            auto& rt = ObjC::rt(*p);
+            const auto call = [&](const char* name, std::initializer_list<std::string> args) {
+                std::vector<uint32_t> all;
+                for (const std::string& a : args) all.push_back(p->allocCString(a));
+                return p->callGuest(cpu, *p->lookupSymbol(name), all) == 0;
+            };
+            const uint32_t files = uint32_t(rt.send(cpu, rt.getClass("NSFileManager"), "defaultManager"));
+            const auto ask = [&](const char* what, const std::string& a, const std::string& b = {}) {
+                const uint32_t first = Foundation::makeString(x, a);
+                return (uint32_t(b.empty() ? rt.send(cpu, files, what, {first, 0}) : rt.send(cpu, files, what, {first, Foundation::makeString(x, b), 0})) & 0xff) != 0;
+            };
+            auto& java = Android::jni(*p);
+            const auto file = [&](const std::string& path) { const auto f = java.newObject("java/io/File"); java.get(f)->str = path; return f; };
+            const auto javaDelete = [&](const std::string& path) { return java.invoke(x, java.methodId("java/io/File", "delete", "()Z", false), file(path), {}) != 0; };
+            const auto javaRename = [&](const std::string& from, const std::string& to) { return java.invoke(x, java.methodId("java/io/File", "renameTo", "(Ljava/io/File;)Z", false), file(from), {file(to)}) != 0; };
+            put(mine / "Documents/a", "a");
+            fs::create_symlink("a", mine / "Documents/b", ec);
+            fs::create_symlink("../../other/Documents/save.dat", mine / "Documents/c", ec);
+            const std::string own = p->guestHomePath() + "/Documents/";
+            check(javaRename(own + "a", own + "d") && javaRename(own + "c", own + "e") && fs::is_symlink(mine / "Documents/e") && javaDelete(own + "b") && javaDelete(own + "d") && javaDelete(own + "e") && !javaDelete(own + "a") &&
+                  fs::is_empty(mine / "Documents", ec) && contents(other) == before, "folder lock: an Android game can move and delete its own files and links");
+            fs::create_symlink("Documents", mine / "SaveBackups", ec);
+            const std::string kept = p->guestHomePath() + "/SaveBackups";
+            check(!call("_unlink", {kept}) && !call("_remove", {kept}) && !javaDelete(kept) && !ask("removeItemAtPath:error:", kept) && !javaRename(kept, own + "f") && fs::is_symlink(mine / "SaveBackups"),
+                  "folder lock: the place of the player's backups isn't the game's, whatever is there");
+            bool safe = true;
+            for (const auto& [folder, guest, aside] : {std::tuple{mine, p->guestHomePath(), p->guestBundlePath()}, {program, p->guestBundlePath(), p->guestHomePath()}}) {
+                const std::string alias = (root / "alias" / fs::relative(folder, app)).string(), theirs = fs::relative(other, folder.parent_path()).string();
+                for (const std::string& name : {guest, folder.string(), guest + "/", guest + "//", guest + "/.", guest + "/in/..", alias, alias + "/"}) {
+                    for (int way = 0; way < 12; ++way) {
+                        for (const fs::path& all : {mine, program}) for (const auto& e : fs::directory_iterator(all, ec)) fs::remove_all(e.path(), ec);
+                        const uint64_t before = is(folder);
+                        const std::string to = aside + "/taken", empty = aside + "/empty";
+                        call("_mkdir", {empty});
+                        const bool done = way == 0 ? call("_rmdir", {name}) : way == 1 ? call("_remove", {name}) : way == 2 ? call("_unlink", {name}) : way == 3 ? call("_rename", {name, to}) :
+                                          way == 4 ? call("_rename", {empty, name}) : way == 5 ? ask("removeItemAtPath:error:", name) : way == 6 ? ask("moveItemAtPath:toPath:error:", name, to) :
+                                          way == 7 ? ask("moveItemAtPath:toPath:error:", empty, name) : way == 8 ? call("_symlink", {theirs, name}) : way == 9 ? javaDelete(name) :
+                                          way == 10 ? javaRename(name, to) : javaRename(empty, name);
+                        if (done || !before || is(folder) != before) { std::printf("    %s: way %d\n", name.c_str(), way); safe = false; fs::remove_all(folder, ec); fs::create_directories(folder, ec); }
+                    }
+                }
+                // And when something else has taken it away meanwhile, no link comes there.
+                for (const std::string& name : {guest, folder.string(), guest + "/", alias}) {
+                    for (int way = 0; way < 7; ++way) {
+                        fs::remove_all(folder, ec);
+                        const std::string lead = aside + "/lead";
+                        fs::remove(aside == p->guestHomePath() ? mine / "lead" : program / "lead", ec);
+                        call("_symlink", {theirs, lead});
+                        const bool done = way == 0 ? call("_symlink", {theirs, name}) : way == 1 ? ask("createSymbolicLinkAtPath:withDestinationPath:error:", name, theirs) : way == 2 ? call("_rename", {lead, name}) :
+                                          way == 3 ? ask("linkItemAtPath:toPath:error:", lead, name) : way == 4 ? ask("copyItemAtPath:toPath:error:", lead, name) : way == 5 ? ask("moveItemAtPath:toPath:error:", lead, name) : javaRename(lead, name);
+                        if (done || fs::is_symlink(folder)) { std::printf("    %s: link %d\n", name.c_str(), way); safe = false; fs::remove(folder, ec); }
+                    }
+                    fs::create_directories(folder, ec);
+                }
+            }
+            check(safe && contents(other) == before, "folder lock: the home and the program's folder can't be taken away or replaced");
+        }
+        bool refused = true;
+        for (const auto& [folder, container] : {std::pair{mine, app}, {program, app}, {mine, root / "alias"}, {program, root / "alias"}}) {
+            fs::remove_all(folder, ec);
+            fs::create_directory_symlink(other, folder, ec);
+            const auto p = start(container);
+            const std::string save = (folder == mine ? p->guestHomePath() : p->guestBundlePath()) + "/Documents/save.dat";
+            refused = refused && p->hostPath(save).starts_with("/dev/null/") && p->hostPath((folder / "Documents/save.dat").string()).starts_with("/dev/null/") &&
+                      p->hostPath((other / "Documents/save.dat").string()).starts_with("/dev/null/") && !p->writeFile((folder / "Documents/save.dat").string(), "bad") && !p->makeFolder((folder / "Documents/new").string());
+            fs::remove(folder, ec);
+            fs::create_directories(folder, ec);
+        }
+        check(refused && contents(other) == before, "folder lock: a link in the place of the home or the program's folder doesn't make another game's folder its own");
+        // A link that stands outside of the app's folder isn't a game's work, but of whoever started it.
+        fs::create_directories(root / "lone/S.app", ec);
+        fs::create_directory_symlink("lone", root / "by-link", ec);
+        ProcessConfig cfg;
+        cfg.homePath = cfg.containerPath = (root / "by-link").string();
+        cfg.bundlePath = (root / "by-link/S.app").string();
+        Process lone(cfg);
+        check(lone.writeFile(lone.homePath() + "/Documents/save.dat", "mine") && lone.hostPath(lone.guestHomePath() + "/Documents/save.dat") == lone.homePath() + "/Documents/save.dat" && get(root / "lone/Documents/save.dat") == "mine",
+              "folder lock: the app's folder itself, and a home that is all of it, can be behind a link");
+        const auto p = start(app);
+        check(p->writeFile((mine / "Documents/save.dat").string(), "mine") && p->hostPath(p->guestHomePath() + "/Documents/save.dat") == (mine / "Documents/save.dat").string(), "and with its own folders back it can save");
     }
     // The same game twice, stopped the first time in the middle of a change to its database.
     int32_t changed[2] = {-1, -1};

@@ -502,6 +502,8 @@ public:
     // drop the leading slash when they join paths) names a file in the app.
     std::string guestCwd() const { std::lock_guard<std::mutex> lk(cwdMu_); return guestCwd_; }
     void setGuestCwd(std::string cwd) { std::lock_guard<std::mutex> lk(cwdMu_); guestCwd_ = std::move(cwd); cwdSetByApp_ = guestCwd_ != "/"; }
+    // chdir: 0 or an errno. It is the folder that is kept, not the way to it: a link on the way can lead elsewhere later.
+    int changeFolder(const std::string& path);
     // A guest path made absolute against the working directory (unchanged when already absolute).
     std::string absoluteGuestPath(const std::string& path) const;
     const std::string& guestBundlePath() const { return guestBundlePath_; }
@@ -512,9 +514,14 @@ public:
     // `host`, or a path that nothing can exist at if it leads to a part of the app's own folder that isn't this game's.
     // For a file HydrogenVM opens itself, in the game's folders or under a name the game gives. Ask right before each
     // use, about the very path that is used, and keep the path itself, not the answer.
-    std::string fenced(const std::string& host) const;
-    // Whether that is the game's home itself. iOS lets no game remove it or move it away, with what the player keeps in it.
-    bool isHome(const std::string& host) const;
+    std::string fenced(const std::string& host) const { return fenced(host, false); }
+    // hostPath for a call about the name itself, not about what is behind it: a link at the end isn't followed, so a game
+    // can look at its own link and take it away, wherever that leads. `change`: to make, replace, move or remove what is
+    // there. Then not for its home and its program's folder themselves, as on iOS. With a link to another game's folder
+    // in their place, that one would be this game's own at the next start.
+    std::string hostEntry(const std::string& guestPath, bool change = false) const;
+    // Whether that is the game's home itself.
+    bool isHome(const std::string& host) const { return isRoot(host, Zone::Home); }
     // Both `fenced`. A folder with those above it; true if it is there. A file, whole or not at all.
     bool makeFolder(const std::string& host) const;
     bool writeFile(const std::string& host, std::string_view bytes) const;
@@ -636,8 +643,12 @@ private:
     std::unordered_map<std::string, uint32_t> guestExports_;
     Plist::ValuePtr infoPlist_;
     std::string mapPath(const std::string& guestPath) const;   // hostPath before `fenced`
-    std::string foldParents(const std::string& path) const;
+    std::string foldParents(const std::string& path, bool onlyFolders) const;
+    std::string gameName(const std::string& realPath) const;   // guestPath of one without links in it
     enum class Zone { Outside, App, Own, Home };   // of the app's folder: not this game's, this game's, its home itself
+    void findPlaces();
+    std::string fenced(const std::string& host, bool entry) const;
+    bool isRoot(const std::string& host, Zone zone) const;   // its home itself, or (Own) its program's folder
     struct Place { uint64_t device, file; Zone zone; };
     std::vector<Place> places_;   // the game's own folders and the app's; empty without a containerPath
     std::string homePath_, executablePath_;
