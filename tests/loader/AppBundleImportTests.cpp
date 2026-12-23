@@ -264,6 +264,16 @@ int main(int argc, char** argv) {
             Hydrogen::Loader::importApk(archive("3", {"main.obb"}), appsRoot.string());
             have = files(home);
             links = fs::is_symlink(card) && have["Documents/card/Android/obb/com.x/main.obb"] == "main.obb 3" && have["Documents/card/Android/data/com.x/files/c.sav"] == "c";
+            // Or the card is one of those folders.
+            for (const std::string to : {"Documents", "Library"}) {
+                fs::remove(card);
+                fs::create_symlink("../../" + to, card);
+                write(home / to / "Android/data/com.x/files/d.sav", "d");
+                Hydrogen::Loader::importApk(archive("3", {"main.obb"}), appsRoot.string());
+                have = files(home);
+                links = links && fs::is_symlink(card) && have[to + "/Android/obb/com.x/main.obb"] == "main.obb 3" && have[to + "/Android/data/com.x/files/d.sav"] == "d";
+                fs::remove_all(home / to / "Android");
+            }
             // A link out of its data isn't followed, whether to another game, the program or the player's backups. What is there stays.
             for (const char* to : {"../../../com.y/Documents", "../../com.x.app", "../../SaveBackups", "../..", "../../Documents/far", "../../Documents/none"}) {
                 write(appsRoot / "com.y/Documents/y.sav", "y");

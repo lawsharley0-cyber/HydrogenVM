@@ -462,7 +462,65 @@ struct FileModelsTests {
                   (try? fm.destinationOfSymbolicLink(atPath: linkedHome.appendingPathComponent("Library/Caches/sdcard").path)) == "../../Documents/card",
                   "a save with a link from one of its folders to another can be put back (\(kind), \(withData))")
             check((try? String(contentsOf: recording, encoding: .utf8)) == (kind == .backup ? "1" : "2"), "what a backup has besides an Android game's data is put back, and the rest stays (\(kind))")
+            guard withData else { continue }
+            try fm.removeItem(at: linkedData)
+            try SaveSnapshotStore.restore(snapshot: snapshot, home: linkedHome)
+            check(dataIn(linkedHome) == "game", "data that only an older backup has comes back with it (\(kind))")
+            // As in a backup from before links were made to stay in it.
+            let link = snapshot.appendingPathComponent("Library/Caches/sdcard")
+            try fm.removeItem(at: link)
+            try fm.createSymbolicLink(at: link, withDestinationURL: linkedHome.appendingPathComponent("Documents/card"))
+            try putData("game 3")
+            try Data("level 3".utf8).write(to: progress)
+            try SaveSnapshotStore.restore(snapshot: snapshot, home: linkedHome)
+            check((try? String(contentsOf: progress, encoding: .utf8)) == "level 1" && dataIn(linkedHome) == "game 3", "a backup with a link into the save it is put over is put back whole, and the data stays (\(kind))")
+            // And one with a link to somewhere else.
+            try fm.removeItem(at: link)
+            try fm.createSymbolicLink(at: link, withDestinationURL: other)
+            try Data("level 3".utf8).write(to: progress)
+            check(fails { try SaveSnapshotStore.restore(snapshot: snapshot, home: linkedHome) } && (try? String(contentsOf: progress, encoding: .utf8)) == "level 3" && dataIn(linkedHome) == "game 3" &&
+                  (try? fm.contentsOfDirectory(atPath: other.path))?.isEmpty == true, "one that would put the data into another game changes nothing (\(kind))")
         }
+        // New data for the game is no change to its save, and Start Over keeps it.
+        let linkedSave = GameSave(home: linkedHome, backups: root.appendingPathComponent("card backups"), automatic: root.appendingPathComponent("card automatic"))
+        let beforeNewData = try SaveBackup.automatic(of: linkedSave)
+        try Data("game 4".utf8).write(to: linkedData)
+        let afterNewData = try SaveBackup.automatic(of: linkedSave)
+        check(beforeNewData != nil && afterNewData == nil, "new data for a game makes no automatic backup, also where a link leads to it")
+        try SaveSnapshotStore.reset(home: linkedHome)
+        check(!fm.fileExists(atPath: progress.path) && dataIn(linkedHome) == "game 4", "a save is cleared and the game's data stays, also where a link leads to it")
+        // A backup from before the game moved its card.
+        let unmoved = root.appendingPathComponent("card unmoved")
+        for folder in ["Documents", "Library/Caches/sdcard/Android/data"] { try fm.createDirectory(at: unmoved.appendingPathComponent(folder), withIntermediateDirectories: true) }
+        try SaveSnapshotStore.restore(snapshot: unmoved, home: linkedHome)
+        check(dataIn(linkedHome) == "game 4" && !fm.fileExists(atPath: linkedHome.appendingPathComponent("Documents/card").path), "the data goes, once, where the backup has the card")
+        // Where a game made the data folder itself a link, it keeps the data in its save.
+        let inSave = root.appendingPathComponent("data in the save"), itsFolder = inSave.appendingPathComponent("Documents/obb/com.x"), dataLink = inSave.appendingPathComponent("Library/Caches/sdcard/Android/obb")
+        for folder in [itsFolder, dataLink.deletingLastPathComponent()] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try fm.createSymbolicLink(atPath: dataLink.path, withDestinationPath: "../../../../Documents/obb")
+        let save = GameSave(home: inSave, backups: root.appendingPathComponent("its backups"), automatic: root.appendingPathComponent("its automatic"))
+        for automatic in [false, true] {
+            func put(_ text: String) throws {
+                try Data(text.utf8).write(to: imported)
+                try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: inSave)
+            }
+            try put("then \(automatic)")
+            let backup = automatic ? try SaveBackup.automatic(of: save) : try SaveBackup.create(of: save)
+            try put("now \(automatic)")
+            try backup?.restore(to: save)
+            check(dataIn(inSave) == "then \(automatic)", "data that a game keeps in its save is put back with it (automatic: \(automatic))")
+            let before = SaveBackup.all(of: save).first { $0.name == "Before a restore" }
+            try before?.restore(to: save)
+            check(dataIn(inSave) == "now \(automatic)" && before != nil, "and what was there before isn't lost (automatic: \(automatic))")
+            for old in SaveBackup.all(of: save) { try old.delete() }
+        }
+        // A backup from when that link led nowhere yet.
+        try fm.removeItem(at: itsFolder.deletingLastPathComponent())
+        let early = try SaveBackup.create(of: save)
+        try fm.removeItem(at: dataLink)
+        try importData("a folder", also: inSave)
+        try early.restore(to: save)
+        check(dataIn(inSave) == "a folder", "a link that leads nowhere doesn't take the place of the data")
 
         print("file model tests passed: \(checks) checks")
     }

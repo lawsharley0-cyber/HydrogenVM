@@ -353,8 +353,8 @@ final class LibraryStore {
             do {
                 report(stagedSize / 3, "Extracting \(name)…")
                 let info = try HVMEngine.importAPK(staged.path(percentEncoded: false), intoDirectory: root)
-                // Data that came with the game also goes to the game with mods, like an .obb on its own. If that fails, it is
-                // told below, and a full disk there or here doesn't keep the other from being done.
+                // Data that came with the game also goes to the game with mods, like an .obb on its own. If that or the copy
+                // for a reinstall fails, the other is still done. What the player is told first is what the game misses.
                 let app = InstalledApp(info: info), mods = app.modStore
                 let shared = Result {
                     for file in info.expansionFiles {
@@ -363,7 +363,8 @@ final class LibraryStore {
                 }
                 // Kept like an .ipa, so Reinstall and Verify work for Android games too.
                 let keep = UserDefaults.standard.object(forKey: LibrarySettings.keepOriginalsKey) as? Bool ?? true
-                if keep, let sha256 = staged.sha256 {
+                let original = Result {
+                    guard keep, let sha256 = staged.sha256 else { return }
                     let appSupport = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                     let dir = appSupport.appendingPathComponent("HydrogenVM/IPAs/\(info.bundleIdentifier)", isDirectory: true)
                     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -379,6 +380,7 @@ final class LibraryStore {
                     )
                 }
                 try shared.get()
+                try original.get()
                 report(stagedSize, "Finished \(name)")
             } catch {
                 message = (error as NSError).localizedDescription

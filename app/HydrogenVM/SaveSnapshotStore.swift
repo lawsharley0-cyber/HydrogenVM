@@ -30,13 +30,26 @@ enum SaveSnapshotStore {
     /// An Android game's imported .obb files: part of the game, up to gigabytes, so they are in no
     /// backup and survive a restore and a reset.
     private static let gameData = "Library/Caches/sdcard/Android/obb"
-
-    /// What lies in Documents and Library but is no save: the emulator's own recordings and code cache, the
-    /// game's caches (an Android game's card is in there too, and is a save), and an Android game's data.
-    static func notSaved(home: URL) -> Set<String> {
-        let caches = (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("Library/Caches").path)) ?? []
-        return Set(caches.filter { $0 != "sdcard" }.map { "Library/Caches/" + $0 } + ["Library/HydrogenVM", gameData])
+    /// Where `home` has them: there, and in the folder that this really is, if the game keeps its card in another of its
+    /// folders and has a link to that. Nowhere if the last folder itself is a link: then the game keeps them with its save,
+    /// and they are saved, put back and cleared with it.
+    private static func gameDataPlaces(in home: URL) -> [String] {
+        let folder = home.appendingPathComponent(gameData)
+        guard !isLink(folder), let real = FolderWalk.path(of: folder.resolvingSymlinksInPath(), below: home) else { return [] }
+        return real == gameData ? [gameData] : [gameData, real]
     }
+    private static func isLink(_ url: URL) -> Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil }
+
+    /// The game's caches. An Android game's card is in there too, and is a save.
+    private static func caches(in home: URL) -> [String] {
+        let all = (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("Library/Caches").path)) ?? []
+        return all.filter { $0 != "sdcard" }.map { "Library/Caches/" + $0 }
+    }
+    /// The emulator's own recordings and code cache.
+    private static let recordings = "Library/HydrogenVM"
+
+    /// What lies in Documents and Library but is no save.
+    static func notSaved(home: URL) -> Set<String> { Set(caches(in: home) + [recordings] + gameDataPlaces(in: home)) }
 
     enum Kind {
         case everything     // the save that a modded game starts with
@@ -55,9 +68,7 @@ enum SaveSnapshotStore {
         let fm = FileManager.default
         // A page can still show a save that was started over since. That is no empty save.
         guard fm.fileExists(atPath: home.path) else { throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: home.path]) }
-        var leavingOut: Set<String> = switch kind { case .everything: []; case .backup: [gameData]; case .saveOnly: notSaved(home: home) }
-        // Where a game keeps its card in another of its folders and has a link to that.
-        if kind != .everything, let data = FolderWalk.path(of: home.appendingPathComponent(gameData).resolvingSymlinksInPath(), below: home) { leavingOut.insert(data) }
+        let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: Set(gameDataPlaces(in: home)); case .saveOnly: notSaved(home: home) }
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         let stage = parent.appendingPathComponent(".snapshot-\(UUID().uuidString)")
@@ -98,13 +109,13 @@ enum SaveSnapshotStore {
         guard folder.resolvingSymlinksInPath().path.hasPrefix(home.resolvingSymlinksInPath().path + "/")
         else { throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: folder.path]) }
     }
-    /// Where the game data at `path` belongs. The folders on the way are made if they aren't there. Each one is checked
+    /// Where the file or folder at `path` belongs. The folders on the way are made if they aren't there. Each one is checked
     /// before the next is made in it, so nothing is made behind such a link either.
     private static func place(for path: String, in home: URL) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
         var folder = home
-        for name in (gameData + "/" + path).split(separator: "/").dropLast() {
+        for name in path.split(separator: "/").dropLast() {
             folder.appendPathComponent(String(name))
             if !fm.fileExists(atPath: folder.path) { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
             try checkInside(folder, home)
@@ -127,7 +138,7 @@ enum SaveSnapshotStore {
         // While a save is put back, the file would be in a folder that is thrown away right after.
         working.lock()
         defer { working.unlock() }
-        try put(file, at: place(for: path, in: home))
+        try put(file, at: place(for: gameData + "/" + path, in: home))
         try shareGameData(path, of: home, copy: copy)
     }
 
@@ -137,7 +148,7 @@ enum SaveSnapshotStore {
         defer { working.unlock() }
         guard let copy = copy() else { return }
         do {
-            let fm = FileManager.default, second = try place(for: path, in: copy)
+            let fm = FileManager.default, second = try place(for: gameData + "/" + path, in: copy)
             // Outside the game's folders, where any name can be the game's own. And always the same one, so what is left
             // when the app is closed halfway makes room for the next try.
             let stage = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-game-data")
@@ -180,16 +191,20 @@ enum SaveSnapshotStore {
             guard values.isDirectory == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
             try fm.copyItem(at: source, to: fresh.appendingPathComponent(name))
         }
+        try detachLinks(in: fresh, copiedFrom: home)   // backups are made without such links, but older ones can have them
         // What the backup left out stays as it is now. A game may keep things in its caches that it can't download again.
         let saveOnly = fm.fileExists(atPath: snapshot.appendingPathComponent(saveOnlyMark).path)
-        for path in notSaved(home: home) where saveOnly || !path.hasPrefix("Library/Caches/") || path == gameData {
-            let current = home.appendingPathComponent(path), kept = fresh.appendingPathComponent(path)
+        for path in (saveOnly ? caches(in: home) : []) + [recordings] + gameDataPlaces(in: home).prefix(1) {
+            let current = home.appendingPathComponent(path)
             guard fm.fileExists(atPath: current.path) else { continue }
-            if fm.fileExists(atPath: kept.path) {
-                guard path == gameData else { continue }
-                try fm.removeItem(at: kept)   // from an older backup. This isn't part of the save, and can have been updated since.
+            let kept = try place(for: path, in: fresh)
+            if fm.fileExists(atPath: kept.path) || isLink(kept) {
+                // From an older backup. Game data isn't part of the save, and what is there now can be newer. An empty folder isn't.
+                var some = false
+                FolderWalk.files(below: current) { _, _ in some = true }
+                guard path == gameData, some else { continue }
+                try fm.removeItem(at: kept)
             }
-            try fm.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.copyItem(at: current, to: kept)
         }
         var movedOld: [String] = []
@@ -224,22 +239,19 @@ enum SaveSnapshotStore {
     static func reset(home: URL) throws {
         working.lock()
         defer { working.unlock() }
-        let kept = gameData.split(separator: "/").map(String.init)
-        for name in roots + ["tmp"] {
-            try clear(home.appendingPathComponent(name), keeping: name == kept[0] ? kept.dropFirst() : [])
-        }
+        let kept = gameDataPlaces(in: home)
+        for name in roots + ["tmp"] { try clear(name, in: home, keeping: kept) }
     }
 
-    /// Empties `folder` except for `path` below it.
-    private static func clear(_ folder: URL, keeping path: ArraySlice<String>) throws {
-        let fm = FileManager.default
+    /// Empties the folder at `path` except for what is in `keeping`.
+    private static func clear(_ path: String, in home: URL, keeping: [String]) throws {
+        let fm = FileManager.default, folder = home.appendingPathComponent(path)
         guard fm.fileExists(atPath: folder.path) else { return }
-        for item in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
-            if item.lastPathComponent != path.first {
-                try fm.removeItem(at: item)
-            } else if path.count > 1 {
-                try clear(item, keeping: path.dropFirst())
-            }
+        for name in try fm.contentsOfDirectory(atPath: folder.path) {
+            let inside = path + "/" + name
+            if keeping.contains(inside) { continue }
+            if keeping.contains(where: { $0.hasPrefix(inside + "/") }) { try clear(inside, in: home, keeping: keeping) }
+            else { try fm.removeItem(at: home.appendingPathComponent(inside)) }
         }
     }
 

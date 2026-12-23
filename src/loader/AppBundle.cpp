@@ -138,7 +138,7 @@ size_t installApp(const std::string& staging, const std::string& container, cons
     const auto isFolder = [home = fs::canonical(container)](const fs::path& place) {
         if (!fs::is_symlink(place)) return fs::is_directory(place);
         std::error_code ec;
-        const std::string to = fs::canonical(place, ec).lexically_relative(home).string();
+        const std::string to = fs::canonical(place, ec).lexically_relative(home).string() + "/";
         return (to.starts_with("Documents/") || to.starts_with("Library/")) && fs::is_directory(place, ec);
     };
     const auto isProgram = [&](const fs::path& entry) { return entry.filename() == appName || (entry.extension() == ".app" && fs::is_directory(entry)); };
