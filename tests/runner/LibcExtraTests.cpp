@@ -531,7 +531,8 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
             events += "[" + x.proc.readCString(x.cpu.r[1]) + "|" + (x.cpu.r[2] ? x.proc.readCString(x.cpu.r[2]) : "") + "|" + (x.cpu.r[3] ? x.proc.readCString(x.cpu.r[3]) : "");
             for (uint32_t k = 0; k < count; ++k) {
                 const uint32_t from = x.mem.read<uint32_t>(a + k * 20 + 12), to = x.mem.read<uint32_t>(a + k * 20 + 16);
-                events += " " + x.proc.readCString(x.mem.read<uint32_t>(a + k * 20)) + "=" + std::string(reinterpret_cast<const char*>(x.mem.host(from)), to - from);
+                const uint32_t space = x.mem.read<uint32_t>(a + k * 20 + 8);
+                events += " " + x.proc.readCString(x.mem.read<uint32_t>(a + k * 20)) + (space ? "{" + x.proc.readCString(space) + "}" : "") + "=" + std::string(reinterpret_cast<const char*>(x.mem.host(from)), to - from);
             }
             events += "]";
         }));
@@ -539,6 +540,9 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         check(sax("<a xmlns='urn:1'><b xmlns='urn:2'><i/></b><c/><d xmlns=''/></a>") == 0 && events == "[a||urn:1][b||urn:2][i||urn:2][c||urn:1][d||]" && !c.missing,
               "a namespace ends with the element that declares it, and xmlns=\"\" takes it away");
         m.write<uint32_t>(handler + 30 * 4, hook("sax2 end", [&](Ctx& x) { events += "[/" + x.proc.readCString(x.cpu.r[1]) + "|" + (x.cpu.r[3] ? x.proc.readCString(x.cpu.r[3]) : "") + "]"; }));
+        const std::string builtIn = "http://www.w3.org/XML/1998/namespace";
+        check(sax("<r xmlns:p='u' xml:lang='en' p:a='1' b='2'><xml:a/></r>") == 0 && events == "[r|| lang{" + builtIn + "}=en a{u}=1 b=2][a|xml|" + builtIn + "][/a|" + builtIn + "][/r|]" && !c.missing,
+              "the prefix xml has its namespace without a declaration");
         m.write<uint32_t>(handler + 29 * 4, 0);
         check(sax("<a xmlns='urn:1'><b xmlns='urn:2'/></a>") == 0 && events == "[/b|urn:2][/a|urn:1]" && !c.missing, "also for a handler that only wants the ends");
         m.write<uint32_t>(handler + 30 * 4, 0);
@@ -708,6 +712,24 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
             for (const auto& [name, value] : {std::pair{":x", "9"}, {"y", "8"}, {"z:", "7"}}) c.u("_xmlSetProp", {lone, c.text(name), c.text(value)});
             apart = apart && written(lone) == "<r xmlns=\"d\" :x=\"9\" y=\"8\" z:=\"7\"/>";
             check(apart && c.u("_xmlSearchNs", {many, child, c.text("xml")}) == m.read<uint32_t>(many + 52) && !c.missing, "attributes of the same name in different namespaces are told apart");
+            // The other prefix of the same address: the attribute has that one then.
+            const uint32_t two = c.u("_xmlParseDoc", {c.text("<r xmlns:p='u' xmlns:q='u' p:id='1'/>")});
+            c.u("_xmlSetProp", {rootOf(two), c.text("q:id"), c.text("2")});
+            check(written(rootOf(two)) == "<r xmlns:p=\"u\" xmlns:q=\"u\" q:id=\"2\"/>" && !c.missing, "an attribute that is set again gets the prefix that it is set with");
+            // An element that is in no document yet knows xml:lang too, and so does one in it.
+            const uint32_t loose = c.u("_xmlNewNode", {0, c.text("r")}), inside = c.u("_xmlNewChild", {loose, 0, c.text("c"), 0}), address = c.text(xmlSpace);
+            const auto lang = [&](uint32_t node) { const uint32_t v = c.u("_xmlGetNsProp", {node, c.text("lang"), address}); return v ? p.readCString(v) : std::string("none"); };
+            c.u("_xmlSetProp", {inside, c.text("xml:lang"), c.text("de")});
+            for (const char* value : {"fr", "en"}) c.u("_xmlSetProp", {loose, c.text("xml:lang"), c.text(value)});
+            bool known = written(loose) == "<r xml:lang=\"en\"><c xml:lang=\"de\"/></r>" && lang(loose) == "en" && lang(inside) == "de" &&
+                         m.read<uint32_t>(loose + 48) && !m.read<uint32_t>(m.read<uint32_t>(loose + 48));   // kept by the element, once
+            const uint32_t home = c.u("_xmlNewDoc", {c.text("1.0")});
+            c.u("_xmlDocSetRootElement", {home, loose});
+            known = known && lang(loose) == "en" && c.u("_xmlSetProp", {loose, c.text("xml:lang"), c.text("it")}) && written(loose) == "<r xml:lang=\"it\"><c xml:lang=\"de\"/></r>" && lang(loose) == "it";
+            // By its address it is the same one as by its prefix, and the document's.
+            known = known && c.u("_xmlSearchNsByHref", {home, loose, address}) == m.read<uint32_t>(home + 52) && m.read<uint32_t>(home + 52) == c.u("_xmlSearchNs", {home, loose, c.text("xml")}) &&
+                    c.u("_xmlSearchNsByHref", {0, c.u("_xmlNewNode", {0, c.text("r")}), address}) && !c.u("_xmlSearchNsByHref", {0, 0, address});
+            check(known && !c.missing, "xml:lang has its namespace in an element without a document");
             const auto roomLeft = [&] { return p.heap().stats().liveBlocks; };
             const uint32_t plain = c.text("<r><c b='1'/></r>"), spaced = c.text("<r xmlns:p='u'><p:c b='1'/></r>");
             const uint64_t b0 = roomLeft();
@@ -793,7 +815,7 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         };
         check(faults("_memmem", {end, 0x1000, small, 4}) && faults("_memmem", {small, 64, end, 32}) && faults("_uuid_clear", {end}) && faults("_uuid_copy", {small, end}) &&
               faults("_uuid_compare", {end, small}) && faults("_uuid_is_null", {end}) && faults("_memset_pattern8", {small, end + 4, 16}) &&
-              faults("_wcpcpy", {end, c.wide("abcdef")}) && !c.missing,
+              faults("_wcpcpy", {end, c.wide("abcdef")}) && faults("_xmlSAXUserParseMemory", {0xFFFFFF92u, 0, c.text("<r/>"), 4}) && !c.missing,
               "memory past the last address is a guest fault");
         const std::string ws = "SbIwSt11char_traitsIwESaIwEE";
         const uint32_t text = c.mem(4);

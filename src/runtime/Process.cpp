@@ -1418,26 +1418,33 @@ std::string Process::mapPath(const std::string& guestPath) const {
     return p;
 }
 
-// What a link starts with that a game has made with a full path. It means nothing to the file system.
+// What a link starts with that a game has made with a full path. It means nothing to the file system, and nor does one more
+// '/', which a relative target of the game's own gets that starts like that.
 static const std::string kWasFull = ".//";
 std::string Process::linkTarget(const std::string& target, const std::string& link) const {
-    if (target.empty() || target[0] != '/') return target;
+    if (target.empty() || target[0] != '/') return target.starts_with(kWasFull) ? "./" + target.substr(1) : target;
     std::string to = canonVar(hostPath(target));
     for (const std::string* root : {&cfg_.bundlePath, &homePath_})
         if (const std::string start = canonVar(*root); matchesPathPrefix(to, start)) { to = realFolder(*root) + to.substr(start.size()); break; }
     to = fs::path(to).lexically_relative(realFolder(fs::path(link).parent_path())).string();
     return to.empty() ? to : kWasFull + to;
 }
-std::string Process::linkDestination(const std::string& link) const {
-    std::error_code ec;
-    const std::string to = fs::read_symlink(link, ec).string();
-    if (ec || (!to.starts_with('/') && !to.starts_with(kWasFull))) return ec ? std::string() : to;
-    return gameName((fs::path(realFolder(fs::path(link).parent_path())) / to).lexically_normal().string());
+std::string Process::linkDestination(const std::string& link, std::error_code& why) const {
+    std::string to = fs::read_symlink(link, why).string();
+    if (why) return {};
+    if (to.starts_with('/')) return gameName(to);
+    if (!to.starts_with(kWasFull)) return to;
+    if (to.starts_with(kWasFull + "/")) return to.erase(2, 1);
+    // From the link's folder up to one that both are in. A ".." further on can come after a link, and is the game's own.
+    fs::path from = realFolder(fs::path(link).parent_path());
+    for (to.erase(0, kWasFull.size()); to == ".." || to.starts_with("../"); to.erase(0, 3)) from = from.parent_path();
+    return gameName(to.empty() || to == "." ? from.string() : (from / to).string());
 }
 int Process::lookAt(const std::string& guestPath, struct ::stat& out) const {
     const std::string host = hostEntry(guestPath);
     const int result = ::lstat(host.c_str(), &out);
-    if (result == 0 && S_ISLNK(out.st_mode)) out.st_size = off_t(linkDestination(host).size());
+    std::error_code why;
+    if (result == 0 && S_ISLNK(out.st_mode)) out.st_size = off_t(linkDestination(host, why).size());
     return result;
 }
 std::string Process::gameName(const std::string& realPath) const {

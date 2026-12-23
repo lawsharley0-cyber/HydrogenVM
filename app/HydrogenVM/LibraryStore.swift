@@ -370,6 +370,11 @@ final class LibraryStore {
                         report: report
                     )
                 }
+                // Data that came with the game also goes to the game with mods, like an .obb on its own.
+                let app = InstalledApp(info: info), mods = app.modStore
+                for file in info.expansionFiles {
+                    try SaveSnapshotStore.shareGameData("\(info.bundleIdentifier)/\(file)", of: app.homeURL) { mods.moddedSave?.home }
+                }
                 report(stagedSize, "Finished \(name)")
             } catch {
                 message = (error as NSError).localizedDescription

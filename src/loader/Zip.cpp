@@ -186,7 +186,7 @@ size_t ZipReader::extract(const std::string& prefix, const std::string& destDir,
             std::fclose(out);
             throw ZipError("write failed: " + dst.string());
         }
-        std::fclose(out);
+        if (std::fclose(out) != 0) throw ZipError("write failed: " + dst.string());   // the last of it is only written now
         ++n;
     }
     return n;

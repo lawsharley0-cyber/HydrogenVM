@@ -31,6 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL engineSupported;
 /// Why the app can't run (encrypted, 64-bit only, missing executable…), empty when runnable.
 @property (nonatomic, readonly, copy) NSString *problem;
+/// Android: the names of the .obb files that were imported with the game (importAPK).
+@property (nonatomic, readonly, copy) NSArray<NSString *> *expansionFiles;
 @end
 
 /// Set on the GPU drawable layer (an NSValue holding a CGAffineTransform): maps a

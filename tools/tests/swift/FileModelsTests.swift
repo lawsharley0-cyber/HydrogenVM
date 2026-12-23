@@ -1,8 +1,11 @@
 import Foundation
 
+/// The bridge to the engine has the real one.
+enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
+
 /// The rules behind the Files screens: what a file is, which files are saves, sorting, safe changes
-/// and backups. Compiled with FileModels.swift, SaveCatalog.swift, SaveSnapshotStore.swift and
-/// SaveCompression.swift; needs no phone.
+/// and backups. Compiled with FileModels.swift, SaveCatalog.swift, SaveSnapshotStore.swift,
+/// SaveCompression.swift and ConsoleReport.swift; needs no phone.
 @main
 struct FileModelsTests {
     nonisolated(unsafe) static var checks = 0
@@ -139,6 +142,9 @@ struct FileModelsTests {
         try backup.rename(to: "Level 5", of: birds)
         check(SaveBackup.all(of: birds).contains { $0.name == "Level 5" }, "rename a backup")
         check(!SaveCatalog.scan(home: home).contains { $0.item.url.path.contains("SaveBackups") }, "backups are not listed as saves")
+
+        // MARK: A report about a game with many mods
+        check(ConsoleReport(lines: [("line", .info)]).markdown(limit: -200).isEmpty, "a report with no room left for the console leaves it out")
 
         // MARK: An Android game's imported .obb files are part of the game, not of its saves
         let obb = "Library/Caches/sdcard/Android/obb/com.x/main.1.com.x.obb"
@@ -343,12 +349,14 @@ struct FileModelsTests {
         check(dataIn(fresh) == "first" && !fm.fileExists(atPath: freshCopy.path), "and for a game without any data yet, or without mods")
         // Two imports of the same file at once: the game and its copy end up with the same one.
         for turn in 0..<200 {
+            let done = DispatchSemaphore(value: 0)
             DispatchQueue.concurrentPerform(iterations: 2) {
                 let file = root.appendingPathComponent("import-\($0).obb")
-                try? Data("import \($0)".utf8).write(to: file)
-                try? SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh) { freshCopy }
+                try? Data("turn \(turn), import \($0)".utf8).write(to: file)
+                if (try? SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh) { freshCopy }) != nil { done.signal() }
             }
-            check(dataIn(fresh)?.hasPrefix("import ") == true && dataIn(fresh) == dataIn(freshCopy), "imports at the same time come one after the other (turn \(turn))")
+            check((0..<2).allSatisfy { _ in done.wait(timeout: .now()) == .success }, "two imports at the same time both work (turn \(turn))")
+            check(dataIn(fresh)?.hasPrefix("turn \(turn), import ") == true && dataIn(fresh) == dataIn(freshCopy), "and come one after the other (turn \(turn))")
         }
         // Nor does one get lost in the folders of a save that is being put back. It comes when the old data has just been copied
         // for the new folders. The game's caches are copied too, so that there is some time left then.
@@ -368,7 +376,7 @@ struct FileModelsTests {
             var seen = false, over = false
             while !seen, !over {
                 let stage = try fm.contentsOfDirectory(atPath: fresh.path).first { $0.hasPrefix(".restore-") }
-                seen = stage.map { fm.fileExists(atPath: fresh.appendingPathComponent($0 + "/new-" + data).path) } ?? false
+                seen = stage.map { fm.fileExists(atPath: fresh.appendingPathComponent($0 + "/new/" + data).path) } ?? false
                 over = ended.wait(timeout: .now()) == .success
             }
             try SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh)
@@ -390,9 +398,23 @@ struct FileModelsTests {
         let taken = copy.appendingPathComponent(data)
         try fm.removeItem(at: taken)
         try fm.createDirectory(at: taken.appendingPathComponent("its own"), withIntermediateDirectories: true)
-        check(fails { try importData("version 4", also: copy) } && dataIn(played) == "version 3" && fm.fileExists(atPath: taken.appendingPathComponent("its own").path) && !fm.fileExists(atPath: half.path),
-              "an import that fails changes nothing, and leaves nothing")
+        func onlyWithoutMods(_ body: () throws -> Void) -> Bool {
+            do { try body(); return false } catch {
+                guard let trouble = error as? SaveSnapshotStore.NotWithMods else { return false }
+                return trouble.localizedDescription.hasPrefix("The game has this data now, but the game with mods couldn't get it.") && trouble.localizedDescription.contains(trouble.reason.localizedDescription)
+            }
+        }
+        check(onlyWithoutMods { try importData("version 4", also: copy) } && dataIn(played) == "version 4", "what is wrong in the game with mods doesn't keep the data from the game, and is told")
+        check(fm.fileExists(atPath: taken.appendingPathComponent("its own").path) && !fm.fileExists(atPath: half.path), "nothing is lost or left there")
         try fm.removeItem(at: taken)
+        // The other way round nothing has changed yet.
+        let itsPlace = played.appendingPathComponent(data)
+        try importData("version 3", also: copy)
+        try fm.removeItem(at: itsPlace)
+        try fm.createDirectory(at: itsPlace, withIntermediateDirectories: false)
+        check(fails { try importData("version 4", also: copy) } && !onlyWithoutMods { try importData("version 4", also: copy) } && dataIn(copy) == "version 3" && fm.fileExists(atPath: imported.path),
+              "an import that the game can't have changes nothing")
+        try fm.removeItem(at: itsPlace)
         try importData("version 3", also: copy)
         // A game can make the folder a link to where it isn't let in itself.
         let other = root.appendingPathComponent("other-game/Documents")
@@ -403,7 +425,32 @@ struct FileModelsTests {
             defer { try? fm.removeItem(at: folder); try? fm.moveItem(at: aside, to: folder) }
             try fm.createSymbolicLink(at: folder, withDestinationURL: other)
             check(fails { try importData("version 4", also: copy) } && (try? fm.contentsOfDirectory(atPath: other.path))?.isEmpty == true, "game data is never written through a link that leads out of the game's folder")
-            check(dataIn(home == copy ? played : copy) == "version 3" && fm.fileExists(atPath: imported.path), "and when one of the two can't have it, the other one isn't changed")
+            check(home == copy ? dataIn(played) == "version 4" : dataIn(copy) == "version 3" && fm.fileExists(atPath: imported.path), "the game gets its data whatever the one with mods did, and that one only with it")
+        }
+
+        // A game can also keep all of that in another of its own folders, and only have a link to it.
+        let linkedHome = root.appendingPathComponent("card"), card = linkedHome.appendingPathComponent("Documents/card/Android")
+        let progress = card.appendingPathComponent("data/s.dat"), linkedData = linkedHome.appendingPathComponent(data)
+        for folder in ["Documents", "Library/Caches", "tmp"] { try fm.createDirectory(at: linkedHome.appendingPathComponent(folder), withIntermediateDirectories: true) }
+        for (kind, withData) in [(SaveSnapshotStore.Kind.backup, true), (.saveOnly, true), (.backup, false), (.saveOnly, false)] {
+            try? fm.removeItem(at: card)
+            try? fm.removeItem(at: linkedHome.appendingPathComponent("Library/Caches/sdcard"))
+            try fm.createDirectory(at: progress.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(atPath: linkedHome.appendingPathComponent("Library/Caches/sdcard").path, withDestinationPath: "../../Documents/card")
+            try Data("level 1".utf8).write(to: progress)
+            func putData() throws {
+                try fm.createDirectory(at: linkedData.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("game".utf8).write(to: linkedData)
+            }
+            if withData { try putData() }
+            let snapshot = root.appendingPathComponent("card \(kind) \(withData)")
+            try SaveSnapshotStore.create(home: linkedHome, destination: snapshot, kind)
+            if !withData { try putData() }
+            try Data("level 2".utf8).write(to: progress)
+            try SaveSnapshotStore.restore(snapshot: snapshot, home: linkedHome)
+            check((try? String(contentsOf: progress, encoding: .utf8)) == "level 1" && (try? String(contentsOf: linkedData, encoding: .utf8)) == "game" &&
+                  (try? fm.destinationOfSymbolicLink(atPath: linkedHome.appendingPathComponent("Library/Caches/sdcard").path)) == "../../Documents/card",
+                  "a save with a link from one of its folders to another can be put back (\(kind), \(withData))")
         }
 
         print("file model tests passed: \(checks) checks")

@@ -969,10 +969,10 @@ bool fm_symlink(Ctx& x, id, SEL, id path, id dest, GuestPtr err) {
     return true;
 }
 id fm_destOfSymlink(Ctx& x, id, SEL, id path, GuestPtr err) {
-    const std::string link = entry(x, path, false), to = x.proc.linkDestination(link);
-    if (!to.empty()) return makeString(x, to);
-    struct stat st;
-    ErrorOut::posix(x, err, ::lstat(link.c_str(), &st) == 0 ? EINVAL : errno, link);
+    std::error_code why;
+    const std::string link = entry(x, path, false), to = x.proc.linkDestination(link, why);
+    if (!why) return makeString(x, to);
+    ErrorOut::posix(x, err, why.value(), link);
     return 0;
 }
 id fm_contents(Ctx& x, id, SEL, id path, GuestPtr err) {

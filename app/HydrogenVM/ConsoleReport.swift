@@ -64,7 +64,7 @@ struct ConsoleReport {
             return out
         }
         out += "### Last lines\n```\n" + tail.joined(separator: "\n") + "\n```\n"
-        return String(out.prefix(limit))
+        return String(out.prefix(max(0, limit)))   // what comes before it can have used up all the room
     }
 
     // MARK: - Classification

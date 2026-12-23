@@ -44,6 +44,7 @@ jobs:
           xcrun swiftc -swift-version 6 -o build/file-editor/file-model-tests \
             app/HydrogenVM/FileModels.swift app/HydrogenVM/SaveCatalog.swift \
             app/HydrogenVM/SaveSnapshotStore.swift app/HydrogenVM/SaveCompression.swift \
+            app/HydrogenVM/ConsoleReport.swift \
             tools/tests/swift/FileModelsTests.swift -lz
           set -o pipefail
           build/file-editor/file-model-tests 2>&1 | tee build/file-editor/file-models.log

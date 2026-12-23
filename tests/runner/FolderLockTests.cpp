@@ -522,12 +522,25 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
             std::memset(p.mem().host(room), 0, 1024);
             return all && call("_readlink", {t(at), room, 4}) == 4 && p.readCString(room) == to.substr(0, 4) && p.mem().read<uint32_t>(room + 4) == 0;
         };
-        for (const std::string to : {"../save.dat", "./b/../../save.dat", "none/yet"}) {
+        for (const std::string to : {"../save.dat", "./b/../../save.dat", ".//../save.dat", ".///../save.dat", "none/yet"}) {
             fs::remove(home / "Documents/a/way", ec);
             rt.send(cpu, files, "createSymbolicLinkAtPath:withDestinationPath:error:", {s(docs + "a/way"), s(to), 0});
             told = told && answers(docs + "a/way", to) && read(docs + "a/way") == (to == "none/yet" ? "" : "mine");
         }
         told = told && answers(docs + "a/kept", docs + "save.dat") && answers(docs + "data", p.guestBundlePath() + "/data");
+        // A full one stays as it is too. ".." after a link is the folder above where that leads.
+        put(home / "Library/Deep/x.dat", "deep");
+        turnTo("../Library/Deep/in");
+        for (const auto& [to, text] : {std::pair{docs + "turn/../x.dat", "deep"}, {docs + "a/./x.dat", "in a"}, {docs + "a", ""}, {gh + "/Documents", ""}, {gh, ""}, {gh + "/Library/Deep/x.dat", "deep"}}) {
+            fs::remove(home / "Documents/a/way", ec);
+            told = told && link(to, docs + "a/way") == 0 && answers(docs + "a/way", to) && (!*text || read(docs + "a/way") == text);
+        }
+        const auto errorAt = [&](const std::string& at) { return int32_t(call("_readlink", {t(at), room, 1024})) == -1 ? p.mem().read<uint32_t>(p.currentThread().errnoAddr) : 0; };
+        told = told && call("_readlink", {t(docs + "a/way"), room, 0}) == 0 && errorAt(docs + "none") == 2 && errorAt(docs + "save.dat") == 22 && errorAt(docs + "save.dat/x") == 20;
+        for (const auto& [name, code] : {std::pair{"none", 4u}, {"save.dat", 512u}}) {   // NSFileNoSuchFileError, NSFileWriteUnknownError
+            const uint32_t nothing = uint32_t(rt.send(cpu, files, "destinationOfSymbolicLinkAtPath:error:", {s(docs + name), room}));
+            told = told && !nothing && uint32_t(rt.send(cpu, p.mem().read<uint32_t>(room), "code")) == code;
+        }
         // The same in a folder that is reached through a link and is really somewhere else.
         link("a/b", docs + "short");
         for (const char* name : {"short/one", "short/two"}) {
@@ -536,10 +549,11 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
             const uint32_t to = uint32_t(rt.send(cpu, files, "destinationOfSymbolicLinkAtPath:error:", {s(docs + name), 0}));
             told = told && read(docs + name) == "mine" && to && Foundation::utf8(x, to) == docs + "save.dat";
         }
+        check(told && !missing, "a game reads its links as it made them");
         fs::create_directories(root / "moved", ec);
         fs::copy(home / "Documents", root / "moved/Documents", fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
         put(root / "moved/Documents/save.dat", "copy");
-        check(told && get(root / "moved/Documents/a/kept") == "copy", "a link made with NSFileManager leads to the same file after the folder has moved");
+        check(get(root / "moved/Documents/a/kept") == "copy", "a link made with NSFileManager leads to the same file after the folder has moved");
 
         // A game that clears everything it can, its home included, can save again.
         const bool stays = int32_t(call("_rename", {t(gh), t(p.guestBundlePath() + "/home")})) == -1 &&
@@ -556,6 +570,21 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         fs::remove(home, ec);
         check(kept && again && through.empty() && contents(other) == before,
               "folder lock: the home can be emptied, without the player's backups in it, and made again, but not moved away or swapped for a link");
+    }
+    {   // Linux takes no buffer without room for the answer.
+        ProcessConfig cfg;
+        cfg.homePath = (root / "android").string();
+        cfg.bundlePath = bundle.string();
+        cfg.androidLib = (bundle / "lib/libgame.so").string();
+        put(root / "android/Documents/save.dat", "mine");
+        fs::create_symlink("save.dat", root / "android/Documents/link", ec);
+        Process p(cfg);
+        auto& cpu = p.mainThread().cpu;
+        cpu.r[CPU::kSP] = p.heap().allocZeroed(65536) + 65536 - 256;
+        if (!p.currentThread().errnoAddr) p.currentThread().errnoAddr = p.heap().allocZeroed(4);
+        const uint32_t link = p.allocCString(p.guestHomePath() + "/Documents/link"), room = p.heap().allocZeroed(64);
+        const auto readlink = [&](uint32_t size) { return int32_t(p.callGuest(cpu, p.lookupSymbol("_readlink").value_or(0), {link, room, size})); };
+        check(readlink(64) == 8 && p.readCString(room) == "save.dat" && readlink(0) == -1 && p.mem().read<uint32_t>(p.currentThread().errnoAddr) == 22, "readlink without room is an error for an Android game");
     }
     // Its home and its program's folder aren't the game's to take away or to replace. With a link to another game's folder in
     // their place, that one would be taken for its own at the next start.

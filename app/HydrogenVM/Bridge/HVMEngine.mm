@@ -73,6 +73,9 @@ static NSString *str(const std::string &s) {
         _engine = str(a.engine);
         _engineSupported = a.engineSupport == "driver";
         _problem = str(a.problem);
+        NSMutableArray<NSString *> *files = [NSMutableArray array];
+        for (const auto &file : a.expansionFiles) [files addObject:str(file)];
+        _expansionFiles = [files copy];
     }
     return self;
 }

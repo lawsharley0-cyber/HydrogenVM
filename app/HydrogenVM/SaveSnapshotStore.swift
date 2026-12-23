@@ -96,9 +96,9 @@ enum SaveSnapshotStore {
         guard folder.resolvingSymlinksInPath().path.hasPrefix(home.resolvingSymlinksInPath().path + "/")
         else { throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: folder.path]) }
     }
-    /// The folder that the game data at `path` belongs in, made if it isn't there. Each one on the way is checked before
-    /// the next is made in it, so nothing is made behind such a link either.
-    private static func folder(for path: String, in home: URL) throws -> URL {
+    /// Where the game data at `path` belongs. The folders on the way are made if they aren't there. Each one is checked
+    /// before the next is made in it, so nothing is made behind such a link either.
+    private static func place(for path: String, in home: URL) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
         var folder = home
@@ -107,29 +107,43 @@ enum SaveSnapshotStore {
             if !fm.fileExists(atPath: folder.path) { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
             try checkInside(folder, home)
         }
-        return folder
+        return folder.appendingPathComponent((path as NSString).lastPathComponent)
+    }
+
+    /// The game has the imported file, but the same game with mods, which has a save of its own, doesn't.
+    struct NotWithMods: LocalizedError {
+        let reason: Error
+        var errorDescription: String? {
+            "The game has this data now, but the game with mods couldn't get it. Import it again, or choose Start Over on its Mods page. (\(reason.localizedDescription))"
+        }
     }
 
     /// Moves an imported file to `path` in a game's data, and a copy into the data of the game with mods (`copy`), if it has
-    /// a save of its own. When that one can't have it, for example without room, the first isn't changed either. `copy` is only
-    /// asked when it is this import's turn: an import can wait long, and Start Over gives the game with mods a new save.
+    /// a save of its own. The game itself never misses out for something that is wrong there. `copy` is only asked when it
+    /// is this import's turn: an import can wait long, and Start Over gives the game with mods a new save.
     static func importGameData(_ file: URL, to path: String, home: URL, copy: () -> URL? = { nil }) throws {
         // While a save is put back, the file would be in a folder that is thrown away right after.
         working.lock()
         defer { working.unlock() }
-        let fm = FileManager.default, name = (path as NSString).lastPathComponent
-        let place = try folder(for: path, in: home).appendingPathComponent(name)
-        if let copy = copy() {
-            let second = try folder(for: path, in: copy).appendingPathComponent(name)
+        try put(file, at: place(for: path, in: home))
+        try shareGameData(path, of: home, copy: copy)
+    }
+
+    /// Gives the game with mods a copy of what the game has at `path` in its data.
+    static func shareGameData(_ path: String, of home: URL, copy: () -> URL?) throws {
+        working.lock()
+        defer { working.unlock() }
+        guard let copy = copy() else { return }
+        do {
+            let fm = FileManager.default, second = try place(for: path, in: copy)
             // Outside the game's folders, where any name can be the game's own. And always the same one, so what is left
             // when the app is closed halfway makes room for the next try.
             let stage = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-game-data")
             try? fm.removeItem(at: stage)
             defer { try? fm.removeItem(at: stage) }
-            try fm.copyItem(at: file, to: stage)
+            try fm.copyItem(at: home.appendingPathComponent(gameData + "/" + path), to: stage)
             try put(stage, at: second)
-        }
-        try put(file, at: place)
+        } catch { throw NotWithMods(reason: error) }
     }
 
     /// Copies `path`. What is left out is never copied, so nothing has to be removed again afterwards.
@@ -155,16 +169,19 @@ enum SaveSnapshotStore {
         try fm.createDirectory(at: stage, withIntermediateDirectories: false)
         var preserveRecovery = false
         defer { if !preserveRecovery { try? fm.removeItem(at: stage) } }
+        // Under their own names, so that a link from one folder to the other leads there while they are in here too.
+        let fresh = stage.appendingPathComponent("new"), old = stage.appendingPathComponent("old")
+        for folder in [fresh, old] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
         for name in roots {
             let source = snapshot.appendingPathComponent(name)
             let values = try source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isDirectory == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
-            try fm.copyItem(at: source, to: stage.appendingPathComponent("new-" + name))
+            try fm.copyItem(at: source, to: fresh.appendingPathComponent(name))
         }
         // What the backup left out stays as it is now. A game may keep things in its caches that it can't download again.
         let saveOnly = fm.fileExists(atPath: snapshot.appendingPathComponent(saveOnlyMark).path)
         for path in notSaved(home: home) where saveOnly || !path.hasPrefix("Library/Caches/") || path == gameData {
-            let current = home.appendingPathComponent(path), kept = stage.appendingPathComponent("new-" + path)
+            let current = home.appendingPathComponent(path), kept = fresh.appendingPathComponent(path)
             guard fm.fileExists(atPath: current.path), !fm.fileExists(atPath: kept.path) else { continue }
             try fm.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.copyItem(at: current, to: kept)
@@ -175,10 +192,10 @@ enum SaveSnapshotStore {
             for name in roots {
                 let target = home.appendingPathComponent(name)
                 if fm.fileExists(atPath: target.path) {
-                    try fm.moveItem(at: target, to: stage.appendingPathComponent("old-" + name))
+                    try fm.moveItem(at: target, to: old.appendingPathComponent(name))
                     movedOld.append(name)
                 }
-                try fm.moveItem(at: stage.appendingPathComponent("new-" + name), to: target)
+                try fm.moveItem(at: fresh.appendingPathComponent(name), to: target)
                 installed.append(name)
             }
         } catch {
@@ -186,7 +203,7 @@ enum SaveSnapshotStore {
             do {
                 for name in installed.reversed() { try fm.removeItem(at: home.appendingPathComponent(name)) }
                 for name in movedOld.reversed() {
-                    try fm.moveItem(at: stage.appendingPathComponent("old-" + name), to: home.appendingPathComponent(name))
+                    try fm.moveItem(at: old.appendingPathComponent(name), to: home.appendingPathComponent(name))
                 }
             } catch {
                 preserveRecovery = true

@@ -5,6 +5,7 @@
 #include "Zip.hpp"
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <set>
 #include <vector>
 
@@ -126,6 +127,36 @@ AppInfo readBundle(const std::string& appPath) {
     return info;
 }
 
+size_t installApp(const std::string& staging, const std::string& container, const std::string& appName, bool replace) {
+    const auto entries = [](const fs::path& folder) {   // a list, because what is in the folder changes meanwhile
+        std::vector<fs::path> all;
+        for (const auto& entry : fs::directory_iterator(folder)) all.push_back(entry.path());
+        return all;
+    };
+    size_t files = 0;
+    const std::function<void(const fs::path&, const fs::path&)> moveIn = [&](const fs::path& from, const fs::path& to) {
+        for (const auto& entry : entries(from)) {
+            if (from == staging && entry.filename() == appName) continue;
+            const fs::path place = to / entry.filename();
+            const auto there = fs::symlink_status(place);
+            const bool folder = fs::is_directory(fs::symlink_status(entry));
+            if (fs::exists(there) && !(folder && fs::is_directory(there))) {
+                if (!replace) continue;
+                if (folder) fs::remove(place);   // a file, or a link of the app's own. A link is not followed.
+            }
+            if (folder) fs::create_directory(place), moveIn(entry, place);
+            else fs::rename(entry, place), ++files;
+        }
+    };
+    fs::create_directories(container);
+    moveIn(staging, container);
+    // An update can have another name.
+    for (const auto& entry : entries(container))
+        if (entry.filename() == appName || (entry.extension() == ".app" && fs::is_directory(entry))) fs::rename(entry, fs::path(staging) / (entry.filename().string() + ".old"));
+    fs::rename(fs::path(staging) / appName, fs::path(container) / appName);
+    return files;
+}
+
 AppInfo importIpa(const std::string& ipaPath, const std::string& appsRoot) {
     ZipReader zip(ipaPath);
     std::string appDir;   // "Payload/Foo.app/"
@@ -155,28 +186,20 @@ AppInfo importIpa(const std::string& ipaPath, const std::string& appsRoot) {
     const fs::path staging = fs::path(appsRoot) / (bundleId + ".importing");
     std::error_code ec;
     fs::remove_all(staging, ec);
+    struct Cleaner {   // also after an error
+        const fs::path& folder;
+        ~Cleaner() { std::error_code ec; fs::remove_all(folder, ec); }
+    } cleaner{staging};
     fs::create_directories(staging / appName);
     zip.extract(appDir, (staging / appName).string());
     // Bundled iTunesMetadata / artwork are outside Payload; ignore them.
-    // Re-importing an app (an update) replaces the bundle but must keep the app's data
-    // (Documents/, Library/, tmp/) so saves and preferences survive the update.
-    if (fs::is_directory(container, ec)) {
-        std::vector<fs::path> keep;
-        for (const auto& entry : fs::directory_iterator(container, ec)) {
-            const std::string name = entry.path().filename().string();
-            if (entry.is_directory(ec) && name.size() > 4 && name.compare(name.size() - 4, 4, ".app") == 0) continue;
-            keep.push_back(entry.path());
-        }
-        for (const auto& p : keep) fs::rename(p, staging / p.filename(), ec);
-    }
     // An IPA made from an installed app with its data ("with data" / cache-inclusive IPAs, as
     // IPA Installer and backup tools write them) carries the app's sandbox next to Payload/ as
     // Container/ (Container/Library/Caches/..., Container/Documents/...). It goes into the app's
     // home the way it was on the device. Files the app already has here (saves kept from an
     // earlier install) are not overwritten.
-    const size_t restored = zip.extract("Container/", staging.string(), /*overwrite=*/false);
-    fs::remove_all(container, ec);
-    fs::rename(staging, container);
+    zip.extract("Container/", staging.string(), /*overwrite=*/false);
+    const size_t restored = installApp(staging.string(), container.string(), appName, false);
     AppInfo info = readBundle((container / appName).string());
     info.restoredDataFiles = restored;
     return info;

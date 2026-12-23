@@ -532,12 +532,17 @@ GuestPtr lx_newNs(Ctx& x, GuestPtr node, GuestPtr href, GuestPtr prefix) {
     return ns;
 }
 // The namespace of xml:space and xml:lang. No element declares it; it is the document's (xmlDoc.oldNs, +52).
+const char kXmlSpace[] = "http://www.w3.org/XML/1998/namespace";   // what the prefix "xml" stands for, always
+uint32_t lx_newXmlNs(Ctx& x, uint32_t node) {
+    const uint32_t ns = lx_newNs(x, node, 0, 0);
+    x.mem.write<uint32_t>(ns + 8, lx_strdupStr(x, kXmlSpace));
+    x.mem.write<uint32_t>(ns + 12, lx_strdupStr(x, "xml"));
+    return ns;
+}
 GuestPtr lx_xmlNs(Ctx& x, uint32_t doc) {
     uint32_t ns = x.mem.read<uint32_t>(doc + 52);
     if (!ns) {
-        ns = lx_newNs(x, 0, 0, 0);
-        x.mem.write<uint32_t>(ns + 8, lx_strdupStr(x, "http://www.w3.org/XML/1998/namespace"));
-        x.mem.write<uint32_t>(ns + 12, lx_strdupStr(x, "xml"));
+        ns = lx_newXmlNs(x, 0);
         x.mem.write<uint32_t>(doc + 52, ns);
     }
     return ns;
@@ -616,10 +621,8 @@ void lx_setTreeDoc(Ctx& x, GuestPtr tree, GuestPtr doc) {
 }
 void lx_setNs(Ctx& x, GuestPtr node, GuestPtr ns) { if (node) x.mem.write<uint32_t>(node + 36, ns); }
 uint32_t lx_findNs(Ctx& x, uint32_t node, const std::string& want) {
-    if (want == "xml") {
-        const uint32_t doc = node ? x.mem.read<uint32_t>(node + 32) : 0;
-        return doc ? lx_xmlNs(x, doc) : 0;
-    }
+    const uint32_t doc = node ? x.mem.read<uint32_t>(node + 32) : 0;
+    if (want == "xml" && doc) return lx_xmlNs(x, doc);
     for (uint32_t n = node; n; n = x.mem.read<uint32_t>(n + 20)) {
         for (uint32_t ns = x.mem.read<uint32_t>(n + 48); ns; ns = x.mem.read<uint32_t>(ns)) {
             const uint32_t pf = x.mem.read<uint32_t>(ns + 12);
@@ -627,12 +630,14 @@ uint32_t lx_findNs(Ctx& x, uint32_t node, const std::string& want) {
             if (have == want) return ns;
         }
     }
-    return 0;
+    // An element that is in no document yet keeps it itself, as in libxml2.
+    return want == "xml" && node && x.mem.read<uint32_t>(node + 4) == 1 ? lx_newXmlNs(x, node) : 0;
 }
 GuestPtr lx_searchNs(Ctx& x, GuestPtr, GuestPtr node, GuestPtr prefix) { return lx_findNs(x, node, prefix ? x.proc.readCString(prefix) : ""); }
 GuestPtr lx_searchNsByHref(Ctx& x, GuestPtr, GuestPtr node, GuestPtr href) {
     if (!href) return 0;
     const std::string want = x.proc.readCString(href);
+    if (want == kXmlSpace) return lx_findNs(x, node, "xml");
     for (uint32_t n = node; n; n = x.mem.read<uint32_t>(n + 20)) {
         for (uint32_t ns = x.mem.read<uint32_t>(n + 48); ns; ns = x.mem.read<uint32_t>(ns)) {
             const uint32_t hr = x.mem.read<uint32_t>(ns + 8);
@@ -952,6 +957,7 @@ struct XmlTag { std::string name; std::vector<std::pair<std::string, std::string
 class SaxCalls {
 public:
     SaxCalls(Ctx& x, GuestPtr handler, GuestPtr user) : x_(x), handler_(handler), user_(user) {
+        if (handler) hostSpan(x, handler, 32 * 4);   // all of the table has to be in the game's memory
         // libxml2 uses the namespace callbacks when the handler says it is version 2 and has them.
         names_ = field(27) == 0xDEEDBEAF && (field(29) || field(30) || (!field(14) && !field(15)));
     }
@@ -1031,7 +1037,11 @@ private:
     // One callback's names and values, laid out in one block of guest memory that is used again for the next.
     void begin() { bytes_.clear(); lists_.clear(); }
     size_t text(const std::string& v) { const size_t a = bytes_.size(); bytes_.append(v); bytes_ += '\0'; return a; }
-    size_t uriText(const std::string& prefix) { const auto it = uris_.find(prefix); return it == uris_.end() || it->second.empty() ? kNone : text(it->second); }
+    size_t uriText(const std::string& prefix) {
+        if (prefix == "xml") return text(kXmlSpace);
+        const auto it = uris_.find(prefix);
+        return it == uris_.end() || it->second.empty() ? kNone : text(it->second);
+    }
     size_t pointers(size_t n) { const size_t a = lists_.size(); lists_.resize(a + n, kNone); return a; }
     void point(size_t slot, size_t textAt) { lists_[slot] = textAt; }
     bool commit() {
@@ -1170,6 +1180,7 @@ GuestPtr lx_setProp(Ctx& x, GuestPtr node, GuestPtr name, GuestPtr value) {
         if ((ns = lx_findNs(x, node, local.substr(0, colon)))) local.erase(0, colon + 1);
     if (const uint32_t a = lx_findProp(x, node, local, ns ? x.mem.read<uint32_t>(ns + 8) : 0)) {
         lx_setText(x, a, value ? x.proc.readCString(value) : "");
+        x.mem.write<uint32_t>(a + 36, ns);   // the same address can have two prefixes
         return a;
     }
     const uint32_t a = lx_addProp(x, node, local, value);
