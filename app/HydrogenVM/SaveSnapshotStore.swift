@@ -31,11 +31,11 @@ enum SaveSnapshotStore {
     /// backup and survive a restore and a reset.
     private static let gameData = "Library/Caches/sdcard/Android/obb"
     /// Where `home` has them: there, and in the folder that this really is, if the game keeps its card in another of its
-    /// folders and has a link to that. Nowhere if the last folder itself is a link: then the game keeps them with its save,
-    /// and they are saved, put back and cleared with it.
+    /// folders and has a link to that. Nowhere if it has none, or if the last folder itself is a link: then the game keeps
+    /// them with its save, and they are saved, put back and cleared with it.
     private static func gameDataPlaces(in home: URL) -> [String] {
         let folder = home.appendingPathComponent(gameData)
-        guard !isLink(folder), let real = FolderWalk.path(of: folder.resolvingSymlinksInPath(), below: home) else { return [] }
+        guard FileManager.default.fileExists(atPath: folder.path), !isLink(folder), let real = FolderWalk.path(of: folder.resolvingSymlinksInPath(), below: home) else { return [] }
         return real == gameData ? [gameData] : [gameData, real]
     }
     private static func isLink(_ url: URL) -> Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil }
@@ -196,7 +196,8 @@ enum SaveSnapshotStore {
         let saveOnly = fm.fileExists(atPath: snapshot.appendingPathComponent(saveOnlyMark).path)
         for path in (saveOnly ? caches(in: home) : []) + [recordings] + gameDataPlaces(in: home).prefix(1) {
             let current = home.appendingPathComponent(path)
-            guard fm.fileExists(atPath: current.path) else { continue }
+            // Not where a link that the game made leads to another game's.
+            guard fm.fileExists(atPath: current.path), (try? checkInside(current.deletingLastPathComponent(), home)) != nil else { continue }
             let kept = try place(for: path, in: fresh)
             if fm.fileExists(atPath: kept.path) || isLink(kept) {
                 // From an older backup. Game data isn't part of the save, and what is there now can be newer. An empty folder isn't.
@@ -212,7 +213,7 @@ enum SaveSnapshotStore {
         do {
             for name in roots {
                 let target = home.appendingPathComponent(name)
-                if fm.fileExists(atPath: target.path) {
+                if fm.fileExists(atPath: target.path) || isLink(target) {
                     try fm.moveItem(at: target, to: old.appendingPathComponent(name))
                     movedOld.append(name)
                 }
@@ -243,14 +244,21 @@ enum SaveSnapshotStore {
         for name in roots + ["tmp"] { try clear(name, in: home, keeping: kept) }
     }
 
-    /// Empties the folder at `path` except for what is in `keeping`.
+    /// Empties the folder at `path` except for what is in `keeping`. Where a game has put a link in a folder's place, it is
+    /// not gone through, as it can lead to another game. It stays if it leads to what is kept, else it goes.
     private static func clear(_ path: String, in home: URL, keeping: [String]) throws {
         let fm = FileManager.default, folder = home.appendingPathComponent(path)
+        func leadsToKept(_ path: String) -> Bool { keeping.contains { $0.hasPrefix(path + "/") } }
+        if isLink(folder) {
+            let real = FolderWalk.path(of: folder.resolvingSymlinksInPath(), below: home)
+            if real.map(leadsToKept) != true { try fm.removeItem(at: folder) }
+            return
+        }
         guard fm.fileExists(atPath: folder.path) else { return }
         for name in try fm.contentsOfDirectory(atPath: folder.path) {
             let inside = path + "/" + name
             if keeping.contains(inside) { continue }
-            if keeping.contains(where: { $0.hasPrefix(inside + "/") }) { try clear(inside, in: home, keeping: keeping) }
+            if leadsToKept(inside) || isLink(home.appendingPathComponent(inside)) { try clear(inside, in: home, keeping: keeping) }
             else { try fm.removeItem(at: home.appendingPathComponent(inside)) }
         }
     }

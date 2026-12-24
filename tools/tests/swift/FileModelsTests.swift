@@ -521,6 +521,49 @@ struct FileModelsTests {
         try importData("a folder", also: inSave)
         try early.restore(to: save)
         check(dataIn(inSave) == "a folder", "a link that leads nowhere doesn't take the place of the data")
+        // Where a game has put a link in the place of one of its folders. It can lead to another game, or nowhere.
+        func at(_ path: String) -> URL { root.appendingPathComponent("swapped/" + path) }
+        func fill(_ path: String, _ text: String = "x") throws {
+            try fm.createDirectory(at: at(path).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: at(path))
+        }
+        func link(_ path: String, to target: String) throws {
+            try fm.createDirectory(at: at(path).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(atPath: at(path).path, withDestinationPath: target)
+        }
+        func holds(_ path: String) -> String? { try? String(contentsOf: at(path), encoding: .utf8) }
+        func isThere(_ path: String) -> Bool { (try? fm.attributesOfItem(atPath: at(path).path)) != nil }
+        for folder in ["Documents", "Library", "tmp"] {
+            try fill("other/\(folder)/Caches/theirs.dat", "theirs")
+            for name in ["Documents", "Library", "tmp"] { try fill("\(folder) game/\(name)/mine.dat") }
+            try fm.removeItem(at: at("\(folder) game/\(folder)"))
+            try link("\(folder) game/\(folder)", to: "../other/\(folder)")
+            try SaveSnapshotStore.reset(home: at("\(folder) game"))
+            check(holds("other/\(folder)/Caches/theirs.dat") == "theirs", "clearing a game's save leaves another game's alone, also where its \(folder) is a link to that")
+            check(!isThere("\(folder) game/\(folder)") && !["Documents", "Library", "tmp"].contains { isThere("\(folder) game/\($0)/mine.dat") }, "that link goes, and the rest of its save (\(folder))")
+        }
+        for (name, links) in [("the whole Library", ["Library/Caches/sdcard": "../../Library"]),
+                              ("a link to a link", ["Library/Caches/sdcard": "../../Documents/card", "Documents/card": "../Library"])] {
+            for (path, target) in links { try link("\(name)/\(path)", to: target) }
+            for number in 0..<8 { try fill("\(name)/Library/Caches/\(number)/a.dat") }
+            try fill("\(name)/Library/Android/obb/com.x/main.obb", "game")
+            for path in ["Library/Android/data/s.dat", "Documents/s.dat", "tmp/a.dat"] { try fill("\(name)/\(path)") }
+            try SaveSnapshotStore.reset(home: at(name))
+            check(holds("\(name)/\(data)") == "game", "the game still finds its data after its save was cleared, where its card is \(name)")
+            check(!["Library/Android/data", "Documents/s.dat", "tmp/a.dat", "Library/Caches/0", "Library/Caches/7"].contains { isThere("\(name)/\($0)") }, "and all else is cleared (\(name))")
+            try fm.removeItem(at: at("\(name)/Library/Android"))
+            try SaveSnapshotStore.reset(home: at(name))
+            check(!isThere("\(name)/Library/Caches"), "without data such a link goes too (\(name))")
+        }
+        for folder in ["Documents", "Library"] { try fm.createDirectory(at: at("backup/" + folder), withIntermediateDirectories: true) }
+        try fill("backup/.save-only", "")
+        try fill("backup/Documents/s.dat", "saved")
+        try fill("restored/tmp/a.dat")
+        try link("restored/Documents", to: "nowhere")
+        try link("restored/Library", to: "../other/Library")
+        try SaveSnapshotStore.restore(snapshot: at("backup"), home: at("restored"))
+        check(holds("restored/Documents/s.dat") == "saved", "a backup is put back in the place of a link that leads nowhere")
+        check(!isThere("restored/Library/Caches/theirs.dat") && holds("other/Library/Caches/theirs.dat") == "theirs", "and brings nothing from another game")
 
         print("file model tests passed: \(checks) checks")
     }
