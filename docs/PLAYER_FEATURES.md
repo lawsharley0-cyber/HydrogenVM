@@ -3,7 +3,8 @@
 Written 2026-12-21. What other emulators offer their players, what HydrogenVM already has, and what to
 add next, with the mod loader worked out first. Built since then: automatic save backups and the first
 version of the mod loader (2026-12-22, not yet tried on a phone). Nothing else here is built. Efforts are
-estimates. "Checked" means the code was read, not that the feature was tried.
+estimates. "Checked" means the code was read, not that the feature was tried. Added 2026-12-25: what is
+[agreed for the next version](#agreed-for-the-next-version) and [ten more ideas](#ten-more-ideas).
 
 ## Already in the app
 
@@ -11,6 +12,77 @@ Higher resolution (up to 3x), Fill the screen, Unlock frame rate, game controlle
 on-screen controller, a save editor with a value scanner, hand-made save snapshots with restore and
 export, Home Screen icons, per-game internet switch, stand-ins for some closed game servers, and Test
 All Games. Quick save has engine code (E4) but no button.
+
+## Agreed for the next version
+
+The owner said yes to the first two on 2026-12-25. The third is an open point from the review of #627.
+
+| What | What it does | Good to know |
+|---|---|---|
+| **"Saved 2 minutes ago"** | A game's page and the Library say when the game last wrote its save | Checked: the page shows how many save files there are and when the last backup was made, not when the game saved. `SaveCatalog` already reads the times. It means "the game wrote a file", not "all your progress is in it"; some games write at every start |
+| **A quick check of backups and mods** | Whether saves are safe is known in minutes, not after the 42-minute `editor` check | Measured on 2026-12-25: these tests take about 30 seconds of it. A check of its own would still wait for a free Mac, as `editor` did for over five hours. So run them on Linux as well (they already pass there) and first in every Mac check: the big one had a Mac five hours before `editor`. Letting a check that never got a Mac restart by itself would help too, but changes the "re-run it once" rule in [MERGING.md](MERGING.md) |
+| **Saves that a game moved** | Backups and Reset include them | A game can move its `Library` into another of its folders and leave a link. The progress in there is in no backup, and Reset leaves it. Following the link must never reach `SaveBackups` or the game's program |
+
+## Ten more ideas
+
+From 2026-12-25, chosen because they are fun or bring back something the games once had. None is decided or
+built: the owner picks. The order is a suggestion. The size compares them with each other: *small* stands on its
+own, *medium* reaches into several parts of the engine and the app, *big* needs a trial first.
+
+| # | Idea | What the player gets | Size |
+|---|---|---|---|
+| 1 | **Feel the game** | Crashes and hits buzz again, in the hand and in a controller | small |
+| 2 | **A save for each player** | Family and friends each have their own progress in the same game; also good for a second run | medium |
+| 3 | **Trophy room** | The achievements and high scores that the games already have, collected on one page | medium |
+| 4 | **Save that!** | One tap keeps the last 15 seconds as a video to share | small |
+| 5 | **Time machine** | Pick the date a game sees: Christmas levels in July, or an Advent calendar day by day | small |
+| 6 | **Old phone look** | The game plays inside a drawn old phone, whose round button pauses, with the fine pixel grid of early screens | small |
+| 7 | **Games in your language** | Choose one of the languages a game brings along; later, translate a paused screen | small, then medium |
+| 8 | **The iPad version inside** | Games made for iPhone and iPad bring an iPad version with larger pictures and more room, unused until now | medium |
+| 9 | **On the TV** | The game on the big screen, the phone as the controller | medium |
+| 10 | **Two phones, one game** | Play against a friend in the same room, as in 2010 | big |
+
+What is there already, and the catch:
+
+1. **Feel the game.** Checked: when an iOS game asks for the vibration, `ss_play` finds no sound with that
+   number and does nothing; Android games are told that there is no vibrator. Old iPhones had one fixed buzz, so
+   iOS games can't ask for more. It needs an off switch, and only a real phone can show how it feels.
+2. **A save for each player.** Checked: a game already starts from one folder with its save in another, and mods
+   use that for a save of their own. Android's big data files have to be shared with every save, as they are with
+   the modded one, and deleting a game must say how many saves go with it.
+3. **Trophy room.** Checked: games hand over scores and achievements, and `GameKit.cpp` answers "not signed in"
+   and drops them. Games normally ask first whether the player is signed in, so there has to be a player who exists
+   only on this phone. That can change how a game behaves, so it starts as a switch per game. The games know
+   only short names such as `level10_done`; the titles and pictures were on Apple's servers, so readable names
+   need a list, which an improvement pack could bring. iOS games first: nothing for Google's version is there.
+4. **Save that!** iOS can keep the last 15 seconds and write them to a file; 15 is Apple's limit. The tool for it
+   is ScreenCaptureKit from iOS 27 and ReplayKit on iOS 26. Recording all the time costs some speed and battery, so
+   it is off by default and has to be measured on a phone.
+5. **Time machine.** Checked: iOS games get the date from one function, `guestWallNowNs`, which replays already
+   shift. On Android a few places read the phone's clock directly. A clock that goes back can confuse a game
+   ("last played tomorrow"), so make a backup first, or use a second save (idea 2).
+6. **Old phone look.** The Library already looks like an old Home Screen, and "Integer Pixels" keeps pixels sharp.
+   The frame has to be our own drawing, without Apple's name or logo. The picture gets smaller, so it is a choice
+   per game.
+7. **Games in your language.** Checked: every game is told that the phone is English (about 20 places in the code), and
+   `chooseLanguage` takes the English files. The list can offer the `.lproj` folders of a game; some games keep
+   their languages elsewhere, so it needs "other" too. Translating uses Apple's text recognition and
+   translation, both on the phone. It can't be tried in the simulator, and fancy lettering may not be recognised.
+8. **The iPad version inside.** Checked: a game made for both always starts as on an iPhone (`tabletOnly`), while
+   games made only for iPad already run on an iPad-sized screen. The squarer picture leaves bars on a long phone,
+   text can get small, more pixels cost speed, and the two versions may not understand each other's saves.
+9. **On the TV.** Checked: the game's picture is a view of its own (`EmulatorScreen`), so it can move to a second
+   screen. The finger is then no longer on the picture, so the phone has to show where it is; a real controller is
+   better. AirPlay adds a delay. From iOS 27 an app has to ask for the second screen in a new way.
+10. **Two phones, one game.** Checked: games that look for a nearby player are told that nobody is there
+    (`NSNetServiceBrowser`, `GKSession`), and offline their messages never leave the phone. Apple's Network framework
+    could carry them (Multipeer Connectivity, the older one for nearby devices, is being retired). Plain broadcasts
+    need a special permission from Apple, so both ways in which games find each other have to be rebuilt. It takes
+    two iPhones to test. It gets a switch of its own, off by default, that reaches only the other phone; "Allow
+    internet" stays off.
+
+**Start with 1, 2 and 3.** The first can be felt in every game that asks for it, the second builds on what
+mods already use, and the third is a reason to go back to every old game.
 
 ## What to add, in order
 
@@ -144,7 +216,8 @@ it off brings back the original, and the original save is byte-for-byte unchange
   one leaves alone whatever it left out; a backup the player made has the game's caches, and brings those
   back. A modded copy's own save gets them too, and has a Files & Saves page of its own, opened from the Mods page.
 - **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution. Not researched yet.
-- **Achievements** need a list per game that someone has to write. Not worth it until the library is steady.
+- **New achievements** need a list per game that someone has to write. Not worth it until the library is steady.
+  Bringing back the ones the games already have is number 3 of the ten more ideas.
 
 ## Sources
 
@@ -156,3 +229,16 @@ it off brings back the original, and the original save is byte-for-byte unchange
   [making them](https://www.ppsspp.org/docs/reference/texture-replacement)
 - [Delta on the App Store](https://apps.apple.com/us/app/delta-game-emulator/id1048524688)
 - [Other emulators compared](research/COMPARABLE_PROJECTS.md), the project's own earlier study
+
+For the ten more ideas (read on 2026-12-25):
+
+- Apple: [keeping the last seconds](https://developer.apple.com/documentation/screencapturekit/scclipbufferingoutput)
+  and [its older version](https://developer.apple.com/documentation/replaykit/rpscreenrecorder),
+  [translating on the phone](https://developer.apple.com/documentation/translation/translationsession),
+  [a second screen](https://developer.apple.com/documentation/uikit/presenting-content-on-a-connected-display),
+  [who may send broadcasts](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast),
+  [nearby devices](https://developer.apple.com/documentation/technotes/tn3213-moving-from-multipeer-connectivity-to-network-framework)
+- [Angry Birds Seasons](https://en.wikipedia.org/wiki/Angry_Birds_Seasons) had 25 Christmas levels, one for each day
+- Local play over Wi-Fi or Bluetooth:
+  [Flight Control](https://www.pocketgamer.com/features/top-10-best-multiplayer-iphone-games-2011) and
+  [Real Racing](https://www.iphonelife.com/blog/87/iphoneipod-touch-multiplayer-gaming-bible)

@@ -11,7 +11,7 @@ old plans and handoffs are in [archive/](archive/README.md).
 | Test games on the phone and share the results | [DEVICE_TESTING.md](DEVICE_TESTING.md) |
 | Run games on a Windows or Linux PC | [LOCAL_TESTING.md](LOCAL_TESTING.md) |
 | See how known games are doing | [COMPAT.md](COMPAT.md), then the game's page in [games/](games/) |
-| See ideas for new player features | [PLAYER_FEATURES.md](PLAYER_FEATURES.md) |
+| See what comes next for players, and more ideas | [PLAYER_FEATURES.md](PLAYER_FEATURES.md) |
 
 ## Working on it
 
