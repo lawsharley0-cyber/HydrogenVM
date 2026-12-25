@@ -18,6 +18,7 @@ struct GameDetailView: View {
     @AppStorage private var fastLaunchCache: Bool
     @AppStorage private var softwareRenderer: Bool
     @AppStorage private var virtualControllerEnabled: Bool
+    @State private var modsDetail = "Change pictures, sounds and levels"
     @State private var makingShortcut = false
     @State private var configuringController = false
     @State private var confirmingReset = false
@@ -31,7 +32,7 @@ struct GameDetailView: View {
         self.reinstall = reinstall
         self.delete = delete
         let id = app.info.bundleIdentifier
-        _model = State(initialValue: GameFilesModel(home: app.dataDir, bundle: app.bundleDir))
+        _model = State(initialValue: GameFilesModel(save: app.save, bundle: app.bundleDir))
         _allowInternet = AppStorage(wrappedValue: false, RunModel.internetKey(id))
         _unlockFrameRate = AppStorage(wrappedValue: false, RunModel.unlockFPSKey(id))
         _higherResolution = AppStorage(wrappedValue: false, RunModel.higherResolutionKey(id))
@@ -61,6 +62,7 @@ struct GameDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(FilesMessages(model: model))
         .task { await model.reload(sizes: false) }
+        .onAppear { modsDetail = Self.modsDetail(app.modStore) }
         .sheet(isPresented: $makingShortcut) { AddToHomeScreenSheet(app: app) }
         .sheet(isPresented: $configuringController) {
             VirtualControllerConfigSheet(bundleID: app.info.bundleIdentifier, gameTitle: app.title)
@@ -129,13 +131,26 @@ struct GameDetailView: View {
         return "\(saves) · backed up \(last.created.formatted(.relative(presentation: .named)))"
     }
 
+    private static func modsDetail(_ store: ModStore) -> String {
+        if store.needsRebuild { return "Off: the game changed. Open to switch them on again" }
+        let mods = store.mods, on = mods.filter(\.isOn).count
+        if mods.isEmpty { return "Change pictures, sounds and levels" }
+        return on == 0 ? "\(mods.count) added, all off" : "\(on) of \(mods.count) on"
+    }
+
     private var filesCard: some View {
         GlossCard {
-            NavigationLink(value: LibraryRoute.files(app)) {
+            NavigationLink(value: LibraryRoute.files(app, app.save)) {
                 GlossLinkLabel(title: "Files & Saves", systemImage: "folder", detail: filesDetail)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-files")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.mods(app)) {
+                GlossLinkLabel(title: "Mods", systemImage: "paintbrush", detail: modsDetail)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-mods")
         }
         .padding(.top, 14)
     }
@@ -196,10 +211,10 @@ struct GameDetailView: View {
     }
 
     private func reset(backingUp: Bool) {
-        let home = app.dataDir
+        let save = app.save
         model.perform("Resetting…", done: backingUp ? "Backed up and reset" : "Game reset") {
-            if backingUp { try SaveBackup.create(home: home, label: "Before reset") }
-            try SaveSnapshotStore.reset(home: home)
+            if backingUp { try SaveBackup.create(of: save, label: "Before reset") }
+            try SaveSnapshotStore.reset(home: save.home)
         }
     }
 }

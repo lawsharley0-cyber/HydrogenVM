@@ -38,7 +38,9 @@ policy with no JIT entitlement.
 | `src/runtime/audio/` | Shared PCM/IMA decoding, audio queues, mixing and host-output integration |
 | `src/selftest/SelfTest.*` | Built-in smoke test + speed check (runs on device from the app) |
 | `app/HydrogenVM/HydrogenVMApp.swift`, `LibraryView.swift`, `LibraryStore.swift`, `GameDetailView.swift`, `SettingsView.swift`, `DiagnosticsView.swift`, `RunView.swift` | SwiftUI entry point, installed games and importing, a game's page, settings and device checks, guest viewport/lifecycle |
-| `app/HydrogenVM/GameFilesView.swift`, `FolderView.swift`, `FileModels.swift`, `SaveCatalog.swift` | Files & Saves: backups, saves, folders; what a file is and which files are saves |
+| `app/HydrogenVM/GameFilesView.swift`, `FolderView.swift`, `FileModels.swift`, `SaveCatalog.swift` | Files & Saves: backups (also the automatic ones), saves, folders; what a file is and which files are saves |
+| `app/HydrogenVM/ModPackage.swift`, `ModStore.swift`, `ModsView.swift` | Mods: checking and unpacking a `.zip`, the modded copy of a game with its own save (kept outside the game's folder), the Mods page |
+| `app/HydrogenVM/WhatsNewView.swift` | The What's New page; add an entry with every update players get |
 | `app/HydrogenVM/FileEditors.swift`, `BinaryEditor.swift`, `FileEditorSession.swift`, `SaveFileStore.swift`, `SaveCompression.swift`, `SaveTextCodec.swift`, `SaveConfigLine.swift`, `JSONSaveDocument.swift`, `PlistSaveDocument.swift`, `SQLiteEditStore.swift`, `SaveSnapshotStore.swift` | Buffered save editors, verified persistence, rolling backups and staged snapshot restore |
 | `app/HydrogenVM/Bridge/HVMEngine.h`, `HVMEngine.mm` | Objective-C++ API between the Swift shell and shared C++ runtime |
 | `tests/` | Asm unit tests, C differential tests, runner, benchmark |
@@ -173,7 +175,21 @@ XcodeGen (`cd app && xcodegen`).
 * **Library** — import `.ipa` files (the + button, *Open in…*, or drop them in
   HydrogenVM's folder in the Files app and pull to refresh). Each app is
   extracted to `Documents/Apps/<bundle id>/<Name>.app`; its sandbox
-  (`Documents/`, `Library/`, `tmp/`) sits beside it. Rows show the icon
+  (`Documents/`, `Library/`, `tmp/`) sits beside it. A game reaches those and
+  nothing else of the app's folder: `Process::hostPath` maps every path a game
+  names, and `Process::fenced` turns one that leads to another game, a backup or
+  the mods into a path where nothing exists. It follows links and is asked at
+  every use. HydrogenVM's own code goes through it too when it opens a file in
+  the game's folders, or under a name that the game gives: `Process::writeFile`
+  and `Process::makeFolder` do it themselves, and SQLite gets a file layer of its
+  own (`Sqlite.cpp`) that asks for each file SQLite opens. A call about a name
+  itself (delete, rename, make or read a link) uses `Process::hostEntry`: a game
+  can take its own link away wherever that leads, but not its home or its `.app`
+  folder, where a link to another game's folder would be its own at the next
+  start. `SaveBackups` in the game's home is the player's, so the game can't
+  reach it. It is a check before each call, not a sandbox. The app's folder is
+  `ProcessConfig::containerPath`; on the bench, `hvm run --phone` sets it. Rows
+  show the icon
   (CgBI icons decoded by the engine), version, minimum iOS, and why an app
   can't run (encrypted, 64-bit only, …). Tap a game for its page.
 * **Game page** — Play, Files & Saves, and everything that belongs to one game:

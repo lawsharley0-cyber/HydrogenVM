@@ -1,4 +1,5 @@
 // HydrogenVM — NSValue, NSNumber, CFBoolean.
+#include <algorithm>
 #include <limits>
 #include "Foundation.hpp"
 #include <cmath>
@@ -12,7 +13,13 @@ struct NumberData : ObjC::HostObject {
     double d = 0;
     bool isFloat() const { return type == 'd' || type == 'f'; }
     double asDouble() const { return isFloat() ? d : double(i); }
-    int64_t asInt() const { return isFloat() ? int64_t(d) : i; }
+    // As the phone's processor converts: out of range is the nearest limit, and not-a-number is 0.
+    int64_t asInt() const {
+        if (!isFloat()) return i;
+        if (std::isnan(d)) return 0;
+        return d >= 0x1p63 ? INT64_MAX : d < -0x1p63 ? INT64_MIN : int64_t(d);
+    }
+    int32_t asInt32() const { return isFloat() ? int32_t(std::clamp<int64_t>(asInt(), INT32_MIN, INT32_MAX)) : int32_t(i); }
 };
 struct ValueData : ObjC::HostObject {
     std::vector<uint8_t> bytes;
@@ -102,7 +109,7 @@ NumberData numOf(Ctx& x, id self) {
     NumberData z;
     return z;
 }
-int32_t v_int(Ctx& x, id self, SEL) { return int32_t(numOf(x, self).asInt()); }
+int32_t v_int(Ctx& x, id self, SEL) { return numOf(x, self).asInt32(); }
 uint32_t v_uint(Ctx& x, id self, SEL) { return uint32_t(numOf(x, self).asInt()); }
 int64_t v_ll(Ctx& x, id self, SEL) { return numOf(x, self).asInt(); }
 float v_float(Ctx& x, id self, SEL) { return float(numOf(x, self).asDouble()); }
@@ -119,7 +126,7 @@ int32_t v_compare(Ctx& x, id self, SEL, id other) {
 }
 bool v_isEqualToNumber(Ctx& x, id self, SEL s, id other) { return other && isNumber(x, other) && v_compare(x, self, s, other) == 0; }
 bool v_isEqual(Ctx& x, id self, SEL s, id other) { return other == self || (other && isNumber(x, other) && v_compare(x, self, s, other) == 0); }
-uint32_t v_hash(Ctx& x, id self, SEL) { const auto n = numOf(x, self); return n.isFloat() && n.d != std::floor(n.d) ? uint32_t(n.d * 2654435761.0) : uint32_t(n.asInt()); }
+uint32_t v_hash(Ctx& x, id self, SEL) { const auto n = numOf(x, self); return n.isFloat() && std::isfinite(n.d) && n.d != std::floor(n.d) ? uint32_t(int64_t(std::fmod(n.d, 1048576.0) * 2654435761.0)) : uint32_t(n.asInt()); }
 id v_copy(Ctx& x, id self, SEL, uint32_t) { return rt(x).retain(x.cpu, self); }
 id v_copyNoZone(Ctx& x, id self, SEL) { return rt(x).retain(x.cpu, self); }
 id b_self(Ctx&, id self, SEL) { return self; }

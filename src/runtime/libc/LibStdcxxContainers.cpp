@@ -62,8 +62,7 @@ void dispose(Ctx& x, uint32_t data) {
     if (!data || data == emptyData(x)) return;
     const uint32_t rep = data - kHdr;
     const int32_t rc = int32_t(x.mem.read<uint32_t>(rep + 8));
-    if (rc < 0) return;
-    if (rc == 0) {
+    if (rc <= 0) {   // the only owner, also when it was marked unshareable
         x.proc.heap().free(rep);
     } else {
         x.mem.write<uint32_t>(rep + 8, uint32_t(rc - 1));
@@ -142,6 +141,7 @@ uint32_t m_insertCStr(Ctx& x, GuestPtr self, uint32_t pos, GuestPtr s) {
     return m_insertBuf(x, self, pos, s, uint32_t(add.size()));
 }
 uint32_t m_erase(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n);
+void m_leakHard(Ctx& x, GuestPtr self);
 // erase(first, last) with iterators (char*): returns an iterator to the same position in the
 // (possibly new) buffer.
 uint32_t m_eraseRange(Ctx& x, GuestPtr self, uint32_t first, uint32_t last) {
@@ -149,6 +149,7 @@ uint32_t m_eraseRange(Ctx& x, GuestPtr self, uint32_t first, uint32_t last) {
     const uint32_t size = len(x, d);
     if (first < d || last < first || last > d + size) outOfRange("basic_string::erase");
     m_erase(x, self, first - d, last - first);
+    m_leakHard(x, self);
     return x.mem.read<uint32_t>(self) + (first - d);
 }
 uint32_t m_insertSub(Ctx& x, GuestPtr self, uint32_t pos, GuestPtr other, uint32_t pos2, uint32_t n) {
@@ -242,12 +243,6 @@ uint32_t q_beginConst(Ctx& x, GuestPtr self) { return x.mem.read<uint32_t>(self)
 uint32_t q_endConst(Ctx& x, GuestPtr self) { const uint32_t d = x.mem.read<uint32_t>(self); return d + len(x, d); }
 uint32_t q_begin(Ctx& x, GuestPtr self) { m_leakHard(x, self); return x.mem.read<uint32_t>(self); }
 uint32_t q_end(Ctx& x, GuestPtr self) { m_leakHard(x, self); const uint32_t d = x.mem.read<uint32_t>(self); return d + len(x, d); }
-uint32_t q_at(Ctx& x, GuestPtr self, uint32_t i) {
-    const uint32_t d = x.mem.read<uint32_t>(self);
-    if (i >= len(x, d)) outOfRange("basic_string::at");
-    return d + i;
-}
-uint32_t q_atConst(Ctx& x, GuestPtr self, uint32_t i) { return x.mem.read<uint32_t>(self) + i; }   // operator[] has no bounds check
 uint32_t q_findCStr(Ctx& x, GuestPtr self, GuestPtr s, uint32_t pos) {
     const size_t r = value(x, self).find(x.proc.readCString(s), pos);
     return r == std::string::npos ? kNpos : uint32_t(r);
@@ -489,8 +484,7 @@ void wdispose(Ctx& x, uint32_t data) {
     if (!data || data == emptyWData(x)) return;
     const uint32_t rep = data - kHdr;
     const int32_t rc = int32_t(x.mem.read<uint32_t>(rep + 8));
-    if (rc < 0) return;
-    if (rc == 0) {
+    if (rc <= 0) {   // the only owner, also when it was marked unshareable
         x.proc.heap().free(rep);
     } else {
         x.mem.write<uint32_t>(rep + 8, uint32_t(rc - 1));
@@ -554,6 +548,7 @@ uint32_t wm_insertSub(Ctx& x, GuestPtr self, uint32_t pos, GuestPtr other, uint3
     return self;
 }
 uint32_t wm_erase(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n);
+void wm_leakHard(Ctx& x, GuestPtr self);
 // _M_replace_aux(pos, n1, n2, c) for wchar_t: append(n, c), insert(pos, n, c), resize grow
 // (PopCap's XML parser in PvZ uses them; the stub broke parsing resources.xml).
 uint32_t wm_replaceAux(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n1, uint32_t n2, uint32_t c) {
@@ -569,6 +564,7 @@ uint32_t wm_eraseRange(Ctx& x, GuestPtr self, uint32_t first, uint32_t last) {
     const uint32_t size = len(x, d);
     if (first < d || last < first || last > d + size * 4 || (first - d) % 4 || (last - first) % 4) outOfRange("basic_string<wchar_t>::erase");
     wm_erase(x, self, (first - d) / 4, (last - first) / 4);
+    wm_leakHard(x, self);
     return x.mem.read<uint32_t>(self) + (first - d);
 }
 uint32_t wm_erase(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n) {
@@ -662,6 +658,265 @@ void wr_dispose(Ctx& x, GuestPtr rep, GuestPtr) {
     wdispose(x, rep + kHdr);
 }
 uint32_t wr_emptyRep(Ctx& x) { return x.proc.service<Strings>().emptyWRep; }
+
+// ------------------------------------------- the rest of basic_string, for char and wchar_t
+// What libstdc++ 4.2 exports beyond the above and some games call out of line. Each works on a host
+// copy of the text; `put` then gives the guest a fresh buffer of its own.
+template <bool Wide> struct Text;
+template <> struct Text<false> {
+    using Str = std::string;
+    static constexpr uint32_t size = 1, maxSize = kMaxSize;
+    static Str get(Ctx& x, GuestPtr self) { return value(x, self); }
+    static Str from(Ctx& x, GuestPtr a, uint32_t n) { return bytes(x, a, n); }
+    static Str cstr(Ctx& x, GuestPtr a) { return x.proc.readCString(a); }
+    static Str fill(uint32_t n, uint32_t c) { return Str(n, char(c)); }
+    static uint32_t build(Ctx& x, const Str& s, uint32_t cap = 0) { return make(x, s, cap); }
+    static void put(Ctx& x, GuestPtr self, const Str& s) { set(x, self, s); }
+    static void leak(Ctx& x, GuestPtr self) { m_leakHard(x, self); }
+    static uint32_t share(Ctx& x, uint32_t data) { return grab(x, data); }
+    static uint32_t none(Ctx& x) { return emptyData(x); }
+};
+template <> struct Text<true> {
+    using Str = std::u32string;
+    static constexpr uint32_t size = 4, maxSize = kWMaxSize;
+    static Str get(Ctx& x, GuestPtr self) { return wvalue(x, self); }
+    static Str from(Ctx& x, GuestPtr a, uint32_t n) { return wchars(x, a, n); }
+    static Str cstr(Ctx& x, GuestPtr a) { return readWCString(x, a); }
+    static Str fill(uint32_t n, uint32_t c) { return Str(n, char32_t(c)); }
+    static uint32_t build(Ctx& x, const Str& s, uint32_t cap = 0) { return wmake(x, s, cap); }
+    static void put(Ctx& x, GuestPtr self, const Str& s) { wset(x, self, s); }
+    static void leak(Ctx& x, GuestPtr self) { wm_leakHard(x, self); }
+    static uint32_t share(Ctx& x, uint32_t data) { return wgrab(x, data); }
+    static uint32_t none(Ctx& x) { return emptyWData(x); }
+};
+uint32_t dataOf(Ctx& x, GuestPtr self) { return x.mem.read<uint32_t>(self); }
+// n characters at pos become `with`.
+template <bool W> uint32_t splice(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, const typename Text<W>::Str& with, const char* where) {
+    auto v = Text<W>::get(x, self);
+    checkPos(pos, uint32_t(v.size()), where);
+    v.replace(pos, clip(uint32_t(v.size()), pos, n), with);
+    Text<W>::put(x, self, v);
+    return self;
+}
+template <bool W> typename Text<W>::Str part(Ctx& x, GuestPtr other, uint32_t pos, uint32_t n, const char* where) {
+    const auto o = Text<W>::get(x, other);
+    checkPos(pos, uint32_t(o.size()), where);
+    return o.substr(pos, clip(uint32_t(o.size()), pos, n));
+}
+// Iterators are pointers to characters; one that is returned stays valid, so the buffer is not shared.
+template <bool W> uint32_t posOf(Ctx& x, GuestPtr self, uint32_t it) { return (it - dataOf(x, self)) / Text<W>::size; }
+template <bool W> uint32_t iteratorAt(Ctx& x, GuestPtr self, uint32_t pos) { Text<W>::leak(x, self); return dataOf(x, self) + pos * Text<W>::size; }
+
+template <bool W> void s_ctorRange(Ctx& x, GuestPtr self, uint32_t first, uint32_t last, GuestPtr) {
+    x.mem.write<uint32_t>(self, Text<W>::build(x, Text<W>::from(x, first, last > first ? (last - first) / Text<W>::size : 0)));
+}
+template <bool W> uint32_t s_replaceFill(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, uint32_t count, uint32_t c) { return splice<W>(x, self, pos, n, Text<W>::fill(count, c), "basic_string::replace"); }
+template <bool W> uint32_t s_replaceC(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, GuestPtr s) { return splice<W>(x, self, pos, n, Text<W>::cstr(x, s), "basic_string::replace"); }
+template <bool W> uint32_t s_replaceStr(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, GuestPtr o) { return splice<W>(x, self, pos, n, Text<W>::get(x, o), "basic_string::replace"); }
+template <bool W> uint32_t s_replaceSub(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, GuestPtr o, uint32_t pos2, uint32_t n2) {
+    return splice<W>(x, self, pos, n, part<W>(x, o, pos2, n2, "basic_string::replace"), "basic_string::replace");
+}
+template <bool W> uint32_t replaceBetween(Ctx& x, GuestPtr self, uint32_t i1, uint32_t i2, const typename Text<W>::Str& with) {
+    return splice<W>(x, self, posOf<W>(x, self, i1), (i2 - i1) / Text<W>::size, with, "basic_string::replace");
+}
+template <bool W> uint32_t s_itReplaceStr(Ctx& x, GuestPtr self, uint32_t i1, uint32_t i2, GuestPtr o) { return replaceBetween<W>(x, self, i1, i2, Text<W>::get(x, o)); }
+template <bool W> uint32_t s_itReplaceBuf(Ctx& x, GuestPtr self, uint32_t i1, uint32_t i2, GuestPtr s, uint32_t n) { return replaceBetween<W>(x, self, i1, i2, Text<W>::from(x, s, n)); }
+template <bool W> uint32_t s_itReplaceC(Ctx& x, GuestPtr self, uint32_t i1, uint32_t i2, GuestPtr s) { return replaceBetween<W>(x, self, i1, i2, Text<W>::cstr(x, s)); }
+template <bool W> uint32_t s_itReplaceFill(Ctx& x, GuestPtr self, uint32_t i1, uint32_t i2, uint32_t n, uint32_t c) { return replaceBetween<W>(x, self, i1, i2, Text<W>::fill(n, c)); }
+template <bool W> uint32_t s_itReplaceRange(Ctx& x, GuestPtr self, uint32_t i1, uint32_t i2, uint32_t k1, uint32_t k2) {
+    return replaceBetween<W>(x, self, i1, i2, Text<W>::from(x, k1, k2 > k1 ? (k2 - k1) / Text<W>::size : 0));
+}
+template <bool W> uint32_t s_insertFill(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, uint32_t c) { return splice<W>(x, self, pos, 0, Text<W>::fill(n, c), "basic_string::insert"); }
+template <bool W> uint32_t s_insertC(Ctx& x, GuestPtr self, uint32_t pos, GuestPtr s) { return splice<W>(x, self, pos, 0, Text<W>::cstr(x, s), "basic_string::insert"); }
+template <bool W> uint32_t s_insertStr(Ctx& x, GuestPtr self, uint32_t pos, GuestPtr o) { return splice<W>(x, self, pos, 0, Text<W>::get(x, o), "basic_string::insert"); }
+template <bool W> uint32_t s_itInsert(Ctx& x, GuestPtr self, uint32_t it, uint32_t c) {
+    const uint32_t pos = posOf<W>(x, self, it);
+    s_insertFill<W>(x, self, pos, 1, c);
+    return iteratorAt<W>(x, self, pos);
+}
+template <bool W> void s_itInsertFill(Ctx& x, GuestPtr self, uint32_t it, uint32_t n, uint32_t c) { s_insertFill<W>(x, self, posOf<W>(x, self, it), n, c); }
+template <bool W> uint32_t s_itErase(Ctx& x, GuestPtr self, uint32_t it) {
+    const uint32_t pos = posOf<W>(x, self, it);
+    splice<W>(x, self, pos, 1, {}, "basic_string::erase");
+    return iteratorAt<W>(x, self, pos);
+}
+template <bool W> uint32_t s_appendSub(Ctx& x, GuestPtr self, GuestPtr o, uint32_t pos, uint32_t n) { Text<W>::put(x, self, Text<W>::get(x, self) + part<W>(x, o, pos, n, "basic_string::append")); return self; }
+template <bool W> uint32_t s_assignSub(Ctx& x, GuestPtr self, GuestPtr o, uint32_t pos, uint32_t n) { Text<W>::put(x, self, part<W>(x, o, pos, n, "basic_string::assign")); return self; }
+template <bool W> uint32_t s_assignFill(Ctx& x, GuestPtr self, uint32_t n, uint32_t c) { Text<W>::put(x, self, Text<W>::fill(n, c)); return self; }
+template <bool W> uint32_t s_assignChar(Ctx& x, GuestPtr self, uint32_t c) { return s_assignFill<W>(x, self, 1, c); }
+template <bool W> void s_clear(Ctx& x, GuestPtr self) { Text<W>::put(x, self, {}); }
+uint32_t wm_plusChar(Ctx& x, GuestPtr self, uint32_t c) { wm_pushBack(x, self, c); return self; }
+
+// text[i] and at(i) for writing: the string gets a buffer of its own first, or the write would
+// change its copies too. [] checks nothing: text[text.size()] is the final 0.
+template <bool W> uint32_t s_index(Ctx& x, GuestPtr self, uint32_t i) { return iteratorAt<W>(x, self, i); }
+template <bool W> uint32_t s_at(Ctx& x, GuestPtr self, uint32_t i) {
+    if (i >= q_size(x, self)) outOfRange("basic_string::at");
+    return iteratorAt<W>(x, self, i);
+}
+template <bool W> uint32_t s_indexConst(Ctx& x, GuestPtr self, uint32_t i) { return dataOf(x, self) + i * Text<W>::size; }
+template <bool W> uint32_t s_atConst(Ctx& x, GuestPtr self, uint32_t i) {
+    if (i >= q_size(x, self)) outOfRange("basic_string::at");
+    return s_indexConst<W>(x, self, i);
+}
+template <bool W> uint32_t s_copyOut(Ctx& x, GuestPtr self, GuestPtr to, uint32_t n, uint32_t pos) {
+    const uint32_t size = q_size(x, self);
+    checkPos(pos, size, "basic_string::copy");
+    n = clip(size, pos, n);
+    const uint64_t bytes = uint64_t(n) * Text<W>::size;
+    if (n) std::memmove(hostSpan(x, to, bytes), hostSpan(x, dataOf(x, self) + pos * Text<W>::size, bytes), size_t(bytes));
+    return n;
+}
+enum class Seek { Find, RFind, FirstOf, LastOf, FirstNotOf, LastNotOf };
+template <bool W, Seek how> uint32_t seek(Ctx& x, GuestPtr self, const typename Text<W>::Str& what, uint32_t pos) {
+    const auto v = Text<W>::get(x, self);
+    const size_t p = pos == kNpos ? v.npos : pos;
+    size_t r;
+    if constexpr (how == Seek::Find) r = v.find(what, p);
+    else if constexpr (how == Seek::RFind) r = v.rfind(what, p);
+    else if constexpr (how == Seek::FirstOf) r = v.find_first_of(what, p);
+    else if constexpr (how == Seek::LastOf) r = v.find_last_of(what, p);
+    else if constexpr (how == Seek::FirstNotOf) r = v.find_first_not_of(what, p);
+    else r = v.find_last_not_of(what, p);
+    return r == v.npos ? kNpos : uint32_t(r);
+}
+template <bool W, Seek how> uint32_t s_seekC(Ctx& x, GuestPtr self, GuestPtr s, uint32_t pos) { return seek<W, how>(x, self, Text<W>::cstr(x, s), pos); }
+template <bool W, Seek how> uint32_t s_seekStr(Ctx& x, GuestPtr self, GuestPtr o, uint32_t pos) { return seek<W, how>(x, self, Text<W>::get(x, o), pos); }
+template <bool W, Seek how> uint32_t s_seekChar(Ctx& x, GuestPtr self, uint32_t c, uint32_t pos) { return seek<W, how>(x, self, Text<W>::fill(1, c), pos); }
+template <bool W> int32_t comparePart(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, const typename Text<W>::Str& with) {
+    const int r = part<W>(x, self, pos, n, "basic_string::compare").compare(with);
+    return r < 0 ? -1 : r > 0;
+}
+template <bool W> int32_t s_comparePartBuf(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, GuestPtr s, uint32_t n2) { return comparePart<W>(x, self, pos, n, Text<W>::from(x, s, n2)); }
+template <bool W> int32_t s_comparePartC(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, GuestPtr s) { return comparePart<W>(x, self, pos, n, Text<W>::cstr(x, s)); }
+template <bool W> int32_t s_comparePartStr(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, GuestPtr o) { return comparePart<W>(x, self, pos, n, Text<W>::get(x, o)); }
+template <bool W> int32_t s_comparePartSub(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n, GuestPtr o, uint32_t pos2, uint32_t n2) {
+    return comparePart<W>(x, self, pos, n, part<W>(x, o, pos2, n2, "basic_string::compare"));
+}
+// Reverse iterators hold the position after their character and come back through a hidden pointer.
+template <bool W> uint32_t s_rbegin(Ctx& x, GuestPtr ret, GuestPtr self) { x.mem.write<uint32_t>(ret, iteratorAt<W>(x, self, q_size(x, self))); return ret; }
+template <bool W> uint32_t s_rend(Ctx& x, GuestPtr ret, GuestPtr self) { x.mem.write<uint32_t>(ret, iteratorAt<W>(x, self, 0)); return ret; }
+template <bool W> uint32_t s_rbeginConst(Ctx& x, GuestPtr ret, GuestPtr self) { x.mem.write<uint32_t>(ret, dataOf(x, self) + q_size(x, self) * Text<W>::size); return ret; }
+uint32_t s_rendConst(Ctx& x, GuestPtr ret, GuestPtr self) { x.mem.write<uint32_t>(ret, dataOf(x, self)); return ret; }
+uint32_t s_getAllocator(Ctx&, GuestPtr ret, GuestPtr) { return ret; }   // std::allocator holds nothing
+
+// "text" + string, letter + string, string + string: a new string through r0.
+template <bool W> uint32_t s_sum(Ctx& x, GuestPtr ret, const typename Text<W>::Str& v) { x.mem.write<uint32_t>(ret, Text<W>::build(x, v)); return ret; }
+template <bool W> uint32_t s_plusC(Ctx& x, GuestPtr ret, GuestPtr a, GuestPtr b) { return s_sum<W>(x, ret, Text<W>::cstr(x, a) + Text<W>::get(x, b)); }
+template <bool W> uint32_t s_plusChar(Ctx& x, GuestPtr ret, uint32_t c, GuestPtr b) { return s_sum<W>(x, ret, Text<W>::fill(1, c) + Text<W>::get(x, b)); }
+template <bool W> uint32_t s_plusStr(Ctx& x, GuestPtr ret, GuestPtr a, GuestPtr b) { return s_sum<W>(x, ret, Text<W>::get(x, a) + Text<W>::get(x, b)); }
+
+// Members of the implementation, exported because its templates are.
+uint32_t s_rep(Ctx& x, GuestPtr self) { return dataOf(x, self) - kHdr; }
+uint32_t s_capacity(Ctx& x, GuestPtr self) { return x.mem.read<uint32_t>(s_rep(x, self) + 4); }
+template <bool W> uint32_t s_maxSize(Ctx&, GuestPtr) { return Text<W>::maxSize; }
+uint32_t s_check(Ctx& x, GuestPtr self, uint32_t pos, GuestPtr where) {
+    if (pos > q_size(x, self)) outOfRange(where ? x.proc.readCString(where).c_str() : "basic_string::_M_check");
+    return pos;
+}
+uint32_t s_limit(Ctx& x, GuestPtr self, uint32_t pos, uint32_t n) { return clip(q_size(x, self), pos, n); }
+void ws_checkLength(Ctx& x, GuestPtr self, uint32_t n1, uint32_t n2, GuestPtr where) {
+    if (kWMaxSize - (q_size(x, self) - n1) < n2) lengthError(where ? x.proc.readCString(where).c_str() : "basic_string::_M_check_length");
+}
+template <bool W> uint32_t s_disjunct(Ctx& x, GuestPtr self, GuestPtr s) { const uint32_t d = dataOf(x, self); return s < d || d + q_size(x, self) * Text<W>::size < s; }
+uint32_t s_setData(Ctx& x, GuestPtr self, GuestPtr data) { x.mem.write<uint32_t>(self, data); return data; }
+template <bool W> void s_leak(Ctx& x, GuestPtr self) { Text<W>::leak(x, self); }
+template <bool W> void s_move(Ctx& x, GuestPtr to, GuestPtr from, uint32_t n) {
+    const uint64_t bytes = uint64_t(n) * Text<W>::size;
+    if (n) std::memmove(hostSpan(x, to, bytes), hostSpan(x, from, bytes), size_t(bytes));
+}
+template <bool W> void s_fill(Ctx& x, GuestPtr to, uint32_t n, uint32_t c) {
+    for (uint32_t i = 0; i < n; ++i) { if (W) x.mem.write<uint32_t>(to + i * 4, c); else x.mem.write<uint8_t>(to + i, uint8_t(c)); }
+}
+template <bool W> uint32_t s_construct(Ctx& x, uint32_t n, uint32_t c, GuestPtr) { return Text<W>::build(x, Text<W>::fill(n, c)); }
+uint32_t r_isLeaked(Ctx& x, GuestPtr rep) { return int32_t(x.mem.read<uint32_t>(rep + 8)) < 0; }
+uint32_t r_isShared(Ctx& x, GuestPtr rep) { return int32_t(x.mem.read<uint32_t>(rep + 8)) > 0; }
+template <bool W> uint32_t r_grab(Ctx& x, GuestPtr rep, GuestPtr, GuestPtr) { return Text<W>::share(x, rep + kHdr); }
+template <bool W> uint32_t r_clone(Ctx& x, GuestPtr rep, GuestPtr, uint32_t more) {
+    const uint32_t n = x.mem.read<uint32_t>(rep);
+    return Text<W>::build(x, Text<W>::from(x, rep + kHdr, n), n + more);
+}
+
+void registerRestOfString(Process& p) {
+    const std::string plusC = "__ZStplIcSt11char_traitsIcESaIcEESbIT_T0_T1_E", plusW = "__ZStplIwSt11char_traitsIwESaIwEESbIT_T0_T1_E";
+    p.def<&s_plusC<false>>(plusC + "PKS3_RKS6_"); p.def<&s_plusC<true>>(plusW + "PKS3_RKS6_");
+    p.def<&s_plusChar<false>>(plusC + "S3_RKS6_"); p.def<&s_plusChar<true>>(plusW + "S3_RKS6_");
+    p.def<&s_plusStr<false>>(plusC + "RKS6_S8_"); p.def<&s_plusStr<true>>(plusW + "RKS6_S8_");
+    const uint32_t npos = p.defineDataBlock("__ZNSs4nposE", 4), wnpos = p.defineDataBlock("__ZNSbIwSt11char_traitsIwESaIwEE4nposE", 4);
+    p.mem().write<uint32_t>(npos, kNpos);
+    p.mem().write<uint32_t>(wnpos, kNpos);
+#define S(fn, name) p.def<&fn>("__ZNSs" name)
+#define SC(fn, name) p.def<&fn>("__ZNKSs" name)
+#define W(fn, name) p.def<&fn>("__ZNSbIwSt11char_traitsIwESaIwEE" name)
+#define WC(fn, name) p.def<&fn>("__ZNKSbIwSt11char_traitsIwESaIwEE" name)
+#define IT "N9__gnu_cxx17__normal_iteratorIPcSsEE"
+#define WIT "N9__gnu_cxx17__normal_iteratorIPwS2_EE"
+    S(c_default, "C1ERKSaIcE"); S(c_default, "C2ERKSaIcE"); W(wc_default, "C1ERKS1_"); W(wc_default, "C2ERKS1_");
+    S(c_sub, "C1ERKSsmmRKSaIcE"); S(c_sub, "C2ERKSsmmRKSaIcE"); W(wc_sub, "C1ERKS2_mmRKS1_"); W(wc_sub, "C2ERKS2_mmRKS1_");
+    S(s_ctorRange<false>, "C1IPcEET_S1_RKSaIcE"); S(s_ctorRange<false>, "C2IPcEET_S1_RKSaIcE");
+    S(s_ctorRange<false>, "C1IPKcEET_S2_RKSaIcE"); S(s_ctorRange<false>, "C2IPKcEET_S2_RKSaIcE");
+    S(s_ctorRange<false>, "C1I" IT "EET_S4_RKSaIcE"); S(s_ctorRange<false>, "C2I" IT "EET_S4_RKSaIcE");
+    W(s_ctorRange<true>, "C1IPwEET_S5_RKS1_"); W(s_ctorRange<true>, "C2IPwEET_S5_RKS1_");
+    W(s_ctorRange<true>, "C1IPKwEET_S6_RKS1_"); W(s_ctorRange<true>, "C2IPKwEET_S6_RKS1_");
+    W(s_ctorRange<true>, "C1I" WIT "EET_S8_RKS1_"); W(s_ctorRange<true>, "C2I" WIT "EET_S8_RKS1_");
+
+    S(s_replaceFill<false>, "7replaceEmmmc"); W(s_replaceFill<true>, "7replaceEmmmw");
+    W(s_replaceC<true>, "7replaceEmmPKw"); W(s_replaceStr<true>, "7replaceEmmRKS2_");
+    S(s_replaceSub<false>, "7replaceEmmRKSsmm"); W(s_replaceSub<true>, "7replaceEmmRKS2_mm");
+    S(s_itReplaceStr<false>, "7replaceE" IT "S2_RKSs"); W(s_itReplaceStr<true>, "7replaceE" WIT "S6_RKS2_");
+    S(s_itReplaceBuf<false>, "7replaceE" IT "S2_PKcm"); W(s_itReplaceBuf<true>, "7replaceE" WIT "S6_PKwm");
+    S(s_itReplaceC<false>, "7replaceE" IT "S2_PKc"); W(s_itReplaceC<true>, "7replaceE" WIT "S6_PKw");
+    S(s_itReplaceFill<false>, "7replaceE" IT "S2_mc"); W(s_itReplaceFill<true>, "7replaceE" WIT "S6_mw");
+    S(s_itReplaceRange<false>, "7replaceE" IT "S2_S1_S1_"); W(s_itReplaceRange<true>, "7replaceE" WIT "S6_S5_S5_");
+    S(s_itReplaceRange<false>, "7replaceE" IT "S2_S2_S2_"); W(s_itReplaceRange<true>, "7replaceE" WIT "S6_S6_S6_");
+    W(s_itReplaceRange<true>, "7replaceE" WIT "S6_PKwS8_"); W(s_itReplaceRange<true>, "7replaceE" WIT "S6_NS4_IPKwS2_EES9_");
+    S(s_insertFill<false>, "6insertEmmc"); W(s_insertFill<true>, "6insertEmmw");
+    W(s_insertC<true>, "6insertEmPKw"); W(s_insertStr<true>, "6insertEmRKS2_");
+    S(s_itInsert<false>, "6insertE" IT "c"); W(s_itInsert<true>, "6insertE" WIT "w");
+    S(s_itInsertFill<false>, "6insertE" IT "mc"); W(s_itInsertFill<true>, "6insertE" WIT "mw");
+    S(s_itErase<false>, "5eraseE" IT); W(s_itErase<true>, "5eraseE" WIT);
+    S(s_appendSub<false>, "6appendERKSsmm"); W(s_appendSub<true>, "6appendERKS2_mm");
+    S(m_assignC, "6assignEPKc"); S(s_assignFill<false>, "6assignEmc"); W(s_assignFill<true>, "6assignEmw"); W(s_assignSub<true>, "6assignERKS2_mm");
+    W(s_assignChar<true>, "aSEw"); W(wm_appendC, "pLEPKw"); W(wm_appendStr, "pLERKS2_"); W(wm_plusChar, "pLEw");
+    W(s_clear<true>, "5clearEv"); W(m_swap, "4swapERS2_");
+
+    S(s_index<false>, "ixEm"); W(s_index<true>, "ixEm"); SC(s_indexConst<false>, "ixEm"); WC(s_indexConst<true>, "ixEm");
+    S(s_at<false>, "2atEm"); W(s_at<true>, "2atEm"); SC(s_atConst<false>, "2atEm"); WC(s_atConst<true>, "2atEm");
+    WC(s_copyOut<true>, "4copyEPwmm");
+    SC((s_seekStr<false, Seek::RFind>), "5rfindERKSsm"); WC((s_seekStr<true, Seek::RFind>), "5rfindERKS2_m"); WC((s_seekC<true, Seek::RFind>), "5rfindEPKwm");
+    WC((s_seekStr<true, Seek::Find>), "4findERKS2_m"); WC((s_seekC<true, Seek::Find>), "4findEPKwm");
+    WC((s_seekStr<true, Seek::FirstOf>), "13find_first_ofERKS2_m"); WC((s_seekC<true, Seek::FirstOf>), "13find_first_ofEPKwm"); WC((s_seekChar<true, Seek::FirstOf>), "13find_first_ofEwm");
+    WC((s_seekStr<true, Seek::LastOf>), "12find_last_ofERKS2_m"); WC((s_seekC<true, Seek::LastOf>), "12find_last_ofEPKwm"); WC((s_seekChar<true, Seek::LastOf>), "12find_last_ofEwm");
+    WC((s_seekStr<true, Seek::FirstNotOf>), "17find_first_not_ofERKS2_m"); WC((s_seekC<true, Seek::FirstNotOf>), "17find_first_not_ofEPKwm"); WC((s_seekChar<true, Seek::FirstNotOf>), "17find_first_not_ofEwm");
+    WC((s_seekStr<true, Seek::LastNotOf>), "16find_last_not_ofERKS2_m"); WC((s_seekC<true, Seek::LastNotOf>), "16find_last_not_ofEPKwm"); WC((s_seekChar<true, Seek::LastNotOf>), "16find_last_not_ofEwm");
+    SC(s_comparePartBuf<false>, "7compareEmmPKcm"); WC(s_comparePartBuf<true>, "7compareEmmPKwm"); WC(s_comparePartC<true>, "7compareEmmPKw"); WC(s_comparePartStr<true>, "7compareEmmRKS2_");
+    SC(s_comparePartSub<false>, "7compareEmmRKSsmm"); WC(s_comparePartSub<true>, "7compareEmmRKS2_mm");
+    S(s_rend<false>, "4rendEv"); W(s_rend<true>, "4rendEv"); W(s_rbegin<true>, "6rbeginEv");
+    SC(s_rbeginConst<false>, "6rbeginEv"); WC(s_rbeginConst<true>, "6rbeginEv"); SC(s_rendConst, "4rendEv"); WC(s_rendConst, "4rendEv");
+    SC(s_getAllocator, "13get_allocatorEv"); WC(s_getAllocator, "13get_allocatorEv");
+    SC(s_capacity, "8capacityEv"); WC(s_capacity, "8capacityEv"); SC(s_maxSize<false>, "8max_sizeEv"); WC(s_maxSize<true>, "8max_sizeEv");
+
+    SC(s_rep, "6_M_repEv"); WC(s_rep, "6_M_repEv"); WC(q_cstr, "7_M_dataEv"); WC(wq_beginConst, "9_M_ibeginEv"); WC(wq_endConst, "7_M_iendEv");
+    SC(s_check, "8_M_checkEmPKc"); WC(s_check, "8_M_checkEmPKc"); SC(s_limit, "8_M_limitEmm"); WC(s_limit, "8_M_limitEmm");
+    WC(ws_checkLength, "15_M_check_lengthEmmPKc"); SC(s_disjunct<false>, "11_M_disjunctEPKc"); WC(s_disjunct<true>, "11_M_disjunctEPKw");
+    S(s_setData, "7_M_dataEPc"); W(s_setData, "7_M_dataEPw"); S(s_leak<false>, "7_M_leakEv"); W(s_leak<true>, "7_M_leakEv");
+    S(s_move<false>, "7_M_copyEPcPKcm"); W(s_move<true>, "7_M_copyEPwPKwm"); S(s_move<false>, "7_M_moveEPcPKcm"); W(s_move<true>, "7_M_moveEPwPKwm");
+    S(s_fill<false>, "9_M_assignEPcmc"); W(s_fill<true>, "9_M_assignEPwmw");
+    S(s_copyChars, "13_S_copy_charsEPcS_S_"); W(s_copyChars, "13_S_copy_charsEPwS3_S3_"); W(s_copyChars, "13_S_copy_charsEPwPKwS5_");
+    S(s_copyChars, "13_S_copy_charsEPcN9__gnu_cxx17__normal_iteratorIPKcSsEES4_"); W(s_copyChars, "13_S_copy_charsEPwN9__gnu_cxx17__normal_iteratorIPKwS2_EES8_");
+    W(s_copyChars, "13_S_copy_charsEPwN9__gnu_cxx17__normal_iteratorIS3_S2_EES6_");
+    S(s_construct<false>, "12_S_constructEmcRKSaIcE"); W(s_construct<true>, "12_S_constructEmwRKS1_"); W(wr_emptyRep, "12_S_empty_repEv");
+    W(s_setData, "12_Alloc_hiderC1EPwRKS1_"); W(s_setData, "12_Alloc_hiderC2EPwRKS1_");
+    SC(r_isLeaked, "4_Rep12_M_is_leakedEv"); WC(r_isLeaked, "4_Rep12_M_is_leakedEv"); SC(r_isShared, "4_Rep12_M_is_sharedEv"); WC(r_isShared, "4_Rep12_M_is_sharedEv");
+    S(r_setSharable<1>, "4_Rep15_M_set_sharableEv"); W(r_setSharable<4>, "4_Rep15_M_set_sharableEv");
+    S(r_grab<false>, "4_Rep7_M_grabERKSaIcES2_"); W(r_grab<true>, "4_Rep7_M_grabERKS1_S5_"); S(r_clone<false>, "4_Rep8_M_cloneERKSaIcEm"); W(r_clone<true>, "4_Rep8_M_cloneERKS1_m");
+#undef S
+#undef SC
+#undef W
+#undef WC
+#undef IT
+#undef WIT
+}
 
 // ---------------------------------------------------------------- std::list
 // _List_node_base { next; prev; }
@@ -1002,10 +1257,6 @@ void registerLibStdcxxContainers(Process& p) {
     }>("__ZNSs7replaceEmmPKc");
     for (const char* n : {"__ZNSs12_Alloc_hiderC1EPcRKSaIcE", "__ZNSs12_Alloc_hiderC2EPcRKSaIcE"})
         p.def<+[](Ctx& x, GuestPtr self, GuestPtr data, GuestPtr) { x.mem.write<uint32_t>(self, data); return self; }>(n);
-    p.def<&q_atConst>("__ZNKSsixEm");
-    p.def<&q_at>("__ZNSsixEm");
-    p.def<&q_atConst>("__ZNKSs2atEm");
-    p.def<&q_at>("__ZNSs2atEm");
     p.def<&q_findCStr>("__ZNKSs4findEPKcm");
     p.def<&q_findStr>("__ZNKSs4findERKSsm");
     p.def<&q_findStrDefault>("__ZNKSs4findERKSs");
@@ -1122,6 +1373,8 @@ void registerLibStdcxxContainers(Process& p) {
     p.def<&r_setLeaked<4>>("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep13_M_set_leakedEv");
     p.def<&wr_emptyRep>("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep12_S_empty_repEv");
 
+    registerRestOfString(p);
+
     p.def<&l_hook>("__ZNSt15_List_node_base4hookEPS_");
     p.def<&l_unhook>("__ZNSt15_List_node_base6unhookEv");
     p.def<&l_transfer>("__ZNSt15_List_node_base8transferEPS_S0_");
@@ -1170,7 +1423,10 @@ void registerLibStdcxxContainers(Process& p) {
         return s ? s : x.proc.internCString("std::logic_error");
     }>("__ZNKSt11logic_error4whatEv");
 
-    for (const char* s : {"__ZNSt13runtime_errorC1ERKSs", "__ZNSt13runtime_errorC2ERKSs"}) {
+    for (const char* s : {"__ZNSt13runtime_errorC1ERKSs", "__ZNSt13runtime_errorC2ERKSs",
+                          "__ZNSt11range_errorC1ERKSs", "__ZNSt11range_errorC2ERKSs",
+                          "__ZNSt14overflow_errorC1ERKSs", "__ZNSt14overflow_errorC2ERKSs",
+                          "__ZNSt15underflow_errorC1ERKSs", "__ZNSt15underflow_errorC2ERKSs"}) {
         const uint32_t vp = vtRt + 8;
         p.defineFunction(s, [strExcCtor, vp](Ctx& x) { x.cpu.r[0] = strExcCtor(vp)(x, x.cpu.r[0], x.cpu.r[1]); });
     }
@@ -1178,10 +1434,16 @@ void registerLibStdcxxContainers(Process& p) {
                           // length_error etc. share logic_error's layout; their own type info isn't modelled.
                           "__ZNSt12length_errorC1ERKSs", "__ZNSt12length_errorC2ERKSs",
                           "__ZNSt12out_of_rangeC1ERKSs", "__ZNSt12out_of_rangeC2ERKSs",
-                          "__ZNSt16invalid_argumentC1ERKSs", "__ZNSt16invalid_argumentC2ERKSs"}) {
+                          "__ZNSt16invalid_argumentC1ERKSs", "__ZNSt16invalid_argumentC2ERKSs",
+                          "__ZNSt12domain_errorC1ERKSs", "__ZNSt12domain_errorC2ERKSs"}) {
         const uint32_t vp = vtLg + 8;
         p.defineFunction(s, [strExcCtor, vp](Ctx& x) { x.cpu.r[0] = strExcCtor(vp)(x, x.cpu.r[0], x.cpu.r[1]); });
     }
+    // The derived classes add no members, so their destructors are the base's.
+    for (const char* cls : {"12domain_error", "16invalid_argument", "12length_error", "12out_of_range",
+                            "11range_error", "14overflow_error", "15underflow_error"})
+        for (const char* v : {"D0Ev", "D1Ev", "D2Ev"})
+            if (const std::string name = std::string("__ZNSt") + cls + v; !p.lookupSymbol(name)) p.defineData(name, v[1] == '0' ? fnLgD0 : fnLgD1);
     p.mem().write<uint32_t>(vtExc + 8, fnExcD1);
     p.mem().write<uint32_t>(vtExc + 12, fnExcD0);
     p.mem().write<uint32_t>(vtExc + 16, fnExcWhat);

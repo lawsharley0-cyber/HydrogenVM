@@ -267,9 +267,11 @@ int runBlockCacheTests(const std::function<void(bool, const char*)>& check);
 int runQuickSaveTests(const std::function<void(bool, const char*)>& check);
 int runPageProtectionTests(const std::function<void(bool, const char*)>& check);
 int runSuspendTests();
+void runLibcExtraTests(Hydrogen::Runtime::Process& p, Hydrogen::CPU::Cpu& cpu, const std::function<void(bool, const char*)>& check);
 int runNSStringSearchTests();
 int runLegacyGlyphTests();
 int runPositionalFormatTests();
+void runFolderLockTests(const std::function<void(bool, const char*)>& check);
 int runLegacyAnimationTests();
 int runGuestCallBoundaryChild(int mode);
 int runThreadLifetimeTests();
@@ -4801,6 +4803,8 @@ int runFullSubsystemTests() {
         }
         check(primes, "std::__1::__next_prime returns the smallest prime >= n");
     }
+
+    runLibcExtraTests(proc, cpu, [&](bool ok, const char* what) { check(ok, what); });
 
     // libc++ shared_ptr control blocks, timed condition waits, recursive_mutex and
     // hardware_concurrency (Minecraft PE: stubs left shared_ptr counts frozen and turned
@@ -13018,6 +13022,29 @@ int runFullSubsystemTests() {
         check(ok, "Path mapping keeps '/' when the app passes paths with a trailing slash, and accepts /private/var spellings");
     }
 
+    // A game with mods, and one in Test All Games, has its home somewhere else than next to its .app. Many games find
+    // their save with "<bundle>/../Documents"; that is the home all the same. And ".." leads into no other game's folder.
+    {
+        std::error_code ec;
+        const std::string root = "/tmp/hvm_paths_apart_" + std::to_string(getpid());
+        std::filesystem::create_directories(root + "/games/Game.app/data", ec);
+        std::filesystem::create_directories(root + "/other/Documents", ec);
+        ProcessConfig c;
+        c.homePath = root + "/home";
+        c.bundlePath = root + "/games/Game.app";
+        Process pp(c);
+        const std::string gh = pp.guestHomePath(), gb = pp.guestBundlePath(), save = root + "/home/Documents/s.dat";
+        bool ok = pp.hostPath(gb + "/../Documents/s.dat") == save && pp.hostPath("/private" + gb + "/data/../../Documents/s.dat") == save;
+        ok &= pp.hostPath(gb.substr(1) + "/../Documents/s.dat") == save && pp.hostPath("~/tmp/../Documents/s.dat") == save;
+        ok &= pp.hostPath(gb + "/data/../a.png") == root + "/games/Game.app/a.png" && pp.hostPath(gb + "/..data") == root + "/games/Game.app/..data";
+        check(ok, "\"<bundle>/../Documents\" is the game's Documents, wherever its home is");
+        ok = true;
+        for (const std::string& out : {gh + "/../other/Documents", gh + "/Documents/../../other/Documents", gb + "/../../other/Documents", std::string("/tmp/../../other/Documents"), std::string("~/../other/Documents")})
+            ok &= !std::filesystem::exists(pp.hostPath(out), ec);
+        check(ok, "\"..\" doesn't lead out of the game's own folders");
+        std::filesystem::remove_all(root, ec);
+    }
+
     // Phone mode (hvm run --phone): what the iPhone does where Linux differs. A Linux host's /proc
     // and /sys never reach the game; lookups ignore case like APFS (and only then); the arena
     // stops at the memory budget. (Bugs this catches: Dead Space #504 stale links, Alto #507 /proc.)
@@ -15704,6 +15731,7 @@ int runFullSubsystemTests() {
     check(runNSStringSearchTests() == 0, "bounded character-set search contract");
     check(runLegacyGlyphTests() == 0, "legacy CGContext glyph outlines and ABI");
     check(runPositionalFormatTests() == 0, "positional formatting arguments and ABI");
+    runFolderLockTests([&](bool ok, const char* what) { check(ok, what); });
     check(runLegacyAnimationTests() == 0, "UIKit animation, window and timer-pool lifetime");
     check(runCompatProfileTests()==0,"documented compatibility profiles preserve existing predicates and defaults");
     check(runIOSConformanceTests() == 0, "source-cited iOS API conformance contracts");

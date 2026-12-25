@@ -31,6 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL engineSupported;
 /// Why the app can't run (encrypted, 64-bit only, missing executable…), empty when runnable.
 @property (nonatomic, readonly, copy) NSString *problem;
+/// Android: the names of the .obb files that were imported with the game (importAPK).
+@property (nonatomic, readonly, copy) NSArray<NSString *> *expansionFiles;
 @end
 
 /// Set on the GPU drawable layer (an NSValue holding a CGAffineTransform): maps a
@@ -87,6 +89,12 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 - (instancetype)initWithBundlePath:(NSString *)bundlePath homePath:(NSString *)homePath;
 - (instancetype)init NS_UNAVAILABLE;
 
+/// Runs on the game's thread before the game does, e.g. to back up its save. The player can leave
+/// meanwhile, as during loading. Called once; takes effect at start.
+@property (nonatomic, copy, nullable) void (^beforeLaunch)(void);
+/// Runs on the game's thread once the game is gone, however it ended. Unlike onExit it also runs when nothing
+/// holds on to this session any more, as after the player closed the game's screen.
+@property (nonatomic, copy, nullable) void (^afterExit)(void);
 @property (nonatomic, copy, nullable) void (^onFrame)(CGImageRef image);
 /// The layer that shows the guest's OpenGL ES drawable when it renders on the GPU
 /// (useGPU). onFrame images are then an overlay with a transparent hole over it.

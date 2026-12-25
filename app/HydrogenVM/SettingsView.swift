@@ -15,12 +15,14 @@ struct SettingsView: View {
     @AppStorage(PlayerSettings.scaleModeKey) private var scaleMode = PlayerScaleMode.fit.rawValue
     @AppStorage(PlayerOverlay.settingKey) private var showOverlay = PlayerOverlay.settingDefault
     @AppStorage("player.safeModeAlwaysRetry") private var safeModeAlwaysRetry = false
+    @AppStorage(SaveBackup.automaticKey) private var autoBackup = true
 
     var body: some View {
         NavigationStack {
             Form {
                 librarySection
                 playingSection
+                savesSection
                 ImprovementPackSettingsSection()
                 moreSection
             }
@@ -58,8 +60,19 @@ struct SettingsView: View {
         }
     }
 
+    private var savesSection: some View {
+        Section {
+            Toggle("Back up saves automatically", isOn: $autoBackup)
+        } header: {
+            Text("Saves")
+        } footer: {
+            Text("When a game starts and its save has changed, HydrogenVM keeps a copy first. The last \(SaveBackup.automaticCount) stay on the game's Files & Saves page. Backups you make yourself are never removed.")
+        }
+    }
+
     private var moreSection: some View {
         Section {
+            NavigationLink("What's new") { WhatsNewView() }
             NavigationLink("Problem reports") {
                 Form { ProblemReportSettings() }
                     .glossList()

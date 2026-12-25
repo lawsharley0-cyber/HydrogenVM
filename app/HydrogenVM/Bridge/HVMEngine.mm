@@ -73,6 +73,9 @@ static NSString *str(const std::string &s) {
         _engine = str(a.engine);
         _engineSupported = a.engineSupport == "driver";
         _problem = str(a.problem);
+        NSMutableArray<NSString *> *files = [NSMutableArray array];
+        for (const auto &file : a.expansionFiles) [files addObject:str(file)];
+        _expansionFiles = [files copy];
     }
     return self;
 }
@@ -617,10 +620,17 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
         ? [recDir stringByAppendingPathComponent:@"blocks.hvbc"].UTF8String
         : "";
 
+    void (^beforeLaunch)(void) = _beforeLaunch;
+    _beforeLaunch = nil;
+    void (^afterExit)(void) = _afterExit;
+    _afterExit = nil;
+
     spawnBigStack(^{
+        if (beforeLaunch) @autoreleasepool { beforeLaunch(); }
         RT::ProcessConfig cfg;
         cfg.bundlePath = bundle;
         cfg.homePath = home;
+        cfg.containerPath = NSHomeDirectory().UTF8String;   // the other games, backups and mods in it are not this game's
         cfg.recordPath = recordPath;
         cfg.detailedRecording = detailedRecording;
         cfg.inputRecordingPath = inputPath;
@@ -790,6 +800,7 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
         hostLog(RT::LogLevel::Info, "[teardown] stopping host audio");
         stopAudio(core);
         hostLog(RT::LogLevel::Info, "[teardown] host audio stopped; queueing the exit callback");
+        if (afterExit) @autoreleasepool { afterExit(); }
         const bool userStopped = core->stopRequested;
         {
             std::lock_guard<std::mutex> lk(core->logMu);

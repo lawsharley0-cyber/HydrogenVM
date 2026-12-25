@@ -2001,10 +2001,10 @@ id sb_withName(Ctx& x, id self, SEL, id name, id bundle) {
     const std::string p = Foundation::bundleResource(x, nm, "storyboardc");
     if (!p.empty()) {
         d.dirPath = p;
-        const fs::path infoPath = fs::path(p) / "Info.plist";
+        const std::string infoPath = x.proc.fenced(p + "/Info.plist");
         std::error_code ec;
         if (fs::exists(infoPath, ec)) {
-            auto plist = Plist::parseFile(infoPath.string());
+            auto plist = Plist::parseFile(infoPath);
             if (plist) {
                 d.initialNib = plist->getString("UIStoryboardDesignatedEntryPointIdentifier");
                 if (const Plist::Value* map = plist->get("UIViewControllerIdentifiersToNibNames"); map && map->type == Plist::Value::Type::Dict) {

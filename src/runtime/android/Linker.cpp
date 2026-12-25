@@ -72,7 +72,7 @@ LoadedLib* mapLibrary(Process& p, Library& L, const std::string& path) {
     auto lib = std::make_unique<LoadedLib>();
     lib->name = name;
     lib->path = path;
-    lib->so = Loader::loadElfShared(p.mem(), Loader::readFile(path), L.nextBase);
+    lib->so = Loader::loadElfShared(p.mem(), Loader::readFile(p.fenced(path)), L.nextBase);
     L.nextBase = (lib->so.image.highest + 0xFFFFFu) & ~0xFFFFFu;   // next 1 MB boundary
     p.logf(LogLevel::Info, "Loaded %s at 0x%08x: %zu imports, %zu initializers", name.c_str(), lib->so.image.lowest,
            lib->so.imports.size(), lib->so.initializers.size());

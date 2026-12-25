@@ -13,11 +13,13 @@ enum FilesRoute: Hashable {
 /// `GameFilesView` as a sheet of its own, for a game that was just stopped.
 struct GameFilesSheet: View {
     let app: InstalledApp
+    /// The one that was played.
+    let save: GameSave
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            GameFilesView(app: app)
+            GameFilesView(app: app, save: save)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                 }
@@ -25,8 +27,14 @@ struct GameFilesSheet: View {
     }
 }
 
+extension InstalledApp {
+    /// The name under which the recently opened files of `save` are remembered: each save has its own list.
+    func recentsID(_ save: GameSave) -> String { save == self.save ? info.bundleIdentifier : info.bundleIdentifier + "+mods" }
+}
+
 struct GameFilesView: View {
     let app: InstalledApp
+    let save: GameSave
     @State private var model: GameFilesModel
     @State private var recents = RecentSaveFiles()
     @State private var expanded: Set<SaveGroup> = []
@@ -35,9 +43,10 @@ struct GameFilesView: View {
     @State private var query = ""
     @State private var results: [FileItem]?
 
-    init(app: InstalledApp) {
+    init(app: InstalledApp, save: GameSave) {
         self.app = app
-        _model = State(initialValue: GameFilesModel(home: app.dataDir, bundle: app.bundleDir))
+        self.save = save
+        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir, isModded: save != app.save))
     }
 
     // One small section per property: a single long body is too much for the Swift type checker.
@@ -54,15 +63,15 @@ struct GameFilesView: View {
             }
         }
         .glossList()
-        .navigationTitle("Files & Saves")
+        .navigationTitle(save == app.save ? "Files & Saves" : "Modded Files & Saves")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a file")
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .navigationDestination(for: FilesRoute.self) { route in
             switch route {
-            case .folder(let url): FolderView(app: app, folder: url)
-            case .backups: BackupsView(app: app)
+            case .folder(let url): FolderView(app: app, save: save, folder: url)
+            case .backups: BackupsView(app: app, save: save)
             }
         }
         .sheet(item: $editing, onDismiss: { Task { await model.reload() } }) { FileEditorSheet(item: $0) }
@@ -70,7 +79,7 @@ struct GameFilesView: View {
         .modifier(FilesMessages(model: model))
         .refreshable { await model.reload() }
         .task {
-            recents = RecentSaveFiles.load(bundleID: app.info.bundleIdentifier, container: app.dataDir)
+            recents = RecentSaveFiles.load(bundleID: app.recentsID(save), container: save.home)
             await model.reload()
         }
         .task(id: query) { await search() }
@@ -89,14 +98,14 @@ struct GameFilesView: View {
         } header: {
             Text("Backups")
         } footer: {
-            Text("A backup holds this game's saves and preferences. Make one before you change a file.")
+            Text("A backup holds this game's saves and preferences. \u{201C}Automatic\u{201D} ones are made when a game starts; make your own before you change a file.")
         }
         .listRowBackground(Gloss.card)
     }
 
     /// The last few files opened here that still exist.
     private var recentFiles: [FileItem] {
-        recents.visible(in: app.dataDir)
+        recents.visible(in: save.home)
             .filter { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
             .prefix(3).map(FileItem.init(url:))
     }
@@ -141,14 +150,16 @@ struct GameFilesView: View {
 
     private var placeSection: some View {
         Section {
-            ForEach(FilePlace.allCases) { place in
-                NavigationLink(value: FilesRoute.folder(place.url(home: app.dataDir, bundle: app.bundleDir))) {
+            ForEach(model.places) { place in
+                NavigationLink(value: FilesRoute.folder(place.url(home: save.home, bundle: app.bundleDir))) {
                     PlaceRow(place: place, total: model.totals[place])
                 }
                 .accessibilityIdentifier("files-place-\(place.rawValue)")
             }
         } header: {
             Text("All files")
+        } footer: {
+            if save != app.save { Text("The files of the game itself are on its normal Files & Saves page.") }
         }
         .listRowBackground(Gloss.card)
     }
@@ -160,7 +171,7 @@ struct GameFilesView: View {
             } else {
                 Section("\(results.count) found") {
                     ForEach(results) { item in
-                        let folder = (FilePlace.relativePath(of: item.url, below: app.dataDir) as NSString).deletingLastPathComponent
+                        let folder = (FilePlace.relativePath(of: item.url, below: save.home) as NSString).deletingLastPathComponent
                         if item.isDirectory {
                             NavigationLink(value: FilesRoute.folder(item.url)) { FileRow(item: item, folder: folder) }
                         } else {
@@ -175,8 +186,8 @@ struct GameFilesView: View {
 
     private func fileButton(_ item: FileItem, folder: String?) -> some View {
         Button {
-            recents.record(item.url, container: app.dataDir)
-            recents.save(bundleID: app.info.bundleIdentifier)
+            recents.record(item.url, container: save.home)
+            recents.save(bundleID: app.recentsID(save))
             editing = item
         } label: {
             FileRow(item: item, folder: folder)
@@ -190,7 +201,7 @@ struct GameFilesView: View {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { results = nil; return }
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-        let folders = [FilePlace.documents, .library].map { $0.url(home: app.dataDir, bundle: app.bundleDir) }
+        let folders = [FilePlace.documents, .library].map { $0.url(home: save.home, bundle: app.bundleDir) }
         let found = await Task.detached(priority: .userInitiated) { FolderListing.search(text, in: folders) }.value
         guard !Task.isCancelled else { return }
         results = FolderListing.sorted(found, by: .name)
@@ -201,8 +212,10 @@ struct GameFilesView: View {
 @MainActor
 @Observable
 final class GameFilesModel {
-    let home: URL
+    let save: GameSave
     let bundle: URL
+    /// The folders to show. With mods, the game itself is a copy that the next change of a mod replaces: no place to edit it.
+    let places: [FilePlace]
     private(set) var saves: [SaveEntry] = []
     private(set) var backups: [SaveBackup] = []
     private(set) var totals: [FilePlace: FolderListing.Total] = [:]
@@ -212,20 +225,21 @@ final class GameFilesModel {
     var notice: String?
     var error: String?
 
-    init(home: URL, bundle: URL) {
-        self.home = home
+    init(save: GameSave, bundle: URL, isModded: Bool = false) {
+        self.save = save
         self.bundle = bundle
+        places = FilePlace.allCases.filter { $0 != .game || !isModded }
     }
 
     /// `sizes`: also add up each folder, which takes a while for a big game.
     func reload(sizes: Bool = true) async {
-        let home = home, bundle = bundle
-        saves = await Task.detached(priority: .userInitiated) { SaveCatalog.scan(home: home) }.value
-        backups = await Task.detached(priority: .userInitiated) { SaveBackup.all(home: home) }.value
+        let save = save, bundle = bundle
+        saves = await Task.detached(priority: .userInitiated) { SaveCatalog.scan(home: save.home) }.value
+        backups = await Task.detached(priority: .userInitiated) { SaveBackup.all(of: save) }.value
         loaded = true
         guard sizes else { return }
-        for place in FilePlace.allCases {
-            let folder = place.url(home: home, bundle: bundle)
+        for place in places {
+            let folder = place.url(home: save.home, bundle: bundle)
             totals[place] = await Task.detached(priority: .utility) { FolderListing.total(of: folder) }.value
         }
     }
@@ -233,20 +247,19 @@ final class GameFilesModel {
     func perform(_ doing: String, done: String, _ work: @escaping @Sendable () throws -> Void) {
         guard working == nil else { return }
         working = doing
-        Task {
-            let failure = await Task.detached(priority: .userInitiated) { () -> String? in
-                do { try work() } catch { return error.localizedDescription }
-                return nil
-            }.value
+        SaveSnapshotStore.inTurn({ () -> String? in
+            do { try work() } catch { return error.localizedDescription }
+            return nil
+        }, then: { [self] failure in
             working = nil
             if let failure { error = failure } else { notice = done }
-            await reload(sizes: !totals.isEmpty)
-        }
+            Task { await reload(sizes: !totals.isEmpty) }
+        })
     }
 
     func backUp() {
-        let home = home
-        perform("Backing up…", done: "Backed up") { try SaveBackup.create(home: home) }
+        let save = save
+        perform("Backing up…", done: "Backed up") { try SaveBackup.create(of: save) }
     }
 }
 
@@ -259,12 +272,14 @@ enum BackupQuestion {
 /// Every backup of one game.
 struct BackupsView: View {
     let app: InstalledApp
+    let save: GameSave
     @State private var model: GameFilesModel
     @State private var question: BackupQuestion?
 
-    init(app: InstalledApp) {
+    init(app: InstalledApp, save: GameSave) {
         self.app = app
-        _model = State(initialValue: GameFilesModel(home: app.dataDir, bundle: app.bundleDir))
+        self.save = save
+        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir, isModded: save != app.save))
     }
 
     var body: some View {
@@ -363,8 +378,8 @@ private struct BackupDialogs: ViewModifier {
         content
             .alert("Go back to this backup?", isPresented: shown(restoring), presenting: restoring) { backup in
                 Button("Restore Backup") {
-                    let home = model.home
-                    model.perform("Restoring…", done: "Restored") { try backup.restore(home: home) }
+                    let save = model.save
+                    model.perform("Restoring…", done: "Restored") { try backup.restore(to: save) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { backup in
@@ -381,8 +396,8 @@ private struct BackupDialogs: ViewModifier {
             .alert("Rename Backup", isPresented: shown(renaming), presenting: renaming) { backup in
                 TextField("Name", text: $newName)
                 Button("Rename") {
-                    let name = newName
-                    model.perform("Renaming…", done: "Renamed") { try backup.rename(to: name) }
+                    let name = newName, save = model.save
+                    model.perform("Renaming…", done: "Renamed") { try backup.rename(to: name, of: save) }
                 }
                 Button("Cancel", role: .cancel) {}
             }

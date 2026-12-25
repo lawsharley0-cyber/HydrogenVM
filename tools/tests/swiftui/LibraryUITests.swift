@@ -11,7 +11,52 @@ final class LibraryUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication(bundleIdentifier: "com.lfull.HydrogenVM")
+        app.launchArguments = ["-whatsNew.seen", "9999"]   // no What's New page over the library
         app.launch()
+    }
+
+    func testWhatsNewShowsOnceAfterAnUpdate() {
+        app.terminate()
+        app.launchArguments = ["-whatsNew.seen", "2000-01-01"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["What's New"].waitForExistence(timeout: 15))
+        shot("What's new")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["What's New"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 5))
+    }
+
+    // MARK: Mods
+
+    func testAModIsSwitchedOnAndOff() {
+        openGame("Sky Racer")
+        let mods = app.buttons["game-mods"]
+        XCTAssertTrue(mods.waitForExistence(timeout: 5))
+        XCTAssertTrue(mods.label.contains("1 added, all off"), mods.label)
+        mods.tap()
+        let night = app.switches["mod-switch-Night sky"].firstMatch
+        XCTAssertTrue(night.waitForExistence(timeout: 5))
+        shot("Mods")
+        // The row's middle is its name; the switch itself is at the right end.
+        night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["Start the modded save over…"].waitForExistence(timeout: 10), "The modded game has its own save.")
+        XCTAssertEqual(night.value as? String, "1")
+        shot("A mod that is on")
+        // Its save has backups and files of its own.
+        app.buttons["mods-files"].tap()
+        XCTAssertTrue(app.navigationBars["Modded Files & Saves"].waitForExistence(timeout: 5))
+        XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 5), "It started as a copy of the normal save.")
+        app.buttons["files-back-up"].tap()
+        XCTAssertTrue(app.buttons["Restore"].firstMatch.waitForExistence(timeout: 10))
+        shot("Modded files and saves")
+        back()
+        XCTAssertTrue(night.waitForExistence(timeout: 5))
+        back()
+        XCTAssertTrue(app.buttons["game-mods"].label.contains("1 of 1 on"), app.buttons["game-mods"].label)
+        app.buttons["game-mods"].tap()
+        night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(NSPredicate(format: "value == '0'").evaluate(with: night) || XCTWaiter().wait(for: [
+            XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: night)], timeout: 10) == .completed)
     }
 
     // MARK: Library and game page

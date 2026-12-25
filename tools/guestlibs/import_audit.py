@@ -535,6 +535,9 @@ def scan_hvm_registrations(repo_root: Path) -> dict[str, dict[str, str]]:
     support_def_re = re.compile(
         r'supportDef<&\s*([A-Za-z0-9_:]+)\s*>\(\s*p\s*,\s*"([^"]+)"\s*,\s*SupportStatus::(Real|Approx|Stub|Unavailable)\s*,\s*"([^"]*)"'
     )
+    # 3b. Match R(fn, "name", "why") / A(...) and CLASS_L(type, "name") (LibcExtra.cpp)
+    macro_re = re.compile(r'\b([RA])\(\s*([A-Za-z0-9_]+)(?:<\d+>)?\s*,\s*"([A-Za-z0-9_]+)"\s*,\s*"([^"]*)"\s*\)')
+    class_macro_re = re.compile(r'\bCLASS_L\(\s*\d+\s*,\s*"([a-z]+)"\s*\)')
     # 4. Match p.defineData("_sym", ...) or p.defineDataBlock("_sym", ...)
     data_re = re.compile(r'p\.defineData(?:Block)?\(\s*"([^"]+)"')
     # 5. Match cellOf(x, "...", ...) or stdio stream setup in Stdio.cpp
@@ -589,6 +592,25 @@ def scan_hvm_registrations(repo_root: Path) -> dict[str, dict[str, str]]:
                 "handler": fn_name,
                 "note": note,
             }
+
+        # LibcExtra.cpp registers through three short local macros; they are read only where they are defined.
+        if '#define R(F, NAME, WHAT) supportDef<&F>(p, "_" NAME, Real, WHAT)' in text:
+            entries = [(m.start(), m.group(2), "_" + m.group(3), "Real" if m.group(1) == "R" else "Approx", m.group(4))
+                       for m in macro_re.finditer(text)]
+            for m in class_macro_re.finditer(text):
+                entries += [(m.start(), "c_is_l", f"_is{m.group(1)}_l", "Real", "one locale"),
+                            (m.start(), "w_is_l", f"_isw{m.group(1)}_l", "Real", "one locale")]
+            for start, fn_name, sym, kind, why in entries:
+                if fn_name in (KNOWN_STUB_HANDLERS | constant_stubs):
+                    status = "stubbed-dishonestly"
+                else:
+                    status = "present" if fn_name in resolved_handlers else "unverified"
+                registrations[sym] = {
+                    "status": status,
+                    "source": f"{rel_path}:{text.count(chr(10), 0, start) + 1}",
+                    "handler": fn_name,
+                    "note": f"`SupportStatus::{kind}` — {why}",
+                }
 
         for m in data_re.finditer(text):
             sym = m.group(1)

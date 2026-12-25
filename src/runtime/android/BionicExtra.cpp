@@ -518,7 +518,7 @@ int32_t f_fstatfs(Ctx& x, int32_t fd, GuestPtr buf) {
 }
 int32_t f_link(Ctx& x, GuestPtr oldp, GuestPtr newp) {
     return ::link(x.proc.hostPath(x.proc.readCString(oldp)).c_str(),
-                  x.proc.hostPath(x.proc.readCString(newp)).c_str()) < 0 ? failHost<int32_t>(x) : 0;
+                  x.proc.hostEntry(x.proc.readCString(newp), true).c_str()) < 0 ? failHost<int32_t>(x) : 0;
 }
 int32_t f_pathconf(Ctx&, GuestPtr, int32_t name) { return name == 3 ? 255 : name == 4 ? 4096 : 1; }
 int32_t f_utimensat(Ctx&, int32_t, GuestPtr, GuestPtr, int32_t) { return 0; }
@@ -779,6 +779,9 @@ void registerBionicExtra(Process& p) {
     A(p_eacces, "execl", "no child processes: EACCES");
     A(p_mremap, "mremap", "ENOMEM (callers fall back to a new mapping)");
     A(p_ok3, "setitimer", "accepted, no timer signal");
+    // rand() and srand() are random() and srandom() in bionic; Darwin's rand() is another generator.
+    p.defineData("android:rand", *p.lookupSymbol("_random"));
+    p.defineData("android:srand", *p.lookupSymbol("_srandom"));
     A(p_clockGetres, "clock_getres", "1 ns");
     A(p_null, "getgrnam", "no groups");
     A(p_null, "getgrgid", "no groups");

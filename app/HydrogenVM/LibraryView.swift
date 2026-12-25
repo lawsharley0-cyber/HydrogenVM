@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 /// The screens one tap away from the library.
 enum LibraryRoute: Hashable {
     case game(InstalledApp)
-    case files(InstalledApp)
+    case files(InstalledApp, GameSave)
+    case moddedFiles(InstalledApp)
+    case mods(InstalledApp)
 }
 
 /// Which games the library shows. Offered only when both kinds are installed.
@@ -39,6 +41,8 @@ struct LibraryView: View {
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
     /// Bundle ids of the games played last, newest first (RecentlyPlayed).
     @AppStorage(RecentlyPlayed.key) private var recentRaw = ""
+    @AppStorage(WhatsNew.seenKey) private var whatsNewSeen = ""
+    @State private var showingWhatsNew = false
 
     // One property per part: a single long body is too much for the Swift type checker.
     var body: some View {
@@ -78,8 +82,22 @@ struct LibraryView: View {
         .onChange(of: running) { _, app in
             if let app { recentRaw = RecentlyPlayed.noted(app.info.bundleIdentifier, in: recentRaw) }
         }
-        .task { openPendingLink() }
+        .sheet(isPresented: $showingWhatsNew, onDismiss: openPendingLink) { WhatsNewSheet() }
+        .task {
+            openPendingLink()
+            await offerWhatsNew()
+        }
         .task { await runAutomation() }
+    }
+
+    /// Once after an update, unless a game is about to open: then it waits for the next start.
+    private func offerWhatsNew() async {
+        // A Home Screen icon's link arrives a moment after the app has started.
+        try? await Task.sleep(for: .seconds(1))
+        guard running == nil, !pickingFile, router.pending == nil, router.message == nil, !RunModel.automation,
+              ProcessInfo.processInfo.environment["HVM_TEST_ALL_GAMES"] == nil else { return }
+        showingWhatsNew = WhatsNew.shouldShow(seen: whatsNewSeen, hasGames: !store.apps.isEmpty)
+        whatsNewSeen = WhatsNew.all.first?.id ?? ""
     }
 
     @ViewBuilder private var screen: some View {
@@ -114,8 +132,12 @@ struct LibraryView: View {
                 path = NavigationPath()
                 store.delete(app)
             }
-        case .files(let app):
-            GameFilesView(app: app)
+        case .files(let app, let save):
+            GameFilesView(app: app, save: save)
+        case .moddedFiles(let app):
+            ModdedFilesView(app: app)
+        case .mods(let app):
+            ModsView(app: app)
         }
     }
 
@@ -158,7 +180,7 @@ struct LibraryView: View {
         } open: {
             path.append(LibraryRoute.game(app))
         } files: {
-            path.append(LibraryRoute.files(app))
+            path.append(LibraryRoute.files(app, app.save))
         } delete: {
             store.delete(app)
         }
@@ -304,6 +326,8 @@ struct LibraryView: View {
     /// clear message instead of an empty run screen.
     private func openPendingLink() {
         guard let url = router.pending else { return }
+        // A game can't open over a sheet: close it, and come back here when it is gone.
+        if showingWhatsNew { showingWhatsNew = false; return }
         router.pending = nil
         switch GameLink.resolve(url, installed: store.apps.map { $0.info.bundleIdentifier }) {
         case .failure(let error):
@@ -501,5 +525,16 @@ struct ImportProgressBanner: View {
             }
         }
         .accessibilityIdentifier("library-import-progress-banner")
+    }
+}
+
+/// The files of a game with mods, in the save it has now: that one can be started over while the page is open.
+private struct ModdedFilesView: View {
+    let app: InstalledApp
+
+    var body: some View {
+        let _ = LibraryStore.shared.startedOver
+        let save = app.modStore.moddedSave ?? app.save
+        GameFilesView(app: app, save: save).id(save)
     }
 }

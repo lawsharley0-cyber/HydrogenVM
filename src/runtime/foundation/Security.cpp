@@ -42,9 +42,10 @@ bool isAttributeKey(const std::string& k) {
 }
 
 struct Keychain {
-    explicit Keychain(Process& p) : path((fs::path(p.homePath()) / "Library" / "Keychains" / "hvm-keychain.plist").string()) {}
+    explicit Keychain(Process& p) : proc(p) {}
+    Process& proc;
     std::mutex mu;
-    std::string path;
+    std::string path() const { return proc.fenced(proc.homePath() + "/Library/Keychains/hvm-keychain.plist"); }
     bool loaded = false;
     std::vector<Plist::ValuePtr> items;
 
@@ -52,27 +53,25 @@ struct Keychain {
         if (loaded) return;
         loaded = true;
         try {
-            if (!fs::exists(path)) return;
-            if (auto root = Plist::parseFile(path); root && root->type == Plist::Value::Type::Array) items = root->array;
+            if (!fs::exists(path())) return;
+            if (auto root = Plist::parseFile(path()); root && root->type == Plist::Value::Type::Array) items = root->array;
         } catch (...) {}
     }
     void save() {
-        try {
-            fs::create_directories(fs::path(path).parent_path());
-            auto root = Plist::Value::makeArray();
-            root->array = items;
-            Plist::writeXmlFile(*root, path);
-        } catch (...) {}
+        auto root = Plist::Value::makeArray();
+        root->array = items;
+        proc.makeFolder(proc.homePath() + "/Library/Keychains");
+        if (!proc.writeFile(path(), Plist::toXml(*root))) proc.log(LogLevel::Warning, "Keychain: can't write what the game keeps in it");
     }
 };
 
 void syncTinyTowerFileToKeychain(Process& p, Keychain& kc) {
-    const fs::path backupPath = fs::path(p.homePath()) / "Documents" / "backup.txt";
+    const fs::path backupPath = p.fenced(p.homePath() + "/Documents/backup.txt");
     std::error_code ec;
     if (!fs::exists(backupPath, ec)) return;
 
     const auto backupTime = fs::last_write_time(backupPath, ec);
-    const auto kcTime = fs::exists(kc.path, ec) ? fs::last_write_time(kc.path, ec) : fs::file_time_type::min();
+    const auto kcTime = fs::exists(kc.path(), ec) ? fs::last_write_time(kc.path(), ec) : fs::file_time_type::min();
     if (backupTime <= kcTime && !kc.items.empty()) return;
 
     std::ifstream f(backupPath, std::ios::binary);
@@ -106,13 +105,8 @@ void syncTinyTowerKeychainToFile(Process& p, const Plist::Value& item) {
     const auto& s = dataVal->s;
     if (s.find("coins=") == std::string::npos && s.find("bux=") == std::string::npos) return;
 
-    const fs::path backupPath = fs::path(p.homePath()) / "Documents" / "backup.txt";
-    std::error_code ec;
-    fs::create_directories(backupPath.parent_path(), ec);
-    std::ofstream out(backupPath, std::ios::binary);
-    if (out.is_open()) {
-        out.write(s.data(), s.size());
-    }
+    p.makeFolder(p.homePath() + "/Documents");
+    p.writeFile(p.homePath() + "/Documents/backup.txt", s);
 }
 
 std::string valueKey(const Plist::Value& v) { return Plist::toXml(v); }

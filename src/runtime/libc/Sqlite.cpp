@@ -20,13 +20,51 @@ struct Stmt {
     sqlite3_stmt* s = nullptr;
     uint32_t db = 0;
     std::vector<uint32_t> buffers;   // guest copies handed out since the last step
+    bool attachesLater = false;      // ATTACH ? : the name is known only when it runs
 };
 struct Db {
     sqlite3* db = nullptr;
     uint32_t errBuf = 0;
 };
+// SQLite opens files of its own accord: a database with its journal, and what ATTACH or VACUUM INTO name, which can be the
+// result of an expression. This is its way to files, with the game's paths and Process::fenced in front.
+struct GameFiles {
+    sqlite3_vfs vfs;   // first: SQLite hands back a pointer to it
+    sqlite3_vfs* base = sqlite3_vfs_find(nullptr);
+    const Process& proc;
+    const std::string name;
+    explicit GameFiles(const Process& p) : proc(p), name("hvm-" + std::to_string(uintptr_t(this))) {
+        vfs = *base;
+        vfs.pNext = nullptr;
+        vfs.zName = name.c_str();
+        vfs.xFullPathname = [](sqlite3_vfs* v, const char* path, int n, char* out) {
+            return of(v).base->xFullPathname(of(v).base, of(v).proc.hostPath(path).c_str(), n, out);
+        };
+        vfs.xOpen = [](sqlite3_vfs* v, const char* path, sqlite3_file* file, int flags, int* outFlags) {
+            file->pMethods = nullptr;
+            return mine(v, path) ? of(v).base->xOpen(of(v).base, path, file, flags, outFlags) : SQLITE_CANTOPEN;
+        };
+        vfs.xDelete = [](sqlite3_vfs* v, const char* path, int sync) { return mine(v, path) ? of(v).base->xDelete(of(v).base, path, sync) : SQLITE_IOERR_DELETE; };
+        vfs.xAccess = [](sqlite3_vfs* v, const char* path, int flags, int* out) {
+            if (mine(v, path)) return of(v).base->xAccess(of(v).base, path, flags, out);
+            *out = 0;
+            return SQLITE_OK;
+        };
+        sqlite3_vfs_register(&vfs, 0);
+    }
+    ~GameFiles() { sqlite3_vfs_unregister(&vfs); }
+    GameFiles(const GameFiles&) = delete;
+    static GameFiles& of(sqlite3_vfs* v) { return *reinterpret_cast<GameFiles*>(v); }
+    static bool mine(sqlite3_vfs* v, const char* path) { return !path || of(v).proc.fenced(path) == path; }   // none: a temporary file of SQLite's
+};
 struct Sql {
-    explicit Sql(Process&) {}
+    explicit Sql(Process& p) : files(p) {}
+    // What a game leaves open when it is stopped. Else a half-done change would lock the file until the app is closed.
+    ~Sql() {
+        for (auto& [h, s] : stmts) sqlite3_finalize(s.s);
+        for (auto& [h, d] : dbs) sqlite3_close(d.db);
+    }
+    GameFiles files;
     std::mutex mu;
     std::unordered_map<uint32_t, Db> dbs;
     std::unordered_map<uint32_t, Stmt> stmts;
@@ -49,10 +87,24 @@ void dropBuffers(Ctx& x, Stmt& s) {
 }
 uint32_t keep(Ctx& x, Stmt& s, uint32_t g) { s.buffers.push_back(g); return g; }
 
+// The ways to files that don't go through GameFiles: two settings with a path (the first one is for the whole app), and a
+// "file:" name, which can choose another sqlite3_vfs. Apple's SQLite reads those everywhere.
+thread_local bool* t_attachesLater = nullptr;   // while a statement is prepared that can be asked again before it runs
+int filesInSql(void* process, int action, const char* name, const char*, const char*, const char*) {
+    if (action == SQLITE_ATTACH && !name && t_attachesLater) { *t_attachesLater = true; return SQLITE_OK; }
+    if (action == SQLITE_ATTACH ? name && std::strncmp(name, "file:", 5) != 0
+                                : action != SQLITE_PRAGMA || !name || (sqlite3_stricmp(name, "temp_store_directory") && sqlite3_stricmp(name, "lock_proxy_file")))
+        return SQLITE_OK;
+    static_cast<const Process*>(process)->logf(LogLevel::Warning, "SQLite: %s is not supported", action == SQLITE_PRAGMA ? name : "ATTACH of a file: name or an expression");
+    return SQLITE_DENY;
+}
+
 int32_t openDb(Ctx& x, const std::string& path, GuestPtr out, int flags, bool v2) {
     sqlite3* db = nullptr;
-    const std::string hostP = x.proc.hostPath(path);
-    const int rc = v2 ? sqlite3_open_v2(hostP.c_str(), &db, flags, nullptr) : sqlite3_open(hostP.c_str(), &db);
+    if (!v2) flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+    const std::string file = path.starts_with("file:") ? x.proc.hostPath(path) : path;   // GameFiles maps the others
+    const int rc = sqlite3_open_v2(file.c_str(), &db, flags, Q(x).files.name.c_str());
+    if (db) sqlite3_set_authorizer(db, filesInSql, &x.proc);
     const uint32_t h = x.proc.heap().allocZeroed(16);
     {
         std::lock_guard<std::mutex> lk(Q(x).mu);
@@ -111,13 +163,16 @@ int32_t q_prepare(Ctx& x, uint32_t h, GuestPtr sql, int32_t n, GuestPtr out, Gue
     const std::string text = n < 0 ? x.proc.readCString(sql) : std::string(reinterpret_cast<const char*>(x.mem.host(sql)), size_t(n));
     sqlite3_stmt* s = nullptr;
     const char* rest = nullptr;
+    bool attachesLater = false;
+    t_attachesLater = &attachesLater;
     const int rc = sqlite3_prepare_v2(d->db, text.c_str(), int(text.size()), &s, &rest);
+    t_attachesLater = nullptr;
     if (tail) x.mem.write<uint32_t>(tail, sql + uint32_t(rest ? rest - text.c_str() : 0));
     if (rc != SQLITE_OK || !s) return rc;
     const uint32_t g = x.proc.heap().allocZeroed(16);
     {
         std::lock_guard<std::mutex> lk(Q(x).mu);
-        Q(x).stmts[g] = Stmt{s, h, {}};
+        Q(x).stmts[g] = Stmt{s, h, {}, attachesLater};
         Q(x).byHost[s] = g;
     }
     if (out) x.mem.write<uint32_t>(out, g);
@@ -127,7 +182,18 @@ int32_t q_step(Ctx& x, uint32_t h) {
     Stmt* s = stOf(x, h);
     if (!s) return SQLITE_MISUSE;
     dropBuffers(x, *s);
-    return sqlite3_step(s->s);
+    if (!s->attachesLater) return sqlite3_step(s->s);
+    // Asked again with the name in it. An expression doesn't pass.
+    char* sql = sqlite3_expanded_sql(s->s);
+    sqlite3_stmt* named = nullptr;
+    int rc = sql ? sqlite3_prepare_v2(sqlite3_db_handle(s->s), sql, -1, &named, nullptr) : SQLITE_NOMEM;
+    sqlite3_finalize(named);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK) return rc;
+    t_attachesLater = &s->attachesLater;   // SQLite may prepare it anew
+    rc = sqlite3_step(s->s);
+    t_attachesLater = nullptr;
+    return rc;
 }
 int32_t q_reset(Ctx& x, uint32_t h) { Stmt* s = stOf(x, h); if (!s) return SQLITE_OK; dropBuffers(x, *s); return sqlite3_reset(s->s); }
 int32_t q_clearBindings(Ctx& x, uint32_t h) { Stmt* s = stOf(x, h); return s ? sqlite3_clear_bindings(s->s) : SQLITE_MISUSE; }

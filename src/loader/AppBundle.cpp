@@ -5,6 +5,7 @@
 #include "Zip.hpp"
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <set>
 #include <vector>
 
@@ -126,6 +127,44 @@ AppInfo readBundle(const std::string& appPath) {
     return info;
 }
 
+size_t installApp(const std::string& staging, const std::string& container, const std::string& appName, bool replace) {
+    const auto entries = [](const fs::path& folder) {   // a list, because what is in the folder changes meanwhile
+        std::vector<fs::path> all;
+        for (const auto& entry : fs::directory_iterator(folder)) all.push_back(entry.path());
+        return all;
+    };
+    fs::create_directories(container);
+    // A link that the app made to another folder of its data is as good as a folder. One to anywhere else is not followed.
+    const auto isFolder = [home = fs::canonical(container)](const fs::path& place) {
+        if (!fs::is_symlink(place)) return fs::is_directory(place);
+        std::error_code ec;
+        const std::string to = fs::canonical(place, ec).lexically_relative(home).string() + "/";
+        return (to.starts_with("Documents/") || to.starts_with("Library/")) && fs::is_directory(place, ec);
+    };
+    const auto isProgram = [&](const fs::path& entry) { return entry.filename() == appName || (entry.extension() == ".app" && fs::is_directory(entry)); };
+    size_t files = 0;
+    const std::function<void(const fs::path&, const fs::path&)> moveIn = [&](const fs::path& from, const fs::path& to) {
+        for (const auto& entry : entries(from)) {
+            if (from == staging && isProgram(entry)) continue;   // a copy of an app's folder can have an old program in it
+            const fs::path place = to / entry.filename();
+            const bool folder = fs::is_directory(fs::symlink_status(entry)), into = folder && isFolder(place);
+            if (!into && fs::exists(fs::symlink_status(place))) {
+                if (!replace) continue;
+                if (folder) fs::remove(place);
+            }
+            if (folder && !into) fs::create_directory(place);
+            if (folder) moveIn(entry, place);
+            else fs::rename(entry, place), ++files;
+        }
+    };
+    moveIn(staging, container);
+    // An update can have another name.
+    for (const auto& entry : entries(container))
+        if (isProgram(entry)) fs::rename(entry, fs::path(staging) / (entry.filename().string() + ".old"));
+    fs::rename(fs::path(staging) / appName, fs::path(container) / appName);
+    return files;
+}
+
 AppInfo importIpa(const std::string& ipaPath, const std::string& appsRoot) {
     ZipReader zip(ipaPath);
     std::string appDir;   // "Payload/Foo.app/"
@@ -155,28 +194,20 @@ AppInfo importIpa(const std::string& ipaPath, const std::string& appsRoot) {
     const fs::path staging = fs::path(appsRoot) / (bundleId + ".importing");
     std::error_code ec;
     fs::remove_all(staging, ec);
+    struct Cleaner {   // also after an error
+        const fs::path& folder;
+        ~Cleaner() { std::error_code ec; fs::remove_all(folder, ec); }
+    } cleaner{staging};
     fs::create_directories(staging / appName);
     zip.extract(appDir, (staging / appName).string());
     // Bundled iTunesMetadata / artwork are outside Payload; ignore them.
-    // Re-importing an app (an update) replaces the bundle but must keep the app's data
-    // (Documents/, Library/, tmp/) so saves and preferences survive the update.
-    if (fs::is_directory(container, ec)) {
-        std::vector<fs::path> keep;
-        for (const auto& entry : fs::directory_iterator(container, ec)) {
-            const std::string name = entry.path().filename().string();
-            if (entry.is_directory(ec) && name.size() > 4 && name.compare(name.size() - 4, 4, ".app") == 0) continue;
-            keep.push_back(entry.path());
-        }
-        for (const auto& p : keep) fs::rename(p, staging / p.filename(), ec);
-    }
     // An IPA made from an installed app with its data ("with data" / cache-inclusive IPAs, as
     // IPA Installer and backup tools write them) carries the app's sandbox next to Payload/ as
     // Container/ (Container/Library/Caches/..., Container/Documents/...). It goes into the app's
     // home the way it was on the device. Files the app already has here (saves kept from an
     // earlier install) are not overwritten.
-    const size_t restored = zip.extract("Container/", staging.string(), /*overwrite=*/false);
-    fs::remove_all(container, ec);
-    fs::rename(staging, container);
+    zip.extract("Container/", staging.string(), /*overwrite=*/false);
+    const size_t restored = installApp(staging.string(), container.string(), appName, false);
     AppInfo info = readBundle((container / appName).string());
     info.restoredDataFiles = restored;
     return info;

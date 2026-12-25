@@ -83,27 +83,28 @@ std::string deviceString(const std::string& name) {
     return "0";   // counts of hardware we don't have: cameras, keyboards, ...
 }
 
+// A relative link in the game's data to one of the APK's assets, so it survives the app's data folder moving (iOS can
+// give an app a new container path). One left from an earlier install, or from the original game in a copy with mods,
+// that no longer leads to the asset is made again.
+void linkAsset(const fs::path& asset, const fs::path& folder) {
+    std::error_code ec;
+    const fs::path link = folder / asset.filename(), relative = fs::relative(asset, folder, ec), target = relative.empty() ? asset : relative;
+    const fs::file_status st = fs::symlink_status(link, ec);
+    if (fs::is_symlink(st)) {
+        if (fs::read_symlink(link, ec) == target && fs::exists(link, ec)) return;
+        fs::remove(link, ec);
+    } else if (fs::exists(st)) {
+        return;   // the game's own file or folder
+    }
+    fs::create_symlink(target, link, ec);
+}
 // Games that keep their data on the SD card (Android/data/<package>/files) find it there: the
 // folder links to the APK's assets.
-void linkExternalFiles(Process& p, const fs::path& files) {
+void linkExternalFiles(Process& p, const fs::path& folder) {
     std::error_code ec;
+    const fs::path files = p.fenced(folder.string());
     fs::create_directories(files, ec);
-    // Relative links, so they survive the app's data folder moving (iOS can give an app a new
-    // container path); a link left from an earlier install that no longer leads to the assets is
-    // made again.
-    for (auto& e : fs::directory_iterator(assetsDir(p), ec)) {
-        const fs::path link = files / e.path().filename();
-        const fs::path target = fs::relative(e.path(), files, ec);
-        const fs::file_status st = fs::symlink_status(link, ec);
-        if (fs::is_symlink(st)) {
-            std::error_code rc;
-            if (fs::read_symlink(link, rc) == (target.empty() ? e.path() : target) && fs::exists(link, rc)) continue;
-            fs::remove(link, rc);
-        } else if (fs::exists(st)) {
-            continue;   // the game's own file or folder
-        }
-        fs::create_symlink(target.empty() ? e.path() : target, link, ec);
-    }
+    for (auto& e : fs::directory_iterator(assetsDir(p), ec)) linkAsset(e.path(), files);
 }
 std::string externalRoot(Process& p) { return p.homePath() + "/Library/Caches/sdcard"; }
 void linkExternalData(Process& p, const std::string& external) {
@@ -163,7 +164,7 @@ void registerJavaClasses(Jni& j) {
     const std::string kAM = "android/content/res/AssetManager";
     j.method(kAM, "open", "(Ljava/lang/String;)Ljava/io/InputStream;", [](Jni& j, Ctx& x, jobject, const auto& a) {
         const std::string name = j.string(jobject(a[0]));
-        const std::string path = assetsDir(x.proc) + "/" + name;
+        const std::string path = x.proc.fenced(assetsDir(x.proc) + "/" + name);
         std::FILE* f = std::fopen(path.c_str(), "rb");
         x.proc.recordFileOpen("assets/" + name, "AssetManager.open", f ? 0 : errno, -1, 0, f != nullptr);
         if (!f) return JValue(0);   // the game sees null (Java would throw FileNotFoundException)
@@ -179,7 +180,7 @@ void registerJavaClasses(Jni& j) {
     });
     j.method(kAM, "openFd", "(Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;", [](Jni& j, Ctx& x, jobject, const auto& a) {
         const std::string name = j.string(jobject(a[0]));
-        const std::string path = assetsDir(x.proc) + "/" + name;
+        const std::string path = x.proc.fenced(assetsDir(x.proc) + "/" + name);
         const int fd = ::open(path.c_str(), O_RDONLY);
         x.proc.recordFileOpen("assets/" + name, "AssetManager.openFd", fd >= 0 ? 0 : errno, -1, 0, fd >= 0);
         if (fd < 0) return JValue(0);
@@ -196,7 +197,7 @@ void registerJavaClasses(Jni& j) {
     auto listAssets = [](Jni& j, Ctx& x, jobject, const std::vector<JValue>& a) {
         std::vector<std::string> names;
         std::error_code ec;
-        for (auto& e : fs::directory_iterator(assetsDir(x.proc) + "/" + j.string(jobject(a[0])), ec))
+        for (auto& e : fs::directory_iterator(x.proc.fenced(assetsDir(x.proc) + "/" + j.string(jobject(a[0]))), ec))
             names.push_back(e.path().filename().string());
         const jobject arr = j.newArray('L', uint32_t(names.size()));
         for (size_t i = 0; i < names.size(); ++i) {
@@ -290,14 +291,12 @@ void registerJavaClasses(Jni& j) {
     const std::string kDir = "com/ea/blast/GetAppDataDirectoryDelegate";
     j.method(kDir, "GetAppDataDirectory", "()Ljava/lang/String;", [&p](Jni& j, Ctx&, jobject, const auto&) {
         const std::string host = p.homePath() + "/Documents";
-        std::error_code ec;
-        fs::create_directories(host, ec);
+        p.makeFolder(host);
         return JValue(j.newString(p.guestPath(host)));
     });
     j.method(kDir, "GetExternalStorageDirectory", "()Ljava/lang/String;", [&p](Jni& j, Ctx&, jobject, const auto&) {
         const std::string host = externalRoot(p);
-        std::error_code ec;
-        fs::create_directories(host, ec);
+        p.makeFolder(host);
         linkExternalData(p, host);
         return JValue(j.newString(p.guestPath(host)));
     });
@@ -773,13 +772,13 @@ struct UbisoftUafDriver final : Driver {
         std::error_code ec;
         const std::string pkg = x.proc.infoPlist() ? x.proc.infoPlist()->getString("CFBundleIdentifier") : "app";
         const fs::path sd = externalRoot(x.proc);
-        const fs::path files = sd / "Android/data" / pkg / "files", obbDir = sd / "Android/obb" / pkg;
+        const fs::path files = x.proc.fenced((sd / "Android/data" / pkg / "files").string()), obbDir = x.proc.fenced((sd / "Android/obb" / pkg).string());
         fs::create_directories(files, ec);
         fs::create_directories(obbDir, ec);
         for (auto& e : fs::directory_iterator(assetsDir(x.proc), ec)) {
             if (e.path().extension() != ".obb") continue;
             const fs::path link = obbDir / e.path().filename();
-            if (!fs::exists(fs::symlink_status(link, ec))) fs::create_symlink(e.path(), link, ec);
+            linkAsset(e.path(), obbDir);
             if (obbFile.empty() || e.path().filename().string().rfind("main.", 0) == 0) obbFile = x.proc.guestPath(link.string());
         }
         externalFiles = x.proc.guestPath(files.string());
@@ -790,8 +789,8 @@ struct UbisoftUafDriver final : Driver {
             const std::string host = x.proc.hostPath(obbFile);
             try {
                 Loader::ZipReader zip(host);
-                const size_t n = zip.extract("", files.string(), true);
-                std::ofstream(marker) << fs::path(host).filename().string() << "\n";
+                const size_t n = zip.extract("", files.string(), true, [&x](const std::string& file) { return x.proc.fenced(file); });
+                x.proc.writeFile(marker.string(), fs::path(host).filename().string() + "\n");
                 x.proc.logf(LogLevel::Info, "Android: unpacked %zu files of %s into the game's files folder", n,
                             fs::path(host).filename().c_str());
             } catch (const std::exception& e) {
@@ -1099,7 +1098,7 @@ struct Sdl12Driver final : Driver {
     static bool matches(const Library& l) { return !findPkg(l).empty(); }
     void create(Ctx& x) override {
         pkg = findPkg(x.proc.service<Library>());
-        const fs::path files = fs::path(x.proc.homePath()) / "Library/files";
+        const fs::path files = x.proc.fenced(x.proc.homePath() + "/Library/files");
         std::error_code ec;
         fs::create_directories(files, ec);
         linkExternalFiles(x.proc, files);
@@ -1107,7 +1106,7 @@ struct Sdl12Driver final : Driver {
             if (e.path().extension() != ".zip") continue;
             try {
                 Loader::ZipReader zip(e.path().string());
-                zip.extract("", files.string(), true);
+                zip.extract("", files.string(), true, [&x](const std::string& file) { return x.proc.fenced(file); });
             } catch (const std::exception&) {}
         }
         const std::string rCls = pkg + "/DemoRenderer", aCls = pkg + "/AudioThread", vCls = pkg + "/DemoGLSurfaceView";
@@ -1185,10 +1184,7 @@ struct NativeActivityDriver final : Driver {
         const std::string internal = x.proc.homePath() + "/Documents";
         const std::string external = externalRoot(x.proc) + "/Android/data/" + pkg + "/files";
         const std::string obb = externalRoot(x.proc) + "/Android/obb/" + pkg;
-        std::error_code ec;
-        fs::create_directories(internal, ec);
-        fs::create_directories(external, ec);
-        fs::create_directories(obb, ec);
+        for (const std::string& folder : {internal, external, obb}) x.proc.makeFolder(folder);
         linkExternalData(x.proc, externalRoot(x.proc));
 
         callbacksPtr = x.proc.allocStatic(64);
@@ -1321,17 +1317,17 @@ struct AllegroDriver final : Driver {
         });
         j.method(kAct, "getResourcesDir", "()Ljava/lang/String;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
             const std::string d = tx.proc.homePath() + "/Documents";
-            std::error_code ec; fs::create_directories(d, ec);
+            tx.proc.makeFolder(d);
             return JValue(jni.newString(tx.proc.guestPath(d)));
         });
         j.method(kAct, "getPubDataDir", "()Ljava/lang/String;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
             const std::string d = tx.proc.homePath() + "/Documents";
-            std::error_code ec; fs::create_directories(d, ec);
+            tx.proc.makeFolder(d);
             return JValue(jni.newString(tx.proc.guestPath(d)));
         });
         j.method(kAct, "getTempDir", "()Ljava/lang/String;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
             const std::string d = tx.proc.homePath() + "/tmp";
-            std::error_code ec; fs::create_directories(d, ec);
+            tx.proc.makeFolder(d);
             return JValue(jni.newString(tx.proc.guestPath(d)));
         });
         j.method(kAct, "getApkPath", "()Ljava/lang/String;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
@@ -1378,8 +1374,7 @@ struct HyperRogueDriver final : Driver {
         j.quietClasses.insert(kHR);
         cls = j.classFor(kHR);
         const std::string files = x.proc.homePath() + "/Documents";
-        std::error_code ec;
-        fs::create_directories(files, ec);
+        x.proc.makeFolder(files);
         j.callNative(x, kHR, "setFilesDir", cls, {j.newString(x.proc.guestPath(files))});
         j.callNative(x, kHR, "initGame", cls, {});
     }

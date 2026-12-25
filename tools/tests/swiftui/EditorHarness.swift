@@ -7,6 +7,10 @@ struct InstalledApp {
     let title: String
     var homeURL: URL { dataDir }
     var info: HarnessAppInfo { HarnessAppInfo(bundlePath: bundleDir.path) }
+    // As in LibraryStore.swift and ModsView.swift, which are not part of this app. It never has mods.
+    var keptDir: URL { dataDir.appendingPathComponent("kept") }
+    var save: GameSave { GameSave(home: dataDir, backups: dataDir.appendingPathComponent("SaveBackups"), automatic: keptDir.appendingPathComponent("AutomaticBackups")) }
+    var modStore: ModStore { ModStore(home: dataDir, bundle: bundleDir, gameID: info.bundleIdentifier, folder: keptDir.appendingPathComponent("Mods")) }
 }
 
 @main

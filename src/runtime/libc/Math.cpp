@@ -36,9 +36,53 @@ int32_t lround_d(Ctx&, double a) { return int32_t(std::lround(a)); }
 int32_t lround_f(Ctx&, float a) { return int32_t(std::lround(a)); }
 int32_t lrint_d(Ctx&, double a) { return int32_t(std::lrint(a)); }
 int32_t lrint_f(Ctx&, float a) { return int32_t(std::lrint(a)); }
-int64_t llround_d(Ctx&, double a) { return std::llround(a); }
+// A value that does not fit answers as VCVT does on ARM: the nearest limit, and 0 for NaN.
+int64_t llround_d(Ctx&, double a) {
+    if (std::isnan(a)) return 0;
+    if (std::fabs(a) >= 0x1p63) return a < 0 ? INT64_MIN : INT64_MAX;
+    return std::llround(a);
+}
+int64_t llround_f(Ctx& x, float a) { return llround_d(x, a); }
 int64_t llrint_d(Ctx&, double a) { return std::isfinite(a) ? std::llrint(a) : 0; }
 int64_t llrint_f(Ctx&, float a) { return std::isfinite(a) ? std::llrint(a) : 0; }
+
+// ---- the less common half of <math.h>; long double is double on 32-bit ARM
+F1(asinh, std::asinh(a)) F1(acosh, std::acosh(a)) F1(atanh, std::atanh(a)) F1(erf, std::erf(a)) F1(erfc, std::erfc(a))
+F1(tgamma, std::tgamma(a)) F1(lgamma, std::lgamma(a)) F1(logb, std::logb(a))
+F2(fdim, std::fdim(a, b)) F2(nextafter, std::nextafter(a, b))
+D1(j0, ::j0(a)) D1(j1, ::j1(a)) D1(y0, ::y0(a)) D1(y1, ::y1(a)) D1(significand, a == 0 || !std::isfinite(a) ? a : std::scalbn(a, -std::ilogb(a)))
+D2(scalb, std::isfinite(b) ? (b == std::rint(b) ? std::scalbn(a, int(std::clamp(b, -5000.0, 5000.0))) : std::nan("")) : (b > 0 ? a * b : a / -b))
+double jn_d(Ctx&, int32_t n, double a) { return ::jn(n, a); }
+double yn_d(Ctx&, int32_t n, double a) { return ::yn(n, a); }
+double fma_d(Ctx&, double a, double b, double c) { return std::fma(a, b, c); }
+float fma_f(Ctx&, float a, float b, float c) { return std::fma(a, b, c); }
+double nan_d(Ctx&, GuestPtr) { return std::nan(""); }
+float nan_f(Ctx&, GuestPtr) { return std::nanf(""); }
+float nexttoward_f(Ctx&, float a, double b) { return std::nexttoward(a, static_cast<long double>(b)); }
+int32_t finite_d(Ctx&, double a) { return std::isfinite(a) ? 1 : 0; }
+// Darwin: FP_ILOGB0 and FP_ILOGBNAN are both INT_MIN.
+int32_t ilogb_d(Ctx&, double a) { return a == 0 || std::isnan(a) ? INT32_MIN : std::isinf(a) ? INT32_MAX : std::ilogb(a); }
+int32_t ilogb_f(Ctx& x, float a) { return ilogb_d(x, a); }
+// remquo also stores the low 31 bits of the quotient, with its sign.
+double remquo_d(Ctx& x, double a, double b, GuestPtr quo) {
+    const double r = std::remainder(a, b);
+    int32_t q = 0;
+    if (std::isfinite(a) && std::isfinite(b) && b != 0) {
+        const double scale = std::fabs(b) > 0x1p900 ? 0x1p-200 : 1, d = std::fabs(b) * scale;   // so that nothing below overflows
+        const double low = std::fmod(std::fabs(a) * scale, d * 0x1p31);   // exact; keeps the low bits of the quotient
+        const double n = std::rint((low - (std::signbit(a) ? -r : r) * scale) / d);
+        q = int32_t(uint32_t(int64_t(n)) & 0x7FFFFFFFu);
+        if (std::signbit(a) != std::signbit(b)) q = -q;
+    }
+    if (quo) x.mem.write<int32_t>(quo, q);
+    return r;
+}
+float remquo_f(Ctx& x, float a, float b, GuestPtr quo) { return float(remquo_d(x, a, b, quo)); }
+double lgamma_r_d(Ctx& x, double a, GuestPtr sign) {
+    if (sign) x.mem.write<int32_t>(sign, a < 0 && a != std::floor(a) && std::fmod(std::floor(a), 2.0) != 0 ? -1 : 1);
+    return std::lgamma(a);
+}
+float lgamma_r_f(Ctx& x, float a, GuestPtr sign) { return float(lgamma_r_d(x, a, sign)); }
 
 // ---- Accelerate (vDSP): the few vector routines apps use on recorded sound. Talking John
 // measures the microphone level with vDSP_maxmgv and scales and converts samples with
@@ -190,6 +234,32 @@ void registerLibcMath(Process& p) {
     p.def<&llround_d>("_llround");
     p.def<&llrint_d>("_llrint");
     p.def<&llrint_f>("_llrintf");
+    p.def<&llround_f>("_llroundf");   // Tiny Wings (#394)
+#define RF(n) p.def<&f_##n>("_" #n "f");
+#define RD(n) p.def<&d_##n>("_" #n);
+    RF(asinh) RF(acosh) RF(atanh) RF(erf) RF(erfc) RF(tgamma) RF(lgamma) RF(logb) RF(fdim) RF(nextafter)
+    RD(j0) RD(j1) RD(y0) RD(y1) RD(scalb) RD(significand)
+#undef RF
+#undef RD
+    p.def<&jn_d>("_jn");
+    p.def<&yn_d>("_yn");
+    p.def<&fma_d>("_fma");
+    p.def<&fma_f>("_fmaf");
+    p.def<&nan_d>("_nan");
+    p.def<&nan_f>("_nanf");
+    p.def<&d_nextafter>("_nexttoward");
+    p.def<&nexttoward_f>("_nexttowardf");
+    p.def<&finite_d>("_finite");
+    p.def<&ilogb_d>("_ilogb");
+    p.def<&ilogb_f>("_ilogbf");
+    p.def<&remquo_d>("_remquo");
+    p.def<&remquo_f>("_remquof");
+    p.def<&lgamma_r_d>("_lgamma_r");
+    p.def<&lgamma_r_f>("_lgammaf_r");
+    p.def<&d_lgamma>("_gamma");
+    p.def<&d_remainder>("_drem");
+    p.def<&ldexp_d>("_scalbln");
+    p.def<&ldexp_f>("_scalblnf");
     p.def<&vdsp_maxmgv>("_vDSP_maxmgv");
     p.def<&vdsp_maxv>("_vDSP_maxv");
     p.def<&vdsp_vsmul>("_vDSP_vsmul");
@@ -216,6 +286,13 @@ void registerLibcMath(Process& p) {
     p.def<&fpclassify_d>("___fpclassifyd");
     p.def<&fpclassify_f>("___fpclassifyf");
     p.def<&d_sqrt>("___sqrt");
+    // long double is double on 32-bit ARM, so the ...l functions are the double ones.
+    for (const char* n : {"acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "copysign", "cos", "cosh", "erf", "erfc",
+                          "exp", "exp2", "expm1", "fabs", "fdim", "floor", "fma", "fmax", "fmin", "fmod", "frexp", "hypot", "ilogb", "ldexp",
+                          "lgamma", "llrint", "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf", "nan", "nearbyint",
+                          "nextafter", "nexttoward", "pow", "remainder", "remquo", "rint", "round", "scalbln", "scalbn", "sin", "sinh", "sqrt",
+                          "tan", "tanh", "tgamma", "trunc"})
+        if (!p.lookupSymbol("_" + std::string(n) + "l")) p.defineData("_" + std::string(n) + "l", *p.lookupSymbol("_" + std::string(n)));
 }
 
 } // namespace Hydrogen::Runtime

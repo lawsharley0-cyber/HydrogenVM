@@ -6,6 +6,7 @@ usage: make_library_fixture.py <the app's Documents folder>
 The games hold no code: the library only reads their names, icons and headers. "Sky Racer" looks like
 an armv7 iPhone game, "Block Quest" like one that is 64-bit only, so both states show up."""
 
+import json
 import plistlib
 import struct
 import sys
@@ -67,6 +68,13 @@ def main(documents):
     preferences = home / "Library" / "Preferences"
     preferences.mkdir(parents=True)
     (preferences / "test.hydrogenvm.skyracer.plist").write_bytes(plistlib.dumps({"music": True}))
+    # A mod that was added and is still off, as ModStore.swift keeps it.
+    mods = Path(documents).parent / "Library/Application Support/HydrogenVM/Games" / home.name / "Mods"
+    package = mods / "packages" / "NIGHT"
+    package.mkdir(parents=True)
+    (package / "Icon.png").write_bytes(png(114, cave))
+    mod = {"id": "NIGHT", "info": {"name": "Night sky", "author": "HydrogenVM", "version": "1.0"}, "isOn": False, "files": 1}
+    (mods / "list.json").write_text(json.dumps({"mods": [mod]}))
 
 
 if __name__ == "__main__":

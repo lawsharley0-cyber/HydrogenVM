@@ -255,13 +255,47 @@ int32_t io_getPolicy(Ctx& x, int32_t type, int32_t scope) {
     if (type != 0 || scope < 0 || scope > 2) { setErrno(x, EINVAL); return -1; }
     return x.proc.service<IoPolicy>().policy[scope];
 }
+// random(): BSD's additive feedback generator (TYPE_3: 31 words, separation 3), seeded with the
+// Park-Miller generator and stepped 310 times. A game that builds a level from a seed must get the
+// phone's numbers: srandom(1) starts 1804289383, 846930886, 1681692777.
+struct BsdRandom {
+    uint32_t r[31];
+    unsigned f = 3, b = 0;
+    BsdRandom() { seed(1); }
+    void seed(uint32_t s) {
+        r[0] = s;
+        for (int i = 1; i < 31; ++i) {
+            const int32_t v = r[i - 1] ? int32_t(r[i - 1]) : 123459876;
+            const int32_t next = 16807 * (v % 127773) - 2836 * (v / 127773);
+            r[i] = uint32_t(next < 0 ? next + 0x7FFFFFFF : next);
+        }
+        f = 3;
+        b = 0;
+        for (int i = 0; i < 310; ++i) (*this)();
+    }
+    uint32_t operator()() {
+        const uint32_t v = (r[f] += r[b]) >> 1;
+        f = (f + 1) % 31;
+        b = (b + 1) % 31;
+        return v;
+    }
+};
+// drand48() and friends: the 48-bit linear congruential generator POSIX specifies. Android's rand()
+// was lrand48() before Android 5.
+struct Rand48 {
+    uint64_t x = 0x1234ABCD330Eull, a = 0x5DEECE66Dull, c = 0xB;
+    static constexpr uint64_t kMask = (1ull << 48) - 1;
+    uint64_t step(uint64_t v) const { return (v * a + c) & kMask; }
+    void seed(uint32_t s) { x = uint64_t(s) << 16 | 0x330E; a = 0x5DEECE66Dull; c = 0xB; }
+};
+
 struct RandState {
     explicit RandState(Process& p) : arc(uint32_t(p.entropy())) {}
     std::mutex mu;
     uint32_t next = 1;            // rand()
-    std::mt19937 random{1};       // random()
+    BsdRandom random;             // random()
+    Rand48 rand48;                 // drand48() and friends
     std::mt19937 arc;              // arc4random: seeded from the session (runtime/Session.hpp)
-    double drand = 0;
 };
 // Darwin/FreeBSD rand(): Park–Miller "minimal standard" generator.
 int32_t r_rand(Ctx& x) {
@@ -306,9 +340,55 @@ void r_arc4random_buf(Ctx& x, GuestPtr buf, uint32_t n) {
     std::lock_guard<std::mutex> lk(s.mu);
     for (uint32_t i = 0; i < n; ++i) x.mem.write<uint8_t>(buf + i, uint8_t(s.arc()));
 }
-double r_drand48(Ctx& x) { auto& s = x.proc.service<RandState>(); std::lock_guard<std::mutex> lk(s.mu); return std::uniform_real_distribution<double>(0, 1)(s.random); }
-void r_srand48(Ctx& x, int32_t seed) { r_srandom(x, uint32_t(seed)); }
-int32_t r_lrand48(Ctx& x) { return r_random(x); }
+// One step of the shared state, or of the caller's own three 16-bit words.
+uint64_t rand48Next(Ctx& x, GuestPtr own) {
+    auto& s = x.proc.service<RandState>();
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (!own) return s.rand48.x = s.rand48.step(s.rand48.x);
+    const uint64_t v = s.rand48.step(x.mem.read<uint16_t>(own) | uint64_t(x.mem.read<uint16_t>(own + 2)) << 16 | uint64_t(x.mem.read<uint16_t>(own + 4)) << 32);
+    for (uint32_t i = 0; i < 3; ++i) x.mem.write<uint16_t>(own + i * 2, uint16_t(v >> (16 * i)));
+    return v;
+}
+double r_drand48(Ctx& x) { return std::ldexp(double(rand48Next(x, 0)), -48); }
+double r_erand48(Ctx& x, GuestPtr own) { return std::ldexp(double(rand48Next(x, own)), -48); }
+int32_t r_lrand48(Ctx& x) { return int32_t(rand48Next(x, 0) >> 17); }
+int32_t r_nrand48(Ctx& x, GuestPtr own) { return int32_t(rand48Next(x, own) >> 17); }
+int32_t r_mrand48(Ctx& x) { return int32_t(uint32_t(rand48Next(x, 0) >> 16)); }
+int32_t r_jrand48(Ctx& x, GuestPtr own) { return int32_t(uint32_t(rand48Next(x, own) >> 16)); }
+void r_srand48(Ctx& x, int32_t seed) {
+    auto& session = x.proc.session();
+    if (session.replayingDetails()) {
+        if (auto v = session.replayRngSeed("srand48")) seed = int32_t(*v);
+    } else if (session.recordingDetails()) {
+        session.recordRngSeed("srand48", uint32_t(seed), x.proc.sessionMs(), x.proc.sessionSwaps(), x.proc.sessionHooks());
+    }
+    auto& s = x.proc.service<RandState>();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.rand48.seed(uint32_t(seed));
+}
+// unsigned short* seed48(unsigned short[3]): sets the whole state, answers the old one.
+uint32_t r_seed48(Ctx& x, GuestPtr own) {
+    static const char key = 0;
+    uint32_t& old = x.proc.processSlot(&key);
+    if (!old) old = x.proc.heap().allocZeroed(8);
+    auto& s = x.proc.service<RandState>();
+    std::lock_guard<std::mutex> lk(s.mu);
+    uint64_t v = 0;
+    for (uint32_t i = 0; i < 3; ++i) v |= uint64_t(x.mem.read<uint16_t>(own + i * 2)) << (16 * i);
+    for (uint32_t i = 0; i < 3; ++i) x.mem.write<uint16_t>(old + i * 2, uint16_t(s.rand48.x >> (16 * i)));
+    s.rand48 = Rand48{};
+    s.rand48.x = v;
+    return old;
+}
+// int rand_r(unsigned*): rand()'s generator on the caller's own seed.
+int32_t r_rand_r(Ctx& x, GuestPtr seed) {
+    int64_t v = x.mem.read<uint32_t>(seed);
+    if (!v) v = 123459876;
+    v = 16807 * (v % 127773) - 2836 * (v / 127773);
+    if (v < 0) v += 0x7FFFFFFF;
+    x.mem.write<uint32_t>(seed, uint32_t(v));
+    return int32_t(uint32_t(v) % 0x80000000u);
+}
 
 // ----------------------------------------------------------- environment ---
 
@@ -346,7 +426,12 @@ int32_t e_glob(Ctx& x, GuestPtr pattern, int32_t flags, GuestPtr errfunc, GuestP
         if (errfunc || (flags & kAltDir)) x.proc.logf(LogLevel::Warning, "glob: error callbacks and GLOB_ALTDIRFUNC are not supported");
         if (!pattern || !g || (flags & kAltDir)) return -1;   // GLOB_NOSPACE
     }
+    // The folder at the start of the pattern is named like any path. What follows can match anything, so it isn't one yet:
+    // "none*/../save.dat" finds nothing, however it reads.
     const std::string pat = x.proc.readCString(pattern);
+    const size_t magic = pat.find_first_of("*?[{\\"), slash = magic == std::string::npos ? magic : pat.rfind('/', magic);
+    const size_t cut = magic == std::string::npos ? pat.size() : slash == std::string::npos ? 0 : slash + 1;
+    std::string folder = pat.substr(0, cut);
     int hf = 0;
     if (flags & kErr) hf |= GLOB_ERR;
     if (flags & kMark) hf |= GLOB_MARK;
@@ -355,15 +440,21 @@ int32_t e_glob(Ctx& x, GuestPtr pattern, int32_t flags, GuestPtr errfunc, GuestP
 #ifdef GLOB_BRACE
     if (flags & kBrace) hf |= GLOB_BRACE;
 #endif
-#ifdef GLOB_TILDE
-    if (flags & kTilde) hf |= GLOB_TILDE;
-#endif
-    const bool absolute = !pat.empty() && pat[0] == '/';
-    const std::string hostPat = absolute ? x.proc.hostPath(pat) : pat;
+    // "~" is the game's home (hostPath knows it), not the host's. Relative to the game's folder, not to the host's.
+    const bool absolute = !pat.empty() && (pat[0] == '/' || (pat[0] == '~' && (flags & kTilde)));
+    std::string from = absolute ? std::string() : x.proc.guestCwd();
+    if (!absolute && !from.ends_with('/')) from += '/';
+    std::string start = x.proc.hostPath(from + folder);
+    if (absolute && pat[0] == '~') folder = x.proc.guestPath(start);   // told as the full path
+    if (cut < pat.size() && !start.ends_with('/')) start += '/';
+    if (cut < pat.size() && cut && !folder.ends_with('/')) folder += '/';
     glob_t hg{};
-    const int r = ::glob(hostPat.c_str(), hf, nullptr, &hg);
+    const int r = ::glob((start + pat.substr(cut)).c_str(), hf, nullptr, &hg);
     std::vector<std::string> found;
-    if (r == 0) for (size_t i = 0; i < hg.gl_pathc; ++i) found.push_back(absolute ? x.proc.guestPath(hg.gl_pathv[i]) : std::string(hg.gl_pathv[i]));
+    if (r == 0) for (size_t i = 0; i < hg.gl_pathc; ++i) {
+        const std::string match = hg.gl_pathv[i];
+        if (x.proc.fenced(match) == match) found.push_back(folder + match.substr(start.size()));
+    }
     ::globfree(&hg);
     if (r == GLOB_NOSPACE) return -1;
     if (r == GLOB_ABORTED) return -2;
@@ -539,6 +630,12 @@ void registerLibcStdlib(Process& p) {
     p.def<&r_drand48>("_drand48");
     p.def<&r_srand48>("_srand48");
     p.def<&r_lrand48>("_lrand48");
+    p.def<&r_erand48>("_erand48");
+    p.def<&r_nrand48>("_nrand48");
+    p.def<&r_mrand48>("_mrand48");
+    p.def<&r_jrand48>("_jrand48");
+    p.def<&r_seed48>("_seed48");
+    p.def<&r_rand_r>("_rand_r");
     p.def<&e_getenv>("_getenv");
     p.def<&e_setenv>("_setenv");
     p.def<&e_unsetenv>("_unsetenv");

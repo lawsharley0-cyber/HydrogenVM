@@ -399,7 +399,8 @@ std::string nibPath(Ctx& x, const std::string& name, id bundle) {
         // Stripping words such as "Landscape" from an arbitrary filename can
         // unexpectedly load an unrelated NIB from the same bundle.
         for (const std::string& cand : {base + "~iphone.nib", base + ".nib"}) {
-            if (fs::exists(bundlePath + "/" + cand, ec)) { p = bundlePath + "/" + cand; break; }
+            const std::string file = x.proc.fenced(bundlePath + "/" + cand);
+            if (fs::exists(file, ec)) { p = file; break; }
         }
     }
     if (p.empty()) return {};
@@ -407,8 +408,8 @@ std::string nibPath(Ctx& x, const std::string& name, id bundle) {
     if (fs::is_directory(p, ec)) {
         // nib bundles: runtime.nib (iOS 6+), or objects-<version>.nib variants
         for (const char* f : {"runtime.nib", "objects-8.0+.nib", "objects-13.0+.nib", "objects-11.0+.nib", "objects.nib", "keyedobjects.nib"})
-            if (fs::exists(fs::path(p) / f, ec)) return (fs::path(p) / f).string();
-        for (auto& e : fs::directory_iterator(p, ec)) if (e.path().extension() == ".nib") return e.path().string();
+            if (const std::string file = x.proc.fenced(p + "/" + f); fs::exists(file, ec)) return file;
+        for (auto& e : fs::directory_iterator(p, ec)) if (e.path().extension() == ".nib") return x.proc.fenced(e.path().string());
         return {};
     }
     return p;

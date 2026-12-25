@@ -125,6 +125,17 @@ struct InstalledApp: Identifiable, Hashable, Sendable {
     var dataDir: URL { homeURL }
     /// The installed `.app` bundle.
     var bundleDir: URL { URL(filePath: info.bundlePath) }
+    /// What the app keeps about this game outside the game's own folder: its mods and the automatic backups.
+    var keptDir: URL { Self.keptDir(homeURL.lastPathComponent) }
+    static func keptDir(_ home: String) -> URL {
+        URL.applicationSupportDirectory.appending(path: "HydrogenVM/Games", directoryHint: .isDirectory)
+            .appending(path: home, directoryHint: .isDirectory)
+    }
+    /// The game's own save. The one it has with mods is `modStore.moddedSave`.
+    var save: GameSave {
+        GameSave(home: homeURL, backups: homeURL.appending(path: "SaveBackups", directoryHint: .isDirectory),
+                 automatic: keptDir.appending(path: "AutomaticBackups", directoryHint: .isDirectory))
+    }
     /// Name shown in the library: the display name, or the bundle name when that is empty.
     var title: String { info.displayName.isEmpty ? info.name : info.displayName }
 }
@@ -153,6 +164,8 @@ final class LibraryStore {
     private(set) var importing: [String] = []
     private(set) var importItems: [ImportProgressItem] = []
     var lastError: String?
+    /// How often a game with mods has started over. A page that shows such a save asks again which one it is now.
+    var startedOver = 0
 
     static var appsDir: URL { URL.documentsDirectory.appending(path: "Apps", directoryHint: .isDirectory) }
 
@@ -340,9 +353,18 @@ final class LibraryStore {
             do {
                 report(stagedSize / 3, "Extracting \(name)…")
                 let info = try HVMEngine.importAPK(staged.path(percentEncoded: false), intoDirectory: root)
+                // Data that came with the game also goes to the game with mods, like an .obb on its own. If that or the copy
+                // for a reinstall fails, the other is still done. What the player is told first is what the game misses.
+                let app = InstalledApp(info: info), mods = app.modStore
+                let shared = Result {
+                    for file in info.expansionFiles {
+                        try SaveSnapshotStore.shareGameData("\(info.bundleIdentifier)/\(file)", of: app.homeURL) { mods.moddedSave?.home }
+                    }
+                }
                 // Kept like an .ipa, so Reinstall and Verify work for Android games too.
                 let keep = UserDefaults.standard.object(forKey: LibrarySettings.keepOriginalsKey) as? Bool ?? true
-                if keep, let sha256 = staged.sha256 {
+                let original = Result {
+                    guard keep, let sha256 = staged.sha256 else { return }
                     let appSupport = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                     let dir = appSupport.appendingPathComponent("HydrogenVM/IPAs/\(info.bundleIdentifier)", isDirectory: true)
                     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -357,6 +379,8 @@ final class LibraryStore {
                         report: report
                     )
                 }
+                try shared.get()
+                try original.get()
                 report(stagedSize, "Finished \(name)")
             } catch {
                 message = (error as NSError).localizedDescription
@@ -397,10 +421,9 @@ final class LibraryStore {
             return
         }
 
-        let obbDir = Self.appsDir
-            .appending(path: packageID, directoryHint: .isDirectory)
-            .appending(path: "Library/Caches/sdcard/Android/obb/\(packageID)", directoryHint: .isDirectory)
-        let targetOBB = obbDir.appending(path: name)
+        let home = Self.appsDir.appending(path: packageID, directoryHint: .isDirectory)
+        // Not from `apps`: files that were put in the app's folder are imported before that list is there.
+        let mods = InstalledApp.modStore(home: home, bundle: home, gameID: packageID)
         let stagedSize = max(1, fileSize)
 
         BackgroundImportCoordinator.shared.runImport(
@@ -414,14 +437,9 @@ final class LibraryStore {
         ) { report in
             var message: String?
             do {
-                try FileManager.default.createDirectory(at: obbDir, withIntermediateDirectories: true)
-                _ = try Self.copyWithProgress(
-                    from: staged,
-                    to: targetOBB,
-                    baseBytes: 0,
-                    phase: "Copying \(name)…",
-                    report: report
-                )
+                // Moved there whole, also for the game with mods: one that starts meanwhile never sees half of it.
+                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home) { mods.moddedSave?.home }
+                report(stagedSize, "Copying \(name)…")
             } catch {
                 message = (error as NSError).localizedDescription
             }
@@ -449,7 +467,7 @@ final class LibraryStore {
     }
 
     func delete(_ app: InstalledApp) {
-        try? FileManager.default.removeItem(at: app.homeURL)
+        for folder in [app.homeURL, app.keptDir] { try? FileManager.default.removeItem(at: folder) }
         if let appSupport = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
             let ipaDir = appSupport.appendingPathComponent("HydrogenVM/IPAs/\(app.info.bundleIdentifier)", isDirectory: true)
             try? FileManager.default.removeItem(at: ipaDir)

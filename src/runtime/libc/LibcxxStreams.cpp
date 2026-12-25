@@ -48,7 +48,7 @@ constexpr uint32_t kRuneSpace = 0x4000;                 // _CTYPE_S
 struct LibcxxStreamState {
     explicit LibcxxStreamState(Process&) {}
     uint32_t ctypeId = 0, codecvtId = 0;       // std::ctype<char>::id, std::codecvt<char, char, mbstate_t>::id
-    uint32_t ctypeVptr = 0, codecvtVptr = 0;
+    uint32_t ctypeVptr = 0, codecvtVptr = 0, codecvtWVptr = 0;
     uint32_t ctype = 0, codecvt = 0;           // the "C" locale's facets, made on first use
     uint32_t wctypeId = 0, wctypeVptr = 0, wctype = 0;   // std::ctype<wchar_t>
     uint32_t wideSbVptr = 0;                   // basic_streambuf<wchar_t>'s own vtable
@@ -515,6 +515,100 @@ uint32_t cvLength(Ctx&, GuestPtr, GuestPtr, GuestPtr from, GuestPtr end, uint32_
     return end > from ? std::min(end - from, max) : 0;
 }
 
+// std::codecvt_utf8<wchar_t> (std::wstring_convert): UTF-8 bytes to and from 32-bit characters. The game's own
+// object: locale::facet (8 bytes), locale_t, then the largest character it accepts and its mode.
+constexpr uint32_t kGenerateHeader = 2, kConsumeHeader = 4;
+constexpr uint32_t cvOk = 0, cvPartial = 1, cvErrorCode = 2;
+uint32_t cvMaxCode(Ctx& x, uint32_t self) { return rd(x, self + 12); }
+uint32_t cvMode(Ctx& x, uint32_t self) { return rd(x, self + 16); }
+bool cvSurrogate(uint32_t c) { return (c & 0xFFFFF800u) == 0xD800; }
+// One character at `at`: how many bytes it takes; 0 = cut off by the end, -1 = not UTF-8.
+int32_t utf8Read(Ctx& x, uint32_t at, uint32_t end, uint32_t& c) {
+    const uint32_t first = x.mem.read<uint8_t>(at);
+    if (first < 0x80) { c = first; return 1; }
+    if (first < 0xC2 || first > 0xF4) return -1;
+    const int32_t n = first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+    c = first & (0x7Fu >> n);
+    for (int32_t i = 1; i < n; ++i) {
+        if (at + uint32_t(i) >= end) return 0;
+        const uint32_t next = x.mem.read<uint8_t>(at + uint32_t(i));
+        if ((next & 0xC0) != 0x80) return -1;
+        c = c << 6 | (next & 0x3F);
+        // Longer than needed, half of a UTF-16 pair, or past U+10FFFF: visible in the second byte.
+        if (i == 1 && ((first == 0xE0 && next < 0xA0) || (first == 0xED && next > 0x9F) || (first == 0xF0 && next < 0x90) || (first == 0xF4 && next > 0x8F))) return -1;
+    }
+    return n;
+}
+uint32_t utf8SkipHeader(Ctx& x, uint32_t self, uint32_t from, uint32_t end) {
+    const bool header = (cvMode(x, self) & kConsumeHeader) && end - from >= 3 && x.mem.read<uint8_t>(from) == 0xEF &&
+                        x.mem.read<uint8_t>(from + 1) == 0xBB && x.mem.read<uint8_t>(from + 2) == 0xBF;
+    return header ? from + 3 : from;
+}
+void cvUtf8In(Ctx& x) {
+    const uint32_t self = x.cpu.r[0], end = x.cpu.r[3], sp = x.cpu.r[CPU::kSP];
+    uint32_t from = utf8SkipHeader(x, self, x.cpu.r[2], end), to = rd(x, sp + 4), res = cvOk;
+    const uint32_t toEnd = rd(x, sp + 8);
+    while (from < end) {
+        if (to >= toEnd) { res = cvPartial; break; }
+        uint32_t c = 0;
+        const int32_t n = utf8Read(x, from, end, c);
+        if (n <= 0 || c > cvMaxCode(x, self)) { res = n == 0 ? cvPartial : cvErrorCode; break; }
+        wr(x, to, c);
+        to += 4;
+        from += uint32_t(n);
+    }
+    wr(x, rd(x, sp), from);
+    wr(x, rd(x, sp + 12), to);
+    x.cpu.r[0] = res;
+}
+void cvUtf8Out(Ctx& x) {
+    const uint32_t self = x.cpu.r[0], end = x.cpu.r[3], sp = x.cpu.r[CPU::kSP];
+    uint32_t from = x.cpu.r[2], to = rd(x, sp + 4), res = cvOk;
+    const uint32_t toEnd = rd(x, sp + 8);
+    auto put = [&](std::initializer_list<uint32_t> bytes) {
+        if (to > toEnd || toEnd - to < bytes.size()) { res = cvPartial; return false; }
+        for (const uint32_t b : bytes) x.mem.write<uint8_t>(to++, uint8_t(b));
+        return true;
+    };
+    if (!(cvMode(x, self) & kGenerateHeader) || put({0xEF, 0xBB, 0xBF})) {
+        for (; from < end; from += 4) {
+            const uint32_t c = rd(x, from);
+            if (cvSurrogate(c) || c > cvMaxCode(x, self)) { res = cvErrorCode; break; }
+            const uint32_t last = 0x80 | (c & 0x3F), middle = 0x80 | (c >> 6 & 0x3F);
+            const bool fits = c < 0x80 ? put({c}) : c < 0x800 ? put({0xC0 | c >> 6, last}) : c < 0x10000 ? put({0xE0 | c >> 12, middle, last})
+                            : put({0xF0 | c >> 18, 0x80 | (c >> 12 & 0x3F), middle, last});
+            if (!fits) break;
+        }
+    }
+    wr(x, rd(x, sp), from);
+    wr(x, rd(x, sp + 12), to);
+    x.cpu.r[0] = res;
+}
+// do_length(this, state, from, end, most): the bytes that make up at most that many characters.
+uint32_t cvUtf8Length(Ctx& x, GuestPtr self, GuestPtr, GuestPtr from, GuestPtr end, uint32_t most) {
+    uint32_t at = utf8SkipHeader(x, self, from, end), c = 0;
+    for (; most && at < end; --most) {
+        const int32_t n = utf8Read(x, at, end, c);
+        if (n <= 0 || c > cvMaxCode(x, self)) break;
+        at += uint32_t(n);
+    }
+    return at - from;
+}
+uint32_t cvUtf8MaxLength(Ctx& x, GuestPtr self) { return cvMode(x, self) & kConsumeHeader ? 7 : 4; }
+int32_t cvVaries(Ctx&, GuestPtr) { return 0; }   // do_encoding: not a fixed width; do_always_noconv: no
+// codecvt<wchar_t, char, mbstate_t>(size_t refs), the base of such an object
+uint32_t cvWideCtor(Ctx& x, GuestPtr self, uint32_t refs) {
+    wr(x, self, St(x).codecvtWVptr);
+    wr(x, self + 4, refs - 1);
+    wr(x, self + 8, 0);
+    return self;
+}
+uint32_t cvWideDtorDelete(Ctx& x, GuestPtr self) { if (self) x.proc.heap().free(self); return self; }
+uint32_t cvWideNotModelled(Ctx& x) {
+    x.proc.log(LogLevel::Warning, "codecvt<wchar_t, char>: converting with the \"C\" locale's own facet isn't implemented");
+    return cvErrorCode;
+}
+
 // void std::__sort<__less<unsigned long long>&, unsigned long long*>(first, last, comp)
 void sortU64(Ctx& x, GuestPtr first, GuestPtr last, GuestPtr) {
     if (last <= first) return;
@@ -881,6 +975,24 @@ void registerLibcxxStreams(Process& p) {
          cvOneFn, cvOneFn,
          p.def<&cvLength>("__ZNKSt3__17codecvtIcc11__mbstate_tE9do_lengthERS1_PKcS5_m"),
          cvOneFn});
+    // codecvt<wchar_t, char> as the base of codecvt_utf8<wchar_t>
+    const std::string wide = "__ZNSt3__17codecvtIwc11__mbstate_tE", utf8 = "__ZNKSt3__114__codecvt_utf8IwE";
+    p.defineDataBlock(wide + "2idE", 8);
+    p.defineDataBlock("__ZTINSt3__17codecvtIwc11__mbstate_tEE", 12);
+    p.defineDataBlock("__ZTINSt3__114__codecvt_utf8IwEE", 12);
+    p.def<&cvWideCtor>(wide + "C1Em");
+    p.def<&cvWideCtor>(wide + "C2Em");
+    const uint32_t wD1 = p.def<&facetDtor>(wide + "D1Ev");
+    p.def<&facetDtor>(wide + "D2Ev");
+    const uint32_t wD0 = p.def<&cvWideDtorDelete>(wide + "D0Ev"), wNo = p.def<&cvWideNotModelled>("__hvm_libcxx_codecvt_wide");
+    s.codecvtWVptr = vtable("__ZTVNSt3__17codecvtIwc11__mbstate_tEE", {wD1, wD0, fZero, wNo, wNo, wNo, wNo, wNo, wNo, wNo});
+    p.defineFunction(utf8 + "6do_outER11__mbstate_tPKwS5_RS5_PcS7_RS7_", cvUtf8Out);
+    p.defineFunction(utf8 + "5do_inER11__mbstate_tPKcS5_RS5_PwS7_RS7_", cvUtf8In);
+    p.def<&cvUnshift>(utf8 + "10do_unshiftER11__mbstate_tPcS4_RS4_");
+    supportDef<&cvVaries>(p, (utf8 + "11do_encodingEv").c_str(), SupportStatus::Real, "UTF-8: a character has no fixed width");
+    supportDef<&cvVaries>(p, (utf8 + "16do_always_noconvEv").c_str(), SupportStatus::Real, "UTF-8 always converts");
+    p.def<&cvUtf8Length>(utf8 + "9do_lengthER11__mbstate_tPKcS5_m");
+    p.def<&cvUtf8MaxLength>(utf8 + "13do_max_lengthEv");
     // numpunct, num_put, num_get and collate for char in the "C" locale
     auto fn = [&](const char* name, Process::HostFn f) { return p.defineFunction(std::string("__hvm_libcxx_") + name, f); };
     s.numpunctId = p.defineDataBlock("__ZNSt3__18numpunctIcE2idE", 8);

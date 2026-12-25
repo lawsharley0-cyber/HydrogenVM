@@ -188,13 +188,20 @@ struct ClashOffline::Impl {
     uint32_t observedRewardCommand=0;
     bool pendingRewardApplied=false;
     std::chrono::steady_clock::time_point lastSnapshot{};
+    // Asked before each use: the game can put a link to another game's folder there while it runs.
+    void ownFolder() const {
+        const std::string file=path.string();
+        if(!process.makeFolder(path.parent_path().string()))throw std::runtime_error("Offline Clash: no folder for the save");
+        for(const char* end:{"",".tmp",".lock"})if(process.fenced(file+end)!=file+end)throw std::runtime_error("Offline Clash: the save is a link to another folder");
+    }
+    void save(const std::filesystem::path& to,const ClashProfile& p) const {ownFolder();Offline::save(to,p);}
     explicit Impl(Process& p):process(p),fixtures(p.config().bundlePath),
         path(std::filesystem::path(p.config().homePath)/"Library/Application Support/HydrogenVM/ClashOffline.plist") {
         struct Setup {
             Impl& self;bool ready=false;
             ~Setup(){if(!ready){if(self.listener>=0)::close(self.listener);if(self.lockFile>=0)::close(self.lockFile);}}
         } setup{*this};
-        std::filesystem::create_directories(path.parent_path());
+        ownFolder();
         lockFile=::open((path.string()+".lock").c_str(),O_RDWR|O_CREAT,0600);
         if(lockFile<0 || ::flock(lockFile,LOCK_EX|LOCK_NB)!=0){if(lockFile>=0)::close(lockFile);lockFile=-1;throw std::runtime_error("Offline Clash: another session owns this save");}
         // The exclusive lock makes an interrupted same-directory temporary ours

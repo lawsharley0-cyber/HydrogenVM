@@ -19,6 +19,43 @@ uint32_t x_new_nothrow(Ctx& x, uint32_t n, GuestPtr) { return x.proc.heap().allo
 void x_delete(Ctx& x, GuestPtr p) { x.proc.heap().free(p); }
 void x_delete2(Ctx& x, GuestPtr p, GuestPtr) { x.proc.heap().free(p); }
 
+// Arrays of objects (Itanium C++ ABI 3.3.3, and ARM's 3.2.2): `padding` bytes before the first element hold
+// the size of one element and, last, the count.
+void each(Ctx& x, uint32_t fn, std::initializer_list<uint32_t> args) { if (fn) x.proc.callGuest(x.cpu, fn, args); }
+void x_vec_dtor(Ctx& x, GuestPtr a, uint32_t n, uint32_t size, uint32_t dtor) {
+    while (dtor && n--) each(x, dtor, {a + n * size});
+}
+void x_vec_ctor(Ctx& x, GuestPtr a, uint32_t n, uint32_t size, uint32_t ctor, uint32_t) {
+    for (uint32_t i = 0; ctor && i < n; ++i) each(x, ctor, {a + i * size});
+}
+void x_vec_cctor(Ctx& x, GuestPtr to, GuestPtr from, uint32_t n, uint32_t size, uint32_t ctor, uint32_t) {
+    for (uint32_t i = 0; ctor && i < n; ++i) each(x, ctor, {to + i * size, from + i * size});
+}
+uint32_t vecNew(Ctx& x, uint32_t n, uint32_t size, uint32_t padding, uint32_t ctor, uint32_t alloc) {
+    const uint64_t bytes = uint64_t(n) * size + padding;
+    if (bytes > 0x7FFFFFFFu) throw std::runtime_error("operator new[]: out of guest memory");
+    uint32_t a = alloc ? uint32_t(x.proc.callGuest(x.cpu, alloc, {uint32_t(bytes)})) : x_new(x, uint32_t(bytes));
+    if (!a) return 0;
+    a += padding;
+    if (padding >= 8) x.mem.write<uint32_t>(a - 8, size);
+    if (padding) x.mem.write<uint32_t>(a - 4, n);
+    x_vec_ctor(x, a, n, size, ctor, 0);
+    return a;
+}
+uint32_t x_vec_new(Ctx& x, uint32_t n, uint32_t size, uint32_t padding, uint32_t ctor, uint32_t) { return vecNew(x, n, size, padding, ctor, 0); }
+uint32_t x_vec_new2(Ctx& x, uint32_t n, uint32_t size, uint32_t padding, uint32_t ctor, uint32_t, uint32_t alloc, uint32_t) {
+    return vecNew(x, n, size, padding, ctor, alloc);
+}
+template <bool Sized> void x_vec_delete2(Ctx& x, GuestPtr a, uint32_t size, uint32_t padding, uint32_t dtor, uint32_t dealloc) {
+    if (!a) return;
+    const uint32_t n = padding ? x.mem.read<uint32_t>(a - 4) : 0;
+    x_vec_dtor(x, a, n, size, dtor);
+    if (!dealloc) x.proc.heap().free(a - padding);
+    else if (Sized) each(x, dealloc, {a - padding, n * size + padding});
+    else each(x, dealloc, {a - padding});
+}
+void x_vec_delete(Ctx& x, GuestPtr a, uint32_t size, uint32_t padding, uint32_t dtor) { x_vec_delete2<false>(x, a, size, padding, dtor, 0); }
+
 // Guard variables: byte 0 set = initialised. We serialise with one lock;
 // recursion from the same thread is a program error anyway.
 struct Guards { explicit Guards(Process&) {} std::recursive_mutex mu; };
@@ -82,14 +119,30 @@ void registerCxxRuntime(Process& p) {
     p.def<&x_setUnexpected>("__ZSt14set_unexpectedPFvvE");
     p.def<&x_getUnexpected>("__ZSt14get_unexpectedv");
     p.def<&x_terminate>("___cxa_call_unexpected");
+    p.def<&x_vec_ctor>("___cxa_vec_ctor");
+    p.def<&x_vec_cctor>("___cxa_vec_cctor");
+    p.def<&x_vec_dtor>("___cxa_vec_dtor");
+    p.def<&x_vec_dtor>("___cxa_vec_cleanup");
+    p.def<&x_vec_new>("___cxa_vec_new");
+    p.def<&x_vec_new2>("___cxa_vec_new2");
+    p.def<&x_vec_new2>("___cxa_vec_new3");
+    p.def<&x_vec_delete>("___cxa_vec_delete");
+    p.def<&x_vec_delete2<false>>("___cxa_vec_delete2");
+    p.def<&x_vec_delete2<true>>("___cxa_vec_delete3");
     p.def<&x_pure_virtual>("___cxa_pure_virtual");
     p.def<&x_pure_virtual>("___cxa_deleted_virtual");
     p.def<&x_demangle>("___cxa_demangle");
     for (const char* n : {"__ZSt20__throw_length_errorPKc", "__ZSt19__throw_logic_errorPKc", "__ZSt20__throw_out_of_rangePKc",
                           "__ZSt24__throw_out_of_range_fmtPKcz", "__ZSt24__throw_invalid_argumentPKc", "__ZSt21__throw_runtime_errorPKc",
-                          "__ZSt17__throw_bad_allocv", "__ZSt16__throw_bad_castv", "__ZSt19__throw_range_errorPKc",
-                          "__ZSt21__throw_bad_exceptionv", "__ZSt25__throw_bad_function_callv"})
+                          "__ZSt19__throw_range_errorPKc", "__ZSt20__throw_domain_errorPKc", "__ZSt22__throw_overflow_errorPKc",
+                          "__ZSt23__throw_underflow_errorPKc", "__ZSt19__throw_ios_failurePKc"})
         p.def<&x_throw_msg>(n);
+    // These take no argument, so there is no text to read.
+    p.def<+[](Ctx&) { throw std::runtime_error("C++ library error: std::bad_alloc (out of memory)"); }>("__ZSt17__throw_bad_allocv");
+    p.def<+[](Ctx&) { throw std::runtime_error("C++ library error: std::bad_cast"); }>("__ZSt16__throw_bad_castv");
+    p.def<+[](Ctx&) { throw std::runtime_error("C++ library error: std::bad_exception"); }>("__ZSt21__throw_bad_exceptionv");
+    p.def<+[](Ctx&) { throw std::runtime_error("C++ library error: std::bad_typeid"); }>("__ZSt18__throw_bad_typeidv");
+    p.def<+[](Ctx&) { throw std::runtime_error("C++ library error: std::bad_function_call (an empty std::function)"); }>("__ZSt25__throw_bad_function_callv");
     p.def<+[](Ctx&) { throw std::runtime_error("C++ library error: std::bad_typeid (typeid of a null pointer)"); }>("___cxa_bad_typeid");
     p.def<+[](Ctx&) { throw std::runtime_error("C++ library error: std::bad_cast (failed dynamic_cast to a reference)"); }>("___cxa_bad_cast");
     // Exception-object destructors with nothing to release.

@@ -15,6 +15,8 @@ final class RunModel {
     }
 
     let app: InstalledApp
+    /// The save that this session plays with: the game's own, or the one it has with mods.
+    private(set) var save: GameSave
     private(set) var frame: CGImage?
     /// The engine has presented GPU frames. A game drawn only on the GPU (Android games, which
     /// have no UIKit layer over them) never delivers a `frame`, yet it is on screen.
@@ -86,6 +88,8 @@ final class RunModel {
     @ObservationIgnored private var retryAfter: TimeInterval?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var sessionStartTime: Date?
+    /// Names of the mods this session runs with; a problem report says so.
+    @ObservationIgnored private var activeMods: [String] = []
     @ObservationIgnored private var activeFallback: String?
     @ObservationIgnored private var triedFallbackThisRun = false
     @ObservationIgnored private var lastKeepGoing = false
@@ -109,6 +113,7 @@ final class RunModel {
 
     init(app: InstalledApp) {
         self.app = app
+        self.save = app.save
         self.controllerLayout = VirtualControllerLayout.load(bundleID: app.info.bundleIdentifier)
     }
 
@@ -159,13 +164,39 @@ final class RunModel {
         session?.movieFinished(requestId)
     }
 
+    /// Runs on the game's thread, so it is made outside the main actor. A backup that fails (no storage
+    /// left) is no reason not to play: it is only written to the console.
+    private nonisolated static func prepare(_ mods: ModStore, backingUp save: GameSave?) -> @Sendable () -> Void {
+        {
+            mods.removeOldCopies()
+            guard let save else { return }
+            do { try SaveBackup.automatic(of: save) }
+            catch { console("[backup] automatic backup failed: \(error.localizedDescription)") }
+        }
+    }
+
+    /// Runs on the game's thread too. The screen may be gone by then.
+    private nonisolated static func release(_ modded: ModStore.Launch?) -> @Sendable () -> Void {
+        { ModStore.ended(modded) }
+    }
+
     func start(keepGoing: Bool, detailedRecording: Bool = false) {
         guard session == nil else { return }
         lastKeepGoing = keepGoing
         sessionStartTime = Date()
         let fallback = activeFallback ?? Self.compatFallback(for: app.info.bundleIdentifier)
         activeFallback = fallback
-        let s = HVMSession(bundlePath: app.info.bundlePath, homePath: app.homeURL.path(percentEncoded: false))
+        // With mods on, the modded copy of the game runs, with saves of its own.
+        let store = app.modStore
+        let modded = store.start()
+        save = modded?.save ?? app.save
+        let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
+                           homePath: save.home.path(percentEncoded: false))
+        activeMods = modded?.mods ?? []
+        if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
+        else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
+        s.beforeLaunch = Self.prepare(store, backingUp: SaveBackup.automaticIsOn ? save : nil)
+        s.afterExit = Self.release(modded)
         s.keepGoing = keepGoing
         s.playSession = true
         s.detailedRecording = detailedRecording
@@ -278,8 +309,9 @@ final class RunModel {
                     fields["summary"] = fields["summary"] ?? crash.components(separatedBy: "\n").first
                     fields["report"] = crash
                     fields["bundleId"] = self.app.info.bundleIdentifier
-                    fields["recordingPath"] = self.session?.recordingPath ?? self.app.homeURL.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
+                    fields["recordingPath"] = self.session?.recordingPath ?? self.save.home.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
                     fields["memorySamples"] = self.memorySamples
+                    if !self.activeMods.isEmpty { fields["mods"] = self.activeMods }
                     if let fb = self.activeFallback { fields["safeModeFallback"] = fb }
                     if fields["logs"] == nil { fields["logs"] = self.log.suffix(3000).map(\.text) }
                     let usedInternet = self.session?.allowInternet ?? false
@@ -485,7 +517,7 @@ final class RunModel {
         var body = "**App:** \(app.title) \(app.info.version) (`\(app.info.bundleIdentifier)`)\n"
         body += "**Emulator:** `\(HVMSession.emulatorCommit.prefix(12))` · renderer \(session?.useGPU == false ? "software" : "GPU")"
         body += " · \(fps) fps · p95 frame \(String(format: "%.1f", frameTimeP95)) ms\n"
-        body += "**Device:** \(CrashReport.deviceModel), iOS \(UIDevice.current.systemVersion)\n\n"
+        body += "**Device:** \(CrashReport.deviceModel), iOS \(UIDevice.current.systemVersion)\n\(modsLine)\n"
         let full = report.markdown(limit: 200_000)
         let short = report.markdown(limit: 3600 - body.count)
         body += short
@@ -506,7 +538,7 @@ final class RunModel {
         let report = ConsoleReport(lines: log.map { ($0.text, $0.level) })
         var summary = "**App:** \(app.title) \(app.info.version) (`\(app.info.bundleIdentifier)`) · \(app.info.isAndroid ? "Android" : "iOS")\n"
         summary += ProblemReporter.deviceLine + " · renderer \(session?.useGPU == false ? "software" : "GPU")"
-        summary += " · \(fps) fps · p95 frame \(String(format: "%.1f", frameTimeP95)) ms\n\n"
+        summary += " · \(fps) fps · p95 frame \(String(format: "%.1f", frameTimeP95)) ms\n\(modsLine)\n"
         summary += report.markdown(limit: 20_000)
         return ProblemReport(title: "[console] \(app.info.bundleIdentifier): \(report.headline ?? "problem report")",
                              summary: summary,
@@ -514,12 +546,17 @@ final class RunModel {
                                      .init(name: "log.txt", text: logText)])
     }
 
+    /// Which mods are on, for a report. The names are a stranger's, so they are shown as code: nothing in them is a link or a mention.
+    private var modsLine: String {
+        activeMods.isEmpty ? "" : "**Mods:** " + activeMods.map { "`" + $0.filter { !$0.isNewline && $0 != "`" } + "`" }.joined(separator: ", ") + "\n"
+    }
+
     private func sampleMemory() {
         memorySamples.append(["utc": ISO8601DateFormatter().string(from: Date()),
                               "availableBytes": HVMCrashJournal.availableMemory()])
         if memorySamples.count > 120 { memorySamples.removeFirst() }
-        let recPath = session?.recordingPath ?? app.homeURL.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
-        let fields: [String: Any] = ["bundleId": app.info.bundleIdentifier, "appVersion": app.info.version,
+        let recPath = session?.recordingPath ?? save.home.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
+        let fields: [String: Any] = ["bundleId": app.info.bundleIdentifier, "appVersion": app.info.version, "mods": activeMods,
                                      "recordingPath": recPath,
                                      "deviceModel": CrashReport.deviceModel,
                                      "iOSVersion": UIDevice.current.systemVersion,
@@ -943,7 +980,7 @@ struct RunView: View {
             }
         }
         .sheet(isPresented: $showFiles, onDismiss: { if model.finished { dismiss() } }) {
-            GameFilesSheet(app: app)
+            GameFilesSheet(app: app, save: model.save)
         }
         .confirmationDialog("Save and stop the game to inspect files?", isPresented: $confirmInspect, titleVisibility: .visible) {
             Button("Save, Stop & Inspect") {

@@ -454,7 +454,7 @@ id bundleFor(Ctx& x, const std::string& rawPath, bool main = false) {
     h->isMain = main;
     if (main && x.proc.infoPlist()) h->info = std::make_shared<Plist::Value>(*x.proc.infoPlist());
     else {
-        try { if (fs::exists(fs::path(path) / "Info.plist", ec)) h->info = Plist::parseFile((fs::path(path) / "Info.plist").string()); }
+        try { if (const std::string file = x.proc.fenced(path + "/Info.plist"); fs::exists(file, ec)) h->info = Plist::parseFile(file); }
         catch (const std::exception&) {}
     }
     if (!h->info) h->info = Plist::Value::makeDict();
@@ -885,6 +885,8 @@ id fm_default(Ctx& x, id, SEL) {
 }
 id fm_init(Ctx&, id self, SEL) { return self; }
 std::string P(Ctx& x, id path) { return path ? x.proc.hostPath(utf8(x, path)) : std::string(); }
+std::string entry(Ctx& x, id path, bool change = true) { return path ? x.proc.hostEntry(utf8(x, path), change) : std::string(); }
+bool taken(const std::string& path) { std::error_code ec; return fs::exists(fs::symlink_status(path, ec)); }   // also by a link that leads nowhere
 bool fm_exists(Ctx& x, id, SEL, id path) { struct stat st; return path && ::stat(P(x, path).c_str(), &st) == 0; }
 bool fm_existsDir(Ctx& x, id, SEL, id path, GuestPtr isDir) {
     struct stat st;
@@ -914,19 +916,23 @@ bool fm_createFile(Ctx& x, id, SEL, id path, id data, id) {
     return bool(out);
 }
 bool fm_remove(Ctx& x, id, SEL, id path, GuestPtr err) {
-    const std::string p = P(x, path);
+    const std::string p = entry(x, path, false);
     std::error_code ec;
-    if (!fs::exists(fs::symlink_status(p, ec))) { ErrorOut::posix(x, err, ENOENT, p); return false; }
-    fs::remove_all(p, ec);
+    if (!taken(p)) { ErrorOut::posix(x, err, ENOENT, p); return false; }
+    if (x.proc.isHome(p)) {   // all that is the game's in it, but not the home itself
+        for (const auto& e : fs::directory_iterator(p, ec))
+            if (const std::string inside = x.proc.hostEntry(e.path().string(), true); inside == e.path()) fs::remove_all(inside, ec);
+        ec = std::make_error_code(std::errc::operation_not_permitted);
+    } else fs::remove_all(entry(x, path), ec);
     if (ec) { ErrorOut::posix(x, err, ec.value(), p); return false; }
     return true;
 }
 bool fm_removeOld(Ctx& x, id self, SEL s, id path, id) { return fm_remove(x, self, s, path, 0); }
 bool fm_removeURL(Ctx& x, id self, SEL s, id url, GuestPtr err) { return fm_remove(x, self, s, makeString(x, filePath(x, url)), err); }
 bool fm_copy(Ctx& x, id, SEL, id src, id dst, GuestPtr err) {
-    const std::string a = P(x, src), b = P(x, dst);
+    const std::string a = entry(x, src, false), b = entry(x, dst);
     std::error_code ec;
-    if (fs::exists(b, ec)) { ErrorOut::posix(x, err, EEXIST, b); return false; }
+    if (taken(b)) { ErrorOut::posix(x, err, EEXIST, b); return false; }
     fs::copy(a, b, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
     if (ec) { ErrorOut::posix(x, err, ec.value(), a); return false; }
     return true;
@@ -935,12 +941,12 @@ bool fm_copyURL(Ctx& x, id self, SEL s, id src, id dst, GuestPtr err) {
     return fm_copy(x, self, s, makeString(x, filePath(x, src)), makeString(x, filePath(x, dst)), err);
 }
 bool fm_move(Ctx& x, id, SEL, id src, id dst, GuestPtr err) {
-    const std::string a = P(x, src), b = P(x, dst);
+    const std::string a = entry(x, src), b = entry(x, dst);
     std::error_code ec;
-    if (fs::exists(b, ec)) { ErrorOut::posix(x, err, EEXIST, b); return false; }
+    if (taken(b)) { ErrorOut::posix(x, err, EEXIST, b); return false; }
     fs::rename(a, b, ec);
     if (ec) {
-        fs::copy(a, b, fs::copy_options::recursive, ec);
+        fs::copy(a, b, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
         if (!ec) fs::remove_all(a, ec);
     }
     if (ec) { ErrorOut::posix(x, err, ec.value(), a); return false; }
@@ -951,21 +957,23 @@ bool fm_moveURL(Ctx& x, id self, SEL s, id src, id dst, GuestPtr err) {
 }
 bool fm_link(Ctx& x, id, SEL, id src, id dst, GuestPtr err) {
     std::error_code ec;
-    fs::create_hard_link(P(x, src), P(x, dst), ec);
+    fs::create_hard_link(P(x, src), entry(x, dst), ec);
     if (ec) { ErrorOut::posix(x, err, ec.value(), P(x, src)); return false; }
     return true;
 }
 bool fm_symlink(Ctx& x, id, SEL, id path, id dest, GuestPtr err) {
     std::error_code ec;
-    fs::create_symlink(P(x, dest), P(x, path), ec);
-    if (ec) { ErrorOut::posix(x, err, ec.value(), P(x, path)); return false; }
+    const std::string link = entry(x, path);
+    fs::create_symlink(x.proc.linkTarget(dest ? utf8(x, dest) : std::string(), link), link, ec);
+    if (ec) { ErrorOut::posix(x, err, ec.value(), link); return false; }
     return true;
 }
 id fm_destOfSymlink(Ctx& x, id, SEL, id path, GuestPtr err) {
-    std::error_code ec;
-    const fs::path t = fs::read_symlink(P(x, path), ec);
-    if (ec) { ErrorOut::posix(x, err, ec.value(), P(x, path)); return 0; }
-    return makeString(x, t.string());
+    std::error_code why;
+    const std::string link = entry(x, path, false), to = x.proc.linkDestination(link, why);
+    if (!why) return makeString(x, to);
+    ErrorOut::posix(x, err, why.value(), link);
+    return 0;
 }
 id fm_contents(Ctx& x, id, SEL, id path, GuestPtr err) {
     const std::string p = P(x, path);
@@ -1052,8 +1060,8 @@ id attributes(Ctx& x, const std::string& p, bool follow, GuestPtr err) {
     };
     return makeDict(x, e);
 }
-id fm_attributes(Ctx& x, id, SEL, id path, GuestPtr err) { return attributes(x, P(x, path), false, err); }
-id fm_attributesOld(Ctx& x, id, SEL, id path, bool traverse) { return attributes(x, P(x, path), traverse, 0); }
+id fm_attributes(Ctx& x, id, SEL, id path, GuestPtr err) { return attributes(x, entry(x, path, false), false, err); }
+id fm_attributesOld(Ctx& x, id, SEL, id path, bool traverse) { return attributes(x, traverse ? P(x, path) : entry(x, path, false), traverse, 0); }
 bool fm_setAttributes(Ctx& x, id, SEL, id attrs, id path, GuestPtr) {
     if (const id perm = dictGet(x, attrs, "NSFilePosixPermissions")) ::chmod(P(x, path).c_str(), mode_t(numberInt(x, perm)));
     return true;
@@ -1081,11 +1089,7 @@ bool fm_deletable(Ctx& x, id, SEL, id p) {
 // The guest's own working directory (see Process::guestCwd), shared with chdir/getcwd.
 id fm_currentDir(Ctx& x, id, SEL) { return makeString(x, x.proc.guestCwd()); }
 bool fm_changeDir(Ctx& x, id, SEL, id p) {
-    if (!p) return false;
-    const std::string guest = x.proc.absoluteGuestPath(utf8(x, p));
-    if (guest.empty() || !isDirPath(x.proc.hostPath(guest))) return false;
-    x.proc.setGuestCwd(guest);
-    return true;
+    return p && x.proc.changeFolder(utf8(x, p)) == 0;
 }
 id fm_urlsForDirectory(Ctx& x, id, SEL, uint32_t dir, uint32_t mask) {
     std::vector<id> out;
@@ -1095,8 +1099,7 @@ id fm_urlsForDirectory(Ctx& x, id, SEL, uint32_t dir, uint32_t mask) {
 id fm_urlForDirectory(Ctx& x, id, SEL, uint32_t dir, uint32_t mask, id, bool create, GuestPtr err) {
     auto paths = searchPaths(x, dir, mask ? mask : 1, true);
     if (paths.empty()) { ErrorOut::set(x, err, "NSCocoaErrorDomain", 4, "No such directory"); return 0; }
-    std::error_code ec;
-    if (create) fs::create_directories(paths[0], ec);
+    if (create) x.proc.makeFolder(paths[0]);
     return newURL(x, fileURLString(paths[0], true), 0);
 }
 id fm_displayName(Ctx& x, id, SEL, id p) { const std::string s = P(x, p); return makeString(x, s.substr(s.rfind('/') + 1)); }
@@ -1339,7 +1342,7 @@ uint32_t cfb_copyLocalizations(Ctx& x, id b) { return rt(x).retain(x.cpu, b_loca
 uint32_t cfb_copyPreferredLocalizations(Ctx& x, id) { return rt(x).retain(x.cpu, b_preferredLocalizations(x, 0, 0)); }
 uint32_t cfb_copyInfoDictForURL(Ctx& x, id url) {
     try {
-        auto v = Plist::parseFile(x.proc.hostPath(filePath(x, url)) + "/Info.plist");
+        auto v = Plist::parseFile(x.proc.fenced(x.proc.hostPath(filePath(x, url)) + "/Info.plist"));
         return v ? rt(x).retain(x.cpu, plistToObject(x, *v)) : 0;
     } catch (const std::exception&) { return 0; }
 }

@@ -66,7 +66,7 @@ void submitDocumentPickerResult(Process& p, uint64_t requestId, std::string sour
         const auto size = sourcePath.empty() ? 0 : fs::file_size(source, ec);
         bool imported = !ec && size > 0 && size <= 16u * 1024 * 1024 && fs::is_regular_file(source, ec);
         if (imported) {
-            const fs::path parent = fs::path(process->homePath()) / "tmp";
+            const fs::path parent = process->fenced(process->homePath() + "/tmp");
             fs::create_directories(parent, ec);
             fs::path directory;
             imported = false;

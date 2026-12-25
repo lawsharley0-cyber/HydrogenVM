@@ -379,18 +379,23 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
     }
     // Extract any .obb expansion files from the outer .xapk/.apks/.apkm or from assets/ into sdcard/Android/obb/<pkg>/.
     const fs::path obbDir = staging / "Library/Caches/sdcard/Android/obb" / pkg;
+    std::vector<std::string> expansionFiles;
     for (const auto& obbEntry : outerObbs) {
         if (const auto* e = outerZip.find(obbEntry)) {
-            fs::create_directories(obbDir, ec);
+            fs::create_directories(obbDir);
             const auto bytes = outerZip.read(*e);
-            std::ofstream(obbDir / fs::path(obbEntry).filename(), std::ios::binary)
-                .write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+            expansionFiles.push_back(fs::path(obbEntry).filename().string());
+            std::ofstream out(obbDir / expansionFiles.back(), std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+            // Half a file must not take the place of the one that the game has.
+            if (!out.flush()) throw ZipError("Couldn't write the game's data file " + expansionFiles.back() + ". Is there enough free space?");
         }
     }
     for (const auto& e : fs::directory_iterator(app / "assets", ec)) {
         if (lowerExt(e.path().string()) == ".obb") {
-            fs::create_directories(obbDir, ec);
-            fs::copy_file(e.path(), obbDir / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+            fs::create_directories(obbDir);
+            expansionFiles.push_back(e.path().filename().string());
+            fs::copy_file(e.path(), obbDir / expansionFiles.back(), fs::copy_options::overwrite_existing);
         }
     }
 
@@ -493,19 +498,10 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
           << "</dict>\n</plist>\n";
     plist.close();
 
-    // An update keeps the game's data (merge Library/Caches/sdcard/Android/obb/ if new OBBs were extracted).
-    if (fs::is_directory(container, ec)) {
-        for (const auto& entry : fs::directory_iterator(container, ec)) {
-            const std::string name = entry.path().filename().string();
-            if (entry.is_directory(ec) && name.size() > 4 && name.compare(name.size() - 4, 4, ".app") == 0) continue;
-            if (fs::exists(staging / entry.path().filename(), ec)) continue;
-            fs::rename(entry.path(), staging / entry.path().filename(), ec);
-        }
-    }
-    fs::remove_all(container, ec);
-    fs::rename(staging, container);
-    staging.clear();
+    // An update keeps the game's data, also where it brings some of its own.
+    installApp(staging.string(), container.string(), folderName + ".app", true);
     AppInfo info = readBundle((container / (folderName + ".app")).string());
+    info.expansionFiles = std::move(expansionFiles);
     if (lib.empty() && !info.runnable && info.problem.empty()) {
         info.problem = "This Android app has no 32-bit ARM native code (lib/armeabi or lib/armeabi-v7a) and no runnable DEX launcher activity.";
     }

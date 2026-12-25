@@ -315,6 +315,7 @@ Session* startSession(const std::string& bundle, const std::string& home, bool h
     RT::ProcessConfig& cfg = args->cfg;
     cfg.bundlePath = bundle;
     cfg.homePath = home;
+    cfg.containerPath = std::filesystem::path(home).parent_path().parent_path().string();   // files/, above apps/<bundle id>
     cfg.screenWidth = 320;
     cfg.screenHeight = 568;   // UIKit drops to 480 unless the app opts into 4"
     cfg.screenScale = 2;

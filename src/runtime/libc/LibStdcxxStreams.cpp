@@ -123,6 +123,9 @@ struct State {
     uint32_t codecvtWId = 0, defaultCodecvtW = 0;
     uint32_t vtIs = 0, vtOss = 0, vtIss = 0, vtSs = 0, vtSsOut = 0; // stream primary vptrs
     uint32_t vtIos8 = 0, vtIos44 = 0, vtIos48 = 0, vtIos52 = 0;    // basic_ios vptrs per offset
+    uint32_t vtOs = 0, vtIo = 0, vtIoOut = 0, vtIos4 = 0, vtIos12 = 0;   // plain ostream / iostream around an app's buffer
+    int32_t nextWord = 4;          // ios_base::xalloc: libstdc++ keeps the first four
+    bool withStdio = true;         // ios_base::sync_with_stdio
 };
 State& St(Ctx& x) { return x.proc.service<State>(); }
 
@@ -267,8 +270,26 @@ void b_clear(Ctx& x, GuestPtr ios, uint32_t st) {
     if (s & rd(x, ios + kExceptions)) x.proc.log(LogLevel::Warning, "basic_ios::clear: the app asked for an ios_base::failure exception (ignored)");
 }
 void b_setstate(Ctx& x, GuestPtr ios, uint32_t st) { b_clear(x, ios, rd(x, ios + kState) | st); }
+// iword()/pword() past the built-in slots live on the heap; the slots themselves are part of the object.
+void dropWords(Ctx& x, uint32_t ios) {
+    const uint32_t words = rd(x, ios + kWords);
+    if (rd(x, ios + kWordSize) <= 8 || !words || words == ios + 36) return;
+    x.proc.heap().free(words);
+    wr(x, ios + kWords, ios + 36);
+    wr(x, ios + kWordSize, 8);
+}
 uint32_t b_copyfmt(Ctx& x, GuestPtr ios, GuestPtr other) {
-    for (uint32_t off : {kPrecision, kWidth, kFlags, kExceptions}) wr(x, ios + off, rd(x, other + off));
+    if (ios == other) return ios;
+    // The iword()/pword() values come along, in storage of this stream's own. A file stream may have none yet.
+    const uint32_t count = std::min(rd(x, other + kWordSize), 0x10000u), words = rd(x, other + kWords);
+    const uint32_t grown = count > 8 ? x.proc.heap().alloc(count * 8) : 0, slots = grown ? grown : ios + 36;
+    if (count > 8 && !grown) { b_setstate(x, ios, kBad); return ios; }
+    dropWords(x, ios);
+    for (uint32_t i = 0; i < std::max(count, 8u) * 2; ++i) wr(x, slots + i * 4, i < count * 2 ? rd(x, words + i * 4) : 0);
+    wr(x, ios + kWords, slots);
+    wr(x, ios + kWordSize, std::max(count, 8u));
+    for (uint32_t off : {kPrecision, kWidth, kFlags, kExceptions, kTie}) wr(x, ios + off, rd(x, other + off));
+    if (const uint32_t locale = rd(x, other + kLocale)) wr(x, ios + kLocale, locale);
     x.mem.write<uint8_t>(ios + kFill, x.mem.read<uint8_t>(other + kFill));
     x.mem.write<uint8_t>(ios + kFillInit, x.mem.read<uint8_t>(other + kFillInit));
     return ios;
@@ -684,6 +705,8 @@ int32_t sb_xsgetn(Ctx& x, GuestPtr sb, GuestPtr s, int32_t n) {
 int32_t sb_pbackfail(Ctx& x, GuestPtr sb, int32_t c) {
     return withBuf(x, sb, [&](Buf& b) {
         if (!b.g) return kEofChar;
+        // A different character than the one that was read replaces it, but only in a buffer for writing.
+        if (c != kEofChar && b.s[b.g - 1] != char(c) && !(b.mode & mOut)) return kEofChar;
         --b.g;
         if (c != kEofChar) b.s[b.g] = char(c);
         return int32_t(uint8_t(b.s[b.g]));
@@ -808,12 +831,14 @@ template <SS K> void ss_ctorStr(Ctx& x, GuestPtr self, GuestPtr str, uint32_t mo
 template <SS K> void ss_ctorStr2(Ctx& x, GuestPtr self, GuestPtr vtt, GuestPtr str, uint32_t mode) {
     ssConstruct(x, self, K, mode, guestStringValue(x, str), vtt);
 }
-template <SS K> void ss_dtor(Ctx& x, GuestPtr self) { dropStringbuf(x, self + layoutOf(K).sb); }
+void deleteIos(Ctx& x, GuestPtr ios) { dropWords(x, ios); x.proc.heap().free(ios); }
+template <SS K> void ss_dtor(Ctx& x, GuestPtr self) { dropStringbuf(x, self + layoutOf(K).sb); dropWords(x, iosOf(x, self)); }
 template <SS K> void ss_dtorDelete(Ctx& x, GuestPtr self) { ss_dtor<K>(x, self); x.proc.heap().free(self); }
 // Destructors reached through a vptr: adjust to the complete object first.
 uint32_t topOf(Ctx& x, uint32_t sub) { return sub + uint32_t(int32_t(rd(x, rd(x, sub) - 8))); }
 void ssAny_dtor(Ctx& x, GuestPtr self) {
     const uint32_t obj = topOf(x, self);
+    dropWords(x, iosOf(x, obj));
     for (uint32_t off : {4u, 8u, 12u}) if (ours(x, obj + off)) { dropStringbuf(x, obj + off); return; }
 }
 void ssAny_dtorDelete(Ctx& x, GuestPtr self) { const uint32_t obj = topOf(x, self); ssAny_dtor(x, self); x.proc.heap().free(obj); }
@@ -822,6 +847,9 @@ void thunkD1(Ctx& x, GuestPtr self) { ssAny_dtor(x, self + uint32_t(int32_t(rd(x
 void thunkD0(Ctx& x, GuestPtr self) { ssAny_dtorDelete(x, self + uint32_t(int32_t(rd(x, rd(x, self) - 12)))); }
 // ostream's / istream's own destructors: nothing to free (the streambuf belongs to someone else).
 void os_dtorDelete(Ctx& x, GuestPtr self) { x.proc.heap().free(topOf(x, self)); }
+// The same for libstdc++'s, whose iword() values go too. `self` can be any part of the stream.
+void stream_dtor(Ctx& x, GuestPtr self) { dropWords(x, iosOf(x, topOf(x, self))); }
+void stream_dtorDelete(Ctx& x, GuestPtr self) { const uint32_t obj = topOf(x, self); stream_dtor(x, self); x.proc.heap().free(obj); }
 
 // ---- libc++ (std::__1::) stream & string helpers
 [[noreturn]] void libcxx_throw_length_error(Ctx&, GuestPtr) { throw std::runtime_error("std::__1::length_error"); }
@@ -1114,6 +1142,256 @@ uint32_t is_ignore(Ctx& x, GuestPtr is, int32_t n, int32_t delim) {
 uint32_t is_ignore1(Ctx& x, GuestPtr is) { return is_ignore(x, is, 1, kEofChar); }
 uint32_t is_ignoreN(Ctx& x, GuestPtr is, int32_t n) { return is_ignore(x, is, n, kEofChar); }
 
+// ---- the rest of istream, ostream, basic_streambuf and basic_ios
+void addState(Ctx& x, uint32_t ios, uint32_t bits) { wr(x, ios + kState, rd(x, ios + kState) | bits); }
+// What istream::sentry does before unformatted input: a stream that already failed or ended stays failed.
+bool readable(Ctx& x, uint32_t ios) {
+    if (!rd(x, ios + kState) && rd(x, ios + kBuf)) return true;
+    addState(x, ios, kFail);
+    return false;
+}
+uint32_t is_gcount(Ctx& x, GuestPtr is) { return rd(x, is + 4); }
+uint32_t is_getDelim(Ctx& x, GuestPtr is, GuestPtr out, int32_t n, uint32_t delim) {
+    const uint32_t ios = iosOf(x, is);
+    int32_t got = 0;
+    if (readable(x, ios)) {
+        const uint32_t sb = rd(x, ios + kBuf);
+        while (got + 1 < n) {
+            const int32_t c = sbPeekc(x, sb);
+            if (c == kEofChar) { addState(x, ios, kEof); break; }
+            if (uint8_t(c) == uint8_t(delim)) break;
+            x.mem.write<uint8_t>(out + uint32_t(got++), uint8_t(sbGetc(x, sb)));
+        }
+        if (!got) addState(x, ios, kFail);
+    }
+    if (n > 0) x.mem.write<uint8_t>(out + uint32_t(got), 0);
+    wr(x, is + 4, uint32_t(got));
+    return is;
+}
+uint32_t is_getText(Ctx& x, GuestPtr is, GuestPtr out, int32_t n) { return is_getDelim(x, is, out, n, '\n'); }
+// Moves characters between two stream buffers until the end, `stop`, or a full destination.
+int32_t pump(Ctx& x, uint32_t from, uint32_t to, int32_t stop, bool& ended) {
+    int32_t n = 0;
+    for (;; ++n) {
+        const int32_t c = sbPeekc(x, from);
+        if (c == kEofChar) { ended = true; break; }
+        const char ch = char(c);
+        if (c == stop || sbWrite(x, to, &ch, 1) != 1) break;
+        sbGetc(x, from);
+    }
+    return n;
+}
+uint32_t is_getBufDelim(Ctx& x, GuestPtr is, GuestPtr to, uint32_t delim) {
+    const uint32_t ios = iosOf(x, is);
+    int32_t n = 0;
+    if (readable(x, ios)) {
+        bool ended = false;
+        n = pump(x, rd(x, ios + kBuf), to, int32_t(uint8_t(delim)), ended);
+        addState(x, ios, (ended ? kEof : 0) | (n ? 0 : kFail));
+    }
+    wr(x, is + 4, uint32_t(n));
+    return is;
+}
+uint32_t is_getBuf(Ctx& x, GuestPtr is, GuestPtr to) { return is_getBufDelim(x, is, to, '\n'); }
+uint32_t is_extractBuf(Ctx& x, GuestPtr is, GuestPtr to) {
+    const uint32_t ios = iosOf(x, is);
+    if (!readable(x, ios)) return is;
+    bool ended = false;
+    const int32_t n = to ? pump(x, rd(x, ios + kBuf), to, kEofChar, ended) : 0;
+    addState(x, ios, (ended ? kEof : 0) | (n ? 0 : kFail));
+    return is;
+}
+uint32_t os_insertBuf(Ctx& x, GuestPtr os, GuestPtr from) {
+    const uint32_t ios = iosOf(x, os);
+    if (rd(x, ios + kState)) return os;
+    if (!from) { addState(x, ios, kBad); return os; }
+    bool ended = false;
+    if (!pump(x, from, rd(x, ios + kBuf), kEofChar, ended)) addState(x, ios, kFail);
+    return os;
+}
+int32_t sbSync(Ctx& x, GuestPtr sb) { return ours(x, sb) ? 0 : vcall(x, sb, sSync, {}); }
+int32_t is_sync(Ctx& x, GuestPtr is) {
+    const uint32_t ios = iosOf(x, is), sb = rd(x, ios + kBuf);
+    if (!sb) return -1;
+    if (sbSync(x, sb) != -1) return 0;
+    addState(x, ios, kBad);
+    return -1;
+}
+int32_t sb_sputbackc(Ctx& x, GuestPtr sb, uint32_t c);
+template <class StepBack> uint32_t is_backUp(Ctx& x, uint32_t is, StepBack stepBack) {
+    const uint32_t ios = iosOf(x, is);
+    wr(x, is + 4, 0);
+    if (readable(x, ios) && stepBack(rd(x, ios + kBuf)) == kEofChar) addState(x, ios, kBad);
+    return is;
+}
+uint32_t is_unget(Ctx& x, GuestPtr is) { return is_backUp(x, is, [&](uint32_t sb) { return sbUngetc(x, sb, kEofChar); }); }
+uint32_t is_putback(Ctx& x, GuestPtr is, uint32_t c) { return is_backUp(x, is, [&](uint32_t sb) { return sb_sputbackc(x, sb, c); }); }
+int32_t sb_available(Ctx& x, GuestPtr sb) {
+    const uint32_t g = rd(x, sb + 8), e = rd(x, sb + 12);
+    if (!ours(x, sb) && g < e) return int32_t(e - g);
+    return vcall(x, sb, sShowmanyc, {});
+}
+int32_t sb_read(Ctx& x, GuestPtr sb, GuestPtr out, int32_t n) {
+    if (hvmIsFilebuf(x, sb)) return hvmFilebufRead(x, sb, out, n);
+    return vcall(x, sb, sXsgetn, {out, uint32_t(n)});
+}
+int32_t is_readsome(Ctx& x, GuestPtr is, GuestPtr out, int32_t n) {
+    const uint32_t ios = iosOf(x, is);
+    wr(x, is + 4, 0);
+    if (!readable(x, ios)) return 0;
+    const uint32_t sb = rd(x, ios + kBuf);
+    const int32_t ready = sb_available(x, sb);
+    if (ready < 0) addState(x, ios, kEof);
+    if (ready > 0 && n > 0) wr(x, is + 4, uint32_t(sb_read(x, sb, out, std::min(ready, n))));
+    return rd(x, is + 4);
+}
+uint32_t is_ws(Ctx& x, GuestPtr is) {
+    const uint32_t ios = iosOf(x, is), sb = rd(x, ios + kBuf);
+    int32_t c;
+    while ((c = sbPeekc(x, sb)) != kEofChar && std::isspace(uint8_t(c))) sbGetc(x, sb);
+    if (c == kEofChar) addState(x, ios, kEof);
+    return is;
+}
+// in >> char*: one word, at most width - 1 letters.
+uint32_t is_extractWord(Ctx& x, GuestPtr is, GuestPtr out) {
+    const uint32_t ios = iosOf(x, is);
+    if (!readable(x, ios)) return is;
+    if (rd(x, ios + kFlags) & fSkipws) is_ws(x, is);
+    const uint32_t sb = rd(x, ios + kBuf);
+    const int32_t width = int32_t(rd(x, ios + kWidth)), room = width > 0 ? width - 1 : INT32_MAX;
+    int32_t n = 0;
+    for (; n < room; ++n) {
+        const int32_t c = sbPeekc(x, sb);
+        if (c == kEofChar) { addState(x, ios, kEof); break; }
+        if (std::isspace(uint8_t(c))) break;
+        x.mem.write<uint8_t>(out + uint32_t(n), uint8_t(sbGetc(x, sb)));
+    }
+    x.mem.write<uint8_t>(out + uint32_t(n), 0);
+    wr(x, ios + kWidth, 0);
+    if (!n) addState(x, ios, kFail);
+    return is;
+}
+uint32_t is_extractPtr(Ctx& x, GuestPtr is, GuestPtr out) {
+    bool eof = false;
+    const std::string tok = extractToken(x, is, eof);
+    if (tok.empty()) return is;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(tok.c_str(), &end, 16);
+    if (end == tok.c_str()) addState(x, iosOf(x, is), kFail);
+    else wr(x, out, uint32_t(v));
+    return is;
+}
+uint32_t ios_setFlags(Ctx& x, GuestPtr stream, uint32_t f) { const uint32_t a = iosOf(x, stream) + kFlags; wr(x, a, rd(x, a) | f); return stream; }
+uint32_t ios_resetFlags(Ctx& x, GuestPtr stream, uint32_t f) { const uint32_t a = iosOf(x, stream) + kFlags; wr(x, a, rd(x, a) & ~f); return stream; }
+uint32_t ios_setBase(Ctx& x, GuestPtr stream, int32_t base) {
+    ios_resetFlags(x, stream, fDec | fOct | fHex);
+    return ios_setFlags(x, stream, base == 8 ? fOct : base == 10 ? fDec : base == 16 ? fHex : 0);
+}
+uint32_t is_manip(Ctx& x, GuestPtr is, uint32_t fn) { return fn ? x.proc.callGuest(x.cpu, fn, {is}) : is; }
+
+// basic_ostream / basic_iostream made around the game's own stream buffer (loggers do this).
+uint32_t os_ctorSb(Ctx& x, GuestPtr self, GuestPtr sb) {
+    wr(x, self, St(x).vtOs);
+    const uint32_t ios = self + 4;
+    wr(x, ios, St(x).vtIos4);
+    initIosBase(x, ios);
+    iosInit(x, ios, sb);
+    return self;
+}
+uint32_t os_ctorSb2(Ctx& x, GuestPtr self, GuestPtr vtt, GuestPtr sb) {
+    wr(x, self, vtt ? rd(x, vtt) : St(x).vtOs);
+    iosInit(x, iosOf(x, self), sb);
+    return self;
+}
+uint32_t os_ctor2(Ctx& x, GuestPtr self, GuestPtr vtt) { wr(x, self, vtt ? rd(x, vtt) : St(x).vtOs); return self; }
+uint32_t is_ctor2(Ctx& x, GuestPtr self, GuestPtr vtt) { wr(x, self, vtt ? rd(x, vtt) : St(x).vtIs); wr(x, self + 4, 0); return self; }
+uint32_t ios_iostreamCtorSb(Ctx& x, GuestPtr self, GuestPtr sb) {
+    wr(x, self, St(x).vtIo);
+    wr(x, self + 4, 0);
+    wr(x, self + 8, St(x).vtIoOut);
+    const uint32_t ios = self + 12;
+    wr(x, ios, St(x).vtIos12);
+    initIosBase(x, ios);
+    iosInit(x, ios, sb);
+    return self;
+}
+uint32_t ios_iostreamCtorSb2(Ctx& x, GuestPtr self, GuestPtr vtt, GuestPtr sb) {
+    ios_iostreamCtor2(x, self, vtt);
+    iosInit(x, iosOf(x, self), sb);
+    return self;
+}
+void ios_ctorSb(Ctx& x, GuestPtr ios, GuestPtr sb) { initIosBase(x, ios); iosInit(x, ios, sb); }
+
+template <uint32_t Off> uint32_t memberAt(Ctx&, GuestPtr self) { return self + Off; }
+template <uint32_t Off> uint32_t ios_field(Ctx& x, GuestPtr ios) { return rd(x, ios + Off); }
+bool ios_bad(Ctx& x, GuestPtr ios) { return (rd(x, ios + kState) & kBad) != 0; }
+uint32_t ios_setTie(Ctx& x, GuestPtr ios, GuestPtr os) { const uint32_t old = rd(x, ios + kTie); wr(x, ios + kTie, os); return old; }
+uint32_t ios_narrow(Ctx&, GuestPtr, uint32_t c, uint32_t) { return c & 0xFF; }
+// locale imbue(const locale&): the old locale comes back through r0.
+template <uint32_t Off> uint32_t imbueAt(Ctx& x, GuestPtr ret, GuestPtr self, GuestPtr loc) {
+    const uint32_t old = rd(x, self + Off);
+    wr(x, self + Off, rd(x, loc));
+    wr(x, ret, old);
+    return ret;
+}
+uint32_t sb_getloc(Ctx& x, GuestPtr ret, GuestPtr sb) { wr(x, ret, rd(x, sb + 28)); return ret; }
+int32_t ios_xalloc(Ctx& x) { std::lock_guard<std::mutex> lk(St(x).mu); return St(x).nextWord++; }
+// iword()/pword() past the eight built-in slots: a larger array of { void*, long } on the heap.
+uint32_t ios_growWords(Ctx& x, GuestPtr ios, int32_t index, uint32_t) {
+    const uint32_t words = rd(x, ios + kWords), count = rd(x, ios + kWordSize);
+    if (index < 0 || index > 0xFFFF) { addState(x, ios, kBad); return ios + 28; }   // _M_word_zero
+    if (uint32_t(index) < count) return words + uint32_t(index) * 8;
+    const uint32_t grown = x.proc.heap().allocZeroed((uint32_t(index) + 1) * 8);
+    if (!grown) { addState(x, ios, kBad); return ios + 28; }
+    std::memcpy(x.mem.host(grown), x.mem.host(words), size_t(count) * 8);
+    if (words != ios + 36) x.proc.heap().free(words);
+    wr(x, ios + kWords, grown);
+    wr(x, ios + kWordSize, uint32_t(index) + 1);
+    return grown + uint32_t(index) * 8;
+}
+bool ios_syncWithStdio(Ctx& x, bool on) { std::lock_guard<std::mutex> lk(St(x).mu); return std::exchange(St(x).withStdio, on); }
+
+// The public half of basic_streambuf. Its virtual functions do the work, as in the header.
+int32_t sb_sputc(Ctx& x, GuestPtr sb, uint32_t c) {
+    const uint32_t p = rd(x, sb + 20), e = rd(x, sb + 24);
+    if (!ours(x, sb) && !hvmIsFilebuf(x, sb) && p && p < e) {
+        x.mem.write<uint8_t>(p, uint8_t(c));
+        wr(x, sb + 20, p + 1);
+        return int32_t(uint8_t(c));
+    }
+    return vcall(x, sb, sOverflow, {c & 0xFF});
+}
+int32_t sb_sputn(Ctx& x, GuestPtr sb, GuestPtr s, int32_t n) { return vcall(x, sb, sXsputn, {s, uint32_t(n)}); }
+int32_t sb_snextc(Ctx& x, GuestPtr sb) { return sbGetc(x, sb) == kEofChar ? kEofChar : sbPeekc(x, sb); }
+int32_t sb_sungetc(Ctx& x, GuestPtr sb) { return sbUngetc(x, sb, kEofChar); }
+int32_t sb_sputbackc(Ctx& x, GuestPtr sb, uint32_t c) {
+    const uint32_t b = rd(x, sb + 4), g = rd(x, sb + 8);
+    const bool plain = !ours(x, sb) && !hvmIsFilebuf(x, sb);
+    if (plain && (!b || g <= b || x.mem.read<uint8_t>(g - 1) != uint8_t(c))) return vcall(x, sb, sPbackfail, {c & 0xFF});
+    return sbUngetc(x, sb, int32_t(c & 0xFF));
+}
+uint32_t sb_pubsetbuf(Ctx& x, GuestPtr sb, GuestPtr s, int32_t n) { return uint32_t(vcall(x, sb, sSetbuf, {s, uint32_t(n)})); }
+uint32_t sb_pubimbue(Ctx& x, GuestPtr ret, GuestPtr sb, GuestPtr loc) {
+    vcall(x, sb, sImbue, {loc});
+    return imbueAt<28>(x, ret, sb, loc);
+}
+// pubseekoff(off, dir, which) and pubseekpos(pos, which) pass their arguments straight to the virtual:
+// result r0, this r1, a 64-bit offset in r2:r3, and `StackWords` more words.
+template <uint32_t Slot, uint32_t StackWords> void sb_pubseek(Ctx& x) {
+    const uint32_t ret = x.cpu.r[0], sb = x.cpu.r[1], sp = x.cpu.r[CPU::kSP];
+    std::vector<uint32_t> args{ret, sb, x.cpu.r[2], x.cpu.r[3]};
+    for (uint32_t i = 0; i < StackWords; ++i) args.push_back(rd(x, sp + i * 4));
+    x.proc.callGuest(x.cpu, vfn(x, sb, Slot), args);
+    x.cpu.r[0] = ret;
+}
+uint32_t sb_ctorMode(Ctx& x, GuestPtr sb, uint32_t mode) { initStringbuf(x, sb, mode, {}); return sb; }
+uint32_t sb_ctorStr(Ctx& x, GuestPtr sb, GuestPtr str, uint32_t mode) { initStringbuf(x, sb, mode, guestStringValue(x, str)); return sb; }
+// istreambuf_iterator<char>: { streambuf*, the character already looked at }.
+uint32_t it_next(Ctx& x, GuestPtr it) {
+    if (rd(x, it)) { sbGetc(x, rd(x, it)); wr(x, it + 4, uint32_t(kEofChar)); }
+    return it;
+}
+
 } // namespace
 
 uint32_t hvmOstreamWrite(Ctx& x, uint32_t os, uint32_t buf, int32_t n) {
@@ -1156,6 +1434,110 @@ int64_t hvmStreamTell(Ctx& x, uint32_t stream, uint32_t which) {
     if (ours(x, sb)) return seekBuf(x, sb, 0, 1, which);
     if (hvmIsFilebuf(x, sb)) return hvmFilebufSeek(x, sb, 0, 1);
     return -1;
+}
+
+static void registerRestOfStreams(Process& p) {
+    const std::string traits = "St11char_traitsIcE";
+    const std::string is = "__ZNSi", os = "__ZNSo", io = "__ZNSt9basic_iosIc" + traits + "E", ioc = "__ZNKSt9basic_iosIc" + traits + "E";
+    const std::string sbArg = "PSt15basic_streambufIc" + traits + "E";
+    const std::string sb = "__ZNSt15basic_streambufIc" + traits + "E", sbc = "__ZNKSt15basic_streambufIc" + traits + "E";
+    p.def<&is_gcount>("__ZNKSi6gcountEv");
+    p.def<&is_getText>(is + "3getEPci");
+    p.def<&is_getDelim>(is + "3getEPcic");
+    p.def<&is_getBuf>(is + "3getERSt15basic_streambufIc" + traits + "E");
+    p.def<&is_getBufDelim>(is + "3getERSt15basic_streambufIc" + traits + "Ec");
+    p.def<&is_sync>(is + "4syncEv");
+    p.def<&is_unget>(is + "5ungetEv");
+    p.def<&is_putback>(is + "7putbackEc");
+    p.def<&is_readsome>(is + "8readsomeEPci");
+    p.def<&is_ctor2>(is + "C2Ev");
+    p.def<&is_manip>(is + "rsEPFRSiS_E");
+    p.def<&o_iosManip>(is + "rsEPFRSt8ios_baseS0_E");
+    p.def<&o_iosManip>(is + "rsEPFRSt9basic_iosIc" + traits + "ES3_E");
+    p.def<&is_extractBuf>(is + "rsE" + sbArg);
+    p.def<&is_extractPtr>(is + "rsERPv");
+    p.def<&is_extractPtr>(is + "10_M_extractIPvEERSiRT_");
+    p.def<&is_extractFloat<double>>(is + "rsERe");
+    p.def<&is_extractFloat<double>>(is + "10_M_extractIeEERSiRT_");
+    p.def<&is_ws>("__ZSt2wsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_");
+    const std::string in = "__ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_", inC = "__ZStrsISt11char_traitsIcEERSt13basic_istreamIcT_ES5_";
+    p.def<&is_extractWord>(in + "PS3_");
+    p.def<&is_extractWord>(inC + "Pa");
+    p.def<&is_extractWord>(inC + "Ph");
+    p.def<&is_extractChar>(inC + "Ra");
+    p.def<&is_extractChar>(inC + "Rh");
+    p.def<&o_setw>(in + "St5_Setw");
+    p.def<&o_setprecision>(in + "St13_Setprecision");
+    p.def<&o_setfill>(in + "St8_SetfillIS3_E");
+    const std::string out = "__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_", outC = "__ZStlsISt11char_traitsIcEERSt13basic_ostreamIcT_ES5_";
+    for (const std::string& to : {in, out}) {
+        p.def<&ios_setFlags>(to + "St12_Setiosflags");
+        p.def<&ios_resetFlags>(to + "St14_Resetiosflags");
+        p.def<&ios_setBase>(to + "St8_Setbase");
+    }
+    p.def<&o_cstr>(outC + "PKa");
+    p.def<&o_char>(outC + "a");
+    p.def<&os_ctorSb>(os + "C1E" + sbArg);
+    p.def<&os_ctorSb2>(os + "C2E" + sbArg);
+    p.def<&os_ctor2>(os + "C2Ev");
+    p.def<&ios_iostreamCtorSb>("__ZNSdC1E" + sbArg);
+    p.def<&ios_iostreamCtorSb2>("__ZNSdC2E" + sbArg);
+    p.def<&o_iosManip>(os + "lsEPFRSt9basic_iosIc" + traits + "ES3_E");
+    p.def<&os_insertBuf>(os + "lsE" + sbArg);
+    p.defineFunction(os + "lsEe", [](Ctx& x) { x.cpu.r[0] = putDouble(x, x.cpu.r[0], argDouble(x)); });
+
+    for (const char* v : {"C1E", "C2E"}) p.def<&ios_ctorSb>(io + v + "PSt15basic_streambufIcS1_E");
+    p.def<&ios_field<kState>>(ioc + "7rdstateEv");
+    p.def<&ios_field<kExceptions>>(ioc + "10exceptionsEv");
+    p.def<&ios_field<kTie>>(ioc + "3tieEv");
+    p.def<&ios_setTie>(io + "3tieEPSo");
+    p.def<&ios_bad>(ioc + "3badEv");
+    supportDef<&ios_narrow>(p, (ioc + "6narrowEcc").c_str(), SupportStatus::Real, "the C locale: every character is one byte");
+    p.def<&imbueAt<kLocale>>(io + "5imbueERKSt6locale");
+    p.def<&imbueAt<kLocale>>("__ZNSt8ios_base5imbueERKSt6locale");
+    p.def<&ios_xalloc>("__ZNSt8ios_base6xallocEv");
+    p.def<&ios_growWords>("__ZNSt8ios_base13_M_grow_wordsEib");
+    supportDef<&ios_syncWithStdio>(p, "__ZNSt8ios_base15sync_with_stdioEb", SupportStatus::Approx, "remembers the setting; cout and printf already share one log");
+
+    p.def<&sbPeekc>(sb + "5sgetcEv");
+    p.def<&sbGetc>(sb + "6sbumpcEv");
+    p.def<&sb_snextc>(sb + "6snextcEv");
+    p.def<&sb_read>(sb + "5sgetnEPci");
+    p.def<&sb_sputc>(sb + "5sputcEc");
+    p.def<&sb_sputn>(sb + "5sputnEPKci");
+    p.def<&sb_sungetc>(sb + "7sungetcEv");
+    p.def<&sb_sputbackc>(sb + "9sputbackcEc");
+    p.def<&sb_available>(sb + "8in_availEv");
+    p.def<&sbSync>(sb + "7pubsyncEv");
+    p.def<&sb_pubsetbuf>(sb + "9pubsetbufEPci");
+    p.def<&sb_pubimbue>(sb + "8pubimbueERKSt6locale");
+    p.def<&sb_getloc>(sbc + "6getlocEv");
+    p.defineFunction(sb + "10pubseekoffExSt12_Ios_SeekdirSt13_Ios_Openmode", &sb_pubseek<sSeekoff, 2>);
+    p.defineFunction(sb + "10pubseekposESt4fposI11__mbstate_tESt13_Ios_Openmode", &sb_pubseek<sSeekpos, 33>);
+    const std::string text = "St15basic_stringbufIc" + traits + "SaIcEE";
+    for (const char* v : {"C1E", "C2E"}) {
+        p.def<&sb_ctorMode>("__ZN" + text + v + "St13_Ios_Openmode");
+        p.def<&sb_ctorStr>("__ZN" + text + v + "RKSsSt13_Ios_Openmode");
+    }
+    p.def<&it_next>("__ZNSt19istreambuf_iteratorIc" + traits + "EppEv");
+    // rdbuf() of the finished streams: the buffer is a member, after the vptr (and the count, and the output half).
+    p.def<&memberAt<4>>("__ZNKSt19basic_ostringstreamIc" + traits + "SaIcEE5rdbufEv");
+    p.def<&memberAt<8>>("__ZNKSt19basic_istringstreamIc" + traits + "SaIcEE5rdbufEv");
+    p.def<&memberAt<12>>("__ZNKSt18basic_stringstreamIc" + traits + "SaIcEE5rdbufEv");
+    p.def<&memberAt<8>>("__ZNKSt14basic_ofstreamIc" + traits + "E5rdbufEv");   // LibStdcxx.cpp: filebufOffsets
+    p.def<&memberAt<8>>("__ZNKSt14basic_ifstreamIc" + traits + "E5rdbufEv");
+    p.def<&memberAt<12>>("__ZNKSt13basic_fstreamIc" + traits + "E5rdbufEv");
+
+    // The named constants, for code that takes their address (an unoptimised build, or a const& argument).
+    const std::pair<const char*, uint32_t> constants[] = {
+        {"9boolalpha", fBoolalpha}, {"3dec", fDec}, {"5fixed", fFixed}, {"3hex", fHex}, {"8internal", fInternal}, {"4left", fLeft},
+        {"3oct", fOct}, {"5right", fRight}, {"10scientific", fScientific}, {"8showbase", fShowbase}, {"9showpoint", fShowpoint},
+        {"7showpos", fShowpos}, {"6skipws", fSkipws}, {"7unitbuf", fUnitbuf}, {"9uppercase", fUppercase},
+        {"11adjustfield", fLeft | fRight | fInternal}, {"9basefield", fDec | fOct | fHex}, {"10floatfield", fScientific | fFixed},
+        {"7goodbit", 0}, {"6badbit", kBad}, {"6eofbit", kEof}, {"7failbit", kFail},
+        {"3app", mApp}, {"3ate", mAte}, {"6binary", 4}, {"2in", mIn}, {"3out", mOut}, {"5trunc", mTrunc},
+        {"3beg", 0}, {"3cur", 1}, {"3end", 2}};
+    for (const auto& [name, value] : constants) p.mem().write<uint32_t>(p.defineDataBlock(std::string("__ZNSt8ios_base") + name + "E", 4), value);
 }
 
 void registerLibStdcxxStreams(Process& p) {
@@ -1263,6 +1645,11 @@ void registerLibStdcxxStreams(Process& p) {
     s.vtIos44 = iosVt(44);
     s.vtIos48 = iosVt(48);
     s.vtIos52 = iosVt(52);
+    s.vtOs = streamVtable("hvm_vt_ostream", 4, 0, anyD1, anyD0);
+    s.vtIo = streamVtable("hvm_vt_iostream", 12, 0, anyD1, anyD0);
+    s.vtIoOut = streamVtable("hvm_vt_iostream_out", 4, -8, anyD1, anyD0);
+    s.vtIos4 = iosVt(4);
+    s.vtIos12 = iosVt(12);
     {
         const uint32_t biosVt = p.defineDataBlock("__ZTVSt9basic_iosIcSt11char_traitsIcEE", 24);
         p.mem().write<uint32_t>(biosVt + 16, bD1);
@@ -1373,7 +1760,8 @@ void registerLibStdcxxStreams(Process& p) {
     // ios_base, basic_ios, locale
     p.def<&b_iosCtor>("__ZNSt8ios_baseC2Ev");
     p.def<&b_iosCtor>("__ZNSt8ios_baseC1Ev");
-    for (const char* v : {"D0Ev", "D1Ev", "D2Ev"}) p.def<&nop1>(std::string("__ZNSt8ios_base") + v);
+    p.def<&deleteIos>("__ZNSt8ios_baseD0Ev");
+    for (const char* v : {"D1Ev", "D2Ev"}) p.def<&dropWords>(std::string("__ZNSt8ios_base") + v);
     p.def<&b_basicIosCtor>("__ZNSt9basic_iosIcSt11char_traitsIcEEC1Ev");
     p.def<&b_basicIosCtor>("__ZNSt9basic_iosIcSt11char_traitsIcEEC2Ev");
     p.def<&b_init>("__ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E");
@@ -1393,8 +1781,8 @@ void registerLibStdcxxStreams(Process& p) {
         p.def<&ios_dtorDelete>(std::string(cls) + "D0Ev");
     }
     // Called through the ostream part's vtable (this + 8): non-virtual thunks to the whole object.
-    supportDef<&ios_dtorNop>(p, "__ZThn8_NSdD1Ev", SupportStatus::Real, "the iostream parts hold no host state; the stream buffer is the derived class's");
-    p.defineFunction("__ZThn8_NSdD0Ev", [](Ctx& x) { if (x.cpu.r[0]) x.proc.heap().free(x.cpu.r[0] - 8); });
+    p.def<&stream_dtor>("__ZThn8_NSdD1Ev");
+    p.def<&stream_dtorDelete>("__ZThn8_NSdD0Ev");
     {
         const std::string SB = "St15basic_streambufIcSt11char_traitsIcEE";
         p.def<&sb_ctor2>("__ZN" + SB + "C2Ev");
@@ -1410,8 +1798,6 @@ void registerLibStdcxxStreams(Process& p) {
         p.def<&sb_gbump>("__ZN" + SB + "5gbumpEi");
         p.def<&sb_pbump>("__ZN" + SB + "5pbumpEi");
     }
-    supportDef<&ios_dtorNop>(p, "__ZNSt9basic_iosIcSt11char_traitsIcEED1Ev", SupportStatus::Real, "basic_ios holds no host state here");
-    supportDef<&ios_dtorNop>(p, "__ZNSt9basic_iosIcSt11char_traitsIcEED2Ev", SupportStatus::Real, "basic_ios holds no host state here");
     p.def<&std_getlineDelim>("__ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_ES4_");
     p.def<&std_getline>("__ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E");
     p.def<&is_getlineDelim>("__ZNSi7getlineEPcic");
@@ -1444,7 +1830,8 @@ void registerLibStdcxxStreams(Process& p) {
     p.def<&is_ignore>("__ZNSi6ignoreEii");
     p.def<&is_ignoreN>("__ZNSi6ignoreEi");
     p.def<&is_ignore1>("__ZNSi6ignoreEv");
-    for (const char* v : {"D0Ev", "D1Ev", "D2Ev"}) p.def<&nop1>(std::string("__ZNSt9basic_iosIcSt11char_traitsIcEE") + v);
+    p.def<&deleteIos>("__ZNSt9basic_iosIcSt11char_traitsIcEED0Ev");
+    for (const char* v : {"D1Ev", "D2Ev"}) p.def<&dropWords>(std::string("__ZNSt9basic_iosIcSt11char_traitsIcEE") + v);
     p.def<&implCopyCtor>("__ZNSt6locale5_ImplC1ERKS0_m");
     p.def<&implCopyCtor>("__ZNSt6locale5_ImplC2ERKS0_m");
     for (const char* v : {"D1Ev", "D2Ev"}) p.def<&facetDtor>(std::string("__ZNSt6locale5_Impl") + v);
@@ -1541,14 +1928,11 @@ void registerLibStdcxxStreams(Process& p) {
     p.def<&o_flush>("__ZSt5flushIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_");
     // ostream / istream / iostream destructors (an app's own stream classes chain to these).
     for (const char* cls : {"So", "Si", "Sd"}) {
-        p.def<&nop1>(std::string("__ZN") + cls + "D1Ev");
+        p.def<&stream_dtor>(std::string("__ZN") + cls + "D1Ev");
         p.def<&nop2>(std::string("__ZN") + cls + "D2Ev");
-        p.def<&os_dtorDelete>(std::string("__ZN") + cls + "D0Ev");
-        p.def<&nop1>(std::string("__ZTv0_n12_N") + cls + "D1Ev");
-        p.defineFunction(std::string("__ZTv0_n12_N") + cls + "D0Ev", [](Ctx& x) {
-            const uint32_t self = x.cpu.r[0];
-            os_dtorDelete(x, self + uint32_t(int32_t(rd(x, rd(x, self) - 12))));
-        });
+        p.def<&stream_dtorDelete>(std::string("__ZN") + cls + "D0Ev");
+        p.def<&stream_dtor>(std::string("__ZTv0_n12_N") + cls + "D1Ev");
+        p.def<&stream_dtorDelete>(std::string("__ZTv0_n12_N") + cls + "D0Ev");
     }
 
     // libc++ (std::__1::) stream & string support
@@ -1590,6 +1974,7 @@ void registerLibStdcxxStreams(Process& p) {
     });
     p.defineDataBlock("__ZTINSt3__113basic_ostreamIcNS_11char_traitsIcEEEE", 12);
     p.defineDataBlock("__ZTINSt3__115basic_streambufIcNS_11char_traitsIcEEEE", 12);
+    registerRestOfStreams(p);
 }
 
 } // namespace Hydrogen::Runtime

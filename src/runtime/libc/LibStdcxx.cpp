@@ -13,8 +13,8 @@
 //    virtual-base offset in the vtable (vptr[-3]) at ios_base+20. We give each
 //    stream a vtable whose virtual-base offset points at a private ios_base
 //    area inside the object, and keep the FILE* on the host side. The filebuf
-//    member (what is_open() receives) is at +8 (ifstream, ofstream) or +16
-//    (fstream: it is 8-byte aligned), and fstream's ostream subobject is at +8.
+//    member (what is_open() receives) is at +8 (ifstream, ofstream) or +12
+//    (fstream), read from the calls in Art of Glow, and fstream's ostream subobject is at +8.
 #include "runtime/Process.hpp"
 #include <cstdio>
 #include <mutex>
@@ -49,8 +49,10 @@ struct Streams {
 };
 Streams& S(Ctx& x) { return x.proc.service<Streams>(); }
 
-// filebuf holds an mbstate_t (with a long long), so it is 8-byte aligned.
-uint32_t filebufOffset(Kind k) { return k == Kind::InOut ? 16 : 8; }
+// Where the filebuf member is: first as real games have it, then where a compiler that aligns mbstate_t
+// to 4 (ofstream) or to 8 bytes (fstream) would put it.
+struct FilebufOffsets { uint32_t usual, other; };
+FilebufOffsets filebufOffsets(Kind k) { return k == Kind::In ? FilebufOffsets{8, 8} : k == Kind::Out ? FilebufOffsets{8, 4} : FilebufOffsets{12, 16}; }
 
 // The complete object for a pointer to the stream, its ostream part or its filebuf.
 uint32_t objectFor(Ctx& x, uint32_t p, int part /*0 stream, 1 ostream, 2 filebuf*/) {
@@ -65,7 +67,8 @@ uint32_t objectFor(Ctx& x, uint32_t p, int part /*0 stream, 1 ostream, 2 filebuf
     if (part == 2) {
         if (has(p, [](Kind k) { return k == Kind::FileBuf; })) return p;
         for (Kind k : {Kind::In, Kind::Out, Kind::InOut})
-            if (has(p - filebufOffset(k), [k](Kind kk) { return kk == k; })) return p - filebufOffset(k);
+            for (uint32_t at : {filebufOffsets(k).usual, filebufOffsets(k).other})
+                if (has(p - at, [k](Kind kk) { return kk == k; })) return p - at;
     }
     throw std::runtime_error("libstdc++: stream call on an object HydrogenVM didn't construct");
 }
@@ -90,8 +93,9 @@ void construct(Ctx& x, uint32_t obj, Kind k, uint32_t vtt) {
     }
     x.mem.write<uint32_t>(obj + kVbase + 4, 6);     // precision
     x.mem.write<uint32_t>(obj + kVbase + 12, 0x1002); // flags: skipws | dec
-    x.mem.write<uint32_t>(obj + kVbase + 120, obj + filebufOffset(k)); // _M_streambuf
-    x.mem.write<uint32_t>(obj + filebufOffset(k), s.vtFilebuf);         // so rdbuf()->virtual works
+    x.mem.write<uint32_t>(obj + kVbase + 120, obj + filebufOffsets(k).usual); // _M_streambuf
+    for (uint32_t at : {filebufOffsets(k).other, filebufOffsets(k).usual})
+        x.mem.write<uint32_t>(obj + at, s.vtFilebuf);                   // so rdbuf()->virtual works
     std::lock_guard<std::mutex> lk(s.mu);
     Stream& st = s.objects[obj];
     if (st.f) std::fclose(st.f);
@@ -104,6 +108,10 @@ void destroy(Ctx& x, uint32_t obj) {
     auto it = s.objects.find(obj);
     if (it == s.objects.end()) return;
     if (it->second.f) std::fclose(it->second.f);
+    // iword()/pword() past the built-in slots (LibStdcxxStreams.cpp, ios_growWords): zero unless they were used.
+    const uint32_t words = it->second.kind == Kind::FileBuf ? 0 : obj + kVbase + 104;
+    const uint32_t grown = words ? x.mem.read<uint32_t>(words) : 0;
+    if (grown && grown != obj + kVbase + 36) { x.proc.heap().free(grown); x.mem.write<uint32_t>(words, 0); }   // not the slots in the object
     s.objects.erase(it);
 }
 
@@ -213,6 +221,8 @@ bool fb_isOpen(Ctx& x, GuestPtr filebuf) {
     if (!isFileStream(x, filebuf, 2)) return false;
     return fileOf(x, objectFor(x, filebuf, 2)) != nullptr;
 }
+
+bool st_isOpen(Ctx& x, GuestPtr stream) { return isFileStream(x, stream, 0) && fileOf(x, stream) != nullptr; }
 
 int whence(uint32_t dir) { return dir == 0 ? SEEK_SET : dir == 1 ? SEEK_CUR : SEEK_END; }
 
@@ -389,14 +399,14 @@ void seekImpl(Ctx& x, int part) {
     seekAt(x, part, x.cpu.r[0], int64_t((uint64_t(x.cpu.r[2]) << 32) | x.cpu.r[1]), x.cpu.r[3]);
 }
 
-// streampos istream::tellg(): fpos { long long off; mbstate_t state[128] } returned through r0; this in r1.
-void tellgImpl(Ctx& x) {
+// streampos istream::tellg() and ostream::tellp(): fpos { long long off; mbstate_t state[128] } returned through r0; this in r1.
+void tellImpl(Ctx& x, int part) {
     const uint32_t ret = x.cpu.r[0], self = x.cpu.r[1];
     int64_t pos = -1;
-    if (!isFileStream(x, self, 0)) {
-        pos = hvmStreamTell(x, self, kIn);
+    if (!isFileStream(x, self, part)) {
+        pos = hvmStreamTell(x, self, part == 0 ? kIn : kOut);
     } else {
-        const uint32_t obj = objectFor(x, self, 0);
+        const uint32_t obj = objectFor(x, self, part);
         std::FILE* f = fileOf(x, obj);
         if (f && !(state(x, obj) & (kFailbit | kBadbit))) pos = int64_t(std::ftell(f));
     }
@@ -405,9 +415,9 @@ void tellgImpl(Ctx& x) {
     x.cpu.r[0] = ret;
 }
 
-// istream& seekg(pos_type): the 136-byte fpos is passed by value.
-void seekgPos(Ctx& x) {   // the fpos starts in r1: its offset is r1:r2
-    seekAt(x, 0, x.cpu.r[0], int64_t((uint64_t(x.cpu.r[2]) << 32) | x.cpu.r[1]), 0);
+// istream& seekg(pos_type) and ostream& seekp(pos_type): the 136-byte fpos is passed by value.
+void seekPos(Ctx& x, int part) {   // the fpos starts in r1: its offset is r1:r2
+    seekAt(x, part, x.cpu.r[0], int64_t((uint64_t(x.cpu.r[2]) << 32) | x.cpu.r[1]), 0);
 }
 
 void noop(Ctx&) {}
@@ -436,7 +446,11 @@ int32_t hvmFilebufUnget(Ctx& x, uint32_t sb, int32_t c) {
     if (!hvmIsFilebuf(x, sb)) return -1;
     std::FILE* f = fileOf(x, objectFor(x, sb, 2));
     if (!f) return -1;
-    const int r = std::ungetc(c == -1 ? 0 : (c & 0xFF), f);
+    if (c == -1) {   // unget(): step back onto whichever character was read
+        if (std::ftell(f) <= 0 || std::fseek(f, -1, SEEK_CUR) != 0) return -1;
+        return hvmFilebufPeek(x, sb);
+    }
+    const int r = std::ungetc(c & 0xFF, f);
     return r == EOF ? -1 : (r & 0xFF);
 }
 int32_t hvmFilebufRead(Ctx& x, uint32_t sb, uint32_t buf, int32_t n) {
@@ -599,13 +613,10 @@ void registerLibStdcxx(Process& p) {
     p.def<&fb_open>(sym(fb, "4openEPKcSt13_Ios_Openmode"));
     p.def<&fb_close>(sym(fb, "5closeEv"));
     p.def<&fb_isOpen>("__ZNKSt13basic_filebufIcSt11char_traitsIcEE7is_openEv");
-    // ifstream/ofstream::is_open(): the filebuf member is at +8; fstream's at +16.
-    for (const char* cls : {in, out}) {
-        p.def<+[](Ctx& x, GuestPtr self) -> bool { return fb_isOpen(x, self + 8); }>(sym(cls, "7is_openEv"));
-        p.def<+[](Ctx& x, GuestPtr self) -> bool { return fb_isOpen(x, self + 8); }>(std::string("__ZNK") + cls + "7is_openEv");
+    for (const char* cls : {in, out, io}) {
+        p.def<&st_isOpen>(sym(cls, "7is_openEv"));
+        p.def<&st_isOpen>(std::string("__ZNK") + cls + "7is_openEv");
     }
-    p.def<+[](Ctx& x, GuestPtr self) -> bool { return fb_isOpen(x, self + 16); }>(sym(io, "7is_openEv"));
-    p.def<+[](Ctx& x, GuestPtr self) -> bool { return fb_isOpen(x, self + 16); }>(std::string("__ZNK") + io + "7is_openEv");
 
     // std::__basic_file<char>
     p.def<&bfile_ctor>("__ZNSt12__basic_fileIcEC1EP15__gthread_mutex");
@@ -634,8 +645,10 @@ void registerLibStdcxx(Process& p) {
     p.def<&os_write>("__ZNSo5writeEPKci");
     p.defineFunction("__ZNSi5seekgExSt12_Ios_Seekdir", [](Ctx& x) { seekImpl(x, 0); });
     p.defineFunction("__ZNSo5seekpExSt12_Ios_Seekdir", [](Ctx& x) { seekImpl(x, 1); });
-    p.defineFunction("__ZNSi5tellgEv", [](Ctx& x) { tellgImpl(x); });
-    p.defineFunction("__ZNSi5seekgESt4fposI11__mbstate_tE", [](Ctx& x) { seekgPos(x); });
+    p.defineFunction("__ZNSi5tellgEv", [](Ctx& x) { tellImpl(x, 0); });
+    p.defineFunction("__ZNSo5tellpEv", [](Ctx& x) { tellImpl(x, 1); });
+    p.defineFunction("__ZNSo5seekpESt4fposI11__mbstate_tE", [](Ctx& x) { seekPos(x, 1); });
+    p.defineFunction("__ZNSi5seekgESt4fposI11__mbstate_tE", [](Ctx& x) { seekPos(x, 0); });
     registerLibStdcxxStreams(p);
     (void)noop;
 }

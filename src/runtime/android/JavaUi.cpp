@@ -39,8 +39,7 @@ jobject newFileObj(Jni& j, const std::string& guestPath) {
 }
 
 std::string ensureDir(Process& p, const fs::path& host) {
-    std::error_code ec;
-    fs::create_directories(host, ec);
+    p.makeFolder(host.string());
     return p.guestPath(host.string());
 }
 
@@ -1418,11 +1417,11 @@ void registerJavaUi(Jni& j) {
     });
     j.method(kFile, "delete", "()Z", [&p, fpath](Jni& j, Ctx&, jobject self, const auto&) {
         std::error_code ec;
-        return JValue(fs::remove(p.hostPath(fpath(j, self)), ec) ? 1 : 0);
+        return JValue(fs::remove(p.hostEntry(fpath(j, self), true), ec) ? 1 : 0);
     });
     j.method(kFile, "renameTo", "(Ljava/io/File;)Z", [&p, fpath](Jni& j, Ctx&, jobject self, const auto& a) {
         std::error_code ec;
-        fs::rename(p.hostPath(fpath(j, self)), p.hostPath(fpath(j, jobject(a[0]))), ec);
+        fs::rename(p.hostEntry(fpath(j, self), true), p.hostEntry(fpath(j, jobject(a[0])), true), ec);
         return JValue(ec ? 0 : 1);
     });
     j.method(kFile, "lastModified", "()J", [&p, fpath](Jni& j, Ctx&, jobject self, const auto&) {

@@ -544,10 +544,9 @@ std::string shmHostPath(Ctx& x, GuestPtr name) {
     std::string n = x.proc.readCString(name, 256);
     while (!n.empty() && n.front() == '/') n.erase(n.begin());
     for (char& c : n) if (c == '/' || c == '\0') c = '_';
-    const std::string dir = x.proc.config().homePath + "/tmp/.shm";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    return dir + "/" + (n.empty() ? std::string("_") : n);
+    const std::string dir = x.proc.homePath() + "/tmp/.shm";
+    x.proc.makeFolder(dir);
+    return x.proc.fenced(dir + "/" + (n.empty() ? std::string("_") : n));
 }
 int32_t f_shmOpen(Ctx& x, GuestPtr name, uint32_t flags, VarArgs va) {
     if (!name) { errno = EINVAL; return failD<int32_t>(x); }
@@ -798,7 +797,7 @@ int32_t f_stat(Ctx& x, GuestPtr path, GuestPtr out) {
 }
 int32_t f_lstat(Ctx& x, GuestPtr path, GuestPtr out) {
     struct stat st;
-    if (::lstat(x.proc.hostPath(x.proc.readCString(path)).c_str(), &st) < 0) return failD<int32_t>(x);
+    if (x.proc.lookAt(x.proc.readCString(path), st) < 0) return failD<int32_t>(x);
     storeStat(x, out, st);
     return 0;
 }
@@ -811,35 +810,25 @@ int32_t f_fstat(Ctx& x, int32_t fd, GuestPtr out) {
 }
 int32_t f_access(Ctx& x, GuestPtr path, int32_t mode) { return ::access(x.proc.hostPath(x.proc.readCString(path)).c_str(), mode) < 0 ? failD<int32_t>(x) : 0; }
 int32_t f_mkdir(Ctx& x, GuestPtr path, uint32_t mode) { return ::mkdir(x.proc.hostPath(x.proc.readCString(path)).c_str(), mode & 0777) < 0 ? failD<int32_t>(x) : 0; }
-int32_t f_rmdir(Ctx& x, GuestPtr path) { return ::rmdir(x.proc.hostPath(x.proc.readCString(path)).c_str()) < 0 ? failD<int32_t>(x) : 0; }
-// symlink(target, linkpath). An absolute guest target is stored relative to the
-// link's directory, so the host resolves it inside the sandbox as the guest
-// would, and readlink still names the same guest file. Relative targets are kept.
+int32_t f_rmdir(Ctx& x, GuestPtr path) { return ::rmdir(x.proc.hostEntry(x.proc.readCString(path), true).c_str()) < 0 ? failD<int32_t>(x) : 0; }
+// symlink(target, linkpath). An absolute guest target is stored relative to the link (Process::linkTarget), so the
+// host resolves it inside the sandbox as the guest would. Relative targets are kept, and readlink answers with either.
 int32_t f_symlink(Ctx& x, GuestPtr target, GuestPtr linkPath) {
     if (!target || !linkPath) { setErrno(x, EFAULT); return -1; }
     std::string to = x.proc.readCString(target);
-    const std::string link = x.proc.hostPath(x.proc.readCString(linkPath));
+    const std::string link = x.proc.hostEntry(x.proc.readCString(linkPath), true);
     if (to.empty()) { setErrno(x, ENOENT); return -1; }
-    if (to[0] == '/') {
-        const std::filesystem::path hostTo = x.proc.hostPath(to);
-        const std::filesystem::path dir = std::filesystem::path(link).parent_path();
-        to = hostTo.lexically_relative(dir).string();
-        if (to.empty()) { setErrno(x, EINVAL); return -1; }
-    }
+    to = x.proc.linkTarget(to, link);
+    if (to.empty()) { setErrno(x, EINVAL); return -1; }
     return ::symlink(to.c_str(), link.c_str()) < 0 ? failD<int32_t>(x) : 0;
 }
-int32_t f_unlink(Ctx& x, GuestPtr path) { return ::unlink(x.proc.hostPath(x.proc.readCString(path)).c_str()) < 0 ? failD<int32_t>(x) : 0; }
+int32_t f_unlink(Ctx& x, GuestPtr path) { return ::unlink(x.proc.hostEntry(x.proc.readCString(path), true).c_str()) < 0 ? failD<int32_t>(x) : 0; }
 // The working directory is the guest's own (it starts at "/", as on iOS), never the
 // host process's: every guest shares one host process, and relative guest paths are
 // resolved against it by Process::hostPath.
 int32_t f_chdir(Ctx& x, GuestPtr path) {
-    const std::string guest = x.proc.absoluteGuestPath(x.proc.readCString(path));
-    struct stat st{};
-    if (guest.empty()) { setErrno(x, ENOENT); return -1; }
-    if (::stat(x.proc.hostPath(guest).c_str(), &st) < 0) return failD<int32_t>(x);
-    if (!S_ISDIR(st.st_mode)) { setErrno(x, ENOTDIR); return -1; }
-    x.proc.setGuestCwd(guest);
-    return 0;
+    errno = x.proc.changeFolder(x.proc.readCString(path));
+    return errno ? failD<int32_t>(x) : 0;
 }
 uint32_t f_getcwd(Ctx& x, GuestPtr buf, uint32_t size) {
     const std::string s = x.proc.guestCwd();
