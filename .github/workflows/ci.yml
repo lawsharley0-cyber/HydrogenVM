@@ -59,6 +59,10 @@ jobs:
           done
           dpkg -s clang cmake ninja-build >/dev/null
           command -v llvm-nm && llvm-nm --version | head -1
+      - name: The app's own tests (saves, backups, mods, settings)
+        # First, as they take a minute: a mistake that could cost a player their save is known before anything else.
+        # The runner's image comes with Swift.
+        run: tools/tests/swift/run.sh
       - name: Verify IPA packaging checks
         run: python3 -m unittest discover -s tools/tests -p 'test_verify_ipa.py'
       - name: Synthetic Plist metadata and ASan/UBSan regression

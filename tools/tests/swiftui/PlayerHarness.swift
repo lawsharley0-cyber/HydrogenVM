@@ -6,6 +6,7 @@ struct HarnessAppInfo {
     let bundleIdentifier = "com.hvm.player-harness"
     let version = "1"
     let isAndroid = false
+    let hasTabletVersion = false
 }
 enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
 enum HVMTouchPhase: Int { case began = 0, moved = 1, ended = 3, cancelled = 4 }
@@ -66,6 +67,12 @@ struct HVMDocumentPickerRequest {
     let types: [String]
 }
 
+struct HVMVibration {
+    let classic: Bool
+    let pattern: [NSNumber]
+    let repeatFrom: Int
+}
+
 struct HVMMovieRequest {
     let active: Bool
     let requestId: UInt64
@@ -113,6 +120,20 @@ final class HVMSession {
     var onDocumentPicker: ((HVMDocumentPickerRequest) -> Void)?
     var onMovie: ((HVMMovieRequest) -> Void)?
     var onPhotoPicker: ((HVMPhotoPickerRequest) -> Void)?
+    var onVibrate: ((HVMVibration) -> Void)?
+    var onTrophy: ((String, String, Bool) -> Void)?
+    var clockShiftSeconds: Int64 = 0
+    var language: String?
+    var tabletVersion = false
+    var trophyFile: String?
+    var playerName: String?
+    var musicLevel: Float = 1
+    var effectLevel: Float = 1
+    var otherMusicPlays = false
+    let diagnostics: [String: NSNumber] = [:]
+    func keepNextFrame() {}
+    /// Without a graphics chip the picture is what UIKit drew.
+    func newStillPicture(withOverlay overlay: CGImage?, longSide: Int) -> CGImage? { overlay }
     private(set) var submittedPhotos: [(id: UInt64, data: Data?)] = []
     var screenSize = CGSize(width: 320, height: 480)
     var interfaceOrientation = 1
@@ -123,6 +144,13 @@ final class HVMSession {
     private var activeFingers: Set<UInt> = []
     init(bundlePath: String, homePath: String) { PlayerProbe.shared.session = self }
     func start() {
+        // PLAYER_TROPHY_TEST=1: the player gets an achievement a moment after the start.
+        if ProcessInfo.processInfo.environment["PLAYER_TROPHY_TEST"] == "1" {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.onTrophy?("Level 10 done", "Achievement earned", true)
+            }
+        }
         interfaceOrientation = Int(ProcessInfo.processInfo.environment["PLAYER_ORIENTATION"] ?? "1") ?? 1
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(100))

@@ -18,6 +18,7 @@ void registerUIKit(Process& p) {
     UIKit::registerGestures(p, r);
     UIKit::registerNib(p, r);
     UIKit::registerUIWidgets(p, r);
+    UIKit::registerPopover(p, r);
     UIKit::registerOpenGLES(p, r);
     UIKit::registerGameKit(p, r);
     UIKit::registerPlatformStubs(p, r);

@@ -1081,7 +1081,10 @@ int32_t vc_zero(Ctx&, id, SEL) { return 0; }
 int32_t vc_fade(Ctx&, id, SEL) { return 1; }   // UIStatusBarAnimationFade
 id vc_nil(Ctx&, id, SEL) { return 0; }
 void vc_setInt(Ctx& x, id self, SEL, int32_t v) { VC(x, self).modalStyle = v; }
-void vc_contentSize(Ctx& x, GuestPtr ret, id self, SEL) { CG::writeStruct(x, ret, CGSize{320, 460}); }
+void vc_popoverSize(Ctx& x, GuestPtr ret, id self, SEL) { CG::writeStruct(x, ret, VC(x, self).popoverSize); }
+void vc_setPopoverSize(Ctx& x, id self, SEL, CGSize s) { VC(x, self).popoverSize = s; }
+bool vc_modalInPopover(Ctx& x, id self, SEL) { return VC(x, self).modalInPopover; }
+void vc_setModalInPopover(Ctx& x, id self, SEL, bool b) { VC(x, self).modalInPopover = b; }
 
 } // namespace
 
@@ -1467,7 +1470,9 @@ void registerUIView(Process& p, ObjC::Runtime& r) {
       .m<&vc_zero>("modalTransitionStyle", "i@:").m<&vc_setInt>("setModalTransitionStyle:", "v@:i")
       .m<&vc_zero>("modalPresentationStyle", "i@:").m<&vc_setInt>("setModalPresentationStyle:", "v@:i")
       .m<&vc_zero>("preferredStatusBarStyle", "i@:").m<&vc_editing>("prefersStatusBarHidden", "c@:")
-      .m<&vc_hook>("setNeedsStatusBarAppearanceUpdate", "v@:").m<&vc_contentSize>("contentSizeForViewInPopover", S + "@:")
+      .m<&vc_hook>("setNeedsStatusBarAppearanceUpdate", "v@:").m<&vc_popoverSize>("contentSizeForViewInPopover", S + "@:")
+      .m<&vc_setPopoverSize>("setContentSizeForViewInPopover:", "v@:" + S)
+      .m<&vc_modalInPopover>("isModalInPopover", "c@:").m<&vc_setModalInPopover>("setModalInPopover:", "v@:c")
       .m<&vc_hookObj>("setHidesBottomBarWhenPushed:", "v@:c")
       .m<&vc_segueTemplates>("storyboardSegueTemplates").m<&vc_setSegueTemplates>("_setStoryboardSegueTemplates:", "v@:@")
       .m<&vc_performSegue>("performSegueWithIdentifier:sender:", "v@:@@");

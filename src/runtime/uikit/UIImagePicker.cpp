@@ -33,6 +33,8 @@ void setPhotoPickerObserver(Process& p,std::function<void(const PhotoPickerReque
 bool presentPhotoPicker(Ctx& x,id controller){
     if(!rt(x).isKindOf(controller,rt(x).getClass("UIImagePickerController")))return false;
     auto& u=ui(x);auto& d=picker(x,controller);
+    // One that has given its answer is done, even if the game never closes it (in a popover it needn't after "Cancel").
+    if(u.activePhotoPicker && u.photoResultDelivered)dismissPhotoPicker(x,u.activePhotoPicker);
     if(u.activePhotoPicker){
         Process* p=&x.proc;rt(x).retain(x.cpu,controller);
         Foundation::mainRunLoop(x.proc).post([p,controller](CPU::Cpu& c){Ctx cx{*p,c,p->mem()};const id d=picker(cx,controller).delegate;

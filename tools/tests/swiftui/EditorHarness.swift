@@ -9,8 +9,26 @@ struct InstalledApp {
     var info: HarnessAppInfo { HarnessAppInfo(bundlePath: bundleDir.path) }
     // As in LibraryStore.swift and ModsView.swift, which are not part of this app. It never has mods.
     var keptDir: URL { dataDir.appendingPathComponent("kept") }
-    var save: GameSave { GameSave(home: dataDir, backups: dataDir.appendingPathComponent("SaveBackups"), automatic: keptDir.appendingPathComponent("AutomaticBackups")) }
+    var saves: PlayerSaves {
+        PlayerSaves(first: GameSave(home: dataDir, backups: dataDir.appendingPathComponent("SaveBackups"), automatic: keptDir.appendingPathComponent("AutomaticBackups")),
+                    folder: keptDir.appendingPathComponent("Saves", isDirectory: true))
+    }
+    var save: GameSave { saves.current.save }
     var modStore: ModStore { ModStore(home: dataDir, bundle: bundleDir, gameID: info.bundleIdentifier, folder: keptDir.appendingPathComponent("Mods")) }
+}
+
+/// The real one reads every installed game.
+@Observable @MainActor
+final class LibraryStore {
+    static let shared = LibraryStore()
+    var savesChanged = 0
+}
+
+/// Nothing is copied out of the test app.
+@MainActor
+final class BackupFolder {
+    static let shared = BackupFolder()
+    func run() {}
 }
 
 @main

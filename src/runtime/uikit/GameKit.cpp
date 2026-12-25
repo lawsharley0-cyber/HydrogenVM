@@ -4,6 +4,7 @@
 // NSClassFromString(@"GKLocalPlayer") see no Game Center at all. With it (ProcessConfig::trophyFile) there is a player who
 // exists only on this phone: what the game reports is kept in a file (runtime/Trophies.hpp) and answered from there.
 #include "UIKit.hpp"
+#include "runtime/Support.hpp"
 #include "runtime/Trophies.hpp"
 #include <algorithm>
 #include <atomic>
@@ -557,7 +558,7 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
         matchmaker.method(sel, nobodyThere(1, 1), "v@:@@?");
     matchmaker.method("queryActivityWithCompletionHandler:", nobodyThere(0, 1), "v@:@?");
     matchmaker.method("addPlayersToMatch:matchRequest:completionHandler:", nobodyThere(2, 0), "v@:@@@?");
-    matchmaker.method("cancel", [](Ctx&) {}, "v@:");
+    supportMethod(p, matchmaker, "GKMatchmaker", "cancel", [](Ctx&) {}, SupportStatus::Real, "Every search was already answered with \"nobody is there\"", "v@:");
     ObjC::ClassBuilder turns = r.defineClass("GKTurnBasedMatch", "NSObject");
     lenient(p, r, turns.cls(), true);
     turns.classMethod("loadMatchesWithCompletionHandler:", nobodyThere(0, 1), "v@:@?");

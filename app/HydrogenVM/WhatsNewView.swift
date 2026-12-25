@@ -11,6 +11,18 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2026-12-25", date: "Christmas 2026", items: [
+            Item(icon: "person.2", title: "Who plays?", text: "Everyone gets a save of their own in the same game. Or copy yours, and try something without a risk."),
+            Item(icon: "square.and.arrow.up", title: "Swap saves", text: "Share a backup, and open one that a friend sent. Yours is backed up first."),
+            Item(icon: "icloud", title: "Backups that last", text: "Choose a folder in Settings, in iCloud Drive for example. It gets a copy of every backup. And each backup now shows where you were in the game."),
+            Item(icon: "calendar", title: "Time machine", text: "Pick the day that a game sees: Christmas levels in July, or a day in 2012."),
+            Item(icon: "trophy", title: "Trophies", text: "Your achievements and high scores on one page, kept on this iPhone. Switch it on for a game, under Trophies."),
+            Item(icon: "iphone.radiowaves.left.and.right", title: "Feel the game", text: "The phone buzzes when a game wants it to, and so does a controller that can."),
+            Item(icon: "iphone.gen1", title: "Old phone look", text: "Play inside an early phone, with fine pixels and a round button that pauses."),
+            Item(icon: "globe", title: "Language and iPad version", text: "Many games bring other languages, and some a whole iPad version. You find both on the game\u{2019}s page."),
+            Item(icon: "music.note", title: "Your music, the game\u{2019}s sounds", text: "Music and effects have a slider each while you play. If you listen to your own music, a game can leave its music out."),
+            Item(icon: "record.circle", title: "Save that!", text: "One tap keeps the last 15 seconds as a video in Photos. Switch it on in Settings."),
+        ]),
         WhatsNew(id: "2026-12-22", date: "December 2026", items: [
             Item(icon: "paintbrush", title: "Mods", text: "Give a game new pictures, sounds or levels from a .zip. Your game and your save stay as they were."),
             Item(icon: "clock.arrow.circlepath", title: "Automatic backups", text: "When a game starts, its save is copied first. Go back any time from Files & Saves."),

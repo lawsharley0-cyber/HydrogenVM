@@ -122,6 +122,8 @@ struct VCData : ObjC::HostObject {
     int32_t legacyOrientation = 1;   // what rotateLegacyControllers last laid this controller out for
     bool legacyAsked = false;        // rotateLegacyControllers asked whether it accepts the launch orientation
     int32_t modalStyle = 0;
+    CGSize popoverSize{320, 1100};   // contentSizeForViewInPopover / preferredContentSize; UIKit cuts it to the screen
+    bool modalInPopover = false;     // a tap beside the popover doesn't close it
 };
 
 struct TextInputRequest;
@@ -356,6 +358,9 @@ void registerPlatformStubs(Process& p, ObjC::Runtime& r);
 void registerAVWriter(Process& p, ObjC::Runtime& r);
 void registerOpenGLES(Process& p, ObjC::Runtime& r);
 void registerUIWidgets(Process& p, ObjC::Runtime& r);
+void registerPopover(Process& p, ObjC::Runtime& r);
+// The view that shows a bar button item (0: it is in no bar) and the item's place in it.
+id barItemView(Ctx& x, id item, G::Rect& place);
 void registerGameKit(Process& p, ObjC::Runtime& r);
 void registerMiscFrameworks(Process& p, ObjC::Runtime& r);
 void registerGLKit(Process& p, ObjC::Runtime& r);

@@ -1,0 +1,67 @@
+#!/bin/bash
+# Builds and runs the tests of the app's code that needs no screen: saves, backups, mods, settings, the player's geometry.
+#
+#   tools/tests/swift/run.sh [name...]      all of them, or only e.g. "saves mods"
+#
+# On a Mac with Xcode's Swift, on Linux with any Swift 6 (GitHub's ubuntu-24.04 runners have one). The tests are built
+# side by side. SWIFTC names another compiler, OUT another folder for what is built.
+set -u
+cd "$(dirname "$0")/../../.."
+A=app/HydrogenVM; T=tools/tests/swift; OUT=${OUT:-build/swift-tests}; mkdir -p "$OUT"
+if [ -z "${SWIFTC:-}" ]; then
+  if command -v xcrun >/dev/null; then SWIFTC="xcrun swiftc"; else SWIFTC=swiftc; fi
+fi
+FLAGS=(-swift-version 6)
+if [ "$(uname)" = Linux ]; then
+  # Apple's Swift knows the system's zlib by itself.
+  mkdir -p "$OUT/zlib"
+  printf '#include <zlib.h>\n' >"$OUT/zlib/shim.h"
+  printf 'module zlib [system] {\n  header "shim.h"\n  link "z"\n  export *\n}\n' >"$OUT/zlib/module.modulemap"
+  FLAGS+=(-I "$OUT/zlib")
+fi
+
+sources() {   # what each test needs beside itself
+  case $1 in
+    saves) echo SavesTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ModPackage ZipWriter SavePackage PlayerSaves BackupCopies ;;
+    files) echo FileModelsTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ;;
+    mods) echo ModTests ModPackage ModStore SaveSnapshotStore ;;
+    settings) echo PlaySettingsTests PlaySettings ;;
+    player) echo PlayerTests PlayerGeometry PlayerActivity PlayerOverlay HomeScreenLink ;;
+    recent) echo RecentSaveFilesTests RecentSaveFiles ;;
+    batch) echo BatchSelectionTests BatchSelection BatchSnapshot ;;
+    editor) echo SaveFileStoreTests SaveFileStore SaveCompression SaveTextCodec SQLiteEditStore SaveSnapshotStore SaveConfigLine JSONSaveDocument PlistSaveDocument ;;
+    *) return 1 ;;
+  esac
+}
+
+all="saves files mods settings player recent batch"
+[ "$(uname)" = Darwin ] && all="$all editor"   # the editors use Apple's SQLite module
+names=${*:-$all}
+build() {
+  local name=$1 files libs=(-lz)
+  read -ra files <<<"$(sources "$name")"
+  [ "$name" = editor ] && libs+=(-lsqlite3)
+  $SWIFTC "${FLAGS[@]}" -o "$OUT/$name" "$T/${files[0]}.swift" $(printf "$A/%s.swift " "${files[@]:1}") "${libs[@]}"
+}
+failed=0
+report() {   # the lines that say why, or the last ones
+  failed=1
+  echo "FAILED  $1"
+  grep -E "error:|Fatal|Precondition|FAILED" "$OUT/$1.log" | head -20 | grep . || tail -20 "$OUT/$1.log"
+}
+pids=(); list=()
+for name in $names; do
+  sources "$name" >/dev/null || { echo "There is no test called $name." >&2; exit 2; }
+  # No more at once than there are processors.
+  while [ "$(jobs -rp | wc -l)" -ge "$(getconf _NPROCESSORS_ONLN)" ]; do sleep 0.1; done
+  build "$name" >"$OUT/$name.log" 2>&1 &
+  pids+=($!); list+=("$name")
+done
+# One after the other: two of the app's own test programs would use the same temporary folder, which one app never does.
+for i in "${!pids[@]}"; do
+  name=${list[$i]}
+  if ! wait "${pids[$i]}"; then report "$name"
+  elif "$OUT/$name" >"$OUT/$name.log" 2>&1; then echo "ok      $name: $(tail -1 "$OUT/$name.log")"
+  else report "$name"; fi
+done
+exit $failed

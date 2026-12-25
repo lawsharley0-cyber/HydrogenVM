@@ -2171,6 +2171,23 @@ std::string storyboardNibDir(Ctx& x, id storyboard) {
     return d.dirPath.empty() ? std::string() : d.name + ".storyboardc/";
 }
 
+id barItemView(Ctx& x, id item, G::Rect& place) {
+    if (const id own = BID(x, item).customView; own && viewWindow(x, own)) { place = boundsOf(x, own); return own; }
+    const Class bar = rt(x).getClass("UINavigationBar");
+    std::function<id(id)> search = [&](id view) -> id {
+        if (rt(x).isKindOf(view, bar) && !NBD(x, view).items.empty()) {
+            const NavItemData& top = NID(x, NBD(x, view).items.back());
+            const G::Rect b = boundsOf(x, view);
+            if (top.leftItem == item) { place = {8, 7, 72, 30}; return view; }   // as nb_drawRect writes them
+            if (top.rightItem == item) { place = {b.w - 80, 7, 72, 30}; return view; }
+        }
+        for (const id child : viewData(x, view).subviews) if (const id found = search(child)) return found;
+        return 0;
+    };
+    for (const id window : ui(x).windows) if (viewData(x, window).visible) if (const id found = search(window)) return found;
+    return 0;
+}
+
 void registerUIWidgets(Process& p, ObjC::Runtime& r) {
     auto& u = ui(p);
     const std::string R = kR, P = kP, S = kS, E = kE;

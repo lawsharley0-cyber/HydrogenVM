@@ -1,0 +1,230 @@
+// The small panels that iPad apps open beside a button (Popover.cpp): where they go, what a tap does, and that the game hears of it.
+#include "runtime/Session.hpp"
+#include "runtime/foundation/Foundation.hpp"
+#include "runtime/uikit/UIKit.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+
+using namespace Hydrogen;
+using namespace Hydrogen::Runtime;
+
+namespace {
+
+using Check = std::function<void(bool, const char*)>;
+using ObjC::id;
+using Graphics::Rect;
+using UIKit::fbits;
+
+struct Heard { int should = 0, did = 0, appeared = 0, disappeared = 0, pressed = 0; bool allow = true; float widthThen = 0; } heard;
+
+// An iPad game with a button, held in one of the four ways.
+struct Tablet {
+    Process p;
+    CPU::Cpu& cpu;
+    Ctx x;
+    ObjC::Runtime& r;
+    UIKit::UIState& u;
+    id window = 0, root = 0, view = 0, button = 0, page = 0, pageView = 0, delegate = 0;
+
+    explicit Tablet(int orientation) : p(config()), cpu(p.mainThread().cpu), x{p, cpu, p.mem()}, r(ObjC::rt(p)), u(UIKit::ui(p)) {
+        cpu.r[CPU::kSP] = p.heap().allocZeroed(65536) + 65536 - 256;
+        heard = {};
+        u.screenW = 768; u.screenH = 1024;
+        u.statusBarOrientation = orientation;
+        r.defineClass("PopoverPage", "UIViewController")
+            .method("viewWillAppear:", [](Ctx& y) { ++heard.appeared; heard.widthThen = UIKit::getRect(y, id(ObjC::rt(y).send(y.cpu, y.cpu.r[0], "view")), "bounds").w; }, "v@:c")
+            .method("viewWillDisappear:", [](Ctx&) { ++heard.disappeared; }, "v@:c");
+        r.defineClass("PopoverDelegate", "NSObject")
+            .method("popoverControllerShouldDismissPopover:", [](Ctx& y) { ++heard.should; y.cpu.r[0] = heard.allow; }, "c@:@")
+            .method("popoverControllerDidDismissPopover:", [](Ctx&) { ++heard.did; }, "v@:@")
+            .method("press:", [](Ctx&) { ++heard.pressed; }, "v@:@");
+        const bool onSide = orientation >= 3;
+        const float w = onSide ? 1024 : 768, h = onSide ? 768 : 1024;
+        window = make("UIWindow", {0, 0, 768, 1024});
+        root = make("UIViewController");
+        view = make("UIView", {0, 0, w, h});
+        send(root, "setView:", {view});
+        send(window, "addSubview:", {view});
+        auto& l = UIKit::layerData(x, UIKit::viewLayer(x, view));
+        const float turn[] = {0, 0, 3.14159265f, 3.14159265f / 2, -3.14159265f / 2};
+        l.transform = UIKit::from2D(Graphics::Affine::rotate(turn[orientation]));
+        l.position = {384, 512};
+        u.app = id(send(r.getClass("UIApplication"), "sharedApplication"));
+        if (!u.app) u.app = make("UIApplication");
+        delegate = make("PopoverDelegate");
+        button = make("UIButton", {500, 100, 80, 40});
+        send(button, "addTarget:action:forControlEvents:", {delegate, r.sel("press:"), 1u << 6});
+        send(view, "addSubview:", {button});
+        send(window, "makeKeyAndVisible");
+        page = make("PopoverPage");
+        pageView = make("UIView", {0, 0, 10, 10});
+        send(page, "setView:", {pageView});
+        send(page, "setContentSizeForViewInPopover:", {fbits(320), fbits(400)});
+    }
+    static ProcessConfig config() {
+        ProcessConfig cfg;
+        cfg.homePath = "/tmp/hvm-popover-tests";
+        cfg.log = [](LogLevel, const std::string&) {};
+        return cfg;
+    }
+    uint64_t send(id obj, const char* sel, std::initializer_list<uint32_t> args = {}) { return r.send(cpu, obj, sel, args); }
+    bool yes(id obj, const char* sel) { return (send(obj, sel) & 0xFF) != 0; }
+    id alloc(const char* cls) { return id(send(r.getClass(cls), "alloc")); }
+    id make(const char* cls) { return id(send(alloc(cls), "init")); }
+    id make(const char* cls, Rect f) { return id(UIKit::sendRect(x, alloc(cls), r.sel("initWithFrame:"), f)); }
+    id popover() {
+        const id made = id(send(alloc("UIPopoverController"), "initWithContentViewController:", {page}));
+        send(made, "setDelegate:", {delegate});
+        return made;
+    }
+    void open(id popover, Rect from, uint32_t arrows) {
+        send(popover, "presentPopoverFromRect:inView:permittedArrowDirections:animated:", {fbits(from.x), fbits(from.y), fbits(from.w), fbits(from.h), view, arrows, 0});
+    }
+    Rect on(id of, id in) {   // where one view is in another, in whichever window
+        const uint32_t tmp = p.heap().allocZeroed(16);
+        const Rect b = UIKit::getRect(x, of, "bounds");
+        p.callGuest(cpu, r.lookupForSend(r.classOf(of), r.sel("convertRect:toView:")), {tmp, of, r.sel("convertRect:toView:"), fbits(b.x), fbits(b.y), fbits(b.w), fbits(b.h), in});
+        const Rect found = CG::toG(CG::readStruct<CG::CGRect>(x, tmp));
+        p.heap().free(tmp);
+        return found;
+    }
+    // A finger on a place of the game's own view.
+    void tap(float px, float py) {
+        const Graphics::Point at = UIKit::layerToSuper(UIKit::layerData(x, UIKit::viewLayer(x, view))).apply({px, py});
+        for (const TouchPhase phase : {TouchPhase::Began, TouchPhase::Ended}) {
+            p.injectTouch(phase, at.x, at.y, 1);
+            for (int i = 0; i < 4; ++i) Foundation::mainRunLoop(p).runOnce(cpu, 0.0);
+            UIKit::runFrame(x, 0);
+        }
+    }
+};
+bool near(const Rect& a, const Rect& b) {
+    return std::fabs(a.x - b.x) < 0.6f && std::fabs(a.y - b.y) < 0.6f && std::fabs(a.w - b.w) < 0.6f && std::fabs(a.h - b.h) < 0.6f;
+}
+
+void places(const Check& check) {
+    bool below = true, appears = true, closes = true, button = true;
+    for (const int way : {1, 2, 3, 4}) {
+        Tablet t(way);
+        const id p = t.popover();
+        const size_t windows = t.u.windows.size();
+        t.open(p, {500, 100, 80, 40}, 15);
+        // 14 points below the button for the arrow, a frame of 7 around the content, and in the middle of it.
+        const float left = 540 - 160;
+        const Rect got = t.on(t.pageView, t.view);
+        below = below && t.yes(p, "isPopoverVisible") && uint32_t(t.send(p, "popoverArrowDirection")) == 1 && near(got, {left, 100 + 40 + 14 + 7, 320, 400});
+        if (!near(got, {left, 161, 320, 400})) std::printf("    held way %d: %.1f %.1f %.1f %.1f\n", way, got.x, got.y, got.w, got.h);
+        appears = appears && heard.appeared == 1 && heard.widthThen == 320 && heard.disappeared == 0;
+        t.tap(left + 30, 300);   // inside: nothing closes
+        button = button && t.yes(p, "isPopoverVisible");
+        t.tap(540, 120);         // the button is covered, so this closes the panel and doesn't press it
+        button = button && heard.pressed == 0 && !t.yes(p, "isPopoverVisible");
+        closes = closes && heard.should == 1 && heard.did == 1 && heard.disappeared == 1 && t.u.windows.size() == windows &&
+                 !UIKit::viewWindow(t.x, t.pageView) && uint32_t(t.send(p, "popoverArrowDirection")) == 0xFFFFFFFFu;
+        t.tap(540, 120);
+        button = button && heard.pressed == 1;
+    }
+    check(below, "popover: it opens below its button, whichever way the iPad is held");
+    check(appears, "popover: the page in it is told that it appears, and has its size by then");
+    check(closes, "popover: a tap beside it asks the game, closes it and tells the game");
+    check(button, "popover: a tap in it stays there, and one on the game beneath only closes it");
+}
+
+void sides(const Check& check) {
+    Tablet t(1);
+    const id p = t.popover();
+    const auto at = [&](Rect from, uint32_t arrows) {
+        t.open(p, from, arrows);
+        const Rect r = t.on(t.pageView, t.view);
+        const uint32_t arrow = uint32_t(t.send(p, "popoverArrowDirection"));
+        t.send(p, "dismissPopoverAnimated:", {0});
+        return std::pair{r, arrow};
+    };
+    const auto [above, a1] = at({300, 900, 60, 40}, 15);
+    check(a1 == 2 && near(above, {330 - 160, 900 - 14 - 7 - 400, 320, 400}), "popover: above a button at the bottom");
+    const auto [right, a2] = at({100, 500, 60, 40}, 4);
+    check(a2 == 4 && near(right, {160 + 14 + 7, 520 - 200, 320, 400}), "popover: to the right when the game asks for that");
+    const auto [left, a3] = at({600, 500, 60, 40}, 8);
+    check(a3 == 8 && near(left, {600 - 14 - 7 - 320, 520 - 200, 320, 400}), "popover: to the left when the game asks for that");
+    const auto [low, a7] = at({600, 980, 60, 40}, 8);
+    check(a7 == 8 && near(low, {600 - 14 - 7 - 320, 1024 - 10 - 7 - 400, 320, 400}), "popover: beside a button at the very bottom it still is on the screen");
+    check(heard.should == 0 && heard.did == 0, "popover: a game that closes it itself isn't told about it");
+    // Too tall for either side: the larger one, cut to what is there.
+    t.send(t.page, "setContentSizeForViewInPopover:", {fbits(320), fbits(1100)});
+    const auto [cut, a4] = at({300, 400, 60, 40}, 3);
+    check(a4 == 1 && near(cut, {170, 440 + 14 + 7, 320, 1024 - 10 - 7 - 461}), "popover: one that is too tall takes the side with more room and stays on the screen");
+    // A game that fills the screen with its button: there is no side left.
+    const auto [middle, a5] = at({0, 0, 768, 1024}, 15);
+    check(a5 == 0xFFFFFFFFu && near(middle, {384 - 160, 17, 320, 1024 - 34}), "popover: in the middle when no side has room");
+    t.send(p, "setPopoverContentSize:animated:", {fbits(200), fbits(100), 0});
+    const auto [own, a6] = at({300, 400, 60, 40}, 15);
+    check(a6 == 1 && near(own, {230, 461, 200, 100}), "popover: its own size comes before the one of its page");
+}
+
+void answers(const Check& check) {
+    Tablet t(1);
+    const id p = t.popover();
+    heard.allow = false;
+    t.open(p, {500, 100, 80, 40}, 15);
+    t.tap(50, 900);
+    check(heard.should == 1 && heard.did == 0 && t.yes(p, "isPopoverVisible"), "popover: it stays open when the game says so");
+    heard.allow = true;
+    t.send(t.page, "setModalInPopover:", {1});
+    t.tap(50, 900);
+    check(heard.should == 1 && t.yes(p, "isPopoverVisible"), "popover: it stays open while its page needs an answer");
+    t.send(t.page, "setModalInPopover:", {0});
+    // The button beside it stays in use when the game asks for that.
+    const id kept = Foundation::makeArray(t.x, {t.button});
+    t.send(p, "setPassthroughViews:", {kept});
+    t.tap(520, 110);
+    check(heard.pressed == 1 && heard.should == 1 && t.yes(p, "isPopoverVisible"), "popover: a view that the game keeps in use still gets its taps");
+    // Another page and another size while it is open.
+    const id other = t.make("PopoverPage"), otherView = t.make("UIView", {0, 0, 10, 10});
+    t.send(other, "setView:", {otherView});
+    t.send(other, "setContentSizeForViewInPopover:", {fbits(240), fbits(200)});
+    t.send(p, "setContentViewController:animated:", {other, 0});
+    check(!UIKit::viewWindow(t.x, t.pageView) && near(t.on(otherView, t.view), {540 - 120, 161, 240, 200}), "popover: another page can take its place");
+    t.send(p, "setPopoverContentSize:", {fbits(300), fbits(220)});
+    check(near(t.on(otherView, t.view), {540 - 150, 161, 300, 220}), "popover: it can change its size while it is open");
+    // A game that forgets it: nothing stays on the screen.
+    const size_t windows = t.u.windows.size();
+    t.send(p, "release");
+    check(t.u.windows.size() == windows - 1 && !UIKit::viewWindow(t.x, otherView), "popover: one that the game lets go of is gone from the screen");
+}
+
+void fromBar(const Check& check) {
+    Tablet t(3);
+    const id item = id(t.send(t.alloc("UIBarButtonItem"), "initWithTitle:style:target:action:", {Foundation::makeString(t.x, "Menu"), 0, 0, 0}));
+    const id p = t.popover();
+    t.send(p, "presentPopoverFromBarButtonItem:permittedArrowDirections:animated:", {item, 15, 0});
+    check(near(t.on(t.pageView, t.view), {512 - 160, 384 - 200, 320, 400}), "popover: from an item that is in no bar, in the middle");
+    t.send(p, "dismissPopoverAnimated:", {0});
+    const id bar = t.make("UINavigationBar", {0, 20, 1024, 44}), top = id(t.send(t.alloc("UINavigationItem"), "initWithTitle:", {0}));
+    t.send(top, "setRightBarButtonItem:", {item});
+    t.send(bar, "setItems:", {Foundation::makeArray(t.x, {top})});
+    t.send(t.view, "addSubview:", {bar});
+    t.send(p, "presentPopoverFromBarButtonItem:permittedArrowDirections:animated:", {item, 15, 0});
+    check(uint32_t(t.send(p, "popoverArrowDirection")) == 1 && near(t.on(t.pageView, t.view), {1024 - 17 - 320, 20 + 37 + 14 + 7, 320, 400}), "popover: below the bar's button");
+    t.send(p, "dismissPopoverAnimated:", {0});
+    // In a navigation controller there is a bar above the page.
+    const id nav = id(t.send(t.alloc("UINavigationController"), "initWithRootViewController:", {t.page}));
+    const id inNav = id(t.send(t.alloc("UIPopoverController"), "initWithContentViewController:", {nav}));
+    const uint32_t tmp = t.p.heap().allocZeroed(8);
+    t.p.callGuest(t.cpu, t.r.lookupForSend(t.r.classOf(inNav), t.r.sel("popoverContentSize")), {tmp, inNav, t.r.sel("popoverContentSize")});
+    const auto size = CG::readStruct<CG::CGSize>(t.x, tmp);
+    check(size.width == 320 && size.height == 444, "popover: a page in a navigation controller has room for its bar");
+}
+
+} // namespace
+
+int runPopoverTests(const std::function<void(bool, const char*)>& check) {
+    places(check);
+    sides(check);
+    answers(check);
+    fromBar(check);
+    return 0;
+}

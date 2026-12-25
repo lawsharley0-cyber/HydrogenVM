@@ -1220,6 +1220,8 @@ struct RunView: View {
 
     private var nextLaunchAndControllerControls: some View {
         VStack(alignment: .leading, spacing: 6) {
+            soundLevels
+
             Toggle(isOn: $model.controllerLayout.enabled) {
                 Text("On-screen controller")
                     .font(.caption)
@@ -1493,8 +1495,6 @@ struct RunView: View {
                     }
 
                     if savesClips && model.clips.state != .off { SaveThatButton(clips: model.clips) }
-
-                    soundLevels
 
                     // Audio & System Footer
                     HStack(spacing: 12) {

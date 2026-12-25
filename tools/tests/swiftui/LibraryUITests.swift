@@ -59,6 +59,68 @@ final class LibraryUITests: XCTestCase {
             XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: night)], timeout: 10) == .completed)
     }
 
+    // MARK: Players, time machine, trophies
+
+    func testEveryPlayerHasASaveOfTheirOwn() {
+        openGame("Sky Racer")
+        XCTAssertTrue(app.buttons["game-files"].label.contains("Saved"), app.buttons["game-files"].label)
+        app.buttons["game-players"].tap()
+        XCTAssertTrue(app.buttons["players-new"].waitForExistence(timeout: 5))
+        app.buttons["players-new"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText("Lea")
+        app.alerts.buttons["Start"].tap()
+        XCTAssertTrue(button("Lea").waitForExistence(timeout: 10))
+        XCTAssertTrue(button("Lea").isSelected, "The new save plays next.")
+        XCTAssertFalse(button("First save").isSelected)
+        shot("Who plays")
+        back()
+        let players = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Lea'"), object: app.buttons["game-players"])
+        XCTAssertEqual(XCTWaiter().wait(for: [players], timeout: 5), .completed)
+        openFiles()
+        XCTAssertTrue(app.navigationBars["Files of Lea"].exists)
+        XCTAssertFalse(button("slot1.json").exists, "It starts empty.")
+        back()
+
+        app.buttons["game-players"].tap()
+        XCTAssertTrue(button("First save").waitForExistence(timeout: 5))
+        button("First save").tap()
+        XCTAssertTrue(button("First save").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        app.buttons["More for Lea"].tap()
+        app.buttons["Delete…"].tap()
+        XCTAssertTrue(app.alerts.buttons["Delete Save"].waitForExistence(timeout: 5), "Deleting asks first.")
+        shot("Delete a save")
+        app.alerts.buttons["Delete Save"].tap()
+        XCTAssertTrue(button("Lea").waitForNonExistence(timeout: 10))
+        back()
+        openFiles()
+        XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 5), "The first save is as it was.")
+    }
+
+    func testTimeMachineAndTrophies() {
+        openGame("Sky Racer")
+        app.buttons["game-trophies"].tap()
+        XCTAssertTrue(app.switches["trophies-keep"].waitForExistence(timeout: 5))
+        XCTAssertTrue(anything("Ten laps").waitForExistence(timeout: 5))
+        XCTAssertTrue(anything("Best lap").exists)
+        shot("Trophies")
+        back()
+        let date = app.buttons["game-date"]
+        for _ in 0..<4 where !date.isHittable { app.swipeUp() }
+        shot("What the game sees")
+        XCTAssertTrue(anything("iPad version").exists)
+        XCTAssertTrue(app.descendants(matching: .any)["game-language"].waitForExistence(timeout: 5))
+        date.tap()
+        XCTAssertTrue(button("Christmas").waitForExistence(timeout: 5))
+        button("Christmas").tap()
+        if !app.buttons["date-today"].waitForExistence(timeout: 5) { button("Halloween").tap() }   // today is Christmas
+        XCTAssertTrue(app.buttons["date-today"].waitForExistence(timeout: 5))
+        shot("Time machine")
+        app.buttons["date-today"].tap()
+        XCTAssertTrue(app.buttons["date-today"].waitForNonExistence(timeout: 5))
+    }
+
     // MARK: Library and game page
 
     func testLibraryLeadsToTheGamePageAndItsFiles() {
@@ -114,7 +176,9 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.switches["Retry crashed games in Safe Mode"].exists)
         shot("Settings")
+        XCTAssertTrue(app.switches["settings-save-that"].exists)
         app.swipeUp()
+        XCTAssertTrue(app.buttons["settings-backup-folder"].waitForExistence(timeout: 5))
         shot("Settings, lower part")
         app.buttons["Problem reports"].tap()
         XCTAssertTrue(app.navigationBars["Problem reports"].waitForExistence(timeout: 5))
@@ -244,6 +308,11 @@ final class LibraryUITests: XCTestCase {
     /// A button whose label starts with `text`: rows read out their name first, then the details.
     private func button(_ text: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+    }
+
+    /// Whatever kind of element says that.
+    private func anything(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
     private func openGame(_ name: String) {
