@@ -184,7 +184,8 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
 
     /// A new folder name: the label, the time and a few random characters, so names never clash.
     static func folderName(label: String, date: Date = Date()) -> String {
-        let label = label.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        var label = label.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        while label.utf8.count > 200 { label.removeLast() }   // a name can have 255 bytes, and what follows needs its share
         let stamp = ISO8601DateFormatter().string(from: date).replacingOccurrences(of: ":", with: "-")
         return "\(label.isEmpty ? "Backup" : label) (\(stamp))-\(UUID().uuidString.prefix(8))"
     }
@@ -258,7 +259,7 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
             let size = (facts[.size] as? NSNumber)?.int64Value ?? 0
             stamps[path] = "\(size)/\((facts[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
         }
-        for root in ["Documents", "Library"] + SaveSnapshotStore.movedPlaces(in: home).map(\.real) {
+        for root in ["Documents", "Library"] + SaveSnapshotStore.movedPlaces(in: home, leavingOut: leavingOut).map(\.real) {
             let folder = home.appendingPathComponent(root)
             // The game can have a link in a folder's place, or a single file elsewhere.
             if let own = try? FileManager.default.attributesOfItem(atPath: folder.path), own[.type] as? FileAttributeType != .typeDirectory { stamp(root, own); continue }

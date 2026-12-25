@@ -127,6 +127,9 @@ void languageNames(const Check& check) {
           languageFor("", offered).empty() && languageFor("es", {"es-MX", "es"}) == "es" && languageFor("es-MX", {"es", "es-MX"}) == "es-MX" &&
           languageFor("es-AR", {"es-MX", "es"}) == "es" && languageFor("es-CL", {"es-MX", "es-AR"}) == "es-MX",
           "language: the game's folder closest to the player's language wins");
+    check(languageTag("es-419") == "es-419" && languageTag("es_419") == "es-419" && languageTag("es-4x9") == "es" && phoneLanguage("es-419").tag() == "es-419" &&
+          phoneLanguage("es-419").identifier() == "es_419" && languageFor("es-419", {"es", "es-419"}) == "es-419" && languageFor("es", {"es-419", "es"}) == "es",
+          "language: Spanish for Latin America, whose region is a number, is one of its own");
 
     const PhoneLanguage usual = phoneLanguage(""), de = phoneLanguage("de"), swiss = phoneLanguage("de-CH"), tw = phoneLanguage("zh-Hant"), he = phoneLanguage("he");
     check(usual.tag() == "en" && usual.identifier() == "en_US" && usual.language3 == "eng" && usual.region3 == "USA" &&
@@ -217,8 +220,30 @@ void languageInIOSGame(const Check& check) {
     french.put("it.lproj/Localizable.strings", "\"play\" = \"Gioca\";");
     cfg.bundlePath = french.str();
     cfg.language = "it";
-    Game g(cfg);
-    check(play(g) == "Gioca" && file(g, "title") == "fr.lproj", "language: a half translated game finds the rest where it found it before");
+    {
+        Game g(cfg);
+        check(play(g) == "Gioca" && file(g, "title") == "fr.lproj", "language: a half translated game finds the rest where it found it before");
+    }
+
+    // A bundle inside the game, with other folder names than the game's, and with a language the game doesn't have.
+    game.put("Parts.bundle/de.lproj/Localizable.strings", "\"play\" = \"Los\";");
+    game.put("Parts.bundle/en.lproj/Localizable.strings", "\"play\" = \"Go\";");
+    game.put("Parts.bundle/en.lproj/title.txt", "go");
+    game.put("Parts.bundle/de.lproj/title.txt", "los");
+    game.put("Few.bundle/en.lproj/Localizable.strings", "\"play\" = \"Only English\";");
+    cfg.bundlePath = game.str();
+    const auto inside = [&](const char* language, const char* name) {
+        cfg.language = language;
+        Game g(cfg);
+        const auto bundle = g.send(g.cls("NSBundle"), "bundleWithPath:", {g.text(g.p.guestPath(game.str() + "/" + name))});
+        const auto path = g.send(bundle, "pathForResource:ofType:", {g.text("title"), g.text("txt")});
+        const auto chosen = g.list(g.send(bundle, "preferredLocalizations"));
+        return g.str(g.send(bundle, "localizedStringForKey:value:table:", {g.text("play"), 0, 0})) + " " +
+               (path ? fs::path(g.str(path)).parent_path().filename().string() : "none") + " " + (chosen.empty() ? "none" : chosen[0]) + ", " + play(g);
+    };
+    check(inside("de", "Parts.bundle") == "Los de.lproj de, Spielen" && inside("de", "Few.bundle") == "Only English none en, Spielen" &&
+          inside("", "Parts.bundle") == "Go en.lproj en, Play",
+          "language: a bundle inside the game answers in the player's language too, by its own names for it");
 }
 
 void namedLocales(const Check& check) {
@@ -299,6 +324,38 @@ void timeMachine(const Check& check) {
         check(before != 0 && near(double(guestWallShiftNs()) / 1e9, double(-kTwelveYears), 0.001), "time machine: only the date moves");
     }
     check(near(double(guestWallNowNs()) / 1e9, double(secondsNow())), "time machine: the next game is back in today");
+    {
+        // The recording can't be written, because a folder has its name: the game doesn't start.
+        Folder broken("date-broken");
+        ProcessConfig none = cfg;
+        none.homePath = broken.str();
+        none.recordPath = broken.str() + "/Library";
+        bool failed = false;
+        try { Game g(none); } catch (const std::exception&) { failed = true; }
+        check(failed && guestWallShiftNs() == 0, "time machine: also after a game that couldn't start");
+    }
+
+    // The day that `hvm run --date` is given.
+    {
+        std::tm noon{};
+        noon.tm_year = 126; noon.tm_mon = 6; noon.tm_mday = 15; noon.tm_hour = 12; noon.tm_min = 30; noon.tm_isdst = -1;
+        const int64_t now = int64_t(std::mktime(&noon));
+        const auto lands = [&](const char* day) -> std::string {
+            const auto away = secondsToDay(day, now);
+            if (!away) return "none";
+            const std::time_t then = std::time_t(now + *away);
+            char text[32];
+            std::strftime(text, sizeof text, "%Y-%m-%d %H:%M", ::localtime(&then));
+            return text;
+        };
+        check(lands("2011-12-24") == "2011-12-24 12:30" && lands("2012-02-29") == "2012-02-29 12:30" && lands("2011-12-24T18:00") == "2011-12-24 18:00" && lands("2026-07-15") == "2026-07-15 12:30",
+              "time machine: a day is found, at the time that it is now or the one that is asked for");
+        bool none = true;
+        for (const char* bad : {"", "2011", "2011-12", "2011-12-24x", "2011-12-24T18", "2011-12-24T18:00:00", "2011-12-24 18:00", "2011-02-30", "2011-13-01", "2011-00-10", "2011-12-24T24:00",
+                                "2011-12-24T12:60", "9999-01-01", "0001-01-01", "1700-01-01", "christmas"})
+            if (lands(bad) != "none") { none = false; std::printf("    \"%s\" is taken as %s\n", bad, lands(bad).c_str()); }
+        check(none, "time machine: a day that doesn't exist, or that the clock can't show, is none");
+    }
 
     Folder home("android-date");
     ProcessConfig android = androidGame(home);
@@ -541,7 +598,10 @@ void vibrationInAndroidGame(const Check& check) {
         g.java(kMotor, "vibrate", "([JI)V", motor, {pattern(g, {500, 0, 500}), 0});
         g.java(kMotor, "vibrate", "([JI)V", motor, {0, 0});
         g.java(kMotor, "vibrate", "([JI)V", motor, {pattern(g, {-3, 20}), 9});
-        check(words(felt) == "pattern 0 20; ", "vibration: a pattern of pauses is silence, and a place to repeat from that doesn't exist is none");
+        check(words(felt) == "stop; stop; pattern 0 20; ", "vibration: a pattern of pauses is silence, and a place to repeat from that doesn't exist is none");
+        felt.clear();
+        g.java(kMotor, "vibrate", "([JI)V", motor, {pattern(g, {0, 0, 0}), 0});
+        check(felt.empty(), "vibration: a pattern without any length leaves what buzzes alone, as on Android");
         felt.clear();
         g.interpreted("vibrate", "(Landroid/os/Vibrator;[JI)V", {motor, pattern(g, {0, 30, 20, 30}), Android::JValue(uint32_t(-1))});
         check(words(felt) == "pattern 0 30 20 30; stop; ", "vibration: patterns and stopping work for interpreted Java too");

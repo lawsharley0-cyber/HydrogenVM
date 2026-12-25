@@ -252,9 +252,10 @@ final class GameFilesModel {
     /// `sizes`: also add up each folder, which takes a while for a big game. `of`: from now on this save is shown.
     func reload(sizes: Bool = true, of other: GameSave? = nil) async {
         if let other { save = other }
-        let save = save, bundle = bundle
+        reloads += 1
+        let save = save, bundle = bundle, turn = reloads
         let found = await Task.detached(priority: .userInitiated) { (SaveCatalog.scan(home: save.home), SaveBackup.all(of: save)) }.value
-        guard save == self.save else { return }   // another player's turn by now
+        guard turn == reloads else { return }   // a later one knows better, such as when it is another player's turn by now
         (saves, backups) = found
         loaded = true
         guard sizes else { return }
@@ -284,21 +285,26 @@ final class GameFilesModel {
         perform("Backing up…", done: "Backed up") { try SaveBackup.create(of: save) }
     }
 
-    /// The app may read the file that the player picked only for a moment, so it works on a copy in here.
+    /// The app may read the file that the player picked only for a moment, so it works on a copy: each in a folder of its own,
+    /// so that the one the player says yes to is the one that was looked through.
     private nonisolated static let picked = FileManager.default.temporaryDirectory.appendingPathComponent("PickedSave", isDirectory: true)
+    private var pickedCopy: URL?
 
     /// Looks through a .zip that the player picked. Nothing of it is unpacked yet.
     func look(into url: URL, for gameID: String) {
         guard working == nil else { return }
         working = "Looking into the file…"
+        forgetPicked()
+        let own = Self.picked.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        pickedCopy = own
         Task {
             let found = await Task.detached(priority: .userInitiated) { () -> Result<SavePackage.Incoming, any Error> in
                 Result {
                     let allowed = url.startAccessingSecurityScopedResource()
                     defer { if allowed { url.stopAccessingSecurityScopedResource() } }
-                    Self.forgetPicked()
-                    let copy = Self.picked.appendingPathComponent(url.lastPathComponent)
-                    try FileManager.default.createDirectory(at: Self.picked, withIntermediateDirectories: true)
+                    Self.tidyPicked()
+                    let copy = own.appendingPathComponent(url.lastPathComponent)
+                    try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
                     try FileManager.default.copyItem(at: url, to: copy)
                     return try SavePackage.read(copy, for: gameID)
                 }
@@ -306,24 +312,37 @@ final class GameFilesModel {
             working = nil
             switch found {
             case .success(let save): incoming = save
-            case .failure(let trouble): error = trouble.localizedDescription
+            case .failure(let trouble):
+                forgetPicked()
+                error = trouble.localizedDescription
             }
         }
     }
 
-    nonisolated static func forgetPicked() { try? FileManager.default.removeItem(at: picked) }
+    func forgetPicked() {
+        if let pickedCopy { try? FileManager.default.removeItem(at: pickedCopy) }
+        pickedCopy = nil
+    }
+    /// What was left when the app was closed in the middle. Another page can be waiting for the player's word right now.
+    private nonisolated static func tidyPicked() {
+        for old in (try? FileManager.default.contentsOfDirectory(at: picked, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            guard let made = try? old.resourceValues(forKeys: [.creationDateKey]).creationDate, made < Date(timeIntervalSinceNow: -86_400) else { continue }
+            try? FileManager.default.removeItem(at: old)
+        }
+    }
 
     enum Use: Sendable { case now, keep, own(PlayerSaves, String) }
     /// Every way starts as one more backup in the list: of this save, or of a new one.
     func take(_ incoming: SavePackage.Incoming, _ use: Use) {
-        let save = save
+        let save = save, copy = pickedCopy
+        pickedCopy = nil
         let done = switch use {
         case .now: "In use"
         case .keep: "Added to your backups"
         case .own(_, let name): "\u{201C}\(name)\u{201D} plays next"
         }
         perform("Adding the save…", done: done) {
-            defer { Self.forgetPicked() }
+            defer { if let copy { try? FileManager.default.removeItem(at: copy) } }
             switch use {
             case .now: try SavePackage.add(incoming, to: save).backup.restore(to: save)
             case .keep: try SavePackage.add(incoming, to: save)
@@ -415,12 +434,12 @@ private struct AddSaveRow: View {
                     }
                 }
                 Button("Only Keep It as a Backup") { model.take(incoming, .keep) }
-                Button("Cancel", role: .cancel) { GameFilesModel.forgetPicked() }
+                Button("Cancel", role: .cancel) { model.forgetPicked() }
             } message: { Text(Self.facts($0)) }
             .alert("A name for the new save", isPresented: shown($naming), presenting: naming) { incoming in
                 TextField("Name", text: $name)
                 Button("Add") { model.take(incoming, .own(app.saves, name)) }
-                Button("Cancel", role: .cancel) { GameFilesModel.forgetPicked() }
+                Button("Cancel", role: .cancel) { model.forgetPicked() }
             }
     }
 

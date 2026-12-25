@@ -54,11 +54,31 @@ enum SavePackage {
         return decoder
     }
 
-    /// Whether a file of a save stays out of a .zip: what the emulator can make again, and what is nobody else's business.
-    private static func staysHere(_ path: String, _ kind: Kind) -> Bool {
-        guard kind == .toShare else { return false }
-        return path.hasPrefix("Library/Cookies/") || path.lowercased().hasSuffix(".binarycookies") || SaveCatalog.group(path: path, kind: .binary) == .secure
+    /// Whether a file of a save is nobody else's business.
+    private static func isPrivate(_ path: String) -> Bool {
+        let path = path.lowercased()
+        return path.hasPrefix("library/cookies/") || path.hasSuffix(".binarycookies") || path.split(separator: "/").contains("keychains") || path.hasSuffix("/hvm-keychain.plist")
     }
+    /// Where a save really has such things, from its home. A game can keep a folder elsewhere, under another name, and have a
+    /// link in its place.
+    private static func privatePlaces(_ places: [SaveSnapshotStore.Moved], in snapshot: URL) -> Set<String> {
+        var found: Set<String> = [], before = -1
+        // Either name tells, and so does the folder around it. Private folders can have links of their own, hence again.
+        func tells(_ path: String) -> Bool { isPrivate(path) || isPrivate(path + "/file") || isIn(path, found) }
+        while found.count > before {
+            before = found.count
+            for place in places {
+                if tells(place.link) || tells(place.real) { found.insert(place.real) }
+                FolderWalk.files(below: snapshot.appendingPathComponent(place.real), of: [.typeSymbolicLink]) { path, _ in
+                    guard tells(place.link + "/" + path) || tells(place.real + "/" + path),
+                          let real = FolderWalk.path(of: snapshot.appendingPathComponent(place.real + "/" + path).resolvingSymlinksInPath(), below: snapshot) else { return }
+                    found.insert(real)
+                }
+            }
+        }
+        return found
+    }
+    private static func isIn(_ path: String, _ places: Set<String>) -> Bool { places.contains { path == $0 || path.hasPrefix($0 + "/") } }
 
     /// Packs a backup. The file appears at `destination` only when it is complete.
     static func write(_ backup: SaveBackup, of game: Label.Game, _ kind: Kind, to destination: URL) throws {
@@ -69,7 +89,10 @@ enum SavePackage {
         var label = Label(game: game, name: backup.name, created: backup.created), folders: Set<String> = [], used: Set<String> = []
         var files: [(String, Date)] = [], links: [String: String] = [:]
         let leavingOut = SaveSnapshotStore.notSaved(home: snapshot)
-        for top in ["Documents", "Library"] + SaveSnapshotStore.movedPlaces(in: snapshot).map(\.real) {
+        let places = ["Documents", "Library"].map { SaveSnapshotStore.Moved(link: $0, real: $0) } + SaveSnapshotStore.movedPlaces(in: snapshot, leavingOut: leavingOut)
+        let secret = kind == .toShare ? privatePlaces(places, in: snapshot) : []
+        for place in places {
+            let top = place.real
             func note(_ path: String, _ type: FileAttributeType?, _ modified: Date?) {
                 let parent = (path as NSString).deletingLastPathComponent
                 switch type {
@@ -79,7 +102,7 @@ enum SavePackage {
                     guard let real = FolderWalk.path(of: target, below: snapshot) else { return }
                     links[path] = real
                 default:
-                    guard !staysHere(path, kind) else { return }
+                    guard kind == .mine || !(isPrivate(path) || isPrivate(place.link + path.dropFirst(top.count)) || isIn(path, secret)) else { return }
                     files.append((path, modified ?? backup.created))
                 }
                 used.insert(parent)
@@ -141,12 +164,14 @@ enum SavePackage {
             for folder in read.folders ?? [] { guard isInside(folder) else { throw ModError.unsafePath(folder) } }
             label = read
         }
+        // Where the game's links lead: it can keep a single file elsewhere, also right in its home.
+        let linked = Set((label?.links ?? [:]).values)
         var plan: [Plan] = [], bytes = 0
         for (index, entry) in entries where entry.path.hasPrefix(root) {
             let path = String(entry.path.dropFirst(root.count))
             guard path != labelFile, path != pictureFile else { continue }
             // Backups by older versions have the emulator's own files in them, and a mark.
-            guard path.contains("/"), !path.hasPrefix(".") else { continue }
+            guard path.contains("/") || linked.contains(path), !path.hasPrefix(".") else { continue }
             // Without a label there can only be the two folders that every game has.
             guard label != nil || path.hasPrefix("Documents/") || path.hasPrefix("Library/") else { throw Trouble.noSave }
             guard isInside(path) else { throw ModError.unsafePath(path) }
@@ -155,7 +180,8 @@ enum SavePackage {
             plan.append(Plan(index: index, path: path))
             bytes += entry.size
         }
-        guard !plan.isEmpty else { throw Trouble.noSave }
+        // Folders without a file are a save, too: what a game wrote is that there is nothing yet.
+        guard !plan.isEmpty || label?.folders?.isEmpty == false else { throw Trouble.noSave }
         let picture = entry(pictureFile).flatMap { $0.size < 20 << 20 ? try? reader.contents($0) : nil }
         return Incoming(label: label, files: plan.count, bytes: bytes, picture: picture, url: url, plan: plan)
     }

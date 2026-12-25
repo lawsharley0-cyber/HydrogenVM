@@ -17,22 +17,35 @@ public:
         double changed = 0;    // when it last grew
         double earned = 0;     // when it was complete for the first time; 0: not yet. Stays when the game starts over.
     };
+    struct Score { int64_t value = 0; double at = 0; uint64_t context = 0; };   // context: the game's own note to it
     struct Board {
         std::string id;
-        int64_t highest = 0, lowest = 0, latest = 0;   // which one is the best only the game knows
-        double highestAt = 0, latestAt = 0;
-        uint64_t context = 0;                          // the game's own note to the highest
+        Score highest;                      // which one is the best only the game knows
+        int64_t lowest = 0, latest = 0;
+        double latestAt = 0;
         int64_t count = 0;
+        // Those of the last week that no later one has reached: the first one since any moment is the highest since then.
+        std::vector<Score> recent;
+        const Score* highestSince(double moment) const;
     };
 
     // `bundleId`: for the names, which often repeat it.
     Trophies(std::string file, std::string bundleId);
-    // Whether this is the first time that it is complete.
-    bool achieve(const std::string& id, double percent);
-    void score(const std::string& board, int64_t value, uint64_t context);
-    void startOver();
+
+    // What the game hands over in one go. All of it is in the file when these answer true. Else (no storage left) nothing has
+    // changed, and the game can hand it over again.
+    struct Progress { std::string id; double percent = 0; };
+    // `complete` gets the ones that are complete for the first time.
+    bool achieve(const std::vector<Progress>& reported, std::vector<std::string>* complete = nullptr);
+    // Without a name it is for the default board. `makeDefault`: scores without a name go to this board from now on.
+    struct Result { std::string board; int64_t value = 0; uint64_t context = 0; bool makeDefault = false; };
+    bool score(const std::vector<Result>& reported);
+    bool setDefaultBoard(const std::string& id);
+    bool startOver();
+
     std::vector<Achievement> achievements() const;
     std::vector<Board> boards() const;   // the one played last comes first
+    std::string defaultBoard() const;    // the one the game chose, else the one played last
 
     // The game's short name in words: "com.maker.game.level10_done" is "Level 10 done". `otherwise` names one that has
     // no words, such as "0042": "Achievement 42".
@@ -41,11 +54,12 @@ public:
     std::string boardName(const std::string& id) const { return id.empty() ? "High score" : words(id, bundleId_, "Score"); }
 
 private:
-    void save() const;
+    struct Kept { std::vector<Achievement> achievements; std::vector<Board> boards; std::string defaultBoard; };
+    template <class Change> bool change(const Change& make);
+    bool save() const;
     const std::string file_, bundleId_;
     mutable std::mutex mu_;
-    std::vector<Achievement> achievements_;
-    std::vector<Board> boards_;
+    Kept kept_;
 };
 
 } // namespace Hydrogen::Runtime

@@ -113,7 +113,8 @@ struct PlayerSaves: Sendable {
             try write(About(name: name, made: Date()), to: stage.appendingPathComponent("about.json"))
             try fm.moveItem(at: stage, to: place(id))
             let new = PlayerSave(id: id, name: name, save: save(id))
-            try choose(new)
+            // It was announced as played from now on. If that can't be written down, there is no new save either.
+            do { try choose(new) } catch { try? fm.moveItem(at: place(id), to: stage); throw error }
             return new
         }
     }
@@ -156,7 +157,23 @@ struct PlayerSaves: Sendable {
     /// The saves that games run with now. A game that was closed is still saving for a moment.
     private static let playingLock = NSLock()
     nonisolated(unsafe) private static var playing: [String: Int] = [:]
-    static func started(_ save: GameSave) { playingLock.withLock { playing[save.home.path, default: 0] += 1 } }
+    /// The game starts with whichever save is played next. From here on that one can't be deleted, until `ended`.
+    func startCurrent() -> PlayerSave {
+        Self.playingLock.withLock {
+            let next = current   // a save goes only under this lock, so this one is still there
+            Self.playing[next.save.home.path, default: 0] += 1
+            return next
+        }
+    }
+    /// The same for a save that isn't a player's, or for a moment. False if it is gone: then there is nothing to end.
+    @discardableResult
+    static func started(_ save: GameSave) -> Bool {
+        playingLock.withLock {
+            guard FileManager.default.fileExists(atPath: save.home.path) else { return false }
+            playing[save.home.path, default: 0] += 1
+            return true
+        }
+    }
     static func ended(_ save: GameSave) {
         playingLock.withLock {
             let left = (playing[save.home.path] ?? 0) - 1

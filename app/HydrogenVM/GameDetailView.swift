@@ -29,6 +29,7 @@ struct GameDetailView: View {
     @State private var playerCount = 1
     @State private var playerDetail = "One save. Add one for someone else"
     @State private var modsDetail = "Change pictures, sounds and levels"
+    @State private var reloads = 0
     @State private var makingShortcut = false
     @State private var configuringController = false
     @State private var confirmingReset = false
@@ -151,7 +152,10 @@ struct GameDetailView: View {
 
     private func reload() async {
         let saves = app.saves
+        reloads += 1
+        let turn = reloads
         let (count, current) = await Task.detached(priority: .userInitiated) { (saves.all.count, saves.current) }.value
+        guard turn == reloads else { return }   // a later one knows better, whichever is done first
         playerCount = count
         playerDetail = count == 1 && current.name == PlayerSaves.firstName ? "One save. Add one for someone else"
                                                                            : count == 1 ? current.name : "\(current.name) · \(count) saves"

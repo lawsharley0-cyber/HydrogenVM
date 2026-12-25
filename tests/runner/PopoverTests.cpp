@@ -22,7 +22,7 @@ using ObjC::id;
 using Graphics::Rect;
 using UIKit::fbits;
 
-struct Heard { int should = 0, did = 0, appeared = 0, disappeared = 0, pressed = 0; bool allow = true; float widthThen = 0; } heard;
+struct Heard { int should = 0, did = 0, appeared = 0, disappeared = 0, pressed = 0, cancelled = 0; bool allow = true; float widthThen = 0; std::function<void(Ctx&, id)> asked; } heard;
 
 // An iPad game with a button, held in one of the four ways.
 struct Tablet {
@@ -42,7 +42,8 @@ struct Tablet {
             .method("viewWillAppear:", [](Ctx& y) { ++heard.appeared; heard.widthThen = UIKit::getRect(y, id(ObjC::rt(y).send(y.cpu, y.cpu.r[0], "view")), "bounds").w; }, "v@:c")
             .method("viewWillDisappear:", [](Ctx&) { ++heard.disappeared; }, "v@:c");
         r.defineClass("PopoverDelegate", "NSObject")
-            .method("popoverControllerShouldDismissPopover:", [](Ctx& y) { ++heard.should; y.cpu.r[0] = heard.allow; }, "c@:@")
+            .method("popoverControllerShouldDismissPopover:", [](Ctx& y) { ++heard.should; if (heard.asked) heard.asked(y, y.cpu.r[2]); y.cpu.r[0] = heard.allow; }, "c@:@")
+            .method("imagePickerControllerDidCancel:", [](Ctx&) { ++heard.cancelled; }, "v@:@")
             .method("popoverControllerDidDismissPopover:", [](Ctx&) { ++heard.did; }, "v@:@")
             .method("press:", [](Ctx&) { ++heard.pressed; }, "v@:@");
         const bool onSide = orientation >= 3;
@@ -199,6 +200,92 @@ void answers(const Check& check) {
     check(t.u.windows.size() == windows - 1 && !UIKit::viewWindow(t.x, otherView), "popover: one that the game lets go of is gone from the screen");
 }
 
+// The page asks for its size late, or again.
+void sizes(const Check& check) {
+    Tablet t(1);
+    t.r.defineClass("PopoverLatePage", "UIViewController")
+        .method("loadView", [](Ctx& y) {
+            const id self = y.cpu.r[0];
+            const id view = id(UIKit::sendRect(y, id(ObjC::rt(y).send(y.cpu, ObjC::rt(y).getClass("UIView"), "alloc")), ObjC::rt(y).sel("initWithFrame:"), {0, 0, 10, 10}));
+            ObjC::rt(y).send(y.cpu, self, "setView:", {view});
+            ObjC::rt(y).send(y.cpu, self, "setContentSizeForViewInPopover:", {fbits(200), fbits(150)});
+        }, "v@:");
+    const id late = t.make("PopoverLatePage");
+    const id p = id(t.send(t.alloc("UIPopoverController"), "initWithContentViewController:", {late}));
+    t.open(p, {500, 100, 80, 40}, 15);
+    const id lateView = id(t.send(late, "view"));
+    check(near(t.on(lateView, t.view), {540 - 100, 161, 200, 150}), "popover: a page that says its size when it makes its view gets that size");
+    t.send(late, "setContentSizeForViewInPopover:", {fbits(300), fbits(250)});
+    check(near(t.on(lateView, t.view), {540 - 150, 161, 300, 250}), "popover: it grows with its page while it is open");
+    t.send(p, "setPopoverContentSize:", {fbits(100), fbits(100)});
+    t.send(late, "setContentSizeForViewInPopover:", {fbits(300), fbits(250)});
+    check(near(t.on(lateView, t.view), {540 - 50, 161, 100, 100}), "popover: a size of its own stays, whatever the page asks for");
+    t.send(p, "dismissPopoverAnimated:", {0});
+
+    const id nav = id(t.send(t.alloc("UINavigationController"), "initWithRootViewController:", {t.page}));
+    const id q = id(t.send(t.alloc("UIPopoverController"), "initWithContentViewController:", {nav}));
+    t.open(q, {500, 100, 80, 40}, 15);
+    const id navView = id(t.send(nav, "view"));
+    const bool first = near(t.on(navView, t.view), {540 - 160, 161, 320, 444});
+    const id next = t.make("PopoverPage");
+    t.send(next, "setView:", {t.make("UIView", {0, 0, 10, 10})});
+    t.send(next, "setContentSizeForViewInPopover:", {fbits(240), fbits(200)});
+    t.send(nav, "pushViewController:animated:", {next, 0});
+    const bool second = near(t.on(navView, t.view), {540 - 120, 161, 240, 244});
+    t.send(nav, "popViewControllerAnimated:", {0});
+    check(first && second && near(t.on(navView, t.view), {540 - 160, 161, 320, 444}), "popover: it takes the size of whichever page its navigation shows");
+}
+
+// The game lets go of the popover while it is asked whether that may close.
+void letGoOf(const Check& check) {
+    Tablet t(1);
+    const id p = t.popover();
+    const size_t windows = t.u.windows.size();
+    t.open(p, {500, 100, 80, 40}, 15);
+    heard.asked = [](Ctx& y, id popover) { ObjC::rt(y).send(y.cpu, popover, "release"); };
+    t.tap(50, 900);
+    check(heard.should == 1 && heard.did == 1 && t.u.windows.size() == windows, "popover: a game may let go of it while it is asked");
+    const id second = t.popover();
+    t.open(second, {500, 100, 80, 40}, 15);
+    heard.asked = [](Ctx& y, id popover) { ObjC::rt(y).send(y.cpu, popover, "dismissPopoverAnimated:", {0}); };
+    t.tap(50, 900);
+    check(heard.should == 2 && heard.did == 1 && !t.yes(second, "isPopoverVisible"), "popover: one that the game closes at that moment isn't closed twice");
+    heard.asked = nullptr;
+}
+
+// A photo picker in a popover: the phone shows its own, over everything.
+void photos(const Check& check) {
+    Tablet t(1);
+    std::vector<UIKit::PhotoPickerRequest> asked;
+    UIKit::setPhotoPickerObserver(t.p, [&](const UIKit::PhotoPickerRequest& q) { asked.push_back(q); });
+    const auto answer = [&] {
+        UIKit::submitPhotoPickerResult(t.p, asked.back().requestId, {});
+        for (int i = 0; i < 4; ++i) Foundation::mainRunLoop(t.p).runOnce(t.cpu, 0.0);
+    };
+    const id picker = t.make("UIImagePickerController");
+    t.send(picker, "setDelegate:", {t.delegate});
+    const id p = id(t.send(t.alloc("UIPopoverController"), "initWithContentViewController:", {picker}));
+    t.send(p, "setDelegate:", {t.delegate});
+    t.open(p, {500, 100, 80, 40}, 15);
+    const bool shows = asked.size() == 1 && asked[0].active && t.yes(p, "isPopoverVisible");
+    answer();
+    check(shows && heard.cancelled == 1 && heard.did == 1 && !t.yes(p, "isPopoverVisible") && !t.u.activePhotoPicker, "popover: a photo picker is closed when the player cancels, and the game hears of it");
+    t.open(p, {500, 100, 80, 40}, 15);
+    check(asked.back().active && asked.back().requestId != asked[0].requestId && t.yes(p, "isPopoverVisible"), "popover: it can be opened again after that");
+
+    // A page of the game's own takes its place, and the other way round.
+    t.send(p, "setContentViewController:", {t.page});
+    check(!asked.back().active && !t.u.activePhotoPicker && t.yes(p, "isPopoverVisible") && near(t.on(t.pageView, t.view), {540 - 160, 161, 320, 400}),
+          "popover: a page of the game takes the photo picker's place");
+    const size_t windows = t.u.windows.size();
+    t.send(p, "setContentViewController:animated:", {picker, 0});
+    check(asked.back().active && t.u.activePhotoPicker == picker && t.u.windows.size() == windows - 1 && !UIKit::viewWindow(t.x, t.pageView) && t.yes(p, "isPopoverVisible"),
+          "popover: a photo picker takes the page's place");
+    t.send(p, "dismissPopoverAnimated:", {0});
+    check(!asked.back().active && !t.u.activePhotoPicker && heard.did == 1, "popover: the game can close the photo picker itself");
+    UIKit::setPhotoPickerObserver(t.p, nullptr);
+}
+
 void fromBar(const Check& check) {
     Tablet t(3);
     const id item = id(t.send(t.alloc("UIBarButtonItem"), "initWithTitle:style:target:action:", {Foundation::makeString(t.x, "Menu"), 0, 0, 0}));
@@ -280,6 +367,9 @@ int runPopoverTests(const std::function<void(bool, const char*)>& check) {
     sides(check);
     answers(check);
     fromBar(check);
+    sizes(check);
+    letGoOf(check);
+    photos(check);
     windowOfAFile(check);
     return 0;
 }

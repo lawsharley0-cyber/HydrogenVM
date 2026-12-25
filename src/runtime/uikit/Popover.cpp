@@ -22,9 +22,12 @@ struct PopoverData : ObjC::HostObject {
     G::Size size;                         // what setPopoverContentSize: asked for
     G::Rect anchor;                       // on the screen
     uint32_t permitted = kAny, arrow = kUnknown;
+    float level = 1;                      // of its window: above the one it was opened from
     UIEdgeInsets margins{kEdge, kEdge, kEdge, kEdge};
 };
 PopoverData& PD(Ctx& x, id p) { return rt(x).host<PopoverData>(p); }
+struct Shown { explicit Shown(Process&) {} std::vector<id> all; };   // not retained: one that goes is hidden first
+std::vector<id>& shown(Ctx& x) { return x.proc.service<Shown>().all; }
 struct CoverData : ObjC::HostObject { id popover = 0; };   // not retained: a popover that goes takes its cover along
 
 void setRetained(Ctx& x, id& slot, id v) { if (v) rt(x).retain(x.cpu, v); const id o = slot; slot = v; if (o) rt(x).release(x.cpu, o); }
@@ -76,8 +79,11 @@ Place placeFor(const PopoverData& d, G::Size screen, const G::Rect& anchor, G::S
 }
 
 void placeContent(Ctx& x, PopoverData& d) {
+    // A page may ask for another size as soon as it has its view, so the panel's is only looked at after that.
+    const id view = id(rt(x).send(x.cpu, d.content, "view"));
+    if (!d.box) return;
     const G::Rect box = layerFrame(layerData(x, viewLayer(x, d.box)));
-    if (const id view = id(rt(x).send(x.cpu, d.content, "view")))
+    if (view)
         sendRect(x, view, rt(x).sel("setFrame:"), {kFrame, kFrame, box.w - 2 * kFrame, box.h - 2 * kFrame});
 }
 
@@ -85,7 +91,9 @@ void placeContent(Ctx& x, PopoverData& d) {
 void place(Ctx& x, PopoverData& d) {
     auto& r = rt(x);
     const G::Rect cover = layerData(x, viewLayer(x, d.cover)).bounds;
-    const Place p = placeFor(d, {cover.w, cover.h}, toScreen(x, d.cover).inverted().applyRect(d.anchor), wantedSize(x, d));
+    const G::Size wanted = wantedSize(x, d);
+    if (!d.box) return;   // the game has closed it when it was asked
+    const Place p = placeFor(d, {cover.w, cover.h}, toScreen(x, d.cover).inverted().applyRect(d.anchor), wanted);
     d.arrow = p.arrow;
     sendRect(x, d.box, r.sel("setFrame:"), p.box);
     // The arrow is a small square on its tip, half of it behind the panel.
@@ -99,13 +107,16 @@ void place(Ctx& x, PopoverData& d) {
     setNeedsComposite(x);
 }
 
-void show(Ctx& x, id self, const G::Rect& anchorOnScreen, id presenter, uint32_t permitted) {
+// Where it goes is in `d` already.
+void show(Ctx& x, id self) {
     PopoverData& d = PD(x, self);
     if (!d.content) return;
-    d.anchor = anchorOnScreen;
-    d.permitted = permitted & kAny;
+    if (!d.visible) shown(x).push_back(self);
     if (isPhotoPicker(x, d.content)) {   // the phone shows its own picker
-        if (!d.visible) d.visible = d.photoPicker = presentPhotoPicker(x, d.content);
+        if (!d.visible) {
+            d.visible = d.photoPicker = true;
+            presentPhotoPicker(x, d.content);
+        }
         return;
     }
     if (d.visible) { place(x, d); return; }
@@ -116,7 +127,7 @@ void show(Ctx& x, id self, const G::Rect& anchorOnScreen, id presenter, uint32_t
     const id win = allocFrame(x, u.window, {0, 0, u.screenW, u.screenH});
     setRetained(x, d.window, win);
     r.release(x.cpu, win);
-    r.send(x.cpu, win, "setWindowLevel:", {fbits(presenter ? viewData(x, presenter).windowLevel + 1 : 1)});
+    r.send(x.cpu, win, "setWindowLevel:", {fbits(d.level)});
     r.send(x.cpu, win, "setBackgroundColor:", {makeUIColor(x, {0, 0, 0, 0})});
     const int32_t turned = u.statusBarOrientation;   // 3 = LandscapeRight, as for alerts
     const bool onSide = turned >= 3;
@@ -151,10 +162,19 @@ void show(Ctx& x, id self, const G::Rect& anchorOnScreen, id presenter, uint32_t
     if (d.visible) if (const id view = id(r.send(x.cpu, d.content, "view"))) r.send(x.cpu, d.box, "addSubview:", {view});
 }
 
+void showAt(Ctx& x, id self, const G::Rect& anchorOnScreen, id presenter, uint32_t permitted) {
+    PopoverData& d = PD(x, self);
+    d.anchor = anchorOnScreen;
+    d.permitted = permitted & kAny;
+    d.level = presenter ? viewData(x, presenter).windowLevel + 1 : 1;
+    show(x, self);
+}
+
 void hide(Ctx& x, id self) {
     PopoverData& d = PD(x, self);
     if (!d.visible) return;
     d.visible = false;
+    std::erase(shown(x), self);
     d.arrow = kUnknown;
     if (d.photoPicker) { d.photoPicker = false; dismissPhotoPicker(x, d.content); return; }
     auto& u = ui(x);
@@ -169,17 +189,23 @@ void hide(Ctx& x, id self) {
     setNeedsComposite(x);
 }
 
+// Whatever the game does with it in between, such as letting go of it as soon as it hears that it closes.
+void keepForNow(Ctx& x, id self) { autoreleased(x, rt(x).retain(x.cpu, self)); }
+bool delegateAnswers(Ctx& x, const PopoverData& d, const char* sel) { return d.delegate && rt(x).respondsTo(d.delegate, rt(x).sel(sel)); }
+// The player has closed it, and the game hears of it. When the game does that itself, it doesn't.
+void closedByPlayer(Ctx& x, id self) {
+    keepForNow(x, self);
+    PopoverData& d = PD(x, self);
+    hide(x, self);
+    if (delegateAnswers(x, d, "popoverControllerDidDismissPopover:")) rt(x).send(x.cpu, d.delegate, "popoverControllerDidDismissPopover:", {self});
+}
 // The player tapped beside it.
 void tappedBeside(Ctx& x, id self) {
+    keepForNow(x, self);
     PopoverData& d = PD(x, self);
-    auto& r = rt(x);
     if (!d.visible || sendBool(x, d.content, "isModalInPopover")) return;
-    const auto answers = [&](const char* sel) { return d.delegate && r.respondsTo(d.delegate, r.sel(sel)); };
-    if (answers("popoverControllerShouldDismissPopover:") && !sendBool(x, d.delegate, "popoverControllerShouldDismissPopover:", {self})) return;
-    r.retain(x.cpu, self);   // the game may let go of it when it hears that it is closed
-    hide(x, self);
-    if (answers("popoverControllerDidDismissPopover:")) r.send(x.cpu, d.delegate, "popoverControllerDidDismissPopover:", {self});
-    r.release(x.cpu, self);
+    if (delegateAnswers(x, d, "popoverControllerShouldDismissPopover:") && !sendBool(x, d.delegate, "popoverControllerShouldDismissPopover:", {self})) return;
+    if (d.visible) closedByPlayer(x, self);
 }
 
 id pc_init(Ctx& x, id self, SEL, id content) {
@@ -197,13 +223,13 @@ void pc_dealloc(Ctx& x, id self, SEL s) {
 }
 void pc_presentFromRect(Ctx& x, id self, SEL, CGRect rect, id view, uint32_t arrows, bool) {
     if (!view) return;
-    show(x, self, toScreen(x, view).applyRect(CG::toG(rect)), viewData(x, view).isWindow ? view : viewWindow(x, view), arrows);
+    showAt(x, self, toScreen(x, view).applyRect(CG::toG(rect)), viewData(x, view).isWindow ? view : viewWindow(x, view), arrows);
 }
 void pc_presentFromItem(Ctx& x, id self, SEL, id item, uint32_t arrows, bool) {
     G::Rect place;
     const id view = item ? barItemView(x, item, place) : 0;
     // An item that is in no bar has no place: the panel opens in the middle.
-    show(x, self, view ? toScreen(x, view).applyRect(place) : G::Rect{}, view ? viewWindow(x, view) : ui(x).keyWindow, view ? arrows : 0);
+    showAt(x, self, view ? toScreen(x, view).applyRect(place) : G::Rect{}, view ? viewWindow(x, view) : ui(x).keyWindow, view ? arrows : 0);
 }
 void pc_dismiss(Ctx& x, id self, SEL, bool) { hide(x, self); }
 bool pc_visible(Ctx& x, id self, SEL) { return PD(x, self).visible; }
@@ -212,6 +238,13 @@ id pc_content(Ctx& x, id self, SEL) { return PD(x, self).content; }
 void pc_setContentAnimated(Ctx& x, id self, SEL, id content, bool) {
     PopoverData& d = PD(x, self);
     if (!content || content == d.content) return;
+    if (d.visible && (d.photoPicker || isPhotoPicker(x, content))) {   // the phone shows one of them, the game the other
+        keepForNow(x, self);
+        hide(x, self);
+        setRetained(x, d.content, content);
+        show(x, self);
+        return;
+    }
     if (d.box) if (const id old = rt(x).host<VCData>(d.content).view) rt(x).send(x.cpu, old, "removeFromSuperview");
     setRetained(x, d.content, content);
     if (!d.box) return;
@@ -258,6 +291,21 @@ void cover_touchesEnded(Ctx& x, id self, SEL, id touches, id) {
 }
 
 } // namespace
+
+void popoverSizeChanged(Ctx& x, id controller) {
+    for (const id self : std::vector<id>(shown(x))) {
+        if (std::find(shown(x).begin(), shown(x).end(), self) == shown(x).end()) continue;   // the game has closed it meanwhile
+        PopoverData& d = PD(x, self);
+        if (!d.box || d.ownSize) continue;
+        const bool navigates = rt(x).isKindOf(d.content, rt(x).getClass("UINavigationController"));
+        if (d.content == controller || (navigates && id(rt(x).send(x.cpu, d.content, "topViewController")) == controller)) place(x, d);
+    }
+}
+
+void popoverPhotoChosen(Ctx& x, id picker) {
+    for (const id self : std::vector<id>(shown(x)))
+        if (const PopoverData& d = PD(x, self); d.photoPicker && d.content == picker) return closedByPlayer(x, self);
+}
 
 void registerPopover(Process& p, ObjC::Runtime& r) {
     (void)p;

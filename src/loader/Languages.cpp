@@ -33,6 +33,10 @@ constexpr Region kRegions[] = {
     {"BE", "BEL"}, {"IE", "IRL"}, {"NZ", "NZL"}, {"AR", "ARG"}, {"SG", "SGP"}, {"MO", "MAC"},
 };
 
+// "419" is Latin America: Spanish can have a number in a country's place.
+bool isRegion(const std::string& s) {
+    return s.size() == 2 || (s.size() == 3 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); }));
+}
 std::string cased(std::string s, int (*to)(int)) {
     for (char& c : s) c = char(to(static_cast<unsigned char>(c)));
     return s;
@@ -58,7 +62,7 @@ Parts partsOf(const std::string& name) {
         const std::string upper = cased(words[i], std::toupper);
         if (upper == "HANS") p.script = "Hans";
         else if (upper == "HANT") p.script = "Hant";
-        else if (upper.size() == 2 && p.region.empty()) p.region = upper;
+        else if (isRegion(upper) && p.region.empty()) p.region = upper;
     }
     if (std::string(p.language->code) == "zh" && p.script.empty())
         p.script = p.region == "TW" || p.region == "HK" || p.region == "MO" ? "Hant" : "Hans";

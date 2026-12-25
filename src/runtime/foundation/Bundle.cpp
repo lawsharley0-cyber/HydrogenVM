@@ -83,7 +83,7 @@ struct Bundles {
     std::mutex mu;
     std::unordered_map<std::string, id> bundlesByPath;
     std::unordered_map<std::string, std::shared_ptr<Plist::Value>> stringTables;   // path -> parsed table
-    std::string language;                                                          // chosen .lproj
+    std::string language, usualLanguage;                                           // the game's .lproj: chosen, and without a choice
     std::once_flag mainOnce;
     fs::path installedRoot;  // canonical immutable installation boundary
     fs::path installedPath;  // lexical installation path, excluding sandbox aliases
@@ -440,10 +440,17 @@ std::string usualLanguage(const std::string& bundle) {
     const std::vector<std::string> any = languageFolders(bundle);
     return any.empty() ? "en" : any.front();
 }
+id mainBundle(Ctx& x);
 std::string chooseLanguage(const Process& p, const std::string& bundle) {
     // The player's, if the game has it.
     const std::string own = p.config().language.empty() ? "" : Loader::languageFor(p.phoneLanguage().tag(), languageFolders(bundle));
     return own.empty() ? usualLanguage(bundle) : own;
+}
+
+// The language that a bundle answers in. One inside the game can have fewer languages than the game, or other names for them.
+std::string languageOf(Ctx& x, const std::string& bundle) {
+    const bool initialized = mainBundle(x) != 0;
+    return initialized && (bundle == x.proc.bundlePath() || x.proc.config().language.empty()) ? B(x).language : chooseLanguage(x.proc, bundle);
 }
 
 id bundleFor(Ctx& x, const std::string& rawPath, bool main = false) {
@@ -489,6 +496,7 @@ id mainBundle(Ctx& x) {
             b.installedRoot = std::move(root);
             b.installedPath = std::move(path);
             b.language = chooseLanguage(x.proc, x.proc.bundlePath());
+            b.usualLanguage = usualLanguage(x.proc.bundlePath());
             b.mainBundle = main;
         });
     } catch (const Unavailable&) { return 0; }
@@ -530,7 +538,7 @@ std::string findResource(Ctx& x, const std::string& bundle, std::string name, st
     const fs::path boundary = mainLookup ?
                               b.installedRoot : fs::canonical(bundle, ec);
     if (ec) return {};
-    const std::string lang = localization.empty() ? (initialized ? b.language : chooseLanguage(x.proc, bundle)) : localization;
+    const std::string lang = localization.empty() ? languageOf(x, bundle) : localization;
     const Bundles::ResourceKey key{bundle, name, type, subdir, lang};
     bool installedLookup = mainLookup;
     if (initialized && !mainLookup) {
@@ -547,7 +555,7 @@ std::string findResource(Ctx& x, const std::string& bundle, std::string name, st
     }
     const fs::path root = (subdir.empty() ? fs::path(bundle) : (fs::path(subdir).is_absolute() ? fs::path(subdir) : fs::path(bundle) / subdir)).lexically_normal();
     std::vector<fs::path> dirs = {root, root / (lang + ".lproj"), root / "Base.lproj", root / "en.lproj", root / "English.lproj"};
-    if (!x.proc.config().language.empty()) dirs.push_back(root / (usualLanguage(bundle) + ".lproj"));
+    if (!x.proc.config().language.empty()) dirs.push_back(root / ((mainLookup ? b.usualLanguage : usualLanguage(bundle)) + ".lproj"));
     // Both lexical and canonical membership are required: a mutable Documents
     // alias pointing into the app must never enter (or read) this cache.
     // Nested names are uncached because intermediate directories are not stamped.
@@ -804,7 +812,10 @@ id b_localizations(Ctx& x, id self, SEL) {
     for (const std::string& name : languageFolders(bd(x, self)->path)) out.push_back(makeString(x, name));
     return makeArray(x, out);
 }
-id b_preferredLocalizations(Ctx& x, id, SEL) { mainBundle(x); return makeArray(x, {makeString(x, B(x).language)}); }
+id b_preferredLocalizations(Ctx& x, id self, SEL) {
+    const BundleData* d = bd(x, self);   // none: a question to the class, about the game
+    return makeArray(x, {makeString(x, languageOf(x, d ? d->path : x.proc.bundlePath()))});
+}
 // Of the languages the app names, the one for this phone: the player's or English, else the first.
 id bc_preferredFrom(Ctx& x, id self, SEL s, id names) {
     std::vector<std::string> offered;

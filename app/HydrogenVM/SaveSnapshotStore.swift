@@ -57,12 +57,14 @@ enum SaveSnapshotStore {
     struct Moved: Equatable { let link: String, real: String }
     /// A game can move its Library into another of its own folders and leave a link: what it saves is in there from then on,
     /// so that is part of its save. By the path of the link and where it really is, both from `home`. Never the backups
-    /// or the game's program, nothing outside the home, and nothing twice.
-    static func movedPlaces(in home: URL) -> [Moved] {
+    /// or the game's program, nothing outside the home, and nothing twice. A link among what is left out leads to no save.
+    static func movedPlaces(in home: URL, leavingOut: Set<String> = []) -> [Moved] {
         var found: [Moved] = [], open = roots.map { Moved(link: $0, real: $0) }
         while let place = open.popLast() {
             var links = isLink(home.appendingPathComponent(place.real)) ? [""] : []
-            if links.isEmpty { FolderWalk.files(below: home.appendingPathComponent(place.real), of: [.typeSymbolicLink]) { path, _ in links.append("/" + path) } }
+            if links.isEmpty {
+                FolderWalk.files(below: home.appendingPathComponent(place.real), of: [.typeSymbolicLink], skipping: { leavingOut.contains(place.real + "/" + $0) }) { path, _ in links.append("/" + path) }
+            }
             for link in links {
                 let target = home.appendingPathComponent(place.real + link)
                 guard FileManager.default.fileExists(atPath: target.path), let real = FolderWalk.path(of: target.resolvingSymlinksInPath(), below: home),
@@ -81,7 +83,7 @@ enum SaveSnapshotStore {
         return !top.isEmpty && !top.hasPrefix(".") && !top.hasSuffix(".app") && top != "savebackups"
     }
     /// Everywhere that a save is.
-    private static func places(in home: URL) -> [String] { roots + movedPlaces(in: home).map(\.real) }
+    private static func places(in home: URL, leavingOut: Set<String> = []) -> [String] { roots + movedPlaces(in: home, leavingOut: leavingOut).map(\.real) }
 
     /// The game's caches. An Android game's card is in there too, and is a save.
     private static func caches(in home: URL) -> [String] {
@@ -91,10 +93,14 @@ enum SaveSnapshotStore {
     /// The emulator's own recordings and code cache.
     private static let recordings = "Library/HydrogenVM"
 
-    /// What lies in Documents and Library but is no save. Also by the path where it really is, if the game moved it.
+    /// What lies in Documents and Library but is no save. Also by the path where it really is, if the game moved the folder
+    /// that it is in. If it is a link itself, the link is left out and not what it leads to: the save may link to that too.
     static func notSaved(home: URL) -> Set<String> {
         let paths = caches(in: home) + [recordings]
-        return Set(paths + paths.compactMap { FolderWalk.path(of: home.appendingPathComponent($0).resolvingSymlinksInPath(), below: home) } + gameDataPlaces(in: home))
+        return Set(paths + paths.compactMap { path in
+            let name = (path as NSString).lastPathComponent, folder = home.appendingPathComponent((path as NSString).deletingLastPathComponent)
+            return FolderWalk.path(of: folder.resolvingSymlinksInPath(), below: home).map { $0 + "/" + name }
+        } + gameDataPlaces(in: home))
     }
 
     enum Kind {
@@ -123,7 +129,7 @@ enum SaveSnapshotStore {
         let stage = parent.appendingPathComponent(".snapshot-\(UUID().uuidString)")
         try fm.createDirectory(at: stage, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: stage) }
-        for name in places(in: home) {
+        for name in places(in: home, leavingOut: leavingOut) {
             let source = home.appendingPathComponent(name)
             let target = stage.appendingPathComponent(name)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -288,9 +294,10 @@ enum SaveSnapshotStore {
             }
             try fm.copyItem(at: current, to: kept)
         }
-        // Where the save is now, and where it is in the backup. A folder in another one goes with that.
+        // Where the save is now, and where it is in the backup. A folder in another one goes with that. Caches that the game
+        // moved stay where they are, too, when the backup left them out.
         var all: [String] = roots
-        for name in Set(places(in: home) + moved.map(\.real)).sorted() where !all.contains(where: { name == $0 || name.hasPrefix($0 + "/") }) { all.append(name) }
+        for name in Set(places(in: home, leavingOut: Set(saveOnly ? Array(notSaved(home: home)) : gameDataPlaces(in: home))) + moved.map(\.real)).sorted() where !all.contains(where: { name == $0 || name.hasPrefix($0 + "/") }) { all.append(name) }
         var movedOld: [String] = []
         var installed: [String] = []
         do {

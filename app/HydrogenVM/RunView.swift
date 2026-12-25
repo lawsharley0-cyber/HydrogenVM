@@ -214,7 +214,7 @@ final class RunModel {
                 try? await Task.sleep(for: .milliseconds(20))
                 guard let picture = session.newStillPicture(withOverlay: overlay, longSide: 640) else { continue }
                 // A save that is being deleted would come back as a folder with only this in it.
-                PlayerSaves.started(save)
+                guard PlayerSaves.started(save) else { break }
                 Task.detached(priority: .utility) {
                     Self.keep(picture, of: save)
                     PlayerSaves.ended(save)
@@ -253,9 +253,9 @@ final class RunModel {
         // With mods on, the modded copy of the game runs, with saves of its own.
         let store = app.modStore
         let modded = store.start()
-        let player = app.saves.current
+        let player = modded == nil ? app.saves.startCurrent() : app.saves.current
         save = modded?.save ?? player.save
-        PlayerSaves.started(save)
+        if modded != nil { PlayerSaves.started(save) }
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
                            homePath: save.home.path(percentEncoded: false))
         activeMods = modded?.mods ?? []

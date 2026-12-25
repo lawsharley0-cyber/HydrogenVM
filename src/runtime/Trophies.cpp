@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -49,62 +50,105 @@ Trophies::Trophies(std::string file, std::string bundleId) : file_(std::move(fil
                 for (const auto& v : list->array) if (v && v->type == Plist::Value::Type::Dict) take(*v);
         };
         each("achievements", [&](const Plist::Value& v) {
-            achievements_.push_back({v.getString("id"), std::clamp(real(v, "percent"), 0.0, 100.0), real(v, "changed"), real(v, "earned")});
+            kept_.achievements.push_back({v.getString("id"), std::clamp(real(v, "percent"), 0.0, 100.0), real(v, "changed"), real(v, "earned")});
         });
         each("scores", [&](const Plist::Value& v) {
-            boards_.push_back({v.getString("id"), whole(v, "highest"), whole(v, "lowest"), whole(v, "latest"), real(v, "highestAt"), real(v, "latestAt"),
-                               uint64_t(whole(v, "context")), whole(v, "count")});
+            Board b{v.getString("id"), {whole(v, "highest"), real(v, "highestAt"), uint64_t(whole(v, "context"))}, whole(v, "lowest"), whole(v, "latest"), real(v, "latestAt"), whole(v, "count"), {}};
+            if (const Plist::Value* recent = v.get("recent"); recent && recent->type == Plist::Value::Type::Array)
+                for (const auto& r : recent->array)
+                    if (r && r->type == Plist::Value::Type::Dict) b.recent.push_back({whole(*r, "value"), real(*r, "at"), uint64_t(whole(*r, "context"))});
+            kept_.boards.push_back(std::move(b));
         });
+        kept_.defaultBoard = root->getString("defaultBoard");
     } catch (const std::exception&) {
         // Not ours, or damaged. The next save would replace it, so it goes aside.
         fs::rename(file_, file_ + ".unreadable", ec);
     }
 }
 
-bool Trophies::achieve(const std::string& id, double percent) {
-    if (id.empty()) return false;
-    percent = std::clamp(std::isfinite(percent) ? percent : 0.0, 0.0, 100.0);
+// `make` answers whether it has changed something. What can't be written isn't kept in memory either: the game would be told
+// later that it has it already, and the next start would know nothing of it.
+template <class Change> bool Trophies::change(const Change& make) {
     std::lock_guard lock(mu_);
-    auto it = named(achievements_, id);
-    if (it == achievements_.end()) it = achievements_.insert(it, {id});
-    else if (percent <= it->percent) return false;
-    it->percent = percent;
-    it->changed = today();
-    const bool first = percent >= 100 && !it->earned;
-    if (first) it->earned = it->changed;
-    save();
-    return first;
+    Kept before = kept_;
+    if (!make() || save()) return true;
+    kept_ = std::move(before);
+    return false;
 }
 
-void Trophies::score(const std::string& board, int64_t value, uint64_t context) {
-    std::lock_guard lock(mu_);
-    const double now = today();
-    auto it = named(boards_, board);
-    Board b = it == boards_.end() ? Board{board, value, value, value, now, now, context, 0} : *it;
-    if (it != boards_.end()) boards_.erase(it);
-    if (value > b.highest) { b.highest = value; b.highestAt = now; b.context = context; }
-    b.lowest = std::min(b.lowest, value);
-    b.latest = value;
-    b.latestAt = now;
-    ++b.count;
-    boards_.insert(boards_.begin(), b);
-    save();
+bool Trophies::achieve(const std::vector<Progress>& reported, std::vector<std::string>* complete) {
+    std::vector<std::string> first;
+    const bool done = change([&] {
+        bool any = false;
+        for (const Progress& p : reported) {
+            if (p.id.empty()) continue;
+            const double percent = std::clamp(std::isfinite(p.percent) ? p.percent : 0.0, 0.0, 100.0);
+            auto it = named(kept_.achievements, p.id);
+            if (it == kept_.achievements.end()) it = kept_.achievements.insert(it, {p.id});
+            else if (percent <= it->percent) continue;
+            it->percent = percent;
+            it->changed = today();
+            if (percent >= 100 && !it->earned) { it->earned = it->changed; first.push_back(p.id); }
+            any = true;
+        }
+        return any;
+    });
+    if (done && complete) *complete = std::move(first);
+    return done;
 }
 
-void Trophies::startOver() {
-    std::lock_guard lock(mu_);
-    std::erase_if(achievements_, [](const Achievement& a) { return !a.earned; });
-    for (Achievement& a : achievements_) a.percent = 0;
-    save();
+bool Trophies::score(const std::vector<Result>& reported) {
+    constexpr double kWeek = 7 * 86400;
+    return change([&] {
+        for (const Result& r : reported) {
+            const Score s{r.value, today(), r.context};
+            const std::string id = r.board.empty() ? kept_.defaultBoard : r.board;
+            auto it = named(kept_.boards, id);
+            Board b = it == kept_.boards.end() ? Board{id, s, r.value, r.value, s.at, 0, {}} : std::move(*it);
+            if (it != kept_.boards.end()) kept_.boards.erase(it);
+            if (r.value > b.highest.value) b.highest = s;
+            b.lowest = std::min(b.lowest, r.value);
+            b.latest = r.value;
+            b.latestAt = s.at;
+            ++b.count;
+            std::erase_if(b.recent, [&](const Score& old) { return old.at < s.at - kWeek; });
+            while (!b.recent.empty() && b.recent.back().value <= s.value) b.recent.pop_back();
+            b.recent.push_back(s);
+            if (b.recent.size() > 100) b.recent.erase(b.recent.begin() + 1);   // a game that counts down: the week's highest stays
+            kept_.boards.insert(kept_.boards.begin(), std::move(b));
+            if (r.makeDefault) kept_.defaultBoard = id;
+        }
+        return !reported.empty();
+    });
+}
+const Trophies::Score* Trophies::Board::highestSince(double moment) const {
+    const auto it = std::find_if(recent.begin(), recent.end(), [&](const Score& s) { return s.at >= moment; });
+    return it == recent.end() ? nullptr : &*it;
 }
 
-std::vector<Trophies::Achievement> Trophies::achievements() const { std::lock_guard lock(mu_); return achievements_; }
-std::vector<Trophies::Board> Trophies::boards() const { std::lock_guard lock(mu_); return boards_; }
+bool Trophies::setDefaultBoard(const std::string& id) {
+    return change([&] { return std::exchange(kept_.defaultBoard, id) != id; });
+}
 
-void Trophies::save() const {
+bool Trophies::startOver() {
+    return change([&] {
+        bool any = std::erase_if(kept_.achievements, [](const Achievement& a) { return !a.earned; }) > 0;
+        for (Achievement& a : kept_.achievements) any = std::exchange(a.percent, 0.0) > 0 || any;
+        return any;
+    });
+}
+
+std::vector<Trophies::Achievement> Trophies::achievements() const { std::lock_guard lock(mu_); return kept_.achievements; }
+std::vector<Trophies::Board> Trophies::boards() const { std::lock_guard lock(mu_); return kept_.boards; }
+std::string Trophies::defaultBoard() const {
+    std::lock_guard lock(mu_);
+    return !kept_.defaultBoard.empty() ? kept_.defaultBoard : kept_.boards.empty() ? "" : kept_.boards.front().id;
+}
+
+bool Trophies::save() const {
     using Plist::Value;
     auto achievements = Value::makeArray(), scores = Value::makeArray();
-    for (const Achievement& a : achievements_) {
+    for (const Achievement& a : kept_.achievements) {
         auto v = Value::makeDict();
         v->set("id", Value::makeString(a.id));
         v->set("name", Value::makeString(achievementName(a.id)));
@@ -113,19 +157,29 @@ void Trophies::save() const {
         if (a.earned) v->set("earned", Value::makeDate(a.earned));
         achievements->array.push_back(v);
     }
-    for (const Board& b : boards_) {
+    for (const Board& b : kept_.boards) {
         auto v = Value::makeDict();
         v->set("id", Value::makeString(b.id));
         v->set("name", Value::makeString(boardName(b.id)));
-        for (const auto& [key, value] : {std::pair{"highest", b.highest}, {"lowest", b.lowest}, {"latest", b.latest}, {"context", int64_t(b.context)}, {"count", b.count}})
+        for (const auto& [key, value] : {std::pair{"highest", b.highest.value}, {"lowest", b.lowest}, {"latest", b.latest}, {"context", int64_t(b.highest.context)}, {"count", b.count}})
             v->set(key, Value::makeInt(value));
-        v->set("highestAt", Value::makeDate(b.highestAt));
+        v->set("highestAt", Value::makeDate(b.highest.at));
         v->set("latestAt", Value::makeDate(b.latestAt));
+        auto recent = Value::makeArray();
+        for (const Score& s : b.recent) {
+            auto r = Value::makeDict();
+            r->set("value", Value::makeInt(s.value));
+            r->set("at", Value::makeDate(s.at));
+            r->set("context", Value::makeInt(int64_t(s.context)));
+            recent->array.push_back(r);
+        }
+        v->set("recent", recent);
         scores->array.push_back(v);
     }
     auto root = Value::makeDict();
     root->set("achievements", achievements);
     root->set("scores", scores);
+    if (!kept_.defaultBoard.empty()) root->set("defaultBoard", Value::makeString(kept_.defaultBoard));
     // Whole or not at all: the app may be reading it, and iOS may end the game at any moment.
     std::error_code ec;
     fs::create_directories(fs::path(file_).parent_path(), ec);
@@ -133,9 +187,13 @@ void Trophies::save() const {
     {
         std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
         out << Plist::toXml(*root);
-        if (!out.flush()) { out.close(); fs::remove(fresh, ec); return; }
+        out.close();
+        ec = out ? std::error_code() : std::make_error_code(std::errc::io_error);
     }
-    fs::rename(fresh, file_, ec);
+    if (!ec) fs::rename(fresh, file_, ec);
+    if (!ec) return true;
+    fs::remove(fresh, ec);
+    return false;
 }
 
 std::string Trophies::words(const std::string& id, const std::string& bundleId, const std::string& otherwise) {

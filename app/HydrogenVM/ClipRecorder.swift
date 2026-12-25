@@ -45,7 +45,7 @@ final class ClipRecorder {
         guard asked else { return }
         asked = false
         wanted = nil
-        if state != .saving { drop() }   // else it goes when it is in Photos
+        drop()
         state = .off
         RPScreenRecorder.shared().stopClipBuffering { @Sendable _ in }
     }
@@ -71,7 +71,7 @@ final class ClipRecorder {
     /// The controls closed.
     func letGo() {
         wanted = nil
-        guard asked, state != .saving else { return }
+        guard asked else { return }
         drop()
         state = .recording
     }
@@ -82,15 +82,17 @@ final class ClipRecorder {
     }
 
     func save() {
-        guard state == .ready, let clip else { return }
+        guard state == .ready, let clip, let shown = wanted else { return }
+        // From here on it belongs to this save, and the controls can close or put the next one aside meanwhile.
+        self.clip = nil
         state = .saving
         Task {
-            do {
-                try await Self.addToPhotos(clip)
-                state = .saved
-            } catch { state = .failed(error.localizedDescription) }
-            drop()
-            if wanted == nil { state = asked ? .recording : .off }   // the controls have closed meanwhile
+            var trouble: String?
+            do { try await Self.addToPhotos(clip) } catch { trouble = error.localizedDescription }
+            try? FileManager.default.removeItem(at: clip)
+            if let trouble { RunModel.console("[clip] \(trouble)") }
+            guard wanted == shown else { return }
+            state = trouble.map(State.failed) ?? .saved
         }
     }
 

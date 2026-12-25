@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// "Trophy room": the achievements and high scores that the game handed over, for the save that is played now.
+/// "Trophy room": the achievements and high scores that the game handed over, for the save that is played now: a player's,
+/// or the one that the game has with mods.
 struct TrophiesView: View {
     let app: InstalledApp
     @AppStorage private var keeps: Bool
-    @State private var player = ""
+    @State private var title = "Trophies"
+    @State private var isModded = false
     @State private var trophies: HVMTrophies?
 
     init(app: InstalledApp) {
@@ -18,7 +20,7 @@ struct TrophiesView: View {
                 Toggle("Keep trophies and scores", isOn: $keeps)
                     .accessibilityIdentifier("trophies-keep")
             } footer: {
-                Text("The game finds you signed in, as it did with Game Center, and what it sends stays on this iPhone. Nothing goes to the internet. If a game waits at the start because of it, switch it off.")
+                Text("The game finds you signed in, as it did with Game Center, and what it sends stays on this iPhone. Nothing goes to the internet. If a game waits at the start because of it, switch it off.\(isModded ? "\n\nThis is what you earned with mods. What you earned without them comes back when they are off." : "")")
             }
             .listRowBackground(Gloss.card)
             if let trophies, !trophies.achievements.isEmpty { achievements(trophies.achievements) }
@@ -26,7 +28,7 @@ struct TrophiesView: View {
             if let trophies, trophies.achievements.isEmpty && trophies.scores.isEmpty { nothing }
         }
         .glossList()
-        .navigationTitle(player.isEmpty ? "Trophies" : "Trophies of \(player)")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: LibraryStore.shared.savesChanged) { await load() }
     }
@@ -90,12 +92,14 @@ struct TrophiesView: View {
     }
 
     private func load() async {
-        let saves = app.saves, id = app.info.bundleIdentifier
-        let (name, file) = await Task.detached { () -> (String, String) in
+        let saves = app.saves, mods = app.modStore, id = app.info.bundleIdentifier
+        let (modded, player, file) = await Task.detached { () -> (Bool, String?, String) in
+            if let launch = mods.launch { return (true, nil, launch.save.trophies.path(percentEncoded: false)) }
             let current = saves.current
-            return (saves.all.count > 1 ? current.name : "", current.save.trophies.path(percentEncoded: false))
+            return (false, saves.all.count > 1 ? current.name : nil, current.save.trophies.path(percentEncoded: false))
         }.value
-        player = name
+        isModded = modded
+        title = modded ? "Trophies with mods" : player.map { "Trophies of \($0)" } ?? "Trophies"
         trophies = HVMTrophies(file: file, bundleIdentifier: id)   // a small file
     }
 }

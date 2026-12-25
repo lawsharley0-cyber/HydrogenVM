@@ -1141,6 +1141,7 @@ void nc_push(Ctx& x, id self, SEL, id vc, bool animated) {
     }
     if (d.delegate && r.respondsTo(d.delegate, r.sel("navigationController:didShowViewController:animated:")))
         r.send(x.cpu, d.delegate, "navigationController:didShowViewController:animated:", {self, vc, animated ? 1u : 0u});
+    popoverSizeChanged(x, vc);
 }
 id nc_pop(Ctx& x, id self, SEL, bool animated) {
     VCData& vd = rt(x).host<VCData>(self);
@@ -1150,6 +1151,7 @@ id nc_pop(Ctx& x, id self, SEL, bool animated) {
     rt(x).send(x.cpu, popped, "removeFromParentViewController");
     syncNavControllerView(x, self);
     rt(x).send(x.cpu, popped, "viewDidDisappear:", {animated ? 1u : 0u});
+    if (!vd.children.empty()) popoverSizeChanged(x, vd.children.back());
     return autoreleased(x, popped);
 }
 id nc_popToRoot(Ctx& x, id self, SEL, bool animated) {

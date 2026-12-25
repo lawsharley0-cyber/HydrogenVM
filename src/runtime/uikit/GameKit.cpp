@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <utility>
 
 namespace Hydrogen::Runtime::UIKit {
 namespace {
@@ -19,8 +20,9 @@ using Foundation::makeString;
 using Foundation::utf8;
 using ObjC::id;
 
-constexpr int32_t GKErrorUnknown = 1, GKErrorCancelled = 2, GKErrorCommunicationsFailure = 3, GKErrorNotAuthenticated = 6;
+constexpr int32_t GKErrorUnknown = 1, GKErrorCancelled = 2, GKErrorCommunicationsFailure = 3, GKErrorNotAuthenticated = 6, GKErrorUbiquityContainerUnavailable = 27;
 constexpr const char* kPlayerId = "G:1000000001";   // of the one player there is
+constexpr const char* kNobody = "There is no other player, so there is nobody to hear from or to send it to";
 
 id gkError(Ctx& x, int32_t code) {
     auto& r = ObjC::rt(x);
@@ -65,7 +67,7 @@ struct GameKitState {
     id localPlayer = 0, matchmaker = 0;
     std::unique_ptr<Trophies> trophies;     // null: there is no player
     std::atomic<bool> signedIn{false};      // the game has asked for the player, as it has to on a phone
-    uint32_t signInHandler = 0;
+    uint32_t signInHandler = 0, inviteHandler = 0;   // blocks, kept for the game that asks for them again
 };
 GameKitState& state(Ctx& x) { return x.proc.service<GameKitState>(); }
 // Where what the game reports goes, or null: nobody is signed in.
@@ -170,20 +172,36 @@ void score_dealloc(Ctx& x, id self, uint32_t) {
     r.disposeInstance(x.cpu, self);
 }
 
-id scoreObject(Ctx& x, const Trophies::Board& b) {
-    const id s = newObject(x, "GKScore", "initWithCategory:", b.id.empty() ? 0 : makeString(x, b.id));
+id scoreObject(Ctx& x, const std::string& board, const Trophies::Score& kept) {
+    const id s = newObject(x, "GKScore", "initWithCategory:", board.empty() ? 0 : makeString(x, board));
     auto& d = SD(x, s); auto& r = ObjC::rt(x);
-    d.value = b.highest;
-    d.context = b.context;
+    d.value = kept.value;
+    d.context = kept.context;
     d.rank = 1;
     if (d.date) r.release(x.cpu, d.date);
-    d.date = r.retain(x.cpu, gameDate(x, b.highestAt));
+    d.date = r.retain(x.cpu, gameDate(x, kept.at));
     return s;
 }
-void keepScore(Ctx& x, Trophies& to, id score) {
-    if (!score) return;
-    auto& d = SD(x, score);
-    to.score(d.category ? utf8(x, d.category) : "", d.value, d.context);
+// Has `keep` put what the game reports into the trophies, and tells the game that it has worked, or why not.
+void report(Ctx& x, uint32_t block, const std::function<bool(Trophies&)>& keep) {
+    Trophies* to = kept(x);
+    if (!to) return completeLater(x, block, 0, GKErrorNotAuthenticated);
+    // No storage left. The game can try again later, as it does after a lost connection.
+    if (!keep(*to)) return completeLater(x, block, 0, GKErrorCommunicationsFailure);
+    if (block) answer(x, block, [](Ctx&) { return Words{0}; });
+}
+void reportScores(Ctx& x, const std::vector<id>& scores, uint32_t block) {
+    std::vector<Trophies::Result> all;
+    for (id score : scores) {
+        if (!score) continue;
+        const auto& d = SD(x, score);
+        all.push_back({d.category ? utf8(x, d.category) : "", d.value, d.context, d.defaultBoard});
+    }
+    report(x, block, [&](Trophies& to) { return to.score(all); });
+}
+// The board for scores without a name.
+void setDefaultBoard(Ctx& x, id name, uint32_t block) {
+    report(x, block, [&](Trophies& to) { return to.setDefaultBoard(name ? utf8(x, name) : ""); });
 }
 
 // What the game sets on an achievement, and what Game Center would know about it.
@@ -201,25 +219,22 @@ id achievement_init(Ctx& x, id self, uint32_t, id identifier) {
     d.identifier = copy;
     return self;
 }
-void keepAchievement(Ctx& x, Trophies& to, id achievement) {
-    if (!achievement) return;
-    auto& d = AD(x, achievement);
-    if (!d.identifier) return;
-    const std::string name = utf8(x, d.identifier);
-    if (to.achieve(name, d.percent) && x.proc.config().trophyNews) x.proc.config().trophyNews({to.achievementName(name), "", true});
-}
-// Keeps `one` or all of `list`, and tells the game that it has worked, or that nobody is signed in.
-template <auto Keep> void reportAll(Ctx& x, const std::vector<id>& list, uint32_t block) {
-    Trophies* to = kept(x);
-    if (!to) return completeLater(x, block, 0, GKErrorNotAuthenticated);
-    for (id one : list) Keep(x, *to, one);
-    if (block) answer(x, block, [](Ctx&) { return Words{0}; });
+void reportAchievements(Ctx& x, const std::vector<id>& achievements, uint32_t block) {
+    std::vector<Trophies::Progress> all;
+    for (id one : achievements)
+        if (one && AD(x, one).identifier) all.push_back({utf8(x, AD(x, one).identifier), AD(x, one).percent});
+    report(x, block, [&](Trophies& to) {
+        std::vector<std::string> complete;
+        if (!to.achieve(all, &complete)) return false;
+        if (const auto& tell = x.proc.config().trophyNews) for (const auto& name : complete) tell({to.achievementName(name), "", true});
+        return true;
+    });
 }
 
 struct DescriptionData : ObjC::HostObject { std::string identifier, title; };
 
 struct BoardData : ObjC::HostObject {
-    id category = 0, scores = 0, own = 0;
+    id category = 0, scores = 0, own = 0, group = 0;
     int32_t playerScope = 0, timeScope = 2;   // everyone, of all time
     Foundation::Range range{1, 25};
     bool withPlayer = true;                   // false: only the scores of others were asked for
@@ -246,13 +261,12 @@ void board_load(Ctx& x, id self, uint32_t, uint32_t block) {
     ObjC::rt(x).retain(x.cpu, self);
     answer(x, block, [self](Ctx& y) {
         auto& d = BD(y, self);
-        const auto boards = state(y).trophies->boards();
-        // Without a name: the board that the game writes to.
-        std::optional<Trophies::Board> b = d.category ? boardNamed(*state(y).trophies, utf8(y, d.category)) : boards.empty() ? std::nullopt : std::optional(boards.front());
-        // "Today" and "this week" are about when the score was made.
-        const double age = b ? Foundation::now() - double(guestWallShiftNs()) / 1e9 - b->highestAt : 0;
-        if (b && ((d.timeScope == 0 && age > 86400) || (d.timeScope == 1 && age > 7 * 86400))) b.reset();
-        const id own = b ? scoreObject(y, *b) : 0;
+        const Trophies& from = *state(y).trophies;
+        const auto b = boardNamed(from, d.category ? utf8(y, d.category) : from.defaultBoard());
+        // "Today" and "this week": the best of those made since then.
+        const double now = Foundation::now() - double(guestWallShiftNs()) / 1e9;
+        const Trophies::Score* best = !b ? nullptr : d.timeScope == 0 ? b->highestSince(now - 86400) : d.timeScope == 1 ? b->highestSince(now - 7 * 86400) : &b->highest;
+        const id own = best ? scoreObject(y, b->id, *best) : 0;
         setObject(y, d.own, own);
         setObject(y, d.scores, Foundation::makeArray(y, own && d.withPlayer && d.range.location <= 1 && d.range.length ? std::vector<id>{own} : std::vector<id>{}));
         const id scores = d.scores;
@@ -262,25 +276,33 @@ void board_load(Ctx& x, id self, uint32_t, uint32_t block) {
 }
 void board_dealloc(Ctx& x, id self, uint32_t) {
     auto& d = BD(x, self);
-    for (id* o : {&d.category, &d.scores, &d.own}) setObject(x, *o, 0);
+    for (id* o : {&d.category, &d.scores, &d.own, &d.group}) setObject(x, *o, 0);
     ObjC::rt(x).disposeInstance(x.cpu, self);
 }
 
 // ------------------------------------------------- screens a game opens ---
 // A list of what this phone has kept, and always a way back: "Done" tells the game, as on a phone.
+enum class Shows { Achievements, Scores, Both, Nobody };
 struct ScreenData : ObjC::HostObject {
     id delegate = 0;   // unretained
+    id request = 0;    // retained
     std::vector<std::pair<std::string, std::string>> rows;
+    // What the game asked the screen for before it opened it.
+    std::string board, message;
+    int32_t state = -1, timeScope = 2;   // GKGameCenterViewControllerState: 0 leaderboards, 1 achievements
+    bool hosted = false, running = true;
 };
 ScreenData& SC(Ctx& x, id self) { return ObjC::rt(x).host<ScreenData>(self); }
-enum class Shows { Achievements, Scores, Both, Nobody };
-std::vector<std::pair<std::string, std::string>> rowsFor(Ctx& x, Shows what) {
+std::vector<std::pair<std::string, std::string>> rowsFor(Ctx& x, Shows what, const std::string& board) {
     if (what == Shows::Nobody) return {{"Other players can't be reached", ""}};
     const Trophies* from = state(x).trophies.get();
     if (!from) return {{"Trophies are off for this game", ""}};
     std::vector<std::pair<std::string, std::string>> rows;
-    if (what != Shows::Achievements)
-        for (const auto& b : from->boards()) rows.emplace_back(from->boardName(b.id), grouped(b.highest));
+    if (what != Shows::Achievements) {
+        auto boards = from->boards();
+        std::stable_partition(boards.begin(), boards.end(), [&](const auto& b) { return b.id == board; });   // the one the game asked for first
+        for (const auto& b : boards) rows.emplace_back(from->boardName(b.id), grouped(b.highest.value));
+    }
     if (what != Shows::Scores)
         for (const auto& a : from->achievements())
             rows.emplace_back(from->achievementName(a.id), a.percent >= 100 ? "Done" : std::to_string(int(a.percent)) + "%");
@@ -370,16 +392,23 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
             if (!kept(x)) return completeLater(x, arg(x, 0), 1, GKErrorNotAuthenticated);
             answer(x, arg(x, 0), [](Ctx& y) { return Words{Foundation::makeArray(y, {}), 0}; });
         }, "v@:@?");
-    // The board that scores without a name go to: the one played last.
+    // The board that scores without a name go to: the one the game chose, else the one played last.
     for (const char* name : {"loadDefaultLeaderboardCategoryIDWithCompletionHandler:", "loadDefaultLeaderboardIdentifierWithCompletionHandler:"})
         local.method(name, [](Ctx& x) {
             const Trophies* from = kept(x);
             if (!from) return completeLater(x, arg(x, 0), 1, GKErrorNotAuthenticated);
-            const auto boards = from->boards();
-            answer(x, arg(x, 0), [name = boards.empty() ? std::string() : boards.front().id](Ctx& y) { return Words{name.empty() ? 0 : makeString(y, name), 0}; });
+            answer(x, arg(x, 0), [name = from->defaultBoard()](Ctx& y) { return Words{name.empty() ? 0 : makeString(y, name), 0}; });
         }, "v@:@?");
     for (const char* name : {"setDefaultLeaderboardCategoryID:completionHandler:", "setDefaultLeaderboardIdentifier:completionHandler:"})
-        local.method(name, [](Ctx& x) { reportAll<keepScore>(x, {}, arg(x, 1)); }, "v@:@@?");
+        local.method(name, [](Ctx& x) { setDefaultBoard(x, arg(x, 0), arg(x, 1)); }, "v@:@@?");
+    // Invitations, turns and challenges come from other players, saved games from iCloud. Neither is there.
+    for (const char* sel : {"registerListener:", "unregisterListener:"})
+        supportMethod(p, local, "GKLocalPlayer", sel, [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:@");
+    supportMethod(p, local, "GKLocalPlayer", "unregisterAllListeners", [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:");
+    local.method("fetchSavedGamesWithCompletionHandler:", [](Ctx& x) { completeLater(x, arg(x, 0), 1, GKErrorUbiquityContainerUnavailable); }, "v@:@?");
+    local.method("deleteSavedGamesWithName:completionHandler:", [](Ctx& x) { completeLater(x, arg(x, 1), 0, GKErrorUbiquityContainerUnavailable); }, "v@:@@?");
+    for (const char* sel : {"saveGameData:withName:completionHandler:", "resolveConflictingSavedGames:withData:completionHandler:"})   // the block is on the stack
+        local.method(sel, [](Ctx& x) { completeLater(x, x.mem.read<uint32_t>(x.cpu.r[CPU::kSP]), 1, GKErrorUbiquityContainerUnavailable); }, "v@:@@@?");
     local.method("generateIdentityVerificationSignatureWithCompletionHandler:", [](Ctx& x) {   // (url, signature, salt, uint64 time, error)
         completeLater(x, arg(x, 0), 5, GKErrorCommunicationsFailure);
     }, "v@:@?");
@@ -399,17 +428,22 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
     score.method("formattedValue", [](Ctx& x) { ret(x, makeString(x, grouped(SD(x, x.cpu.r[0]).value))); });
     score.method("playerID", [](Ctx& x) { ret(x, state(x).signedIn ? makeString(x, kPlayerId) : 0); });
     score.method("player", [](Ctx& x) { ret(x, state(x).signedIn ? localPlayer(x) : 0); });
-    score.method("reportScoreWithCompletionHandler:", [](Ctx& x) { reportAll<keepScore>(x, {x.cpu.r[0]}, arg(x, 0)); }, "v@:@?");
+    score.method("reportScoreWithCompletionHandler:", [](Ctx& x) { reportScores(x, {x.cpu.r[0]}, arg(x, 0)); }, "v@:@?");
+    supportMethod(p, score, "GKScore", "issueChallengeToPlayers:message:", [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:@@");
     const auto items = [](Ctx& x) { return arg(x, 0) ? Foundation::arrayItems(x, arg(x, 0)) : std::vector<id>{}; };
-    score.classMethod("reportScores:withCompletionHandler:", [items](Ctx& x) { reportAll<keepScore>(x, items(x), arg(x, 1)); }, "v@:@@?");
+    score.classMethod("reportScores:withCompletionHandler:", [items](Ctx& x) { reportScores(x, items(x), arg(x, 1)); }, "v@:@@?");
     // With challenges to friends, of whom there are none. The block is on the stack.
     for (const char* name : {"reportScores:withEligibleChallenges:withCompletionHandler:", "reportLeaderboardScores:withEligibleChallenges:withCompletionHandler:"})
-        score.classMethod(name, [items](Ctx& x) { reportAll<keepScore>(x, items(x), x.mem.read<uint32_t>(x.cpu.r[CPU::kSP])); }, "v@:@@@?");
+        score.classMethod(name, [items](Ctx& x) { reportScores(x, items(x), x.mem.read<uint32_t>(x.cpu.r[CPU::kSP])); }, "v@:@@@?");
 
     ObjC::ClassBuilder ach = r.defineClass("GKAchievement", "NSObject");
     lenient(p, r, ach.cls(), true);
     // A local object holding what the game sets, as on a device that isn't signed in.
     ach.m<&achievement_init>("initWithIdentifier:", "@@:@");
+    ach.m<&achievement_init>("initWithIdentifier:forPlayer:", "@@:@@");   // there is only the one player
+    supportMethod(p, ach, "GKAchievement", "issueChallengeToPlayers:message:", [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:@@");
+    for (const char* sel : {"selectChallengeablePlayerIDs:withCompletionHandler:", "selectChallengeablePlayers:withCompletionHandler:"})
+        ach.method(sel, [](Ctx& x) { answer(x, arg(x, 1), [](Ctx& y) { return Words{Foundation::makeArray(y, {}), 0}; }); }, "v@:@@?");
     ach.method("identifier", [](Ctx& x) { ret(x, AD(x, x.cpu.r[0]).identifier); }, "@@:");
     ach.method("setIdentifier:", [](Ctx& x) { achievement_init(x, x.cpu.r[0], 0, x.cpu.r[2]); }, "v@:@");
     ach.method("percentComplete", [](Ctx& x) {   // double, returned in r0:r1 (softfp)
@@ -433,7 +467,7 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
         setObject(x, AD(x, self).identifier, 0);
         ObjC::rt(x).disposeInstance(x.cpu, self);
     }, "v@:");
-    ach.method("reportAchievementWithCompletionHandler:", [](Ctx& x) { reportAll<keepAchievement>(x, {x.cpu.r[0]}, arg(x, 0)); }, "v@:@?");
+    ach.method("reportAchievementWithCompletionHandler:", [](Ctx& x) { reportAchievements(x, {x.cpu.r[0]}, arg(x, 0)); }, "v@:@?");
     ach.classMethod("loadAchievementsWithCompletionHandler:", [](Ctx& x) {
         if (!kept(x)) return completeLater(x, arg(x, 0), 1, GKErrorNotAuthenticated);
         answer(x, arg(x, 0), [](Ctx& y) {
@@ -449,12 +483,11 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
         });
     }, "v@:@?");
     ach.classMethod("resetAchievementsWithCompletionHandler:", [](Ctx& x) {
-        if (Trophies* of = kept(x)) of->startOver();
-        reportAll<keepAchievement>(x, {}, arg(x, 0));
+        report(x, arg(x, 0), [](Trophies& of) { return of.startOver(); });
     }, "v@:@?");
-    ach.classMethod("reportAchievements:withCompletionHandler:", [items](Ctx& x) { reportAll<keepAchievement>(x, items(x), arg(x, 1)); }, "v@:@@?");
+    ach.classMethod("reportAchievements:withCompletionHandler:", [items](Ctx& x) { reportAchievements(x, items(x), arg(x, 1)); }, "v@:@@?");
     ach.classMethod("reportAchievements:withEligibleChallenges:withCompletionHandler:", [items](Ctx& x) {
-        reportAll<keepAchievement>(x, items(x), x.mem.read<uint32_t>(x.cpu.r[CPU::kSP]));
+        reportAchievements(x, items(x), x.mem.read<uint32_t>(x.cpu.r[CPU::kSP]));
     }, "v@:@@@?");
 
     // Apple's servers had the titles, pictures and points of all achievements. Here only the ones the game has reported are
@@ -480,7 +513,8 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
     for (const char* name : {"title", "achievedDescription", "unachievedDescription"})
         desc.method(name, [](Ctx& x) { ret(x, makeString(x, ObjC::rt(x).host<DescriptionData>(x.cpu.r[0]).title)); });
     for (const char* name : {"maximumPoints", "isHidden", "isReplayable"}) desc.method(name, [](Ctx& x) { ret(x, 0); }, "i@:");
-    desc.method("image", [](Ctx& x) { ret(x, 0); });
+    for (const char* name : {"image", "groupIdentifier"}) desc.method(name, [](Ctx& x) { ret(x, 0); });
+    for (const char* name : {"incompleteAchievementImage", "placeholderCompletedAchievementImage"}) desc.classMethod(name, [](Ctx& x) { ret(x, 0); });
     desc.method("loadImageWithCompletionHandler:", [](Ctx& x) { completeLater(x, arg(x, 0), 1, GKErrorUnknown); }, "v@:@?");
 
     ObjC::ClassBuilder board = r.defineClass("GKLeaderboard", "NSObject");
@@ -492,6 +526,10 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
         const auto& d = BD(x, x.cpu.r[0]);
         ret(x, d.category && state(x).trophies ? makeString(x, state(x).trophies->boardName(utf8(x, d.category))) : 0);
     });
+    board.method("initWithPlayers:", [](Ctx& x) { BD(x, x.cpu.r[0]).withPlayer = arg(x, 0) && !Foundation::arrayItems(x, arg(x, 0)).empty(); }, "@@:@");   // the only one a game can have
+    board.method("groupIdentifier", [](Ctx& x) { ret(x, BD(x, x.cpu.r[0]).group); });
+    board.method("setGroupIdentifier:", [](Ctx& x) { setObject(x, BD(x, x.cpu.r[0]).group, arg(x, 0), true); }, "v@:@");
+    board.method("loadImageWithCompletionHandler:", [](Ctx& x) { completeLater(x, arg(x, 0), 1, GKErrorUnknown); }, "v@:@?");
     board.method("scores", [](Ctx& x) { ret(x, BD(x, x.cpu.r[0]).scores); });
     board.method("localPlayerScore", [](Ctx& x) { ret(x, BD(x, x.cpu.r[0]).own); });
     board.method("maxRange", [](Ctx& x) { const id own = BD(x, x.cpu.r[0]).own; ret(x, own ? 1 : 0); }, "I@:");
@@ -526,7 +564,7 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
             return Words{Foundation::makeArray(y, all), 0};
         });
     }, "v@:@?");
-    board.classMethod("setDefaultLeaderboard:withCompletionHandler:", [](Ctx& x) { reportAll<keepScore>(x, {}, arg(x, 1)); }, "v@:@@?");
+    board.classMethod("setDefaultLeaderboard:withCompletionHandler:", [](Ctx& x) { setDefaultBoard(x, arg(x, 0), arg(x, 1)); }, "v@:@@?");
 
     // A notice in the style of Game Center, which the game words itself.
     ObjC::ClassBuilder banner = r.defineClass("GKNotificationBanner", "NSObject");
@@ -559,12 +597,35 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
     matchmaker.method("queryActivityWithCompletionHandler:", nobodyThere(0, 1), "v@:@?");
     matchmaker.method("addPlayersToMatch:matchRequest:completionHandler:", nobodyThere(2, 0), "v@:@@@?");
     supportMethod(p, matchmaker, "GKMatchmaker", "cancel", [](Ctx&) {}, SupportStatus::Real, "Every search was already answered with \"nobody is there\"", "v@:");
+    for (const char* sel : {"stopBrowsingForNearbyPlayers", "cancelPendingInviteToPlayer:", "finishMatchmakingForMatch:"})
+        supportMethod(p, matchmaker, "GKMatchmaker", sel, [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:@");
+    for (const char* sel : {"startBrowsingForNearbyPlayersWithReachableHandler:", "startBrowsingForNearbyPlayersWithHandler:"})
+        supportMethod(p, matchmaker, "GKMatchmaker", sel, [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:@?");
+    matchmaker.method("matchForInvite:completionHandler:", nobodyThere(1, 1), "v@:@@?");
+    matchmaker.method("inviteHandler", [](Ctx& x) { ret(x, state(x).inviteHandler); });
+    matchmaker.method("setInviteHandler:", [](Ctx& x) {
+        const uint32_t old = std::exchange(state(x).inviteHandler, arg(x, 0) ? ObjC::blockCopy(x, arg(x, 0)) : 0);
+        if (old) ObjC::blockRelease(x, old);
+    }, "v@:@?");
     ObjC::ClassBuilder turns = r.defineClass("GKTurnBasedMatch", "NSObject");
     lenient(p, r, turns.cls(), true);
     turns.classMethod("loadMatchesWithCompletionHandler:", nobodyThere(0, 1), "v@:@?");
     turns.classMethod("loadMatchWithID:withCompletionHandler:", nobodyThere(1, 1), "v@:@@?");
     turns.classMethod("findMatchForRequest:withCompletionHandler:", nobodyThere(1, 1), "v@:@@?");
 
+    // What a game can set on a screen before it opens it, and read back.
+    const auto text = [](ObjC::ClassBuilder& c, const std::string& name, const std::string& setter, std::string ScreenData::*what) {
+        c.method(name, [what](Ctx& x) { const std::string& s = SC(x, x.cpu.r[0]).*what; ret(x, s.empty() ? 0 : makeString(x, s)); });
+        c.method(setter, [what](Ctx& x) { SC(x, x.cpu.r[0]).*what = arg(x, 0) ? utf8(x, arg(x, 0)) : ""; }, "v@:@");
+    };
+    const auto number = [](ObjC::ClassBuilder& c, const std::string& name, const std::string& setter, int32_t ScreenData::*what) {
+        c.method(name, [what](Ctx& x) { ret(x, uint32_t(SC(x, x.cpu.r[0]).*what)); }, "i@:");
+        c.method(setter, [what](Ctx& x) { SC(x, x.cpu.r[0]).*what = int32_t(arg(x, 0)); }, "v@:i");
+    };
+    const auto yesNo = [](ObjC::ClassBuilder& c, const std::string& name, const std::string& setter, bool ScreenData::*what) {
+        c.method(name, [what](Ctx& x) { ret(x, SC(x, x.cpu.r[0]).*what); }, "c@:");
+        c.method(setter, [what](Ctx& x) { SC(x, x.cpu.r[0]).*what = (arg(x, 0) & 0xFF) != 0; }, "v@:c");
+    };
     struct Screen { const char *cls, *delegate, *setDelegate, *finish, *title; Shows shows; };
     for (const Screen& s : {
              Screen{"GKLeaderboardViewController", "leaderboardDelegate", "setLeaderboardDelegate:", "leaderboardViewControllerDidFinish:", "High scores", Shows::Scores},
@@ -579,7 +640,9 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
         c.method(s.setDelegate, [](Ctx& x) { SC(x, x.cpu.r[0]).delegate = arg(x, 0); }, "v@:@");
         c.method("loadView", [title = s.title, shows = s.shows](Ctx& x) {
             const id self = x.cpu.r[0];
-            SC(x, self).rows = rowsFor(x, shows);
+            const auto& asked = SC(x, self);
+            const Shows now = shows != Shows::Both ? shows : asked.state == 0 ? Shows::Scores : asked.state == 1 ? Shows::Achievements : Shows::Both;
+            SC(x, self).rows = rowsFor(x, now, asked.board);
             showList(x, self, title);
         }, "v@:");
         c.method("shouldAutorotateToInterfaceOrientation:", [](Ctx& x) { ret(x, 1); }, "c@:i");   // whichever way the game is held
@@ -591,9 +654,41 @@ void registerGameKit(Process& p, ObjC::Runtime& r) {
             if (delegate && r.respondsTo(delegate, r.sel(finish))) r.send(x.cpu, delegate, r.sel(finish), {self});
             else r.send(x.cpu, self, "dismissModalViewControllerAnimated:", {1});   // nobody else would close it
         }, "v@:@");
-        if (s.shows == Shows::Nobody)
-            for (const char* init : {"initWithMatchRequest:", "initWithInvite:"})
-                c.method(init, [](Ctx& x) { ret(x, uint32_t(ObjC::rt(x).send(x.cpu, x.cpu.r[0], ObjC::rt(x).selInit))); }, "@@:@");
+        const std::string cls = s.cls;
+        if (cls == "GKLeaderboardViewController") {
+            text(c, "category", "setCategory:", &ScreenData::board);
+            number(c, "timeScope", "setTimeScope:", &ScreenData::timeScope);
+        } else if (cls == "GKGameCenterViewController") {
+            text(c, "leaderboardCategory", "setLeaderboardCategory:", &ScreenData::board);
+            text(c, "leaderboardIdentifier", "setLeaderboardIdentifier:", &ScreenData::board);
+            number(c, "leaderboardTimeScope", "setLeaderboardTimeScope:", &ScreenData::timeScope);
+            number(c, "viewState", "setViewState:", &ScreenData::state);
+        } else if (cls == "GKFriendRequestComposeViewController") {
+            c.classMethod("maxNumberOfRecipients", [](Ctx& x) { ret(x, 0); }, "I@:");
+            text(c, "message", "setMessage:", &ScreenData::message);
+            for (const char* sel : {"addRecipientsWithPlayerIDs:", "addRecipientsWithEmailAddresses:", "addRecipientPlayers:"})
+                supportMethod(p, c, cls, sel, [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:@");
+        } else if (s.shows == Shows::Nobody) {   // both kinds of match
+            text(c, "defaultInvitationMessage", "setDefaultInvitationMessage:", &ScreenData::message);
+            yesNo(c, "isHosted", "setHosted:", &ScreenData::hosted);
+            yesNo(c, "showExistingMatches", "setShowExistingMatches:", &ScreenData::running);
+            for (const char* sel : {"addPlayersToMatch:", "setHostedPlayerReady:"})
+                supportMethod(p, c, cls, sel, [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:@");
+            for (const char* sel : {"setHostedPlayer:connected:", "setHostedPlayer:didConnect:"})
+                supportMethod(p, c, cls, sel, [](Ctx&) {}, SupportStatus::Real, kNobody, "v@:@c");
+            for (const std::string init : {"initWithMatchRequest:", "initWithInvite:"})
+                c.method(init, [isRequest = init == "initWithMatchRequest:"](Ctx& x) {
+                    const id given = arg(x, 0), self = id(ObjC::rt(x).send(x.cpu, x.cpu.r[0], ObjC::rt(x).selInit));
+                    if (self && isRequest) setObject(x, SC(x, self).request, given);
+                    ret(x, self);
+                }, "@@:@");
+            c.method("matchRequest", [](Ctx& x) { ret(x, SC(x, x.cpu.r[0]).request); });
+            c.method("dealloc", [](Ctx& x) {
+                const id self = x.cpu.r[0];
+                setObject(x, SC(x, self).request, 0);
+                ObjC::rt(x).sendSuper(x.cpu, self, ObjC::rt(x).getClass("UIViewController"), ObjC::rt(x).sel("dealloc"));
+            }, "v@:");
+        }
     }
     for (const char* name : {"GKMatchRequest", "GKMatch", "GKInvite", "GKSession", "GKPeerPickerController"})
         lenient(p, r, r.defineClass(name, "NSObject").cls());

@@ -93,6 +93,9 @@ int64_t guestWallNowNs();
 // How far the guest's date is from the host's, and setting it ("Time machine", ProcessConfig::clockShiftSeconds).
 int64_t guestWallShiftNs();
 void setGuestWallShiftNs(int64_t shift);
+// How many seconds `day` is from `now` (since 1970, in this machine's time zone): "2011-12-24", at the time of day that it
+// is now, or "2011-12-24T18:00". Nothing if that is no day, or one that the clock above can't show.
+std::optional<int64_t> secondsToDay(const std::string& day, int64_t now);
 
 class Session {
 public:

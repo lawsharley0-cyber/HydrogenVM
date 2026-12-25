@@ -5,7 +5,8 @@ import Foundation
 /// for it: whatever isn't there yet is copied the next time.
 ///
 /// Another phone can use the same folder. So this only ever deletes what this phone put there itself: the copy of an
-/// automatic backup, once that backup has made room for a newer one here.
+/// automatic backup, once that backup has made room for a newer one here. And what the player deletes there stays deleted:
+/// each backup is copied once, until the player picks a folder again.
 struct BackupCopies: Sendable {
     /// What was copied, by the name of the backup's own folder. Kept outside the chosen folder.
     let record: URL
@@ -46,11 +47,11 @@ struct BackupCopies: Sendable {
             for (player, save) in game.saves {
                 for backup in SaveBackup.all(of: save) {
                     let key = backup.url.lastPathComponent, automatic = backup.url.deletingLastPathComponent().path == save.automatic.path
-                    let place = [Self.fileName(game.name), player.map(Self.fileName)].compactMap { $0 }.joined(separator: "/")
+                    let place = [Self.fileName(game.name), player.map { Self.fileName($0) }].compactMap { $0 }.joined(separator: "/")
                     here.insert(key)
                     if automatic { rooms.insert(place) }
                     if record.copies[key] != nil { continue }
-                    let file = place + "/" + Self.fileName(key) + ".zip"
+                    let file = place + "/" + Self.fileName(key, keepingEnd: 32) + ".zip"   // the time and the random part, which tell two backups apart
                     do {
                         // A backup can go while this runs: it was only just looked up.
                         try SaveSnapshotStore.working.withLock {
@@ -81,9 +82,14 @@ struct BackupCopies: Sendable {
     /// Starts over with nothing copied, as when the player stops using the folder. What is in it stays.
     func forget() { try? FileManager.default.removeItem(at: record) }
 
-    /// A name that every file system takes.
-    static func fileName(_ name: String) -> String {
-        let clean = String(name.map { "/\\:*?\"<>|\0".contains($0) || $0.isNewline ? "-" : $0 }).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        return clean.isEmpty ? "Game" : String(clean.prefix(100))
+    /// A name that every file system takes. If it is too long, the middle goes and the last `keepingEnd` characters stay.
+    /// Most take 255 bytes, and letters of many languages are three each.
+    static func fileName(_ name: String, keepingEnd: Int = 0) -> String {
+        let edges = CharacterSet(charactersIn: ". ")
+        let clean = String(name.map { "/\\:*?\"<>|\0".contains($0) || $0.isNewline ? "-" : $0 }).trimmingCharacters(in: edges)
+        let end = clean.suffix(keepingEnd)
+        var start = clean.dropLast(keepingEnd).prefix(100 - end.count)
+        while start.utf8.count + end.utf8.count > 200, !start.isEmpty { start.removeLast() }
+        return clean.isEmpty ? "Game" : String(start + end).trimmingCharacters(in: edges)
     }
 }

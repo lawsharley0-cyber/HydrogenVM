@@ -1047,10 +1047,14 @@ void registerJavaUi(Jni& j) {
             }
         }
         if (const int from = int(int32_t(a[1])); from >= 0 && size_t(from) < v.pattern.size()) v.repeatFrom = from;
-        // Only pauses, or nothing at all: Android has nothing to play either.
-        bool buzzes = false;
-        for (size_t i = 1; i < v.pattern.size(); i += 2) buzzes = buzzes || v.pattern[i];
-        if (buzzes) x.proc.vibrate(v);
+        // Android plays a pattern of pauses too, as silence in place of whatever buzzed before. One without any length,
+        // it doesn't play at all.
+        bool buzzes = false, lasts = false;
+        for (size_t i = 0; i < v.pattern.size(); ++i) {
+            lasts = lasts || v.pattern[i];
+            buzzes = buzzes || (i % 2 && v.pattern[i]);
+        }
+        if (lasts) x.proc.vibrate(buzzes ? v : Vibration{});
         return JValue(0);
     });
     j.method("android/os/Vibrator", "cancel", "()V", [](Jni&, Ctx& x, jobject, const auto&) { x.proc.vibrate({}); return JValue(0); });

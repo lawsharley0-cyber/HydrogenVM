@@ -1077,7 +1077,7 @@ int32_t vc_fade(Ctx&, id, SEL) { return 1; }   // UIStatusBarAnimationFade
 id vc_nil(Ctx&, id, SEL) { return 0; }
 void vc_setInt(Ctx& x, id self, SEL, int32_t v) { VC(x, self).modalStyle = v; }
 void vc_popoverSize(Ctx& x, GuestPtr ret, id self, SEL) { CG::writeStruct(x, ret, VC(x, self).popoverSize); }
-void vc_setPopoverSize(Ctx& x, id self, SEL, CGSize s) { VC(x, self).popoverSize = s; }
+void vc_setPopoverSize(Ctx& x, id self, SEL, CGSize s) { VC(x, self).popoverSize = s; popoverSizeChanged(x, self); }
 bool vc_modalInPopover(Ctx& x, id self, SEL) { return VC(x, self).modalInPopover; }
 void vc_setModalInPopover(Ctx& x, id self, SEL, bool b) { VC(x, self).modalInPopover = b; }
 

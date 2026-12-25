@@ -3,6 +3,7 @@
 #include "ElfLoader.hpp"
 #include "MachO.hpp"
 #include "Zip.hpp"
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -134,12 +135,15 @@ size_t installApp(const std::string& staging, const std::string& container, cons
         return all;
     };
     fs::create_directories(container);
-    // A link that the app made to another folder of its data is as good as a folder. One to anywhere else is not followed.
+    // A link that the app made to another folder of its own is as good as a folder. One to anywhere else is not followed: to
+    // another app, or to the player's backups or the program in this one.
     const auto isFolder = [home = fs::canonical(container)](const fs::path& place) {
         if (!fs::is_symlink(place)) return fs::is_directory(place);
         std::error_code ec;
-        const std::string to = fs::canonical(place, ec).lexically_relative(home).string() + "/";
-        return (to.starts_with("Documents/") || to.starts_with("Library/")) && fs::is_directory(place, ec);
+        const std::string to = fs::canonical(place, ec).lexically_relative(home).string();
+        std::string top = to.substr(0, to.find('/'));
+        for (char& c : top) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return !top.empty() && top[0] != '.' && !top.ends_with(".app") && top != "savebackups" && fs::is_directory(place, ec);
     };
     const auto isProgram = [&](const fs::path& entry) { return entry.filename() == appName || (entry.extension() == ".app" && fs::is_directory(entry)); };
     size_t files = 0;

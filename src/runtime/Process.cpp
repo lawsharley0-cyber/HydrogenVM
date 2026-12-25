@@ -174,7 +174,12 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     phoneLanguage_ = Loader::phoneLanguage(cfg_.language);
     // Before a recording, which notes the date. A replay brings the date it was recorded with.
     if (!cfg_.replayPath.empty()) cfg_.clockShiftSeconds = 0;
-    if (cfg_.clockShiftSeconds) setGuestWallShiftNs(cfg_.clockShiftSeconds * 1'000'000'000LL);
+    // Back to today if anything from here on fails: without a game there is no destructor that does it.
+    struct Today { bool needed = false; ~Today() { if (needed) setGuestWallShiftNs(0); } } today;
+    if (cfg_.clockShiftSeconds) {
+        setGuestWallShiftNs(cfg_.clockShiftSeconds * 1'000'000'000LL);
+        today.needed = true;
+    }
     if (!cfg_.replayPath.empty()) session_.startReplay(cfg_.replayPath);
     else if (!cfg_.recordPath.empty()) {
         std::string app = cfg_.bundlePath;
@@ -267,6 +272,7 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
         const size_t n = engine_->loadBlockCache(fenced(cfg_.blockCachePath));
         if (n) logf(LogLevel::Info, "BlockCache: loaded %zu cached blocks from %s", n, cfg_.blockCachePath.c_str());
     }
+    today.needed = false;
 }
 
 Process::~Process() {

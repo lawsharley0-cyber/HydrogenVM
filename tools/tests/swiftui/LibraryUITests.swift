@@ -63,7 +63,9 @@ final class LibraryUITests: XCTestCase {
 
     func testEveryPlayerHasASaveOfTheirOwn() {
         openGame("Sky Racer")
-        XCTAssertTrue(app.buttons["game-files"].label.contains("Saved"), app.buttons["game-files"].label)
+        // The page looks for the time in the save's files, which takes a moment.
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Saved'"), object: app.buttons["game-files"])
+        XCTAssertEqual(XCTWaiter().wait(for: [saved], timeout: 5), .completed, app.buttons["game-files"].label)
         app.buttons["game-players"].tap()
         XCTAssertTrue(app.buttons["players-new"].waitForExistence(timeout: 5))
         app.buttons["players-new"].tap()

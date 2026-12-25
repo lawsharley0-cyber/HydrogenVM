@@ -147,6 +147,39 @@ struct SavesTests {
         try put("late 2", sav)
         try last.restore(to: late)
         check(text(sav) == "late" && text(late.home.appendingPathComponent("Library/Caches/c.dat")) == "cache", "and stay when it is put back")
+
+        // The caches themselves are elsewhere, and so is a folder that the save and the caches share.
+        let cached = game("moved caches"), place = cached.home, big = place.appendingPathComponent("Data/caches/c.dat"), shared = place.appendingPathComponent("Data/shared/s.sav")
+        try put("save", place.appendingPathComponent("Documents/a.sav"))
+        try put("cache", big)
+        try put("shared", shared)
+        try link(place.appendingPathComponent("Library/Caches"), to: "../Data/caches")
+        try link(place.appendingPathComponent("Documents/shared"), to: "../Data/shared")
+        try link(big.deletingLastPathComponent().appendingPathComponent("shared"), to: "../shared")
+        let pictures = place.appendingPathComponent("Data/pictures/p.dat")
+        try put("picture", pictures)
+        try link(big.deletingLastPathComponent().appendingPathComponent("pictures"), to: "../pictures")
+        let small = try SaveBackup.automatic(of: cached)!
+        check(!all(small.url).keys.contains { $0.hasPrefix("Data/caches/") || $0.hasPrefix("Data/pictures") } && text(small.url.appendingPathComponent("Data/shared/s.sav")) == "shared", "moved caches are in no automatic backup, but what the save links to is")
+        try put("a cache that is longer now", big)
+        try put("a picture that is longer now", pictures)
+        check(try SaveBackup.automatic(of: cached) == nil, "nor do they ask for a new one")
+        try put("save 2", place.appendingPathComponent("Documents/a.sav"))
+        try put("shared 2", shared)
+        try small.restore(to: cached)
+        check(text(place.appendingPathComponent("Documents/a.sav")) == "save" && text(shared) == "shared" && text(place.appendingPathComponent("Library/Caches/c.dat")) == "a cache that is longer now"
+              && text(place.appendingPathComponent("Library/Caches/pictures/p.dat")) == "a picture that is longer now",
+              "and a restore leaves them where they are")
+        // The same for an Android game's data, which no backup has.
+        let packs = game("moved packs"), pack = packs.home.appendingPathComponent("Data/packs/one.obb")
+        try put("save", packs.home.appendingPathComponent("Documents/a.sav"))
+        try fm.createDirectory(at: packs.home.appendingPathComponent("Library"), withIntermediateDirectories: true)
+        try put("pack", pack)
+        try link(packs.home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x"), to: "../../../../../Data/packs")
+        let full = try SaveBackup.create(of: packs)
+        check(!all(full.url).keys.contains { $0.hasPrefix("Data") }, "game data that the game moved is in no backup")
+        try full.restore(to: packs)
+        check(text(pack) == "pack" && text(packs.home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/one.obb")) == "pack", "and a restore leaves that where it is, too")
     }
 
     // MARK: "Saved 2 minutes ago"
@@ -223,8 +256,8 @@ struct SavesTests {
         try store.delete(store.all[3])
         check(store.current.isFirst && store.all.count == 3, "after the one that was next is deleted, the first is")
 
-        PlayerSaves.started(ben.save)
-        PlayerSaves.started(ben.save)
+        try store.choose(ben)
+        check(store.startCurrent().save == ben.save && PlayerSaves.started(ben.save), "the game starts with who is next")
         PlayerSaves.ended(ben.save)
         check(trouble { try store.delete(ben) } as? PlayerSaves.Trouble == .playing("Ben") && isThere(ben.save.home), "one that is played stays")
         PlayerSaves.ended(ben.save)
@@ -232,6 +265,12 @@ struct SavesTests {
         try store.delete(ben)
         check(store.all.map(\.name) == ["Me", "Anna"] && !isThere(ben.save.home) && all(first.home) == before, "the others can go")
         check(try fm.contentsOfDirectory(atPath: store.folder.path).allSatisfy { !$0.hasPrefix(".") }, "and leave nothing behind")
+        check(!PlayerSaves.started(ben.save), "one that is gone can't be played any more")
+        // The new save can't be written down as the next one: a folder is in the way of that file.
+        let blocked = PlayerSaves(first: game("blocked"), folder: top.appendingPathComponent("blocked/kept/Saves"))
+        try put("x", blocked.folder.appendingPathComponent("first.json/x"))
+        check(trouble { try blocked.add("Zoe") } != nil && blocked.all.count == 1, "a save that can't be played next isn't there either")
+        check(try fm.contentsOfDirectory(atPath: blocked.folder.path) == ["first.json"], "nor half of it")
 
         // What is left when the app was closed in the middle, or a file can't be read.
         try put("half", store.folder.appendingPathComponent(".new-1/home/x"))
@@ -384,6 +423,8 @@ struct SavesTests {
         try fm.createDirectory(at: target.home, withIntermediateDirectories: true)
         try SavePackage.add(SavePackage.read(shared, for: label.id), to: target).backup.restore(to: target)
         check(text(target.home.appendingPathComponent("Library/a.sav")) == "far", "a Library that the game moved can be sent too")
+        try privateThings()
+        try oneFileElsewhere()
 
         // Backups that older versions shared: everything in one folder, no label.
         let older = try ZipWriter(url: shared)
@@ -392,6 +433,62 @@ struct SavesTests {
         let unlabelled = try SavePackage.read(shared, for: label.id)
         check(unlabelled.label == nil && unlabelled.files == 1 && unlabelled.name == "shared", "a backup from an older version can be opened, and the player is told that it has no label")
         check(try text(SavePackage.add(unlabelled, to: target).backup.url.appendingPathComponent("Documents/a.sav")) == "old", "it becomes a backup as well")
+    }
+
+    /// Accounts and cookies that the game keeps elsewhere, under a name that says nothing.
+    static func privateThings() throws {
+        let from = game("secrets"), to = game("secrets, received"), home = from.home, shared = top.appendingPathComponent("secrets.zip")
+        try put("progress", home.appendingPathComponent("Documents/a.sav"))
+        try put("cookie", home.appendingPathComponent("Data/one/c.dat"))
+        try put("key", home.appendingPathComponent("Data/two/k.plist"))
+        try put("deeper", home.appendingPathComponent("Data/three/d.dat"))
+        try put("one key", home.appendingPathComponent("Data/file.plist"))
+        try put("cookie 2", home.appendingPathComponent("Documents/jar/x.dat"))
+        try put("deepest", home.appendingPathComponent("Data/four/f.dat"))
+        try put("another key", home.appendingPathComponent("Data/five/k.plist"))
+        try put("in the Library", home.appendingPathComponent("Library/stuff/s.dat"))
+        try link(home.appendingPathComponent("Documents/Keychains"), to: "../Data/five")
+        try link(home.appendingPathComponent("Data/five/stuff"), to: "../../Library/stuff")
+        try link(home.appendingPathComponent("Library/stuff/far"), to: "../../Data/four")
+        try put("near", home.appendingPathComponent("Data/one more/n.sav"))
+        try fm.createDirectory(at: home.appendingPathComponent("Library"), withIntermediateDirectories: true)
+        try link(home.appendingPathComponent("Library/Cookies"), to: "../Data/one")
+        try link(home.appendingPathComponent("Library/Keychains"), to: "../Data/two")
+        try link(home.appendingPathComponent("Data/two/more"), to: "../three")
+        try link(home.appendingPathComponent("Library/hvm-keychain.plist"), to: "../Data/file.plist")
+        try link(home.appendingPathComponent("Data/two/jar"), to: "../../Documents/jar")
+        try link(home.appendingPathComponent("Documents/near"), to: "../Data/one more")
+        try link(home.appendingPathComponent("Documents/friendly name"), to: "../Data/one")
+        let backup = try SaveBackup.create(of: from)
+        try SavePackage.write(backup, of: label, .toShare, to: shared)
+        let names = try ZipReader(url: shared).entries.map(\.path)
+        check(names == ["save.json", "Data/one more/n.sav", "Documents/a.sav"], "accounts and cookies stay here, wherever the game keeps them (\(names))")
+        try fm.createDirectory(at: to.home, withIntermediateDirectories: true)
+        try SavePackage.add(SavePackage.read(shared, for: label.id), to: to).backup.restore(to: to)
+        try put("new", to.home.appendingPathComponent("Library/Cookies/new.dat"))
+        check(text(to.home.appendingPathComponent("Data/one/new.dat")) == "new" && text(to.home.appendingPathComponent("Documents/near/n.sav")) == "near", "the folders for them are there, for the game to fill again")
+        try SavePackage.write(backup, of: label, .mine, to: shared)
+        check(try ZipReader(url: shared).entries.count == 11, "and the player's own copy has everything")
+    }
+
+    /// A save that is a single file in the game's home, and one that is only folders so far.
+    static func oneFileElsewhere() throws {
+        let from = game("one file"), to = game("one file, received"), shared = top.appendingPathComponent("one file.zip")
+        try put("all of it", from.home.appendingPathComponent("game.sav"))
+        try link(from.home.appendingPathComponent("Documents/game.sav"), to: "../game.sav")
+        try fm.createDirectory(at: from.home.appendingPathComponent("Library"), withIntermediateDirectories: true)
+        try SavePackage.write(SaveBackup.create(of: from), of: label, .toShare, to: shared)
+        try fm.createDirectory(at: to.home, withIntermediateDirectories: true)
+        let incoming = try SavePackage.read(shared, for: label.id)
+        try SavePackage.add(incoming, to: to).backup.restore(to: to)
+        check(incoming.files == 1 && text(to.home.appendingPathComponent("Documents/game.sav")) == "all of it", "a save that is one file right in the game's folder can be sent")
+
+        let empty = game("only folders"), other = game("only folders, received")
+        for folder in ["Documents/slots", "Library"] { try fm.createDirectory(at: empty.home.appendingPathComponent(folder), withIntermediateDirectories: true) }
+        try SavePackage.write(SaveBackup.create(of: empty), of: label, .mine, to: shared)
+        try put("mine", other.home.appendingPathComponent("Documents/a.sav"))
+        try SavePackage.add(SavePackage.read(shared, for: label.id), to: other).backup.restore(to: other)
+        check(isThere(other.home.appendingPathComponent("Documents/slots")) && !isThere(other.home.appendingPathComponent("Documents/a.sav")), "a save without a file yet can be opened again too")
     }
 
     // MARK: A save is a stranger's file
@@ -501,5 +598,16 @@ struct SavesTests {
         check(try store.copy(games, to: folder, name: "one") == 1 && store.waiting(games, in: "two") == 1, "a folder that is chosen later has nothing yet")
         check(try store.copy(games, to: top.appendingPathComponent("stick"), name: "two") == 1 && ModStoreFiles(top.appendingPathComponent("stick")).count == 1, "and gets everything")
         check(BackupCopies.fileName(" ..") == "Game" && BackupCopies.fileName("a:b/c\nd.") == "a-b-c-d", "names fit any file system")
+
+        // Long names, in letters of three bytes too. What tells two backups apart is at their end.
+        for name in [String(repeating: "Before the last boss ", count: 9), String(repeating: "最後のボスの前", count: 20)] {
+            let long = game("long " + name.prefix(3)), place = top.appendingPathComponent("long names " + name.prefix(3))
+            try put("1", long.home.appendingPathComponent("Documents/a.sav"))
+            for _ in 0..<2 { try SaveBackup.create(of: long, label: name) }
+            let own = BackupCopies(record: place.appendingPathExtension("json")), all = [BackupCopies.Game(id: "x", name: name + name, version: "1", saves: [(nil, long)])]
+            check(try own.copy(all, to: place, name: "long") == 2 && ModStoreFiles(place).count == 2, "two backups with the same long name are two files (\(ModStoreFiles(place)))")
+            check(try fm.contentsOfDirectory(atPath: place.path).allSatisfy { !$0.hasSuffix(" ") }, "in a folder that Windows can open too")
+            check(SaveBackup.all(of: long).allSatisfy { !$0.name.isEmpty && name.hasPrefix($0.name) }, "and the page shows as much of the name as fits")
+        }
     }
 }

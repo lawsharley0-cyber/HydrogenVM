@@ -111,7 +111,7 @@ static NSString *str(const std::string &s) {
     if ((self = [super init])) {
         _identifier = str(b.id);
         _name = [name copy];
-        _highest = b.highest; _lowest = b.lowest; _latest = b.latest; _count = b.count;
+        _highest = b.highest.value; _lowest = b.lowest; _latest = b.latest; _count = b.count;
         _latestDate = [NSDate dateWithTimeIntervalSinceReferenceDate:b.latestAt];
     }
     return self;

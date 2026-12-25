@@ -360,6 +360,8 @@ void registerAVWriter(Process& p, ObjC::Runtime& r);
 void registerOpenGLES(Process& p, ObjC::Runtime& r);
 void registerUIWidgets(Process& p, ObjC::Runtime& r);
 void registerPopover(Process& p, ObjC::Runtime& r);
+void popoverSizeChanged(Ctx& x, id controller);   // what is shown in a popover asks for another size now, or another page took its place
+void popoverPhotoChosen(Ctx& x, id picker);       // the player is done with a photo picker, which may have been in one
 // The view that shows a bar button item (0: it is in no bar) and the item's place in it.
 id barItemView(Ctx& x, id item, G::Rect& place);
 void registerGameKit(Process& p, ObjC::Runtime& r);

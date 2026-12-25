@@ -174,17 +174,9 @@ int hvmRunMain(int argc, char** argv) {
         // The player's choices on a game's page: --date 2011-12-24[T18:00], --language de, --ipad, --vibration,
         // --trophies <file>.
         else if (!std::strcmp(argv[i], "--date") && i + 1 < argc) {
-            std::tm day{};
-            day.tm_isdst = -1;
-            const std::time_t now = std::time(nullptr);
-            std::tm today{};
-            ::localtime_r(&now, &today);
-            day.tm_hour = today.tm_hour; day.tm_min = today.tm_min; day.tm_sec = today.tm_sec;
-            if (std::sscanf(argv[++i], "%d-%d-%dT%d:%d", &day.tm_year, &day.tm_mon, &day.tm_mday, &day.tm_hour, &day.tm_min) < 3) {
-                std::fprintf(stderr, "--date requires a day such as 2011-12-24 or 2011-12-24T18:00\n"); return 2;
-            }
-            day.tm_year -= 1900; day.tm_mon -= 1;
-            cfg.clockShiftSeconds = int64_t(std::mktime(&day)) - int64_t(now);
+            const auto away = Runtime::secondsToDay(argv[++i], int64_t(std::time(nullptr)));
+            if (!away) { std::fprintf(stderr, "--date requires a day such as 2011-12-24 or 2011-12-24T18:00, not \"%s\"\n", argv[i]); return 2; }
+            cfg.clockShiftSeconds = *away;
         }
         else if (!std::strcmp(argv[i], "--language") && i + 1 < argc) cfg.language = argv[++i];
         else if (!std::strcmp(argv[i], "--ipad")) cfg.tabletVersion = true;

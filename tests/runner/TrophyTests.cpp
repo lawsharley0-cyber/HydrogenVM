@@ -119,42 +119,45 @@ struct Game {
 
 // ------------------------------------------------------------------------ the file ---
 
+// One achievement on its own, as most games report them: whether it is complete for the first time.
+bool complete(Trophies& t, const std::string& id, double percent) {
+    std::vector<std::string> first;
+    return t.achieve({{id, percent}}, &first) && first == std::vector<std::string>{id};
+}
+
 void store(const Check& check) {
     Folder dir("store");
     const std::string file = dir.file("deeper/trophies.plist");
     {
         Trophies t(file, "com.maker.game");
         check(t.achievements().empty() && t.boards().empty() && !fs::exists(file), "trophies: nothing is written before the game reports something");
-        check(!t.achieve("first", 40) && !t.achieve("first", 10) && t.achieve("first", 250) && !t.achieve("first", 100) && !t.achieve("", 100) && !t.achieve("nan", NAN),
+        check(!complete(t, "first", 40) && !complete(t, "first", 10) && complete(t, "first", 250) && !complete(t, "first", 100) && !complete(t, "", 100) && !complete(t, "nan", NAN),
               "trophies: progress only grows, and an achievement is complete for the first time only once");
         const double full = t.achievements()[0].percent;
-        t.achieve("slow", 40);
-        t.achieve("slow", 10);
+        t.achieve({{"slow", 40}, {"slow", 10}});
         check(full == 100 && t.achievements().size() == 3 && t.achievements()[2].percent == 40, "trophies: 250% counts as 100%, and 10% after 40% changes nothing");
-        t.score("stars", 500, 7);
-        t.score("time", -3, 0);
-        t.score("stars", 9'000'000'000, 8);
-        t.score("stars", 20, 9);
-        t.score("stars", 30, 9);
+        t.score({{"stars", 500, 7}, {"time", -3, 0}, {"stars", 9'000'000'000, 8}});
+        t.score({{"stars", 20, 9}});
+        t.score({{"stars", 30, 9}});
     }
     Trophies again(file, "com.maker.game");
     const auto a = again.achievements();
     const auto b = again.boards();
     check(a.size() == 3 && a[0].id == "first" && a[0].percent == 100 && a[0].earned > 0 && a[1].percent == 0 && a[1].earned == 0 &&
-          b.size() == 2 && b[0].id == "stars" && b[0].highest == 9'000'000'000 && b[0].lowest == 20 && b[0].latest == 30 && b[0].context == 8 && b[0].count == 4 &&
-          b[1].highest == -3 && b[1].lowest == -3,
+          b.size() == 2 && b[0].id == "stars" && b[0].highest.value == 9'000'000'000 && b[0].lowest == 20 && b[0].latest == 30 && b[0].highest.context == 8 && b[0].count == 4 &&
+          b[1].highest.value == -3 && b[1].lowest == -3,
           "trophies: the next start of the game finds them all, with 64-bit scores and the board played last first");
     check(!fs::exists(file + ".new"), "trophies: no half-written file is left behind");
 
     again.startOver();
     Trophies fresh(file, "");
     check(fresh.achievements().size() == 1 && fresh.achievements()[0].percent == 0 && fresh.achievements()[0].earned == a[0].earned && fresh.boards().size() == 2 &&
-          !fresh.achieve("first", 100) && fresh.achievements()[0].earned == a[0].earned,
+          !complete(fresh, "first", 100) && fresh.achievements()[0].earned == a[0].earned,
           "trophies: a game that starts over keeps what the player has earned, and it isn't news a second time");
 
     std::ofstream(file, std::ios::binary) << "not a property list";
     Trophies damaged(file, "");
-    damaged.achieve("new", 100);
+    damaged.achieve({{"new", 100}});
     check(damaged.achievements().size() == 1 && contents(file + ".unreadable") == "not a property list" && Trophies(file, "").achievements().size() == 1,
           "trophies: an unreadable file is put aside instead of being overwritten");
 
@@ -163,6 +166,159 @@ void store(const Check& check) {
         "<string>a</string><key>percent</key><integer>900</integer></dict></array><key>scores</key><string>none</string></dict></plist>";
     const auto odd = Trophies(file, "").achievements();
     check(odd.size() == 1 && odd[0].id == "a" && odd[0].percent == 100, "trophies: odd entries in the file are left out or brought into range");
+}
+
+// What the best score of the last day and of the last week is, when the best of all is older.
+void weeks(const Check& check) {
+    Folder dir("weeks");
+    const std::string file = dir.file("t.plist");
+    const double now = Foundation::now();
+    using Plist::Value;
+    const auto score = [&](int64_t value, double daysAgo) {
+        auto v = Value::makeDict();
+        v->set("value", Value::makeInt(value));
+        v->set("at", Value::makeDate(now - daysAgo * 86400));
+        return v;
+    };
+    auto board = Value::makeDict(), root = Value::makeDict();
+    board->set("id", Value::makeString("stars"));
+    for (const char* key : {"highest", "lowest", "latest"}) board->set(key, Value::makeInt(900));
+    board->set("highestAt", Value::makeDate(now - 30 * 86400));
+    board->set("latestAt", Value::makeDate(now - 0.5 * 86400));
+    auto recent = Value::makeArray(), scores = Value::makeArray();
+    recent->array = {score(700, 9), score(500, 3), score(200, 0.5)};
+    board->set("recent", recent);
+    scores->array = {board};
+    root->set("scores", scores);
+    std::ofstream(file, std::ios::binary) << Plist::toXml(*root);
+
+    Game g(file);
+    g.signIn();
+    const id asked = g.make("GKLeaderboard");
+    g.send(asked, "setCategory:", {g.text("stars")});
+    const auto best = [&](uint32_t scope) {
+        g.send(asked, "setTimeScope:", {scope});
+        const auto own = g.items(g.ask(asked, "loadScoresWithCompletionHandler:", {}).args[0]);
+        return own.empty() ? -1 : int64_t(g.send(own[0], "value"));
+    };
+    check(best(0) == 200 && best(1) == 500 && best(2) == 900, "trophies: today's best and this week's best are there when the best of all is older");
+    g.reportScore("stars", 100);
+    check(best(0) == 200 && best(1) == 500, "trophies: a lower score doesn't replace today's best");
+    g.reportScore("stars", 600);
+    const auto kept = Trophies(file, "").boards();
+    check(best(0) == 600 && best(1) == 600 && best(2) == 900 && kept[0].recent.size() == 1 && kept[0].recent[0].value == 600,
+          "trophies: a new best of the week is today's too, and what it makes useless isn't kept");
+}
+
+// No storage left, or another reason why the file can't be written: a file stands where its folder should be.
+void full(const Check& check) {
+    Folder dir("full");
+    const std::string inTheWay = dir.file("folder"), file = inTheWay + "/t.plist";
+    std::ofstream(inTheWay) << "x";
+    {
+        Trophies t(file, "");
+        std::vector<std::string> first;
+        check(!t.achieve({{"first", 100}}, &first) && first.empty() && t.achievements().empty(), "trophies: nothing is complete that couldn't be written down");
+    }
+    Game g(file);
+    g.signIn();
+    const auto done = g.report("first", 100), scored = g.reportScore("stars", 5), all = g.ask(g.cls("GKAchievement"), "loadAchievementsWithCompletionHandler:", {});
+    check(g.errorCode(done.args[0]) == 3 && g.errorCode(scored.args[0]) == 3 && g.items(all.args[0]).empty() && g.news.empty(),
+          "trophies: what can't be written is no trophy yet, and the game hears that it didn't work");
+    fs::remove(inTheWay);
+    const auto again = g.report("first", 100), scoredAgain = g.reportScore("stars", 5);
+    const Trophies kept(file, "");
+    check(again.args[0] == 0 && scoredAgain.args[0] == 0 && g.news.size() == 1 && kept.achievements().size() == 1 && kept.boards().size() == 1 && kept.boards()[0].count == 1,
+          "trophies: when the game reports it again, it counts, once");
+    const auto reset = g.ask(g.cls("GKAchievement"), "resetAchievementsWithCompletionHandler:", {});
+    fs::remove_all(inTheWay);
+    std::ofstream(inTheWay) << "x";
+    const auto lost = g.report("first", 100);
+    check(reset.args[0] == 0 && g.errorCode(lost.args[0]) == 3 && g.items(g.ask(g.cls("GKAchievement"), "loadAchievementsWithCompletionHandler:", {}).args[0]).empty(),
+          "trophies: also later, the game never sees more than what the file has");
+}
+
+// The board for scores that don't name one.
+void defaultBoard(const Check& check) {
+    Folder dir("default");
+    const std::string file = dir.file("t.plist");
+    const auto current = [](Game& g) {
+        const auto a = g.ask(g.player(), "loadDefaultLeaderboardCategoryIDWithCompletionHandler:", {});
+        return a.calls == 1 && a.args[1] == 0 ? g.str(a.args[0]) : "error";
+    };
+    {
+        Game g(file);
+        g.signIn();
+        const bool none = current(g) == "(nil)";
+        g.reportScore("stars", 5);
+        g.reportScore("time", 7);
+        check(none && current(g) == "time", "trophies: until the game chooses a default leaderboard, it is the one played last");
+        const auto set = g.ask(g.player(), "setDefaultLeaderboardCategoryID:completionHandler:", {g.text("stars")});
+        g.reportScore("time", 8);
+        check(set.calls == 1 && set.args[0] == 0 && current(g) == "stars", "trophies: the default leaderboard that the game chooses stays");
+        g.reportScore(nullptr, 50);
+        const auto own = g.items(g.ask(g.make("GKLeaderboard"), "loadScoresWithCompletionHandler:", {}).args[0]);
+        const auto boards = Trophies(file, "").boards();
+        check(boards.size() == 2 && boards[0].id == "stars" && boards[0].highest.value == 50 && own.size() == 1 && g.send(own[0], "value") == 50,
+              "trophies: scores and questions without a name are about it");
+        g.reportScore("time", 9);
+    }
+    Game g(file);
+    g.signIn();
+    const bool kept = current(g) == "stars";
+    const id s = g.score("time", 9);
+    g.send(s, "setShouldSetDefaultLeaderboard:", {1});
+    g.ask(s, "reportScoreWithCompletionHandler:", {});
+    check(kept && current(g) == "time", "trophies: the next start knows it, and a score can choose another one along with it");
+    const auto newer = g.ask(g.cls("GKLeaderboard"), "setDefaultLeaderboard:withCompletionHandler:", {g.text("stars")});
+    check(newer.args[0] == 0 && current(g) == "stars", "trophies: the newer way to choose it works too");
+}
+
+// A phone where Game Center works has all of this. The game would stop at the first one that is missing.
+void everything(const Check& check) {
+    Folder dir("everything");
+    Game g(dir.file("t.plist"));
+    g.signIn();
+    g.reportScore("com.maker.game.time", 7);
+    g.reportScore("stars", 5);
+    const struct { const char* cls; std::vector<const char*> has; } all[] = {
+        {"GKLocalPlayer", {"registerListener:", "unregisterListener:", "unregisterAllListeners", "loadFriendsWithCompletionHandler:", "fetchSavedGamesWithCompletionHandler:", "saveGameData:withName:completionHandler:",
+                           "deleteSavedGamesWithName:completionHandler:", "resolveConflictingSavedGames:withData:completionHandler:"}},
+        {"GKScore", {"issueChallengeToPlayers:message:"}},
+        {"GKAchievement", {"initWithIdentifier:forPlayer:", "issueChallengeToPlayers:message:", "selectChallengeablePlayerIDs:withCompletionHandler:"}},
+        {"GKAchievementDescription", {"groupIdentifier", "image"}},
+        {"GKLeaderboard", {"initWithPlayers:", "groupIdentifier", "setGroupIdentifier:", "loadImageWithCompletionHandler:"}},
+        {"GKMatchmaker", {"inviteHandler", "setInviteHandler:", "matchForInvite:completionHandler:", "startBrowsingForNearbyPlayersWithReachableHandler:", "stopBrowsingForNearbyPlayers",
+                          "cancelPendingInviteToPlayer:", "finishMatchmakingForMatch:"}},
+        {"GKLeaderboardViewController", {"category", "setCategory:", "timeScope", "setTimeScope:"}},
+        {"GKGameCenterViewController", {"viewState", "setViewState:", "leaderboardCategory", "setLeaderboardCategory:", "leaderboardIdentifier", "setLeaderboardIdentifier:", "leaderboardTimeScope", "setLeaderboardTimeScope:"}},
+        {"GKFriendRequestComposeViewController", {"setMessage:", "addRecipientsWithPlayerIDs:", "addRecipientsWithEmailAddresses:"}},
+        {"GKMatchmakerViewController", {"matchRequest", "isHosted", "setHosted:", "defaultInvitationMessage", "setDefaultInvitationMessage:", "addPlayersToMatch:", "setHostedPlayerReady:", "setHostedPlayer:connected:"}},
+        {"GKTurnBasedMatchmakerViewController", {"showExistingMatches", "setShowExistingMatches:"}}};
+    bool complete = true;
+    for (const auto& [cls, has] : all)
+        for (const char* sel : has) if (!g.r.lookupForSend(g.cls(cls), g.r.sel(sel))) { complete = false; std::printf("    no -[%s %s]\n", cls, sel); }
+    check(complete, "trophies: with Game Center there, everything that a game can set on it is there too");
+
+    const id screen = g.make("GKGameCenterViewController");
+    const auto rows = [&] {
+        g.send(screen, "loadView");
+        const uint32_t n = uint32_t(g.send(screen, "tableView:numberOfRowsInSection:", {0, 0}));
+        const id cell = g.object(screen, "tableView:cellForRowAtIndexPath:", {0, g.object(g.cls("NSIndexPath"), "indexPathForRow:inSection:", {0, 0})});
+        return std::to_string(n) + " " + g.str(g.object(g.object(cell, "textLabel"), "text"));
+    };
+    g.report("boss_down", 100);
+    const bool both = rows() == "3 Stars" && int32_t(g.send(screen, "viewState")) == -1;
+    g.send(screen, "setLeaderboardIdentifier:", {g.text("com.maker.game.time")});
+    g.send(screen, "setViewState:", {0});
+    const bool board = rows() == "2 Time" && g.str(g.object(screen, "leaderboardCategory")) == "com.maker.game.time";
+    g.send(screen, "setViewState:", {1});
+    check(both && board && rows() == "1 Boss down", "trophies: a screen opens with what the game asked for");
+    const id request = g.make("GKMatchRequest"), match = g.object(g.object(g.cls("GKMatchmakerViewController"), "alloc"), "initWithMatchRequest:", {request});
+    g.send(match, "setDefaultInvitationMessage:", {g.text("Join me")});
+    check(g.object(match, "matchRequest") == request && g.str(g.object(match, "defaultInvitationMessage")) == "Join me" && !g.yes(match, "isHosted"),
+          "trophies: what a game sets on a screen can be read back");
+    g.send(match, "release");
 }
 
 void names(const Check& check) {
@@ -412,6 +568,10 @@ int runTrophyTests(const std::function<void(bool, const char*)>& check) {
     switchedOff(check);
     playing(check);
     modernSignIn(check);
+    weeks(check);
+    full(check);
+    defaultBoard(check);
+    everything(check);
     screens(check, "", false);
     Folder dir("screens");
     screens(check, dir.file("a.plist"), false);
