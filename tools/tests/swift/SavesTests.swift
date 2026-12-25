@@ -113,7 +113,7 @@ struct SavesTests {
         try put("program", home.appendingPathComponent("Game.app/Game"))
         try fm.createDirectory(at: home.appendingPathComponent("Library"), withIntermediateDirectories: true)
         let first = try SaveBackup.create(of: save)
-        for (name, target) in [("backups", "../SaveBackups"), ("Backups", "../savebackups"), ("program", "../Game.app"), ("binary", "../Game.app/Game"), ("other", other.path), ("up", ".."), ("self", "self"), ("nothing", "../nowhere")] {
+        for (name, target) in [("backups", "../SaveBackups"), ("in small letters", "../savebackups"), ("program", "../Game.app"), ("binary", "../Game.app/Game"), ("other", other.path), ("up", ".."), ("self", "self"), ("nothing", "../nowhere")] {
             try link(home.appendingPathComponent("Documents/" + name), to: target)
         }
         check(SaveSnapshotStore.movedPlaces(in: home).isEmpty, "no link leads to the backups, the program, another game or the whole home")
@@ -424,6 +424,8 @@ struct SavesTests {
         try SavePackage.add(SavePackage.read(shared, for: label.id), to: target).backup.restore(to: target)
         check(text(target.home.appendingPathComponent("Library/a.sav")) == "far", "a Library that the game moved can be sent too")
         try privateThings()
+        try privateThingsInDocuments()
+        try sameNamesAsOurs()
         try oneFileElsewhere()
 
         // Backups that older versions shared: everything in one folder, no label.
@@ -469,6 +471,42 @@ struct SavesTests {
         check(text(to.home.appendingPathComponent("Data/one/new.dat")) == "new" && text(to.home.appendingPathComponent("Documents/near/n.sav")) == "near", "the folders for them are there, for the game to fill again")
         try SavePackage.write(backup, of: label, .mine, to: shared)
         check(try ZipReader(url: shared).entries.count == 11, "and the player's own copy has everything")
+    }
+
+    /// The game has put its whole Library into its Documents: then its cookies are in there, under a path that says nothing.
+    static func privateThingsInDocuments() throws {
+        let from = game("secrets inside"), shared = top.appendingPathComponent("secrets inside.zip")
+        try put("progress", from.home.appendingPathComponent("Documents/lib/a.sav"))
+        try put("cookie", from.home.appendingPathComponent("Documents/lib/Cookies/c.dat"))
+        try put("biscuit", from.home.appendingPathComponent("Documents/Cookies/recipe.dat"))
+        try link(from.home.appendingPathComponent("Library"), to: "Documents/lib")
+        let backup = try SaveBackup.create(of: from)
+        try SavePackage.write(backup, of: label, .toShare, to: shared)
+        let names = try ZipReader(url: shared).entries.map(\.path)
+        check(names == ["save.json", "Documents/Cookies/recipe.dat", "Documents/lib/a.sav"], "cookies stay here also when the whole Library is among the documents (\(names))")
+        try SavePackage.write(backup, of: label, .mine, to: shared)
+        check(try ZipReader(url: shared).entries.count == 4, "and the player's own copy has them")
+    }
+
+    /// The game's own files can have the names that the label and the picture have in a .zip.
+    static func sameNamesAsOurs() throws {
+        let from = game("same names"), to = game("same names, received"), shared = top.appendingPathComponent("same names.zip")
+        try put("the game's", from.home.appendingPathComponent("save.json"))
+        try put("the game's picture", from.home.appendingPathComponent("picture.jpg"))
+        try link(from.home.appendingPathComponent("Documents/latest"), to: "../save.json")
+        try link(from.home.appendingPathComponent("Library/photo"), to: "../picture.jpg")
+        try put("ours", from.picture)
+        for kind in [SavePackage.Kind.mine, .toShare] {
+            try SavePackage.write(SaveBackup.create(of: from), of: label, kind, to: shared)
+            let names = try ZipReader(url: shared).entries.map(\.path)
+            check(Set(names).count == names.count, "every name is there once (\(names))")
+            try fm.createDirectory(at: to.home, withIntermediateDirectories: true)
+            let backup = try SavePackage.add(SavePackage.read(shared, for: label.id), to: to).backup
+            check(text(backup.picture) == "ours", "our picture is ours")
+            try backup.restore(to: to)
+            check(text(to.home.appendingPathComponent("Documents/latest")) == "the game's" && text(to.home.appendingPathComponent("Library/photo")) == "the game's picture", "and the game's files come back to where they were")
+            try SaveSnapshotStore.reset(home: to.home)
+        }
     }
 
     /// A save that is a single file in the game's home, and one that is only folders so far.
@@ -537,8 +575,10 @@ struct SavesTests {
             check(refused() is ModError, "a folder \(folder) is refused")
         }
         // Two links, one over the other: the second must not be made outside.
-        try zip([good, ("Data/x", "x")], label: json(#","links":{"Library":"Data","Library/l":"Documents"}"#))
-        _ = refused()
+        for links in [#""Library":"Data","Library/l":"Documents""#, #""Documents/a/b":"Library","Documents/a/b/escape":"Documents","Documents/a/b/escape/injected/link":"Documents""#] {
+            try zip([good, ("Data/x", "x")], label: json(#","links":{\#(links)}"#))
+            check(refused() is ModError, "a link that leads through another one is refused")
+        }
         try zip([good, good], label: json())
         check(refused() is ModError, "and a file that is there twice")
         for backup in SaveBackup.all(of: save) { try backup.delete() }
@@ -561,7 +601,7 @@ struct SavesTests {
         try put("1", main.home.appendingPathComponent("Documents/a.sav"))
         let players = PlayerSaves(first: main, folder: top.appendingPathComponent("copied/kept/Saves")), anna = try players.add("Anna")
         try put("a", anna.save.home.appendingPathComponent("Documents/a.sav"))
-        var games: [BackupCopies.Game] { [.init(id: "com.example.birds", name: "Birds: Rio/2", version: "1", saves: players.all.map { ($0.isFirst ? nil : $0.name, $0.save) })] }
+        var games: [BackupCopies.Game] { [.init(id: "com.example.birds", name: "Birds: Rio/2", version: "1", saves: players.all.map { (id: $0.id, player: $0.isFirst ? nil : $0.name, save: $0.save) })] }
         func files() -> [String] { ModStoreFiles(folder) }
         func ModStoreFiles(_ folder: URL) -> [String] { all(folder).filter { $0.value != "folder" }.keys.sorted() }
 
@@ -599,12 +639,50 @@ struct SavesTests {
         check(try store.copy(games, to: top.appendingPathComponent("stick"), name: "two") == 1 && ModStoreFiles(top.appendingPathComponent("stick")).count == 1, "and gets everything")
         check(BackupCopies.fileName(" ..") == "Game" && BackupCopies.fileName("a:b/c\nd.") == "a-b-c-d", "names fit any file system")
 
+        // Two players whose names are the same for a file system. One goes, and the other plays on.
+        let slash = try players.add("A/B"), colon = try players.add("A:B")
+        for one in [slash, colon] { try put(one.name, one.save.home.appendingPathComponent("Documents/a.sav")); _ = try SaveBackup.automatic(of: one.save) }
+        let gone = SaveBackup.all(of: colon.save)[0].url.lastPathComponent
+        try store.copy(games, to: folder, name: "three")
+        check(files().contains { $0.contains("A-B/" + gone) }, "both have a copy")
+        try players.delete(colon)
+        try put("on", slash.save.home.appendingPathComponent("Documents/a.sav"))
+        try SaveBackup.automatic(of: slash.save)
+        try store.copy(games, to: folder, name: "three")
+        check(files().contains { $0.contains("A-B/" + gone) }, "the copy of a deleted save stays, also when another player's folder has the same name")
+
+        // The folder was out of reach while newer backups took the old one's place, and then those can't be read.
+        let ben = try players.add("Ben")
+        try put("0", ben.save.home.appendingPathComponent("Documents/a.sav"))
+        let first = try SaveBackup.automatic(of: ben.save)!
+        try store.copy(games, to: folder, name: "three")
+        for turn in 1..<7 { try put("turn \(turn)" + String(repeating: "x", count: turn), ben.save.home.appendingPathComponent("Documents/a.sav")); try SaveBackup.automatic(of: ben.save) }
+        check(!isThere(first.url), "it has made room")
+        var turn = 0
+        // The player deletes the save while the copies are made.
+        try store.copy(games, to: folder, name: "three", while: { turn += 1; if turn == 1 { try? players.delete(ben) }; return true })
+        check(files().contains { $0.contains("Ben/" + first.url.lastPathComponent) }, "the last copy stays until a newer one is there (\(files().filter { $0.contains("Ben") }))")
+
+        // The player stops it in the middle.
+        for _ in 0..<3 { try SaveBackup.create(of: main) }
+        let stopped = top.appendingPathComponent("stopped"), own = BackupCopies(record: top.appendingPathComponent("stopped.json"))
+        var asked = 0
+        try own.copy(games, to: stopped, name: "s", while: { asked += 1; return asked <= 3 })   // the second is made, and taken back
+        check(ModStoreFiles(stopped).count == 1 && own.waiting(games, in: "s") == SaveBackup.all(of: main).count + players.all.dropFirst().reduce(0) { $0 + SaveBackup.all(of: $1.save).count } - 1, "once the player has stopped it, nothing more is written (\(ModStoreFiles(stopped)))")
+
+        // The same again in a folder that already has them from an earlier time.
+        try store.copy(games, to: folder, name: "three")
+        let sooner = ModStoreFiles(folder)
+        asked = 0
+        try BackupCopies(record: top.appendingPathComponent("again.json")).copy(games, to: folder, name: "again", while: { asked += 1; return asked <= 1 })
+        check(ModStoreFiles(folder) == sooner, "and a copy that was there before is still there")
+
         // Long names, in letters of three bytes too. What tells two backups apart is at their end.
         for name in [String(repeating: "Before the last boss ", count: 9), String(repeating: "最後のボスの前", count: 20)] {
             let long = game("long " + name.prefix(3)), place = top.appendingPathComponent("long names " + name.prefix(3))
             try put("1", long.home.appendingPathComponent("Documents/a.sav"))
             for _ in 0..<2 { try SaveBackup.create(of: long, label: name) }
-            let own = BackupCopies(record: place.appendingPathExtension("json")), all = [BackupCopies.Game(id: "x", name: name + name, version: "1", saves: [(nil, long)])]
+            let own = BackupCopies(record: place.appendingPathExtension("json")), all = [BackupCopies.Game(id: "x", name: name + name, version: "1", saves: [(id: "first", player: nil, save: long)])]
             check(try own.copy(all, to: place, name: "long") == 2 && ModStoreFiles(place).count == 2, "two backups with the same long name are two files (\(ModStoreFiles(place)))")
             check(try fm.contentsOfDirectory(atPath: place.path).allSatisfy { !$0.hasSuffix(" ") }, "in a folder that Windows can open too")
             check(SaveBackup.all(of: long).allSatisfy { !$0.name.isEmpty && name.hasPrefix($0.name) }, "and the page shows as much of the name as fits")

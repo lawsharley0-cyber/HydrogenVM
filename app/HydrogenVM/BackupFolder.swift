@@ -8,7 +8,7 @@ import SwiftUI
 @Observable
 final class BackupFolder {
     static let shared = BackupFolder()
-    private static let key = "saves.folder"
+    private nonisolated static let key = "saves.folder"
 
     private(set) var name: String?
     private(set) var waiting = 0
@@ -52,7 +52,11 @@ final class BackupFolder {
             let answer = await Task.detached(priority: .utility) { Self.copy(apps, bookmark, copies) }.value
             copying = false
             // Another folder may have been chosen in the meantime.
-            guard self.bookmark == bookmark else { self.run(); return }
+            guard self.bookmark == bookmark else {
+                if self.bookmark == nil { copies.forget() }   // it may have noted one more after the player stopped it
+                self.run()
+                return
+            }
             (waiting, trouble) = (answer.waiting, answer.trouble)
             if let fresh = answer.fresh { self.bookmark = fresh; UserDefaults.standard.set(fresh, forKey: Self.key) }
             if again { again = false; run() }
@@ -65,7 +69,7 @@ final class BackupFolder {
         let games = apps.map { app in
             // The first save keeps its place when a second one joins it.
             BackupCopies.Game(id: app.info.bundleIdentifier, name: app.title, version: app.info.version,
-                              saves: app.saves.all.map { (player: $0.isFirst ? nil : $0.name, save: $0.save) } + (app.modStore.moddedSave.map { [(player: "With mods", save: $0)] } ?? []))
+                              saves: app.saves.all.map { (id: $0.id, player: $0.isFirst ? nil : $0.name, save: $0.save) } + (app.modStore.moddedSave.map { [(id: "with mods", player: "With mods", save: $0)] } ?? []))
         }
         var answer = Answer(), folderName = ""
         do {
@@ -78,7 +82,8 @@ final class BackupFolder {
             guard copies.waiting(games, in: folderName) > 0 else { return answer }
             var refused: NSError?, failed: Error?
             NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: &refused) { place in
-                do { try copies.copy(games, to: place, name: folderName) } catch { failed = error }
+                // Until the player stops it or chooses another folder.
+                do { try copies.copy(games, to: place, name: folderName, while: { UserDefaults.standard.data(forKey: key) == bookmark }) } catch { failed = error }
             }
             if let error = refused ?? failed { throw error }
         } catch { answer.trouble = error.localizedDescription }

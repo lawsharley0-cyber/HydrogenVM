@@ -19,6 +19,8 @@ struct PopoverData : ObjC::HostObject {
     id delegate = 0;                      // not retained
     id window = 0, box = 0, cover = 0;    // window: retained while it is shown, with the other two in it
     bool visible = false, photoPicker = false, ownSize = false;
+    bool placing = false, placeAgain = false;   // while `place` asks the game for its views and sizes
+    uint32_t showing = 0;                 // which time it is that it is shown; 0: it isn't
     G::Size size;                         // what setPopoverContentSize: asked for
     G::Rect anchor;                       // on the screen
     uint32_t permitted = kAny, arrow = kUnknown;
@@ -26,7 +28,7 @@ struct PopoverData : ObjC::HostObject {
     UIEdgeInsets margins{kEdge, kEdge, kEdge, kEdge};
 };
 PopoverData& PD(Ctx& x, id p) { return rt(x).host<PopoverData>(p); }
-struct Shown { explicit Shown(Process&) {} std::vector<id> all; };   // not retained: one that goes is hidden first
+struct Shown { explicit Shown(Process&) {} std::vector<id> all; uint32_t times = 0; };   // not retained: one that goes is hidden first
 std::vector<id>& shown(Ctx& x) { return x.proc.service<Shown>().all; }
 struct CoverData : ObjC::HostObject { id popover = 0; };   // not retained: a popover that goes takes its cover along
 
@@ -87,8 +89,10 @@ void placeContent(Ctx& x, PopoverData& d) {
         sendRect(x, view, rt(x).sel("setFrame:"), {kFrame, kFrame, box.w - 2 * kFrame, box.h - 2 * kFrame});
 }
 
-// Puts the panel, its arrow and its content where they belong.
-void place(Ctx& x, PopoverData& d) {
+// Whatever the game does with it in between, such as letting go of it as soon as it hears that it closes.
+void keepForNow(Ctx& x, id self) { autoreleased(x, rt(x).retain(x.cpu, self)); }
+
+void placeOnce(Ctx& x, PopoverData& d) {
     auto& r = rt(x);
     const G::Rect cover = layerData(x, viewLayer(x, d.cover)).bounds;
     const G::Size wanted = wantedSize(x, d);
@@ -106,12 +110,28 @@ void place(Ctx& x, PopoverData& d) {
     placeContent(x, d);
     setNeedsComposite(x);
 }
+// Puts the panel, its arrow and its content where they belong. A page may ask for its size while it is being loaded, before
+// it has a view: placing the panel then would load it again, and again. So that waits until this is done.
+void place(Ctx& x, id self) {
+    keepForNow(x, self);
+    PopoverData& d = PD(x, self);
+    d.placeAgain = true;
+    if (d.placing) return;
+    struct Placing { bool& on; ~Placing() { on = false; } } placing{d.placing = true};
+    for (int turn = 0; d.box && d.placeAgain && turn < 4; ++turn) {   // a page that never makes up its mind stays as it is
+        d.placeAgain = false;
+        placeOnce(x, d);
+    }
+}
 
 // Where it goes is in `d` already.
 void show(Ctx& x, id self) {
     PopoverData& d = PD(x, self);
     if (!d.content) return;
-    if (!d.visible) shown(x).push_back(self);
+    if (!d.visible) {
+        shown(x).push_back(self);
+        d.showing = ++x.proc.service<Shown>().times;
+    }
     if (isPhotoPicker(x, d.content)) {   // the phone shows its own picker
         if (!d.visible) {
             d.visible = d.photoPicker = true;
@@ -119,7 +139,7 @@ void show(Ctx& x, id self) {
         }
         return;
     }
-    if (d.visible) { place(x, d); return; }
+    if (d.visible) { place(x, self); return; }
     auto& u = ui(x);
     auto& r = rt(x);
     x.proc.log(LogLevel::Info, "[Popover] " + r.className(r.classOf(d.content)));
@@ -157,7 +177,7 @@ void show(Ctx& x, id self) {
     r.send(x.cpu, win, "setHidden:", {0});
     viewData(x, win).visible = true;
     if (std::find(u.windows.begin(), u.windows.end(), win) == u.windows.end()) u.windows.push_back(win);
-    place(x, d);
+    place(x, self);
     // Last, so that the content finds its size and a visible window when it is told that it appears.
     if (d.visible) if (const id view = id(r.send(x.cpu, d.content, "view"))) r.send(x.cpu, d.box, "addSubview:", {view});
 }
@@ -174,6 +194,7 @@ void hide(Ctx& x, id self) {
     PopoverData& d = PD(x, self);
     if (!d.visible) return;
     d.visible = false;
+    d.showing = 0;
     std::erase(shown(x), self);
     d.arrow = kUnknown;
     if (d.photoPicker) { d.photoPicker = false; dismissPhotoPicker(x, d.content); return; }
@@ -189,8 +210,6 @@ void hide(Ctx& x, id self) {
     setNeedsComposite(x);
 }
 
-// Whatever the game does with it in between, such as letting go of it as soon as it hears that it closes.
-void keepForNow(Ctx& x, id self) { autoreleased(x, rt(x).retain(x.cpu, self)); }
 bool delegateAnswers(Ctx& x, const PopoverData& d, const char* sel) { return d.delegate && rt(x).respondsTo(d.delegate, rt(x).sel(sel)); }
 // The player has closed it, and the game hears of it. When the game does that itself, it doesn't.
 void closedByPlayer(Ctx& x, id self) {
@@ -248,7 +267,8 @@ void pc_setContentAnimated(Ctx& x, id self, SEL, id content, bool) {
     if (d.box) if (const id old = rt(x).host<VCData>(d.content).view) rt(x).send(x.cpu, old, "removeFromSuperview");
     setRetained(x, d.content, content);
     if (!d.box) return;
-    place(x, d);
+    place(x, self);
+    if (!d.box || d.content != content) return;   // the game has closed it meanwhile, or put something else in it
     if (const id view = id(rt(x).send(x.cpu, content, "view"))) rt(x).send(x.cpu, d.box, "addSubview:", {view});
 }
 void pc_setContent(Ctx& x, id self, SEL s, id content) { pc_setContentAnimated(x, self, s, content, false); }
@@ -261,7 +281,7 @@ void pc_setSizeAnimated(Ctx& x, id self, SEL, CGSize s, bool) {
     PopoverData& d = PD(x, self);
     d.ownSize = s.width > 0 && s.height > 0;   // zero: back to what the content asks for
     d.size = {s.width, s.height};
-    if (d.box) place(x, d);
+    if (d.box) place(x, self);
 }
 void pc_setSize(Ctx& x, id self, SEL s, CGSize size) { pc_setSizeAnimated(x, self, s, size, false); }
 id pc_delegate(Ctx& x, id self, SEL) { return PD(x, self).delegate; }
@@ -298,13 +318,18 @@ void popoverSizeChanged(Ctx& x, id controller) {
         PopoverData& d = PD(x, self);
         if (!d.box || d.ownSize) continue;
         const bool navigates = rt(x).isKindOf(d.content, rt(x).getClass("UINavigationController"));
-        if (d.content == controller || (navigates && id(rt(x).send(x.cpu, d.content, "topViewController")) == controller)) place(x, d);
+        if (d.content == controller || (navigates && id(rt(x).send(x.cpu, d.content, "topViewController")) == controller)) place(x, self);
     }
 }
 
-void popoverPhotoChosen(Ctx& x, id picker) {
+uint32_t popoverWithPicker(Ctx& x, id picker) {
+    for (const id self : shown(x))
+        if (const PopoverData& d = PD(x, self); d.photoPicker && d.content == picker) return d.showing;
+    return 0;
+}
+void popoverPhotoChosen(Ctx& x, uint32_t showing) {
     for (const id self : std::vector<id>(shown(x)))
-        if (const PopoverData& d = PD(x, self); d.photoPicker && d.content == picker) return closedByPlayer(x, self);
+        if (showing && PD(x, self).showing == showing) return closedByPlayer(x, self);
 }
 
 void registerPopover(Process& p, ObjC::Runtime& r) {

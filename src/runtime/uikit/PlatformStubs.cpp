@@ -2904,7 +2904,8 @@ void al_sourcePlay(Ctx& x, uint32_t sid) {
     if (joined) {
         s.voice = mx.play(joined, joinedRate, alParams(s));
     } else if (!s.queuedBuffers.empty()) {
-        s.voice = mx.createStream(alParams(s), false);
+        // With one source for everything (Angry Birds Hatchery Island HD), the game mixes its music and effects itself.
+        s.voice = mx.createStream(alParams(s), st.sources.size() == 1);
         s.streaming = true;
         for (uint32_t bid : s.queuedBuffers)
             if (st.buffers.count(bid)) mx.enqueue(s.voice, st.buffers[bid].pcm, st.buffers[bid].freq, bid);

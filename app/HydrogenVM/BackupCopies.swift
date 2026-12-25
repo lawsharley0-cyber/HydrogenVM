@@ -13,10 +13,12 @@ struct BackupCopies: Sendable {
 
     struct Game: Sendable {
         let id: String, name: String, version: String
-        let saves: [(player: String?, save: GameSave)]
+        /// `id` stays the same for a save, whatever it is called. `player`: whose it is, or nil if there is only one.
+        let saves: [(id: String, player: String?, save: GameSave)]
         var label: SavePackage.Label.Game { .init(id: id, name: name, version: version) }
     }
-    private struct Copied: Codable { var file: String; var automatic: Bool }
+    /// `save`: which game and save it is a copy of. Two players' folders can have the same name.
+    private struct Copied: Codable { var file: String; var save: String; var automatic: Bool }
     private struct Record: Codable { var folder = ""; var copies: [String: Copied] = [:] }
 
     private static let working = NSLock()
@@ -33,33 +35,38 @@ struct BackupCopies: Sendable {
     }
 
     /// Copies what isn't there yet, newest first. `folder` is where to, `name` tells it from another one chosen later: then
-    /// everything is copied again. Answers how many were copied; what fails is tried the next time.
+    /// everything is copied again. Answers how many were copied; what fails is tried the next time. `goOn` is asked before
+    /// and after each: once the player has stopped it, nothing more stays in the folder.
     @discardableResult
-    func copy(_ games: [Game], to folder: URL, name: String) throws -> Int {
+    func copy(_ games: [Game], to folder: URL, name: String, while goOn: () -> Bool = { true }) throws -> Int {
         // One at a time: the app coming to the front, and a backup that was just made.
         Self.working.lock()
         defer { Self.working.unlock() }
         let fm = FileManager.default
         var record = read()
         if record.folder != name { record = Record(folder: name) }
-        var here: Set<String> = [], rooms: Set<String> = [], count = 0, trouble: Error?
+        var here: Set<String> = [], count = 0, trouble: Error?
         for game in games {
-            for (player, save) in game.saves {
+            for (id, player, save) in game.saves {
                 for backup in SaveBackup.all(of: save) {
                     let key = backup.url.lastPathComponent, automatic = backup.url.deletingLastPathComponent().path == save.automatic.path
                     let place = [Self.fileName(game.name), player.map { Self.fileName($0) }].compactMap { $0 }.joined(separator: "/")
                     here.insert(key)
-                    if automatic { rooms.insert(place) }
                     if record.copies[key] != nil { continue }
+                    guard goOn() else { return count }
                     let file = place + "/" + Self.fileName(key, keepingEnd: 32) + ".zip"   // the time and the random part, which tell two backups apart
                     do {
                         // A backup can go while this runs: it was only just looked up.
                         try SaveSnapshotStore.working.withLock {
                             guard fm.fileExists(atPath: backup.url.path) else { return }
-                            let target = folder.appendingPathComponent(file)
+                            let target = folder.appendingPathComponent(file), wasThere = fm.fileExists(atPath: target.path)
                             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                             try SavePackage.write(backup, of: game.label, .mine, to: target)
-                            record.copies[key] = Copied(file: file, automatic: automatic)
+                            guard goOn() else {
+                                if !wasThere { try fm.removeItem(at: target) }
+                                return
+                            }
+                            record.copies[key] = Copied(file: file, save: game.id + "/" + id, automatic: automatic)
                             count += 1
                         }
                         try write(record)
@@ -67,10 +74,12 @@ struct BackupCopies: Sendable {
                 }
             }
         }
-        // Automatic backups that made room for a newer one. Any other copy stays, also when its backup, save or game was deleted here.
-        if trouble == nil {
+        // Automatic backups that made room for a newer one, once a copy of a newer one is there. Any other copy stays, also when
+        // its backup, save or game was deleted here.
+        if trouble == nil, goOn() {
+            let renewed = Set(record.copies.filter { $0.value.automatic && here.contains($0.key) }.map(\.value.save))
             for (key, copy) in record.copies where copy.automatic && !here.contains(key) {
-                if rooms.contains((copy.file as NSString).deletingLastPathComponent) { try? fm.removeItem(at: folder.appendingPathComponent(copy.file)) }
+                if renewed.contains(copy.save) { try? fm.removeItem(at: folder.appendingPathComponent(copy.file)) }
                 record.copies[key] = nil
             }
             try write(record)

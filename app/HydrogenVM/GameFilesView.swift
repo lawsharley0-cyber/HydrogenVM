@@ -242,6 +242,7 @@ final class GameFilesModel {
     var error: String?
     /// A save that came as a file, looked through and waiting for the player's word.
     var incoming: SavePackage.Incoming?
+    @ObservationIgnored private var reloads = 0
 
     init(save: GameSave, bundle: URL, isModded: Bool = false) {
         self.save = save

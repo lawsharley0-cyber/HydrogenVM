@@ -6,6 +6,7 @@ import Foundation
 ///     save.json              the label: which game, when, and what a .zip can't hold (links, empty folders)
 ///     picture.jpg            what the game looked like when it was left
 ///     Documents/, Library/   the save
+///     .home/                 a file of the game's that has the name of one of the first two
 ///
 /// Coming back it is a stranger's file, whoever sent it: it is checked like a mod, and only ever becomes a backup in the
 /// list. The player decides whether to put that in, which backs up the current save first, like every other restore.
@@ -24,6 +25,9 @@ enum SavePackage {
         var folders: [String]?
     }
     static let format = "hydrogenvm-save", labelFile = "save.json", pictureFile = "picture.jpg"
+    /// Where a file of the game's lies in the .zip. No game has a hidden folder in its home.
+    private static func packed(_ path: String) -> String { path == labelFile || path == pictureFile ? ".home/" + path : path }
+    private static func unpacked(_ path: String) -> String { [labelFile, pictureFile].first { path == ".home/" + $0 } ?? path }
 
     /// What to pack.
     enum Kind {
@@ -63,6 +67,12 @@ enum SavePackage {
     /// link in its place.
     private static func privatePlaces(_ places: [SaveSnapshotStore.Moved], in snapshot: URL) -> Set<String> {
         var found: Set<String> = [], before = -1
+        // A Library that is a link into the Documents has its cookies there.
+        let library = snapshot.appendingPathComponent("Library").resolvingSymlinksInPath()
+        if let real = FolderWalk.path(of: library, below: snapshot) {
+            let inside = (try? FileManager.default.contentsOfDirectory(atPath: library.path)) ?? []
+            found.formUnion(inside.filter { $0.lowercased() == "cookies" }.map { real + "/" + $0 })
+        }
         // Either name tells, and so does the folder around it. Private folders can have links of their own, hence again.
         func tells(_ path: String) -> Bool { isPrivate(path) || isPrivate(path + "/file") || isIn(path, found) }
         while found.count > before {
@@ -120,7 +130,7 @@ enum SavePackage {
         // First, so that whoever only wants to know what this is doesn't have to read far.
         try zip.add(labelFile, data: encoder.encode(label), modified: backup.created)
         if fm.fileExists(atPath: backup.picture.path) { try zip.add(pictureFile, file: backup.picture, modified: backup.created) }
-        for (path, modified) in files.sorted(by: { $0.0 < $1.0 }) { try zip.add(path, file: snapshot.appendingPathComponent(path), modified: modified) }
+        for (path, modified) in files.sorted(by: { $0.0 < $1.0 }) { try zip.add(packed(path), file: snapshot.appendingPathComponent(path), modified: modified) }
         try zip.finish()
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
         try fm.moveItem(at: stage, to: destination)
@@ -168,8 +178,8 @@ enum SavePackage {
         let linked = Set((label?.links ?? [:]).values)
         var plan: [Plan] = [], bytes = 0
         for (index, entry) in entries where entry.path.hasPrefix(root) {
-            let path = String(entry.path.dropFirst(root.count))
-            guard path != labelFile, path != pictureFile else { continue }
+            let own = String(entry.path.dropFirst(root.count)), path = unpacked(own)
+            guard own != labelFile, own != pictureFile else { continue }
             // Backups by older versions have the emulator's own files in them, and a mark.
             guard path.contains("/") || linked.contains(path), !path.hasPrefix(".") else { continue }
             // Without a label there can only be the two folders that every game has.
@@ -214,11 +224,16 @@ enum SavePackage {
             if let created = incoming.label?.created { try? fm.setAttributes([.modificationDate: created], ofItemAtPath: url.path) }
         }
         // Last, so that no file above was written through one.
-        for (from, to) in incoming.label?.links ?? [:] {
+        for (from, to) in (incoming.label?.links ?? [:]).sorted(by: { $0.key < $1.key }) {
             let link = stage.appendingPathComponent(from)
             guard (try? fm.attributesOfItem(atPath: link.path)) == nil else { throw ModError.unsafePath(from) }
-            try fm.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard FolderWalk.path(of: link.deletingLastPathComponent().resolvingSymlinksInPath(), below: stage) != nil || !from.contains("/") else { throw ModError.unsafePath(from) }
+            // The folders that it lies in are real ones. Through another link, something would be made outside of here.
+            var parent = stage
+            for part in from.split(separator: "/").dropLast() {
+                parent.appendPathComponent(String(part))
+                guard (try? fm.destinationOfSymbolicLink(atPath: parent.path)) == nil else { throw ModError.unsafePath(from) }
+                if !fm.fileExists(atPath: parent.path) { try fm.createDirectory(at: parent, withIntermediateDirectories: false) }
+            }
             try fm.createSymbolicLink(atPath: link.path, withDestinationPath: String(repeating: "../", count: from.split(separator: "/").count - 1) + to)
         }
         try SaveSnapshotStore.markSaveOnly(stage)

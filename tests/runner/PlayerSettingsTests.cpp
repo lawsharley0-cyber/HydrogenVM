@@ -666,6 +666,27 @@ void musicAndEffects(const Check& check) {
     check(full == 16000 && blocks >= 14 && blocks <= 17 && jump < 0.001f && level(m) == 8000 && m.stats().finishedMixVoices == 0,
           "your music: a level fades instead of clicking, and comes back to where the player put it");
 
+    // A game that queues everything it plays on one OpenAL source has mixed it itself. With other sources, that one is its music.
+    for (const uint32_t sources : {1u, 4u}) {
+        const Folder place("openal");
+        ProcessConfig c;
+        c.homePath = place.str();
+        Game al(c);
+        auto& mem = al.p.mem();
+        const uint32_t names = al.p.heap().allocZeroed(64), pcm = al.p.heap().allocZeroed(88200);
+        for (uint32_t i = 0; i < 44100; ++i) mem.write<int16_t>(pcm + 2 * i, 1000);
+        al.call("_alGenSources", {sources, names});
+        al.call("_alGenBuffers", {1, names + 32});
+        const uint32_t source = mem.read<uint32_t>(names), buffer = mem.read<uint32_t>(names + 32);
+        al.call("_alBufferData", {buffer, 0x1103 /* AL_FORMAT_STEREO16 */, pcm, 88200, 44100});
+        al.p.mixer().setPlayerLevels(0, 1);
+        al.call("_alSourceQueueBuffers", {source, 1, names + 32});
+        al.call("_alSourcePlay", {source});
+        const long now = level(al.p.mixer());
+        if (sources == 1) check(now == 1000 && al.p.mixer().stats().finishedMixVoices == 1, "your music: a game that plays everything through one OpenAL source stays whole, and the player is told");
+        else check(now == 0, "your music: a queue next to other OpenAL sources is the game's music");
+    }
+
     const Folder home("music");
     ProcessConfig cfg;
     cfg.homePath = home.str();
