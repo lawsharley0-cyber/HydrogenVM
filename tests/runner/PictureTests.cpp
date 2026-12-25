@@ -120,14 +120,16 @@ struct ShowingGL final : HostGL::Platform {
     static std::map<uint32_t, int32_t>& state() { static std::map<uint32_t, int32_t> s; return s; }
     static int& reads() { static int n = 0; return n; }
     // How the game packs what it reads: row length, rows and pixels to skip, and the buffer it reads into. An ES 2 chip
-    // knows none of them: asking is an error that leaves the answer alone, and so is setting them.
+    // knows none of them, nor a framebuffer that is only read from (although it hands out glBlitFramebuffer, as EGL
+    // allows): asking is an error that leaves the answer alone, and so is setting them.
     static constexpr uint32_t kRowLength = 0x0D02, kSkipRows = 0x0D03, kSkipPixels = 0x0D04, kIntoBuffer = 0x88ED;
     static bool& es3() { static bool b = true; return b; }
     static uint32_t& error() { static uint32_t e = 0; return e; }
     static int& strays() { static int n = 0; return n; }   // reads for the app that these settings would send elsewhere
+    static bool& refuses() { static bool b = false; return b; }   // the framebuffer can't be read
     static bool packs(uint32_t name) { return name == kRowLength || name == kSkipRows || name == kSkipPixels || name == kIntoBuffer; }
     static void getIntegerv(uint32_t name, int32_t* out) {
-        if (packs(name) && !es3()) { error() = 0x0500; return; }
+        if ((packs(name) || name == 0x8CAA) && !es3()) { error() = 0x0500; return; }
         *out = name == 0x8CA7 ? 1 : name == 0x8CA6 ? state()[0x8D40] : name == 0x8CAA ? state()[0x8D40] :
                name == 0x0D05 ? (state().count(name) ? state()[name] : 4) : packs(name) ? state()[name] : 0;
     }
@@ -140,9 +142,11 @@ struct ShowingGL final : HostGL::Platform {
         if (packs(name) && !es3()) { error() = 0x0500; return; }
         state()[name] = value;
     }
+    static void blit(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t) {}
     static uint32_t getError() { return std::exchange(error(), 0u); }
     static void readPixels(int32_t, int32_t, int32_t w, int32_t h, uint32_t, uint32_t, void* out) {
         if (w > 1) ++reads();
+        if (refuses()) { error() = 0x0506; return; }
         if (state()[kRowLength] || state()[kSkipRows] || state()[kSkipPixels] || state()[kIntoBuffer]) { ++strays(); return; }
         for (int32_t i = 0; i < w * h; ++i) {
             const uint8_t px[4] = {uint8_t(i % 251), 7, uint8_t(state()[0x8D40]), 255};
@@ -163,6 +167,7 @@ struct ShowingGL final : HostGL::Platform {
         if (s == "glReadPixels") return reinterpret_cast<void*>(&readPixels);
         if (s == "glBindBuffer") return reinterpret_cast<void*>(&bindBuffer);
         if (s == "glGetFramebufferAttachmentParameteriv") return reinterpret_cast<void*>(&attachment);
+        if (s == "glBlitFramebuffer") return reinterpret_cast<void*>(&blit);
         if (s == "glGetError") return reinterpret_cast<void*>(&getError);
         return nullptr;
     }
@@ -288,11 +293,62 @@ void gamesOwnReads(const Check& check) {
     r.send(cpu, ObjC::id(cls), "setCurrentContext:", {0});
 }
 
+// What our own reads do wrong on an older chip is not the game's business; what the game did wrong is.
+void errorsStayApart(const Check& check) {
+    ProcessConfig cfg;
+    cfg.homePath = (std::filesystem::temp_directory_path() / "hvm-picture-home").string();
+    cfg.hostGL = std::make_shared<ShowingGL>();
+    cfg.resolutionScale = 2;
+    cfg.log = [](LogLevel, const std::string&) {};
+    Process p(cfg);
+    auto& r = ObjC::rt(p);
+    auto& cpu = p.mainThread().cpu;
+    cpu.r[13] = p.heap().allocZeroed(65536) + 65536 - 16;
+    const ObjC::Class cls = r.getClass("EAGLContext");
+    const ObjC::id ctx = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, ObjC::id(cls), r.selAlloc)), "initWithAPI:", {2}));
+    r.send(cpu, ObjC::id(cls), "setCurrentContext:", {ctx});
+    ShowingGL::state().clear();
+    ShowingGL::state()[0x8D40] = 5;
+    HostGL::renderbufferStorageFromDrawable(p, ctx, 0x4242, 48, 32);
+    ShowingGL::es3() = false;
+    ShowingGL::error() = 0;
+    const uint32_t at = p.heap().alloc(48 * 32 * 4);
+    auto present = [&] {
+        uint32_t lay = 0; int w = 0, h = 0; std::vector<uint8_t> rgba; bool direct = false;
+        return HostGL::presentRenderbuffer(p, ctx, lay, w, h, rgba, direct);
+    };
+    auto read = [&] { p.callGuest(cpu, *p.lookupSymbol("_glReadPixels"), {0, 0, 4, 2, 0x1908, 0x1401, at}); };
+    auto heard = [&] { return uint32_t(p.callGuest(cpu, *p.lookupSymbol("_glGetError"), {})); };
+
+    bool shown = present();   // the first frame is looked at for the report
+    check(shown && heard() == 0, "a look at the first frame on an older chip leaves the game no error");
+    HostGL::keepNextFrame(p);
+    shown = present();
+    Pixels frame;
+    float unit[6] = {};
+    check(shown && HostGL::takeKeptFrame(p, frame, unit) && heard() == 0, "nor does a copy of one");
+    HostGL::keepNextFrame(p);
+    ShowingGL::error() = 0x0501;
+    shown = present();
+    const uint32_t first = heard();
+    check(shown && first == 0x0501 && heard() == 0, "an error of the game's own from before is still there for it, once");
+    read();
+    check(heard() == 0, "a game that reads a larger picture hears nothing of our questions");
+    ShowingGL::refuses() = true;
+    read();
+    const uint32_t refused = heard();
+    check(refused == 0x0506 && heard() == 0, "but it does hear that its read failed");
+    ShowingGL::refuses() = false;
+    ShowingGL::es3() = true;
+    r.send(cpu, ObjC::id(cls), "setCurrentContext:", {0});
+}
+
 } // namespace
 
 int runPictureTests(const std::function<void(bool, const char*)>& check) {
     composition(check);
     keptFrames(check);
     gamesOwnReads(check);
+    errorsStayApart(check);
     return 0;
 }

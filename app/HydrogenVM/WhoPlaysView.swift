@@ -66,8 +66,8 @@ struct WhoPlaysView: View {
         .alert("Delete \u{201C}\(deleting?.name ?? "")\u{201D}?", isPresented: shown($deleting), presenting: deleting) { save in
             Button("Delete Save", role: .destructive) { change("Deleting…") { try $0.delete(save) } }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Its progress, backups and trophies are removed. This can't be undone. The other saves are not touched.")
+        } message: { save in
+            Text("Its progress, backups and trophies are removed.\(BackupFolder.shared.notCopied(of: app, only: save)) This can't be undone. The other saves are not touched.")
         }
         .alert("That didn't work", isPresented: shown($trouble)) {
             Button("OK", role: .cancel) {}

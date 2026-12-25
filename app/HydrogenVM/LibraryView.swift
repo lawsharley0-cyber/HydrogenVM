@@ -452,9 +452,9 @@ struct DeleteGameQuestion: ViewModifier {
 
     @MainActor private var whatGoes: String {
         guard isPresented else { return "" }
-        let count = app.saves.all.count, waiting = BackupFolder.shared.waiting(of: app)
+        let count = app.saves.all.count
         let what = count == 1 ? "The game, its save and its backups are removed." : "The game, all \(count) saves and their backups are removed."
-        return waiting == 0 ? what : what + " \(waiting) backup\(waiting == 1 ? " isn't" : "s aren't") in your backup folder yet."
+        return what + BackupFolder.shared.notCopied(of: app)
     }
 
     func body(content: Content) -> some View {

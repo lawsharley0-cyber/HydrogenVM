@@ -539,7 +539,8 @@ static int32_t hgGetInt(HostContext* hc, uint32_t pname) {
 }
 // How a game packs the pixels it reads: longer rows, rows and pixels to skip, a buffer object to read into. That holds for
 // its own reads. Ours go to memory of exactly the picture's size, and with these left on the chip writes past its end, so
-// while a TightPack lives they are off. ES 1 and 2 know only the alignment: they leave the other answers as they were.
+// while a TightPack lives they are off. ES 1 and 2 know only the alignment: they leave the other answers as they were, and
+// raise an error. Make one inside a GuestErrorScope, never with one of its own: that would keep an error of ours for the game.
 struct TightPack {
     static constexpr uint32_t kNames[4] = {kPackAlignment, 0x0D02, 0x0D03, 0x0D04};   // ..., row length, skip rows, skip pixels
     static constexpr int32_t kTight[4] = {4, 0, 0, 0};
@@ -547,7 +548,6 @@ struct TightPack {
     int32_t was[4] = {4, 0, 0, 0}, buffer = 0;
     explicit TightPack(HostContext* c) : hc(c) {
         if (!hc || !hc->fn.glGetIntegerv || !hc->fn.glPixelStorei) return;
-        GuestErrorScope quiet(hc);
         for (int i = 0; i < 4; ++i) {
             hc->fn.glGetIntegerv(kNames[i], &was[i]);
             if (was[i] < 0 || (i == 0 && was[i] == 0)) was[i] = kTight[i];   // no answer: nothing to put back
@@ -942,10 +942,11 @@ void hg_glReadPixels(Ctx& x, int32_t rx, int32_t ry, int32_t w, int32_t h, uint3
     std::vector<uint8_t> big(size_t(bigStride * bh)), out(size_t(w) * size_t(h) * size_t(bpp));
     int64_t outStride = 0, outStart = 0;   // where the game wants its rows
     {
-        const TightPack tight(hc);
-        const int64_t align = std::max(1, tight.was[0]);
-        outStride = (int64_t(tight.was[1] > 0 ? tight.was[1] : w) * bpp + align - 1) / align * align;
-        outStart = int64_t(tight.was[2]) * outStride + int64_t(tight.was[3]) * bpp;
+        std::optional<TightPack> tight;
+        { GuestErrorScope quiet(hc); tight.emplace(hc); }   // only that: if the read fails, the game is to hear of it
+        const int64_t align = std::max(1, tight->was[0]);
+        outStride = (int64_t(tight->was[1] > 0 ? tight->was[1] : w) * bpp + align - 1) / align * align;
+        outStart = int64_t(tight->was[2]) * outStride + int64_t(tight->was[3]) * bpp;
         hc->fn.glReadPixels(rx * k, ry * k, bw, bh, format, type, big.data());
     }
     const bool average = bpp == 4 && type == kUnsignedByte;

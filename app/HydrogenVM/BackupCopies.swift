@@ -5,7 +5,7 @@ import Foundation
 /// for it: whatever isn't there yet is copied the next time.
 ///
 /// Another phone can use the same folder. So this only ever deletes what this phone put there itself: the copy of an
-/// automatic backup, once that backup has made room for a newer one here. And what the player deletes there stays deleted:
+/// automatic backup, once that backup has made room for a newer one here and a copy of a newer one is there. And what the player deletes there stays deleted:
 /// each backup is copied once, until the player picks a folder again.
 struct BackupCopies: Sendable {
     /// What was copied, by the name of the backup's own folder. Kept outside the chosen folder.
@@ -14,7 +14,7 @@ struct BackupCopies: Sendable {
     struct Game: Sendable {
         let id: String, name: String, version: String
         /// `id` stays the same for a save, whatever it is called. `player`: whose it is, or nil if there is only one.
-        let saves: [(id: String, player: String?, save: GameSave)]
+        var saves: [(id: String, player: String?, save: GameSave)]
         var label: SavePackage.Label.Game { .init(id: id, name: name, version: version) }
     }
     /// `save`: which game and save it is a copy of. Two players' folders can have the same name. `number`: of an automatic
@@ -75,11 +75,11 @@ struct BackupCopies: Sendable {
                 }
             }
         }
-        // Automatic backups that made room for a newer one, once a copy of a newer one is there. Any other copy stays, also when
-        // its backup, save or game was deleted here.
+        // Automatic backups that made room for a newer one, once a copy of a newer one is there: really there, as it can have
+        // gone since it was made. Any other copy stays, also when its backup, save or game was deleted here.
         if trouble == nil {
             var newest: [String: Int] = [:]
-            for (key, copy) in record.copies where here.contains(key) { if let number = copy.number { newest[copy.save] = max(number, newest[copy.save] ?? number) } }
+            for (key, copy) in record.copies where here.contains(key) && fm.fileExists(atPath: folder.appendingPathComponent(copy.file).path) { if let number = copy.number { newest[copy.save] = max(number, newest[copy.save] ?? number) } }
             for (key, copy) in record.copies where !here.contains(key) {
                 guard let number = copy.number else { continue }
                 if let newer = newest[copy.save], newer > number {

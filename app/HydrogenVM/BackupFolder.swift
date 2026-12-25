@@ -46,9 +46,14 @@ final class BackupFolder {
         copies.forget()
     }
 
-    /// How many backups of a game are only on this iPhone so far. 0 without a folder: then nobody expects them elsewhere.
-    func waiting(of app: InstalledApp) -> Int {
-        choice.map { copies.waiting([Self.game(app)], in: $0) } ?? 0
+    /// For the question before a game or one of its saves goes: how many of its backups are only on this iPhone so far.
+    /// Nothing if they are all copied, or without a folder: then nobody expects them elsewhere.
+    func notCopied(of app: InstalledApp, only save: PlayerSave? = nil) -> String {
+        guard let choice else { return "" }
+        var game = Self.game(app)
+        if let save { game.saves.removeAll { $0.id != save.id } }
+        let count = copies.waiting([game], in: choice)
+        return count == 0 ? "" : " \(count) backup\(count == 1 ? " isn't" : "s aren't") in your backup folder yet."
     }
 
     func run() {

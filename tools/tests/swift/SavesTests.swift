@@ -717,6 +717,20 @@ struct SavesTests {
         try SaveBackup.create(of: eva.save)
         try store.copy(games, to: folder, name: "three")
         check(files().contains { $0.contains("Eva/" + newest) } && files().filter { $0.contains("Eva/") }.count == 3, "the copy of the newest stays when only an older one is left here")
+        // The newest ones were copied, and then they went from the folder: the one that is left makes no room for them.
+        let zoe = try players.add("Zoe")
+        for turn in 0..<6 {
+            try put("zoe" + String(repeating: "x", count: turn), zoe.save.home.appendingPathComponent("Documents/a.sav"))
+            try SaveBackup.automatic(of: zoe.save)
+            var asked = 0   // at the last one the player stops it before the oldest makes room
+            try store.copy(games, to: folder, name: "three", while: { asked += 1; return turn < 5 || asked <= 2 })
+        }
+        let zoes = files().filter { $0.contains("Zoe/") }, here = Set(SaveBackup.all(of: zoe.save).map(\.url.lastPathComponent))
+        let oldest = zoes.filter { file in !here.contains { file.contains($0) } }
+        for file in zoes where !oldest.contains(file) { try fm.removeItem(at: folder.appendingPathComponent(file)) }
+        try store.copy(games, to: folder, name: "three")
+        check(zoes.count == 6 && oldest.count == 1 && files().filter { $0.contains("Zoe/") } == oldest, "the last copy in the folder stays when the newer ones are gone from there (\(oldest.count) of \(zoes.count))")
+
         // The player stops it while older ones make room.
         for turn in 2..<10 { try put("eva" + String(repeating: "x", count: turn), eva.save.home.appendingPathComponent("Documents/a.sav")); try SaveBackup.automatic(of: eva.save); if turn == 6 { try store.copy(games, to: folder, name: "three") } }
         let full = files().filter { $0.contains("Eva/") }.count
