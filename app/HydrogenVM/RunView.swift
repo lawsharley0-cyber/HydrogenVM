@@ -39,17 +39,25 @@ final class RunModel {
     private(set) var activity = PlayerActivity()
     private(set) var frameTimeP95 = 0.0
     var volume: Double = 1 { didSet { session?.outputVolume = Float(volume) } }
-    /// How loud the game's music and effects are beside each other. Kept for this game.
-    var musicLevel = 1.0 { didSet { setLevel(.musicLevel, musicLevel) { $0.musicLevel = Float($1) } } }
-    var effectLevel = 1.0 { didSet { setLevel(.effectLevel, effectLevel) { $0.effectLevel = Float($1) } } }
+    /// How loud the game's music and effects are beside each other. Kept for this game by the functions below and not by a
+    /// `didSet`: in an @Observable class that also runs in `init`, and SwiftUI makes a RunModel whenever it looks at the page
+    /// that shows the game. A setting that changes there has it look again, without end.
+    private(set) var musicLevel = 1.0
+    private(set) var effectLevel = 1.0
+    func setMusicLevel(_ value: Double) {
+        musicLevel = value
+        session?.musicLevel = Float(value)
+        UserDefaults.standard.set(value, forKey: PlaySettings.key(.musicLevel, app.info.bundleIdentifier))
+    }
+    func setEffectLevel(_ value: Double) {
+        effectLevel = value
+        session?.effectLevel = Float(value)
+        UserDefaults.standard.set(value, forKey: PlaySettings.key(.effectLevel, app.info.bundleIdentifier))
+    }
     /// The player listens to something else, so the game's own music is silent.
     private(set) var otherMusicPlays = false
     /// The game sends one finished stream of sound, in which nobody can tell the music from the rest.
     private(set) var mixesItsSound = false
-    private func setLevel(_ name: PlaySettings.Name, _ value: Double, _ apply: (HVMSession, Double) -> Void) {
-        UserDefaults.standard.set(value, forKey: PlaySettings.key(name, app.info.bundleIdentifier))
-        if let session { apply(session, value) }
-    }
     /// Achievements and notices that wait to be shown; the first one is on the screen.
     private(set) var trophies: [TrophyNews] = []
     let clips = ClipRecorder()
@@ -1302,8 +1310,8 @@ struct RunView: View {
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             VStack(spacing: 2) {
-                level("music.note", "Music", $model.musicLevel).disabled(model.otherMusicPlays)
-                level("burst", "Effects", $model.effectLevel)
+                level("music.note", "Music", Binding { model.musicLevel } set: { model.setMusicLevel($0) }).disabled(model.otherMusicPlays)
+                level("burst", "Effects", Binding { model.effectLevel } set: { model.setEffectLevel($0) })
                 if model.otherMusicPlays {
                     Text("You're listening to something else, so the game's own music is silent.")
                         .font(.caption2).foregroundStyle(.secondary)

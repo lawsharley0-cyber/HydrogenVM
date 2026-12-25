@@ -97,7 +97,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(button("Lea").waitForNonExistence(timeout: 10))
         back()
         openFiles()
-        XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 5), "The first save is as it was.")
+        XCTAssertTrue(isListed("slot1.json"), "The first save is as it was.")
     }
 
     func testTimeMachineAndTrophies() {
@@ -137,9 +137,9 @@ final class LibraryUITests: XCTestCase {
         shot("Game page, lower part")
         app.swipeDown()
         openFiles()
-        XCTAssertTrue(button("slot1.json").exists)
-        XCTAssertTrue(button("test.hydrogenvm.skyracer.plist").exists)
         shot("Files")
+        XCTAssertTrue(isListed("slot1.json"))
+        XCTAssertTrue(isListed("test.hydrogenvm.skyracer.plist"))
         back()
         back()
         XCTAssertTrue(button("Block Quest").waitForExistence(timeout: 5))
@@ -219,14 +219,16 @@ final class LibraryUITests: XCTestCase {
         back()
         back()
 
+        // The page is still where it was left, at its end.
+        for _ in 0..<4 where !app.buttons["Restore"].firstMatch.isHittable { app.swipeDown() }
         app.buttons["Restore"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Restore Backup"].waitForExistence(timeout: 5))
         shot("Restore question")
         app.buttons["Restore Backup"].tap()
-        XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 10))
         // What the restore replaced is a backup of its own.
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Before a restore'")).firstMatch
             .waitForExistence(timeout: 10))
+        XCTAssertTrue(isListed("slot1.json"))
     }
 
     func testResettingCanBackUpFirst() {
@@ -245,7 +247,9 @@ final class LibraryUITests: XCTestCase {
         shot("Files after a reset")
         app.buttons["Restore"].firstMatch.tap()
         app.buttons["Restore Backup"].tap()
-        XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 10), "The backup brings the saves back.")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Before a restore'")).firstMatch
+            .waitForExistence(timeout: 10))
+        XCTAssertTrue(isListed("slot1.json"), "The backup brings the saves back.")
     }
 
     func testSelectingSeveralFiles() {
@@ -315,6 +319,16 @@ final class LibraryUITests: XCTestCase {
     /// Whatever kind of element says that.
     private func anything(_ text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// A row on this page or further down: a list only has the rows that show.
+    private func isListed(_ name: String) -> Bool {
+        if button(name).waitForExistence(timeout: 5) { return true }
+        for _ in 0..<4 {
+            app.swipeUp()
+            if button(name).waitForExistence(timeout: 1) { return true }
+        }
+        return false
     }
 
     private func openGame(_ name: String) {
