@@ -178,7 +178,7 @@ void store(const Check& check) {
     if (root) { fs::rename(file, away); fs::create_directories(file + "/x"); }
     else fs::permissions(file, fs::perms::none);
     Trophies later(file, "");
-    const bool refused = !later.score({{"stars", 5}}) && !fs::exists(file + ".unreadable");
+    const bool refused = !later.score({{"stars", 5}}) && !fs::exists(file + ".unreadable") && (!root || fs::is_directory(file + "/x"));
     if (root) { fs::remove_all(file); fs::rename(away, file); }
     else fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
     const bool same = contents(file) == before;

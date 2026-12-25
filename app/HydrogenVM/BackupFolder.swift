@@ -56,6 +56,12 @@ final class BackupFolder {
         return count == 0 ? "" : " \(count) backup\(count == 1 ? " isn't" : "s aren't") in your backup folder yet."
     }
 
+    /// The game was deleted here. It never waits: a copy that is under way can take a while.
+    func keepCopies(of game: String) {
+        let copies = copies
+        Task.detached(priority: .utility) { copies.keep(game) }
+    }
+
     func run() {
         guard let bookmark, let choice else { return }
         if copying { again = true; return }

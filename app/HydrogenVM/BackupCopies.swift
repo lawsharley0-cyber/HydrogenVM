@@ -79,7 +79,10 @@ struct BackupCopies: Sendable {
         // gone since it was made. Any other copy stays, also when its backup, save or game was deleted here.
         if trouble == nil {
             var newest: [String: Int] = [:]
-            for (key, copy) in record.copies where here.contains(key) && fm.fileExists(atPath: folder.appendingPathComponent(copy.file).path) { if let number = copy.number { newest[copy.save] = max(number, newest[copy.save] ?? number) } }
+            for (key, copy) in record.copies where here.contains(key) {
+                guard let number = copy.number, (try? fm.attributesOfItem(atPath: folder.appendingPathComponent(copy.file).path))?[.type] as? FileAttributeType == .typeRegular else { continue }
+                newest[copy.save] = max(number, newest[copy.save] ?? number)
+            }
             for (key, copy) in record.copies where !here.contains(key) {
                 guard let number = copy.number else { continue }
                 if let newer = newest[copy.save], newer > number {
@@ -93,6 +96,17 @@ struct BackupCopies: Sendable {
         }
         if let trouble { throw trouble }
         return count
+    }
+
+    /// A game is deleted here: its copies stay for good. Installed again, it would count its automatic backups from one
+    /// again, and those would clear the old ones away once they had passed them.
+    func keep(_ game: String) {
+        Self.working.lock()
+        defer { Self.working.unlock() }
+        var record = read()
+        guard !record.copies.isEmpty else { return }
+        for (key, copy) in record.copies where copy.save.hasPrefix(game + "/") { record.copies[key]?.number = nil }
+        try? write(record)
     }
 
     /// Starts over with nothing copied, as when the player stops using the folder. What is in it stays.

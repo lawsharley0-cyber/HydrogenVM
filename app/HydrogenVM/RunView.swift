@@ -230,10 +230,11 @@ final class RunModel {
                 guard let picture = session.newStillPicture(withOverlay: overlay, longSide: 640) else { continue }
                 // A save that is being deleted would come back as a folder with only this in it.
                 guard PlayerSaves.started(save) else { break }
-                Task.detached(priority: .utility) {
+                // Waited for: the page behind the game looks at the picture as soon as the game has ended.
+                await Task.detached(priority: .userInitiated) {
                     Self.keep(picture, of: save)
                     PlayerSaves.ended(save)
-                }
+                }.value
                 break
             }
             then()

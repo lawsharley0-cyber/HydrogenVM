@@ -29,6 +29,7 @@ final class LibraryStore {
 final class BackupFolder {
     static let shared = BackupFolder()
     func run() {}
+    func notCopied(of app: InstalledApp, only save: PlayerSave? = nil) -> String { "" }
 }
 
 @main

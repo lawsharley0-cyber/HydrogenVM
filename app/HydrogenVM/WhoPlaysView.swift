@@ -67,11 +67,15 @@ struct WhoPlaysView: View {
             Button("Delete Save", role: .destructive) { change("Deleting…") { try $0.delete(save) } }
             Button("Cancel", role: .cancel) {}
         } message: { save in
-            Text("Its progress, backups and trophies are removed.\(BackupFolder.shared.notCopied(of: app, only: save)) This can't be undone. The other saves are not touched.")
+            Text(whatGoes(with: save))
         }
         .alert("That didn't work", isPresented: shown($trouble)) {
             Button("OK", role: .cancel) {}
         } message: { Text(trouble ?? "") }
+    }
+
+    private func whatGoes(with save: PlayerSave) -> String {
+        "Its progress, backups and trophies are removed." + BackupFolder.shared.notCopied(of: app, only: save) + " This can't be undone. The other saves are not touched."
     }
 
     private func shown<Value>(_ value: Binding<Value?>) -> Binding<Bool> {

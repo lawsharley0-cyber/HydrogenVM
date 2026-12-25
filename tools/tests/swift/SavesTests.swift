@@ -730,6 +730,38 @@ struct SavesTests {
         for file in zoes where !oldest.contains(file) { try fm.removeItem(at: folder.appendingPathComponent(file)) }
         try store.copy(games, to: folder, name: "three")
         check(zoes.count == 6 && oldest.count == 1 && files().filter { $0.contains("Zoe/") } == oldest, "the last copy in the folder stays when the newer ones are gone from there (\(oldest.count) of \(zoes.count))")
+        // The same, but folders have taken the place of the newer ones.
+        let ida = try players.add("Ida")
+        for turn in 0..<6 {
+            try put("ida" + String(repeating: "x", count: turn), ida.save.home.appendingPathComponent("Documents/a.sav"))
+            try SaveBackup.automatic(of: ida.save)
+            var asked = 0
+            try store.copy(games, to: folder, name: "three", while: { asked += 1; return turn < 5 || asked <= 2 })
+        }
+        let idas = files().filter { $0.contains("Ida/") }, idasHere = Set(SaveBackup.all(of: ida.save).map(\.url.lastPathComponent))
+        let only = idas.filter { file in !idasHere.contains { file.contains($0) } }
+        for file in idas where !only.contains(file) { try fm.removeItem(at: folder.appendingPathComponent(file)); try fm.createDirectory(at: folder.appendingPathComponent(file), withIntermediateDirectories: true) }
+        try store.copy(games, to: folder, name: "three")
+        check(idas.count == 6 && only.count == 1 && files().filter { $0.contains("Ida/") } == only, "or when folders have their names")
+        for file in idas where !only.contains(file) { try fm.removeItem(at: folder.appendingPathComponent(file)) }
+
+        // A game is deleted here and installed again. Its backups count from one again, and no copy went out until they had passed the old ones.
+        let wren = GameSave(home: top.appendingPathComponent("wren"), backups: top.appendingPathComponent("wren/SaveBackups"), automatic: top.appendingPathComponent("wren kept/AutomaticBackups"))
+        let wrens = [BackupCopies.Game(id: "com.example.wren", name: "Wren", version: "1", saves: [(id: "", player: nil, save: wren)])]
+        func play(_ turns: Range<Int>, _ what: String) throws { for turn in turns { try put(what + String(repeating: "x", count: turn), wren.home.appendingPathComponent("Documents/a.sav")); try SaveBackup.automatic(of: wren) } }
+        try play(0..<2, "first")
+        try store.copy(games + wrens, to: folder, name: "three")
+        let firstTime = files().filter { $0.contains("Wren/") }
+        for one in [wren.home, wren.automatic] { try fm.removeItem(at: one) }
+        store.keep("com.example.wren")
+        try play(0..<4, "again")
+        try store.copy(games + wrens, to: folder, name: "three")
+        var inFolder = files().filter { $0.contains("Wren/") }
+        check(firstTime.count == 2 && inFolder.count == 6 && Set(inFolder).isSuperset(of: firstTime), "the copies of a game that was deleted stay when it is installed again (\(inFolder.count))")
+        try play(4..<8, "again")
+        try store.copy(games + wrens, to: folder, name: "three")
+        inFolder = files().filter { $0.contains("Wren/") }
+        check(inFolder.count == 7 && Set(inFolder).isSuperset(of: firstTime), "and the new game's own still make room (\(inFolder.count))")
 
         // The player stops it while older ones make room.
         for turn in 2..<10 { try put("eva" + String(repeating: "x", count: turn), eva.save.home.appendingPathComponent("Documents/a.sav")); try SaveBackup.automatic(of: eva.save); if turn == 6 { try store.copy(games, to: folder, name: "three") } }
