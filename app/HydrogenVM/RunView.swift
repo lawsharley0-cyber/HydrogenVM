@@ -38,6 +38,9 @@ final class RunModel {
     private(set) var orientation = GuestOrientation.portrait
     private(set) var activity = PlayerActivity()
     private(set) var frameTimeP95 = 0.0
+    /// Counts up every second. The page looks at the game's picture again then (its layer may have another size, the blurred
+    /// bars may still show the picture before), but not at the controls.
+    private(set) var pictureLooks = 0
     var volume: Double = 1 { didSet { session?.outputVolume = Float(volume) } }
     /// How loud the game's music and effects are beside each other. Kept for this game by the functions below and not by a
     /// `didSet`: in an @Observable class that also runs in `init`, and SwiftUI makes a RunModel whenever it looks at the page
@@ -93,7 +96,11 @@ final class RunModel {
     private func reconcileActivity() {
         guard let session else { return }
         guard !closing else { return }
-        let command = activity.reconcile(ready: hasPicture, backgrounded: session.isBackgrounded, running: running)
+        // On a copy: a change in place always counts as one, and this runs ten times a second. The whole page was made anew
+        // each time, also under a finger that was just choosing something in the controls.
+        var next = activity
+        let command = next.reconcile(ready: hasPicture, backgrounded: session.isBackgrounded, running: running)
+        if next.phase != activity.phase { activity = next }
         switch command {
         case .background: session.enterBackground(); stopSensors(); haptics.stop()
         case .foreground: session.enterForeground()
@@ -371,6 +378,7 @@ final class RunModel {
             MainActor.assumeIsolated {
                 Self.console("[gpu] GL layer \(layer.map { "\($0.bounds.size)" } ?? "removed")")
                 self?.glLayer = layer
+                self?.pictureLooks += 1   // it can be the same layer with another size
                 self?.syncOrientation()
             }
         }
@@ -470,6 +478,7 @@ final class RunModel {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.frameTimeP95 = self.session?.frameTimeP95Milliseconds ?? 0
+                self.pictureLooks += 1
                 if let session = self.session {
                     if session.otherMusicPlays != self.otherMusicPlays { self.otherMusicPlays = session.otherMusicPlays }
                     let mixes = (session.diagnostics["finishedMixVoices"]?.intValue ?? 0) > 0
@@ -937,6 +946,25 @@ private struct PlayerControlsTransition: Transition {
     }
 }
 
+/// The game's speed. A view of its own: it changes every second, and only this has to be drawn again then, not the controls.
+private struct SpeedText: View {
+    let model: RunModel
+    var showsFrameTime = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("\(model.fps) FPS")
+                .font(.caption2.monospacedDigit().weight(.bold))
+                .foregroundStyle(model.fps >= 30 ? .green : .yellow)
+            if showsFrameTime, model.frameTimeP95 > 0 {
+                Text("(\(String(format: "%.1f", model.frameTimeP95))ms)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 struct RunView: View {
     let app: InstalledApp
     let keepGoing: Bool
@@ -1008,6 +1036,7 @@ struct RunView: View {
 
             // Viewport & Game Canvas
             GeometryReader { geo in
+                let _ = model.pictureLooks
                 let focusPoint = PlayerCropFocus(rawValue: cropFocusSetting)?.position ?? PlayerCropFocus.center.position
                 // The phone steps aside while the controller's buttons are put in place: they need the whole screen.
                 let phone = oldPhone && !editingControllerTargets ? OldPhoneLook(container: geo.size, guest: model.screenSize, orientation: effectiveOrientation,
@@ -1349,19 +1378,10 @@ struct RunView: View {
                         Spacer(minLength: 8)
 
                         // FPS & Frame-time Badge
-                        HStack(spacing: 4) {
-                            Text("\(model.fps) FPS")
-                                .font(.caption2.monospacedDigit().weight(.bold))
-                                .foregroundStyle(model.fps >= 30 ? .green : .yellow)
-                            if model.frameTimeP95 > 0 {
-                                Text("(\(String(format: "%.1f", model.frameTimeP95))ms)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.4), in: Capsule())
+                        SpeedText(model: model, showsFrameTime: true)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.black.opacity(0.4), in: Capsule())
 
                         Button {
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
@@ -1560,9 +1580,7 @@ struct RunView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white)
 
-                        Text("\(model.fps) FPS")
-                            .font(.caption2.monospacedDigit().weight(.bold))
-                            .foregroundStyle(model.fps >= 30 ? .green : .yellow)
+                        SpeedText(model: model)
 
                         if model.activity.userPaused {
                             Text("PAUSED")
