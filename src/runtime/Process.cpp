@@ -171,6 +171,10 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     if (!cfg_.containerPath.empty()) findPlaces();
     for (const char* d : {"Documents", "Library", "Library/Caches", "Library/Preferences", "tmp"}) makeFolder(homePath_ + "/" + d);
 
+    phoneLanguage_ = Loader::phoneLanguage(cfg_.language);
+    // Before a recording, which notes the date. A replay brings the date it was recorded with.
+    if (!cfg_.replayPath.empty()) cfg_.clockShiftSeconds = 0;
+    if (cfg_.clockShiftSeconds) setGuestWallShiftNs(cfg_.clockShiftSeconds * 1'000'000'000LL);
     if (!cfg_.replayPath.empty()) session_.startReplay(cfg_.replayPath);
     else if (!cfg_.recordPath.empty()) {
         std::string app = cfg_.bundlePath;
@@ -293,6 +297,7 @@ Process::~Process() {
         engine_->saveBlockCache(fenced(cfg_.blockCachePath));
     }
     unmapGuestDylibs();
+    if (cfg_.clockShiftSeconds) setGuestWallShiftNs(0);
     if (t_processIdentity == identity_) { t_thread = nullptr; t_processIdentity = 0; }
 }
 
@@ -2364,6 +2369,25 @@ void Process::microphoneUser(bool start) {
         log(LogLevel::Info, on ? "Microphone: the app started recording" : "Microphone: recording stopped");
         if (cfg_.microphone) cfg_.microphone(on);
     }
+}
+
+void Process::vibrate(const Vibration& v) {
+    if (cfg_.vibrate && !stopping() && !backgrounded()) cfg_.vibrate(v);
+}
+
+// ------------------------------------------------- the device a game sees ---
+
+bool Process::tablet() const {
+    const Plist::Value* family = infoPlist_ ? infoPlist_->get("UIDeviceFamily") : nullptr;
+    if (!family) return false;
+    const auto isPad = [](const Plist::Value& v) { return v.type == Plist::Value::Type::Integer && v.i == 2; };
+    if (family->type != Plist::Value::Type::Array) return isPad(*family);
+    bool only = !family->array.empty(), also = false;
+    for (const auto& v : family->array) {
+        only = only && v && isPad(*v);
+        also = also || (v && (isPad(*v) || (v->type == Plist::Value::Type::String && v->s == "2")));
+    }
+    return only || (also && cfg_.tabletVersion);
 }
 
 // ------------------------------------------------------------ diagnostics ---

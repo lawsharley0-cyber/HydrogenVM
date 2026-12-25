@@ -291,7 +291,7 @@ uint32_t e_createAudioPlayer(Ctx& x, GuestPtr, GuestPtr out, GuestPtr src, Guest
     const uint32_t r = newObject(x, Object::AudioPlayer, out, n, ids, req, bool(pl.file));
     if (r != kOk) return r;
     if (!pl.file) {
-        pl.voice = x.proc.mixer().createStream({});
+        pl.voice = x.proc.mixer().createStream({}, true);
         x.proc.mixer().setPaused(pl.voice, true);
         if (!s.pumpThread)
             s.pumpThread = x.proc.startThread(*x.proc.lookupSymbol("__hvm_opensl_pump"), 0, 512u << 10, true);

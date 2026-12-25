@@ -186,6 +186,8 @@ id standInResponse(Ctx& x, id url, const StandInReply& r);   // an autoreleased 
 std::optional<std::string> onlineFetchContents(Ctx& x, id url);
 bool isURL(Ctx& x, id obj);
 id localizedString(Ctx& x, id key, id value, id table);
+// What a phone set to the player's language (ProcessConfig::language) lists: that one, then English.
+std::vector<std::string> preferredLanguages(const Process& p);
 
 // ---- exceptions
 [[noreturn]] void throwGuestException(Ctx& x, const std::string& name, const std::string& reason);

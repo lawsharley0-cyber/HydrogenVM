@@ -257,18 +257,18 @@ G::ImagePtr loadFile(Ctx& x, const std::string& path) {
     if (!img) x.proc.logf(LogLevel::Warning, "UIImage: can't decode %s: %s", path.c_str(), err.c_str());
     return img;
 }
-// Prefer name@2x on a retina screen (UIKit does this for imageNamed: and imageWithContentsOfFile:).
-std::string retinaVariant(const std::string& path, float screenScale) {
-    if (screenScale < 2) return path;
+// Prefer name@2x on a retina screen, and an iPad's own picture on an iPad (UIKit does this for imageNamed: and
+// imageWithContentsOfFile:).
+std::string deviceVariant(Ctx& x, const std::string& path) {
     const fs::path p(path);
-    const std::string stem = p.stem().string();
+    const std::string stem = p.stem().string(), device = x.proc.deviceSuffix();
     if (stem.find("@2x") != std::string::npos) return path;
+    std::vector<std::string> suffixes;
+    if (ui(x).scale >= 2) suffixes = {"@2x" + device, "@2x"};
+    if (x.proc.tablet()) suffixes.push_back(device);
     std::error_code ec;
-    for (const std::string& suffix : {std::string("@2x~iphone"), std::string("@2x")}) {
-        std::string s = stem;
-        std::string dev;
-        if (const size_t t = s.find("~iphone"); t != std::string::npos) { s.erase(t); }
-        const fs::path cand = p.parent_path() / (s + suffix + p.extension().string());
+    for (const std::string& suffix : suffixes) {
+        const fs::path cand = p.parent_path() / (stem.substr(0, stem.find(device)) + suffix + p.extension().string());
         if (fs::exists(cand, ec)) return cand.string();
     }
     return path;
@@ -302,6 +302,8 @@ id imgc_named(Ctx& x, id self, SEL, id nameObj) {
     if (path.empty() && ext == "png") {
         for (const char* e : {"jpg", "jpeg", "gif"}) if (!(path = Foundation::bundleResource(x, base, e)).empty()) break;
     }
+    // On a screen that isn't retina (an iPad's) a picture that comes only as @2x is drawn at half its size.
+    if (path.empty() && u.scale < 2) path = Foundation::bundleResource(x, base + "@2x", ext);
     if (path.empty()) return 0;
     if (scale == 1) scale = scaleOfPath(path);
     auto img = loadFile(x, path);
@@ -314,12 +316,12 @@ id imgc_named(Ctx& x, id self, SEL, id nameObj) {
 id imgc_file(Ctx& x, id self, SEL, id pathObj) {
     if (!pathObj) return 0;
     const std::string rawPath = x.proc.hostPath(utf8(x, pathObj));
-    std::string path = retinaVariant(rawPath, ui(x).scale);
+    std::string path = deviceVariant(x, rawPath);
     auto img = loadFile(x, path);
     if (!img) {
         std::string bp = Foundation::bundleResource(x, rawPath, "");
         if (!bp.empty()) {
-            path = retinaVariant(bp, ui(x).scale);
+            path = deviceVariant(x, bp);
             img = loadFile(x, path);
         }
     }

@@ -1316,9 +1316,9 @@ std::optional<Value> CoreLang::systemMethod(Heap& heap, std::u16string_view name
         return Value{ValueKind::Void};
     }
     if (name == u"currentTimeMillis" && sig == u"()J") {
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        const int64_t ns = nowNs_ ? nowNs_() : std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
-        return wide(uint64_t(ms));
+        return wide(uint64_t(ns / 1'000'000));
     }
     if (name == u"nanoTime" && sig == u"()J") {
         const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(

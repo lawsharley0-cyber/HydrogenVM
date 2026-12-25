@@ -500,7 +500,7 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
             std::lock_guard lock(mutex_);
             if (!defaultLocale_) {
                 defaultLocale_ = heap.object(u"Ljava/util/Locale;");
-                locales_[defaultLocale_] = {u"en", u"US", u""};
+                locales_[defaultLocale_] = phoneLocale_;
             }
             return ref(defaultLocale_);
         }

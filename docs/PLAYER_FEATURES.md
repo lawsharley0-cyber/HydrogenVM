@@ -17,7 +17,14 @@ All Games. Quick save has engine code (E4) but no button.
 ## Agreed for the next version
 
 The owner said yes on 2026-12-25 to the first two below, and to **ideas 1 to 8** of the
-[ten more ideas](#ten-more-ideas). The third is an open point from the review of #627.
+[ten more ideas](#ten-more-ideas). The third is an open point from the review of #627. The same day the owner left the
+choice among [ideas 11 to 20](#ten-ideas-for-files-enhancements-and-mods) to the head engineer, and asked for a merge
+and a new app when they are in. All ten are chosen, in two rounds, so that there is something to play sooner and a
+fault is easier to trace:
+
+- **Round 1:** the three below, ideas 1 to 8, and 11, 12, 13 and 18. The first three of these belong to saves, which
+  idea 2 changes anyway.
+- **Round 2:** 14, 15, 16, 17, 19 and 20, in an app of their own. 17 needs 16, and 19 starts from 14.
 
 | What | What it does | Good to know |
 |---|---|---|
@@ -90,7 +97,8 @@ mods already use, and the third is a reason to go back to every old game.
 ## Ten ideas for files, enhancements and mods
 
 Also from 2026-12-25, for the three parts of the app that grew last: Files & Saves, the picture settings and
-the mod loader. Numbered on from the first ten, so that every idea has one number. The owner picks.
+the mod loader. Numbered on from the first ten, so that every idea has one number. All are
+[agreed](#agreed-for-the-next-version), in two rounds.
 
 | # | Idea | What the player gets | Size |
 |---|---|---|---|

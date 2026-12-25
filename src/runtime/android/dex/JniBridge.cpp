@@ -94,6 +94,8 @@ public:
                 names.push_back(name);
         }
         collections.setLang(&lang);
+        lang.setClock(&guestWallNowNs);   // the player's date, or a replay's
+        regex.setDefaultLocale(fromUtf8(p.phoneLanguage().androidLanguage()), fromUtf8(p.phoneLanguage().region));
         if (names.empty()) return;
         auto path = std::make_shared<ClassPath>(std::move(names), [root](const std::string& name) {
             std::ifstream in(root / name, std::ios::binary | std::ios::ate);

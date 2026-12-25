@@ -1046,9 +1046,13 @@ uint32_t tz_createWithName(Ctx& x, uint32_t, id, bool) { return tz_copySystem(x)
 bool tz_isDST(Ctx&, id, double at) { time_t t = time_t(at + 978307200.0); std::tm lt; localtime_r(&t, &lt); return lt.tm_isdst > 0; }
 
 uint32_t loc_copyCurrent(Ctx& x) { return R(x).retain(x.cpu, id(send(x, R(x).getClass("NSLocale"), "currentLocale"))); }
-uint32_t loc_getIdentifier(Ctx& x, id) { return constString(x.proc, "en_US"); }
+uint32_t loc_getSystem(Ctx& x) { return uint32_t(send(x, R(x).getClass("NSLocale"), "systemLocale")); }
+uint32_t loc_create(Ctx& x, uint32_t, id identifier) {
+    return uint32_t(send(x, id(send(x, R(x).getClass("NSLocale"), "alloc")), "initWithLocaleIdentifier:", {identifier}));
+}
+uint32_t loc_getIdentifier(Ctx& x, id l) { return constString(x.proc, utf8(x, id(send(x, l, "localeIdentifier")))); }
 uint32_t loc_getValue(Ctx& x, id l, id key) { return uint32_t(send(x, l, "objectForKey:", {key})); }
-uint32_t loc_preferredLanguages(Ctx& x) { return makeArray(x, {makeString(x, "en")}, true); }
+uint32_t loc_preferredLanguages(Ctx& x) { return R(x).retain(x.cpu, id(send(x, R(x).getClass("NSLocale"), "preferredLanguages"))); }
 uint32_t loc_createCanonical(Ctx& x, uint32_t, id s) { return R(x).retain(x.cpu, s); }
 
 // --------------------------------------------------------------- CFUUID ---
@@ -1499,7 +1503,8 @@ void registerCoreFoundation(Process& p, ObjC::Runtime& r) {
     p.def<&tz_createWithName>("_CFTimeZoneCreateWithName");
     p.def<&tz_isDST>("_CFTimeZoneIsDaylightSavingTime");
     p.def<&loc_copyCurrent>("_CFLocaleCopyCurrent");
-    p.def<&loc_copyCurrent>("_CFLocaleGetSystem");
+    p.def<&loc_getSystem>("_CFLocaleGetSystem");
+    supportDef<&loc_create>(p, "_CFLocaleCreate", SupportStatus::Approx, "Keeps the identifier, and answers its language, script and country; numbers and money as in the US");
     p.def<&loc_getIdentifier>("_CFLocaleGetIdentifier");
     p.def<&loc_getValue>("_CFLocaleGetValue");
     p.def<&loc_preferredLanguages>("_CFLocaleCopyPreferredLanguages");

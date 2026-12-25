@@ -126,6 +126,7 @@ struct Kqueue {
 
 struct Entry {
     bool socket = false;
+    bool dated = false;   // a timer on the wall clock, whose date the player or a replay can shift
 #ifdef __APPLE__
     std::shared_ptr<Counter> counter;
     std::shared_ptr<Kqueue> queue;
@@ -342,7 +343,14 @@ int32_t a_timerCreate(Ctx& x, int clock, int flags) {
     const int hostClock = clock == 0 ? CLOCK_REALTIME : clock == 7 ? CLOCK_BOOTTIME : CLOCK_MONOTONIC;
     const int hostFlags = (flags & kNonblock ? TFD_NONBLOCK : 0) | (flags & kCloexec ? TFD_CLOEXEC : 0);
     const int fd = ::timerfd_create(hostClock, hostFlags);
-    return fd < 0 ? failHost<int32_t>(x) : trackAndroidFd(x.proc, fd);
+    if (fd < 0) return failHost<int32_t>(x);
+    trackAndroidFd(x.proc, fd);
+    if (clock == 0) {
+        auto& state = x.proc.service<Descriptors>();
+        std::lock_guard lock(state.mu);
+        state.entries[fd].dated = true;
+    }
+    return fd;
 #else
     return makeCounter(x, flags, 0, clock);
 #endif
@@ -378,6 +386,12 @@ int32_t a_timerSet(Ctx& x, int fd, int flags, GuestPtr input, GuestPtr output) {
         return linuxFailure(x, 22);
 #ifdef __linux__
     const int host = (flags & 1 ? TFD_TIMER_ABSTIME : 0) | (flags & 2 ? TFD_TIMER_CANCEL_ON_SET : 0);
+    if (const int64_t shift = guestWallShiftNs(); shift && flags & 1 && (spec.it_value.tv_sec || spec.it_value.tv_nsec) &&
+                                                  entryFor(x.proc, fd).dated) {
+        // A point in the game's time, in the host's. One that is over by then fires at once; zero would switch it off.
+        const int64_t due = std::max<int64_t>(1, int64_t(spec.it_value.tv_sec) * 1'000'000'000 + spec.it_value.tv_nsec - shift);
+        spec.it_value = {time_t(due / 1'000'000'000), long(due % 1'000'000'000)};
+    }
     if (::timerfd_settime(fd, host, &spec, &old) < 0) return failHost<int32_t>(x);
 #else
     auto c = entryFor(x.proc, fd).counter;
@@ -394,8 +408,8 @@ int32_t a_timerSet(Ctx& x, int fd, int flags, GuestPtr input, GuestPtr output) {
         auto remaining = value;
         if (flags & 1) {
             timespec now{};
-            ::clock_gettime(c->clock == 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now);
-            remaining = value - spanOf(now);
+            ::clock_gettime(CLOCK_MONOTONIC, &now);
+            remaining = value - (c->clock == 0 ? std::chrono::nanoseconds(guestWallNowNs()) : spanOf(now));
         }
         c->due = Clock::now() + remaining;
     }

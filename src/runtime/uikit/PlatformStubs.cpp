@@ -212,6 +212,7 @@ int32_t as_getProperty(Ctx& x, uint32_t prop, GuestPtr size, GuestPtr out) {
         else if ((prop == 0x63686264 /* 'chbd' hw I/O buffer duration */ || prop == 0x696f6264 /* 'iobd' preferred */) && n >= 4)
             x.mem.write<float>(out, ioBufferSeconds());   // zero sent Minion Rush's mixer into an endless loop
         else if (prop == 0x6368766C /* 'chvl' output volume */ && n >= 4) x.mem.write<float>(out, 1.0f);
+        else if (prop == 0x6f746872 /* 'othr' other audio is playing */ && n >= 4) x.mem.write<uint32_t>(out, MX(x.proc).otherMusic());
         else if (prop == 0x61696176 /* 'aiav' audio input available */ && n >= 4) x.mem.write<uint32_t>(out, 1);
         else if (prop == 0x63686963 /* 'chic' input channels */ && n >= 4) x.mem.write<uint32_t>(out, 1);
         else if (prop == 0x63686f63 /* 'choc' output channels */ && n >= 4) x.mem.write<uint32_t>(out, 2);
@@ -243,17 +244,26 @@ int32_t ss_create(Ctx& x, uint32_t urlRef, GuestPtr outId) {
     if (outId) x.mem.write<uint32_t>(outId, sid);
     return 0;
 }
+constexpr uint32_t kSystemSoundVibrate = 0xFFF;   // kSystemSoundID_Vibrate: an iPhone's one fixed buzz
+constexpr double kBuzzSeconds = 0.4;              // about how long it takes, for games that start the next one after it
 void ss_play(Ctx& x, uint32_t sid) {
     auto& st = ATS(x);
+    const bool buzz = sid == kSystemSoundVibrate;
+    if (buzz) x.proc.vibrate({.classic = true, .pattern = {}});
     auto it = st.sounds.find(sid);
     if (it == st.sounds.end()) return;
-    MX(x.proc).play(it->second.pcm, it->second.audio.sampleRate, {}, 0, true);
+    if (!buzz) MX(x.proc).play(it->second.pcm, it->second.audio.sampleRate, {}, 0, true);
     if (it->second.completionProc) {
         const uint32_t fn = it->second.completionProc, ud = it->second.clientData;
         Process* p = &x.proc;
-        const double after = std::max(0.01, it->second.audio.duration);
+        const double after = buzz ? kBuzzSeconds : std::max(0.01, it->second.audio.duration);
         Foundation::mainRunLoop(x.proc).addTimer(after, after, false, [p, fn, sid, ud](CPU::Cpu& c) { p->callGuest(c, fn, {sid, ud}); });
     }
+}
+// An alert is a sound and a buzz on an iPhone.
+void ss_playAlert(Ctx& x, uint32_t sid) {
+    if (sid != kSystemSoundVibrate && ATS(x).sounds.count(sid)) x.proc.vibrate({.classic = true, .pattern = {}});
+    ss_play(x, sid);
 }
 int32_t ss_dispose(Ctx& x, uint32_t sid) { ATS(x).sounds.erase(sid); return 0; }
 int32_t ss_addCompletion(Ctx& x, uint32_t sid, uint32_t, uint32_t, uint32_t proc, uint32_t userData) {
@@ -309,7 +319,7 @@ int32_t aq_newOutput(Ctx& x, GuestPtr format, uint32_t callbackProc, uint32_t us
             x.proc.reportMissing(std::string("AudioQueue in the compressed format '") + name + "' (its buffers are not decoded)");
         }
     }
-    q.voice = MX(x.proc).createStream({q.volume, 0, 1, false});
+    q.voice = MX(x.proc).createStream({q.volume, 0, 1, false}, !q.mp3);   // a song, or whatever the game has mixed
     audioTrace("AudioQueueNewOutput", qid, (uint64_t(q.sampleRate) << 32) | uint32_t(q.channels));
     MX(x.proc).setPaused(q.voice, true);   // until AudioQueueStart
     st.queues[qid] = std::move(q);
@@ -1856,7 +1866,7 @@ void auPumpMixerInputs(Ctx& x, AudioToolboxState& st, uint32_t mixer, int depth)
         auto b = st.units.find(bus);
         if (b == st.units.end() || !b->second.enabled) continue;
         if (b->second.renderCallback) {
-            if (!b->second.voice) b->second.voice = MX(x.proc).createStream(auVoiceParams(b->second));
+            if (!b->second.voice) b->second.voice = MX(x.proc).createStream(auVoiceParams(b->second), true);
             if (!b->second.running) { b->second.running = true; MX(x.proc).setPaused(b->second.voice, false); }
             auPump(x.proc, x.cpu, bus);
             continue;
@@ -1866,7 +1876,7 @@ void auPumpMixerInputs(Ctx& x, AudioToolboxState& st, uint32_t mixer, int depth)
         if (f->second.isMixer()) { auPumpMixerInputs(x, st, f->first, depth + 1); continue; }
         if (!f->second.renderCallback) continue;
         const Audio::VoiceParams params = auVoiceParams(b->second);   // the input's gain and pan
-        if (!f->second.voice) f->second.voice = MX(x.proc).createStream(params);
+        if (!f->second.voice) f->second.voice = MX(x.proc).createStream(params, true);
         else MX(x.proc).setParams(f->second.voice, params);
         if (!f->second.running) { f->second.running = true; MX(x.proc).setPaused(f->second.voice, false); }
         auPump(x.proc, x.cpu, f->first);
@@ -1956,7 +1966,7 @@ int32_t au_start(Ctx& x, uint32_t uid) {
     if (it == st.units.end()) return -50;
     AudioUnitInstance& u = it->second;
     u.running = true;
-    if (!u.voice) u.voice = MX(x.proc).createStream({});
+    if (!u.voice) u.voice = MX(x.proc).createStream({}, true);
     MX(x.proc).setPaused(u.voice, false);
     // The render callback runs on this thread. iOS runs it on CoreAudio's I/O thread, whose
     // stack is 512 KB; Smash Hit mixes into two 128 KB stack buffers there and overflowed 256 KB.
@@ -2377,7 +2387,7 @@ id avs_currentRoute(Ctx& x, id self) {
 bool avs_yesErr(Ctx&, id, SEL, id, GuestPtr err) { if (err) (void)err; return true; }
 bool avs_yesBoolErr(Ctx&, id, SEL, bool, GuestPtr) { return true; }
 bool avs_yesErr2(Ctx&, id, SEL, id, uint32_t, GuestPtr) { return true; }
-bool avs_no(Ctx&, id, SEL) { return false; }
+bool avs_otherMusic(Ctx& x, id, SEL) { return MX(x.proc).otherMusic(); }
 id avs_category(Ctx& x, id self, SEL) {
     if (SessionData* d = ses(x, self)) {
         std::lock_guard<std::recursive_mutex> lk(d->mu);
@@ -3087,7 +3097,7 @@ void registerPlatformStubs(Process& p, ObjC::Runtime& r) {
     supportDef<&ss_create>(p, "_AudioServicesCreateSystemSoundID", SupportStatus::Approx,
                            "Decodes the file and returns a sound id; reports success even for a file it cannot decode, where iOS returns an error");
     p.def<&ss_play>("_AudioServicesPlaySystemSound");
-    p.def<&ss_play>("_AudioServicesPlayAlertSound");
+    p.def<&ss_playAlert>("_AudioServicesPlayAlertSound");
     p.def<&ss_dispose>("_AudioServicesDisposeSystemSoundID");
     p.def<&ss_addCompletion>("_AudioServicesAddSystemSoundCompletion");
     p.def<&ss_removeCompletion>("_AudioServicesRemoveSystemSoundCompletion");
@@ -3266,8 +3276,8 @@ void registerPlatformStubs(Process& p, ObjC::Runtime& r) {
     supportMethod(p, avs, "AVAudioSession", "setMode:error:", [](Ctx& x) { callWrapped<&avs_setMode>(x); },
                   SupportStatus::Approx, "Stores mode and adds video-chat options; always reports success without validation or host configuration", "c@:@^@");
     avs.m<&avs_yesBoolErr>("setActive:error:", "c@:c^@").m<&avs_yesErr2>("setActive:withOptions:error:", "c@:cI^@")
-       .m<&avs_category>("category").m<&avs_no>("isOtherAudioPlaying", "c@:")
-       .m<&avs_no>("secondaryAudioShouldBeSilencedHint", "c@:").m<&avs_setDelegate>("setDelegate:", "v@:@")
+       .m<&avs_category>("category").m<&avs_otherMusic>("isOtherAudioPlaying", "c@:")
+       .m<&avs_otherMusic>("secondaryAudioShouldBeSilencedHint", "c@:").m<&avs_setDelegate>("setDelegate:", "v@:@")
        .m<&avs_rate>("sampleRate", "d@:").m<&avs_rate>("currentHardwareSampleRate", "d@:").m<&avs_rate>("preferredSampleRate", "d@:")
        .m<&avs_yesDoubleErr>("setPreferredSampleRate:error:", "c@:d^@").m<&avs_yesDoubleErr>("setPreferredHardwareSampleRate:error:", "c@:d^@")
        .m<&avs_yesDoubleErr>("setPreferredIOBufferDuration:error:", "c@:d^@").m<&avs_volume>("outputVolume", "f@:")

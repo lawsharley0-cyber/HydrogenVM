@@ -7,6 +7,7 @@
 #include <bit>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <future>
 #include <iostream>
@@ -74,6 +75,18 @@ int main(int argc, char** argv) {
     vmPtr = &vm;
     auto& heap = vm.heap();
     const auto cls = u"Ltest/LangChecks;";
+
+    {
+        const auto now = [&](CoreLang& of) {
+            const auto v = of.invoke(heap, u"Ljava/lang/System;", u"currentTimeMillis", u"()J", true, {});
+            return v ? int64_t(v->bits) : -1;
+        };
+        const auto host = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        const bool own = std::abs(now(lang) - host) < 5000;
+        CoreLang shifted;
+        shifted.setClock([] { return int64_t(1'325'000'000'123'456'789); });
+        check("System.currentTimeMillis is the phone's, or the date the game was given", own && now(shifted) == 1'325'000'000'123);
+    }
 
     // JLS 17.2 specifies monitor ownership and per-object wait sets.
     using namespace std::chrono_literals;

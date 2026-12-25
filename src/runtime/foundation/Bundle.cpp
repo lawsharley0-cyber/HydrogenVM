@@ -426,16 +426,24 @@ std::vector<fs::path> sortedEntries(const fs::path& dir) {
     std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) { return a.filename().string() < b.filename().string(); });
     return out;
 }
-std::string chooseLanguage(const std::string& bundle) {
+std::vector<std::string> languageFolders(const std::string& bundle) {   // "en", "German", without the .lproj
+    std::vector<std::string> out;
+    for (const fs::path& e : sortedEntries(bundle)) if (e.extension() == ".lproj") out.push_back(e.stem().string());
+    return out;
+}
+// The game's language on a phone in English. Also where a game that is only half translated finds the rest.
+std::string usualLanguage(const std::string& bundle) {
     std::error_code ec;
     for (const char* l : {"en", "English", "en_US", "en-US", "Base"})
         if (fs::is_directory(fs::path(bundle) / (std::string(l) + ".lproj"), ec)) return l;
     // fall back to whatever localization exists
-    for (const fs::path& e : sortedEntries(bundle)) {
-        const std::string n = e.filename().string();
-        if (n.size() > 6 && n.substr(n.size() - 6) == ".lproj") return n.substr(0, n.size() - 6);
-    }
-    return "en";
+    const std::vector<std::string> any = languageFolders(bundle);
+    return any.empty() ? "en" : any.front();
+}
+std::string chooseLanguage(const Process& p, const std::string& bundle) {
+    // The player's, if the game has it.
+    const std::string own = p.config().language.empty() ? "" : Loader::languageFor(p.phoneLanguage().tag(), languageFolders(bundle));
+    return own.empty() ? usualLanguage(bundle) : own;
 }
 
 id bundleFor(Ctx& x, const std::string& rawPath, bool main = false) {
@@ -480,7 +488,7 @@ id mainBundle(Ctx& x) {
             if (ec) throw Unavailable{};
             b.installedRoot = std::move(root);
             b.installedPath = std::move(path);
-            b.language = chooseLanguage(x.proc.bundlePath());
+            b.language = chooseLanguage(x.proc, x.proc.bundlePath());
             b.mainBundle = main;
         });
     } catch (const Unavailable&) { return 0; }
@@ -503,7 +511,7 @@ bool resourceInside(const fs::path& root, const fs::path& path) {
 }
 
 // Resource lookup in the order NSBundle uses: <dir>/ then <dir>/<lang>.lproj,
-// trying the ~iphone device modifier first.
+// trying the device's modifier (~iphone, or ~ipad on an iPad) first.
 std::string findResource(Ctx& x, const std::string& bundle, std::string name, std::string type, const std::string& subdir,
                          const std::string& localization = {}) {
     // Class-level directory lookups can arrive here before any mainBundle API.
@@ -517,11 +525,12 @@ std::string findResource(Ctx& x, const std::string& bundle, std::string name, st
     }
     std::error_code ec;
     auto& b = B(x);
+    const std::string device = x.proc.deviceSuffix();
     const bool mainLookup = initialized && bundle == x.proc.bundlePath();
     const fs::path boundary = mainLookup ?
                               b.installedRoot : fs::canonical(bundle, ec);
     if (ec) return {};
-    const std::string lang = localization.empty() ? (initialized ? b.language : chooseLanguage(bundle)) : localization;
+    const std::string lang = localization.empty() ? (initialized ? b.language : chooseLanguage(x.proc, bundle)) : localization;
     const Bundles::ResourceKey key{bundle, name, type, subdir, lang};
     bool installedLookup = mainLookup;
     if (initialized && !mainLookup) {
@@ -537,7 +546,8 @@ std::string findResource(Ctx& x, const std::string& bundle, std::string name, st
         return {};
     }
     const fs::path root = (subdir.empty() ? fs::path(bundle) : (fs::path(subdir).is_absolute() ? fs::path(subdir) : fs::path(bundle) / subdir)).lexically_normal();
-    const std::array<fs::path, 5> dirs = {root, root / (lang + ".lproj"), root / "Base.lproj", root / "en.lproj", root / "English.lproj"};
+    std::vector<fs::path> dirs = {root, root / (lang + ".lproj"), root / "Base.lproj", root / "en.lproj", root / "English.lproj"};
+    if (!x.proc.config().language.empty()) dirs.push_back(root / (usualLanguage(bundle) + ".lproj"));
     // Both lexical and canonical membership are required: a mutable Documents
     // alias pointing into the app must never enter (or read) this cache.
     // Nested names are uncached because intermediate directories are not stamped.
@@ -573,7 +583,7 @@ std::string findResource(Ctx& x, const std::string& bundle, std::string name, st
                 std::string best;
                 for (const auto& visited : cached->directories) {
                     const auto& d = visited.first;
-                    for (const std::string& candidate : {name + "~iphone" + ext, name + ext}) {
+                    for (const std::string& candidate : {name + device + ext, name + ext}) {
                         ec.clear();
                         const fs::path p = d / candidate;
                         // A candidate that escapes the bundle (a symlink) is never selected by a real lookup either.
@@ -620,7 +630,7 @@ std::string findResource(Ctx& x, const std::string& bundle, std::string name, st
             continue;
         }
         const std::string ext = type.empty() ? "" : "." + type;
-        for (const std::string& candidate : {name + "~iphone" + ext, name + ext}) {
+        for (const std::string& candidate : {name + device + ext, name + ext}) {
             const fs::path p = d / candidate;
             if (fs::exists(p, ec)) {
                 const auto result = found(p);
@@ -629,7 +639,7 @@ std::string findResource(Ctx& x, const std::string& bundle, std::string name, st
         }
         // Case-insensitive fallback for Linux
         if (fs::is_directory(d, ec)) {
-            for (const std::string& candidate : {name + "~iphone" + ext, name + ext}) {
+            for (const std::string& candidate : {name + device + ext, name + ext}) {
                 const std::string targetLower = toLower(candidate);
                 for (auto& e : fs::directory_iterator(d, ec)) {
                     if (toLower(e.path().filename().string()) == targetLower) {
@@ -791,14 +801,19 @@ id localized(Ctx& x, id bundle, id key, id value, id table) {
 id b_localizedString(Ctx& x, id self, SEL, id key, id value, id table) { return localized(x, self, key, value, table); }
 id b_localizations(Ctx& x, id self, SEL) {
     std::vector<id> out;
-    std::error_code ec;
-    for (const fs::path& e : sortedEntries(bd(x, self)->path)) {
-        const std::string n = e.filename().string();
-        if (n.size() > 6 && n.substr(n.size() - 6) == ".lproj") out.push_back(makeString(x, n.substr(0, n.size() - 6)));
-    }
+    for (const std::string& name : languageFolders(bd(x, self)->path)) out.push_back(makeString(x, name));
     return makeArray(x, out);
 }
 id b_preferredLocalizations(Ctx& x, id, SEL) { mainBundle(x); return makeArray(x, {makeString(x, B(x).language)}); }
+// Of the languages the app names, the one for this phone: the player's or English, else the first.
+id bc_preferredFrom(Ctx& x, id self, SEL s, id names) {
+    std::vector<std::string> offered;
+    for (id n : names ? arrayItems(x, names) : std::vector<id>{}) offered.push_back(utf8(x, n));
+    if (offered.empty()) return b_preferredLocalizations(x, self, s);
+    for (const std::string& tag : preferredLanguages(x.proc))
+        if (const std::string best = Loader::languageFor(tag, offered); !best.empty()) return makeArray(x, {makeString(x, best)});
+    return makeArray(x, {makeString(x, offered.front())});
+}
 id b_devLocalization(Ctx& x, id self, SEL) { const std::string v = bd(x, self)->info->getString("CFBundleDevelopmentRegion", "en"); return makeString(x, v); }
 bool b_true(Ctx&, id, SEL) { return true; }
 Class b_principalClass(Ctx& x, id self, SEL) {
@@ -1339,7 +1354,7 @@ uint32_t cfb_valueForKey(Ctx& x, id b, id key) { return dictGet(x, b_infoDiction
 uint32_t cfb_copyLocalizedString(Ctx& x, id b, id key, id value, id table) { return rt(x).retain(x.cpu, localized(x, b, key, value, table)); }
 uint32_t cfb_versionNumber(Ctx&, id) { return 0x01008000; }
 uint32_t cfb_copyLocalizations(Ctx& x, id b) { return rt(x).retain(x.cpu, b_localizations(x, b, 0)); }
-uint32_t cfb_copyPreferredLocalizations(Ctx& x, id) { return rt(x).retain(x.cpu, b_preferredLocalizations(x, 0, 0)); }
+uint32_t cfb_copyPreferredLocalizations(Ctx& x, id names) { return rt(x).retain(x.cpu, bc_preferredFrom(x, 0, 0, names)); }
 uint32_t cfb_copyInfoDictForURL(Ctx& x, id url) {
     try {
         auto v = Plist::parseFile(x.proc.fenced(x.proc.hostPath(filePath(x, url)) + "/Info.plist"));
@@ -1410,6 +1425,10 @@ std::string urlFilePath(Ctx& x, id url) { return x.proc.hostPath(filePath(x, url
 std::string urlString(Ctx& x, id url) { return absoluteString(x, url); }
 bool isURL(Ctx& x, id obj) { return ud(x, obj) != nullptr; }
 id localizedString(Ctx& x, id key, id value, id table) { return localized(x, mainBundle(x), key, value, table); }
+std::vector<std::string> preferredLanguages(const Process& p) {
+    const std::string own = p.phoneLanguage().tag();
+    return own == "en" ? std::vector<std::string>{own} : std::vector<std::string>{own, "en"};
+}
 
 void registerBundle(Process& p, ObjC::Runtime& r) {
     auto& b = B(p);
@@ -1442,7 +1461,7 @@ void registerBundle(Process& p, ObjC::Runtime& r) {
     bun.cm<&b_main>("mainBundle").cm<&b_withPath>("bundleWithPath:").cm<&b_withURL>("bundleWithURL:")
        .cm<&b_forClass>("bundleForClass:").cm<&b_withIdentifier>("bundleWithIdentifier:").cm<&b_allBundles>("allBundles")
        .cm<&b_allFrameworks>("allFrameworks").cm<&bc_pathForResourceInDir>("pathForResource:ofType:inDirectory:")
-       .cm<&b_preferredLocalizations>("preferredLocalizationsFromArray:");
+       .cm<&bc_preferredFrom>("preferredLocalizationsFromArray:");
     bun.m<&b_initWithPath>("initWithPath:").m<&b_bundlePath>("bundlePath").m<&b_resourcePath>("resourcePath")
        .m<&b_executablePath>("executablePath").m<&b_privateFrameworksPath>("privateFrameworksPath")
        .m<&b_builtInPlugInsPath>("builtInPlugInsPath").m<&b_appStoreReceiptURL>("appStoreReceiptURL").m<&b_bundleURL>("bundleURL").m<&b_bundleURL>("resourceURL")

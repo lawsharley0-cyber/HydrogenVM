@@ -219,8 +219,11 @@ int32_t c_keyboard(Ctx&, GuestPtr) { return 1; }      // none
 int32_t c_navigation(Ctx&, GuestPtr) { return 1; }    // nonav
 int32_t c_sdk(Ctx&, GuestPtr) { return 19; }
 int32_t c_zero(Ctx&, GuestPtr) { return 0; }
-void c_language(Ctx& x, GuestPtr, GuestPtr out) { x.mem.write<uint8_t>(out, 'e'); x.mem.write<uint8_t>(out + 1, 'n'); }
-void c_country(Ctx& x, GuestPtr, GuestPtr out) { x.mem.write<uint8_t>(out, 'U'); x.mem.write<uint8_t>(out + 1, 'S'); }
+void twoLetters(Ctx& x, GuestPtr out, const std::string& code) {
+    for (uint32_t i = 0; i < 2; ++i) x.mem.write<uint8_t>(out + i, i < code.size() ? uint8_t(code[i]) : 0);
+}
+void c_language(Ctx& x, GuestPtr, GuestPtr out) { twoLetters(x, out, x.proc.phoneLanguage().androidLanguage()); }
+void c_country(Ctx& x, GuestPtr, GuestPtr out) { twoLetters(x, out, x.proc.phoneLanguage().region); }
 
 void na_finish(Ctx& x, GuestPtr) { x.proc.requestStop(); }
 void na_noop2(Ctx&, GuestPtr, uint32_t) {}
@@ -271,8 +274,8 @@ void registerLibAndroid(Process& p) {
     A(c_zero, "AConfiguration_getUiModeNight", "0");
     A(c_zero, "AConfiguration_getMcc", "0");
     A(c_zero, "AConfiguration_getMnc", "0");
-    A(c_language, "AConfiguration_getLanguage", "en");
-    A(c_country, "AConfiguration_getCountry", "US");
+    A(c_language, "AConfiguration_getLanguage", "the player's language, else en");
+    A(c_country, "AConfiguration_getCountry", "the country that goes with it, else US");
     R(na_finish, "ANativeActivity_finish", "stops the activity");
     A(na_noop2, "ANativeActivity_setWindowFormat", "window format is fixed");
     A(na_noop3, "ANativeActivity_setWindowFlags", "window flags are fixed");

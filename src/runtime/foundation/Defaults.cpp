@@ -65,8 +65,12 @@ struct Defaults {
     PV get(const std::string& k) {
         std::lock_guard<std::mutex> lk(mu);
         if (PV v = find(app().values, k)) return v;
-        if (k == "AppleLanguages") { auto a = Plist::Value::makeArray(); a->array.push_back(Plist::Value::makeString("en")); return a; }
-        if (k == "AppleLocale") return Plist::Value::makeString("en_US");
+        if (k == "AppleLanguages") {
+            auto a = Plist::Value::makeArray();
+            for (const std::string& tag : preferredLanguages(proc)) a->array.push_back(Plist::Value::makeString(tag));
+            return a;
+        }
+        if (k == "AppleLocale") return Plist::Value::makeString(proc.phoneLanguage().identifier());
         return find(registered, k);
     }
     void set(const std::string& k, PV v) {

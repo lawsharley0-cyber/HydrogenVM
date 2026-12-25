@@ -110,7 +110,9 @@ uint64_t Session::fnv1a64(const void* data, size_t len) {
     return h;
 }
 
-int64_t guestWallNowNs() { return hostWallNs() + g_wallOffsetNs.load(std::memory_order_relaxed); }
+int64_t guestWallNowNs() { return hostWallNs() + guestWallShiftNs(); }
+int64_t guestWallShiftNs() { return g_wallOffsetNs.load(std::memory_order_relaxed); }
+void setGuestWallShiftNs(int64_t shift) { g_wallOffsetNs = shift; }
 
 Session::~Session() {
     if (inputsOut_) std::fclose(inputsOut_);
@@ -132,7 +134,7 @@ void Session::startRecording(const std::string& path, const std::string& app, bo
     app_ = app;
     version_ = detailed ? 2 : 1;
     mode_ = Mode::Record;
-    const auto wall = hostWallNs();
+    const auto wall = guestWallNowNs();   // the date the game saw, also when it wasn't today's
     auto writeHeader = [&](std::FILE* stream, int version) {
         std::fprintf(stream, "HVMREC %d seed=%016" PRIx64 " wall=%" PRId64 " app=%s\n", version, seed_, wall, app.c_str());
         std::fflush(stream);

@@ -87,9 +87,12 @@ struct DivergenceInfo {
     uint64_t replayCallHash = 0;
 };
 
-// The wall-clock time the guest sees, ns since 1970 (the host's, shifted while a replay runs so
-// the game sees the recorded date). For code with no Process at hand; one process replays at a time.
+// The wall-clock time the guest sees, ns since 1970: the host's, shifted while a replay runs so the game sees the
+// recorded date, or to the date the player chose. For code with no Process at hand; one process has its own date at a time.
 int64_t guestWallNowNs();
+// How far the guest's date is from the host's, and setting it ("Time machine", ProcessConfig::clockShiftSeconds).
+int64_t guestWallShiftNs();
+void setGuestWallShiftNs(int64_t shift);
 
 class Session {
 public:

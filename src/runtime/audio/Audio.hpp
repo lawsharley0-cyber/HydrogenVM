@@ -121,7 +121,8 @@ public:
     uint32_t playSource(std::shared_ptr<AudioSource> source, const VoiceParams& p, double startSeconds = 0);
     // A voice fed with queued buffers (OpenAL buffer queues, audio queues).
     // It starves (plays silence) when the queue runs out.
-    uint32_t createStream(const VoiceParams& p);
+    // finishedMix: the game mixes music and effects itself and hands over the result.
+    uint32_t createStream(const VoiceParams& p, bool finishedMix = false);
     void enqueue(uint32_t voice, Pcm pcm, int rate, uint64_t tag);
     // Tags of buffers that finished playing, oldest first (and forgets them).
     std::vector<uint64_t> takeProcessed(uint32_t voice, size_t max = SIZE_MAX);
@@ -139,6 +140,13 @@ public:
     double streamSeconds(uint32_t voice) const;
     void seekSeconds(uint32_t voice, double t);
     void setMasterGain(float g);
+    // The player's own levels for a game's music and its effects; 1 is how the game has it, and a change fades in. Music:
+    // streams, and sounds of 8 s or more. A short loop is an effect (an engine, rain). A finished mix can't be taken apart
+    // and stays as it is: Stats::finishedMixVoices says whether the game plays one.
+    void setPlayerLevels(float music, float effects);
+    // Whether another app is playing music, which some games ask before they start their own.
+    void setOtherMusic(bool playing) { otherMusic_.store(playing, std::memory_order_relaxed); }
+    bool otherMusic() const { return otherMusic_.load(std::memory_order_relaxed); }
     void setAllPaused(bool paused);   // app in the background: silence everything, keep positions
     void stopAll();
 
@@ -157,6 +165,7 @@ public:
     struct Stats {
         uint64_t framesRendered = 0, audibleFrames = 0, musicFrames = 0, effectFrames = 0;
         uint32_t musicVoices = 0, effectVoices = 0;
+        uint32_t finishedMixVoices = 0;   // of the music voices
         float peak = 0;
     };
     Stats stats() const;
@@ -177,7 +186,7 @@ private:
         double pos = 0;   // in frames of the front buffer
         double playedSeconds = 0;   // queued stream: duration of the buffers already finished
         VoiceParams p;
-        bool paused = false, stream = false, autoRelease = false, done = false, heard = false;
+        bool paused = false, stream = false, finishedMix = false, autoRelease = false, done = false, heard = false;
         // Anti-imaging filter for a voice whose sample rate (times pitch) is below the mixer's:
         // straight-line interpolation leaves a mirror image of the sound above the source's
         // Nyquist frequency (a 22 kHz sound got a hissy copy at 11-22 kHz only ~6 dB down).
@@ -204,7 +213,9 @@ private:
     uint32_t next_ = 1;
     float master_ = 1.0f;
     float limiter_ = 1.0f;   // bus limiter gain, 1 = no reduction; guarded by mu_
-    std::atomic<bool> allPaused_{false};
+    std::atomic<bool> allPaused_{false}, otherMusic_{false};
+    struct Level { float now = 1, wanted = 1; };
+    Level musicLevel_, effectLevel_;   // the player's; guarded by mu_
     Stats stats_;   // guarded by mu_
 };
 

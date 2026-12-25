@@ -341,15 +341,17 @@ void registerJavaStdlib(Jni& j) {
         return loc;
     };
     {
+        const Loader::PhoneLanguage& phone = j.proc.phoneLanguage();
         const jobject us = makeLocale(j, "en", "US", "");
         const jobject en = makeLocale(j, "en", "", "");
         const jobject root = makeLocale(j, "", "", "");
+        const jobject own = makeLocale(j, phone.androidLanguage(), phone.region, "");
         std::lock_guard<std::recursive_mutex> lk(j.mu);
-        for (jobject h : {us, en, root}) if (JObject* o = j.get(h)) o->permanent = true;
+        for (jobject h : {us, en, root, own}) if (JObject* o = j.get(h)) o->permanent = true;
         j.staticFields[kLoc + ".US"] = us;
         j.staticFields[kLoc + ".ENGLISH"] = en;
         j.staticFields[kLoc + ".ROOT"] = root;
-        j.staticFields[kLoc + ".DEFAULT"] = us;
+        j.staticFields[kLoc + ".DEFAULT"] = own;
     }
     j.method(kLoc, "<init>", "(Ljava/lang/String;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -382,6 +384,16 @@ void registerJavaStdlib(Jni& j) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         JObject* o = j.get(self);
         return JValue(o && o->fields["hvm.country"] ? o->fields["hvm.country"] : j.newString(""));
+    });
+    j.method(kLoc, "getISO3Language", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(j.newString(Loader::language3(o ? str(j, o->fields["hvm.lang"]) : "")));
+    });
+    j.method(kLoc, "getISO3Country", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(j.newString(Loader::region3(o ? str(j, o->fields["hvm.country"]) : "")));
     });
     j.method(kLoc, "getVariant", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -423,11 +435,13 @@ void registerJavaStdlib(Jni& j) {
     j.method("java/util/TimeZone", "getDefault", "()Ljava/util/TimeZone;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(singleton(j, "java/util/TimeZone"));
     });
-    auto nowMs = []() -> int64_t {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-                   std::chrono::system_clock::now().time_since_epoch()).count();
-    };
+    auto nowMs = []() -> int64_t { return guestWallNowNs() / 1'000'000; };   // the player's date, or a replay's
     const std::string kDate = "java/util/Date";
+    // For native code that asks Java; interpreted Java has its own (dex/CoreLang.cpp).
+    j.method("java/lang/System", "currentTimeMillis", "()J", [nowMs](Jni&, Ctx&, jobject, const auto&) { return JValue(nowMs()); });
+    j.method("java/lang/System", "nanoTime", "()J", [](Jni&, Ctx&, jobject, const auto&) {
+        return JValue(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    });
     j.method(kDate, "<init>", "()V", [nowMs](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* o = j.get(self)) o->fields["hvm.ms"] = uint64_t(nowMs());

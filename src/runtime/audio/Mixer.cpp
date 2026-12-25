@@ -34,12 +34,13 @@ uint32_t Mixer::playSource(std::shared_ptr<AudioSource> source, const VoiceParam
     return id;
 }
 
-uint32_t Mixer::createStream(const VoiceParams& p) {
+uint32_t Mixer::createStream(const VoiceParams& p, bool finishedMix) {
     std::lock_guard<std::mutex> lk(mu_);
     const uint32_t id = next_++;
     Voice& v = voices_[id];
     v.p = p;
     v.stream = true;
+    v.finishedMix = finishedMix;
     return id;
 }
 
@@ -151,6 +152,13 @@ void Mixer::setMasterGain(float g) {
     master_ = std::max(0.0f, g);
 }
 
+void Mixer::setPlayerLevels(float music, float effects) {
+    std::lock_guard<std::mutex> lk(mu_);
+    musicLevel_.wanted = std::clamp(music, 0.0f, 1.0f);
+    effectLevel_.wanted = std::clamp(effects, 0.0f, 1.0f);
+    if (stats_.framesRendered == 0) { musicLevel_.now = musicLevel_.wanted; effectLevel_.now = effectLevel_.wanted; }   // nothing to fade from
+}
+
 void Mixer::stopAll() {
     std::lock_guard<std::mutex> lk(mu_);
     voices_.clear();
@@ -223,13 +231,24 @@ void Mixer::render(float* left, float* right, size_t frames) {
     constexpr float kAudible = 1.0f / 1000.0f;   // about -60 dBFS
     bool musicHeard = false, effectHeard = false;
     float callPeak = 0;
+    // The player's levels move in a straight line over this block, at most from silence to full in 150 ms: no click.
+    struct Ramp { float from = 1, step = 0; };
+    const auto ramp = [&](Level& l) {
+        const float reach = float(frames) / (0.15f * float(kRate));
+        const float way = l.wanted - l.now, to = std::abs(way) <= reach ? l.wanted : l.now + std::copysign(reach, way);
+        const Ramp r{l.now, frames ? (to - l.now) / float(frames) : 0};
+        l.now = to;
+        return r;
+    };
+    const Ramp musicRamp = ramp(musicLevel_), effectRamp = ramp(effectLevel_);
     for (auto it = voices_.begin(); it != voices_.end();) {
         Voice& v = it->second;
         const auto* source = v.source.get();
         if (v.paused || (source ? v.done : v.queue.empty())) { ++it; continue; }
-        const bool music = v.stream || v.p.loop ||
-                           (source ? double(source->frames()) >= 8.0 * source->sampleRate() :
-                            double(v.queue.front().pcm->size() / 2) >= 8.0 * v.queue.front().rate);
+        const bool longOne = v.stream || (source ? double(source->frames()) >= 8.0 * source->sampleRate() :
+                                          double(v.queue.front().pcm->size() / 2) >= 8.0 * v.queue.front().rate);
+        const bool music = longOne || v.p.loop;
+        const Ramp own = v.finishedMix ? Ramp{} : longOne ? musicRamp : effectRamp;
         const float appGain = std::abs(v.p.gain);   // the app's volume, not the player's
         int16_t voicePeak = 0;
         const float g = v.p.gain * master_;
@@ -281,8 +300,9 @@ void Mixer::render(float* left, float* right, size_t frames) {
                     mixedL = filterImage(v, 0, mixedL);
                     mixedR = filterImage(v, 1, mixedR);
                 }
-                left[i] += mixedL * gl;
-                right[i] += mixedR * gr;
+                const float level = own.from + own.step * float(i);
+                left[i] += mixedL * gl * level;
+                right[i] += mixedR * gr * level;
                 // Reporting only: 10 ms RMS of the audible (post-gain) level, for onset checks.
                 const float audibleL = mixedL * kScale * appGain;
                 const float audibleR = mixedR * kScale * appGain;
@@ -332,7 +352,7 @@ void Mixer::render(float* left, float* right, size_t frames) {
         if (level > kAudible) {
             (music ? musicHeard : effectHeard) = true;
             callPeak = std::max(callPeak, std::min(level, 1.0f));
-            if (!v.heard) { v.heard = true; (music ? stats_.musicVoices : stats_.effectVoices)++; }
+            if (!v.heard) { v.heard = true; (music ? stats_.musicVoices : stats_.effectVoices)++; stats_.finishedMixVoices += v.finishedMix; }
         }
         if (!source && v.queue.empty()) v.done = true;
         if (v.done && v.autoRelease) it = voices_.erase(it);

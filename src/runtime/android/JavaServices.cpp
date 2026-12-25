@@ -589,7 +589,7 @@ void registerJavaServices(Jni& j) {
             return JValue(singleton(j, "android/content/res/Resources"));
         });
 
-    // Telephony: no SIM; connectivity: offline (no active network); vibrator: none.
+    // Telephony: no SIM; connectivity: offline (no active network).
     const std::string kTm = "android/telephony/TelephonyManager";
     for (const char* n : {"getNetworkOperatorName", "getNetworkOperator", "getSimOperator", "getSimOperatorName"})
         j.method(kTm, n, "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("")); });
@@ -600,7 +600,7 @@ void registerJavaServices(Jni& j) {
         j.method(kTm, n, "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.quietClasses.insert("android/net/ConnectivityManager");   // getActiveNetworkInfo -> null: offline
     j.quietClasses.insert("android/net/NetworkInfo");
-    j.quietClasses.insert("android/os/Vibrator");               // hasVibrator false, vibrate does nothing
+    j.quietClasses.insert("android/os/Vibrator");               // what JavaUi.cpp answers; VibrationEffect is newer than us
     j.quietClasses.insert("android/media/MediaRouter");
     j.quietClasses.insert("android/app/ApplicationErrorReport");
     j.quietClasses.insert("android/view/Window");
@@ -653,15 +653,6 @@ void registerJavaServices(Jni& j) {
     j.method(kPm, "checkPermission", "(Ljava/lang/String;Ljava/lang/String;)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kPm, "resolveActivity", "(Landroid/content/Intent;I)Landroid/content/pm/ResolveInfo;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kPm, "getInstallerPackageName", "(Ljava/lang/String;)Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-
-    // java.util.Locale: en_US.
-    const std::string kLoc = "java/util/Locale";
-    j.method(kLoc, "getDefault", "()Ljava/util/Locale;", [kLoc](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, kLoc)); });
-    j.method(kLoc, "getLanguage", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("en")); });
-    j.method(kLoc, "getCountry", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("US")); });
-    j.method(kLoc, "toString", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("en_US")); });
-    j.method(kLoc, "getISO3Language", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("eng")); });
-    j.method(kLoc, "getISO3Country", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("USA")); });
 
     // java.lang.reflect.Method (proxy calls), and JNIBridge itself.
     const std::string kMeth = "java/lang/reflect/Method";
