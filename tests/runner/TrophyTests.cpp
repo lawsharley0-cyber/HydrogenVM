@@ -324,7 +324,8 @@ void everything(const Check& check) {
 void names(const Check& check) {
     const struct { const char *id, *words; } cases[] = {
         {"level10_done", "Level 10 done"}, {"com.maker.game.level10_done", "Level 10 done"}, {"COM.Maker.Game.FirstWin", "First win"},
-        {"com.other.thing.boss_down", "Boss down"}, {"com.other.boss", "Boss"}, {"grp.com.maker.game.highscore", "Highscore"},
+        {"com.other.thing.boss_down", "Boss down"}, {"com.other.boss", "Boss"}, {"game.ten_laps", "Ten laps"}, {"grp.Game.best_lap", "Best lap"},
+        {"game_over", "Game over"}, {"games.ten", "Games ten"}, {"game.", "Game"}, {"grp.com.maker.game.highscore", "Highscore"},
         {"BossDown", "Boss down"}, {"ACH_FIRST_BLOOD", "First blood"}, {"achievement-3-stars", "3 stars"}, {"combo_x2", "Combo x2"},
         {"3rd_place", "3rd place"}, {"run_50m", "Run 50m"}, {"kill100Zombies", "Kill 100 zombies"}, {"VIPLounge", "VIP lounge"},
         {"0042", "Achievement 42"}, {"com.maker.game.7", "Achievement 7"}, {"000", "Achievement 0"}, {"achievement", "Achievement"}, {"...", "Achievement"}, {"", "Achievement"},

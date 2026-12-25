@@ -207,6 +207,10 @@ std::string Trophies::words(const std::string& id, const std::string& bundleId, 
         if ((top == "com" || top == "net" || top == "org" || top == "de" || top == "co") && dots.size() >= 2)
             rest.erase(0, dots[std::min<size_t>(dots.size() - 1, 2)] + 1);
     }
+    // The game's own name, as its bundle id has it at the end, before a dot: "skyracer.ten_laps". With another sign it can be
+    // part of the name: "jump_100" in a game called Jump.
+    const std::string game = lower(bundleId.substr(bundleId.rfind('.') + 1)) + ".";
+    if (game.size() > 1 && rest.size() > game.size() && lower(rest).starts_with(game)) rest.erase(0, game.size());
 
     // Into words: at signs, before a capital ("BossDown"), and between letters and numbers ("level10"), except for a short
     // ending or beginning that belongs to its number ("x2", "3rd", "50m").
