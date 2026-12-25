@@ -217,11 +217,12 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     /// go up. A date can't tell which backup is the newest, as some players set the clock back and forth.
     private struct Note: Codable { var number = 0; var files: [String: String] = [:] }
     private var note: Note { (SaveSnapshotStore.note(in: url).flatMap { try? JSONDecoder().decode(Note.self, from: $0) }) ?? Note() }
+    var number: Int { note.number }
 
     /// The backups the app made by itself, newest first: the only ones it may delete. What makes one automatic is the
     /// folder it is in, which is not one of the game's, and never its name, which the player can give to any backup.
     static func automaticOnes(of save: GameSave) -> [SaveBackup] {
-        backups(in: save.automatic).map { (backup: $0, number: $0.note.number) }.sorted { $0.number > $1.number }.map(\.backup)
+        backups(in: save.automatic).map { (backup: $0, number: $0.number) }.sorted { $0.number > $1.number }.map(\.backup)
     }
 
     /// Before a game starts: a backup of its save, unless the last automatic one holds exactly this

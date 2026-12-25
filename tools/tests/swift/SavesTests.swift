@@ -125,6 +125,17 @@ struct SavesTests {
         check(text(other.appendingPathComponent("theirs.sav")) == "theirs" && text(home.appendingPathComponent("Game.app/Game")) == "program" && SaveBackup.all(of: save).count == 4,
               "and a restore and Reset leave it alone")
 
+        // A Library that is in the Documents.
+        let within = game("moved into the Documents"), there = within.home.appendingPathComponent("Documents/all/Library/a.sav")
+        try put("1", there)
+        try link(within.home.appendingPathComponent("Library"), to: "Documents/all/Library")
+        try put("cache", within.home.appendingPathComponent("Library/Caches/c.dat"))
+        for backup in try [SaveBackup.create(of: within), SaveBackup.automatic(of: within)!] {
+            try put("2", there)
+            check(trouble { try backup.restore(to: within) } == nil && text(there) == "1" && text(within.home.appendingPathComponent("Library/a.sav")) == "1" && text(within.home.appendingPathComponent("Library/Caches/c.dat")) == "cache",
+                  "a Library that the game keeps in its Documents comes back, too")
+        }
+
         // The backup is from before the game moved its save, and the other way round.
         let late = game("moved later"), sav = late.home.appendingPathComponent("Library/a.sav")
         try put("early", sav)
@@ -305,6 +316,13 @@ struct SavesTests {
         try put("theirs", top.appendingPathComponent("their card/Android/obb/com.x/main.obb"))
         try link(card.home.appendingPathComponent("Library/Caches/sdcard"), to: top.appendingPathComponent("their card").path)
         check(try !isThere(cardStore.add("B").save.home.appendingPathComponent(data)), "but not that of another game")
+
+        // One that has a link for the data's own folder keeps it with its save. A new save starts without anyone's save.
+        let mixed = game("mixed")
+        try put("mine", mixed.home.appendingPathComponent("Documents/packs/com.x/main.obb"))
+        try link(mixed.home.appendingPathComponent("Library/Caches/sdcard/Android/obb"), to: "../../../../Documents/packs")
+        check(text(mixed.home.appendingPathComponent(data)) == "mine", "the game finds it there")
+        check(try !isThere(PlayerSaves(first: mixed, folder: top.appendingPathComponent("mixed/kept/Saves")).add("A").save.home.appendingPathComponent(data)), "and not what is in the first save")
     }
 
     // MARK: Writing a .zip
@@ -411,6 +429,8 @@ struct SavesTests {
             try players.choose(players.all[0])
             try fm.removeItem(at: shared)
             check(trouble { try players.add("Gone", from: incoming) } != nil && players.all.count == 2 && players.current.isFirst, "if the file is gone by then, no empty save stays, and the same player is next")
+            let untouched = PlayerSaves(first: to, folder: top.appendingPathComponent("untouched players"))
+            check(trouble { try untouched.add("Gone", from: incoming) } != nil && !isThere(untouched.folder.appendingPathComponent("first.json")), "nor was it ever chosen, in case the app is closed right then")
             try SavePackage.write(backup, of: label, .toShare, to: shared)
         }
 
@@ -527,6 +547,16 @@ struct SavesTests {
         try put("mine", other.home.appendingPathComponent("Documents/a.sav"))
         try SavePackage.add(SavePackage.read(shared, for: label.id), to: other).backup.restore(to: other)
         check(isThere(other.home.appendingPathComponent("Documents/slots")) && !isThere(other.home.appendingPathComponent("Documents/a.sav")), "a save without a file yet can be opened again too")
+
+        // What is written can be read again. A label that is too long for that isn't written.
+        for (count, fits) in [(2_000, true), (4_000, false)] {
+            let many = game("many folders \(count)"), long = String(repeating: "x", count: 190)
+            for one in 0..<count { try fm.createDirectory(at: many.home.appendingPathComponent("Documents/\(long)/\(long)/\(long)/\(one)"), withIntermediateDirectories: true) }
+            try? fm.removeItem(at: shared)
+            let error = trouble { try SavePackage.write(SaveBackup(url: many.home, created: Date()), of: label, .mine, to: shared) }
+            check(fits ? (try? SavePackage.read(shared, for: label.id)) != nil : error as? SavePackage.Trouble == .tooManyFolders && !isThere(shared), "a save with \(count) empty folders (\(error.map { "\($0)" } ?? "written"))")
+            try fm.removeItem(at: many.home)
+        }
     }
 
     // MARK: A save is a stranger's file
@@ -663,19 +693,44 @@ struct SavesTests {
         try store.copy(games, to: folder, name: "three", while: { turn += 1; if turn == 1 { try? players.delete(ben) }; return true })
         check(files().contains { $0.contains("Ben/" + first.url.lastPathComponent) }, "the last copy stays until a newer one is there (\(files().filter { $0.contains("Ben") }))")
 
+        // The player deletes the newest one here. An older one is no replacement for it.
+        let eva = try players.add("Eva")
+        var newest = ""
+        for turn in 0..<2 { try put("eva" + String(repeating: "x", count: turn), eva.save.home.appendingPathComponent("Documents/a.sav")); newest = try SaveBackup.automatic(of: eva.save)!.url.lastPathComponent }
+        try store.copy(games, to: folder, name: "three")
+        try SaveBackup.automaticOnes(of: eva.save)[0].delete()
+        try SaveBackup.create(of: eva.save)
+        try store.copy(games, to: folder, name: "three")
+        check(files().contains { $0.contains("Eva/" + newest) } && files().filter { $0.contains("Eva/") }.count == 3, "the copy of the newest stays when only an older one is left here")
+        // The player stops it while older ones make room.
+        for turn in 2..<10 { try put("eva" + String(repeating: "x", count: turn), eva.save.home.appendingPathComponent("Documents/a.sav")); try SaveBackup.automatic(of: eva.save); if turn == 6 { try store.copy(games, to: folder, name: "three") } }
+        let full = files().filter { $0.contains("Eva/") }.count
+        var left = 0
+        for limit in 4..<12 {   // two questions for each of the three new ones, then one for each that goes
+            var asked = 0
+            let own = top.appendingPathComponent("eva \(limit)")
+            try fm.copyItem(at: folder, to: own)
+            try fm.copyItem(at: top.appendingPathComponent("record.json"), to: own.appendingPathExtension("json"))
+            try BackupCopies(record: own.appendingPathExtension("json")).copy(games, to: own, name: "three", while: { asked += 1; return asked <= limit })
+            left = max(left, Set(files()).subtracting(ModStoreFiles(own)).count)
+            check(Set(files()).subtracting(ModStoreFiles(own)).count <= max(0, limit - 6), "stopped after \(limit) questions, no more goes than was asked for")
+        }
+        check(left == 3 && full == 7, "three make room in the end (\(left) of \(full))")
+
         // The player stops it in the middle.
         for _ in 0..<3 { try SaveBackup.create(of: main) }
         let stopped = top.appendingPathComponent("stopped"), own = BackupCopies(record: top.appendingPathComponent("stopped.json"))
         var asked = 0
-        try own.copy(games, to: stopped, name: "s", while: { asked += 1; return asked <= 3 })   // the second is made, and taken back
+        try own.copy(games, to: stopped, name: "s", while: { asked += 1; return asked <= 3 })   // the second is made, but never put there
         check(ModStoreFiles(stopped).count == 1 && own.waiting(games, in: "s") == SaveBackup.all(of: main).count + players.all.dropFirst().reduce(0) { $0 + SaveBackup.all(of: $1.save).count } - 1, "once the player has stopped it, nothing more is written (\(ModStoreFiles(stopped)))")
 
         // The same again in a folder that already has them from an earlier time.
         try store.copy(games, to: folder, name: "three")
         let sooner = ModStoreFiles(folder)
         asked = 0
+        let kept = folder.appendingPathComponent(sooner[0]), date = { try? fm.attributesOfItem(atPath: kept.path)[.systemFileNumber] as? Int }, was = date()
         try BackupCopies(record: top.appendingPathComponent("again.json")).copy(games, to: folder, name: "again", while: { asked += 1; return asked <= 1 })
-        check(ModStoreFiles(folder) == sooner, "and a copy that was there before is still there")
+        check(ModStoreFiles(folder) == sooner && date() == was, "and a copy that was there before is still the same")
 
         // Long names, in letters of three bytes too. What tells two backups apart is at their end.
         for name in [String(repeating: "Before the last boss ", count: 9), String(repeating: "最後のボスの前", count: 20)] {

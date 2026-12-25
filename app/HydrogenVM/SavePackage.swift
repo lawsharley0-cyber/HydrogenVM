@@ -36,12 +36,13 @@ enum SavePackage {
     }
 
     enum Trouble: LocalizedError, Equatable {
-        case noSave, otherGame(String), tooNew
+        case noSave, otherGame(String), tooNew, tooManyFolders
         var errorDescription: String? {
             switch self {
             case .noSave: "There is no save in this .zip."
             case .otherGame(let name): "This save is from another game (\(name))."
             case .tooNew: "This save was made with a newer version of HydrogenVM."
+            case .tooManyFolders: "This save has too many empty folders and links to fit into a .zip."
             }
         }
     }
@@ -90,8 +91,12 @@ enum SavePackage {
     }
     private static func isIn(_ path: String, _ places: Set<String>) -> Bool { places.contains { path == $0 || path.hasPrefix($0 + "/") } }
 
-    /// Packs a backup. The file appears at `destination` only when it is complete.
-    static func write(_ backup: SaveBackup, of game: Label.Game, _ kind: Kind, to destination: URL) throws {
+    /// More than any save needs, and little enough to be read from a stranger's file.
+    private static let longestLabel = 2 << 20
+
+    /// Packs a backup. The file appears at `destination` only when it is complete, and only if `ifStill` says yes right then.
+    @discardableResult
+    static func write(_ backup: SaveBackup, of game: Label.Game, _ kind: Kind, to destination: URL, ifStill: () -> Bool = { true }) throws -> Bool {
         let fm = FileManager.default, snapshot = backup.url
         let stage = destination.deletingLastPathComponent().appendingPathComponent(".new-" + UUID().uuidString)
         defer { try? fm.removeItem(at: stage) }
@@ -128,12 +133,16 @@ enum SavePackage {
         label.links = links.isEmpty ? nil : links
         label.folders = folders.subtracting(used).subtracting(["Documents", "Library"]).sorted()
         // First, so that whoever only wants to know what this is doesn't have to read far.
-        try zip.add(labelFile, data: encoder.encode(label), modified: backup.created)
+        let about = try encoder.encode(label)
+        guard about.count < longestLabel else { throw Trouble.tooManyFolders }
+        try zip.add(labelFile, data: about, modified: backup.created)
         if fm.fileExists(atPath: backup.picture.path) { try zip.add(pictureFile, file: backup.picture, modified: backup.created) }
         for (path, modified) in files.sorted(by: { $0.0 < $1.0 }) { try zip.add(packed(path), file: snapshot.appendingPathComponent(path), modified: modified) }
         try zip.finish()
+        guard ifStill() else { return false }
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
         try fm.moveItem(at: stage, to: destination)
+        return true
     }
 
     /// What is in a .zip that someone picked, after all checks and before anything is written.
@@ -163,7 +172,7 @@ enum SavePackage {
         var label: Label?
         if let file = entry(labelFile) {
             struct Kind: Codable { var format: String?; var schema: Int? }
-            guard file.size < 1 << 20 else { throw ModError.damaged }
+            guard file.size < longestLabel else { throw ModError.damaged }
             let data = try reader.contents(file)
             guard let kind = try? decoder.decode(Kind.self, from: data), kind.format == format else { throw Trouble.noSave }
             guard (kind.schema ?? 1) <= 1 else { throw Trouble.tooNew }

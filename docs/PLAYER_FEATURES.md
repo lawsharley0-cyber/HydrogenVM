@@ -34,7 +34,7 @@ trace. This is **round 1**; [round 2](#round-2) follows in an app of its own.
 | 7 | **Games in your language** | The list offers what the game brings along (`Languages.cpp`). Games that keep their languages elsewhere show no list. Translating a paused screen is left for later |
 | 8 | **The iPad version inside** | For games made for both. The panels that iPad apps open beside a button work too (`Popover.cpp`). More pixels cost speed, and the two versions may not understand each other's saves |
 | 11 | **Swap saves** | A shared backup is a `.zip` with a label that says which game it is from (`SavePackage.swift`). What comes in gets the checks that mods get, and what was there is backed up first. A save holds the game's settings too, so share it with people you know |
-| 12 | **Backups that outlive the phone** | `BackupFolder.swift` copies every backup to a folder of the player's choice, and catches up if it was out of reach. "Add a save" reads them back |
+| 12 | **Backups that outlive the phone** | `BackupFolder.swift` copies every backup to a folder of the player's choice, and catches up with those still on the iPhone if it was out of reach. "Add a save" reads them back |
 | 13 | **Backups with a picture** | Taken when the player leaves the game or opens the controls, and kept with the save |
 | 18 | **Your music, the game's sounds** | Two sliders in the player, and a game hears whether the player's own music is on. A game that mixes everything into one stream can't be taken apart |
 

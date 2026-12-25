@@ -2768,6 +2768,9 @@ void al_genSources(Ctx& x, int32_t n, GuestPtr ids) {
         st.sources[id].id = id;
         x.mem.write<uint32_t>(ids + uint32_t(i * 4), id);
     }
+    // More than one: what plays from a queue already is the game's music, and no finished mix (see al_sourcePlay).
+    if (st.sources.size() > 1)
+        for (const auto& [id, s] : st.sources) if (s.voice && s.streaming) MX(x.proc).setFinishedMix(s.voice, false);
 }
 void al_deleteSources(Ctx& x, int32_t n, GuestPtr ids) {
     auto& st = OAL(x);

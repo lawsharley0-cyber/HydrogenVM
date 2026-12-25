@@ -142,14 +142,15 @@ enum SaveSnapshotStore {
         try fm.moveItem(at: stage, to: destination)
     }
 
-    /// A home without any save at `destination`, as after a first import: with the data of an Android game, wherever `home` has that.
+    /// A home without any save at `destination`, as after a first import: with the data of an Android game, wherever `home`
+    /// has that, unless it is among what the game saves.
     static func createEmpty(_ destination: URL, withDataOf home: URL) throws {
         working.lock()
         defer { working.unlock() }
-        let fm = FileManager.default, data = home.appendingPathComponent(gameData).resolvingSymlinksInPath()
+        let fm = FileManager.default
         for folder in roots + ["tmp"] { try fm.createDirectory(at: destination.appendingPathComponent(folder), withIntermediateDirectories: true) }
-        guard fm.fileExists(atPath: data.path), let real = FolderWalk.path(of: data, below: home), belongsToGame(real) else { return }
-        try fm.copyItem(at: data, to: place(for: gameData, in: destination))
+        guard let real = gameDataPlaces(in: home).last, belongsToGame(real) else { return }
+        try fm.copyItem(at: home.appendingPathComponent(real), to: place(for: gameData, in: destination))
     }
 
     /// A link that a game made with a full path leads into `home`, so from the copy back into the save that was copied.
@@ -266,11 +267,11 @@ enum SaveSnapshotStore {
         for folder in [fresh, old] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
         let moved = movedPlaces(in: snapshot)
         for name in roots {
-            // The folder, or a link to where the backup has it.
+            // The folder, or a link to where the backup has it. That can be in the other one.
             let source = snapshot.appendingPathComponent(name)
             var isFolder: ObjCBool = false
             guard fm.fileExists(atPath: source.path, isDirectory: &isFolder), isFolder.boolValue,
-                  !isLink(source) || moved.contains(where: { $0.link == name }) else { throw CocoaError(.fileReadCorruptFile) }
+                  !isLink(source) || FolderWalk.path(of: source.resolvingSymlinksInPath(), below: snapshot).map(belongsToGame) == true else { throw CocoaError(.fileReadCorruptFile) }
         }
         for name in roots + moved.map(\.real) {
             let target = fresh.appendingPathComponent(name)

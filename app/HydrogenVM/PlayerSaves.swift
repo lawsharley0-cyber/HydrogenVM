@@ -46,9 +46,9 @@ struct PlayerSaves: Sendable {
     }
 
     private func place(_ id: String) -> URL { folder.appendingPathComponent(id, isDirectory: true) }
-    private func save(_ id: String) -> GameSave {
-        let own = place(id)
-        return GameSave(home: own.appendingPathComponent("home", isDirectory: true), backups: own.appendingPathComponent("backups", isDirectory: true),
+    private func save(_ id: String) -> GameSave { Self.save(in: place(id)) }
+    private static func save(in own: URL) -> GameSave {
+        GameSave(home: own.appendingPathComponent("home", isDirectory: true), backups: own.appendingPathComponent("backups", isDirectory: true),
                         automatic: own.appendingPathComponent("automatic", isDirectory: true))
     }
 
@@ -98,38 +98,36 @@ struct PlayerSaves: Sendable {
     /// gets the data that belongs to an Android game. On iOS that costs no storage, as with the copies for mods.
     @discardableResult
     func add(_ name: String, copyOf original: GameSave? = nil) throws -> PlayerSave {
-        try SaveSnapshotStore.working.withLock {
-            let name = try checked(name, besides: nil), fm = FileManager.default
-            tidy()
-            let id = UUID().uuidString, stage = folder.appendingPathComponent(".new-" + id, isDirectory: true), home = stage.appendingPathComponent("home", isDirectory: true)
-            try fm.createDirectory(at: stage, withIntermediateDirectories: true)
-            defer { try? fm.removeItem(at: stage) }
-            if let original {
-                try SaveSnapshotStore.create(home: original.home, destination: home, .everything)
-                try? fm.copyItem(at: original.picture, to: stage.appendingPathComponent("picture.jpg"))
-            } else {
-                try SaveSnapshotStore.createEmpty(home, withDataOf: first.home)
-            }
-            try write(About(name: name, made: Date()), to: stage.appendingPathComponent("about.json"))
-            try fm.moveItem(at: stage, to: place(id))
-            let new = PlayerSave(id: id, name: name, save: save(id))
-            // It was announced as played from now on. If that can't be written down, there is no new save either.
-            do { try choose(new) } catch { try? fm.moveItem(at: place(id), to: stage); throw error }
-            return new
+        try make(name) { new in
+            guard let original else { return try SaveSnapshotStore.createEmpty(new.home, withDataOf: first.home) }
+            try SaveSnapshotStore.create(home: original.home, destination: new.home, .everything)
+            try? FileManager.default.copyItem(at: original.picture, to: new.picture)
         }
     }
 
     /// A new save out of one that came as a file, played from now on. The file's contents stay as its first backup too.
     @discardableResult
     func add(_ name: String, from incoming: SavePackage.Incoming) throws -> PlayerSave {
+        try make(name) { new in
+            try SaveSnapshotStore.createEmpty(new.home, withDataOf: first.home)
+            try SavePackage.add(incoming, to: new).backup.restore(to: new, keepingCurrent: false)
+        }
+    }
+
+    /// `fill` puts everything into the new save before anyone sees it.
+    private func make(_ name: String, fill: (GameSave) throws -> Void) throws -> PlayerSave {
         try SaveSnapshotStore.working.withLock {
-            let before = current, new = try add(name)
-            do { try SavePackage.add(incoming, to: new.save).backup.restore(to: new.save, keepingCurrent: false) }
-            catch {
-                try? choose(before)
-                try? delete(new)
-                throw error
-            }
+            let name = try checked(name, besides: nil), fm = FileManager.default
+            tidy()
+            let id = UUID().uuidString, stage = folder.appendingPathComponent(".new-" + id, isDirectory: true)
+            try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: stage) }
+            try fill(Self.save(in: stage))
+            try write(About(name: name, made: Date()), to: stage.appendingPathComponent("about.json"))
+            try fm.moveItem(at: stage, to: place(id))
+            let new = PlayerSave(id: id, name: name, save: save(id))
+            // It was announced as played from now on. If that can't be written down, there is no new save either.
+            do { try choose(new) } catch { try? fm.moveItem(at: place(id), to: stage); throw error }
             return new
         }
     }

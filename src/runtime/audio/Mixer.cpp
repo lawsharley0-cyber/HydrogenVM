@@ -44,6 +44,14 @@ uint32_t Mixer::createStream(const VoiceParams& p, bool finishedMix) {
     return id;
 }
 
+void Mixer::setFinishedMix(uint32_t voice, bool finishedMix) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const auto it = voices_.find(voice);
+    if (it == voices_.end() || it->second.finishedMix == finishedMix) return;
+    it->second.finishedMix = finishedMix;
+    if (it->second.heard) stats_.finishedMixVoices += finishedMix ? 1u : ~0u;
+}
+
 void Mixer::enqueue(uint32_t voice, Pcm pcm, int rate, uint64_t tag) {
     std::lock_guard<std::mutex> lk(mu_);
     auto it = voices_.find(voice);

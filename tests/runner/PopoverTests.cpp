@@ -76,6 +76,7 @@ struct Tablet {
         return cfg;
     }
     uint64_t send(id obj, const char* sel, std::initializer_list<uint32_t> args = {}) { return r.send(cpu, obj, sel, args); }
+    uint32_t send32(id obj, const char* sel, std::initializer_list<uint32_t> args = {}) { return uint32_t(send(obj, sel, args)); }
     bool yes(id obj, const char* sel) { return (send(obj, sel) & 0xFF) != 0; }
     id alloc(const char* cls) { return id(send(r.getClass(cls), "alloc")); }
     id make(const char* cls) { return id(send(alloc(cls), "init")); }
@@ -306,6 +307,27 @@ void letGoOf(const Check& check) {
     t.send(open, "setContentViewController:animated:", {giving, 0});
     check(UIKit::viewWindow(t.x, t.pageView) && !UIKit::viewWindow(t.x, id(t.send(giving, "view"))) && near(t.on(t.pageView, t.view), {540 - 160, 161, 320, 400}),
           "popover: a page may put another in its place while its view is made");
+    t.send(open, "dismissPopoverAnimated:", {0});
+
+    // Or while its navigation is asked which page it shows, when nothing else holds it any more.
+    static bool goes;
+    goes = false;
+    t.r.defineClass("PopoverForgettingNavigation", "UINavigationController")
+        .method("topViewController", [](Ctx& y) {
+            if (std::exchange(goes, false)) ObjC::rt(y).send(y.cpu, open, "release");
+            y.cpu.r[0] = firstPage;
+        }, "@@:");
+    const id opening = t.make("NSAutoreleasePool");
+    open = id(t.send(t.alloc("UIPopoverController"), "initWithContentViewController:", {t.send32(t.alloc("PopoverForgettingNavigation"), "initWithRootViewController:", {t.page})}));
+    t.open(open, {500, 100, 80, 40}, 15);
+    t.send(opening, "drain");
+    const bool shown = t.u.windows.size() == before + 1;
+    const id asking = t.make("NSAutoreleasePool");
+    goes = true;
+    t.send(t.page, "setContentSizeForViewInPopover:", {fbits(200), fbits(100)});
+    const bool whole = t.u.windows.size() == before + 1 && t.yes(open, "isPopoverVisible");   // until the end of this event
+    t.send(asking, "drain");
+    check(shown && whole && !goes && t.u.windows.size() == before, "popover: the game may let go of it while it is asked which page it shows");
 }
 
 // A photo picker in a popover: the phone shows its own, over everything.

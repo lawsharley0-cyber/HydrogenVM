@@ -685,6 +685,11 @@ void musicAndEffects(const Check& check) {
         const long now = level(al.p.mixer());
         if (sources == 1) check(now == 1000 && al.p.mixer().stats().finishedMixVoices == 1, "your music: a game that plays everything through one OpenAL source stays whole, and the player is told");
         else check(now == 0, "your music: a queue next to other OpenAL sources is the game's music");
+        // The game starts its music first and makes a source for its effects then.
+        al.call("_alGenSources", {1, names + 48});
+        level(al.p.mixer());   // a change fades in
+        const long later = level(al.p.mixer());
+        check(later == 0 && al.p.mixer().stats().finishedMixVoices == 0 && al.p.mixer().stats().musicVoices == 1, "your music: also when that other source comes later");
     }
 
     const Folder home("music");

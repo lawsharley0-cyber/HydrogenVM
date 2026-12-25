@@ -315,6 +315,7 @@ void cover_touchesEnded(Ctx& x, id self, SEL, id touches, id) {
 void popoverSizeChanged(Ctx& x, id controller) {
     for (const id self : std::vector<id>(shown(x))) {
         if (std::find(shown(x).begin(), shown(x).end(), self) == shown(x).end()) continue;   // the game has closed it meanwhile
+        keepForNow(x, self);
         PopoverData& d = PD(x, self);
         if (!d.box || d.ownSize) continue;
         const bool navigates = rt(x).isKindOf(d.content, rt(x).getClass("UINavigationController"));
