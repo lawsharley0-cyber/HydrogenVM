@@ -39,11 +39,19 @@ bool isUpper(char c) { return c >= 'A' && c <= 'Z'; }
 
 } // namespace
 
-Trophies::Trophies(std::string file, std::string bundleId) : file_(std::move(file)), bundleId_(std::move(bundleId)) {
+Trophies::Trophies(std::string file, std::string bundleId) : file_(std::move(file)), bundleId_(std::move(bundleId)) { loaded_ = load(); }
+
+// False: a file is there, but it can't be read right now, or not be put aside. Then nothing may take its place.
+bool Trophies::load() {
     std::error_code ec;
-    if (!fs::exists(file_, ec)) return;
+    if (fs::status(file_, ec).type() == fs::file_type::not_found) return true;
+    const uintmax_t size = fs::file_size(file_, ec);
+    if (ec) return false;
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    std::ifstream in(file_, std::ios::binary);
+    if (!in || !in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size))) return false;
     try {
-        const Plist::ValuePtr root = Plist::parseFile(file_);
+        const Plist::ValuePtr root = Plist::parse(bytes);
         const auto each = [&](const char* key, auto&& take) {
             const Plist::Value* list = root->get(key);
             if (list && list->type == Plist::Value::Type::Array)
@@ -62,14 +70,18 @@ Trophies::Trophies(std::string file, std::string bundleId) : file_(std::move(fil
         kept_.defaultBoard = root->getString("defaultBoard");
     } catch (const std::exception&) {
         // Not ours, or damaged. The next save would replace it, so it goes aside.
+        kept_ = {};
         fs::rename(file_, file_ + ".unreadable", ec);
+        return !ec;
     }
+    return true;
 }
 
 // `make` answers whether it has changed something. What can't be written isn't kept in memory either: the game would be told
 // later that it has it already, and the next start would know nothing of it.
 template <class Change> bool Trophies::change(const Change& make) {
     std::lock_guard lock(mu_);
+    if (!loaded_ && !(loaded_ = load())) return false;
     Kept before = kept_;
     if (!make() || save()) return true;
     kept_ = std::move(before);
@@ -114,7 +126,14 @@ bool Trophies::score(const std::vector<Result>& reported) {
             std::erase_if(b.recent, [&](const Score& old) { return old.at < s.at - kWeek; });
             while (!b.recent.empty() && b.recent.back().value <= s.value) b.recent.pop_back();
             b.recent.push_back(s);
-            if (b.recent.size() > 100) b.recent.erase(b.recent.begin() + 1);   // a game that counts down: the week's highest stays
+            if (b.recent.size() > 100) {
+                // A game that counts down. The one that goes came soonest after a higher one: it would be the best only for
+                // that short time, once the higher one is too old. The first and the last stay.
+                auto least = b.recent.begin() + 1;
+                for (auto i = least + 1; i + 1 != b.recent.end(); ++i)
+                    if (i->at - (i - 1)->at < least->at - (least - 1)->at) least = i;
+                b.recent.erase(least);
+            }
             kept_.boards.insert(kept_.boards.begin(), std::move(b));
             if (r.makeDefault) kept_.defaultBoard = id;
         }
@@ -200,7 +219,10 @@ std::string Trophies::words(const std::string& id, const std::string& bundleId, 
     // What comes before the name itself: "grp.", the game's bundle id, or a maker's address ("com.maker.game.").
     std::string rest = id;
     if (lower(rest).starts_with("grp.")) rest.erase(0, 4);
-    if (!bundleId.empty() && rest.size() > bundleId.size() && lower(rest).starts_with(lower(bundleId))) rest.erase(0, bundleId.size());
+    // The bundle id ends where a new word begins: "com.maker.gameplay" is not "play" of com.maker.game.
+    const size_t end = bundleId.size();
+    if (end && rest.size() > end && lower(rest).starts_with(lower(bundleId)) &&
+        ((!isLetter(rest[end]) && !isDigit(rest[end])) || (isUpper(rest[end]) && !isUpper(rest[end - 1])))) rest.erase(0, end);
     else if (std::vector<size_t> dots; true) {
         for (size_t i = 0; i < rest.size(); ++i) if (rest[i] == '.') dots.push_back(i);
         const std::string top = dots.empty() ? "" : lower(rest.substr(0, dots[0]));

@@ -140,8 +140,8 @@ enum SavePackage {
         for (path, modified) in files.sorted(by: { $0.0 < $1.0 }) { try zip.add(packed(path), file: snapshot.appendingPathComponent(path), modified: modified) }
         try zip.finish()
         guard ifStill() else { return false }
-        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-        try fm.moveItem(at: stage, to: destination)
+        // In one step: an older copy is there until this one is. A folder of that name isn't ours, and stays.
+        guard rename(stage.path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         return true
     }
 

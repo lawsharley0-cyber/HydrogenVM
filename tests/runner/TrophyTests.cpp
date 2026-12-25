@@ -161,6 +161,24 @@ void store(const Check& check) {
     check(damaged.achievements().size() == 1 && contents(file + ".unreadable") == "not a property list" && Trophies(file, "").achievements().size() == 1,
           "trophies: an unreadable file is put aside instead of being overwritten");
 
+    // It can't be put aside: something else is there under that name. Or it can't be opened (a folder in its place stands for
+    // that; as root every file opens), which may be over in a moment.
+    fs::remove(file + ".unreadable");
+    fs::create_directories(file + ".unreadable/x");
+    std::ofstream(file, std::ios::binary) << "still not one";
+    Trophies stuck(file, "");
+    check(!stuck.achieve({{"new", 100}}) && stuck.achievements().empty() && contents(file) == "still not one",
+          "trophies: a file that can't be put aside isn't overwritten either");
+    fs::remove_all(file + ".unreadable");
+    fs::remove(file);
+    fs::create_directories(file + "/x");
+    Trophies later(file, "");
+    const bool refused = !later.score({{"stars", 5}}) && fs::is_directory(file + "/x") && !fs::exists(file + ".unreadable");
+    fs::remove_all(file);
+    Trophies(file, "").score({{"stars", 70}});
+    check(refused && later.score({{"stars", 5}}) && later.boards().size() == 1 && later.boards()[0].highest.value == 70 && later.boards()[0].count == 2,
+          "trophies: one that can't be opened right now stays as it is, and counts again once it can");
+
     // Whatever stands in the file, it is only data.
     std::ofstream(file, std::ios::binary) << "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>achievements</key><array><string>x</string><dict><key>id</key>"
         "<string>a</string><key>percent</key><integer>900</integer></dict></array><key>scores</key><string>none</string></dict></plist>";
@@ -208,6 +226,17 @@ void weeks(const Check& check) {
     const auto kept = Trophies(file, "").boards();
     check(best(0) == 600 && best(1) == 600 && best(2) == 900 && kept[0].recent.size() == 1 && kept[0].recent[0].value == 600,
           "trophies: a new best of the week is today's too, and what it makes useless isn't kept");
+
+    // A game that counts down: every score is lower than the one before, and only so many are kept.
+    recent->array = {score(1000, 1.2), score(999, 0.9)};
+    for (int i = 0; i < 98; ++i) recent->array.push_back(score(998 - i, 0.8 - i * 0.008));
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << Plist::toXml(*root);
+    Trophies down(file, "");
+    for (int i = 0; i < 50; ++i) down.score({{"stars", 800 - i}});
+    const auto left = down.boards()[0];
+    const auto *day = left.highestSince(now - 86400), *week = left.highestSince(now - 7 * 86400);
+    check(left.recent.size() == 100 && left.recent.back().value == 751 && day && day->value == 999 && week && week->value == 1000,
+          "trophies: when a game's scores only fall, the best of the day and of the week are still there");
 }
 
 // No storage left, or another reason why the file can't be written: a file stands where its folder should be.
@@ -325,7 +354,8 @@ void names(const Check& check) {
     const struct { const char *id, *words; } cases[] = {
         {"level10_done", "Level 10 done"}, {"com.maker.game.level10_done", "Level 10 done"}, {"COM.Maker.Game.FirstWin", "First win"},
         {"com.other.thing.boss_down", "Boss down"}, {"com.other.boss", "Boss"}, {"game.ten_laps", "Ten laps"}, {"grp.Game.best_lap", "Best lap"},
-        {"game_over", "Game over"}, {"games.ten", "Games ten"}, {"game.", "Game"}, {"grp.com.maker.game.highscore", "Highscore"},
+        {"game_over", "Game over"}, {"games.ten", "Games ten"}, {"game.", "Game"},
+        {"com.maker.gameplay_bonus", "Gameplay bonus"}, {"com.maker.gameLevel2", "Level 2"}, {"com.maker.game", "Game"}, {"grp.com.maker.game.highscore", "Highscore"},
         {"BossDown", "Boss down"}, {"ACH_FIRST_BLOOD", "First blood"}, {"achievement-3-stars", "3 stars"}, {"combo_x2", "Combo x2"},
         {"3rd_place", "3rd place"}, {"run_50m", "Run 50m"}, {"kill100Zombies", "Kill 100 zombies"}, {"VIPLounge", "VIP lounge"},
         {"0042", "Achievement 42"}, {"com.maker.game.7", "Achievement 7"}, {"000", "Achievement 0"}, {"achievement", "Achievement"}, {"...", "Achievement"}, {"", "Achievement"},

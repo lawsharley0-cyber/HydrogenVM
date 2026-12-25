@@ -673,6 +673,15 @@ struct SavesTests {
         try SaveBackup.create(of: main)
         check(try store.copy(games, to: folder, name: "one") == 1 && store.waiting(games, in: "two") == 1, "a folder that is chosen later has nothing yet")
         check(try store.copy(games, to: top.appendingPathComponent("stick"), name: "two") == 1 && ModStoreFiles(top.appendingPathComponent("stick")).count == 1, "and gets everything")
+        // Something of that name is there already: an older copy makes room in one step, and what isn't a copy stays.
+        let taken = top.appendingPathComponent("taken/one.zip"), backup = SaveBackup.all(of: main)[0], birds = SavePackage.Label.Game(id: "com.example.birds", name: "Birds", version: "1")
+        try put("older", taken)
+        try SavePackage.write(backup, of: birds, .mine, to: taken)
+        check((try? SavePackage.read(taken, for: birds.id)) != nil && ModStoreFiles(top.appendingPathComponent("taken")) == ["one.zip"], "a copy takes the place of an older one")
+        try fm.removeItem(at: taken)
+        try put("someone's", taken.appendingPathComponent("notes.txt"))
+        check(trouble { try SavePackage.write(backup, of: birds, .mine, to: taken) } != nil && ModStoreFiles(top.appendingPathComponent("taken")) == ["one.zip/notes.txt"], "but never of a folder")
+
         check(BackupCopies.fileName(" ..") == "Game" && BackupCopies.fileName("a:b/c\nd.") == "a-b-c-d", "names fit any file system")
 
         // Two players whose names are the same for a file system. One goes, and the other plays on.

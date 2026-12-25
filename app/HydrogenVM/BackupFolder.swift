@@ -46,6 +46,11 @@ final class BackupFolder {
         copies.forget()
     }
 
+    /// How many backups of a game are only on this iPhone so far. 0 without a folder: then nobody expects them elsewhere.
+    func waiting(of app: InstalledApp) -> Int {
+        choice.map { copies.waiting([Self.game(app)], in: $0) } ?? 0
+    }
+
     func run() {
         guard let bookmark, let choice else { return }
         if copying { again = true; return }
@@ -68,12 +73,14 @@ final class BackupFolder {
 
     private struct Answer: Sendable { var waiting = 0; var trouble: String?; var fresh: Data? }
 
+    private nonisolated static func game(_ app: InstalledApp) -> BackupCopies.Game {
+        // The first save keeps its place when a second one joins it.
+        BackupCopies.Game(id: app.info.bundleIdentifier, name: app.title, version: app.info.version,
+                          saves: app.saves.all.map { (id: $0.id, player: $0.isFirst ? nil : $0.name, save: $0.save) } + (app.modStore.moddedSave.map { [(id: "with mods", player: "With mods", save: $0)] } ?? []))
+    }
+
     private nonisolated static func copy(_ apps: [InstalledApp], _ bookmark: Data, _ choice: String, _ copies: BackupCopies) -> Answer {
-        let games = apps.map { app in
-            // The first save keeps its place when a second one joins it.
-            BackupCopies.Game(id: app.info.bundleIdentifier, name: app.title, version: app.info.version,
-                              saves: app.saves.all.map { (id: $0.id, player: $0.isFirst ? nil : $0.name, save: $0.save) } + (app.modStore.moddedSave.map { [(id: "with mods", player: "With mods", save: $0)] } ?? []))
-        }
+        let games = apps.map(game)
         var answer = Answer()
         do {
             var stale = false

@@ -34,7 +34,7 @@ trace. This is **round 1**; [round 2](#round-2) follows in an app of its own.
 | 7 | **Games in your language** | The list offers what the game brings along (`Languages.cpp`). Games that keep their languages elsewhere show no list. Translating a paused screen is left for later |
 | 8 | **The iPad version inside** | For games made for both. The panels that iPad apps open beside a button work too (`Popover.cpp`). More pixels cost speed, and the two versions may not understand each other's saves |
 | 11 | **Swap saves** | A shared backup is a `.zip` with a label that says which game it is from (`SavePackage.swift`). What comes in gets the checks that mods get, and what was there is backed up first. A save holds the game's settings too, so share it with people you know |
-| 12 | **Backups that outlive the phone** | `BackupFolder.swift` copies every backup to a folder of the player's choice, and catches up with those still on the iPhone if it was out of reach. "Add a save" reads them back. Like an iPhone's own backup, a copy has no caches |
+| 12 | **Backups that outlive the phone** | `BackupFolder.swift` copies every backup to a folder of the player's choice, and catches up with those still on the iPhone if it was out of reach. "Add a save" reads them back. A copy is safe once it is there, so deleting a game says so if some of its backups still wait. Like an iPhone's own backup, a copy has no caches. The memory card of an Android game, which is kept in that folder too, is copied without the game's own data (`obb`) |
 | 13 | **Backups with a picture** | Taken when the player leaves the game or opens the controls, and kept with the save |
 | 18 | **Your music, the game's sounds** | Two sliders in the player, and a game hears whether the player's own music is on. A game that mixes everything into one stream can't be taken apart |
 
@@ -216,10 +216,11 @@ it off brings back the original, and the original save is byte-for-byte unchange
 - **Speed control.** The engine reads the time in about 25 files (checked). They have to go through one
   clock first; that is most of the work, and it also helps record and replay. Sound is muted or pitched
   while the speed is not 1x.
-- **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches, recordings
-  and Android game data, keeps the last five, and never removes a backup the player made or renamed. Restoring
-  one leaves alone whatever it left out; a backup the player made has the game's caches, and brings those
-  back. A modded copy's own save gets them too, and has a Files & Saves page of its own, opened from the Mods page.
+- **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches (but not
+  an Android game's memory card, which is kept in the same folder), recordings and Android game data, keeps the
+  last five, and never removes a backup the player made or renamed. Restoring one leaves alone whatever it
+  left out; a backup the player made has the game's caches, and brings those back. A modded copy's own
+  save gets them too, and has a Files & Saves page of its own, opened from the Mods page.
 - **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution: now part of idea 16.
 - **New achievements** need a list per game that someone has to write. Not worth it until the library is steady.
   Bringing back the ones the games already have is number 3 of the ten more ideas.

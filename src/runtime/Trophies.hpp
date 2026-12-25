@@ -32,8 +32,8 @@ public:
     // `bundleId`: for the names, which often repeat it.
     Trophies(std::string file, std::string bundleId);
 
-    // What the game hands over in one go. All of it is in the file when these answer true. Else (no storage left) nothing has
-    // changed, and the game can hand it over again.
+    // What the game hands over in one go. All of it is in the file when these answer true. Else (no storage left, or the file
+    // can't be opened at the moment) nothing has changed, and the game can hand it over again.
     struct Progress { std::string id; double percent = 0; };
     // `complete` gets the ones that are complete for the first time.
     bool achieve(const std::vector<Progress>& reported, std::vector<std::string>* complete = nullptr);
@@ -56,10 +56,12 @@ public:
 private:
     struct Kept { std::vector<Achievement> achievements; std::vector<Board> boards; std::string defaultBoard; };
     template <class Change> bool change(const Change& make);
+    bool load();
     bool save() const;
     const std::string file_, bundleId_;
     mutable std::mutex mu_;
     Kept kept_;
+    bool loaded_ = false;
 };
 
 } // namespace Hydrogen::Runtime
