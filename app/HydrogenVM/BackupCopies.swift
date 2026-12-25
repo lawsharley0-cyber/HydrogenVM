@@ -17,8 +17,9 @@ struct BackupCopies: Sendable {
         var saves: [(id: String, player: String?, save: GameSave)]
         var label: SavePackage.Label.Game { .init(id: id, name: name, version: version) }
     }
-    /// `save`: which game and save it is a copy of. Two players' folders can have the same name. `number`: of an automatic
-    /// backup. They go up with each one, so they tell which is newer.
+    /// `save`: which game and save it is a copy of. Two players' folders can have the same name. For an automatic backup it
+    /// also has the series that its `number` is from: only within one do they tell which is newer. So the copies of a game
+    /// that was deleted stay for good, also when it is installed again.
     private struct Copied: Codable { var file: String; var save: String; var number: Int? }
     private struct Record: Codable { var folder = ""; var copies: [String: Copied] = [:] }
 
@@ -47,29 +48,36 @@ struct BackupCopies: Sendable {
         var record = read()
         if record.folder != name { record = Record(folder: name) }
         var here: Set<String> = [], count = 0, trouble: Error?
+        // Always the same place, so what is left when the app is closed halfway makes room for the next.
+        let packed = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-copy.zip")
+        defer { try? fm.removeItem(at: packed) }
         for game in games {
             for (id, player, save) in game.saves {
                 // Both at the same moment, or a backup made in between would count as one the player made.
                 let (backups, automatic) = SaveSnapshotStore.working.withLock { (SaveBackup.all(of: save), SaveBackup.automaticOnes(of: save)) }
                 // By name and not by folder: iOS names the same folder with and without /private.
-                let numbers = Dictionary(automatic.map { ($0.url.lastPathComponent, $0.number) }) { a, _ in a }
+                let places = Dictionary(automatic.map { ($0.url.lastPathComponent, $0.place) }) { a, _ in a }
                 for backup in backups {
-                    let key = backup.url.lastPathComponent, number = numbers[key]
+                    let key = backup.url.lastPathComponent, own = places[key]
                     let place = [Self.fileName(game.name), player.map { Self.fileName($0) }].compactMap { $0 }.joined(separator: "/")
                     here.insert(key)
                     if record.copies[key] != nil { continue }
                     guard goOn() else { return count }
                     let file = place + "/" + Self.fileName(key, keepingEnd: 32) + ".zip"   // the time and the random part, which tell two backups apart
                     do {
-                        // A backup can go while this runs: it was only just looked up.
-                        try SaveSnapshotStore.working.withLock {
-                            guard fm.fileExists(atPath: backup.url.path) else { return }
-                            let target = folder.appendingPathComponent(file)
-                            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                            guard try SavePackage.write(backup, of: game.label, .mine, to: target, ifStill: goOn) else { return }
-                            record.copies[key] = Copied(file: file, save: game.id + "/" + id, number: number)
-                            count += 1
+                        // Packed on this phone first. A game that starts waits for that, but not for the folder, which can be
+                        // slow. A backup can go while this runs: it was only just looked up.
+                        let there = try SaveSnapshotStore.working.withLock {
+                            guard fm.fileExists(atPath: backup.url.path) else { return false }
+                            try SavePackage.write(backup, of: game.label, .mine, to: packed)
+                            return true
                         }
+                        guard there else { continue }
+                        let target = folder.appendingPathComponent(file)
+                        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        guard try SavePackage.send(packed, to: target, ifStill: goOn) else { continue }
+                        record.copies[key] = Copied(file: file, save: game.id + "/" + id + "/" + (own?.series ?? ""), number: own?.number)
+                        count += 1
                         try write(record)
                     } catch { trouble = trouble ?? error }
                 }
@@ -96,17 +104,6 @@ struct BackupCopies: Sendable {
         }
         if let trouble { throw trouble }
         return count
-    }
-
-    /// A game is deleted here: its copies stay for good. Installed again, it would count its automatic backups from one
-    /// again, and those would clear the old ones away once they had passed them.
-    func keep(_ game: String) {
-        Self.working.lock()
-        defer { Self.working.unlock() }
-        var record = read()
-        guard !record.copies.isEmpty else { return }
-        for (key, copy) in record.copies where copy.save.hasPrefix(game + "/") { record.copies[key]?.number = nil }
-        try? write(record)
     }
 
     /// Starts over with nothing copied, as when the player stops using the folder. What is in it stays.

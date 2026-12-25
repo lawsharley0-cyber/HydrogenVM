@@ -306,6 +306,13 @@ struct SavesTests {
         check(failure?.localizedDescription.contains("the save \u{201C}Anna\u{201D} couldn't get it. Import it again.") == true, "data that doesn't fit into one save is told by name (\(failure?.localizedDescription ?? "nothing"))")
         check(text(first.home.appendingPathComponent(data)) == "newer data" && text(kim.save.home.appendingPathComponent(data)) == "newer data" && !isThere(top.appendingPathComponent("Android")), "the others have it")
 
+        try put("a second", first.home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/patch.obb"))
+        try put("newest data", first.home.appendingPathComponent(data))
+        let half = trouble {
+            try SaveSnapshotStore.shareGameData(["com.x/main.obb", "com.x/patch.obb"], of: first.home) { store.all.dropFirst().map { .init(home: $0.save.home, player: $0.name) } }
+        }
+        check(half != nil && text(kim.save.home.appendingPathComponent(data)) == "newest data" && text(kim.save.home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/patch.obb")) == "a second", "a save that can't take an update doesn't keep its other files from the rest")
+
         // Where the game keeps its card elsewhere, and with a link that leads out.
         let card = game("card")
         try put("card data", card.home.appendingPathComponent("Documents/card/Android/obb/com.x/main.obb"))
@@ -753,7 +760,6 @@ struct SavesTests {
         try store.copy(games + wrens, to: folder, name: "three")
         let firstTime = files().filter { $0.contains("Wren/") }
         for one in [wren.home, wren.automatic] { try fm.removeItem(at: one) }
-        store.keep("com.example.wren")
         try play(0..<4, "again")
         try store.copy(games + wrens, to: folder, name: "three")
         var inFolder = files().filter { $0.contains("Wren/") }
@@ -777,6 +783,19 @@ struct SavesTests {
             check(Set(files()).subtracting(ModStoreFiles(own)).count <= max(0, limit - 6), "stopped after \(limit) questions, no more goes than was asked for")
         }
         check(left == 3 && full == 7, "three make room in the end (\(left) of \(full))")
+
+        // The folder can be slow. A game that starts makes a backup on another thread, and doesn't wait for it. The second
+        // question comes once the copy has been sent, right before it appears.
+        try SaveBackup.create(of: main)
+        var free = 0, questions = 0
+        try store.copy(games, to: folder, name: "three", while: {
+            questions += 1
+            let one = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async { if SaveSnapshotStore.working.try() { SaveSnapshotStore.working.unlock(); one.signal() } }
+            if one.wait(timeout: .now() + 1) == .success { free += 1 }
+            return true
+        })
+        check(questions >= 2 && free == questions, "nothing waits for the folder (\(free) of \(questions))")
 
         // The player stops it in the middle.
         for _ in 0..<3 { try SaveBackup.create(of: main) }

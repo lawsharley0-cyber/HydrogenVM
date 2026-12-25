@@ -214,15 +214,17 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     static let automaticCount = 5
 
     /// The note in an automatic backup: its number, and what `saveStamps` says of the save it is a copy of. The numbers
-    /// go up. A date can't tell which backup is the newest, as some players set the clock back and forth.
-    private struct Note: Codable { var number = 0; var files: [String: String] = [:] }
+    /// go up. A date can't tell which backup is the newest, as some players set the clock back and forth. They start from
+    /// one again when there is none to go on from, as in a game that was deleted and installed again: `series` tells those
+    /// apart. Backups from before there was one have none, and the next goes on without.
+    private struct Note: Codable { var number = 0; var files: [String: String] = [:]; var series: String? }
     private var note: Note { (SaveSnapshotStore.note(in: url).flatMap { try? JSONDecoder().decode(Note.self, from: $0) }) ?? Note() }
-    var number: Int { note.number }
+    var place: (series: String, number: Int) { let note = note; return (note.series ?? "", note.number) }
 
     /// The backups the app made by itself, newest first: the only ones it may delete. What makes one automatic is the
     /// folder it is in, which is not one of the game's, and never its name, which the player can give to any backup.
     static func automaticOnes(of save: GameSave) -> [SaveBackup] {
-        backups(in: save.automatic).map { (backup: $0, number: $0.number) }.sorted { $0.number > $1.number }.map(\.backup)
+        backups(in: save.automatic).map { (backup: $0, number: $0.note.number) }.sorted { $0.number > $1.number }.map(\.backup)
     }
 
     /// Before a game starts: a backup of its save, unless the last automatic one holds exactly this
@@ -242,7 +244,7 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
             func makeRoom() { for old in automaticOnes(of: save).dropFirst(automaticCount) { try? old.delete() } }
             guard !now.isEmpty, last?.files != now else { makeRoom(); return nil }
             let made = SaveBackup(url: save.automatic.appendingPathComponent(folderName(label: "Automatic"), isDirectory: true), created: Date())
-            let note = try JSONEncoder().encode(Note(number: (last?.number ?? 0) + 1, files: now))
+            let note = try JSONEncoder().encode(Note(number: (last?.number ?? 0) + 1, files: now, series: last.map { $0.series ?? "" } ?? UUID().uuidString))
             try SaveSnapshotStore.create(home: save.home, destination: made.url, .saveOnly, note: note, picture: save.picture)
             makeRoom()
             return made

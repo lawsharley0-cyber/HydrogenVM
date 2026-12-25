@@ -94,13 +94,30 @@ enum SavePackage {
     /// More than any save needs, and little enough to be read from a stranger's file.
     private static let longestLabel = 2 << 20
 
-    /// Packs a backup. The file appears at `destination` only when it is complete, and only if `ifStill` says yes right then.
+    /// Packs a backup. The file appears at `destination` only when it is complete.
+    static func write(_ backup: SaveBackup, of game: Label.Game, _ kind: Kind, to destination: URL) throws {
+        try appear(at: destination) { try pack(backup, of: game, kind, into: $0) }
+    }
+
+    /// Copies a packed one to another place in the same way, and only if `ifStill` says yes right before it appears there.
+    static func send(_ file: URL, to destination: URL, ifStill: () -> Bool) throws -> Bool {
+        try appear(at: destination, ifStill: ifStill) { try FileManager.default.copyItem(at: file, to: $0) }
+    }
+
     @discardableResult
-    static func write(_ backup: SaveBackup, of game: Label.Game, _ kind: Kind, to destination: URL, ifStill: () -> Bool = { true }) throws -> Bool {
-        let fm = FileManager.default, snapshot = backup.url
+    private static func appear(at destination: URL, ifStill: () -> Bool = { true }, _ make: (URL) throws -> Void) throws -> Bool {
         let stage = destination.deletingLastPathComponent().appendingPathComponent(".new-" + UUID().uuidString)
-        defer { try? fm.removeItem(at: stage) }
-        let zip = try ZipWriter(url: stage)
+        defer { try? FileManager.default.removeItem(at: stage) }
+        try make(stage)
+        guard ifStill() else { return false }
+        // In one step: an older copy is there until this one is. A folder of that name isn't ours, and stays.
+        guard rename(stage.path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return true
+    }
+
+    private static func pack(_ backup: SaveBackup, of game: Label.Game, _ kind: Kind, into file: URL) throws {
+        let fm = FileManager.default, snapshot = backup.url
+        let zip = try ZipWriter(url: file)
         var label = Label(game: game, name: backup.name, created: backup.created), folders: Set<String> = [], used: Set<String> = []
         var files: [(String, Date)] = [], links: [String: String] = [:]
         let leavingOut = SaveSnapshotStore.notSaved(home: snapshot)
@@ -139,10 +156,6 @@ enum SavePackage {
         if fm.fileExists(atPath: backup.picture.path) { try zip.add(pictureFile, file: backup.picture, modified: backup.created) }
         for (path, modified) in files.sorted(by: { $0.0 < $1.0 }) { try zip.add(packed(path), file: snapshot.appendingPathComponent(path), modified: modified) }
         try zip.finish()
-        guard ifStill() else { return false }
-        // In one step: an older copy is there until this one is. A folder of that name isn't ours, and stays.
-        guard rename(stage.path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        return true
     }
 
     /// What is in a .zip that someone picked, after all checks and before anything is written.

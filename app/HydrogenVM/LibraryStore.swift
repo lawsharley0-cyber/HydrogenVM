@@ -368,9 +368,7 @@ final class LibraryStore {
                 // for a reinstall fails, the other is still done. What the player is told first is what the game misses.
                 let app = InstalledApp(info: info), mods = app.modStore
                 let shared = Result {
-                    for file in info.expansionFiles {
-                        try SaveSnapshotStore.shareGameData("\(info.bundleIdentifier)/\(file)", of: app.homeURL) { InstalledApp.otherSaves(home: app.homeURL, mods: mods) }
-                    }
+                    try SaveSnapshotStore.shareGameData(info.expansionFiles.map { "\(info.bundleIdentifier)/\($0)" }, of: app.homeURL) { InstalledApp.otherSaves(home: app.homeURL, mods: mods) }
                 }
                 // Kept like an .ipa, so Reinstall and Verify work for Android games too.
                 let keep = UserDefaults.standard.object(forKey: LibrarySettings.keepOriginalsKey) as? Bool ?? true
@@ -480,7 +478,6 @@ final class LibraryStore {
     func delete(_ app: InstalledApp) {
         for folder in [app.homeURL, app.keptDir] { try? FileManager.default.removeItem(at: folder) }
         PlaySettings.forget(app.info.bundleIdentifier)
-        BackupFolder.shared.keepCopies(of: app.info.bundleIdentifier)
         if let appSupport = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
             let ipaDir = appSupport.appendingPathComponent("HydrogenVM/IPAs/\(app.info.bundleIdentifier)", isDirectory: true)
             try? FileManager.default.removeItem(at: ipaDir)

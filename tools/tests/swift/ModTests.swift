@@ -289,9 +289,9 @@ struct ModTests {
         check(moddedData("downloaded.obb") == "its own" && progress() == "level 7", "which keeps its save and what it downloaded")
         // What an update of the game brought is in the game already.
         try put(data + "main.obb", Data("updated".utf8))
-        try SaveSnapshotStore.shareGameData("com.x/main.obb", of: home) { store.moddedSave.map { [.init(home: $0.home)] } ?? [] }
+        try SaveSnapshotStore.shareGameData(["com.x/main.obb"], of: home) { store.moddedSave.map { [.init(home: $0.home)] } ?? [] }
         check(moddedData("main.obb") == "updated" && text(home.appendingPathComponent(data + "main.obb")) == "updated" && moddedData("patch.obb") == "patch", "data that comes with an update too")
-        try SaveSnapshotStore.shareGameData("com.x/main.obb", of: home) { [] }
+        try SaveSnapshotStore.shareGameData(["com.x/main.obb"], of: home) { [] }
         // The first mod is switched on just then: the modded game's save is copied before or after the import, never in between.
         let some = top.appendingPathComponent("some.zip")
         try zip([night]).write(to: some)

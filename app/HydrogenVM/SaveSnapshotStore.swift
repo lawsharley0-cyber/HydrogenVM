@@ -215,16 +215,19 @@ enum SaveSnapshotStore {
         working.lock()
         defer { working.unlock() }
         try put(file, at: place(for: gameData + "/" + path, in: home))
-        try shareGameData(path, of: home, others: others)
+        try shareGameData([path], of: home, others: others)
     }
 
-    /// Gives the game's other saves a copy of what the game has at `path` in its data. One that can't get it doesn't keep it from the rest.
-    static func shareGameData(_ path: String, of home: URL, others: () -> [OtherSave]) throws {
+    /// Gives the game's other saves a copy of what the game has at `paths` in its data. One that can't get it doesn't keep it from the rest.
+    static func shareGameData(_ paths: [String], of home: URL, others: () -> [OtherSave]) throws {
+        guard !paths.isEmpty else { return }
         working.lock()
         defer { working.unlock() }
         var trouble: NotEverywhere?
         for other in others() {
-            do { try share(path, of: home, with: other.home) } catch { trouble = trouble ?? NotEverywhere(player: other.player, reason: error) }
+            for path in paths {
+                do { try share(path, of: home, with: other.home) } catch { trouble = trouble ?? NotEverywhere(player: other.player, reason: error) }
+            }
         }
         if let trouble { throw trouble }
     }
