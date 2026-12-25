@@ -1970,7 +1970,12 @@ void readDrawable(HostContext* hc, uint32_t renderbuffer, int width, int height,
 }
 } // namespace
 
-void keepNextFrame(Process& p) { S(p).keepFrame = true; }
+void keepNextFrame(Process& p) {
+    State& st = S(p);
+    std::lock_guard<std::mutex> lk(st.mu);
+    st.kept = {};   // one that nobody came for shows how the game looked long ago
+    st.keepFrame = true;
+}
 
 bool takeKeptFrame(Process& p, Pixels& frame, float unit[6]) {
     State& st = S(p);

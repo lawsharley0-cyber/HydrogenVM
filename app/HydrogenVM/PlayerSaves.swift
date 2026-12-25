@@ -118,6 +118,21 @@ struct PlayerSaves: Sendable {
         }
     }
 
+    /// A new save out of one that came as a file, played from now on. The file's contents stay as its first backup too.
+    @discardableResult
+    func add(_ name: String, from incoming: SavePackage.Incoming) throws -> PlayerSave {
+        try SaveSnapshotStore.working.withLock {
+            let before = current, new = try add(name)
+            do { try SavePackage.add(incoming, to: new.save).backup.restore(to: new.save, keepingCurrent: false) }
+            catch {
+                try? choose(before)
+                try? delete(new)
+                throw error
+            }
+            return new
+        }
+    }
+
     /// Deletes a save with its backups and trophies. The first one belongs to the game, and one that is played stays too.
     func delete(_ save: PlayerSave) throws {
         guard !save.isFirst else { throw Trouble.firstStays }

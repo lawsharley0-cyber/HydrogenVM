@@ -39,6 +39,21 @@ final class RunModel {
     private(set) var activity = PlayerActivity()
     private(set) var frameTimeP95 = 0.0
     var volume: Double = 1 { didSet { session?.outputVolume = Float(volume) } }
+    /// How loud the game's music and effects are beside each other. Kept for this game.
+    var musicLevel = 1.0 { didSet { setLevel(.musicLevel, musicLevel) { $0.musicLevel = Float($1) } } }
+    var effectLevel = 1.0 { didSet { setLevel(.effectLevel, effectLevel) { $0.effectLevel = Float($1) } } }
+    /// The player listens to something else, so the game's own music is silent.
+    private(set) var otherMusicPlays = false
+    /// The game sends one finished stream of sound, in which nobody can tell the music from the rest.
+    private(set) var mixesItsSound = false
+    private func setLevel(_ name: PlaySettings.Name, _ value: Double, _ apply: (HVMSession, Double) -> Void) {
+        UserDefaults.standard.set(value, forKey: PlaySettings.key(name, app.info.bundleIdentifier))
+        if let session { apply(session, value) }
+    }
+    /// Achievements and notices that wait to be shown; the first one is on the screen.
+    private(set) var trophies: [TrophyNews] = []
+    let clips = ClipRecorder()
+    @ObservationIgnored private let haptics = GameHaptics()
     // A movie shown before the game's first frame still takes touches (a tap to skip it).
     var inputEnabled: Bool { running && (hasPicture || movie != nil) && !closing && activity.acceptsInput }
     @ObservationIgnored private var activityTimer: Timer?
@@ -72,7 +87,7 @@ final class RunModel {
         guard !closing else { return }
         let command = activity.reconcile(ready: hasPicture, backgrounded: session.isBackgrounded, running: running)
         switch command {
-        case .background: session.enterBackground(); stopSensors()
+        case .background: session.enterBackground(); stopSensors(); haptics.stop()
         case .foreground: session.enterForeground()
         case nil: break
         }
@@ -113,8 +128,11 @@ final class RunModel {
 
     init(app: InstalledApp) {
         self.app = app
+        let choice = PlaySettings.choice(app.info.bundleIdentifier)
         self.save = app.save
         self.controllerLayout = VirtualControllerLayout.load(bundleID: app.info.bundleIdentifier)
+        self.musicLevel = choice.musicLevel
+        self.effectLevel = choice.effectLevel
     }
 
     /// CI hook: HVM_AUTORUN=<bundle id> launches that app at startup (see LibraryView);
@@ -176,8 +194,54 @@ final class RunModel {
     }
 
     /// Runs on the game's thread too. The screen may be gone by then.
-    private nonisolated static func release(_ modded: ModStore.Launch?) -> @Sendable () -> Void {
-        { ModStore.ended(modded) }
+    private nonisolated static func release(_ modded: ModStore.Launch?, _ save: GameSave) -> @Sendable () -> Void {
+        {
+            ModStore.ended(modded)
+            PlayerSaves.ended(save)
+        }
+    }
+
+    // MARK: A picture of the game, for its save
+
+    /// Has the game's next frame copied and keeps it with the save: what the pages show, and what a backup is known by.
+    /// `then` comes when that is done, or when no frame came: a paused game draws none.
+    func takePicture(then: @escaping @MainActor () -> Void = {}) {
+        guard let session, hasPicture else { return then() }
+        session.keepNextFrame()
+        let overlay = frame, save = save
+        Task {
+            for _ in 0..<12 {
+                try? await Task.sleep(for: .milliseconds(20))
+                guard let picture = session.newStillPicture(withOverlay: overlay, longSide: 640) else { continue }
+                // A save that is being deleted would come back as a folder with only this in it.
+                PlayerSaves.started(save)
+                Task.detached(priority: .utility) {
+                    Self.keep(picture, of: save)
+                    PlayerSaves.ended(save)
+                }
+                break
+            }
+            then()
+        }
+    }
+
+    private nonisolated static func keep(_ picture: CGImage, of save: GameSave) {
+        guard let data = UIImage(cgImage: picture).jpegData(compressionQuality: 0.8) else { return }
+        try? FileManager.default.createDirectory(at: save.picture.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: save.picture, options: .atomic)
+    }
+
+    private func show(_ news: TrophyNews) {
+        trophies.append(news)
+        guard trophies.count == 1 else { return }
+        AccessibilityNotification.Announcement("\(news.title). \(news.message)").post()
+        Task { [weak self] in
+            while let self, let first = self.trophies.first {
+                try? await Task.sleep(for: .seconds(3.5))
+                if self.trophies.first?.id == first.id { self.trophies.removeFirst() }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+        }
     }
 
     func start(keepGoing: Bool, detailedRecording: Bool = false) {
@@ -189,14 +253,37 @@ final class RunModel {
         // With mods on, the modded copy of the game runs, with saves of its own.
         let store = app.modStore
         let modded = store.start()
-        save = modded?.save ?? app.save
+        let player = app.saves.current
+        save = modded?.save ?? player.save
+        PlayerSaves.started(save)
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
                            homePath: save.home.path(percentEncoded: false))
         activeMods = modded?.mods ?? []
         if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
         else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
         s.beforeLaunch = Self.prepare(store, backingUp: SaveBackup.automaticIsOn ? save : nil)
-        s.afterExit = Self.release(modded)
+        s.afterExit = Self.release(modded, save)
+        let id = app.info.bundleIdentifier, choice = PlaySettings.choice(id)
+        s.clockShiftSeconds = GameDate.seconds(choice.dateDays)
+        s.language = choice.language.isEmpty ? nil : choice.language
+        s.tabletVersion = choice.tabletVersion && app.info.hasTabletVersion
+        if choice.trophies {
+            s.trophyFile = save.trophies.path(percentEncoded: false)
+            s.playerName = player.isFirst && player.name == PlayerSaves.firstName ? "Player" : player.name
+        }
+        s.musicLevel = Float(musicLevel)
+        s.effectLevel = Float(effectLevel)
+        if choice.vibration {
+            s.onVibrate = { [weak self] vibration in
+                MainActor.assumeIsolated {
+                    guard let self, self.running, !self.closing, !self.activity.userPaused else { return }
+                    self.haptics.play(vibration)
+                }
+            }
+        }
+        s.onTrophy = { [weak self] title, message, achievement in
+            MainActor.assumeIsolated { self?.show(TrophyNews(title: title, message: message, isAchievement: achievement)) }
+        }
         s.keepGoing = keepGoing
         s.playSession = true
         s.detailedRecording = detailedRecording
@@ -294,6 +381,8 @@ final class RunModel {
                 self.cancelActiveTouches()
                 self.virtualController?.disconnect()
                 self.stopSensors()
+                self.haptics.end()
+                self.clips.stop()
                 self.activityTimer?.invalidate()
                 self.fpsTimer?.invalidate()
                 self.reconcileActivity()
@@ -368,10 +457,16 @@ final class RunModel {
         observeHostLifecycle()
         UIApplication.shared.isIdleTimerDisabled = true
         startSensors()
+        clips.start()
         fpsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.frameTimeP95 = self.session?.frameTimeP95Milliseconds ?? 0
+                if let session = self.session {
+                    if session.otherMusicPlays != self.otherMusicPlays { self.otherMusicPlays = session.otherMusicPlays }
+                    let mixes = (session.diagnostics["finishedMixVoices"]?.intValue ?? 0) > 0
+                    if mixes != self.mixesItsSound { self.mixesItsSound = mixes }
+                }
                 // GPU-presented games show frames without a new UIKit composite,
                 // so count what the engine presented rather than delivered images.
                 let presented = self.session?.framesPresented ?? 0
@@ -578,8 +673,11 @@ final class RunModel {
         virtualController?.disconnect()
         userStopped = true
         closing = true
-        session?.stopGracefully()
         stopSensors()
+        haptics.stop()
+        // The game as it is left; then it may save and end.
+        let session = session
+        takePicture { session?.stopGracefully() }
     }
 
     func teardown() {
@@ -604,6 +702,13 @@ final class RunModel {
     private func observeHostLifecycle() {
         guard lifecycleObservers.isEmpty else { return }
         let nc = NotificationCenter.default
+        lifecycleObservers.append(nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Now, as a game may draw nothing more once the app is in the background.
+                guard let self, self.running, !self.closing else { return }
+                self.takePicture()
+            }
+        })
         lifecycleObservers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.running else { return }
@@ -644,6 +749,12 @@ final class RunModel {
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
+    }
+
+    /// The player opened the in-game controls: the game as it is now goes to its save and into the clip.
+    func controlsOpen() {
+        clips.putAside()
+        takePicture()
     }
 
     func submitText(_ text: String, focusId: UInt64, sequence: UInt64) {
@@ -777,6 +888,35 @@ final class RunModel {
     }
 }
 
+/// An achievement, or a notice that the game shows.
+struct TrophyNews: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let isAchievement: Bool
+}
+
+/// Slides in at the top for a moment. Touches go through to the game.
+private struct TrophyBanner: View {
+    let news: TrophyNews
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: news.isAchievement ? "trophy.fill" : "bell.fill")
+                .font(.title3)
+                .foregroundStyle(news.isAchievement ? Color(red: 0.98, green: 0.79, blue: 0.27) : .white)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(news.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if !news.message.isEmpty { Text(news.message).font(.caption).opacity(0.85).lineLimit(2) }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .background(.black.opacity(0.75), in: .capsule)
+        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1))
+        .frame(maxWidth: 420)
+    }
+}
+
 /// How the in-game controls come and go. A leaving view keeps taking touches until its animation has
 /// fully ended, after it already looks gone, so the first tap after closing the controls never
 /// reached the game.
@@ -815,6 +955,8 @@ struct RunView: View {
     @AppStorage private var allowInternet: Bool
     @AppStorage private var unlockFrameRate: Bool
     @AppStorage private var higherResolution: Bool
+    @AppStorage private var oldPhone: Bool
+    @AppStorage(ClipRecorder.settingKey) private var savesClips = false
     @Environment(\.dismiss) private var dismiss
 
     init(app: InstalledApp, keepGoing: Bool, detailedRecording: Bool = false) {
@@ -827,6 +969,7 @@ struct RunView: View {
         _allowInternet = AppStorage(wrappedValue: false, RunModel.internetKey(app.info.bundleIdentifier))
         _unlockFrameRate = AppStorage(wrappedValue: false, RunModel.unlockFPSKey(app.info.bundleIdentifier))
         _higherResolution = AppStorage(wrappedValue: false, RunModel.higherResolutionKey(app.info.bundleIdentifier))
+        _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: app.info.bundleIdentifier))
         _scaleSetting = AppStorage(PlayerSettings.perGameKey(PlayerSettings.scaleModeKey, bundleID: app.info.bundleIdentifier))
         _cropFocusSetting = AppStorage(wrappedValue: PlayerSettings.cropFocus(bundleID: app.info.bundleIdentifier).rawValue,
                                        PlayerSettings.perGameKey(PlayerSettings.cropFocusKey, bundleID: app.info.bundleIdentifier))
@@ -858,22 +1001,29 @@ struct RunView: View {
             // Viewport & Game Canvas
             GeometryReader { geo in
                 let focusPoint = PlayerCropFocus(rawValue: cropFocusSetting)?.position ?? PlayerCropFocus.center.position
+                // The phone steps aside while the controller's buttons are put in place: they need the whole screen.
+                let phone = oldPhone && !editingControllerTargets ? OldPhoneLook(container: geo.size, guest: model.screenSize, orientation: effectiveOrientation,
+                                                                                 displayScale: UIScreen.main.scale) : nil
+                let area = phone?.screen ?? CGRect(origin: .zero, size: geo.size)
+                let scaleMode = phone == nil ? effectiveScaleMode : .fit
                 let playerGeo = PlayerGeometry(
-                    container: geo.size,
+                    container: area.size,
                     guest: model.screenSize,
                     pixels: model.screenSize,
                     orientation: effectiveOrientation,
-                    mode: effectiveScaleMode,
+                    mode: scaleMode,
                     displayScale: UIScreen.main.scale,
                     focus: focusPoint
                 )
+                if let phone { OldPhoneView(phone: phone, isPaused: model.activity.userPaused, press: model.togglePause) }
                 ZStack {
                     EmulatorScreen(image: model.frame, glLayer: model.glLayer, guestSize: model.screenSize,
                                    orientation: effectiveOrientation,
-                                   mode: effectiveScaleMode,
+                                   mode: scaleMode,
                                    filter: PlayerFilter(rawValue: filterSetting) ?? .linear,
                                    inputEnabled: model.inputEnabled && !editingControllerTargets,
                                    onOverlayGesture: showDebugOverlay ? nil : {
+                                       model.controlsOpen()
                                        overlay.summon()
                                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { hudExpanded = true }
                                    },
@@ -906,12 +1056,13 @@ struct RunView: View {
                     if let movie = model.movie {
                         GameMoviePlayer(request: movie, volume: Float(model.volume)) { model.finishMovie(requestId: movie.id) }
                             .id(movie.id)
-                            .frame(width: geo.size.width, height: geo.size.height)
+                            .frame(width: area.width, height: area.height)
                             .background(Color.black)
                             .allowsHitTesting(false)
                     }
+                    if let phone { EarlyScreenGrid(pixelsPerPoint: phone.pixelsPerPoint) }
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
+                .place(area)
             }
             // The whole display, not the safe area: the picture is centred on the
             // physical screen (the notch and home indicator only take the letterbox).
@@ -949,6 +1100,15 @@ struct RunView: View {
             }
 
         }
+        .overlay(alignment: .top) {
+            if let news = model.trophies.first {
+                TrophyBanner(news: news).id(news.id)
+                    .padding(.top, 14).padding(.horizontal, 20)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.3), value: model.trophies.first?.id)
         .overlay(alignment: .topTrailing) {
             if showDebugOverlay || overlay.visible {
                 floatingHUDPill
@@ -968,6 +1128,7 @@ struct RunView: View {
             model.start(keepGoing: keepGoing, detailedRecording: detailedRecording)
             model.syncVirtualController(effectiveOrientation: effectiveOrientation)
         }
+        .onChange(of: hudExpanded) { _, open in if !open { model.clips.letGo() } }
         .onChange(of: effectiveOrientation) { _, orientation in
             OrientationLock.shared.lock(hostMask(for: orientation), preferring: orientation.mask)
             model.syncVirtualController(effectiveOrientation: orientation)
@@ -1129,6 +1290,37 @@ struct RunView: View {
             // Taller guest screen and safe-area insets (issue #281, modes 3 and 4); next launch.
             virtualScreenControls
         }
+    }
+
+    /// Music and effects beside each other. The volume below is for all of it.
+    @ViewBuilder private var soundLevels: some View {
+        if model.mixesItsSound {
+            Text("This game mixes its sound by itself, so its music and effects can't be set apart.")
+                .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(spacing: 2) {
+                level("music.note", "Music", $model.musicLevel).disabled(model.otherMusicPlays)
+                level("burst", "Effects", $model.effectLevel)
+                if model.otherMusicPlays {
+                    Text("You're listening to something else, so the game's own music is silent.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func level(_ symbol: String, _ name: String, _ value: Binding<Double>) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).frame(width: 44).accessibilityHidden(true)
+            Text(name).font(.caption).frame(width: 48, alignment: .leading).accessibilityHidden(true)
+            Slider(value: value, in: 0...1)
+                .accessibilityLabel(name)
+                .accessibilityIdentifier("player-level-\(name.lowercased())")
+        }
+        .foregroundStyle(.white)
     }
 
     private var floatingHUDPill: some View {
@@ -1300,6 +1492,10 @@ struct RunView: View {
                         }
                     }
 
+                    if savesClips && model.clips.state != .off { SaveThatButton(clips: model.clips) }
+
+                    soundLevels
+
                     // Audio & System Footer
                     HStack(spacing: 12) {
                         Button {
@@ -1346,6 +1542,7 @@ struct RunView: View {
             } else {
                 // Minimized HUD Pill Handle
                 Button {
+                    model.controlsOpen()
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         hudExpanded = true
                     }

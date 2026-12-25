@@ -44,6 +44,8 @@ enum SaveCatalog {
         switch parts[1] {
         case "Preferences", "shared_prefs":
             return .preferences
+        case "HydrogenVM":
+            return nil   // the emulator's own recording of the last session
         case "Caches":
             // Android's shared storage lives in here. Only its obb folder is game data.
             guard parts.count > 3, parts[2] == "sdcard" else { return nil }
@@ -265,11 +267,11 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
         return stamps
     }
 
-    /// Puts this backup back. What it replaces is kept as a backup of its own first.
-    func restore(to save: GameSave) throws {
+    /// Puts this backup back. What it replaces is kept as a backup of its own first, unless there is nothing to lose.
+    func restore(to save: GameSave, keepingCurrent: Bool = true) throws {
         SaveSnapshotStore.working.lock()
         defer { SaveSnapshotStore.working.unlock() }
-        try Self.create(of: save, label: "Before restore")
+        if keepingCurrent { try Self.create(of: save, label: "Before restore") }
         try SaveSnapshotStore.restore(snapshot: url, home: save.home)
         // The picture goes with the save it shows.
         let fm = FileManager.default

@@ -188,6 +188,13 @@ void keptFrames(const Check& check) {
           "a layer that UIKit hasn't placed fills the screen");
     check(!HostGL::takeKeptFrame(p, frame, unit), "a copy is given away once");
 
+    HostGL::keepNextFrame(p);
+    shown = present();
+    HostGL::keepNextFrame(p);
+    check(shown && !HostGL::takeKeptFrame(p, frame, unit), "a copy that nobody came for is not taken for the one asked for later");
+    shown = present();
+    check(shown && HostGL::takeKeptFrame(p, frame, unit), "that one comes with the next frame");
+
     const float turned[6] = {0, -2, 2, 0, 0, 96};
     HostGL::layerPlaced(p, layer, turned, 0, 0, 48, 32, 64, 96);
     HostGL::keepNextFrame(p);

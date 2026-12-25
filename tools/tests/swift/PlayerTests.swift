@@ -349,6 +349,47 @@ struct PlayerTests {
                                       insets: portrait, orientation: .portrait, defaults: screenSuite) { env[$0] = $1 }
             check(env["HVM_SAFE_AREA"] == .some("39,2,28,4"), "host orientation maps to portrait launch insets")
         }
+        // The old phone look.
+        do {
+            screenSuite.set(true, forKey: "player.oldPhone.\(gid)")
+            launch()
+            check(env["HVM_VIRTUAL_SCREEN_HEIGHT"] == .some(nil) && env["HVM_SAFE_AREA"] == .some(nil) && GuestScreenSettings.virtualScreen(bundleID: gid, defaults: screenSuite),
+                  "in an old phone the game has the screen it was made for, and Fill the screen is as it was afterwards")
+            screenSuite.removeObject(forKey: "player.oldPhone.\(gid)")
+
+            func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.6 }
+            let small = CGSize(width: 320, height: 480), tall = CGSize(width: 320, height: 568), pad = CGSize(width: 768, height: 1024)
+            for (name, display, scale) in [("6.1 inch", CGSize(width: 393, height: 852), CGFloat(3)), ("6.9 inch", CGSize(width: 440, height: 956), 3),
+                                           ("SE", CGSize(width: 375, height: 667), 2), ("5.4 inch", CGSize(width: 375, height: 812), 3)] {
+                for guest in [small, tall, pad] {
+                    for held in GuestOrientation.allCases {
+                        let room = held.landscape ? CGSize(width: display.height, height: display.width) : display
+                        guard let phone = OldPhoneLook(container: room, guest: guest, orientation: held, displayScale: scale) else { check(false, "\(name): there is a phone"); continue }
+                        let all = CGRect(origin: .zero, size: room), what = "\(name), \(Int(guest.height)) points, held \(held)"
+                        check(all.insetBy(dx: -0.6, dy: -0.6).contains(phone.body), "\(what): the phone is on the display")
+                        check([phone.screen, phone.button, phone.earpiece].allSatisfy(phone.body.insetBy(dx: -0.01, dy: -0.01).contains), "\(what): its parts are on the phone")
+                        check(!phone.button.intersects(phone.screen) && !phone.earpiece.intersects(phone.screen), "\(what): nothing covers the game")
+                        let shape = held.landscape ? phone.screen.width / phone.screen.height : phone.screen.height / phone.screen.width
+                        check(abs(shape - guest.height / guest.width) < 0.001, "\(what): the picture keeps its shape")
+                        check(near(phone.screen.midX, phone.body.midX) && near(phone.screen.midY, phone.body.midY), "\(what): the screen is in the middle")
+                        check(phone.button.width == phone.button.height && phone.button.width >= 44, "\(what): the button is round, and large enough for a thumb")
+                        let points = min(phone.screen.width, phone.screen.height) * scale / guest.width
+                        check(phone.pixelsPerPoint == 0 || abs(points - CGFloat(phone.pixelsPerPoint)) < 0.0001, "\(what): the grid is even")
+                        check((phone.pixelsPerPoint == 0) == (guest == pad || (name == "SE" && guest == tall)), "\(what): there is one wherever it fits")
+                        check(phone.body.width > room.width * 0.83 || phone.body.height > room.height * 0.83, "\(what): it isn't smaller than it has to be")
+                        let below: Bool = switch held {
+                        case .portrait: phone.button.minY > phone.screen.maxY
+                        case .upsideDown: phone.button.maxY < phone.screen.minY
+                        case .landscapeRight: phone.button.minX > phone.screen.maxX
+                        case .landscapeLeft: phone.button.maxX < phone.screen.minX
+                        }
+                        check(below, "\(what): the button is on its side")
+                    }
+                }
+            }
+            check(OldPhoneLook(container: .zero, guest: small, orientation: .portrait, displayScale: 3) == nil
+                  && OldPhoneLook(container: small, guest: CGSize(width: CGFloat.nan, height: 1), orientation: .portrait, displayScale: 3) == nil, "no phone without a size")
+        }
         screenSuite.removePersistentDomain(forName: "hvm.player.tests.281b")
         print("Player geometry/activity: \(checks) checks passed")
     }

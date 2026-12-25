@@ -359,6 +359,22 @@ struct SavesTests {
         check(listed.allSatisfy { abs($0.item.modified!.timeIntervalSince(backup.created)) < 2 }, "with the date of the save")
         #endif
 
+        // As a save of its own.
+        do {
+            let players = PlayerSaves(first: to, folder: top.appendingPathComponent("players", isDirectory: true)), before = all(to.home)
+            let own = try players.add("From Lea", from: incoming)
+            check(players.current == own && players.all.map(\.name) == [PlayerSaves.firstName, "From Lea"], "a save from a file can be one of its own, and plays next")
+            check(text(own.save.home.appendingPathComponent("Documents/slot 1/a.sav")) != nil && text(own.save.home.appendingPathComponent("Documents/latest")) == "level 9" && text(own.save.picture) == "picture",
+                  "the game goes on where the other player was, with the picture")
+            check(SaveBackup.all(of: own.save).map(\.name) == ["Level 9, from a file"], "what came is its first backup, and there is none of the empty save")
+            check(all(to.home) == before, "the player's own save is as it was")
+            check(trouble { try players.add("From Lea", from: incoming) } as? PlayerSaves.Trouble == .nameTaken("From Lea") && players.all.count == 2, "not twice under one name")
+            try players.choose(players.all[0])
+            try fm.removeItem(at: shared)
+            check(trouble { try players.add("Gone", from: incoming) } != nil && players.all.count == 2 && players.current.isFirst, "if the file is gone by then, no empty save stays, and the same player is next")
+            try SavePackage.write(backup, of: label, .toShare, to: shared)
+        }
+
         // A backup that has a link for a whole folder.
         let moved = game("sender 2"), target = game("receiver 2")
         try put("far", moved.home.appendingPathComponent("Data/Library/a.sav"))

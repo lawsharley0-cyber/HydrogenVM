@@ -65,6 +65,7 @@ struct FileModelsTests {
         check(group("Library/Preferences/com.x.plist", .plist) == .preferences, "iOS preferences")
         check(group("Library/shared_prefs/com.x.prefs", .text) == .preferences, "Android preferences")
         check(group("Library/Keychains/hvm-keychain.plist", .plist) == .secure, "the keychain")
+        check(group("Library/HydrogenVM/last-session.hvmrec") == nil, "the emulator's own recording is no save")
         check(group("Documents/shot.png", .image) == nil && group("Documents/a.log", .text) == nil, "pictures and logs")
         check(group("Documents/.hidden/a.dat") == nil && group("tmp/a.dat") == nil && group("save.dat") == nil, "hidden, temporary, outside")
 

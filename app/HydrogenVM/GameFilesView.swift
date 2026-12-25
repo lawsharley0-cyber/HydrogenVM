@@ -28,8 +28,17 @@ struct GameFilesSheet: View {
 }
 
 extension InstalledApp {
+    /// The save that the game has with mods, and no player's.
+    func isModded(_ save: GameSave) -> Bool {
+        save != saves.first && !save.home.path.hasPrefix(saves.folder.path + "/")   // `path` never ends in a slash
+    }
     /// The name under which the recently opened files of `save` are remembered: each save has its own list.
-    func recentsID(_ save: GameSave) -> String { save == self.save ? info.bundleIdentifier : info.bundleIdentifier + "+mods" }
+    func recentsID(_ save: GameSave) -> String {
+        if save == saves.first { return info.bundleIdentifier }
+        return info.bundleIdentifier + "+" + (isModded(save) ? "mods" : save.home.deletingLastPathComponent().lastPathComponent)
+    }
+    /// What a backup's .zip says about the game it is for.
+    var label: SavePackage.Label.Game { .init(id: info.bundleIdentifier, name: title, version: info.version) }
 }
 
 struct GameFilesView: View {
@@ -46,7 +55,13 @@ struct GameFilesView: View {
     init(app: InstalledApp, save: GameSave) {
         self.app = app
         self.save = save
-        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir, isModded: save != app.save))
+        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir, isModded: app.isModded(save)))
+    }
+
+    /// Whose save this is, when the game has several.
+    private var player: String? {
+        let all = app.saves.all
+        return all.count > 1 ? all.first { $0.save == save }?.name : nil
     }
 
     // One small section per property: a single long body is too much for the Swift type checker.
@@ -63,7 +78,7 @@ struct GameFilesView: View {
             }
         }
         .glossList()
-        .navigationTitle(save == app.save ? "Files & Saves" : "Modded Files & Saves")
+        .navigationTitle(app.isModded(save) ? "Modded Files & Saves" : player.map { "Files of \($0)" } ?? "Files & Saves")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a file")
         .textInputAutocapitalization(.never)
@@ -88,13 +103,14 @@ struct GameFilesView: View {
     private var backupSection: some View {
         Section {
             BackUpNowRow(model: model)
-            ForEach(model.backups.prefix(2)) { BackupRow(backup: $0, question: $question) }
+            ForEach(model.backups.prefix(2)) { BackupRow(app: app, backup: $0, question: $question) }
             if model.backups.count > 2 {
                 NavigationLink(value: FilesRoute.backups) {
                     LabeledContent("All backups", value: "\(model.backups.count)")
                 }
                 .accessibilityIdentifier("files-all-backups")
             }
+            AddSaveRow(app: app, model: model)
         } header: {
             Text("Backups")
         } footer: {
@@ -159,7 +175,7 @@ struct GameFilesView: View {
         } header: {
             Text("All files")
         } footer: {
-            if save != app.save { Text("The files of the game itself are on its normal Files & Saves page.") }
+            if app.isModded(save) { Text("The files of the game itself are on its normal Files & Saves page.") }
         }
         .listRowBackground(Gloss.card)
     }
@@ -212,7 +228,7 @@ struct GameFilesView: View {
 @MainActor
 @Observable
 final class GameFilesModel {
-    let save: GameSave
+    private(set) var save: GameSave
     let bundle: URL
     /// The folders to show. With mods, the game itself is a copy that the next change of a mod replaces: no place to edit it.
     let places: [FilePlace]
@@ -224,6 +240,8 @@ final class GameFilesModel {
     private(set) var working: String?
     var notice: String?
     var error: String?
+    /// A save that came as a file, looked through and waiting for the player's word.
+    var incoming: SavePackage.Incoming?
 
     init(save: GameSave, bundle: URL, isModded: Bool = false) {
         self.save = save
@@ -231,11 +249,13 @@ final class GameFilesModel {
         places = FilePlace.allCases.filter { $0 != .game || !isModded }
     }
 
-    /// `sizes`: also add up each folder, which takes a while for a big game.
-    func reload(sizes: Bool = true) async {
+    /// `sizes`: also add up each folder, which takes a while for a big game. `of`: from now on this save is shown.
+    func reload(sizes: Bool = true, of other: GameSave? = nil) async {
+        if let other { save = other }
         let save = save, bundle = bundle
-        saves = await Task.detached(priority: .userInitiated) { SaveCatalog.scan(home: save.home) }.value
-        backups = await Task.detached(priority: .userInitiated) { SaveBackup.all(of: save) }.value
+        let found = await Task.detached(priority: .userInitiated) { (SaveCatalog.scan(home: save.home), SaveBackup.all(of: save)) }.value
+        guard save == self.save else { return }   // another player's turn by now
+        (saves, backups) = found
         loaded = true
         guard sizes else { return }
         for place in places {
@@ -253,6 +273,8 @@ final class GameFilesModel {
         }, then: { [self] failure in
             working = nil
             if let failure { error = failure } else { notice = done }
+            BackupFolder.shared.run()
+            LibraryStore.shared.savesChanged += 1
             Task { await reload(sizes: !totals.isEmpty) }
         })
     }
@@ -260,6 +282,54 @@ final class GameFilesModel {
     func backUp() {
         let save = save
         perform("Backing up…", done: "Backed up") { try SaveBackup.create(of: save) }
+    }
+
+    /// The app may read the file that the player picked only for a moment, so it works on a copy in here.
+    private nonisolated static let picked = FileManager.default.temporaryDirectory.appendingPathComponent("PickedSave", isDirectory: true)
+
+    /// Looks through a .zip that the player picked. Nothing of it is unpacked yet.
+    func look(into url: URL, for gameID: String) {
+        guard working == nil else { return }
+        working = "Looking into the file…"
+        Task {
+            let found = await Task.detached(priority: .userInitiated) { () -> Result<SavePackage.Incoming, any Error> in
+                Result {
+                    let allowed = url.startAccessingSecurityScopedResource()
+                    defer { if allowed { url.stopAccessingSecurityScopedResource() } }
+                    Self.forgetPicked()
+                    let copy = Self.picked.appendingPathComponent(url.lastPathComponent)
+                    try FileManager.default.createDirectory(at: Self.picked, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: url, to: copy)
+                    return try SavePackage.read(copy, for: gameID)
+                }
+            }.value
+            working = nil
+            switch found {
+            case .success(let save): incoming = save
+            case .failure(let trouble): error = trouble.localizedDescription
+            }
+        }
+    }
+
+    nonisolated static func forgetPicked() { try? FileManager.default.removeItem(at: picked) }
+
+    enum Use: Sendable { case now, keep, own(PlayerSaves, String) }
+    /// Every way starts as one more backup in the list: of this save, or of a new one.
+    func take(_ incoming: SavePackage.Incoming, _ use: Use) {
+        let save = save
+        let done = switch use {
+        case .now: "In use"
+        case .keep: "Added to your backups"
+        case .own(_, let name): "\u{201C}\(name)\u{201D} plays next"
+        }
+        perform("Adding the save…", done: done) {
+            defer { Self.forgetPicked() }
+            switch use {
+            case .now: try SavePackage.add(incoming, to: save).backup.restore(to: save)
+            case .keep: try SavePackage.add(incoming, to: save)
+            case .own(let saves, let name): try saves.add(name, from: incoming)
+            }
+        }
     }
 }
 
@@ -279,16 +349,17 @@ struct BackupsView: View {
     init(app: InstalledApp, save: GameSave) {
         self.app = app
         self.save = save
-        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir, isModded: save != app.save))
+        _model = State(initialValue: GameFilesModel(save: save, bundle: app.bundleDir, isModded: app.isModded(save)))
     }
 
     var body: some View {
         List {
             Section {
                 BackUpNowRow(model: model)
-                ForEach(model.backups) { BackupRow(backup: $0, question: $question) }
+                ForEach(model.backups) { BackupRow(app: app, backup: $0, question: $question) }
+                AddSaveRow(app: app, model: model)
             } footer: {
-                Text("Backups stay when you reset a game. Deleting the game deletes them too, so share the ones you want to keep.")
+                Text("Backups stay when you reset a game. Deleting the game deletes them too. To keep them for good, choose a folder for copies in Settings.")
             }
             .listRowBackground(Gloss.card)
         }
@@ -319,12 +390,61 @@ private struct BackUpNowRow: View {
     }
 }
 
+/// "Add a save from a file…": one that a friend sent, or a backup from another phone.
+private struct AddSaveRow: View {
+    let app: InstalledApp
+    @Bindable var model: GameFilesModel
+    @State private var picking = false
+    @State private var naming: SavePackage.Incoming?
+    @State private var name = ""
+
+    var body: some View {
+        Button("Add a save from a file…", systemImage: "square.and.arrow.down") { picking = true }
+            .disabled(model.working != nil)
+            .accessibilityIdentifier("files-add-save")
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.zip]) { result in
+                if case .success(let url) = result { model.look(into: url, for: app.info.bundleIdentifier) }
+            }
+            .confirmationDialog(model.incoming.map { "\u{201C}\($0.name)\u{201D}" } ?? "", isPresented: shown($model.incoming), titleVisibility: .visible,
+                                presenting: model.incoming) { incoming in
+                Button("Play with It Now") { model.take(incoming, .now) }
+                if !app.isModded(model.save) {
+                    Button("Make It a Save of Its Own…") {
+                        name = String(incoming.name.prefix(PlayerSaves.longestName))
+                        naming = incoming
+                    }
+                }
+                Button("Only Keep It as a Backup") { model.take(incoming, .keep) }
+                Button("Cancel", role: .cancel) { GameFilesModel.forgetPicked() }
+            } message: { Text(Self.facts($0)) }
+            .alert("A name for the new save", isPresented: shown($naming), presenting: naming) { incoming in
+                TextField("Name", text: $name)
+                Button("Add") { model.take(incoming, .own(app.saves, name)) }
+                Button("Cancel", role: .cancel) { GameFilesModel.forgetPicked() }
+            }
+    }
+
+    private func shown<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+
+    private static func facts(_ incoming: SavePackage.Incoming) -> String {
+        let size = "\(incoming.files) file\(incoming.files == 1 ? "" : "s"), \(incoming.bytes.formatted(.byteCount(style: .file)))"
+        guard let label = incoming.label else {
+            return "\(size). The file doesn't say which game it is from. If you play with it now, what you have is backed up first."
+        }
+        return "From \(label.created.formatted(date: .abbreviated, time: .shortened)), \(size). If you play with it now, what you have is backed up first."
+    }
+}
+
 private struct BackupRow: View {
+    let app: InstalledApp
     let backup: SaveBackup
     @Binding var question: BackupQuestion?
 
     var body: some View {
         HStack(spacing: 10) {
+            SavePicture(url: backup.picture, width: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(backup.name).foregroundStyle(Gloss.ink).lineLimit(1)
                 Text(backup.created.formatted(date: .abbreviated, time: .shortened))
@@ -337,7 +457,7 @@ private struct BackupRow: View {
                 .controlSize(.small)
             Menu {
                 Button("Rename…", systemImage: "pencil") { question = .rename(backup) }
-                ShareLink("Share as .zip…", item: BackupArchive(backup: backup), preview: SharePreview(backup.name))
+                ShareLink("Share as .zip…", item: BackupArchive(backup: backup, game: app.label), preview: SharePreview(backup.name))
                 Button("Delete…", systemImage: "trash", role: .destructive) { question = .delete(backup) }
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 36)
@@ -351,11 +471,12 @@ private struct BackupRow: View {
 /// A backup as one .zip, made only when the player really shares it.
 struct BackupArchive: Transferable {
     let backup: SaveBackup
+    let game: SavePackage.Label.Game
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .zip) { (archive: BackupArchive) in
-            let zip = FileManager.default.temporaryDirectory.appendingPathComponent("\(archive.backup.name).zip")
-            try SaveSnapshotStore.exportZip(snapshot: archive.backup.url, destination: zip)
+            let zip = FileManager.default.temporaryDirectory.appendingPathComponent(BackupCopies.fileName("\(archive.game.name), \(archive.backup.name)") + ".zip")
+            try SavePackage.write(archive.backup, of: archive.game, .toShare, to: zip)
             return SentTransferredFile(zip)
         }
     }

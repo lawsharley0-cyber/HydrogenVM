@@ -174,8 +174,8 @@ final class LibraryStore {
     private(set) var importing: [String] = []
     private(set) var importItems: [ImportProgressItem] = []
     var lastError: String?
-    /// How often a game got another save: with mods, by starting over, or because someone else plays. A page that shows a
-    /// save asks again which one it is now.
+    /// How often a save changed, or a game got another one: with mods, by starting over, after a game, or because someone
+    /// else plays. A page that shows a save looks again when it does.
     var savesChanged = 0
 
     static var appsDir: URL { URL.documentsDirectory.appending(path: "Apps", directoryHint: .isDirectory) }
@@ -479,6 +479,7 @@ final class LibraryStore {
 
     func delete(_ app: InstalledApp) {
         for folder in [app.homeURL, app.keptDir] { try? FileManager.default.removeItem(at: folder) }
+        PlaySettings.forget(app.info.bundleIdentifier)
         if let appSupport = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
             let ipaDir = appSupport.appendingPathComponent("HydrogenVM/IPAs/\(app.info.bundleIdentifier)", isDirectory: true)
             try? FileManager.default.removeItem(at: ipaDir)
