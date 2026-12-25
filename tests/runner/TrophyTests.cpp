@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 using namespace Hydrogen;
 using namespace Hydrogen::Runtime;
@@ -161,8 +162,7 @@ void store(const Check& check) {
     check(damaged.achievements().size() == 1 && contents(file + ".unreadable") == "not a property list" && Trophies(file, "").achievements().size() == 1,
           "trophies: an unreadable file is put aside instead of being overwritten");
 
-    // It can't be put aside: something else is there under that name. Or it can't be opened (a folder in its place stands for
-    // that; as root every file opens), which may be over in a moment.
+    // It can't be put aside: something else is there under that name. Or it can't be opened, which may be over in a moment.
     fs::remove(file + ".unreadable");
     fs::create_directories(file + ".unreadable/x");
     std::ofstream(file, std::ios::binary) << "still not one";
@@ -171,12 +171,18 @@ void store(const Check& check) {
           "trophies: a file that can't be put aside isn't overwritten either");
     fs::remove_all(file + ".unreadable");
     fs::remove(file);
-    fs::create_directories(file + "/x");
-    Trophies later(file, "");
-    const bool refused = !later.score({{"stars", 5}}) && fs::is_directory(file + "/x") && !fs::exists(file + ".unreadable");
-    fs::remove_all(file);
     Trophies(file, "").score({{"stars", 70}});
-    check(refused && later.score({{"stars", 5}}) && later.boards().size() == 1 && later.boards()[0].highest.value == 70 && later.boards()[0].count == 2,
+    // Root can open every file. There, a folder in its place stands for one that doesn't open.
+    const bool root = geteuid() == 0;
+    const std::string away = file + ".away", before = contents(file);
+    if (root) { fs::rename(file, away); fs::create_directories(file + "/x"); }
+    else fs::permissions(file, fs::perms::none);
+    Trophies later(file, "");
+    const bool refused = !later.score({{"stars", 5}}) && !fs::exists(file + ".unreadable");
+    if (root) { fs::remove_all(file); fs::rename(away, file); }
+    else fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+    const bool same = contents(file) == before;
+    check(refused && same && later.score({{"stars", 5}}) && later.boards().size() == 1 && later.boards()[0].highest.value == 70 && later.boards()[0].count == 2,
           "trophies: one that can't be opened right now stays as it is, and counts again once it can");
 
     // Whatever stands in the file, it is only data.
