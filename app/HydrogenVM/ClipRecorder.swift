@@ -27,8 +27,9 @@ final class ClipRecorder {
 
     /// iOS asks the player for permission the first time.
     func start() {
+        guard Self.isOn, !asked else { return }   // before anything else: most players never need the screen recorder
         let recorder = RPScreenRecorder.shared()
-        guard Self.isOn, !asked, recorder.isAvailable else { return }
+        guard recorder.isAvailable else { return }
         asked = true
         recorder.isMicrophoneEnabled = false
         recorder.startClipBuffering { @Sendable [weak self] error in
