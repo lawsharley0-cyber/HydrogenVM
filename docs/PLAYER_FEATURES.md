@@ -4,7 +4,8 @@ Written 2026-12-21. What other emulators offer their players, what HydrogenVM al
 add next, with the mod loader worked out first. Built since then: automatic save backups and the first
 version of the mod loader (2026-12-22, not yet tried on a phone). Nothing else here is built. Efforts are
 estimates. "Checked" means the code was read, not that the feature was tried. Added 2026-12-25: what is
-[agreed for the next version](#agreed-for-the-next-version) and [ten more ideas](#ten-more-ideas).
+[agreed for the next version](#agreed-for-the-next-version), [ten more ideas](#ten-more-ideas) and
+[ten for files, enhancements and mods](#ten-ideas-for-files-enhancements-and-mods).
 
 ## Already in the app
 
@@ -15,7 +16,8 @@ All Games. Quick save has engine code (E4) but no button.
 
 ## Agreed for the next version
 
-The owner said yes to the first two on 2026-12-25. The third is an open point from the review of #627.
+The owner said yes on 2026-12-25 to the first two below, and to **ideas 1 to 8** of the
+[ten more ideas](#ten-more-ideas). The third is an open point from the review of #627.
 
 | What | What it does | Good to know |
 |---|---|---|
@@ -25,9 +27,10 @@ The owner said yes to the first two on 2026-12-25. The third is an open point fr
 
 ## Ten more ideas
 
-From 2026-12-25, chosen because they are fun or bring back something the games once had. None is decided or
-built: the owner picks. The order is a suggestion. The size compares them with each other: *small* stands on its
-own, *medium* reaches into several parts of the engine and the app, *big* needs a trial first.
+From 2026-12-25, chosen because they are fun or bring back something the games once had. **1 to 8 are agreed**,
+9 and 10 are open, and none is built yet. The order is a suggestion. The size compares them with each other:
+*small* stands on its own, *medium* reaches into several parts of the engine and the app, *big* needs a trial
+first.
 
 | # | Idea | What the player gets | Size |
 |---|---|---|---|
@@ -83,6 +86,65 @@ What is there already, and the catch:
 
 **Start with 1, 2 and 3.** The first can be felt in every game that asks for it, the second builds on what
 mods already use, and the third is a reason to go back to every old game.
+
+## Ten ideas for files, enhancements and mods
+
+Also from 2026-12-25, for the three parts of the app that grew last: Files & Saves, the picture settings and
+the mod loader. Numbered on from the first ten, so that every idea has one number. The owner picks.
+
+| # | Idea | What the player gets | Size |
+|---|---|---|---|
+| | **Files & Saves** | | |
+| 11 | **Swap saves** | Open a save that a friend sent, or bring your own over from another iPhone | small |
+| 12 | **Backups that outlive the phone** | Choose a folder once, in iCloud Drive for example, and every backup is copied there too | small |
+| 13 | **Backups with a picture** | Each backup shows where you were in the game, so you know which one you want | small |
+| 14 | **Game museum** | All pictures, sounds and songs of a game on one page, as a gallery and a playlist | medium |
+| | **Enhancements** | | |
+| 15 | **Enhance for me** | One tap tries the picture settings and keeps the best ones that this iPhone runs smoothly | medium |
+| 16 | **Sharper 2D games** | Pictures drawn for the small screens of 2009 get clean edges on a big one | medium |
+| 17 | **Looks** | Vivid colours, old TV, comic, help for colour-blind players, and a line to drag between before and after | small, after 16 |
+| 18 | **Your music, the game's sounds** | One slider for music and one for effects; a game's own music stops when you play yours | small |
+| | **Mods** | | |
+| 19 | **Mod workshop** | Tap a picture or sound and put in your own photo, drawing or recording. The app makes the mod | medium |
+| 20 | **Remix** | The app makes mods by itself: night, black and white, comic, big pixels, all sounds mixed up | medium |
+
+What is there already, and the catch:
+
+11. **Swap saves.** Checked: a backup can be shared as a `.zip`, but nothing in the app opens one again. The `.zip`
+    doesn't say which game it is from, so it needs a label first. A save from someone else is a file from a
+    stranger and gets the checks that mods get. What the player has now is backed up before it is replaced.
+12. **Backups that outlive the phone.** Checked: all backups are inside the app, so deleting HydrogenVM deletes
+    them, and deleting a game deletes its own. iOS lets an app remember a folder that the player picked. The
+    folder can be out of reach for a while, so a copy has to be able to wait. Getting one back needs number 11.
+13. **Backups with a picture.** Checked: a backup has a name and a date, and five automatic ones look the same. The
+    picture has to be taken when the player leaves the game and stay with the save it shows. For games drawn by
+    the graphics chip, the app can't read the picture back yet (`PlayerViewport.swift`), so that comes first.
+14. **Game museum.** Checked: in Files every picture is a line with the same symbol. The app may already use the
+    engine's decoder, which also reads the squeezed pictures in iPhone apps. Android's `.ogg` sounds can't be played
+    in Files yet, and games that pack their art into a few big files (Unity) have little to show. Later it could
+    fill up while you play, as one function sees every file that a game asks for (`Process::hostPath`).
+15. **Enhance for me.** Checked: Fill the screen, Higher resolution and Unlock frame rate are off in every game, each
+    with a warning that the player has to judge. The engine already counts slow frames. It can measure speed, but
+    not see whether a game looks right or runs too fast, so it ends with one question. It has to measure while
+    playing, not in the menu.
+16. **Sharper 2D games.** Checked: Higher resolution makes the edges of 3D shapes sharper, while pictures are only
+    stretched, softly or in blocks. AMD's FSR 1 is free to use (MIT license), Apple has MetalFX. Both need the
+    finished picture before it is shown, and today it goes straight to the screen. Edges get cleaner; detail that was
+    never drawn doesn't appear.
+17. **Looks.** Uses the same last step before the screen as number 16. PPSSPP has a few such effects, scanlines for
+    example. Off by default, and one choice per game.
+18. **Your music, the game's sounds.** Checked: the mixer already tells music from effects, for its statistics only.
+    Games ask iOS whether other music is playing and always hear "no" (`isOtherAudioPlaying`), so both play at once.
+    Games that mix everything into one stream can't be taken apart.
+19. **Mod workshop.** Checked: the photo picker, the mod list and the safe copy of the game are there. iOS can cut a
+    person or a pet out of a photo. The new picture is brought to the size of the old one. Many games keep all
+    figures in one big picture, so the workshop has to show which part is replaced. It starts from the museum (14).
+20. **Remix.** Checked: a mod is only a folder with the changed files, so the app can write one, and iOS brings the
+    filters. Text and buttons have to stay readable. It takes time and storage for each picture that changes, and
+    like every mod it can't change Unity games on Android yet.
+
+**Start with 11, 12 and 13:** they are small, and they protect or share what a player has achieved. 14, 19 and 20
+belong together: see what is in a game, change it, and let the app change it.
 
 ## What to add, in order
 
@@ -215,7 +277,7 @@ it off brings back the original, and the original save is byte-for-byte unchange
   and Android game data, keeps the last five, and never removes a backup the player made or renamed. Restoring
   one leaves alone whatever it left out; a backup the player made has the game's caches, and brings those
   back. A modded copy's own save gets them too, and has a Files & Saves page of its own, opened from the Mods page.
-- **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution. Not researched yet.
+- **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution: now part of idea 16.
 - **New achievements** need a list per game that someone has to write. Not worth it until the library is steady.
   Bringing back the ones the games already have is number 3 of the ten more ideas.
 
@@ -242,3 +304,13 @@ For the ten more ideas (read on 2026-12-25):
 - Local play over Wi-Fi or Bluetooth:
   [Flight Control](https://www.pocketgamer.com/features/top-10-best-multiplayer-iphone-games-2011) and
   [Real Racing](https://www.iphonelife.com/blog/87/iphoneipod-touch-multiplayer-gaming-bible)
+
+For the ten ideas for files, enhancements and mods (read on 2026-12-25):
+
+- Apple: [using a folder that the player picked](https://developer.apple.com/documentation/uikit/providing-access-to-directories),
+  [cutting out a person or pet](https://developer.apple.com/documentation/vision/vngenerateforegroundinstancemaskrequest),
+  [the comic filter](https://developer.apple.com/documentation/coreimage/cifilter-swift.class/comiceffect()),
+  [the upscaler](https://developer.apple.com/documentation/metalfx/mtlfxspatialscaler),
+  [muting a game's music while other music plays](https://developer.apple.com/documentation/avfaudio/avaudiosession/secondaryaudioshouldbesilencedhint)
+- [The license of AMD's FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR/blob/master/license.txt)
+- [PPSSPP's picture settings](https://www.ppsspp.org/docs/settings/graphics/)
