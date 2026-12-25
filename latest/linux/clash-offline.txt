@@ -60,5 +60,6 @@ ok login/relaunch does not repeat an arena entry charge
 ok validated arena sector commits its CSV entry fee before delivery
 ok duplicate pending matchmaking neither sends another sector nor charges again
 ok returning home retains the committed entry fee
+ok progress isn't written through a link to another game's folder
 ok guest package activates offline backend without bypassing executable pinning
 ok unknown package backends fail explicitly without enabling another service
