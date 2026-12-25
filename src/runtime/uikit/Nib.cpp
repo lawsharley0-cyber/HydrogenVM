@@ -610,7 +610,11 @@ id w_initWithCoder(Ctx& x, id self, SEL s, id coder) {
     v_initWithCoder(x, self, s, coder);
     auto& u = ui(x);
     // windows in nibs are sized for whatever device the nib was designed for; use the real screen
-    layerSetFrame(x, viewLayer(x, self), {0, 0, u.screenW, u.screenH});
+    // "Full Screen at Launch": what is in the window grows with it (Art of Glow has one 320x480 file for the iPhone and the iPad).
+    const id full = makeString(x, "UIResizesToFullScreen");
+    const G::Rect screen{0, 0, u.screenW, u.screenH};
+    if (sendBool(x, coder, "containsValueForKey:", {full}) && sendBool(x, coder, "decodeBoolForKey:", {full})) setViewFrame(x, self, screen);
+    else layerSetFrame(x, viewLayer(x, self), screen);
     if (std::find(u.windows.begin(), u.windows.end(), self) == u.windows.end()) u.windows.push_back(self);
     if (const id root = id(rt(x).send(x.cpu, coder, "decodeObjectForKey:", {makeString(x, "UIRootViewController")}))) rt(x).send(x.cpu, self, "setRootViewController:", {root});
     layerData(x, viewLayer(x, self)).hidden = true;

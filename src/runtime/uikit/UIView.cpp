@@ -153,12 +153,7 @@ void boundsSizeChanged(Ctx& x, id self, G::Size oldSize, G::Size newSize) {
     else if (newSize.w > 0 && newSize.h > 0 && !layerData(x, viewLayer(x, self)).backing) layerData(x, viewLayer(x, self)).needsDisplay = true;
 }
 void v_frame(Ctx& x, GuestPtr ret, id self, SEL) { CG::writeStruct(x, ret, CG::fromG(layerFrame(layerData(x, viewLayer(x, self))))); }
-void v_setFrame(Ctx& x, id self, SEL, CGRect f) {
-    LayerData& l = layerData(x, viewLayer(x, self));
-    const G::Size old{l.bounds.w, l.bounds.h};
-    layerSetFrame(x, viewLayer(x, self), CG::toG(f));
-    boundsSizeChanged(x, self, old, {l.bounds.w, l.bounds.h});
-}
+void v_setFrame(Ctx& x, id self, SEL, CGRect f) { setViewFrame(x, self, CG::toG(f)); }
 void v_bounds(Ctx& x, GuestPtr ret, id self, SEL) { CG::writeStruct(x, ret, CG::fromG(layerData(x, viewLayer(x, self)).bounds)); }
 void v_setBounds(Ctx& x, id self, SEL, CGRect b) {
     LayerData& l = layerData(x, viewLayer(x, self));
@@ -1497,6 +1492,13 @@ void registerUIView(Process& p, ObjC::Runtime& r) {
         base(sel, [](Ctx& x) { callWrapped<&vc_nil>(x); }, "@@:", "UIKit's default, nil");
     base("setNeedsUpdateOfHomeIndicatorAutoHidden", noop, "v@:", "There is no home indicator to update");
     base("setNeedsUpdateOfScreenEdgesDeferringSystemGestures", noop, "v@:", "There are no system edge gestures to update");
+}
+
+void setViewFrame(Ctx& x, id view, const G::Rect& f) {
+    LayerData& l = layerData(x, viewLayer(x, view));
+    const G::Size old{l.bounds.w, l.bounds.h};
+    layerSetFrame(x, viewLayer(x, view), f);
+    boundsSizeChanged(x, view, old, {l.bounds.w, l.bounds.h});
 }
 
 } // namespace Hydrogen::Runtime::UIKit

@@ -1,8 +1,11 @@
-// The small panels that iPad apps open beside a button (Popover.cpp): where they go, what a tap does, and that the game hears of it.
+// What iPad versions of games need: the small panels that open beside a button (Popover.cpp), where they go, what a tap
+// does, and that the game hears of it; and a window from the game's file that fills the larger screen.
 #include "runtime/Session.hpp"
 #include "runtime/foundation/Foundation.hpp"
 #include "runtime/uikit/UIKit.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -219,6 +222,57 @@ void fromBar(const Check& check) {
     check(size.width == 320 && size.height == 444, "popover: a page in a navigation controller has room for its bar");
 }
 
+// A file of Interface Builder (NIBArchive) with a 320x480 window and a view in it that grows with it, as most games for both
+// devices have. `fill`: "Full Screen at Launch".
+std::vector<uint8_t> windowFile(bool fill) {
+    std::vector<uint8_t> b(50, 0);
+    const std::string magic = "NIBArchive";
+    std::copy(magic.begin(), magic.end(), b.begin());
+    const auto u32 = [&](uint32_t n) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(n >> (i * 8))); };
+    const auto var = [&](size_t n) { b.push_back(uint8_t(n | 0x80)); };
+    const auto text = [&](const std::string& t) { b.insert(b.end(), t.begin(), t.end()); };
+    const auto floats = [&](size_t key, std::initializer_list<float> v) {
+        var(key); b.push_back(8); var(1 + v.size() * 4); b.push_back(6);
+        for (float f : v) u32(fbits(f));
+    };
+    const auto ref = [&](size_t key, uint32_t object) { var(key); b.push_back(10); u32(object); };
+    std::vector<uint32_t> head;
+    head = {5, uint32_t(b.size())};
+    for (const auto& o : {std::array<size_t, 3>{0, 0, 1}, {1, 1, 1}, {2, 2, 4}, {1, 6, 1}, {3, 7, 3}}) for (size_t n : o) var(n);   // class, first value, how many
+    const std::vector<std::string> keys = {"UINibTopLevelObjectsKey", "NS.objects", "UIBounds", "UICenter", "UISubviews", "UIResizesToFullScreen", "UIAutoresizingMask"};
+    head.insert(head.end(), {uint32_t(keys.size()), uint32_t(b.size())});
+    for (const auto& k : keys) { var(k.size()); text(k); }
+    head.insert(head.end(), {10, uint32_t(b.size())});
+    ref(0, 1);
+    ref(1, 2);
+    floats(2, {0, 0, 320, 480}); floats(3, {160, 240}); ref(4, 3); var(5); b.push_back(fill ? 5 : 4);
+    ref(1, 4);
+    floats(2, {0, 0, 320, 480}); floats(3, {160, 240}); var(6); b.push_back(0); b.push_back(18);
+    const std::vector<std::string> classes = {"NSObject", "NSArray", "UIWindow", "UIView"};
+    head.insert(head.end(), {uint32_t(classes.size()), uint32_t(b.size())});
+    for (const auto& c : classes) { var(c.size()); var(0); text(c); }
+    for (size_t i = 0; i < head.size(); ++i) for (int k = 0; k < 4; ++k) b[18 + i * 4 + size_t(k)] = uint8_t(head[i] >> (k * 8));
+    return b;
+}
+
+void windowOfAFile(const Check& check) {
+    for (const bool fill : {true, false}) {
+        Tablet t(1);
+        const auto file = windowFile(fill);
+        const uint32_t at = t.p.heap().alloc(file.size());
+        std::copy(file.begin(), file.end(), reinterpret_cast<uint8_t*>(t.x.mem.base() + at));
+        const id data = id(t.send(t.r.getClass("NSData"), "dataWithBytes:length:", {at, uint32_t(file.size())}));
+        const id nib = id(t.send(t.r.getClass("UINib"), "nibWithData:bundle:", {data, 0}));
+        const id all = id(t.send(nib, "instantiateWithOwner:options:", {0, 0}));
+        const id window = all && uint32_t(t.send(all, "count")) == 1 ? id(t.send(all, "objectAtIndex:", {0})) : 0;
+        const id inside = window ? id(t.send(id(t.send(window, "subviews")), "lastObject")) : 0;
+        if (!inside) { check(false, "a window from the game's file"); continue; }
+        check(near(UIKit::getRect(t.x, window, "frame"), {0, 0, 768, 1024}), "a window from the game's file fills the iPad's screen");
+        if (fill) check(near(UIKit::getRect(t.x, inside, "frame"), {0, 0, 768, 1024}), "\"Full Screen at Launch\": the game's view grows with its window");
+        else check(near(UIKit::getRect(t.x, inside, "frame"), {0, 0, 320, 480}), "without it the view keeps the size it was drawn with");
+    }
+}
+
 } // namespace
 
 int runPopoverTests(const std::function<void(bool, const char*)>& check) {
@@ -226,5 +280,6 @@ int runPopoverTests(const std::function<void(bool, const char*)>& check) {
     sides(check);
     answers(check);
     fromBar(check);
+    windowOfAFile(check);
     return 0;
 }

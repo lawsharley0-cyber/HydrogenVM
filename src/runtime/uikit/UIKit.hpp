@@ -289,6 +289,7 @@ void runFrame(Ctx& x, double now);                              // display links
 // ---- views (UIView.cpp)
 ViewData& viewData(Ctx& x, id view);
 id viewLayer(Ctx& x, id view);
+void setViewFrame(Ctx& x, id view, const G::Rect& f);   // -[UIView setFrame:], which resizes what is in the view too
 bool layerOnScreen(Ctx& x, id layer);   // in a visible window, not hidden or transparent
 id viewWindow(Ctx& x, id view);
 G::Affine viewToWindow(Ctx& x, id view);                         // view bounds space → window space
