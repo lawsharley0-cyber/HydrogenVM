@@ -582,10 +582,10 @@ void musicAndEffects(const Check& check) {
     };
     const auto is = [](const Heard& h, long noMusic, long noEffects) { return h.noMusic == noMusic && h.noEffects == noEffects && h.both == 1000; };
     const Heard song = heard([&](Mixer& m) { m.play(constant(9, 1000), Mixer::kRate, {}); });
-    const Heard streamed = heard([&](Mixer& m) { m.enqueue(m.createStream({}), constant(1, 1000), Mixer::kRate, 1); });
+    const Heard streamed = heard([&](Mixer& m) { m.enqueue(m.createStream({}, false), constant(1, 1000), Mixer::kRate, 1); });
     const Heard shot = heard([&](Mixer& m) { m.play(constant(1, 1000), Mixer::kRate, {}); });
     const Heard engine = heard([&](Mixer& m) { m.play(constant(0.1, 1000), Mixer::kRate, {1, 0, 1, true}); });
-    const Heard mix = heard([&](Mixer& m) { m.enqueue(m.createStream({}, true), constant(1, 1000), Mixer::kRate, 1); });
+    const Heard mix = heard([&](Mixer& m) { m.enqueue(m.createStream({}), constant(1, 1000), Mixer::kRate, 1); });
     check(is(song, 0, 1000) && is(streamed, 0, 1000), "your music: the music level reaches songs and streams, and leaves effects alone");
     check(is(shot, 1000, 0) && is(engine, 1000, 0), "your music: a short sound is an effect, also one that repeats like an engine");
     check(is(mix, 1000, 1000), "your music: a finished mix stays whole");

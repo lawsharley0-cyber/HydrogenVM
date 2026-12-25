@@ -232,7 +232,7 @@ int32_t sb_openStream(Ctx& x, GuestPtr b, GuestPtr outStream) {
     st->dataCallback = cfg.dataCallback;
     st->userData = cfg.userData;
     st->framesPerCallback = cfg.framesPerCallback > 0 ? cfg.framesPerCallback : 256;
-    st->voice = x.proc.mixer().createStream({}, true);
+    st->voice = x.proc.mixer().createStream({});
     x.proc.mixer().setPaused(st->voice, true);
 
     const uint32_t h = x.proc.heap().allocZeroed(16);

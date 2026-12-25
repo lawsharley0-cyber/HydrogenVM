@@ -122,7 +122,7 @@ public:
     // A voice fed with queued buffers (OpenAL buffer queues, audio queues).
     // It starves (plays silence) when the queue runs out.
     // finishedMix: the game mixes music and effects itself and hands over the result.
-    uint32_t createStream(const VoiceParams& p, bool finishedMix = false);
+    uint32_t createStream(const VoiceParams& p, bool finishedMix = true);
     void enqueue(uint32_t voice, Pcm pcm, int rate, uint64_t tag);
     // Tags of buffers that finished playing, oldest first (and forgets them).
     std::vector<uint64_t> takeProcessed(uint32_t voice, size_t max = SIZE_MAX);

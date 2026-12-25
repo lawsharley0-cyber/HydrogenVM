@@ -35,6 +35,7 @@ add_library(hvm_core STATIC
   ${HVM_ROOT}/src/loader/Plist.cpp
   ${HVM_ROOT}/src/loader/AppBundle.cpp
   ${HVM_ROOT}/src/loader/AndroidEngine.cpp
+  ${HVM_ROOT}/src/loader/Languages.cpp
   ${HVM_ROOT}/src/selftest/SelfTest.cpp
   ${HVM_RUNTIME_SOURCES})
 target_include_directories(hvm_core PUBLIC ${HVM_ROOT}/src)
