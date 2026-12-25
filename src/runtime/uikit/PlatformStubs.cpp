@@ -227,8 +227,10 @@ int32_t as_getPropertySize(Ctx& x, uint32_t prop, GuestPtr outSize) {
 int32_t as_setActive(Ctx&, bool) { return 0; }
 int32_t as_addListener(Ctx&, uint32_t, uint32_t, uint32_t) { return 0; }
 
+constexpr uint32_t kSystemSoundVibrate = 0xFFF;   // kSystemSoundID_Vibrate: an iPhone's one fixed buzz
 int32_t ss_create(Ctx& x, uint32_t urlRef, GuestPtr outId) {
     auto& st = ATS(x);
+    if (st.nextSoundId == kSystemSoundVibrate) ++st.nextSoundId;
     const uint32_t sid = st.nextSoundId++;
     SystemSoundEntry entry;
     if (urlRef) {
@@ -244,7 +246,6 @@ int32_t ss_create(Ctx& x, uint32_t urlRef, GuestPtr outId) {
     if (outId) x.mem.write<uint32_t>(outId, sid);
     return 0;
 }
-constexpr uint32_t kSystemSoundVibrate = 0xFFF;   // kSystemSoundID_Vibrate: an iPhone's one fixed buzz
 constexpr double kBuzzSeconds = 0.4;              // about how long it takes, for games that start the next one after it
 void ss_play(Ctx& x, uint32_t sid) {
     auto& st = ATS(x);

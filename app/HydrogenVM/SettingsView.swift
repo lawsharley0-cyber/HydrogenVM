@@ -70,7 +70,7 @@ struct SettingsView: View {
         } header: {
             Text("Saves")
         } footer: {
-            Text("When a game starts and its save has changed, HydrogenVM keeps a copy first. The last \(SaveBackup.automaticCount) stay on the game's Files & Saves page. Backups you make yourself are never removed. With a folder, such as one in iCloud Drive, all backups are copied there too, so they are safe if you lose this iPhone or delete a game.")
+            Text("When a game starts and its save has changed, HydrogenVM keeps a copy first. The last \(SaveBackup.automaticCount) stay on the game's Files & Saves page. Backups you make yourself are never removed. With a folder, such as one in iCloud Drive, all backups are copied there too, so they are safe if you lose this iPhone or delete a game. Copies leave out a game's cache, as iPhone backups do.")
         }
     }
 

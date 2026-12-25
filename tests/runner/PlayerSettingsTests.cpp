@@ -544,6 +544,13 @@ void vibrationInIOSGame(const Check& check) {
         check(click && felt.empty(), "vibration: other sounds stay sounds, and one that doesn't exist does nothing");
         g.call("_AudioServicesPlayAlertSound", {click});
         check(words(felt) == "buzz; ", "vibration: an alert is a sound with a buzz, as on an iPhone");
+        const uint32_t made = g.p.heap().allocZeroed(4);
+        bool reserved = false;
+        for (uint32_t i = 0; i < kVibrate + 5; ++i) {
+            g.call("_AudioServicesCreateSystemSoundID", {0, made});
+            reserved |= g.p.mem().read<uint32_t>(made) == kVibrate;
+        }
+        check(!reserved && g.p.mem().read<uint32_t>(made) > kVibrate, "vibration: no sound of the game gets the number of the buzz, however many it makes");
 
         // A game that buzzes again and again starts the next one when this one is over.
         int ended = 0;
