@@ -199,8 +199,8 @@ enum SavePackage {
             plan.append(Plan(index: index, path: path))
             bytes += entry.size
         }
-        // Folders without a file are a save, too: what a game wrote is that there is nothing yet.
-        guard !plan.isEmpty || label?.folders?.isEmpty == false else { throw Trouble.noSave }
+        // With a label it is a save without any file, too: nothing has been played yet.
+        guard !plan.isEmpty || label != nil else { throw Trouble.noSave }
         let picture = entry(pictureFile).flatMap { $0.size < 20 << 20 ? try? reader.contents($0) : nil }
         return Incoming(label: label, files: plan.count, bytes: bytes, picture: picture, url: url, plan: plan)
     }

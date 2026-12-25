@@ -122,8 +122,9 @@ public:
     // A voice fed with queued buffers (OpenAL buffer queues, audio queues).
     // It starves (plays silence) when the queue runs out.
     // finishedMix: the game mixes music and effects itself and hands over the result.
-    uint32_t createStream(const VoiceParams& p, bool finishedMix = true);
-    void setFinishedMix(uint32_t voice, bool finishedMix);   // once it is known better
+    // onlyLikely: it looks like that, until likelyMixesAreMusic() says that it was the game's music all along.
+    uint32_t createStream(const VoiceParams& p, bool finishedMix = true, bool onlyLikely = false);
+    void likelyMixesAreMusic();
     void enqueue(uint32_t voice, Pcm pcm, int rate, uint64_t tag);
     // Tags of buffers that finished playing, oldest first (and forgets them).
     std::vector<uint64_t> takeProcessed(uint32_t voice, size_t max = SIZE_MAX);
@@ -187,7 +188,8 @@ private:
         double pos = 0;   // in frames of the front buffer
         double playedSeconds = 0;   // queued stream: duration of the buffers already finished
         VoiceParams p;
-        bool paused = false, stream = false, finishedMix = false, autoRelease = false, done = false, heard = false;
+        float above = 0;   // how much louder than the player's level it still is, on its way there
+        bool paused = false, stream = false, finishedMix = false, likelyMix = false, autoRelease = false, done = false, heard = false;
         // Anti-imaging filter for a voice whose sample rate (times pitch) is below the mixer's:
         // straight-line interpolation leaves a mirror image of the sound above the source's
         // Nyquist frequency (a 22 kHz sound got a hissy copy at 11-22 kHz only ~6 dB down).
@@ -218,6 +220,7 @@ private:
     struct Level { float now = 1, wanted = 1; };
     Level musicLevel_, effectLevel_;   // the player's; guarded by mu_
     Stats stats_;   // guarded by mu_
+    uint32_t likelyMixes_ = 0;   // of stats_.finishedMixVoices; guarded by mu_
 };
 
 } // namespace Hydrogen::Runtime::Audio

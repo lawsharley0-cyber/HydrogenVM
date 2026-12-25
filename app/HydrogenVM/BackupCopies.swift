@@ -49,9 +49,11 @@ struct BackupCopies: Sendable {
         var here: Set<String> = [], count = 0, trouble: Error?
         for game in games {
             for (id, player, save) in game.saves {
+                // Both at the same moment, or a backup made in between would count as one the player made.
+                let (backups, automatic) = SaveSnapshotStore.working.withLock { (SaveBackup.all(of: save), SaveBackup.automaticOnes(of: save)) }
                 // By name and not by folder: iOS names the same folder with and without /private.
-                let numbers = Dictionary(SaveBackup.automaticOnes(of: save).map { ($0.url.lastPathComponent, $0.number) }) { a, _ in a }
-                for backup in SaveBackup.all(of: save) {
+                let numbers = Dictionary(automatic.map { ($0.url.lastPathComponent, $0.number) }) { a, _ in a }
+                for backup in backups {
                     let key = backup.url.lastPathComponent, number = numbers[key]
                     let place = [Self.fileName(game.name), player.map { Self.fileName($0) }].compactMap { $0 }.joined(separator: "/")
                     here.insert(key)

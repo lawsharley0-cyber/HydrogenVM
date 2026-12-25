@@ -673,23 +673,34 @@ void musicAndEffects(const Check& check) {
         c.homePath = place.str();
         Game al(c);
         auto& mem = al.p.mem();
-        const uint32_t names = al.p.heap().allocZeroed(64), pcm = al.p.heap().allocZeroed(88200);
-        for (uint32_t i = 0; i < 44100; ++i) mem.write<int16_t>(pcm + 2 * i, 1000);
+        const uint32_t names = al.p.heap().allocZeroed(64), pcm = al.p.heap().allocZeroed(352800);   // 2 seconds
+        for (uint32_t i = 0; i < 176400; ++i) mem.write<int16_t>(pcm + 2 * i, 1000);
         al.call("_alGenSources", {sources, names});
         al.call("_alGenBuffers", {1, names + 32});
         const uint32_t source = mem.read<uint32_t>(names), buffer = mem.read<uint32_t>(names + 32);
-        al.call("_alBufferData", {buffer, 0x1103 /* AL_FORMAT_STEREO16 */, pcm, 88200, 44100});
+        al.call("_alBufferData", {buffer, 0x1103 /* AL_FORMAT_STEREO16 */, pcm, 352800, 44100});
         al.p.mixer().setPlayerLevels(0, 1);
         al.call("_alSourceQueueBuffers", {source, 1, names + 32});
         al.call("_alSourcePlay", {source});
+        level(al.p.mixer());
+        al.call("_alSourcePlay", {source});   // from the start again
         const long now = level(al.p.mixer());
-        if (sources == 1) check(now == 1000 && al.p.mixer().stats().finishedMixVoices == 1, "your music: a game that plays everything through one OpenAL source stays whole, and the player is told");
+        if (sources == 1) check(now == 1000 && al.p.mixer().stats().finishedMixVoices == 2, "your music: a game that plays everything through one OpenAL source stays whole, and the player is told");
         else check(now == 0, "your music: a queue next to other OpenAL sources is the game's music");
         // The game starts its music first and makes a source for its effects then.
         al.call("_alGenSources", {1, names + 48});
-        level(al.p.mixer());   // a change fades in
-        const long later = level(al.p.mixer());
-        check(later == 0 && al.p.mixer().stats().finishedMixVoices == 0 && al.p.mixer().stats().musicVoices == 1, "your music: also when that other source comes later");
+        float before = float(now) / 32768, step = 0;
+        int blocks = 0;   // of 10 ms, until it is silent
+        for (; before != 0 && blocks < 50; ++blocks) {
+            al.p.mixer().render(l.data(), r.data(), l.size());
+            for (float v : l) { step = std::max(step, std::abs(v - before)); before = v; }
+        }
+        level(al.p.mixer());
+        al.call("_alGenSources", {1, names + 56});   // and one more
+        const auto heardNow = al.p.mixer().stats();
+        al.call("_alGetSourcei", {source, 0x1010 /* AL_SOURCE_STATE */, names + 52});
+        check((sources == 1 ? blocks >= 14 && blocks <= 17 : blocks == 0) && step < 0.0001f && level(al.p.mixer()) == 0 && mem.read<uint32_t>(names + 52) == 0x1012 /* AL_PLAYING */ &&
+              heardNow.finishedMixVoices == 0 && heardNow.musicVoices == 2, "your music: also when that other source comes later, without a click");
     }
 
     const Folder home("music");

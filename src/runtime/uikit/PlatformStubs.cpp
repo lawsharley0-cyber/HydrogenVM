@@ -2768,9 +2768,7 @@ void al_genSources(Ctx& x, int32_t n, GuestPtr ids) {
         st.sources[id].id = id;
         x.mem.write<uint32_t>(ids + uint32_t(i * 4), id);
     }
-    // More than one: what plays from a queue already is the game's music, and no finished mix (see al_sourcePlay).
-    if (st.sources.size() > 1)
-        for (const auto& [id, s] : st.sources) if (s.voice && s.streaming) MX(x.proc).setFinishedMix(s.voice, false);
+    if (st.sources.size() > 1) MX(x.proc).likelyMixesAreMusic();   // see al_sourcePlay
 }
 void al_deleteSources(Ctx& x, int32_t n, GuestPtr ids) {
     auto& st = OAL(x);
@@ -2907,8 +2905,9 @@ void al_sourcePlay(Ctx& x, uint32_t sid) {
     if (joined) {
         s.voice = mx.play(joined, joinedRate, alParams(s));
     } else if (!s.queuedBuffers.empty()) {
-        // With one source for everything (Angry Birds Hatchery Island HD), the game mixes its music and effects itself.
-        s.voice = mx.createStream(alParams(s), st.sources.size() == 1);
+        // With one source for everything (Angry Birds Hatchery Island HD), the game mixes its music and effects itself. If
+        // it makes others later, for its effects, this one was its music.
+        s.voice = mx.createStream(alParams(s), st.sources.size() == 1, true);
         s.streaming = true;
         for (uint32_t bid : s.queuedBuffers)
             if (st.buffers.count(bid)) mx.enqueue(s.voice, st.buffers[bid].pcm, st.buffers[bid].freq, bid);

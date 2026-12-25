@@ -557,6 +557,12 @@ struct SavesTests {
             check(fits ? (try? SavePackage.read(shared, for: label.id)) != nil : error as? SavePackage.Trouble == .tooManyFolders && !isThere(shared), "a save with \(count) empty folders (\(error.map { "\($0)" } ?? "written"))")
             try fm.removeItem(at: many.home)
         }
+        // A new player's save, before the first game.
+        let fresh = game("fresh")
+        for name in ["Documents", "Library"] { try fm.createDirectory(at: fresh.home.appendingPathComponent(name), withIntermediateDirectories: true) }
+        try SavePackage.write(SaveBackup.create(of: fresh), of: label, .mine, to: shared)
+        let nothing = try SavePackage.add(SavePackage.read(shared, for: label.id), to: fresh).backup
+        check(all(nothing.url).filter { !$0.key.hasPrefix(".") } == ["Documents": "folder", "Library": "folder"], "a save in which there is nothing yet is one, too")
     }
 
     // MARK: A save is a stranger's file
