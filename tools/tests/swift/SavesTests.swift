@@ -17,7 +17,7 @@ struct SavesTests {
         do { try work(); return nil } catch { return error }
     }
 
-    static let fm = FileManager.default
+    static var fm: FileManager { .default }
     static let top = fm.temporaryDirectory.appendingPathComponent("hvm-saves-\(UUID().uuidString)", isDirectory: true)
 
     static func put(_ text: String, _ url: URL, age: TimeInterval? = nil) throws {
