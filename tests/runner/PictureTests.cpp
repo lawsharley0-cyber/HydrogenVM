@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 
 using namespace Hydrogen;
 using namespace Hydrogen::Runtime;
@@ -118,16 +119,31 @@ void composition(const Check& check) {
 struct ShowingGL final : HostGL::Platform {
     static std::map<uint32_t, int32_t>& state() { static std::map<uint32_t, int32_t> s; return s; }
     static int& reads() { static int n = 0; return n; }
+    // How the game packs what it reads: row length, rows and pixels to skip, and the buffer it reads into. An ES 2 chip
+    // knows none of them: asking is an error that leaves the answer alone, and so is setting them.
+    static constexpr uint32_t kRowLength = 0x0D02, kSkipRows = 0x0D03, kSkipPixels = 0x0D04, kIntoBuffer = 0x88ED;
+    static bool& es3() { static bool b = true; return b; }
+    static uint32_t& error() { static uint32_t e = 0; return e; }
+    static int& strays() { static int n = 0; return n; }   // reads for the app that these settings would send elsewhere
+    static bool packs(uint32_t name) { return name == kRowLength || name == kSkipRows || name == kSkipPixels || name == kIntoBuffer; }
     static void getIntegerv(uint32_t name, int32_t* out) {
-        *out = name == 0x8CA7 ? 1 : name == 0x8CA6 ? state()[0x8D40] : name == 0x8CAA ? state()[0x8D40] : name == 0x0D05 ? 4 : 0;
+        if (packs(name) && !es3()) { error() = 0x0500; return; }
+        *out = name == 0x8CA7 ? 1 : name == 0x8CA6 ? state()[0x8D40] : name == 0x8CAA ? state()[0x8D40] :
+               name == 0x0D05 ? (state().count(name) ? state()[name] : 4) : packs(name) ? state()[name] : 0;
     }
+    static void attachment(uint32_t, uint32_t, uint32_t what, int32_t* out) { *out = what == 0x8CD0 ? 0x8D41 : 1; }
+    static void bindBuffer(uint32_t target, uint32_t buffer) { if (target == 0x88EB) state()[kIntoBuffer] = int32_t(buffer); }
     static void gen(int32_t n, uint32_t* out) { for (int i = 0; i < n; ++i) out[i] = 77; }
     static void bind(uint32_t target, uint32_t fb) { state()[target] = int32_t(fb); }
     static void attach(uint32_t, uint32_t, uint32_t, uint32_t rb) { state()[1] = int32_t(rb); }
-    static void pixelStore(uint32_t, int32_t) {}
-    static uint32_t getError() { return 0; }
+    static void pixelStore(uint32_t name, int32_t value) {
+        if (packs(name) && !es3()) { error() = 0x0500; return; }
+        state()[name] = value;
+    }
+    static uint32_t getError() { return std::exchange(error(), 0u); }
     static void readPixels(int32_t, int32_t, int32_t w, int32_t h, uint32_t, uint32_t, void* out) {
         if (w > 1) ++reads();
+        if (state()[kRowLength] || state()[kSkipRows] || state()[kSkipPixels] || state()[kIntoBuffer]) { ++strays(); return; }
         for (int32_t i = 0; i < w * h; ++i) {
             const uint8_t px[4] = {uint8_t(i % 251), 7, uint8_t(state()[0x8D40]), 255};
             std::memcpy(static_cast<uint8_t*>(out) + i * 4, px, 4);
@@ -145,6 +161,8 @@ struct ShowingGL final : HostGL::Platform {
         if (s == "glFramebufferRenderbuffer") return reinterpret_cast<void*>(&attach);
         if (s == "glPixelStorei") return reinterpret_cast<void*>(&pixelStore);
         if (s == "glReadPixels") return reinterpret_cast<void*>(&readPixels);
+        if (s == "glBindBuffer") return reinterpret_cast<void*>(&bindBuffer);
+        if (s == "glGetFramebufferAttachmentParameteriv") return reinterpret_cast<void*>(&attachment);
         if (s == "glGetError") return reinterpret_cast<void*>(&getError);
         return nullptr;
     }
@@ -202,6 +220,71 @@ void keptFrames(const Check& check) {
     const bool placed = HostGL::takeKeptFrame(p, frame, unit);
     check(shown && placed && unit[0] == 0 && std::abs(unit[1] + 2 / 96.f) < 1e-6f && std::abs(unit[2] - 2 / 64.f) < 1e-6f && unit[5] == 1,
           "with its place on the screen, once there is one");
+
+    // A game may have left its own settings for reading pixels on: rows longer than the picture, some of them skipped,
+    // all of it into a buffer object. Our copy has exactly the picture's size, so it is read without them.
+    const std::map<uint32_t, int32_t> games = {{0x0D05, 1}, {ShowingGL::kRowLength, 96}, {ShowingGL::kSkipRows, 3},
+                                               {ShowingGL::kSkipPixels, 5}, {ShowingGL::kIntoBuffer, 9}};
+    auto kept = [&] {
+        for (const auto& [name, value] : games) if (ShowingGL::state()[name] != value) return false;
+        return true;
+    };
+    for (const auto& [name, value] : games) ShowingGL::state()[name] = value;
+    ShowingGL::strays() = 0;
+    HostGL::keepNextFrame(p);
+    shown = present();
+    check(shown && HostGL::takeKeptFrame(p, frame, unit) && ShowingGL::strays() == 0 && frame.rgba[4] == 1,
+          "a game's own settings for reading pixels don't send the copy past its end");
+    check(kept(), "and the game finds them as it left them");
+    for (const auto& [name, value] : games) ShowingGL::state().erase(name);
+    ShowingGL::es3() = false;
+    HostGL::keepNextFrame(p);
+    shown = present();
+    check(shown && HostGL::takeKeptFrame(p, frame, unit) && frame.rgba[4] == 1 && p.callGuest(cpu, *p.lookupSymbol("_glGetError"), {}) == 0,
+          "a chip that doesn't know these settings is no trouble, and the game hears of no error");
+    ShowingGL::es3() = true;
+    r.send(cpu, ObjC::id(cls), "setCurrentContext:", {0});
+}
+
+// Higher resolution: the game reads its own 48x32 picture out of a drawable that is stored at 96x64.
+void gamesOwnReads(const Check& check) {
+    ProcessConfig cfg;
+    cfg.homePath = (std::filesystem::temp_directory_path() / "hvm-picture-home").string();
+    cfg.hostGL = std::make_shared<ShowingGL>();
+    cfg.resolutionScale = 2;
+    cfg.log = [](LogLevel, const std::string&) {};
+    Process p(cfg);
+    auto& r = ObjC::rt(p);
+    auto& cpu = p.mainThread().cpu;
+    cpu.r[13] = p.heap().allocZeroed(65536) + 65536 - 16;   // room for the calls' arguments
+    const ObjC::Class cls = r.getClass("EAGLContext");
+    const ObjC::id ctx = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, ObjC::id(cls), r.selAlloc)), "initWithAPI:", {2}));
+    r.send(cpu, ObjC::id(cls), "setCurrentContext:", {ctx});
+    ShowingGL::state().clear();
+    ShowingGL::state()[0x8D40] = 5;
+    HostGL::renderbufferStorageFromDrawable(p, ctx, 0x4242, 48, 32);
+    const uint32_t size = 64 * 40 * 4, at = p.heap().alloc(size);
+    auto read = [&](uint32_t w, uint32_t h) {
+        for (uint32_t i = 0; i < size; ++i) p.mem().write<uint8_t>(at + i, 0xEE);
+        ShowingGL::reads() = ShowingGL::strays() = 0;
+        p.callGuest(cpu, *p.lookupSymbol("_glReadPixels"), {0, 0, w, h, 0x1908, 0x1401, at});
+    };
+    auto byte = [&](uint32_t i) { return int(p.mem().read<uint8_t>(at + i)); };
+    read(4, 2);
+    // Row y of the larger picture is 8 wide, so its pixel x is number 8y + x: the first four give (0 + 1 + 8 + 9) / 4 = 4.
+    check(ShowingGL::reads() == 1 && byte(0) == 4 && byte(4) == 6 && byte(16) == 20 && byte(1) == 7 && byte(32) == 0xEE,
+          "a game that reads a picture drawn larger gets its own size back, averaged");
+    ShowingGL::state()[ShowingGL::kRowLength] = 6;
+    ShowingGL::state()[ShowingGL::kSkipRows] = 1;
+    ShowingGL::state()[ShowingGL::kSkipPixels] = 2;
+    read(4, 2);
+    const uint32_t first = (1 * 6 + 2) * 4, second = first + 6 * 4;
+    check(ShowingGL::strays() == 0 && byte(first) == 4 && byte(first + 4) == 6 && byte(second) == 20,
+          "with rows of the length it asked for, at the place it asked for");
+    check(byte(0) == 0xEE && byte(first - 1) == 0xEE && byte(first + 16) == 0xEE && byte(second - 1) == 0xEE && byte(second + 16) == 0xEE,
+          "and what lies between its rows is left alone");
+    check(ShowingGL::state()[ShowingGL::kRowLength] == 6 && ShowingGL::state()[ShowingGL::kSkipRows] == 1 &&
+          ShowingGL::state()[ShowingGL::kSkipPixels] == 2, "its settings are as before");
     r.send(cpu, ObjC::id(cls), "setCurrentContext:", {0});
 }
 
@@ -210,5 +293,6 @@ void keptFrames(const Check& check) {
 int runPictureTests(const std::function<void(bool, const char*)>& check) {
     composition(check);
     keptFrames(check);
+    gamesOwnReads(check);
     return 0;
 }

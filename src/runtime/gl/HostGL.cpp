@@ -537,6 +537,32 @@ static int32_t hgGetInt(HostContext* hc, uint32_t pname) {
     if (hc && hc->fn.glGetIntegerv) hc->fn.glGetIntegerv(pname, v);
     return v[0];
 }
+// How a game packs the pixels it reads: longer rows, rows and pixels to skip, a buffer object to read into. That holds for
+// its own reads. Ours go to memory of exactly the picture's size, and with these left on the chip writes past its end, so
+// while a TightPack lives they are off. ES 1 and 2 know only the alignment: they leave the other answers as they were.
+struct TightPack {
+    static constexpr uint32_t kNames[4] = {kPackAlignment, 0x0D02, 0x0D03, 0x0D04};   // ..., row length, skip rows, skip pixels
+    static constexpr int32_t kTight[4] = {4, 0, 0, 0};
+    HostContext* hc;
+    int32_t was[4] = {4, 0, 0, 0}, buffer = 0;
+    explicit TightPack(HostContext* c) : hc(c) {
+        if (!hc || !hc->fn.glGetIntegerv || !hc->fn.glPixelStorei) return;
+        GuestErrorScope quiet(hc);
+        for (int i = 0; i < 4; ++i) {
+            hc->fn.glGetIntegerv(kNames[i], &was[i]);
+            if (was[i] < 0 || (i == 0 && was[i] == 0)) was[i] = kTight[i];   // no answer: nothing to put back
+            if (was[i] != kTight[i]) hc->fn.glPixelStorei(kNames[i], kTight[i]);
+        }
+        if (hc->fn.glBindBuffer) hc->fn.glGetIntegerv(0x88ED, &buffer);
+        if (buffer) hc->fn.glBindBuffer(0x88EB, 0);
+    }
+    ~TightPack() {
+        for (int i = 0; i < 4; ++i) if (was[i] != kTight[i]) hc->fn.glPixelStorei(kNames[i], was[i]);
+        if (buffer) hc->fn.glBindBuffer(0x88EB, uint32_t(buffer));
+    }
+    TightPack(const TightPack&) = delete;
+    TightPack& operator=(const TightPack&) = delete;
+};
 
 // A gl*Pointer argument is an offset into the bound GL_ARRAY_BUFFER, or a guest address.
 const void* hgArrayPtr(Ctx& x, GuestPtr g) {
@@ -911,31 +937,37 @@ void hg_glReadPixels(Ctx& x, int32_t rx, int32_t ry, int32_t w, int32_t h, uint3
     if (type == kUnsignedByte) bpp = (format == kRgba || format == kBgra) ? 4 : format == kRgb ? 3 : format == kLuminanceAlpha ? 2 : (format == kAlpha || format == kLuminance) ? 1 : 0;
     else if (type == 0x8363 || type == 0x8033 || type == 0x8034) bpp = 2;   // 565, 4444, 5551
     if (!bpp || !hc->fn.glReadPixels) { hg_glReadPixelsGenerated(x, rx * k, ry * k, w, h, format, type, pixels); return; }
-    const int32_t align = std::max(1, hgGetInt(hc, kPackAlignment));
-    auto stride = [&](int32_t width) { return (int64_t(width) * bpp + align - 1) / align * align; };
     const int32_t bw = w * k, bh = h * k;
-    std::vector<uint8_t> big(size_t(stride(bw) * bh));
-    hc->fn.glReadPixels(rx * k, ry * k, bw, bh, format, type, big.data());
-    const int64_t outStride = stride(w);
-    std::vector<uint8_t> out(size_t(outStride * h));
+    const int64_t bigStride = (int64_t(bw) * bpp + 3) / 4 * 4;
+    std::vector<uint8_t> big(size_t(bigStride * bh)), out(size_t(w) * size_t(h) * size_t(bpp));
+    int64_t outStride = 0, outStart = 0;   // where the game wants its rows
+    {
+        const TightPack tight(hc);
+        const int64_t align = std::max(1, tight.was[0]);
+        outStride = (int64_t(tight.was[1] > 0 ? tight.was[1] : w) * bpp + align - 1) / align * align;
+        outStart = int64_t(tight.was[2]) * outStride + int64_t(tight.was[3]) * bpp;
+        hc->fn.glReadPixels(rx * k, ry * k, bw, bh, format, type, big.data());
+    }
     const bool average = bpp == 4 && type == kUnsignedByte;
     for (int32_t yy = 0; yy < h; ++yy)
         for (int32_t xx = 0; xx < w; ++xx) {
-            uint8_t* dst = out.data() + yy * outStride + xx * bpp;
+            uint8_t* dst = out.data() + (int64_t(yy) * w + xx) * bpp;
             if (!average) {
-                std::memcpy(dst, big.data() + int64_t(yy * k) * stride(bw) + int64_t(xx * k) * bpp, size_t(bpp));
+                std::memcpy(dst, big.data() + int64_t(yy * k) * bigStride + int64_t(xx * k) * bpp, size_t(bpp));
                 continue;
             }
             uint32_t sum[4] = {};
             for (int dy = 0; dy < k; ++dy)
                 for (int dx = 0; dx < k; ++dx) {
-                    const uint8_t* src = big.data() + int64_t(yy * k + dy) * stride(bw) + int64_t(xx * k + dx) * 4;
+                    const uint8_t* src = big.data() + int64_t(yy * k + dy) * bigStride + int64_t(xx * k + dx) * 4;
                     for (int c = 0; c < 4; ++c) sum[c] += src[c];
                 }
             for (int c = 0; c < 4; ++c) dst[c] = uint8_t(sum[c] / uint32_t(k * k));
         }
+    const size_t row = size_t(w) * size_t(bpp);
     uint32_t fault = 0;
-    x.mem.copyInWritable(pixels, out.data(), out.size(), fault);
+    for (int32_t yy = 0; yy < h; ++yy)
+        if (!x.mem.copyInWritable(pixels + uint32_t(outStart + yy * outStride), out.data() + size_t(yy) * row, row, fault)) break;
 }
 
 // ------------------------------------------------------------- hand wrappers ---
@@ -1961,11 +1993,11 @@ void readDrawable(HostContext* hc, uint32_t renderbuffer, int width, int height,
     fb.bind(kFramebuffer, hc->readFbo);
     fb.attach(kFramebuffer, kColorAttachment0, kRenderbuffer, renderbuffer);
     if (hc->fn.glFlush) hc->fn.glFlush();
-    const int32_t prevPack = hgGetInt(hc, kPackAlignment);
-    hc->fn.glPixelStorei(kPackAlignment, 4);
     rgba.resize(size_t(width) * size_t(height) * 4);
-    hc->fn.glReadPixels(0, 0, width, height, kRgba, kUnsignedByte, rgba.data());
-    hc->fn.glPixelStorei(kPackAlignment, prevPack ? prevPack : 4);
+    {
+        const TightPack tight(hc);
+        hc->fn.glReadPixels(0, 0, width, height, kRgba, kUnsignedByte, rgba.data());
+    }
     restoreFbBindings(hc, saved);
 }
 } // namespace
@@ -2048,6 +2080,7 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
         if (hc->fn.glFlush) hc->fn.glFlush();
 
         uint64_t sum[3] = {}, lit = 0;
+        const TightPack tight(hc);
         for (int gy = 0; gy < 8; ++gy)
             for (int gx = 0; gx < 8; ++gx) {
                 uint8_t px[4] = {};
