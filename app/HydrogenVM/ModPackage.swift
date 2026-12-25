@@ -37,8 +37,8 @@ enum ModError: LocalizedError, Equatable {
         switch self {
         case .notAZip: "This is not a .zip file."
         case .damaged: "The .zip is damaged, or packed in a way HydrogenVM can't read."
-        case .unsafePath(let path): "This mod tries to write outside the game's folder (\(path)). It was not added."
-        case .tooLarge: "This mod is too large: more than 2 GB, more than 20,000 files, or one file over 500 MB."
+        case .unsafePath(let path): "This file tries to write outside the game's folder (\(path)). It was not added."
+        case .tooLarge: "This is too large: more than 2 GB, more than 20,000 files, or one file over 500 MB."
         case .program(let name): "This mod replaces program code (\(name)). Mods can only change pictures, sounds and other data."
         case .wrongGame(let id): "This mod is for another game (\(id))."
         case .wrongVersion(let versions): "This mod is for version \(versions) of the game."
@@ -189,7 +189,7 @@ enum ModPackage {
         return (info, manifest.game?.versions, plan.count, skipped)
     }
 
-    private static func checkPath(_ entry: ZipReader.Entry) throws {
+    static func checkPath(_ entry: ZipReader.Entry) throws {
         let parts = entry.path.split(separator: "/", omittingEmptySubsequences: false)
         if entry.isLink || entry.path.hasPrefix("/") || entry.path.contains("\\") || entry.path.contains("\0") || parts.contains("..") || parts.contains(".") || parts.contains("") {
             throw ModError.unsafePath(entry.path)

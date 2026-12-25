@@ -93,6 +93,9 @@ struct State {
     std::atomic<int> presents{0};                                                  // direct presents so far
     uint64_t drawsAtPresent = 0;                                                   // glTrace: perf().glDraws at the last present
     std::atomic<bool> toldReadback{false};
+    std::atomic<bool> keepFrame{false};                                            // keepNextFrame
+    Pixels kept;                                                                   // and what came of it
+    float keptUnit[6] = {};
     PresentPacer pacer;                                                            // keeps presents at the display rate
 };
 
@@ -1949,7 +1952,34 @@ void restoreFbBindings(HostContext* hc, const FbBindings& b) {
         f.bind(kFramebuffer, b.draw);
     }
 }
+// The drawable in `renderbuffer`, as it is now.
+void readDrawable(HostContext* hc, uint32_t renderbuffer, int width, int height, std::vector<uint8_t>& rgba) {
+    GuestErrorScope quiet(hc);
+    const FbBindings saved = saveFbBindings(hc);
+    const FbFns fb = fbFns(hc);
+    if (!hc->readFbo) fb.gen(1, &hc->readFbo);
+    fb.bind(kFramebuffer, hc->readFbo);
+    fb.attach(kFramebuffer, kColorAttachment0, kRenderbuffer, renderbuffer);
+    if (hc->fn.glFlush) hc->fn.glFlush();
+    const int32_t prevPack = hgGetInt(hc, kPackAlignment);
+    hc->fn.glPixelStorei(kPackAlignment, 4);
+    rgba.resize(size_t(width) * size_t(height) * 4);
+    hc->fn.glReadPixels(0, 0, width, height, kRgba, kUnsignedByte, rgba.data());
+    hc->fn.glPixelStorei(kPackAlignment, prevPack ? prevPack : 4);
+    restoreFbBindings(hc, saved);
+}
 } // namespace
+
+void keepNextFrame(Process& p) { S(p).keepFrame = true; }
+
+bool takeKeptFrame(Process& p, Pixels& frame, float unit[6]) {
+    State& st = S(p);
+    std::lock_guard<std::mutex> lk(st.mu);
+    if (st.kept.empty()) return false;
+    frame = std::exchange(st.kept, {});
+    std::copy(std::begin(st.keptUnit), std::end(st.keptUnit), unit);
+    return true;
+}
 
 bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int& width, int& height,
                          std::vector<uint8_t>& rgba, bool& direct) {
@@ -2026,6 +2056,16 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
         probe = " (average rgb " + std::to_string(sum[0] / 64) + "," + std::to_string(sum[1] / 64) + "," +
                 std::to_string(sum[2] / 64) + ", " + std::to_string(lit) + "/64 samples lit)";
     }
+    if (st.keepFrame && hasReadbackFns(hc) && st.keepFrame.exchange(false)) {
+        Pixels frame{width, height, {}, true};
+        readDrawable(hc, rbName, width, height, frame.rgba);
+        std::lock_guard<std::mutex> lk(st.mu);
+        // Until UIKit has placed the layer it fills the screen, as the player shows it.
+        const float whole[6] = {1.0f / float(width), 0, 0, 1.0f / float(height), 0, 0};
+        const auto at = st.placed.find(layer);
+        std::copy_n(at == st.placed.end() ? whole : at->second.unit, 6, st.keptUnit);
+        st.kept = std::move(frame);
+    }
     // Pace direct presents to the 60 Hz display. Apple's driver blocks a game that
     // presents faster; here such a game (Angry Birds renders in a tight loop)
     // would spin at thousands of frames a second and burn the battery.
@@ -2057,19 +2097,7 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
 
     // Read the drawable back for the software compositor.
     if (!hasReadbackFns(hc)) return false;
-    GuestErrorScope quiet(hc);
-    const FbBindings saved = saveFbBindings(hc);
-    const FbFns fb = fbFns(hc);
-    if (!hc->readFbo) fb.gen(1, &hc->readFbo);
-    fb.bind(kFramebuffer, hc->readFbo);
-    fb.attach(kFramebuffer, kColorAttachment0, kRenderbuffer, rbName);
-    if (hc->fn.glFlush) hc->fn.glFlush();
-    const int32_t prevPack = hgGetInt(hc, kPackAlignment);
-    hc->fn.glPixelStorei(kPackAlignment, 4);
-    rgba.resize(size_t(width) * size_t(height) * 4);
-    hc->fn.glReadPixels(0, 0, width, height, kRgba, kUnsignedByte, rgba.data());
-    hc->fn.glPixelStorei(kPackAlignment, prevPack ? prevPack : 4);
-    restoreFbBindings(hc, saved);
+    readDrawable(hc, rbName, width, height, rgba);
     ++st.presents;   // a fallback present counts too, so the diagnostic sampling above stays rate-limited
     return true;
 }

@@ -78,7 +78,7 @@ target_compile_options(hvm_core PRIVATE -Wall -Wextra -Wno-unused-parameter -fop
 
 add_executable(hvm_cpudiff tests/runner/CpuDiff.cpp)
 target_link_libraries(hvm_cpudiff PRIVATE hvm_core)
-add_executable(hvm_tests tests/runner/TestRunner.cpp tests/runner/HostFaultTests.cpp tests/runner/ThreadProgressTests.cpp tests/runner/GuestCallBoundaryTests.cpp tests/runner/MsgSendTests.cpp tests/runner/GuestSortTests.cpp tests/runner/BlockCacheTests.cpp tests/runner/QuickSaveTests.cpp tests/runner/PageProtectionTests.cpp tests/runner/SuspendTests.cpp tests/runner/LibcExtraTests.cpp tests/runner/FolderLockTests.cpp tests/runner/ThreadLifetimeTests.cpp tests/runner/ArenaPoolTests.cpp tests/runner/PlayerSettingsTests.cpp tests/runner/TrophyTests.cpp tests/host/minimp3_hwcap_test.cpp)
+add_executable(hvm_tests tests/runner/TestRunner.cpp tests/runner/HostFaultTests.cpp tests/runner/ThreadProgressTests.cpp tests/runner/GuestCallBoundaryTests.cpp tests/runner/MsgSendTests.cpp tests/runner/GuestSortTests.cpp tests/runner/BlockCacheTests.cpp tests/runner/QuickSaveTests.cpp tests/runner/PageProtectionTests.cpp tests/runner/SuspendTests.cpp tests/runner/LibcExtraTests.cpp tests/runner/FolderLockTests.cpp tests/runner/ThreadLifetimeTests.cpp tests/runner/ArenaPoolTests.cpp tests/runner/PlayerSettingsTests.cpp tests/runner/TrophyTests.cpp tests/runner/PictureTests.cpp tests/host/minimp3_hwcap_test.cpp)
 add_executable(hvm_host_fault_tests tests/runner/HostFaultTests.cpp)
 target_link_libraries(hvm_host_fault_tests PRIVATE hvm_core)
 add_executable(hvm_thread_progress_tests tests/runner/ThreadProgressTests.cpp)

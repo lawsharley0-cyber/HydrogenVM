@@ -533,7 +533,7 @@ private struct ModdedFilesView: View {
     let app: InstalledApp
 
     var body: some View {
-        let _ = LibraryStore.shared.startedOver
+        let _ = LibraryStore.shared.savesChanged
         let save = app.modStore.moddedSave ?? app.save
         GameFilesView(app: app, save: save).id(save)
     }

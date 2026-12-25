@@ -316,7 +316,7 @@ id screen_cell(Ctx& x, id self, uint32_t, id, id indexPath) {
     const auto row = at < rows.size() ? rows[at] : std::pair<std::string, std::string>{};
     const id cell = Foundation::autoreleased(x, id(r.send(x.cpu, id(r.send(x.cpu, r.getClass("UITableViewCell"), r.selAlloc)), "initWithStyle:reuseIdentifier:", {1, 0})));
     r.send(x.cpu, id(r.send(x.cpu, cell, "textLabel")), "setText:", {makeString(x, row.first)});
-    r.send(x.cpu, id(r.send(x.cpu, cell, "detailTextLabel")), "setText:", {makeString(x, row.second)});
+    if (!row.second.empty()) r.send(x.cpu, id(r.send(x.cpu, cell, "detailTextLabel")), "setText:", {makeString(x, row.second)});
     return cell;
 }
 

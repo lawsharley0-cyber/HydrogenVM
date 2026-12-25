@@ -131,10 +131,20 @@ struct InstalledApp: Identifiable, Hashable, Sendable {
         URL.applicationSupportDirectory.appending(path: "HydrogenVM/Games", directoryHint: .isDirectory)
             .appending(path: home, directoryHint: .isDirectory)
     }
-    /// The game's own save. The one it has with mods is `modStore.moddedSave`.
-    var save: GameSave {
-        GameSave(home: homeURL, backups: homeURL.appending(path: "SaveBackups", directoryHint: .isDirectory),
-                 automatic: keptDir.appending(path: "AutomaticBackups", directoryHint: .isDirectory))
+    /// Everyone's saves of this game. The one it has with mods is not among them: that is `modStore.moddedSave`.
+    var saves: PlayerSaves { Self.saves(home: homeURL) }
+    static func saves(home: URL) -> PlayerSaves {
+        let kept = keptDir(home.lastPathComponent)
+        return PlayerSaves(first: GameSave(home: home, backups: home.appending(path: "SaveBackups", directoryHint: .isDirectory),
+                                           automatic: kept.appending(path: "AutomaticBackups", directoryHint: .isDirectory)),
+                           folder: kept.appending(path: "Saves", directoryHint: .isDirectory))
+    }
+    /// The save of whoever plays now: what the game starts with, unless mods are on.
+    var save: GameSave { saves.current.save }
+    /// Every save but the first. Data that an Android game downloaded or came with goes to all of them.
+    static func otherSaves(home: URL, mods: ModStore) -> [SaveSnapshotStore.OtherSave] {
+        saves(home: home).all.dropFirst().map { .init(home: $0.save.home, player: $0.name) }
+            + (mods.moddedSave.map { [.init(home: $0.home, player: nil)] } ?? [])
     }
     /// Name shown in the library: the display name, or the bundle name when that is empty.
     var title: String { info.displayName.isEmpty ? info.name : info.displayName }
@@ -164,8 +174,9 @@ final class LibraryStore {
     private(set) var importing: [String] = []
     private(set) var importItems: [ImportProgressItem] = []
     var lastError: String?
-    /// How often a game with mods has started over. A page that shows such a save asks again which one it is now.
-    var startedOver = 0
+    /// How often a game got another save: with mods, by starting over, or because someone else plays. A page that shows a
+    /// save asks again which one it is now.
+    var savesChanged = 0
 
     static var appsDir: URL { URL.documentsDirectory.appending(path: "Apps", directoryHint: .isDirectory) }
 
@@ -358,7 +369,7 @@ final class LibraryStore {
                 let app = InstalledApp(info: info), mods = app.modStore
                 let shared = Result {
                     for file in info.expansionFiles {
-                        try SaveSnapshotStore.shareGameData("\(info.bundleIdentifier)/\(file)", of: app.homeURL) { mods.moddedSave?.home }
+                        try SaveSnapshotStore.shareGameData("\(info.bundleIdentifier)/\(file)", of: app.homeURL) { InstalledApp.otherSaves(home: app.homeURL, mods: mods) }
                     }
                 }
                 // Kept like an .ipa, so Reinstall and Verify work for Android games too.
@@ -438,7 +449,7 @@ final class LibraryStore {
             var message: String?
             do {
                 // Moved there whole, also for the game with mods: one that starts meanwhile never sees half of it.
-                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home) { mods.moddedSave?.home }
+                try SaveSnapshotStore.importGameData(staged, to: "\(packageID)/\(name)", home: home) { InstalledApp.otherSaves(home: home, mods: mods) }
                 report(stagedSize, "Copying \(name)…")
             } catch {
                 message = (error as NSError).localizedDescription

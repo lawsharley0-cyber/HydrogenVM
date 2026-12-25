@@ -127,16 +127,21 @@ void store(const Check& check) {
         check(t.achievements().empty() && t.boards().empty() && !fs::exists(file), "trophies: nothing is written before the game reports something");
         check(!t.achieve("first", 40) && !t.achieve("first", 10) && t.achieve("first", 250) && !t.achieve("first", 100) && !t.achieve("", 100) && !t.achieve("nan", NAN),
               "trophies: progress only grows, and an achievement is complete for the first time only once");
+        const double full = t.achievements()[0].percent;
+        t.achieve("slow", 40);
+        t.achieve("slow", 10);
+        check(full == 100 && t.achievements().size() == 3 && t.achievements()[2].percent == 40, "trophies: 250% counts as 100%, and 10% after 40% changes nothing");
         t.score("stars", 500, 7);
         t.score("time", -3, 0);
         t.score("stars", 9'000'000'000, 8);
         t.score("stars", 20, 9);
+        t.score("stars", 30, 9);
     }
     Trophies again(file, "com.maker.game");
     const auto a = again.achievements();
     const auto b = again.boards();
-    check(a.size() == 2 && a[0].id == "first" && a[0].percent == 100 && a[0].earned > 0 && a[1].percent == 0 && a[1].earned == 0 &&
-          b.size() == 2 && b[0].id == "stars" && b[0].highest == 9'000'000'000 && b[0].lowest == 20 && b[0].latest == 20 && b[0].context == 8 && b[0].count == 3 &&
+    check(a.size() == 3 && a[0].id == "first" && a[0].percent == 100 && a[0].earned > 0 && a[1].percent == 0 && a[1].earned == 0 &&
+          b.size() == 2 && b[0].id == "stars" && b[0].highest == 9'000'000'000 && b[0].lowest == 20 && b[0].latest == 30 && b[0].context == 8 && b[0].count == 4 &&
           b[1].highest == -3 && b[1].lowest == -3,
           "trophies: the next start of the game finds them all, with 64-bit scores and the board played last first");
     check(!fs::exists(file + ".new"), "trophies: no half-written file is left behind");
@@ -285,6 +290,12 @@ void playing(const Check& check) {
         g.ask(g.cls("GKAchievement"), "resetAchievementsWithCompletionHandler:", {});
         const auto reset = g.ask(g.cls("GKAchievement"), "loadAchievementsWithCompletionHandler:", {});
         const auto again = g.report("third", 100);
+        Game later(file, "", int64_t(3) * 365 * 86400);
+        later.signIn();
+        const id then = later.make("GKLeaderboard");
+        later.send(then, "setCategory:", {later.text("stars")});
+        later.send(then, "setTimeScope:", {0});
+        check(later.items(later.ask(then, "loadScoresWithCompletionHandler:", {}).args[0]).size() == 1, "trophies: a score of today is one of today, whatever date the game sees");
         check(reset.args[0] && g.items(reset.args[0]).empty() && again.args[0] == 0 && g.news.empty() && Trophies(file, "").achievements().size() == 4,
               "trophies: after a reset the game starts at zero, and the player's room keeps what was earned");
     }
@@ -337,9 +348,25 @@ void screens(const Check& check, const std::string& file, bool landscape) {
         for (const TouchPhase phase : {TouchPhase::Began, TouchPhase::Ended}) { g.p.injectTouch(phase, at.x, at.y, 1); g.pump(); }
         return before && !g.object(root, "presentedViewController");
     };
-    const auto layout = [&] { g.send(window, "layoutIfNeeded"); std::function<void(id)> all = [&](id v) { g.send(v, "layoutIfNeeded"); for (id s : g.items(g.object(v, "subviews"))) all(s); }; all(window); };
 
-    bool everyWayOut = true, everyWayOutAlone = true;
+    // Where the list's texts end: a number at the right edge, and a sentence with the whole row to itself.
+    const auto measure = [&] {
+        float width = 0;
+        bool right = true;
+        std::function<void(id)> look = [&](id view) {
+            if (g.r.isKindOf(view, g.cls("UITableViewCell"))) {
+                width = UIKit::layerData(g.x, UIKit::viewLayer(g.x, g.object(view, "textLabel"))).bounds.w;
+                right = right && uint32_t(g.send(g.object(view, "detailTextLabel"), "textAlignment")) == 2;
+                return;
+            }
+            for (id sub : g.items(g.object(view, "subviews"))) look(sub);
+        };
+        look(window);
+        return std::pair{width, right};
+    };
+
+    bool everyWayOut = true, everyWayOutAlone = true, numbersRight = true, turns = true;
+    float widest = 0;
     std::vector<std::string> seen[3];
     const std::pair<const char*, const char*> kinds[] = {
         {"GKLeaderboardViewController", "setLeaderboardDelegate:"}, {"GKAchievementViewController", "setAchievementDelegate:"}, {"GKGameCenterViewController", "setGameCenterDelegate:"},
@@ -348,27 +375,32 @@ void screens(const Check& check, const std::string& file, bool landscape) {
     int at = 0;
     for (const auto& [cls, setDelegate] : kinds) {
         const id screen = g.make(cls);
+        for (uint32_t way = 1; way <= 4; ++way) turns = turns && (g.send(screen, "shouldAutorotateToInterfaceOrientation:", {way}) & 0xFF);
         g.send(screen, setDelegate, {delegate});
         g.send(root, "presentModalViewController:animated:", {screen, 0});
-        layout();
+        UIKit::runFrame(g.x, 0);
         if (at < 3) seen[at] = texts();
+        const auto [width, right] = measure();
+        widest = std::max(widest, width);
+        numbersRight = numbersRight && right;
         const int before = finished;
         if (!tapDone() || finished != before + 1) { everyWayOut = false; std::printf("    no way out of %s\n", cls); }
         // A game that set no delegate can't close it itself.
         const id alone = g.make(cls);
         g.send(root, "presentModalViewController:animated:", {alone, 0});
-        layout();
+        UIKit::runFrame(g.x, 0);
         if (!tapDone()) { everyWayOutAlone = false; std::printf("    no way out of %s without a delegate\n", cls); }
         ++at;
     }
     const auto has = [](const std::vector<std::string>& all, const char* what) { return std::find(all.begin(), all.end(), what) != all.end(); };
     if (file.empty()) {
-        check(everyWayOut && everyWayOutAlone && has(seen[0], "Trophies are off for this game"), "trophies off: a screen that the game opens says so and has a way back");
+        check(everyWayOut && everyWayOutAlone && has(seen[0], "Trophies are off for this game") && widest == 290, "trophies off: a screen that the game opens says so and has a way back");
         return;
     }
     check(everyWayOut && everyWayOutAlone && u.statusBarOrientation == (landscape ? 3 : 1), landscape ? "trophies: \"Done\" leads back to the game when the phone lies on its side" : "trophies: \"Done\" leads back to the game, with and without its help");
+    check(turns, "trophies: the screens can be read whichever way the game is held");
     check(has(seen[0], "High scores") && has(seen[0], "Stars") && has(seen[0], "12,300") && !has(seen[0], "Boss down") &&
-          has(seen[1], "Boss down") && has(seen[1], "Done") && has(seen[1], "40%") && !has(seen[1], "Stars") && has(seen[2], "Stars") && has(seen[2], "Boss down"),
+          has(seen[1], "Boss down") && has(seen[1], "Done") && has(seen[1], "40%") && !has(seen[1], "Stars") && has(seen[2], "Stars") && has(seen[2], "Boss down") && numbersRight,
           landscape ? "trophies: the lists are complete on a phone on its side" : "trophies: the screens list what the player has achieved");
 }
 

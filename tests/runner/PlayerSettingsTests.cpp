@@ -125,7 +125,7 @@ void languageNames(const Check& check) {
     check(languageFor("de", offered) == "German" && languageFor("fr", offered) == "fr_CA" && languageFor("pt-PT", offered) == "pt" &&
           languageFor("zh-Hans", offered) == "zh_CN" && languageFor("zh-Hant", offered) == "zh-Hant" && languageFor("ja", offered).empty() &&
           languageFor("", offered).empty() && languageFor("es", {"es-MX", "es"}) == "es" && languageFor("es-MX", {"es", "es-MX"}) == "es-MX" &&
-          languageFor("es-AR", {"es-MX", "es"}) == "es",
+          languageFor("es-AR", {"es-MX", "es"}) == "es" && languageFor("es-CL", {"es-MX", "es-AR"}) == "es-MX",
           "language: the game's folder closest to the player's language wins");
 
     const PhoneLanguage usual = phoneLanguage(""), de = phoneLanguage("de"), swiss = phoneLanguage("de-CH"), tw = phoneLanguage("zh-Hant"), he = phoneLanguage("he");
@@ -346,6 +346,16 @@ void timeMachine(const Check& check) {
         again.clockShiftSeconds = 3600 * 24 * 365;
         Game g(again);
         check(all(clocks(g), double(secondsNow() - kTwelveYears)), "time machine: a recording notes the game's date, and its replay shows that one");
+    }
+    {
+        // One from before recordings noted a date.
+        const std::string old = rec.str() + "/old.hvmrec";
+        std::ofstream(old) << "HVMREC 1 seed=0000000000000001 app=old\n";
+        ProcessConfig again;
+        again.replayPath = old;
+        again.clockShiftSeconds = 3600 * 24 * 365;
+        Game g(again);
+        check(all(clocks(g), double(secondsNow())), "time machine: the replay of an old recording without a date isn't moved by the choice either");
     }
     check(near(double(guestWallNowNs()) / 1e9, double(secondsNow())), "time machine: today again after a replay");
 }

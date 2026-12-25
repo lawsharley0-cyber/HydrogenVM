@@ -267,6 +267,7 @@ int runBlockCacheTests(const std::function<void(bool, const char*)>& check);
 int runQuickSaveTests(const std::function<void(bool, const char*)>& check);
 int runPlayerSettingsTests(const std::function<void(bool, const char*)>& check);
 int runTrophyTests(const std::function<void(bool, const char*)>& check);
+int runPictureTests(const std::function<void(bool, const char*)>& check);
 int runPageProtectionTests(const std::function<void(bool, const char*)>& check);
 int runSuspendTests();
 void runLibcExtraTests(Hydrogen::Runtime::Process& p, Hydrogen::CPU::Cpu& cpu, const std::function<void(bool, const char*)>& check);
@@ -15554,6 +15555,7 @@ int runFullSubsystemTests() {
     runQuickSaveTests([&](bool ok, const char* what) { check(ok, what); });
     runPlayerSettingsTests([&](bool ok, const char* what) { check(ok, what); });
     runTrophyTests([&](bool ok, const char* what) { check(ok, what); });
+    runPictureTests([&](bool ok, const char* what) { check(ok, what); });
     runPageProtectionTests([&](bool ok, const char* what) { check(ok, what); });
     check(runSuspendTests() == 0, "a suspended Cpu stays out of guest code, including across back-to-back suspensions");
     {

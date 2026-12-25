@@ -1,0 +1,489 @@
+import Foundation
+
+/// The bridge to the engine has the real one.
+enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
+
+/// Saves of more than one player, saves as a file to give away, copies in a folder outside the app, pictures in backups, and
+/// saves that a game moved elsewhere. Needs no phone.
+@main
+struct SavesTests {
+    nonisolated(unsafe) static var checks = 0
+
+    static func check(_ condition: Bool, _ message: String) {
+        checks += 1
+        if !condition { print("FAILED: \(message)"); exit(1) }
+    }
+    static func trouble(_ work: () throws -> Void) -> Error? {
+        do { try work(); return nil } catch { return error }
+    }
+
+    static let fm = FileManager.default
+    static let top = fm.temporaryDirectory.appendingPathComponent("hvm-saves-\(UUID().uuidString)", isDirectory: true)
+
+    static func put(_ text: String, _ url: URL, age: TimeInterval? = nil) throws {
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+        if let age { try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: url.path) }
+    }
+    static func text(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+    static func link(_ url: URL, to target: String) throws {
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: url.path, withDestinationPath: target)
+    }
+    static func isThere(_ url: URL) -> Bool { (try? fm.attributesOfItem(atPath: url.path)) != nil }
+    /// Every file, folder and link below a folder, with what is in it.
+    static func all(_ folder: URL) -> [String: String] {
+        var found: [String: String] = [:]
+        FolderWalk.files(below: folder, of: [.typeRegular, .typeDirectory, .typeSymbolicLink]) { path, facts in
+            let url = folder.appendingPathComponent(path)
+            found[path] = switch facts[.type] as? FileAttributeType {
+            case .typeDirectory?: "folder"
+            case .typeSymbolicLink?: "-> " + ((try? fm.destinationOfSymbolicLink(atPath: url.path)) ?? "?")
+            default: (try? Data(contentsOf: url))?.base64EncodedString() ?? "?"
+            }
+        }
+        return found
+    }
+    static func game(_ name: String) -> GameSave {
+        let home = top.appendingPathComponent(name + "/home", isDirectory: true), kept = top.appendingPathComponent(name + "/kept", isDirectory: true)
+        return GameSave(home: home, backups: home.appendingPathComponent("SaveBackups"), automatic: kept.appendingPathComponent("AutomaticBackups"))
+    }
+
+    static func main() throws {
+        try fm.createDirectory(at: top, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: top) }
+        try movedSaves()
+        try lastSaved()
+        try pictures()
+        try players()
+        try zipFiles()
+        try packages()
+        try strangers()
+        try copies()
+        print("save tests passed: \(checks) checks")
+    }
+
+    // MARK: A game that keeps its save in another of its folders
+
+    static func movedSaves() throws {
+        for (name, linked, target) in [("the Library", "Library", "Data/Library"), ("a folder of it", "Library/Application Support", "../Data/support"),
+                                       ("one file", "Documents/game.sav", "../Data/game.sav"), ("by a full path", "Library", "/Data/Library")] {
+            let save = game("moved " + name), home = save.home
+            let isFull = target.hasPrefix("/"), real = home.appendingPathComponent(target.replacingOccurrences(of: "../", with: "").trimmingCharacters(in: ["/"]))
+            let file = linked.hasSuffix(".sav") ? real : real.appendingPathComponent("progress.sav")
+            func level(_ text: String) throws { try put(text, file) }
+            try level("level 1")
+            for folder in ["Documents", "Library", "tmp"] where folder != linked { try fm.createDirectory(at: home.appendingPathComponent(folder), withIntermediateDirectories: true) }
+            try link(home.appendingPathComponent(linked), to: isFull ? home.path + target : target)
+            try put("program", home.appendingPathComponent("Game.app/Game"))
+            try put("caches", home.appendingPathComponent("Unlinked/file"))
+
+            let shown = SaveCatalog.scan(home: home)
+            check(shown.count == 1 && shown[0].item.url.lastPathComponent == file.lastPathComponent && shown[0].folder == (linked.hasSuffix(".sav") ? "Documents" : linked),
+                  "\(name): the save is in the list, where the game's link is (\(shown.map(\.folder)))")
+            let backup = try SaveBackup.create(of: save), copied = try SaveBackup.automatic(of: save)
+            check(try copied != nil && SaveBackup.automatic(of: save) == nil, "\(name): an automatic backup is made once")
+            check(!isThere(backup.url.appendingPathComponent("Unlinked")) && !isThere(backup.url.appendingPathComponent("Game.app")), "\(name): nothing but the save is in a backup")
+            try level("level 2, which is longer")
+            check(try SaveBackup.automatic(of: save) != nil, "\(name): and again when that save has changed")
+            for backup in [backup, copied!] {
+                try level("level 3")
+                try backup.restore(to: save)
+                check(text(file) == "level 1", "\(name): what is in a backup is what the game had")
+                let through = home.appendingPathComponent(linked.hasSuffix(".sav") ? linked : linked + "/progress.sav")
+                check(text(through) == "level 1" && isThere(home.appendingPathComponent(linked)), "\(name): and the game finds it through its link")
+                // Written through the link in the backup, as a game does. It must not reach the one that is played.
+                let own = backup.url.appendingPathComponent(linked.hasSuffix(".sav") ? linked : linked + "/progress.sav")
+                check(text(own) == "level 1" && own.resolvingSymlinksInPath().path.hasPrefix(backup.url.resolvingSymlinksInPath().path + "/"), "\(name): the backup's link stays in the backup")
+            }
+            let before = SaveBackup.all(of: save).filter { $0.name == "Before a restore" }
+            check(before.count == 2 && text(before[0].url.appendingPathComponent(FolderWalk.path(of: file, below: home)!)) == "level 3", "\(name): what a restore replaced is a backup too")
+            try SaveSnapshotStore.reset(home: home)
+            check(!isThere(file) && SaveCatalog.scan(home: home).isEmpty, "\(name): Reset clears it")
+            check(text(home.appendingPathComponent("Game.app/Game")) == "program" && text(home.appendingPathComponent("Unlinked/file")) == "caches" && SaveBackup.all(of: save).count == 5,
+                  "\(name): and nothing else")
+            try backup.restore(to: save)
+            check(text(file) == "level 1", "\(name): a backup brings it back after that")
+        }
+
+        // Links that must not be followed: to the backups, the program, out of the game's folder, to the home itself.
+        let save = game("traps"), home = save.home, other = top.appendingPathComponent("other game/Documents")
+        try put("theirs", other.appendingPathComponent("theirs.sav"))
+        try put("mine", home.appendingPathComponent("Documents/mine.sav"))
+        try put("program", home.appendingPathComponent("Game.app/Game"))
+        try fm.createDirectory(at: home.appendingPathComponent("Library"), withIntermediateDirectories: true)
+        let first = try SaveBackup.create(of: save)
+        for (name, target) in [("backups", "../SaveBackups"), ("Backups", "../savebackups"), ("program", "../Game.app"), ("binary", "../Game.app/Game"), ("other", other.path), ("up", ".."), ("self", "self"), ("nothing", "../nowhere")] {
+            try link(home.appendingPathComponent("Documents/" + name), to: target)
+        }
+        check(SaveSnapshotStore.movedPlaces(in: home).isEmpty, "no link leads to the backups, the program, another game or the whole home")
+        let second = try SaveBackup.create(of: save), copy = all(second.url)
+        check(!copy.keys.contains { $0.contains("SaveBackups/") || $0.contains("Game.app/") || $0.contains("theirs") }, "so none of that is in a backup")
+        try first.restore(to: save)
+        try second.restore(to: save)
+        try SaveSnapshotStore.reset(home: home)
+        check(text(other.appendingPathComponent("theirs.sav")) == "theirs" && text(home.appendingPathComponent("Game.app/Game")) == "program" && SaveBackup.all(of: save).count == 4,
+              "and a restore and Reset leave it alone")
+
+        // The backup is from before the game moved its save, and the other way round.
+        let late = game("moved later"), sav = late.home.appendingPathComponent("Library/a.sav")
+        try put("early", sav)
+        try fm.createDirectory(at: late.home.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        let unmoved = try SaveBackup.create(of: late)
+        try fm.createDirectory(at: late.home.appendingPathComponent("Data"), withIntermediateDirectories: true)
+        try fm.moveItem(at: late.home.appendingPathComponent("Library"), to: late.home.appendingPathComponent("Data/Library"))
+        try link(late.home.appendingPathComponent("Library"), to: "Data/Library")
+        try put("late", sav)
+        let moved = try SaveBackup.create(of: late)
+        try unmoved.restore(to: late)
+        check(text(sav) == "early" && (try? fm.destinationOfSymbolicLink(atPath: late.home.appendingPathComponent("Library").path)) == nil && !isThere(late.home.appendingPathComponent("Data/Library/a.sav")),
+              "a backup from before the move puts the save back where it was")
+        try moved.restore(to: late)
+        check(text(sav) == "late" && text(late.home.appendingPathComponent("Data/Library/a.sav")) == "late", "and a later one where it is now")
+        // Caches that are in the moved Library are no save either.
+        try put("cache", late.home.appendingPathComponent("Library/Caches/c.dat"))
+        let last = try SaveBackup.automatic(of: late)!
+        check(!isThere(last.url.appendingPathComponent("Data/Library/Caches/c.dat")) && isThere(last.url.appendingPathComponent("Data/Library/a.sav")), "caches in a moved Library are in no automatic backup")
+        try put("late 2", sav)
+        try last.restore(to: late)
+        check(text(sav) == "late" && text(late.home.appendingPathComponent("Library/Caches/c.dat")) == "cache", "and stay when it is put back")
+    }
+
+    // MARK: "Saved 2 minutes ago"
+
+    static func lastSaved() throws {
+        let now = Date(), home = game("times").home
+        func shown() -> String? { SaveCatalog.savedText(SaveCatalog.lastSaved(in: SaveCatalog.scan(home: home), now: now), now: now) }
+        check(shown() == nil, "a game that never saved says nothing")
+        try put("x", home.appendingPathComponent("Library/hvm-keychain.plist"), age: 1)
+        check(shown() == nil, "nor one that only has the emulator's own files")
+        try put("x", home.appendingPathComponent("Documents/a.sav"), age: 3 * 86_400 + 5)
+        check(shown() == "Saved 3 days ago", "the time of a save")
+        try put("x", home.appendingPathComponent("Library/Preferences/p.plist"), age: 125)
+        check(shown() == "Saved 2 minutes ago", "the newest counts, also if it is a setting")
+        try put("x", home.appendingPathComponent("Library/Caches/c.dat"), age: 1)
+        try put("x", home.appendingPathComponent("Documents/future.sav"), age: -86_400)
+        check(shown() == "Saved 2 minutes ago", "caches don't count, and a date in the future says nothing")
+        let words: [(TimeInterval, String)] = [(-30, "just now"), (59, "just now"), (60, "1 minute ago"), (3599, "59 minutes ago"), (3600, "1 hour ago"), (86_399, "23 hours ago"),
+            (86_400, "1 day ago"), (29 * 86_400, "29 days ago"), (30 * 86_400, "1 month ago"), (364 * 86_400, "12 months ago"), (366 * 86_400, "1 year ago"), (800 * 86_400, "2 years ago")]
+        for (age, expected) in words { check(SaveCatalog.savedText(now.addingTimeInterval(-age), now: now) == "Saved " + expected, "\(age) seconds are \"\(expected)\"") }
+    }
+
+    // MARK: A picture of the game goes with its save
+
+    static func pictures() throws {
+        let save = game("pictures"), sav = save.home.appendingPathComponent("Documents/a.sav")
+        try put("1", sav)
+        try fm.createDirectory(at: save.home.appendingPathComponent("Library"), withIntermediateDirectories: true)
+        let without = try SaveBackup.create(of: save)
+        try put("picture 1", save.picture)
+        let one = try SaveBackup.create(of: save), automatic = try SaveBackup.automatic(of: save)!
+        try put("2", sav)
+        try put("picture 2", save.picture)
+        check(!isThere(without.picture) && text(one.picture) == "picture 1" && text(automatic.picture) == "picture 1", "a backup has the picture of its time, if there was one")
+        try one.restore(to: save)
+        check(text(save.picture) == "picture 1" && text(SaveBackup.all(of: save).first { $0.name == "Before a restore" }!.picture) == "picture 2", "which comes back with it")
+        check(!all(save.home).keys.contains { !$0.hasPrefix("SaveBackups") && $0.contains("picture") }, "and is never among the game's files")
+        try without.restore(to: save)
+        check(!isThere(save.picture), "a backup without one leaves none that shows something else")
+        try put("picture 3", save.picture)
+        try put("scores", save.trophies)
+        try save.startOver()
+        check(!isThere(save.picture) && !isThere(sav) && text(save.trophies) == "scores", "a game that starts over has no picture, and keeps its trophies")
+    }
+
+    // MARK: A save for each player
+
+    static func players() throws {
+        let first = game("players"), data = "Library/Caches/sdcard/Android/obb/com.x/main.obb"
+        try put("mine", first.home.appendingPathComponent("Documents/a.sav"))
+        try put("game data", first.home.appendingPathComponent(data))
+        try put("picture", first.picture)
+        let store = PlayerSaves(first: first, folder: top.appendingPathComponent("players/kept/Saves"))
+        check(store.all.count == 1 && store.current.isFirst && store.current.save == first && store.current.name == "First save" && !isThere(store.folder), "a game has one save, and asking makes nothing")
+
+        let before = all(first.home)
+        let anna = try store.add("  Anna ")
+        check(store.all.map(\.name) == ["First save", "Anna"] && store.current == anna && anna.save.home != first.home, "a new save is played next")
+        check(SaveCatalog.scan(home: anna.save.home).isEmpty && text(anna.save.home.appendingPathComponent(data)) == "game data" && !isThere(anna.save.picture), "it is empty, but has the game's data")
+        check(["Documents", "Library", "tmp"].allSatisfy { isThere(anna.save.home.appendingPathComponent($0)) }, "and the folders that a game counts on")
+        let ben = try store.add("Ben", copyOf: first)
+        check(text(ben.save.home.appendingPathComponent("Documents/a.sav")) == "mine" && text(ben.save.home.appendingPathComponent(data)) == "game data" && text(ben.save.picture) == "picture", "a copy starts where the other one is")
+        try put("Ben's", ben.save.home.appendingPathComponent("Documents/a.sav"))
+        try SaveBackup.create(of: ben.save)
+        check(all(first.home) == before, "nothing any of them does reaches the first save")
+
+        check(trouble { try store.add(" ") } as? PlayerSaves.Trouble == .noName && trouble { try store.add("ANNA") } as? PlayerSaves.Trouble == .nameTaken("Anna")
+              && trouble { try store.rename(ben, to: "ánna") } as? PlayerSaves.Trouble == .nameTaken("Anna"), "each needs a name of its own")
+        try store.rename(ben, to: "ben")
+        try store.rename(store.all[0], to: "Me")
+        try store.choose(anna)
+        check(store.all.map(\.name) == ["Me", "Anna", "ben"] && store.current.name == "Anna", "names can be changed, also the first one's")
+        check(try store.add(String(repeating: "x", count: 99)).name.count == 40, "a long name is cut")
+        try store.delete(store.all[3])
+        check(store.current.isFirst && store.all.count == 3, "after the one that was next is deleted, the first is")
+
+        PlayerSaves.started(ben.save)
+        PlayerSaves.started(ben.save)
+        PlayerSaves.ended(ben.save)
+        check(trouble { try store.delete(ben) } as? PlayerSaves.Trouble == .playing("Ben") && isThere(ben.save.home), "one that is played stays")
+        PlayerSaves.ended(ben.save)
+        check(trouble { try store.delete(store.all[0]) } as? PlayerSaves.Trouble == .firstStays, "and so does the first")
+        try store.delete(ben)
+        check(store.all.map(\.name) == ["Me", "Anna"] && !isThere(ben.save.home) && all(first.home) == before, "the others can go")
+        check(try fm.contentsOfDirectory(atPath: store.folder.path).allSatisfy { !$0.hasPrefix(".") }, "and leave nothing behind")
+
+        // What is left when the app was closed in the middle, or a file can't be read.
+        try put("half", store.folder.appendingPathComponent(".new-1/home/x"))
+        try put("half", store.folder.appendingPathComponent(".old-1/home/x"))
+        try put("not JSON", store.folder.appendingPathComponent("first.json"))
+        check(store.all.map(\.name) == ["First save", "Anna"] && store.current.isFirst, "half a save is none, and without the list's file all saves are still there")
+        try put("not JSON", store.folder.appendingPathComponent(anna.id + "/about.json"))
+        check(store.all.map(\.name) == ["First save", "Save"], "also one whose name is lost")
+        try store.rename(store.all[1], to: "Anna")
+        let kim = try store.add("Kim")
+        check(store.all.map(\.name) == ["First save", "Anna", "Kim"] && !isThere(store.folder.appendingPathComponent(".new-1")) && !isThere(store.folder.appendingPathComponent(".old-1")), "and it can be named again")
+        check(trouble { try store.add("Lea", copyOf: game("no such game")) } != nil && store.all.count == 3 && store.current == kim, "a copy that fails leaves nothing")
+
+        // An Android game's data comes to every save, also when one of them can't take it.
+        let file = top.appendingPathComponent("main.obb")
+        try put("newer data", file)
+        try fm.removeItem(at: anna.save.home.appendingPathComponent("Library/Caches/sdcard"))
+        try link(anna.save.home.appendingPathComponent("Library/Caches/sdcard"), to: top.path)
+        let failure = trouble {
+            try SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: first.home) { store.all.dropFirst().map { .init(home: $0.save.home, player: $0.name) } }
+        }
+        check(failure?.localizedDescription.contains("the save \u{201C}Anna\u{201D} couldn't get it. Import it again.") == true, "data that doesn't fit into one save is told by name (\(failure?.localizedDescription ?? "nothing"))")
+        check(text(first.home.appendingPathComponent(data)) == "newer data" && text(kim.save.home.appendingPathComponent(data)) == "newer data" && !isThere(top.appendingPathComponent("Android")), "the others have it")
+
+        // Where the game keeps its card elsewhere, and with a link that leads out.
+        let card = game("card")
+        try put("card data", card.home.appendingPathComponent("Documents/card/Android/obb/com.x/main.obb"))
+        try link(card.home.appendingPathComponent("Library/Caches/sdcard"), to: "../../Documents/card")
+        let cardStore = PlayerSaves(first: card, folder: top.appendingPathComponent("card/kept/Saves"))
+        check(try text(cardStore.add("A").save.home.appendingPathComponent(data)) == "card data", "a new save has the data wherever the game keeps it")
+        try fm.removeItem(at: card.home.appendingPathComponent("Library/Caches/sdcard"))
+        try put("theirs", top.appendingPathComponent("their card/Android/obb/com.x/main.obb"))
+        try link(card.home.appendingPathComponent("Library/Caches/sdcard"), to: top.appendingPathComponent("their card").path)
+        check(try !isThere(cardStore.add("B").save.home.appendingPathComponent(data)), "but not that of another game")
+    }
+
+    // MARK: Writing a .zip
+
+    static func zipFiles() throws {
+        let url = top.appendingPathComponent("a.zip"), zip = try ZipWriter(url: url)
+        var noise = Data(count: 700_000), state: UInt64 = 88172645463325252
+        for i in noise.indices { state ^= state << 13; state ^= state >> 7; state ^= state << 17; noise[i] = UInt8(truncatingIfNeeded: state) }
+        let large = top.appendingPathComponent("large"), zeros = Data(count: 3_000_000)
+        try noise.write(to: large)
+        try zip.add("empty", data: Data())
+        try zip.add("Dokumente/größe ü.txt", data: Data("hello".utf8), modified: Date(timeIntervalSince1970: 1_700_000_000))
+        try zip.add("noise", file: large)
+        try zip.add("zeros", data: zeros)
+        try zip.finish()
+        let reader = try ZipReader(url: url)
+        check(reader.entries.map(\.path) == ["empty", "Dokumente/größe ü.txt", "noise", "zeros"], "every file is in the .zip, under its name")
+        check(try reader.entries.map(reader.contents) == [Data(), Data("hello".utf8), noise, zeros] && reader.entries[3].packed < 10_000, "with all that was in it, packed")
+        // Without this mark other programs read the names in an alphabet of their own: "gr├Â├ƒe".
+        check(try Data(contentsOf: url)[6..<8] == Data([0, 8]), "names say that they are UTF-8")
+        // The system's own tool has to like it too, where there is one.
+        for tool in ["/usr/bin/unzip", "/usr/bin/python3"] where fm.isExecutableFile(atPath: tool) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: tool)
+            process.arguments = tool.hasSuffix("unzip") ? ["-tq", url.path] : ["-m", "zipfile", "-t", url.path]
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            check(process.terminationStatus == 0, "\(tool) finds nothing wrong with it")
+        }
+        check(trouble { _ = try ZipReader(url: large) } as? ModError == .notAZip, "a file that is no .zip is told apart")
+    }
+
+    // MARK: A save as a file
+
+    static let label = SavePackage.Label.Game(id: "com.example.birds", name: "Birds", version: "1.2")
+
+    static func packages() throws {
+        let from = game("sender"), to = game("receiver"), home = from.home
+        try put("level 9", home.appendingPathComponent("Documents/slot 1/a.sav"))
+        try put("coins", home.appendingPathComponent("Library/Preferences/com.example.birds.plist"))
+        try put("password", home.appendingPathComponent("Library/Keychains/k.plist"))
+        try put("password", home.appendingPathComponent("Library/hvm-keychain.plist"))
+        try put("session", home.appendingPathComponent("Library/Cookies/Cookies.binarycookies"))
+        try put("cache", home.appendingPathComponent("Library/Caches/c.dat"))
+        try put("recording", home.appendingPathComponent("Library/HydrogenVM/log"))
+        try put("game data", home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/main.obb"))
+        try put("card", home.appendingPathComponent("Library/Caches/sdcard/save.dat"))
+        try put("moved", home.appendingPathComponent("Data/more/m.sav"))
+        try fm.createDirectory(at: home.appendingPathComponent("Documents/empty/deeper"), withIntermediateDirectories: true)
+        try link(home.appendingPathComponent("Library/more"), to: "../Data/more")
+        try link(home.appendingPathComponent("Documents/latest"), to: "slot 1/a.sav")
+        try link(home.appendingPathComponent("Documents/out"), to: "/etc")
+        try put("picture", from.picture)
+        // Made a while ago.
+        let backup = SaveBackup(url: try SaveBackup.create(of: from, label: "Level 9").url, created: Date(timeIntervalSince1970: 1_700_000_000)), untouched = all(backup.url)
+        try fm.createDirectory(at: to.home, withIntermediateDirectories: true)
+
+        let shared = top.appendingPathComponent("shared.zip"), mine = top.appendingPathComponent("mine.zip")
+        try SavePackage.write(backup, of: label, .toShare, to: shared)
+        try SavePackage.write(backup, of: label, .mine, to: mine)
+        check(all(backup.url) == untouched, "packing a backup changes nothing in it")
+        let names = try ZipReader(url: shared).entries.map(\.path), own = try ZipReader(url: mine).entries.map(\.path)
+        check(names == ["save.json", "picture.jpg", "Data/more/m.sav", "Documents/slot 1/a.sav", "Library/Caches/sdcard/save.dat", "Library/Preferences/com.example.birds.plist"],
+              "a save for someone else has the progress, and no accounts, cookies, caches, recordings or game data (\(names))")
+        check(Set(own).subtracting(names) == ["Library/Keychains/k.plist", "Library/hvm-keychain.plist", "Library/Cookies/Cookies.binarycookies"], "a copy for the player has the secure storage too")
+
+        let incoming = try SavePackage.read(shared, for: label.id)
+        check(incoming.label?.game == label && incoming.name == "Level 9" && incoming.files == 4 && incoming.bytes == 21 && incoming.picture == Data("picture".utf8)
+              && abs(incoming.label!.created.timeIntervalSince(backup.created)) < 1, "the label says what it is before anything is written")
+        check(!isThere(to.backups), "and nothing was")
+        let (added, leftOut) = try SavePackage.add(incoming, to: to)
+        check(try abs((fm.attributesOfItem(atPath: added.url.appendingPathComponent("Documents/slot 1/a.sav").path)[.modificationDate] as? Date ?? .now).timeIntervalSince(backup.created)) < 1,
+              "its files keep the day the save was made, so the page doesn't say \"saved just now\"")
+        check(leftOut == 0 && added.name == "Level 9, from a file" && SaveBackup.all(of: to).map(\.url.lastPathComponent) == [added.url.lastPathComponent] && text(added.picture) == "picture",
+              "it becomes a backup in the list, with its picture")
+        check(all(to.home).keys.allSatisfy { $0.hasPrefix("SaveBackups") }, "and the save that is played is as it was")
+
+        try put("my own", to.home.appendingPathComponent("Documents/slot 1/a.sav"))
+        try put("my cache", to.home.appendingPathComponent("Library/Caches/mine.dat"))
+        try added.restore(to: to)
+        check(text(to.home.appendingPathComponent("Documents/latest")) == "level 9" && text(to.home.appendingPathComponent("Library/more/m.sav")) == "moved" && text(to.home.appendingPathComponent("Library/Caches/sdcard/save.dat")) == "card",
+              "put in, the game finds everything, also through links")
+        check(isThere(to.home.appendingPathComponent("Documents/empty/deeper")) && !isThere(to.home.appendingPathComponent("Documents/out")) && text(to.home.appendingPathComponent("Library/Caches/mine.dat")) == "my cache",
+              "with its empty folders, no link out of the game, and the caches that were there")
+        let kept = SaveBackup.all(of: to).first { $0.name == "Before a restore" }
+        check(text(kept!.url.appendingPathComponent("Documents/slot 1/a.sav")) == "my own" && text(to.picture) == "picture", "what the player had is a backup (\(kept.map { all($0.url).keys.sorted() } ?? []), \(isThere(to.picture)))")
+        let listed = SaveCatalog.scan(home: to.home)
+        check(listed.count == 4 && !listed.contains { $0.item.isDirectory }, "and the page lists its four files, not the folder that its accounts were in (\(listed.map(\.item.url.lastPathComponent)))")
+        #if canImport(Darwin)   // Foundation on Linux gives a copied file a new date.
+        check(listed.allSatisfy { abs($0.item.modified!.timeIntervalSince(backup.created)) < 2 }, "with the date of the save")
+        #endif
+
+        // A backup that has a link for a whole folder.
+        let moved = game("sender 2"), target = game("receiver 2")
+        try put("far", moved.home.appendingPathComponent("Data/Library/a.sav"))
+        try fm.createDirectory(at: moved.home.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        try link(moved.home.appendingPathComponent("Library"), to: "Data/Library")
+        try SavePackage.write(SaveBackup.create(of: moved), of: label, .toShare, to: shared)
+        try fm.createDirectory(at: target.home, withIntermediateDirectories: true)
+        try SavePackage.add(SavePackage.read(shared, for: label.id), to: target).backup.restore(to: target)
+        check(text(target.home.appendingPathComponent("Library/a.sav")) == "far", "a Library that the game moved can be sent too")
+
+        // Backups that older versions shared: everything in one folder, no label.
+        let older = try ZipWriter(url: shared)
+        for (path, contents) in [("Backup/Documents/a.sav", "old"), ("Backup/Library/HydrogenVM/log", "recording"), ("Backup/.save-only", ""), ("__MACOSX/Backup/._a", "x")] { try older.add(path, data: Data(contents.utf8)) }
+        try older.finish()
+        let unlabelled = try SavePackage.read(shared, for: label.id)
+        check(unlabelled.label == nil && unlabelled.files == 1 && unlabelled.name == "shared", "a backup from an older version can be opened, and the player is told that it has no label")
+        check(try text(SavePackage.add(unlabelled, to: target).backup.url.appendingPathComponent("Documents/a.sav")) == "old", "it becomes a backup as well")
+    }
+
+    // MARK: A save is a stranger's file
+
+    static func strangers() throws {
+        let save = game("careful"), url = top.appendingPathComponent("evil.zip")
+        try put("mine", save.home.appendingPathComponent("Documents/a.sav"))
+        try put("program", save.home.appendingPathComponent("Game.app/Game"))
+        let before = all(top)
+        func zip(_ files: [(String, String)], label json: String? = nil) throws {
+            let zip = try ZipWriter(url: url)
+            if let json { try zip.add("save.json", data: Data(json.utf8)) }
+            for (path, contents) in files { try zip.add(path, data: Data(contents.utf8)) }
+            try zip.finish()
+        }
+        func json(id: String = "com.example.birds", schema: Int = 1, _ more: String = "") -> String {
+            #"{"format":"hydrogenvm-save","schema":\#(schema),"name":"x","created":"2026-01-01T00:00:00Z","game":{"id":"\#(id)","name":"Fish","version":"1"}\#(more)}"#
+        }
+        let good = ("Documents/a.sav", "new")
+        func refused() -> Error? { trouble { try SavePackage.add(SavePackage.read(url, for: "com.example.birds"), to: save) } }
+
+        try zip([good], label: json(id: "com.example.fish"))
+        check(refused() as? SavePackage.Trouble == .otherGame("Fish"), "a save of another game is told by name")
+        try zip([good], label: json(schema: 2))
+        check(refused() as? SavePackage.Trouble == .tooNew, "a newer kind of file too")
+        try zip([good], label: "{}")
+        check(refused() as? SavePackage.Trouble == .noSave, "a label that isn't ours is none")
+        try zip([good], label: #"{"format":"hydrogenvm-save"}"#)
+        check(refused() as? ModError == .damaged, "half a label is damage")
+        for files in [[("readme.txt", "hello")], [("Pictures/a.png", "x"), ("Music/b.mp3", "x")], [(".hidden/a", "x")]] {
+            try zip(files)
+            check(refused() as? SavePackage.Trouble == .noSave, "a .zip without a save is refused (\(files[0].0))")
+        }
+        for path in ["Documents/../../x", "/Documents/x", "Documents//x", "Documents/./x", "Documents\\x", "../x", "SaveBackups/x/Documents/a", "savebackups/x", "Game.app/Game", "game.APP/Info.plist", ".restore-1/x", "Documents/a\0b"] {
+            try zip([good, (path, "bad")], label: json())
+            let error = refused()
+            check(path.hasPrefix(".restore") ? error == nil : error is ModError, "\(path) is refused (\(error.map { "\($0)" } ?? "nothing"))")
+        }
+        for links in [#""Documents/l":"/etc""#, #""Documents/l":"../other""#, #""Documents/l":"SaveBackups""#, #""Documents/l":"Game.app/Game""#, #""../l":"Documents""#, #""SaveBackups/l":"Documents""#,
+                      #""Documents/l":"Documents/l""#, #""Documents/l":"Documents/l/deeper""#, #""Documents/a.sav":"Library/x""#, #""Documents":"Data""#] {
+            try zip([good], label: json(#","links":{\#(links)}"#))
+            check(refused() is ModError, "a link \(links) is refused")
+        }
+        for folder in ["../x", "/x", "Game.app/x", "SaveBackups/x"] {
+            try zip([good], label: json(#","folders":["\#(folder)"]"#))
+            check(refused() is ModError, "a folder \(folder) is refused")
+        }
+        // Two links, one over the other: the second must not be made outside.
+        try zip([good, ("Data/x", "x")], label: json(#","links":{"Library":"Data","Library/l":"Documents"}"#))
+        _ = refused()
+        try zip([good, good], label: json())
+        check(refused() is ModError, "and a file that is there twice")
+        for backup in SaveBackup.all(of: save) { try backup.delete() }
+        try? fm.removeItem(at: url)
+        try? fm.removeItem(at: save.backups)
+        check(all(top) == before, "nothing of all that was written anywhere")
+
+        try zip([good, ("Documents/lib.so", "\u{7F}ELF code"), ("Library/HydrogenVM/code.cache", "x"), ("library/hydrogenvm/code.cache", "x")], label: json())
+        let (backup, leftOut) = try SavePackage.add(SavePackage.read(url, for: "com.example.birds"), to: save)
+        check(leftOut == 1 && all(backup.url).keys.sorted() == [".save-only", "Documents", "Documents/a.sav", "Library"], "program code and the emulator's own files never come along (\(all(backup.url).keys.sorted()))")
+        let damaged = try Data(contentsOf: url)
+        try damaged.prefix(damaged.count / 2).write(to: url)
+        check(refused() is ModError && SaveBackup.all(of: save).count == 1, "half a file is refused")
+    }
+
+    // MARK: Copies in a folder of the player's choice
+
+    static func copies() throws {
+        let main = game("copied"), folder = top.appendingPathComponent("iCloud"), store = BackupCopies(record: top.appendingPathComponent("record.json"))
+        try put("1", main.home.appendingPathComponent("Documents/a.sav"))
+        let players = PlayerSaves(first: main, folder: top.appendingPathComponent("copied/kept/Saves")), anna = try players.add("Anna")
+        try put("a", anna.save.home.appendingPathComponent("Documents/a.sav"))
+        var games: [BackupCopies.Game] { [.init(id: "com.example.birds", name: "Birds: Rio/2", version: "1", saves: players.all.map { ($0.isFirst ? nil : $0.name, $0.save) })] }
+        func files() -> [String] { ModStoreFiles(folder) }
+        func ModStoreFiles(_ folder: URL) -> [String] { all(folder).filter { $0.value != "folder" }.keys.sorted() }
+
+        let mine = try SaveBackup.create(of: main, label: "Before the boss"), automatic = try SaveBackup.automatic(of: main)!, hers = try SaveBackup.create(of: anna.save)
+        check(store.waiting(games, in: "one") == 3, "three backups wait")
+        try put("", top.appendingPathComponent("a file"))
+        check(trouble { try store.copy(games, to: top.appendingPathComponent("a file/no folder"), name: "one") } != nil && store.waiting(games, in: "one") == 3, "a folder out of reach costs nothing")
+        check(try store.copy(games, to: folder, name: "one") == 3 && store.waiting(games, in: "one") == 0, "all are copied once it is there")
+        check(files() == ["Birds- Rio-2/\(mine.url.lastPathComponent).zip", "Birds- Rio-2/\(automatic.url.lastPathComponent).zip", "Birds- Rio-2/Anna/\(hers.url.lastPathComponent).zip"].sorted(), "each game has a folder, and each player (\(files()))")
+        let incoming = try SavePackage.read(folder.appendingPathComponent("Birds- Rio-2/\(mine.url.lastPathComponent).zip"), for: "com.example.birds")
+        check(incoming.name == "Before the boss", "a copy can be opened like any shared save")
+        let once = all(folder)
+        check(try store.copy(games, to: folder, name: "one") == 0 && all(folder) == once, "nothing is copied twice")
+
+        // Automatic ones make room, in the folder too. All else stays.
+        try put("someone's", folder.appendingPathComponent("Birds- Rio-2/Automatic (2020-01-01T00-00-00Z)-AAAAAAAA.zip"))
+        for turn in 0..<7 {
+            try put("turn \(turn), " + String(repeating: "x", count: turn), main.home.appendingPathComponent("Documents/a.sav"))
+            try SaveBackup.automatic(of: main)
+            try store.copy(games, to: folder, name: "one")
+        }
+        check(files().filter { $0.contains("/Automatic") }.count == 6 && files().contains { $0.contains("AAAAAAAA") } && !files().contains { $0.contains(automatic.url.lastPathComponent) },
+              "five automatic copies of this phone are kept, and one that another phone made stays")
+        try mine.delete()
+        try players.delete(anna)
+        try store.copy(games, to: folder, name: "one")
+        check(files().contains { $0.contains(mine.url.lastPathComponent) } && files().contains { $0.contains(hers.url.lastPathComponent) }, "a backup or save that is deleted here stays there")
+        for backup in SaveBackup.all(of: main) { try backup.delete() }
+        try store.copy(games, to: folder, name: "one")
+        try store.copy([], to: folder, name: "one")
+        check(files().filter { $0.contains("/Automatic") }.count == 6, "also when all are, or the whole game")
+
+        try SaveBackup.create(of: main)
+        check(try store.copy(games, to: folder, name: "one") == 1 && store.waiting(games, in: "two") == 1, "a folder that is chosen later has nothing yet")
+        check(try store.copy(games, to: top.appendingPathComponent("stick"), name: "two") == 1 && ModStoreFiles(top.appendingPathComponent("stick")).count == 1, "and gets everything")
+        check(BackupCopies.fileName(" ..") == "Game" && BackupCopies.fileName("a:b/c\nd.") == "a-b-c-d", "names fit any file system")
+    }
+}

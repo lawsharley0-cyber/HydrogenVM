@@ -311,6 +311,7 @@ id tc_detailLabel(Ctx& x, id self, SEL) {
         rt(x).send(x.cpu, d.detailTextLabel, "setOpaque:", {0});
         rt(x).send(x.cpu, d.detailTextLabel, "setFont:", {systemFont(x, 14, false)});
         rt(x).send(x.cpu, d.detailTextLabel, "setTextColor:", {makeUIColor(x, {0.5f, 0.5f, 0.55f, 1})});
+        if (d.style == 1 /* Value1 */) rt(x).send(x.cpu, d.detailTextLabel, "setTextAlignment:", {2 /* right */});
         rt(x).send(x.cpu, d.contentView, "addSubview:", {d.detailTextLabel});
     }
     return d.detailTextLabel;

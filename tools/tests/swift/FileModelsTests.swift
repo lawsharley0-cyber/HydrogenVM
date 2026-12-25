@@ -330,7 +330,7 @@ struct FileModelsTests {
         func importData(_ text: String, also: URL? = nil) throws {
             try Data(text.utf8).write(to: imported)
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: imported.path)   // it keeps the date of the download
-            try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played) { also }
+            try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played) { also.map { [.init(home: $0)] } ?? [] }
         }
         func dataIn(_ home: URL) -> String? { try? String(contentsOf: home.appendingPathComponent(data), encoding: .utf8) }
         try importData("version 1", also: copy)
@@ -353,7 +353,7 @@ struct FileModelsTests {
             DispatchQueue.concurrentPerform(iterations: 2) {
                 let file = root.appendingPathComponent("import-\($0).obb")
                 try? Data("turn \(turn), import \($0)".utf8).write(to: file)
-                if (try? SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh) { freshCopy }) != nil { done.signal() }
+                if (try? SaveSnapshotStore.importGameData(file, to: "com.x/main.obb", home: fresh) { [.init(home: freshCopy)] }) != nil { done.signal() }
             }
             check((0..<2).allSatisfy { _ in done.wait(timeout: .now()) == .success }, "two imports at the same time both work (turn \(turn))")
             check(dataIn(fresh)?.hasPrefix("turn \(turn), import ") == true && dataIn(fresh) == dataIn(freshCopy), "and come one after the other (turn \(turn))")
@@ -391,7 +391,7 @@ struct FileModelsTests {
         try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: played) {
             DispatchQueue.global().async { if !SaveSnapshotStore.working.try() { waited.signal() } else { SaveSnapshotStore.working.unlock() } }
             check(waited.wait(timeout: .now() + 5) == .success, "nothing starts over between looking for the copy and importing")
-            return copy
+            return [.init(home: copy)]
         }
         check(dataIn(played) == "version 3" && dataIn(copy) == "version 3", "an import reaches the copy that the game has now")
         // A folder of that name is in the way in the game with mods.
@@ -400,7 +400,7 @@ struct FileModelsTests {
         try fm.createDirectory(at: taken.appendingPathComponent("its own"), withIntermediateDirectories: true)
         func onlyWithoutMods(_ body: () throws -> Void) -> Bool {
             do { try body(); return false } catch {
-                guard let trouble = error as? SaveSnapshotStore.NotWithMods else { return false }
+                guard let trouble = error as? SaveSnapshotStore.NotEverywhere else { return false }
                 return trouble.localizedDescription.hasPrefix("The game has this data now, but the game with mods couldn't get it.") && trouble.localizedDescription.contains(trouble.reason.localizedDescription)
             }
         }
