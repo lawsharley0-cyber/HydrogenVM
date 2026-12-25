@@ -39,6 +39,7 @@ struct PlaySettingsTests {
         check(now().musicLevel == 1 && now().effectLevel == 0, "a level stays between silent and full")
         set("loud", .musicLevel); set(Double.nan, .effectLevel)
         check(now().musicLevel == 1 && now().effectLevel == 1, "something else there is no level")
+        set(0.5, .musicLevel); set(0.5, .effectLevel)
         PlaySettings.forget(id, defaults: defaults)
         check(now() == PlaySettings.Choice(), "a game that was deleted and comes back starts like a new one")
         check(Set(PlaySettings.Name.allCases.map { PlaySettings.key($0, id) }).count == PlaySettings.Name.allCases.count, "no two choices share a place")
@@ -96,6 +97,8 @@ struct PlaySettingsTests {
             check(BuzzPattern(milliseconds: pattern, repeatFrom: from).again.isEmpty, "\(pattern) from \(from) never goes on for ever")
         }
         check(BuzzPattern(milliseconds: [0, 50], repeatFrom: 9).once == [buzz(0, 0.05)], "a place that isn't there: it plays once")
+        check(BuzzPattern(milliseconds: [0, 0, 10, 20], repeatFrom: -1).once == [buzz(0.01, 0.02)], "no buzz without a length")
+        check(BuzzPattern(milliseconds: [.max, .max, .max, 10], repeatFrom: -1).once.count == 2, "numbers that no phone can count to")
         check(BuzzPattern(milliseconds: [-5, 90_000], repeatFrom: -1).once == [buzz(0, BuzzPattern.longest)], "no longer than the phone can")
     }
 
@@ -103,7 +106,7 @@ struct PlaySettingsTests {
         let utc = calendar("UTC")
         func day(_ occasion: GameDate.Occasion, _ year: Int) -> String { let day = occasion.day(in: year); return "\(day.month)-\(day.day)" }
         // From the church's and the government's lists.
-        for (year, easter, thanks) in [(2010, "4-4", "11-25"), (2012, "4-8", "11-22"), (2024, "3-31", "11-28"), (2026, "4-5", "11-26"), (2027, "3-28", "11-25")] {
+        for (year, easter, thanks) in [(1954, "4-18", "11-25"), (2010, "4-4", "11-25"), (2012, "4-8", "11-22"), (2024, "3-31", "11-28"), (2026, "4-5", "11-26"), (2027, "3-28", "11-25")] {
             check(day(.easter, year) == easter, "Easter \(year)")
             check(day(.thanksgiving, year) == thanks, "Thanksgiving \(year)")
         }

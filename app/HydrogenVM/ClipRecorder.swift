@@ -22,6 +22,8 @@ final class ClipRecorder {
     private(set) var state = State.off
     @ObservationIgnored private var clip: URL?
     @ObservationIgnored private var asked = false
+    /// The file iOS is writing for the controls that are open now; nil once they are closed.
+    @ObservationIgnored private var wanted: URL?
 
     /// iOS asks the player for permission the first time.
     func start() {
@@ -42,7 +44,8 @@ final class ClipRecorder {
     func stop() {
         guard asked else { return }
         asked = false
-        drop()
+        wanted = nil
+        if state != .saving { drop() }   // else it goes when it is in Photos
         state = .off
         RPScreenRecorder.shared().stopClipBuffering { @Sendable _ in }
     }
@@ -50,13 +53,14 @@ final class ClipRecorder {
     /// The controls opened.
     func putAside() {
         guard asked, state == .recording else { return }
+        // An export that is still under way from the last time shows another moment, and is deleted when it is done.
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Clip-\(UUID().uuidString).mp4")
         state = .preparing
+        wanted = url
         RPScreenRecorder.shared().exportClip(to: url, duration: Self.seconds) { @Sendable [weak self] error in
             let trouble = error?.localizedDescription
             Task { @MainActor in
-                // The controls may have closed again.
-                guard let self, self.state == .preparing else { try? FileManager.default.removeItem(at: url); return }
+                guard let self, self.wanted == url else { try? FileManager.default.removeItem(at: url); return }
                 if let trouble { self.state = .failed(trouble); return }
                 self.clip = url
                 self.state = .ready
@@ -66,6 +70,7 @@ final class ClipRecorder {
 
     /// The controls closed.
     func letGo() {
+        wanted = nil
         guard asked, state != .saving else { return }
         drop()
         state = .recording
@@ -85,6 +90,7 @@ final class ClipRecorder {
                 state = .saved
             } catch { state = .failed(error.localizedDescription) }
             drop()
+            if wanted == nil { state = asked ? .recording : .off }   // the controls have closed meanwhile
         }
     }
 

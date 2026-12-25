@@ -373,6 +373,17 @@ struct PlayerTests {
                         check(abs(shape - guest.height / guest.width) < 0.001, "\(what): the picture keeps its shape")
                         check(near(phone.screen.midX, phone.body.midX) && near(phone.screen.midY, phone.body.midY), "\(what): the screen is in the middle")
                         check(phone.button.width == phone.button.height && phone.button.width >= 44, "\(what): the button is round, and large enough for a thumb")
+                        // Upright, the earpiece is above the screen and the button below; turned, on the sides that belong to that.
+                        let up: (CGRect) -> CGFloat = switch held {
+                            case .portrait: { -$0.midY }
+                            case .upsideDown: { $0.midY }
+                            case .landscapeRight: { -$0.midX }
+                            case .landscapeLeft: { $0.midX }
+                        }
+                        check(up(phone.earpiece) > up(phone.screen) && up(phone.screen) > up(phone.button), "\(what): the earpiece is at the top")
+                        let tallness = max(phone.body.width, phone.body.height) / min(phone.body.width, phone.body.height)
+                        check(guest == pad || (tallness > 1.7 && tallness < (guest == tall ? 2.2 : 2.05)), "\(what): it has the shape of a phone, not \(tallness)")
+                        check([phone.screen.minX, phone.screen.minY].allSatisfy { abs(($0 * scale).rounded() - $0 * scale) < 0.001 } || held != .portrait, "\(what): the picture starts on a pixel")
                         let points = min(phone.screen.width, phone.screen.height) * scale / guest.width
                         check(phone.pixelsPerPoint == 0 || abs(points - CGFloat(phone.pixelsPerPoint)) < 0.0001, "\(what): the grid is even")
                         check((phone.pixelsPerPoint == 0) == (guest == pad || (name == "SE" && guest == tall)), "\(what): there is one wherever it fits")
