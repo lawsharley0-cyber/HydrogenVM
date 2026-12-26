@@ -1239,7 +1239,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     if (p && _core->ready) RT::HostGL::keepNextFrame(*p);
 }
 
-- (CGImageRef)newStillPictureWithOverlay:(CGImageRef)overlay longSide:(NSInteger)longSide {
+- (CGImageRef)newStillPictureWithOverlay:(CGImageRef)overlay orientation:(NSInteger)orientation longSide:(NSInteger)longSide {
     std::shared_ptr<RT::Process> p;
     { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }
     if (!p || !_core->ready) return nil;
@@ -1256,7 +1256,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         else if (data.length == w * h * 4) over = {int(w), int(h), std::vector<uint8_t>(bytes, bytes + data.length), false};
     }
     const CGSize screen = self.screenSize;
-    RT::Pixels picture = RT::stillPicture(drawn, unit, over, float(screen.width), float(screen.height), int(self.interfaceOrientation), int(longSide));
+    RT::Pixels picture = RT::stillPicture(drawn, unit, over, float(screen.width), float(screen.height), int(orientation), int(longSide));
     if (picture.empty()) return nil;
     return newImage(picture);
 }

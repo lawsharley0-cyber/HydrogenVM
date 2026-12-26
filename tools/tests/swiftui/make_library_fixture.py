@@ -128,6 +128,8 @@ def main(documents):
         {"game": f"test.hydrogenvm.{game}", "title": title, "seconds": minutes * 60,
          "start": (noon - timedelta(days=days)).timestamp() - datetime(2001, 1, 1, tzinfo=timezone.utc).timestamp()}
         for game, title, days, minutes in visits]}))
+    # And one from before that the app couldn't read, as it puts it aside.
+    (kept.parents[1] / "play-diary.json.unreadable").write_text("not a diary")
 
 
 if __name__ == "__main__":

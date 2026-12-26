@@ -29,6 +29,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <map>
@@ -2668,12 +2669,16 @@ int runFullSubsystemTests() {
                       ::getsockname(srv, reinterpret_cast<sockaddr*>(&sa), &sl) == 0;
             std::string serverGot, serverVersion;
             // A TLS 1.3 server sends tickets by itself, before the game has asked anything. The game asks when the bridge has read
-            // them (nothing waits at its end any more, says Linux): the bridge must not wait for more of them.
+            // them: all that the server wrote has come across, and then nothing waits at the bridge's end any more, says Linux.
+            // The bridge must not wait for more of them.
             std::atomic<bool> ticketsRead{false};
             const auto waitForTickets = [&ticketsRead](int served) {
                 sockaddr_in peer{}; socklen_t size = sizeof peer;
                 if (::getpeername(served, reinterpret_cast<sockaddr*>(&peer), &size) != 0) return;
                 for (int i = 0; i < 2000 && !ticketsRead; ++i) {
+                    int onTheWay = 0;
+                    if (::ioctl(served, TIOCOUTQ, &onTheWay) != 0) return;
+                    if (onTheWay) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
                     std::ifstream sockets("/proc/thread-self/net/tcp");
                     std::string line;
                     while (std::getline(sockets, line)) {

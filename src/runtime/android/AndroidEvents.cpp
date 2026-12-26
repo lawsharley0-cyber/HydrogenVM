@@ -160,10 +160,8 @@ Entry entryFor(Process& p, int fd) {
     const auto it = state.entries.find(fd);
     return it == state.entries.end() ? Entry{} : it->second;
 }
-void duplicate(Process& p, int from, int to) {
+void duplicate(Descriptors& state, int from, int to) {   // caller holds state.mu
     if (from == to) return;
-    auto& state = p.service<Descriptors>();
-    std::lock_guard lock(state.mu);
     auto it = state.entries.find(from);
     if (it == state.entries.end()) state.entries.erase(to);
     else {
@@ -200,13 +198,18 @@ int32_t a_close(Ctx& x, int fd) {
     return int32_t(callIos(x, "_close", {uint32_t(fd)}));
 }
 int32_t a_dup(Ctx& x, int fd) {
+    auto& state = x.proc.service<Descriptors>();
+    std::lock_guard lock(state.mu);
     const auto result = int32_t(callIos(x, "_dup", {uint32_t(fd)}));
-    if (result >= 0) duplicate(x.proc, fd, result);
+    if (result >= 0) duplicate(state, fd, result);
     return result;
 }
 int32_t a_dup2(Ctx& x, int from, int to) {
+    // All at once: nobody may find the old timer under a number that is another one's already.
+    auto& state = x.proc.service<Descriptors>();
+    std::lock_guard lock(state.mu);
     const auto result = int32_t(callIos(x, "_dup2", {uint32_t(from), uint32_t(to)}));
-    if (result > 2) duplicate(x.proc, from, to);
+    if (result > 2) duplicate(state, from, to);
     return result;
 }
 #ifdef __linux__
@@ -667,9 +670,11 @@ int pollDescriptor(Process& p, int fd, int events) {
 }
 int32_t androidFcntl(Ctx& x, int fd, int cmd, uint32_t arg) {
     if (cmd == 0 || cmd == 1030) {
+        auto& state = x.proc.service<Descriptors>();
+        std::lock_guard lock(state.mu);
         const int copy = ::fcntl(fd, cmd == 0 ? F_DUPFD : F_DUPFD_CLOEXEC, int(arg));
         if (copy < 0) return failHost<int32_t>(x);
-        duplicate(x.proc, fd, copy);
+        duplicate(state, fd, copy);
         duplicateNetworkSocket(x.proc, fd, copy);
         return copy;
     }

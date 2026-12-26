@@ -207,11 +207,27 @@ final class PlayerUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(NSPredicate(format: "NOT label BEGINSWITH 'Don'")).firstMatch
         if allow.waitForExistence(timeout: 5) { allow.tap() }
         wait(app.buttons["photo-save"], label: "Saved")
+        // Another look is another photo: it isn't saved yet, and can't be before it is there.
+        let outgoing = app.staticTexts["probe-outgoing"]   // "0 of 1": none now, one so far
+        wait(outgoing, until: "label BEGINSWITH %@", "0 of ")
+        let before = outgoing.label
         app.buttons["photo-look-vivid"].tap()
-        wait(app.buttons["photo-save"], label: "Save")   // this one isn't saved yet
+        XCTAssertFalse(app.buttons["photo-save"].isEnabled, "This look isn't on the picture yet.")
+        XCTAssertFalse(app.buttons["photo-share"].isEnabled)
+        wait(app.buttons["photo-save"], until: "label == %@ AND isEnabled == true", "Save")
         app.buttons["photo-share"].tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
         keepPicture(of: app, "Sharing a photo")
+        // iOS's own sheet, by its button or with a swipe: what was made for it goes with it.
+        let sheet = app.otherElements["ActivityListView"]
+        for _ in 0..<4 where sheet.exists {
+            let close = app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch
+            if close.exists, close.isHittable { close.tap() } else { sheet.swipeDown(velocity: .fast) }
+            _ = sheet.waitForNonExistence(timeout: 3)
+        }
+        XCTAssertFalse(sheet.exists)
+        wait(outgoing, until: "label BEGINSWITH %@", "0 of ")
+        XCTAssertNotEqual(outgoing.label, before, "There was one more.")
         app.terminate()
     }
 

@@ -333,8 +333,9 @@ final class RunModel {
         Task {
             for _ in 0..<(asPhoto ? 50 : 12) {   // a game that was paused takes a moment to draw again
                 try? await Task.sleep(for: .milliseconds(20))
-                guard let picture = session.newStillPicture(withOverlay: overlay, longSide: asPhoto ? 4096 : Self.pictureSide) else { continue }
-                if asPhoto, hasControls { moment = (Still(image: picture), GuestOrientation(rawValue: session.interfaceOrientation) ?? orientation) }
+                let told = GuestOrientation(rawValue: session.interfaceOrientation) ?? orientation   // once: the game may turn at any time
+                guard let picture = session.newStillPicture(withOverlay: overlay, orientation: told.rawValue, longSide: asPhoto ? 4096 : Self.pictureSide) else { continue }
+                if asPhoto, hasControls { moment = (Still(image: picture), told) }
                 // A save that is being deleted would come back as a folder with only this in it.
                 guard PlayerSaves.started(save) else { break }
                 // Waited for: the page behind the game looks at the picture as soon as the game has ended.

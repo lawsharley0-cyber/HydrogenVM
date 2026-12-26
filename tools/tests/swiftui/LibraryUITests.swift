@@ -474,14 +474,23 @@ final class LibraryUITests: XCTestCase {
         app.buttons["library-diary"].tap()
         XCTAssertTrue(anything("in the last 7 days").waitForExistence(timeout: 5))
         shot("Dark play diary")
-        // This test is the last one of all, so the diary can go.
+        // This test is the last one of all, so the diary can go: first each game, and then what couldn't be read.
+        for game in ["skyracer", "blockquest"] {
+            let row = app.descendants(matching: .any)["diary-game-test.hydrogenvm.\(game)"].firstMatch
+            scroll(to: row)
+            row.swipeLeft()
+            let forget = app.buttons["Forget"].firstMatch
+            if forget.waitForExistence(timeout: 3) { forget.tap() }   // a long swipe does it by itself
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(anything("Nothing here yet").waitForExistence(timeout: 5))
         let clear = app.buttons["diary-clear"]
         scroll(to: clear)
+        XCTAssertTrue(clear.exists, "There is still one that can't be read.")
         clear.tap()
         XCTAssertTrue(app.alerts["Clear the diary?"].waitForExistence(timeout: 5))
         app.alerts.buttons["Clear It"].tap()
-        XCTAssertTrue(anything("Nothing here yet").waitForExistence(timeout: 5))
-        XCTAssertFalse(clear.exists, "Nothing is left to clear.")
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5), "Nothing is left to clear.")
     }
 
     // MARK: Helpers

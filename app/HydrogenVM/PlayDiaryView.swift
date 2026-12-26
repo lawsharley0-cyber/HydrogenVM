@@ -146,10 +146,11 @@ private struct DayBar: View {
                 .fill(Gloss.link)
                 .frame(width: 22, height: day.seconds > 0 ? max(Self.height * part, 3) : 0)
                 .overlay(alignment: .top) {
-                    // Above the bar, and wider than it: the days stay the same distance apart.
+                    // Above the bar, and wider than it: the days stay the same distance apart. It takes no height, and what is in
+                    // it stands on its bottom: on the bar's upper end.
                     if isShown {
                         Text(PlayDiary.text(day.seconds)).font(.caption.weight(.semibold)).foregroundStyle(Gloss.ink).fixedSize()
-                            .alignmentGuide(.top) { $0[.bottom] + 3 }
+                            .padding(.bottom, 3).frame(height: 0, alignment: .bottom)
                     }
                 }
                 .frame(maxWidth: .infinity)

@@ -233,9 +233,9 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 @property (nonatomic, readonly) BOOL otherMusicPlays;
 /// Has the next frame that the graphics chip draws copied, for `stillPicture`. That frame takes a little longer.
 - (void)keepNextFrame;
-/// The game as it was then, upright, with `overlay` (the last onFrame image) over it; `longSide` pixels at most. nil: no
-/// frame was copied since the last time, or there is nothing to see on it.
-- (nullable CGImageRef)newStillPictureWithOverlay:(nullable CGImageRef)overlay longSide:(NSInteger)longSide CF_RETURNS_RETAINED;
+/// The game as it was then, upright for `orientation` (a guest UIInterfaceOrientation), with `overlay` (the last onFrame
+/// image) over it; `longSide` pixels at most. nil: no frame was copied since the last time, or there is nothing to see on it.
+- (nullable CGImageRef)newStillPictureWithOverlay:(nullable CGImageRef)overlay orientation:(NSInteger)orientation longSide:(NSInteger)longSide CF_RETURNS_RETAINED;
 @property (nonatomic, copy, nullable) void (^onLog)(NSString *line, HVMLogLevel level);
 /// exitCode is the guest's exit status; crashReport is non-nil when it crashed (or failed to load).
 @property (nonatomic, copy, nullable) void (^onExit)(NSInteger exitCode, NSString *_Nullable crashReport);

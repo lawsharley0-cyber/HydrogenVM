@@ -561,6 +561,40 @@ void timersOfAnAndroidGame(const Check& check) {
     g.p.defineData("_read", reads);
     check(next == closed && near(left(next)), "speed: a timer has nothing to do with the one that had its number before");
 
+    // The same with dup2, in the moment when the phone knows of the change already: `old` went off before the speed changed, so
+    // it is still to be set for the new one after it was read.
+    g.p.setSpeed(1);
+    const uint32_t keeps = timer(), old = timer();
+    set(keeps, 50, 100);
+    set(old, 0, 0.001);
+    phoneSleeps(0.02);
+    g.p.setSpeed(2);
+    const uint32_t dups = g.symbol("_dup2");
+    std::atomic<bool> wasRead{false}, replaced{false}, done{false};
+    const auto waitFor = [](const std::atomic<bool>& what, double seconds) { for (const double until = phoneNow() + seconds; !what && phoneNow() < until;) phoneSleeps(0.001); };
+    g.p.defineFunction("_read", [&](Ctx& x) {
+        x.cpu.r[0] = uint32_t(::read(int(x.cpu.r[0]), g.p.mem().host(x.cpu.r[1]), 8));
+        wasRead = true;
+        waitFor(replaced, 2);
+    });
+    g.p.defineFunction("_dup2", [&](Ctx& x) {
+        const int from = int(x.cpu.r[0]), to = int(x.cpu.r[1]);
+        x.cpu.r[0] = uint32_t(::dup2(from, to));
+        replaced = true;
+        waitFor(done, 0.2);   // the other thread gets on, or waits for this one
+    });
+    CPU::Cpu reader;
+    reader.r[CPU::kSP] = g.p.heap().allocZeroed(65536) + 65536 - 256;
+    const uint32_t readAt = g.symbol("android:read");
+    uint64_t got = 0;
+    std::thread other([&] { got = g.p.callGuest(reader, readAt, {old, g.out + 48, 8}); done = true; });
+    waitFor(wasRead, 2);
+    const uint32_t now = uint32_t(g.call("android:dup2", {keeps, old}));
+    other.join();
+    g.p.defineData("_read", reads);
+    g.p.defineData("_dup2", dups);
+    check(uint32_t(got) == 8 && replaced && now == old && near(left(keeps)) && near(left(old)), "speed: nor with the one that dup2 has replaced");
+
     // The first time out of many, at about the moment when the speed changes, each time a little earlier or later. What gets
     // lost there would come back 1000 seconds later.
     int lost = 0;
