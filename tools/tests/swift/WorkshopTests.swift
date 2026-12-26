@@ -341,6 +341,19 @@ struct WorkshopTests {
         try store.rebuild()
         check(played("sea.png") == nil && played("sheet.png") == "green,dog,blue", "a picture that the game doesn't have any more doesn't come back")
 
+        // A sheet that was all the player's own gets a figure of the game back: from now on it is one for this version.
+        try install(["Info.plist": about("2.0"), "sheet.png": "red,blue"])
+        try workshop.change([Exhibit.Place(path: "sheet.png", bytes: 8)], make: put("cat,dog"))
+        try install(["Info.plist": about("2.1"), "sheet.png": "pink,blue"])
+        try workshop.undo([red]) { mine, games, _ in Data((fm.text(games)!.prefix(4) + fm.text(mine)!.dropFirst(3)).utf8) }
+        check(played("sheet.png") == "pink,dog", "a figure of the new version is back on the player's sheet")
+        // While it has such a figure, it stays known as that version's, also when the game's files were edited meanwhile.
+        try install(["sheet.png": "edited by hand"])
+        try workshop.change([Exhibit.Place(path: "sheet.png", figure: Figure(name: "blue", x: 9, y: 0, width: 9, height: 9), bytes: 8)], make: put("pink,fox"))
+        try install(["Info.plist": about("2.2"), "sheet.png": "pink,blue"])
+        try store.rebuild()
+        check(played("sheet.png") == "pink,fox" && workshop.changes.has(Exhibit.Place(path: "sheet.png", bytes: 8)), "and stays there with the next version, which has the same sheet")
+
         // A remix is all of the game's art, and made again in a moment.
         var museum = GameMuseum()
         museum.exhibits = [.picture: [Exhibit(kind: .picture, title: "sky", places: [sky])]]
@@ -362,8 +375,13 @@ struct WorkshopTests {
         let stray = packages.appendingPathComponent("stray")
         try fm.all.createDirectory(at: stray, withIntermediateDirectories: true)
         try Data("a photo".utf8).write(to: stray.appendingPathComponent("sky.png"))
+        let half = store.folder.appendingPathComponent(".making")
+        try fm.all.createDirectory(at: half.appendingPathComponent("x"), withIntermediateDirectories: true)
         store.removeOldCopies()
         check(there() == [store.mods[0].id], "a photo that no list names is deleted when a game starts")
+        check(!fm.all.fileExists(atPath: half.path), "and what was still being put together")
+        try workshop.change([sky]) { _, _ in store.removeOldCopies(); return Data("me".utf8) }
+        check(fm.text(store.package(store.mods[0]).appendingPathComponent("sky.png")) == "me", "but not while it is")
 
         let kept = try Data(contentsOf: list)
         try Data("{".utf8).write(to: list)

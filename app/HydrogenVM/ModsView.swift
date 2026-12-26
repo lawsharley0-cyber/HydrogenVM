@@ -163,7 +163,7 @@ private struct ModRow: View {
                     Text(mod.info.name).foregroundStyle(Gloss.ink).lineLimit(2)
                     Text(detail).font(.footnote).foregroundStyle(Gloss.inkSoft)
                     if model.outgrown.contains(mod.id) {
-                        Text("Some of it doesn't fit the updated game and is left out. You can put it in again in the museum.").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                        Text("Some of it doesn't fit the updated game and is left out. You can put it in again in the museum; your next change there removes the old one for good.").font(.footnote).foregroundStyle(Gloss.inkSoft)
                     }
                 }
             }

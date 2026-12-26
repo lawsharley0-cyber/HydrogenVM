@@ -147,7 +147,9 @@ struct Workshop: Sendable {
             mod.gamesOwn = gamesOwn.isEmpty ? nil : gamesOwn
             mod.madeWith = GameFolder.version(of: store.bundle)
             mod.originals = Dictionary(uniqueKeysWithValues: changes.keys.compactMap { path in
-                (old?.originals?[path] ?? ModStore.mark(store.bundle.appendingPathComponent(path))).map { (path, $0) }
+                // Of the version that the game's part of the file is from. There was none on it before? Then it is this one.
+                let kept = old?.gamesOwn?[path] == nil ? nil : old?.originals?[path]
+                return (kept ?? ModStore.mark(store.bundle.appendingPathComponent(path))).map { (path, $0) }
             })
             return mod
         }

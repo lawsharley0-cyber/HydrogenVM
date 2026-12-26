@@ -180,13 +180,14 @@ struct ModStore: Sendable {
 
     /// One mod at a time is made in the app, from reading what is there to the list naming the new one.
     private static let making = NSLock()
+    private var workplace: URL { folder.appendingPathComponent(".making", isDirectory: true) }
 
     /// A mod made in the app: `fill` puts its files into a folder, which starts with those of the mod whose place it takes
     /// (nil: none yet) and answers what the list should say about it, or nil when nothing is left of it. Then it is on.
     /// Nothing changes when this throws. `goOn`: whether the player still wants it, asked until the list names it.
     func make(replacing old: (Mod) -> Bool, atTop: Bool, goOn: () -> Bool = { true }, fill: (URL, Mod?) throws -> Mod?) throws {
         try Self.making.withLock {
-            let fm = FileManager.default, id = UUID().uuidString, workplace = folder.appendingPathComponent(".making", isDirectory: true)
+            let fm = FileManager.default, id = UUID().uuidString, workplace = workplace
             try? fm.removeItem(at: workplace)   // left by an app that was closed meanwhile
             defer { try? fm.removeItem(at: workplace) }
             let making = workplace.appendingPathComponent(id, isDirectory: true), before = mods.first(where: old)
@@ -368,6 +369,10 @@ struct ModStore: Sendable {
     func removeOldCopies() {
         guard Self.changing.try() else { return }   // a change is being made, and does this too
         defer { Self.changing.unlock() }
+        if Self.making.try() {
+            try? FileManager.default.removeItem(at: workplace)
+            Self.making.unlock()
+        }
         if let list = try? readToChange() { removeAll(but: list) }
     }
 
