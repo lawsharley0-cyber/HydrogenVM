@@ -183,6 +183,70 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         check(!read(png) && !read(twice) && asked == 0, "a PNG that says it is 16384 x 16384 isn't unpacked");
         setPlatformImageDecoder({});
     }
+    // ---- And neither is more unpacked than the size asks for, nor room made for what the file can't hold. A PNG by hand,
+    // every pixel its own place, whole or in the seven passes of an interlaced one, and with zeros after the picture.
+    {
+        const auto made = [](uint32_t w, uint32_t h, bool passes, size_t more, uint32_t saysW = 0) {
+            const auto be = [](Bytes& b, uint32_t v) { for (int i = 3; i >= 0; --i) b.push_back(uint8_t(v >> (8 * i))); };
+            Bytes rows, file{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}, head;
+            const auto pass = [&](uint32_t x0, uint32_t y0, uint32_t dx, uint32_t dy) {
+                for (uint32_t y = y0; y < h && x0 < w; y += dy) {
+                    rows.push_back(0);
+                    for (uint32_t x = x0; x < w; x += dx) rows.insert(rows.end(), {uint8_t(x), uint8_t(y), 7, 255});
+                }
+            };
+            if (!passes) pass(0, 0, 1, 1);
+            else { pass(0, 0, 8, 8); pass(4, 0, 8, 8); pass(0, 4, 4, 8); pass(2, 0, 4, 4); pass(0, 2, 2, 4); pass(1, 0, 2, 2); pass(0, 1, 1, 2); }
+            Bytes packed(1 << 20);
+            z_stream z{};
+            deflateInit(&z, 1);
+            z.next_out = packed.data(); z.avail_out = uInt(packed.size());
+            z.next_in = rows.data(); z.avail_in = uInt(rows.size());
+            deflate(&z, Z_NO_FLUSH);
+            Bytes zeros(1 << 20);
+            for (; more; more -= zeros.size()) { z.next_in = zeros.data(); z.avail_in = uInt(zeros.size()); deflate(&z, Z_NO_FLUSH); }
+            const bool ended = deflate(&z, Z_FINISH) == Z_STREAM_END;
+            packed.resize(ended ? packed.size() - z.avail_out : 0);
+            deflateEnd(&z);
+            const auto chunk = [&](const char* type, const Bytes& body) {
+                be(file, uint32_t(body.size()));
+                file.insert(file.end(), type, type + 4);
+                file.insert(file.end(), body.begin(), body.end());
+                be(file, 0);
+            };
+            be(head, saysW ? saysW : w); be(head, saysW ? saysW : h);
+            head.insert(head.end(), {8, 6, 0, 0, uint8_t(passes)});
+            chunk("IHDR", head); chunk("IDAT", packed); chunk("IEND", {});
+            return file;
+        };
+        const auto right = [](const ImagePtr& p, int w, int h) {
+            bool all = p && p->width == w && p->height == h;
+            for (int y = 0; all && y < h; ++y) for (int x = 0; x < w; ++x) all = all && at(*p, x, y) == Rgba{x, y, 7, 255};
+            return all;
+        };
+        bool all = true;
+        for (uint32_t w = 1; w <= 9; ++w) for (uint32_t h = 1; h <= 9; ++h) for (const bool passes : {false, true}) {
+            const Bytes file = made(w, h, passes, 0);
+            all = all && right(decodePng(file.data(), file.size()), int(w), int(h));
+        }
+        check(all, "PNGs of every small size, interlaced or not");
+        // The most memory at one time since it was last asked, in KB. Linux keeps the books.
+        const auto most = [](bool startOver) -> long {
+            if (startOver) { FILE* f = std::fopen("/proc/self/clear_refs", "w"); if (!f) return -1; std::fputs("5", f); if (std::fclose(f)) return -1; }
+            long kb = -1;
+            char line[128];
+            if (FILE* f = std::fopen("/proc/self/status", "r")) { while (std::fgets(line, sizeof line, f)) if (std::sscanf(line, "VmHWM: %ld", &kb) == 1) break; std::fclose(f); }
+            return kb;
+        };
+        const auto costs = [&](const Bytes& file, ImagePtr& p) { const long before = most(true); p = decodePng(file.data(), file.size()); return before < 0 ? 0 : most(false) - before; };
+        ImagePtr p;
+        for (const bool passes : {false, true}) {
+            const long kb = costs(made(3, 2, passes, size_t(128) << 20), p);
+            check(right(p, 3, 2) && kb < 16 << 10, passes ? "nor for an interlaced one" : "a small PNG with 128 MB behind its picture takes no memory for them");
+        }
+        const long kb = costs(made(3, 2, false, 0, 16384), p);
+        check(!p && kb < 16 << 10, "nor does one that says it is 16384 x 16384 and has six pixels");
+    }
     // ---- Compressed textures are read, and never written.
     {
         // A block of ETC1 with both halves the same grey: base 4 bits a colour (8, 8, 8), smallest steps.
