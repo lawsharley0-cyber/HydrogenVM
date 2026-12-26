@@ -14,7 +14,10 @@
 #include "runtime/Process.hpp"
 #include "runtime/compat/Profiles.hpp"
 #include "runtime/audio/Audio.hpp"
+#include "runtime/audio/SoundFile.hpp"
+#include "runtime/gl/Finish.hpp"
 #include "runtime/gl/HostGL.hpp"
+#include "runtime/graphics/ArtFile.hpp"
 #include "runtime/graphics/Graphics.hpp"
 #include "runtime/Trophies.hpp"
 #include "runtime/uikit/UIKit.hpp"
@@ -31,6 +34,33 @@
 namespace RT = Hydrogen::Runtime;
 namespace G = Hydrogen::Graphics;
 
+// An image of the picture's own, to be released by the caller.
+static CGImageRef newImage(const RT::Pixels &picture) {
+    NSData *data = [NSData dataWithBytes:picture.rgba.data() length:picture.rgba.size()];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(size_t(picture.width), size_t(picture.height), 8, 32, size_t(picture.width) * 4, colors,
+                                     kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big, provider, nullptr, true, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(provider);
+    return image;
+}
+// Whatever the image is made of, over black. Empty if it is too large to be a game's picture.
+static RT::Pixels pixelsOf(CGImageRef image) {
+    RT::Pixels p;
+    const size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    if (!w || !h || w > 4096 || h > 4096) return p;
+    p.width = int(w);
+    p.height = int(h);
+    p.rgba.assign(w * h * 4, 0);
+    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(p.rgba.data(), w, h, 8, w * 4, colors, uint32_t(kCGImageAlphaNoneSkipLast) | uint32_t(kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colors);
+    if (!context) return {};
+    CGContextDrawImage(context, CGRectMake(0, 0, CGFloat(w), CGFloat(h)), image);
+    CGContextRelease(context);
+    return p;
+}
 static NSString *str(const std::string &s) {
     return [[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSUTF8StringEncoding]
         ?: [[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSISOLatin1StringEncoding] ?: @"";
@@ -300,6 +330,37 @@ struct CoreTextBackend final : G::TextBackend {
     }
 };
 
+// An image's pixels, with its colours multiplied by how much each covers.
+G::ImagePtr imageOf(CGImageRef cg) {
+    auto img = std::make_shared<G::Image>();
+    img->width = int(CGImageGetWidth(cg));
+    img->height = int(CGImageGetHeight(cg));
+    img->rgba.assign(size_t(img->width) * size_t(img->height) * 4, 0);
+    const CGImageAlphaInfo ai = CGImageGetAlphaInfo(cg);
+    img->opaque = ai == kCGImageAlphaNone || ai == kCGImageAlphaNoneSkipLast || ai == kCGImageAlphaNoneSkipFirst;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(img->rgba.data(), size_t(img->width), size_t(img->height), 8, size_t(img->width) * 4, cs,
+                                             uint32_t(kCGImageAlphaPremultipliedLast) | uint32_t(kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(cs);
+    if (!ctx) return nullptr;
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, img->width, img->height), cg);
+    CGContextRelease(ctx);
+    return img;
+}
+// An image of `picture`'s own pixels, to be released by the caller.
+CGImageRef newImage(const G::Image &picture) {
+    NSData *pixels = [NSData dataWithBytes:picture.rgba.data() length:picture.rgba.size()];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(size_t(picture.width), size_t(picture.height), 8, 32, size_t(picture.width) * 4, colors,
+                                     uint32_t(kCGImageAlphaPremultipliedLast) | uint32_t(kCGBitmapByteOrder32Big), provider, nullptr, true,
+                                     kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(provider);
+    return image;
+}
+
 // ImageIO for JPEG, GIF, TIFF, BMP, ... (PNG goes through the engine's own decoder first).
 G::ImagePtr decodeWithImageIO(const uint8_t *data, size_t n) {
     @autoreleasepool {
@@ -309,23 +370,29 @@ G::ImagePtr decodeWithImageIO(const uint8_t *data, size_t n) {
         CGImageRef cg = CGImageSourceCreateImageAtIndex(src, 0, nullptr);
         CFRelease(src);
         if (!cg) return nullptr;
-        auto img = std::make_shared<G::Image>();
-        img->width = int(CGImageGetWidth(cg));
-        img->height = int(CGImageGetHeight(cg));
-        img->rgba.assign(size_t(img->width) * size_t(img->height) * 4, 0);
-        const CGImageAlphaInfo ai = CGImageGetAlphaInfo(cg);
-        img->opaque = ai == kCGImageAlphaNone || ai == kCGImageAlphaNoneSkipLast || ai == kCGImageAlphaNoneSkipFirst;
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        CGContextRef ctx = CGBitmapContextCreate(img->rgba.data(), size_t(img->width), size_t(img->height), 8, size_t(img->width) * 4, cs,
-                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(cs);
-        if (ctx) {
-            CGContextSetBlendMode(ctx, kCGBlendModeCopy);
-            CGContextDrawImage(ctx, CGRectMake(0, 0, img->width, img->height), cg);
-            CGContextRelease(ctx);
-        }
+        auto img = imageOf(cg);
         CGImageRelease(cg);
-        return ctx ? img : nullptr;
+        return img;
+    }
+}
+// A JPEG, for a game that has one there. It knows no clear places, so those get black, as in the game's own.
+std::vector<uint8_t> encodeJpeg(const G::Image &picture) {
+    @autoreleasepool {
+        CGImageRef image = newImage(picture);
+        if (!image) return {};
+        NSMutableData *out = [NSMutableData data];
+        CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, CFSTR("public.jpeg"), 1, nullptr);
+        bool ok = false;
+        if (to) {
+            NSDictionary *how = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @0.92,
+                                  (__bridge NSString *)kCGImageDestinationBackgroundColor: (__bridge id)CGColorGetConstantColor(kCGColorBlack)};
+            CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)how);
+            ok = CGImageDestinationFinalize(to);
+            CFRelease(to);
+        }
+        CGImageRelease(image);
+        const auto *bytes = static_cast<const uint8_t *>(out.bytes);
+        return ok ? std::vector<uint8_t>(bytes, bytes + out.length) : std::vector<uint8_t>{};
     }
 }
 
@@ -613,6 +680,57 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
 }
 }
 
+// ---------------------------------------------------------- a game's art ---
+
+@implementation HVMArt {
+    NSData *_original;
+    std::shared_ptr<G::Image> _image;
+}
+- (instancetype)initWithPath:(NSString *)path {
+    if ((self = [super init])) {
+        _original = [NSData dataWithContentsOfFile:path];
+        if (!_original.length) return nil;
+        // A picture may be shared by whoever asked for it before; this one is changed.
+        if (const auto image = G::decodeArt(static_cast<const uint8_t *>(_original.bytes), _original.length)) _image = std::make_shared<G::Image>(*image);
+        if (!_image) return nil;
+    }
+    return self;
+}
+- (NSInteger)width { return _image->width; }
+- (NSInteger)height { return _image->height; }
+static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
+    if (!p.width) return {0, 0, on.width, on.height, 0};
+    // A list can say anything. What is larger than a picture can be is not on it either.
+    const auto side = [](NSInteger v) { return int(std::clamp<NSInteger>(v, -1, G::kLongestArt + 1)); };
+    return {side(p.x), side(p.y), side(p.width), side(p.height), int(p.turn)};
+}
+- (CGImageRef)pictureAt:(HVMArtPlace)place longest:(NSInteger)longest {
+    auto picture = place.width ? G::cutOut(*_image, artPlace(place, *_image)) : G::ImagePtr(_image);
+    if (picture && longest > 0) picture = G::shrunk(picture, int(std::min<NSInteger>(longest, G::kLongestArt)));
+    return picture ? newImage(*picture) : nullptr;
+}
+- (BOOL)put:(CGImageRef)picture at:(HVMArtPlace)place fill:(BOOL)fill {
+    if (!picture || CGImageGetWidth(picture) > size_t(G::kLongestArt) || CGImageGetHeight(picture) > size_t(G::kLongestArt)) return NO;
+    const auto image = imageOf(picture);
+    return image && G::putInto(*_image, artPlace(place, *_image), *image, fill);
+}
+- (BOOL)putBackFrom:(HVMArt *)original at:(HVMArtPlace)place {
+    if (original.width != self.width || original.height != self.height) return NO;
+    const auto old = G::cutOut(*original->_image, artPlace(place, *original->_image));
+    return old && G::putInto(*_image, artPlace(place, *_image), *old, true);
+}
+- (BOOL)remix:(NSString *)name {
+    G::Remix how;
+    if (!G::remixNamed(name.UTF8String ?: "", how)) return NO;
+    G::remix(*_image, how);
+    return YES;
+}
+- (NSData *)file {
+    const auto bytes = G::encodeLike(static_cast<const uint8_t *>(_original.bytes), _original.length, *_image);
+    return bytes.empty() ? nil : [NSData dataWithBytes:bytes.data() length:bytes.size()];
+}
+@end
+
 @interface HVMSession ()
 @property (nonatomic, readwrite, copy, nullable) NSString *crashBundle;
 @property (nonatomic, readwrite) CGSize screenSize;
@@ -654,6 +772,7 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
         _useGPU = YES;
         _useBlockCache = YES;
         _resolutionScale = 1;
+        _look = @"";
         _musicLevel = 1;
         _effectLevel = 1;
     }
@@ -684,6 +803,8 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
     const uint32_t maxTextureSize = _maxTextureSize;
     const uint64_t memoryBudgetBytes = _memoryBudgetBytes;
     const std::string safeModeFallback = _safeModeFallback.length > 0 ? _safeModeFallback.UTF8String : "";
+    const std::string look = _look.UTF8String ?: "";
+    const RT::Finish finish{RT::lookNamed(look), bool(_sharpPicture)};
     const int64_t clockShiftSeconds = _clockShiftSeconds;
     const std::string language = _language.UTF8String ?: "", trophyFile = _trophyFile.fileSystemRepresentation ?: "", playerName = _playerName.UTF8String ?: "";
     const bool tabletVersion = _tabletVersion, vibrates = _onVibrate != nil;
@@ -783,6 +904,11 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
                 s.glLayer = layer;
                 if (s.onGLLayer) s.onGLLayer(layer);
             });
+            cfg.hostGL = RT::finishingPlatform(cfg.hostGL, finish, int(displayShortSidePixels), [weakCore = std::weak_ptr<SessionCore>(core)] {
+                std::shared_ptr<RT::Process> p;
+                if (auto c = weakCore.lock()) { std::lock_guard<std::mutex> lk(c->mu); p = c->proc; }
+                return p ? int(RT::UIKit::ui(*p).statusBarOrientation) : 1;
+            });
         }
         cfg.screenWidth = 320;
         cfg.screenHeight = 568;   // UIKit drops to 480 unless the app opts into 4"
@@ -805,11 +931,12 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
             sessionLog(lvl, msg);
         };
         // A problem report has to say when a game saw something else than usual.
-        if (clockShiftSeconds || !language.empty() || tabletVersion || !trophyFile.empty())
+        if (clockShiftSeconds || !language.empty() || tabletVersion || !trophyFile.empty() || finish.any())
             hostLog(RT::LogLevel::Info, "[choices]" + (clockShiftSeconds ? " date moved by " + std::to_string(clockShiftSeconds / 86400) + " days" : std::string()) +
-                                            (language.empty() ? "" : " language " + language) + (tabletVersion ? " iPad version" : "") + (trophyFile.empty() ? "" : " trophies"));
+                                            (language.empty() ? "" : " language " + language) + (tabletVersion ? " iPad version" : "") + (trophyFile.empty() ? "" : " trophies") +
+                                            (finish.sharp ? " sharper 2D" : "") + (finish.look == RT::Look::None ? "" : " look " + look));
         cfg.microphone = [core](bool on) { setMicrophone(core, on); };
-        cfg.present = [core, weakSelf](const uint8_t *rgba, int w, int h) {
+        cfg.present = [core, weakSelf, finish](const uint8_t *rgba, int w, int h) {
             if (core->framePending.exchange(true)) return;   // the UI hasn't taken the last one: drop
             // Read UIKit only on this guest render thread. Capture metadata with
             // the pixels, rather than reading mutable state from the host queue.
@@ -821,7 +948,9 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
             // touch at half its place (buttons answered away from where they are drawn).
             const float gw = p ? RT::UIKit::ui(*p).screenW : 0, gh = p ? RT::UIKit::ui(*p).shownH() : 0;   // the shown band (Fill the screen)
             const CGSize size = gw > 0 && gh > 0 ? CGSizeMake(gw, gh) : CGSizeMake(float(w) / 2, float(h) / 2);
-            NSData *pixels = [NSData dataWithBytes:rgba length:size_t(w) * size_t(h) * 4];
+            NSMutableData *pixels = [NSMutableData dataWithBytes:rgba length:size_t(w) * size_t(h) * 4];
+            // What UIKit draws over the game, or all of it when no graphics chip took part.
+            RT::finishColours(static_cast<uint8_t *>(pixels.mutableBytes), size_t(w) * size_t(h), finish.look);
             CGDataProviderRef dp = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
             CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
             CGImageRef img = CGImageCreate(size_t(w), size_t(h), 8, 32, size_t(w) * 4, cs,
@@ -1104,14 +1233,7 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
     const CGSize screen = self.screenSize;
     RT::Pixels picture = RT::stillPicture(drawn, unit, over, float(screen.width), float(screen.height), int(self.interfaceOrientation), int(longSide));
     if (picture.empty()) return nil;
-    NSData *data = [NSData dataWithBytes:picture.rgba.data() length:picture.rgba.size()];
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image = CGImageCreate(size_t(picture.width), size_t(picture.height), 8, 32, size_t(picture.width) * 4, colors,
-                                     kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big, provider, nullptr, true, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(colors);
-    CGDataProviderRelease(provider);
-    return image;
+    return newImage(picture);
 }
 
 - (void)enterForeground {
@@ -1335,19 +1457,33 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
     }
 }
 
++ (CGImageRef)finishedPicture:(CGImageRef)picture look:(NSString *)look sharp:(BOOL)sharp forDisplay:(NSInteger)shortSide {
+    const RT::Pixels pixels = pixelsOf(picture);
+    if (pixels.empty()) return nullptr;
+    const RT::Pixels done = RT::finishPicture(pixels, {RT::lookNamed(look.UTF8String ?: ""), bool(sharp)},
+                                              RT::finishFactor(pixels.width, pixels.height, int(std::clamp<NSInteger>(shortSide, 0, 16384))));
+    return done.empty() ? nullptr : newImage(done);
+}
+
 + (CGImageRef)decodeImageAtPath:(NSString *)path {
     NSData *d = [NSData dataWithContentsOfFile:path];
     if (!d.length) return nullptr;
-    auto img = G::decodeImage(static_cast<const uint8_t *>(d.bytes), d.length);
-    if (!img || img->width <= 0 || img->height <= 0) return nullptr;
-    NSData *pixels = [NSData dataWithBytes:img->rgba.data() length:img->rgba.size()];
-    CGDataProviderRef dp = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGImageRef out = CGImageCreate(size_t(img->width), size_t(img->height), 8, 32, size_t(img->width) * 4, cs,
-                                   kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, dp, nullptr, true, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(cs);
-    CGDataProviderRelease(dp);
-    return out;
+    const auto img = G::decodeImage(static_cast<const uint8_t *>(d.bytes), d.length);
+    return img && img->width > 0 && img->height > 0 ? newImage(*img) : nullptr;
+}
+
++ (NSData *)waveFromSoundAtPath:(NSString *)path {
+    NSData *file = [NSData dataWithContentsOfFile:path];
+    if (!file.length) return nil;
+    const auto wave = RT::Audio::waveFile(RT::Audio::decode(static_cast<const uint8_t *>(file.bytes), file.length));
+    return wave.empty() ? nil : [NSData dataWithBytes:wave.data() length:wave.size()];
+}
+
++ (NSData *)soundLikeFileAtPath:(NSString *)original from:(NSData *)made {
+    NSData *old = [NSData dataWithContentsOfFile:original];
+    if (!old.length || !made.length) return nil;
+    const auto file = RT::Audio::soundLike(static_cast<const uint8_t *>(old.bytes), old.length, static_cast<const uint8_t *>(made.bytes), made.length);
+    return file.empty() ? nil : [NSData dataWithBytes:file.data() length:file.size()];
 }
 
 + (void)installPlatformServices {
@@ -1355,6 +1491,7 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
     dispatch_once(&once, ^{
         G::setTextBackend(std::make_shared<CoreTextBackend>());
         G::setPlatformImageDecoder(&decodeWithImageIO);
+        G::setPlatformJpegEncoder(&encodeJpeg);
     });
 }
 

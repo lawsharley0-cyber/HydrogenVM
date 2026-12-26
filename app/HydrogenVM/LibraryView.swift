@@ -10,7 +10,9 @@ enum LibraryRoute: Hashable {
     case mods(InstalledApp)
     case players(InstalledApp)
     case date(InstalledApp)
+    case look(InstalledApp)
     case trophies(InstalledApp)
+    case museum(InstalledApp)
 }
 
 /// Which games the library shows. Offered only when both kinds are installed.
@@ -155,8 +157,12 @@ struct LibraryView: View {
             WhoPlaysView(app: app)
         case .date(let app):
             GameDateView(app: app)
+        case .look(let app):
+            GameLookView(app: app)
         case .trophies(let app):
             TrophiesView(app: app)
+        case .museum(let app):
+            MuseumView(app: app)
         }
     }
 

@@ -9,6 +9,8 @@ struct ModsView: View {
     @State private var adding = false
     @State private var removing: Mod?
     @State private var restarting = false
+    @State private var sharing: Mod?
+    @State private var sharedName = ""
 
     init(app: InstalledApp) {
         self.app = app
@@ -37,6 +39,14 @@ struct ModsView: View {
         } message: { mod in
             Text("\u{201C}\(mod.info.name)\u{201D} is taken off this iPhone. The game and its saves are not touched.")
         }
+        .alert("Share this mod", isPresented: shown($sharing), presenting: sharing) { mod in
+            TextField("Name", text: $sharedName)
+            Button("Share…") { model.share(mod, as: sharedName) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It is sent as a .zip that others add on their own Mods page. What it changes in the game goes along, so share it with people who have the game too.")
+        }
+        .sheet(item: Binding(get: { model.shared }, set: { model.shared = $0 })) { ShareSheet(items: [$0.url]) }
         .alert("Start the modded save over?", isPresented: $restarting) {
             Button("Start Over", role: .destructive) { model.resetSave() }
             Button("Cancel", role: .cancel) {}
@@ -66,7 +76,7 @@ struct ModsView: View {
         Section {
             ForEach(model.mods) { mod in
                 ModRow(mod: mod, isFirst: mod.id == model.mods.first?.id, isLast: mod.id == model.mods.last?.id,
-                       model: model, remove: { removing = mod })
+                       model: model, share: { sharedName = mod.info.name; sharing = mod }, remove: { removing = mod })
             }
             Button { adding = true } label: { Label("Add a mod…", systemImage: "plus") }
                 .accessibilityIdentifier("mods-add")
@@ -106,6 +116,11 @@ struct ModsView: View {
 
     private var helpSection: some View {
         Section {
+            NavigationLink(value: LibraryRoute.museum(app)) {
+                Text("Open the game museum").foregroundStyle(Gloss.ink)
+                Text("Tap a picture or a sound, and put in your own. Or let Remix change them all.").font(.footnote).foregroundStyle(Gloss.inkSoft)
+            }
+            .accessibilityIdentifier("mods-museum")
             Text("A mod is a .zip with pictures, sounds or other files that have the same names as the game's own. To see those names, open Files & Saves, then Game contents.")
                 .font(.footnote)
                 .foregroundStyle(Gloss.inkSoft)
@@ -123,6 +138,7 @@ private struct ModRow: View {
     let isFirst: Bool
     let isLast: Bool
     let model: ModsModel
+    let share: () -> Void
     let remove: () -> Void
 
     private var detail: String {
@@ -141,6 +157,8 @@ private struct ModRow: View {
             Menu {
                 Button("Move up", systemImage: "arrow.up") { model.move(mod, by: -1) }.disabled(isFirst)
                 Button("Move down", systemImage: "arrow.down") { model.move(mod, by: 1) }.disabled(isLast)
+                // Made in the workshop. A remix is the game's own art in another color, which isn't the player's to give away.
+                if mod.changes != nil { Button("Share…", systemImage: "square.and.arrow.up", action: share) }
                 Button("Remove…", systemImage: "trash", role: .destructive, action: remove)
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 36)
@@ -178,6 +196,7 @@ extension InstalledApp {
 @Observable
 final class ModsModel {
     struct Message { let title: String; let text: String }
+    struct Shared: Identifiable { let url: URL; var id: URL { url } }
 
     private let store: ModStore
     private(set) var mods: [Mod] = []
@@ -186,6 +205,8 @@ final class ModsModel {
     private(set) var hasSave = false
     private(set) var working: String?
     var message: Message?
+    /// A mod's .zip, ready to be sent.
+    var shared: Shared?
 
     init(app: InstalledApp) {
         store = app.modStore
@@ -241,6 +262,21 @@ final class ModsModel {
     func remove(_ mod: Mod) {
         let store = store
         perform("Removing…", failure: "That didn't work") { try store.remove(mod); return nil }
+    }
+    func share(_ mod: Mod, as name: String) {
+        let store = store, name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard working == nil else { return }
+        working = "Packing it…"
+        Task {
+            let made = await Task.detached(priority: .userInitiated) {
+                Result { try store.share(mod, as: name.isEmpty ? mod.info.name : name, into: FileManager.default.temporaryDirectory) }
+            }.value
+            working = nil
+            switch made {
+            case .success(let url): shared = Shared(url: url)
+            case .failure(let error): message = Message(title: "That didn't work", text: error.localizedDescription)
+            }
+        }
     }
     func rebuild() {
         let store = store

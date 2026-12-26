@@ -123,6 +123,135 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["date-today"].waitForNonExistence(timeout: 5))
     }
 
+    // MARK: Looks, the museum, the workshop, remixes
+
+    func testLooks() {
+        openGame("Sky Racer")
+        let row = app.buttons["game-look"]
+        scroll(to: row)
+        row.tap()
+        let compare = app.descendants(matching: .any)["look-compare"]
+        XCTAssertTrue(compare.waitForExistence(timeout: 10), "The picture the game starts with is there to compare.")
+        let after = { Int((compare.value as? String ?? "").prefix { $0.isNumber }) ?? -1 }
+        XCTAssertEqual(after(), 50)
+        drag(compare, from: 0.5, to: 0.8)
+        XCTAssertTrue(app.navigationBars["Sharper and looks"].exists, "A drag to the right moves the line, and doesn't go back.")
+        XCTAssertTrue((15...25).contains(after()), "\(after())")
+        drag(compare, from: 0.8, to: 0.3)
+        XCTAssertTrue((65...75).contains(after()), "\(after())")
+        let list = app.collectionViews.firstMatch
+        for look in ["comic", "old-tv"] {
+            let row = app.buttons["look-\(look)"]
+            scroll(to: row, in: list)
+            row.tap()
+            XCTAssertTrue(row.isSelected)
+            XCTAssertTrue(compare.isHittable, "The picture stays while the choices scroll.")
+            shot("Looks, \(look)")
+        }
+        back()
+        XCTAssertTrue(app.buttons["game-look"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["game-look"].label.contains("Old TV"), app.buttons["game-look"].label)
+        app.buttons["game-look"].tap()
+        XCTAssertTrue(compare.waitForExistence(timeout: 10))
+        scroll(to: app.buttons["look-none"], in: app.collectionViews.firstMatch)
+        app.buttons["look-none"].tap()
+        XCTAssertTrue(app.buttons["look-none"].isSelected)
+    }
+
+    func testEnhanceForMeCanBeTakenBack() {
+        openGame("Sky Racer")
+        let row = app.buttons["game-enhance"]
+        scroll(to: row)
+        XCTAssertTrue(row.label.contains("while you play"), row.label)
+        row.tap()
+        let trying = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'the sharpest picture, a full screen and crisp edges'"), object: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [trying], timeout: 5), .completed, row.label)
+        shot("Enhance for me")
+        row.tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5))
+        app.buttons["Undo"].tap()
+        let undone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'while you play'"), object: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [undone], timeout: 5), .completed, row.label)
+    }
+
+    func testMuseumAndWorkshop() {
+        openGame("Sky Racer")
+        app.buttons["game-museum"].tap()
+        let red = app.buttons["museum-Red plane"]
+        XCTAssertTrue(red.waitForExistence(timeout: 10), "Figures are cut out of their sheet.")
+        XCTAssertTrue(app.buttons["museum-Blue plane"].exists)
+        shot("Museum, figures")
+        red.tap()
+        XCTAssertTrue(app.buttons["picture-choose"].waitForExistence(timeout: 5))
+        shot("Museum, a figure")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["picture-choose"].waitForNonExistence(timeout: 5))
+        app.buttons["Songs"].tap()
+        XCTAssertTrue(app.buttons["museum-Theme"].waitForExistence(timeout: 5))
+        app.buttons["Sounds"].tap()
+        XCTAssertTrue(app.buttons["museum-Jump"].waitForExistence(timeout: 5))
+        shot("Museum, sounds")
+        app.buttons["museum-play-Jump"].tap()
+
+        // The crash is heard in the place of the jump.
+        app.buttons["museum-Jump"].tap()
+        XCTAssertTrue(app.buttons["sound-swap"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["sound-record"].exists)
+        shot("Workshop, a sound")
+        app.buttons["sound-swap"].tap()
+        XCTAssertTrue(app.buttons["sound-other-Crash"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["sound-other-Jump"].exists)
+        app.buttons["sound-other-Crash"].tap()
+        XCTAssertTrue(app.buttons["sound-use"].waitForExistence(timeout: 5))
+        app.buttons["sound-use"].tap()
+        XCTAssertTrue(app.buttons["sound-undo"].waitForExistence(timeout: 15), "It is the player's now.")
+        shot("Workshop, changed")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(anything("Yours").waitForExistence(timeout: 5))
+        back()
+        app.buttons["game-mods"].tap()
+        XCTAssertTrue(app.switches["mod-switch-My mod"].waitForExistence(timeout: 5), "What is made in the workshop is a mod.")
+        shot("My mod")
+        back()
+        app.buttons["game-museum"].tap()
+        XCTAssertTrue(app.buttons["Sounds"].waitForExistence(timeout: 10))
+        app.buttons["Sounds"].tap()
+        app.buttons["museum-Jump"].tap()
+        XCTAssertTrue(app.buttons["sound-undo"].waitForExistence(timeout: 5))
+        app.buttons["sound-undo"].tap()
+        XCTAssertTrue(app.buttons["sound-undo"].waitForNonExistence(timeout: 15))
+    }
+
+    func testRemix() {
+        openGame("Sky Racer")
+        app.buttons["game-museum"].tap()
+        XCTAssertTrue(app.buttons["museum-remix"].waitForExistence(timeout: 10))
+        app.buttons["museum-remix"].tap()
+        XCTAssertTrue(app.buttons["remix-comic"].waitForExistence(timeout: 5))
+        scroll(to: app.buttons["remix-comic"])
+        app.buttons["remix-comic"].tap()
+        shot("Remix, comic")
+        let make = app.buttons["remix-make"]
+        scroll(to: make)
+        make.tap()
+        XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
+        app.alerts.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["museum-remix"].waitForExistence(timeout: 5))
+        back()
+        app.buttons["game-mods"].tap()
+        XCTAssertTrue(app.switches["mod-switch-Remix: Comic"].waitForExistence(timeout: 5))
+        shot("A remix among the mods")
+        back()
+        // And off again.
+        app.buttons["game-museum"].tap()
+        app.buttons["museum-remix"].tap()
+        let remove = app.buttons["remix-remove"]
+        XCTAssertTrue(app.buttons["remix-none"].waitForExistence(timeout: 10))
+        scroll(to: remove)
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
+    }
+
     // MARK: Library and game page
 
     func testLibraryLeadsToTheGamePageAndItsFiles() {
@@ -329,6 +458,17 @@ final class LibraryUITests: XCTestCase {
             if button(name).waitForExistence(timeout: 1) { return true }
         }
         return false
+    }
+
+    /// Down the page until it can be tapped: a list only has the rows that show, and the bar at the bottom covers some.
+    private func scroll(to element: XCUIElement, in list: XCUIElement? = nil) {
+        for _ in 0..<5 where !(element.exists && element.isHittable) { (list ?? app).swipeUp() }
+    }
+
+    /// From one place of it to another, from left to right in 0...1, slowly and to a stop.
+    private func drag(_ element: XCUIElement, from: Double, to: Double) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.6))
+            .press(forDuration: 0.05, thenDragTo: element.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.6)), withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
     private func openGame(_ name: String) {

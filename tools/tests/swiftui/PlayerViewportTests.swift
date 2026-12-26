@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import CoreFoundation
+import Observation
 @testable import SaveEditorHarness
 
 final class PlayerViewportTests: XCTestCase {
@@ -25,6 +26,42 @@ final class PlayerViewportTests: XCTestCase {
         XCTAssertNil(model.photoPicker)
         model.finishPhoto(Data([3]), requestId: 7)
         XCTAssertEqual(session.submittedPhotos.count, 1)
+    }
+
+    /// SwiftUI makes a RunModel whenever it looks at the page that shows the game, and that page listens to settings. One
+    /// that changes there has it look again, without end, and the game's screen never comes.
+    @MainActor
+    func testMakingThePlayerChangesNoSetting() {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        let app = InstalledApp(dataDir: root, bundleDir: root, title: "Settings test")
+        for name in PlaySettings.Name.allCases { UserDefaults.standard.removeObject(forKey: PlaySettings.key(name, app.info.bundleIdentifier)) }
+        let before = UserDefaults.standard.dictionaryRepresentation() as NSDictionary
+        let model = RunModel(app: app)
+        XCTAssertEqual(UserDefaults.standard.dictionaryRepresentation() as NSDictionary, before)
+        model.setMusicLevel(0.25)
+        XCTAssertEqual(PlaySettings.choice(app.info.bundleIdentifier).musicLevel, 0.25)
+        XCTAssertEqual(RunModel(app: app).musicLevel, 0.25)
+        model.setMusicLevel(1)
+    }
+
+    /// The player looks ten times a second whether it has to pause. The page must not hear of it while nothing changes: it
+    /// was made anew each time, also under a finger that was choosing something in the controls.
+    @MainActor
+    func testAPlayerThatJustRunsLeavesThePageAlone() async throws {
+        final class Heard: @unchecked Sendable { var changes = 0 }
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        let model = RunModel(app: InstalledApp(dataDir: root, bundleDir: root, title: "Quiet test"))
+        model.start(keepGoing: false)
+        defer { model.teardown() }
+        for _ in 0..<50 where !model.inputEnabled { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(model.inputEnabled)
+        let heard = Heard(), looks = model.pictureLooks
+        withObservationTracking { _ = model.activity.phase } onChange: { heard.changes += 1 }
+        for _ in 0..<50 where model.pictureLooks < looks + 2 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertGreaterThanOrEqual(model.pictureLooks, looks + 2, "The picture is still looked at every second.")
+        XCTAssertEqual(heard.changes, 0)
+        model.togglePause()
+        XCTAssertEqual(heard.changes, 1, "A real change is heard.")
     }
 
     @MainActor

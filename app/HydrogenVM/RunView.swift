@@ -139,6 +139,9 @@ final class RunModel {
     @ObservationIgnored private var nextLogID = 0
     @ObservationIgnored private var frameCount = 0
     @ObservationIgnored private var lastPresented: UInt64 = 0
+    /// "Enhance for me", while it still finds out what suits this game.
+    @ObservationIgnored private var enhancement: Enhancement?
+    @ObservationIgnored private var meter = PictureMeter()
     @ObservationIgnored private var fpsTimer: Timer?
 
     init(app: InstalledApp) {
@@ -280,6 +283,8 @@ final class RunModel {
         s.beforeLaunch = Self.prepare(store, backingUp: SaveBackup.automaticIsOn ? save : nil)
         s.afterExit = Self.release(modded, save)
         let id = app.info.bundleIdentifier, choice = PlaySettings.choice(id)
+        enhancement = Enhancement.valid(id)
+        meter = PictureMeter()
         s.clockShiftSeconds = GameDate.seconds(choice.dateDays)
         s.language = choice.language.isEmpty ? nil : choice.language
         s.tabletVersion = choice.tabletVersion && app.info.hasTabletVersion
@@ -309,7 +314,13 @@ final class RunModel {
         s.allowInternet = Self.allowsInternet(for: app.info.bundleIdentifier)
         s.unlockFrameRate = Self.unlocksFrameRate(for: app.info.bundleIdentifier)
         if Self.higherResolution(for: app.info.bundleIdentifier) {
-            s.resolutionScale = 3
+            s.resolutionScale = choice.scale
+            let native = UIScreen.main.nativeBounds.size
+            s.displayShortSidePixels = Int(min(native.width, native.height))
+        }
+        s.sharpPicture = choice.sharp2D
+        s.look = choice.look.rawValue
+        if choice.sharp2D || choice.look != .none {
             let native = UIScreen.main.nativeBounds.size
             s.displayShortSidePixels = Int(min(native.width, native.height))
         }
@@ -409,6 +420,7 @@ final class RunModel {
                 }
                 self.endBackgroundTask()
                 self.memoryTimer?.invalidate()
+                self.enhance(crashed: crash != nil)
                 if let crash {
                     var fields = self.session?.crashBundle.flatMap { $0.data(using: .utf8) }
                         .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
@@ -503,11 +515,20 @@ final class RunModel {
                 self.fps = presented >= self.lastPresented ? max(Int(presented - self.lastPresented), self.frameCount) : self.frameCount
                 self.lastPresented = presented
                 self.frameCount = 0
+                self.meter.add(frames: self.fps, isPlaying: self.inputEnabled && self.keyboard == nil && self.photoPicker == nil && self.documentPicker == nil)
                 // On the GPU path onFrame rarely fires, so follow the guest's
                 // orientation here too (landscape games rotate at startup).
                 self.syncOrientation()
             }
         }
+    }
+
+    /// "Enhance for me" learns from this visit.
+    private func enhance(crashed: Bool) {
+        guard var one = enhancement, one.isTrying else { return }
+        enhancement = nil
+        if crashed { one.crashed() } else { one.played(meter) }
+        one.use(for: app.info.bundleIdentifier)
     }
 
     nonisolated static func compatFallbackKey(_ bundleID: String) -> String { "compatFallback.\(bundleID)" }

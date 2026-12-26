@@ -15,13 +15,14 @@ from datetime import datetime
 from pathlib import Path
 
 
-def png(size, pixel):
-    rows = b"".join(b"\0" + b"".join(bytes(pixel(x, y)) for x in range(size)) for y in range(size))
+def png(size, pixel, height=None):
+    height = height or size
+    rows = b"".join(b"\0" + b"".join(bytes(pixel(x, y)) for x in range(size)) for y in range(height))
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", size, height, 8, 6 if len(pixel(0, 0)) == 4 else 2, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
@@ -44,6 +45,37 @@ def blocks(x, y):
     return (235, 90, 70) if (x // 30 + y // 30) % 2 else (245, 190, 80)
 
 
+def figures(x, y):
+    """A sheet with two planes, a red one and a blue one, on nothing."""
+    red, x = x < 64, x % 64
+    body = abs(y - 32) < 7 and 6 < x < 58
+    wing = 24 < x < 38 and abs(y - 32) < 24 or 6 < x < 14 and 14 < y < 34
+    if not (body or wing):
+        return (0, 0, 0, 0)
+    return (225, 60, 50, 255) if red else (50, 90, 220, 255)
+
+
+def beep(seconds, pitch, rate=8000):
+    """A .wav with one tone, 8 bits a sample."""
+    count = int(seconds * rate)
+    data = bytes(128 + (60 if (index * pitch * 2 // rate) % 2 else -60) for index in range(count))
+    form = struct.pack("<HHIIHH", 1, 1, rate, rate, 1, 8)
+    return b"RIFF" + struct.pack("<I", 36 + count) + b"WAVEfmt " + struct.pack("<I", 16) + form + b"data" + struct.pack("<I", count) + data
+
+
+def art(bundle):
+    """Something for the museum: what the game starts with, a sheet with its list, and two sounds and a song."""
+    (bundle / "Default.png").write_bytes(png(160, lambda x, y: sky(x * 114 // 160, y * 114 // 240), 240))
+    (bundle / "planes.png").write_bytes(png(128, figures, 64))
+    frame = {"offset": "{0,0}", "rotated": False, "sourceColorRect": "{{0,0},{64,64}}", "sourceSize": "{64,64}"}
+    (bundle / "planes.plist").write_bytes(plistlib.dumps({
+        "frames": {"red_plane.png": dict(frame, frame="{{0,0},{64,64}}"), "blue_plane.png": dict(frame, frame="{{64,0},{64,64}}")},
+        "metadata": {"format": 2, "size": "{128,64}", "textureFileName": "planes.png"}}))
+    (bundle / "Jump.wav").write_bytes(beep(0.3, 660))
+    (bundle / "Crash.wav").write_bytes(beep(0.5, 110))
+    (bundle / "Theme.wav").write_bytes(beep(21, 220))
+
+
 def game(apps, bundle_id, name, wide, icon, devices=(1,), languages=()):
     home = apps / bundle_id
     bundle = home / (name.replace(" ", "") + ".app")
@@ -63,6 +95,7 @@ def game(apps, bundle_id, name, wide, icon, devices=(1,), languages=()):
 def main(documents):
     apps = Path(documents) / "Apps"
     home = game(apps, "test.hydrogenvm.skyracer", "Sky Racer", False, sky, devices=(1, 2), languages=("en", "de", "ja"))
+    art(home / "SkyRacer.app")
     game(apps, "test.hydrogenvm.blockquest", "Block Quest", True, blocks)
     game(apps, "test.hydrogenvm.cavediver", "Cave Diver", False, cave)   # the one a test deletes
     saves = home / "Documents" / "slots"
