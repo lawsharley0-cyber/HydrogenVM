@@ -478,6 +478,7 @@ final class LibraryStore {
     func delete(_ app: InstalledApp) {
         for folder in [app.homeURL, app.keptDir] { try? FileManager.default.removeItem(at: folder) }
         PlaySettings.forget(app.info.bundleIdentifier)
+        PlayerTools.forget(app.info.bundleIdentifier)
         if let appSupport = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {
             let ipaDir = appSupport.appendingPathComponent("HydrogenVM/IPAs/\(app.info.bundleIdentifier)", isDirectory: true)
             try? FileManager.default.removeItem(at: ipaDir)

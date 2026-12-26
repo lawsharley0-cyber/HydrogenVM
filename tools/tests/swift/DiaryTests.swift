@@ -1,0 +1,108 @@
+import Foundation
+
+@main
+struct DiaryTests {
+    nonisolated(unsafe) static var checks = 0
+    static func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+        checks += 1
+        precondition(condition(), message)
+    }
+    static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        return calendar
+    }()
+    static func at(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+    static func visit(_ game: String, _ start: Date, minutes: Double) -> Visit { Visit(game: game, title: game.uppercased(), start: start, seconds: minutes * 60) }
+
+    static func main() throws {
+        written()
+        days()
+        years()
+        words()
+        try file()
+        print("Play diary: \(checks) checks passed")
+    }
+
+    static func written() {
+        var diary = PlayDiary()
+        diary.note(Visit(game: "a", title: "A", start: at(2026, 12, 1), seconds: 4))
+        diary.note(Visit(game: "a", title: "A", start: at(2026, 12, 1), seconds: .infinity))
+        check(diary.visits.isEmpty, "opened by mistake isn't played")
+        diary.note(visit("a", at(2026, 12, 1), minutes: 1))
+        diary.note(visit("b", at(2026, 12, 1), minutes: 5))
+        diary.note(visit("a", at(2026, 12, 1), minutes: 2))
+        diary.note(visit("a", at(2026, 12, 1), minutes: 1.5))   // written down late
+        check(diary.visits.count == 2 && diary.seconds(of: "a") == 120 && diary.seconds(of: "b") == 300 && diary.seconds(of: "c") == 0, "a visit that goes on is one visit")
+        diary.note(visit("a", at(2026, 12, 1, 13), minutes: 10))
+        check(diary.seconds(of: "a") == 720 && diary.games.map(\.id) == ["a", "b"] && diary.games[0].visits == 2, "the next one is another")
+        diary.note(Visit(game: "b", title: "New name", start: at(2026, 12, 2), seconds: 60))
+        diary.note(Visit(game: "b", title: "Older", start: at(2026, 11, 2), seconds: 60))
+        check(diary.games[1].title == "New name" && diary.games[1].last == at(2026, 12, 2), "a game goes by its last name")
+        diary.forget("a")
+        check(diary.games.map(\.id) == ["b"], "one game can be forgotten")
+    }
+
+    static func days() {
+        var diary = PlayDiary()
+        let today = at(2026, 3, 10, 18)
+        check(diary.lastDays(7, today: today, calendar: calendar).map(\.seconds) == Array(repeating: 0, count: 7) && diary.streaks(today: today, calendar: calendar) == (0, 0), "an empty week is a week as well")
+        diary.note(visit("a", at(2026, 3, 10, 0, 1), minutes: 3))
+        diary.note(visit("b", at(2026, 3, 10, 17), minutes: 4))
+        diary.note(visit("a", at(2026, 3, 9, 23, 59), minutes: 30))
+        diary.note(visit("a", at(2026, 3, 8), minutes: 5))   // the day on which the clocks change
+        diary.note(visit("a", at(2026, 3, 7), minutes: 6))
+        diary.note(visit("a", at(2026, 3, 3, 23), minutes: 60))
+        let week = diary.lastDays(7, today: today, calendar: calendar)
+        check(week.map { $0.seconds / 60 } == [0, 0, 0, 6, 5, 30, 7] && week.last?.date == at(2026, 3, 10, 0), "each day has its own, also in a week with a day of 23 hours")
+        check(diary.streaks(today: today, calendar: calendar) == (4, 4), "four days in a row")
+        check(diary.streaks(today: at(2026, 3, 11), calendar: calendar) == (4, 4), "today can still come")
+        check(diary.streaks(today: at(2026, 3, 12), calendar: calendar) == (0, 4), "a day without a game ends it")
+        for day in 12...16 { diary.note(visit("a", at(2026, 3, day), minutes: 1)) }
+        check(diary.streaks(today: at(2026, 3, 16), calendar: calendar) == (5, 5), "a longer one is the best one")
+    }
+
+    static func years() {
+        var diary = PlayDiary()
+        check(diary.year(2026, calendar: calendar) == nil && diary.years(calendar: calendar).isEmpty, "no year without a game")
+        diary.note(visit("a", at(2025, 12, 31, 23, 50), minutes: 20))
+        diary.note(visit("a", at(2026, 1, 1, 8), minutes: 20))
+        diary.note(visit("b", at(2026, 1, 1, 21), minutes: 90))
+        diary.note(visit("c", at(2026, 5, 2, 3), minutes: 30))
+        diary.note(visit("a", at(2026, 5, 3, 21), minutes: 100))
+        let year = diary.year(2026, calendar: calendar)!
+        check(diary.years(calendar: calendar) == [2026, 2025], "the newest year first")
+        check(year.seconds == 240 * 60 && year.days == 3 && year.games.map(\.id) == ["a", "b", "c"] && year.games[0].seconds == 7200, "a year has what began in it")
+        check(year.longest.game == "a" && year.longest.seconds == 6000 && year.bestDay == .init(date: at(2026, 1, 1, 0), seconds: 6600) && year.bestStreak == 2 && year.hours == .evening, "and its best moments")
+        check(diary.year(2025, calendar: calendar)?.seconds == 1200, "the night of New Year belongs to the old one")
+        check((0..<24).map { PlayDiary.Hours(hour: $0) }.filter { $0 == .night }.count == 7 && PlayDiary.Hours(hour: 12) == .afternoon, "the times of a day")
+    }
+
+    static func words() {
+        for (seconds, text) in [(0.0, "under a minute"), (59.9, "under a minute"), (60, "1 min"), (3599, "59 min"), (3600, "1 h"), (3661, "1 h 1 min"), (12_000, "3 h 20 min"), (-5, "under a minute")] {
+            check(PlayDiary.text(seconds) == text, "\(seconds) seconds are \(text)")
+        }
+    }
+
+    static func file() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "diary-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = DiaryFile(url: folder.appending(path: "Support/play-diary.json"))
+        check(file.read() == PlayDiary(), "no file is an empty diary")
+        let start = Date()   // with all the digits that a clock has
+        try file.change { $0.note(Visit(game: "a", title: "A", start: start, seconds: 60)) }
+        try file.change { $0.note(Visit(game: "a", title: "A", start: start, seconds: 120)) }
+        check(file.read().visits == [Visit(game: "a", title: "A", start: start, seconds: 120)], "a visit is found again in the file")
+        DispatchQueue.concurrentPerform(iterations: 40) { n in
+            try? file.change { $0.note(Visit(game: "game \(n)", title: "", start: start, seconds: 60)) }
+        }
+        check(file.read().visits.count == 41, "two at once don't lose each other's")
+        try Data("not a diary".utf8).write(to: file.url)
+        check(file.read() == PlayDiary(), "one that can't be read is empty")
+        try file.change { $0.note(Visit(game: "b", title: "B", start: start, seconds: 60)) }
+        let aside = try Data(contentsOf: file.url.appendingPathExtension("unreadable"))
+        check(file.read().visits.count == 1 && aside == Data("not a diary".utf8), "but it isn't written over")
+    }
+}

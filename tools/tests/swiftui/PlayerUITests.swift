@@ -63,6 +63,156 @@ final class PlayerUITests: XCTestCase {
     }
 
     @MainActor
+    private func wait(_ element: XCUIElement, until test: String, _ value: Any) {
+        expectation(for: NSPredicate(format: test, argumentArray: [value]), evaluatedWith: element)
+        waitForExpectations(timeout: 10)
+    }
+
+    /// The controls have a page for each kind.
+    @MainActor
+    private func turn(to page: String, in app: XCUIApplication) {
+        let name = app.segmentedControls["player-page"].buttons[page]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+    }
+
+    @MainActor
+    func testFastForwardHasAButtonOverTheGame() {
+        let app = open()
+        let speeds = app.staticTexts["probe-speeds"], button = app.buttons["player-tool-speed"]
+        XCTAssertFalse(button.exists)
+        app.buttons["player-controls"].tap()
+        let choices = app.segmentedControls["player-speed"]
+        XCTAssertTrue(choices.waitForExistence(timeout: 5))
+        choices.buttons.element(boundBy: 3).tap()
+        wait(speeds, label: "1 2")
+        keepPicture(of: app, "Speed and helping finger")
+        app.buttons["hud-minimize"].tap()
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        keepPicture(of: app, "Fast forward")
+        button.tap()
+        wait(speeds, label: "1 2 1")
+        button.press(forDuration: 1)   // for as long as the finger stays
+        wait(speeds, label: "1 2 1 2 1")
+        // Dragged to another place, it leaves the speed as it was.
+        let before = button.frame
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)))
+        XCTAssertLessThan(button.frame.midX, before.midX - 50)
+        XCTAssertTrue(speeds.label.hasSuffix(" 1"), speeds.label)
+        // A paused game is at its own speed, and goes on as fast as before.
+        button.tap()
+        app.buttons["player-controls"].tap()
+        app.buttons["player-pause"].tap()
+        wait(app.staticTexts["probe-lifecycle"], label: "paused")
+        XCTAssertTrue(speeds.label.hasSuffix(" 2 1"), speeds.label)
+        app.buttons["player-pause"].tap()
+        wait(speeds, until: "label ENDSWITH %@", " 2 1 2")
+    }
+
+    @MainActor
+    func testTheHelpingFinger() {
+        let app = open()
+        let screen = app.otherElements["player-viewport"], button = app.buttons["player-tool-finger"]
+        let at = app.staticTexts["probe-helped-at"], helps = app.staticTexts["probe-helps"]
+        let modes = app.segmentedControls["player-finger"]
+        func choose(_ mode: String) {
+            app.buttons["player-controls"].tap()
+            XCTAssertTrue(modes.waitForExistence(timeout: 5))
+            modes.buttons[mode].tap()
+        }
+        choose("Holds")
+        XCTAssertTrue(app.buttons["player-finger-cancel"].waitForExistence(timeout: 5), "It asks for the spot.")
+        keepPicture(of: app, "Where the finger helps")
+        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["probe-touch"].label, "none", "The game gets nothing of that tap.")
+        button.tap()
+        wait(at, label: "0:160,240")
+        // The player's own finger doesn't lift it.
+        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        wait(app.staticTexts["probe-touch"], until: "label ENDSWITH %@", ":0")
+        XCTAssertEqual(at.label, "0:160,240")
+        XCTAssertEqual(helps.label, "1")
+        keepPicture(of: app, "The helping finger")
+        button.tap()
+        wait(at, label: "3:160,240")
+
+        choose("Taps fast")
+        app.buttons["hud-minimize"].tap()
+        button.tap()
+        expectation(for: NSPredicate { helps, _ in Int((helps as? XCUIElement)?.label ?? "") ?? 0 > 5 }, evaluatedWith: helps)
+        waitForExpectations(timeout: 10)
+        button.tap()
+        wait(at, label: "3:160,240")
+        choose("Off")
+        app.buttons["hud-minimize"].tap()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testPhotoMode() {
+        let app = open()
+        app.buttons["player-controls"].tap()
+        app.buttons["player-photo"].tap()
+        let photo = app.descendants(matching: .any)["photo-preview"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        wait(app.staticTexts["probe-lifecycle"], label: "paused")
+        func size() -> CGSize {
+            let numbers = (photo.value as? String ?? "").split(separator: " ").compactMap { Double($0) }
+            return numbers.count == 2 ? CGSize(width: numbers[0], height: numbers[1]) : .zero
+        }
+        func comes(to wanted: CGSize) -> Bool {
+            for _ in 0..<20 where size() != wanted { Thread.sleep(forTimeInterval: 0.25) }
+            return size() == wanted
+        }
+        let whole = size()
+        XCTAssertGreaterThan(whole.width, 0)
+        XCTAssertEqual(whole.width * 3, whole.height * 2, "All of the game is on it.")
+        app.segmentedControls["photo-shape"].buttons["Square"].tap()
+        XCTAssertTrue(comes(to: CGSize(width: whole.width, height: whole.width)), "\(size())")
+        photo.doubleTap()
+        XCTAssertTrue(comes(to: CGSize(width: whole.width / 2, height: whole.width / 2)), "\(size())")
+        for paper in ["Instant photo", "Postcard"] {
+            app.segmentedControls["photo-paper"].buttons[paper].tap()
+            XCTAssertTrue(app.buttons["photo-words"].waitForExistence(timeout: 5))
+            keepPicture(of: app, "Photo mode, \(paper)")
+        }
+        app.buttons["photo-words"].tap()
+        let words = app.alerts.textFields.firstMatch
+        XCTAssertTrue(words.waitForExistence(timeout: 5))
+        words.typeText("!")
+        app.alerts.buttons["OK"].tap()
+        wait(app.buttons["photo-words"], until: "value ENDSWITH %@", "!")
+
+        app.buttons["photo-save"].tap()
+        // iOS asks once whether the app may add to Photos.
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(NSPredicate(format: "NOT label BEGINSWITH 'Don'")).firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        wait(app.buttons["photo-save"], label: "Saved")
+        app.buttons["photo-share"].tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
+        keepPicture(of: app, "Sharing a photo")
+        app.terminate()
+    }
+
+    /// The game goes on when photo mode closes, unless it was paused before.
+    @MainActor
+    func testTheGameGoesOnAfterAPhoto() {
+        let app = open()
+        app.buttons["player-controls"].tap()
+        for state in ["active", "paused"] {
+            if state == "paused" { app.buttons["player-pause"].tap(); wait(app.staticTexts["probe-lifecycle"], label: "paused") }
+            app.buttons["player-photo"].tap()
+            XCTAssertTrue(app.buttons["photo-close"].waitForExistence(timeout: 5))
+            wait(app.staticTexts["probe-lifecycle"], label: "paused")
+            app.buttons["photo-close"].tap()
+            XCTAssertTrue(app.buttons["photo-close"].waitForNonExistence(timeout: 5))
+            wait(app.staticTexts["probe-lifecycle"], label: state)
+        }
+    }
+
+    @MainActor
     func testControlsAreNotDrawnByDefault() {
         let app = open(overlay: false)
         XCTAssertFalse(app.buttons["player-controls"].exists)
@@ -123,6 +273,7 @@ final class PlayerUITests: XCTestCase {
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         wait(app.staticTexts["probe-touch"], label: "3:160,240:0")
         app.buttons["player-controls"].tap()
+        turn(to: "Picture", in: app)
         app.buttons["Stretch"].tap()
         app.buttons["hud-minimize"].tap()
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
@@ -132,6 +283,7 @@ final class PlayerUITests: XCTestCase {
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
         wait(app.staticTexts["probe-touch"], label: "3:240,120:0")
         app.buttons["player-controls"].tap()
+        turn(to: "Picture", in: app)
         app.buttons["Integer Pixels"].tap()
         app.buttons["Nearest Neighbor"].tap()
         app.buttons["hud-minimize"].tap()
@@ -147,6 +299,7 @@ final class PlayerUITests: XCTestCase {
     func testScaleModeReturnsToLiveGlobalDefault() {
         let app = open()
         app.buttons["player-controls"].tap()
+        turn(to: "Picture", in: app)
         let scale = app.segmentedControls["player-scale-mode"]
         let useDefault = scale.buttons["Use Default"]
         func select(_ label: String) {
@@ -221,6 +374,7 @@ final class PlayerUITests: XCTestCase {
     func testMusicAndEffectsHaveTheirOwnLevels() {
         let app = open()
         app.buttons["player-controls"].tap()
+        turn(to: "Sound", in: app)
         XCTAssertTrue(app.sliders["player-level-music"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.sliders["player-level-effects"].exists)
         app.sliders["player-level-music"].adjust(toNormalizedSliderPosition: 0)

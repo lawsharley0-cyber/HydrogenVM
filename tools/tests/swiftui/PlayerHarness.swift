@@ -7,6 +7,7 @@ struct HarnessAppInfo {
     let version = "1"
     let isAndroid = false
     let hasTabletVersion = false
+    let iconPath: String? = nil
 }
 enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
 enum HVMTouchPhase: Int { case began = 0, moved = 1, ended = 3, cancelled = 4 }
@@ -30,6 +31,7 @@ enum HVMEngine {
                                gles1Emulate: Bool,
                                maxTextureSize: UInt32) -> String? { nil }
     static func fallbackLabel(forId fallbackId: String) -> String? { nil }
+    static func finishedPicture(_ picture: CGImage, look: String, sharp: Bool, forDisplay shortSide: Int) -> CGImage? { picture }
 }
 
 enum AppIcon {
@@ -44,6 +46,11 @@ final class PlayerProbe {
     var touch = "none"
     var lifecycle = "active"
     var volume: Float = 1
+    /// One after the other.
+    var speeds = [1.0]
+    /// The helping finger is number 11: how often it came down, and where.
+    var helps = 0
+    var helpedAt = "none"
     var stopCount = 0
     var lastOrientation = 1
     var maximumTouches = 0
@@ -132,6 +139,8 @@ final class HVMSession {
     var musicLevel: Float = 1
     var effectLevel: Float = 1
     var otherMusicPlays = false
+    var speed = 1.0 { didSet { if speed != oldValue { PlayerProbe.shared.speeds.append(speed) } } }
+    var currentSpeed: Double { speed }
     let diagnostics: [String: NSNumber] = [:]
     func keepNextFrame() {}
     /// Without a graphics chip the picture is what UIKit drew.
@@ -195,6 +204,10 @@ final class HVMSession {
     func touch(_ phase: HVMTouchPhase, x: Float, y: Float, finger: UInt) {
         if phase == .began { activeFingers.insert(finger) }
         PlayerProbe.shared.maximumTouches = max(PlayerProbe.shared.maximumTouches, activeFingers.count)
+        if finger == HelpingFinger.index {
+            if phase == .began { PlayerProbe.shared.helps += 1 }
+            PlayerProbe.shared.helpedAt = "\(phase.rawValue):\(Int(x.rounded())),\(Int(y.rounded()))"
+        }
         if phase == .moved { PlayerProbe.shared.movedFingers.insert(finger) }
         if phase == .ended { PlayerProbe.shared.endedFingers.insert(finger) }
         if phase == .cancelled { PlayerProbe.shared.cancellations += 1 }
@@ -246,6 +259,9 @@ struct PlayerHarness: View {
                     Text(PlayerProbe.shared.touch).accessibilityIdentifier("probe-touch")
                     Text(PlayerProbe.shared.lifecycle).accessibilityIdentifier("probe-lifecycle")
                     Text(verbatim: String(PlayerProbe.shared.volume)).accessibilityIdentifier("probe-volume")
+                    Text(verbatim: PlayerProbe.shared.speeds.map { String(format: "%g", $0) }.joined(separator: " ")).accessibilityIdentifier("probe-speeds")
+                    Text("\(PlayerProbe.shared.helps)").accessibilityIdentifier("probe-helps")
+                    Text(PlayerProbe.shared.helpedAt).accessibilityIdentifier("probe-helped-at")
                     Text("\(PlayerProbe.shared.maximumTouches)").accessibilityIdentifier("probe-max-touches")
                     Text("\(PlayerProbe.shared.cancellations)").accessibilityIdentifier("probe-cancellations")
                     Text(PlayerProbe.shared.frameDelivered ? "ready" : "waiting").accessibilityIdentifier("probe-frame")

@@ -13,6 +13,7 @@ enum LibraryRoute: Hashable {
     case look(InstalledApp)
     case trophies(InstalledApp)
     case museum(InstalledApp)
+    case diary
 }
 
 /// Which games the library shows. Offered only when both kinds are installed.
@@ -58,6 +59,10 @@ struct LibraryView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: LibraryRoute.self, destination: destination)
                 .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Play diary", systemImage: "chart.bar") { path.append(LibraryRoute.diary) }
+                            .accessibilityIdentifier("library-diary")
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Import", systemImage: "plus") { pickingFile = true }
                     }
@@ -163,6 +168,8 @@ struct LibraryView: View {
             TrophiesView(app: app)
         case .museum(let app):
             MuseumView(app: app)
+        case .diary:
+            PlayDiaryView()
         }
     }
 

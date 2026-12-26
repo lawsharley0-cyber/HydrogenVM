@@ -21,6 +21,13 @@ targets:
       - ../../../app/HydrogenVM/PlayerGeometry.swift
       - ../../../app/HydrogenVM/PlayerActivity.swift
       - ../../../app/HydrogenVM/PlayerOverlay.swift
+      - ../../../app/HydrogenVM/PlayerTools.swift
+      - ../../../app/HydrogenVM/PlayerToolViews.swift
+      - ../../../app/HydrogenVM/PhotoFrame.swift
+      - ../../../app/HydrogenVM/PhotoPage.swift
+      - ../../../app/HydrogenVM/PlayDiary.swift
+      - ../../../app/HydrogenVM/ShareSheet.swift
+      - ../../../app/HydrogenVM/Still.swift
       - ../../../app/HydrogenVM/PlayerOrientation.swift
       - ../../../app/HydrogenVM/PlayerViewport.swift
       - ../../../app/HydrogenVM/GameKeyboard.swift
@@ -74,6 +81,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/MemoryBridge.h
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Saves a photo of the made-up game.
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
   SaveEditorUITests:
     type: bundle.ui-testing

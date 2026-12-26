@@ -11,7 +11,7 @@ import plistlib
 import struct
 import sys
 import zlib
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -120,6 +120,14 @@ def main(documents):
                          {"id": "skyracer.night_flight", "name": "Night flight", "percent": 40.0, "changed": day}],
         "scores": [{"id": "skyracer.best_lap", "name": "Best lap", "highest": 4210, "lowest": 120, "latest": 3990, "context": 0,
                     "count": 12, "highestAt": day, "latestAt": day}]}))
+    # The play diary, as PlayDiary.swift writes it: three days in a row up to yesterday, and one before. Its dates count from 2001.
+    noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    visits = [("skyracer", "Sky Racer", 1, 95), ("blockquest", "Block Quest", 1, 20), ("skyracer", "Sky Racer", 2, 42),
+              ("skyracer", "Sky Racer", 3, 64), ("blockquest", "Block Quest", 6, 31)]
+    (kept.parents[1] / "play-diary.json").write_text(json.dumps({"visits": [
+        {"game": f"test.hydrogenvm.{game}", "title": title, "seconds": minutes * 60,
+         "start": (noon - timedelta(days=days)).timestamp() - datetime(2001, 1, 1, tzinfo=timezone.utc).timestamp()}
+        for game, title, days, minutes in visits]}))
 
 
 if __name__ == "__main__":

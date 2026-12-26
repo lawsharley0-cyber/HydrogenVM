@@ -122,6 +122,32 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["date-today"].waitForNonExistence(timeout: 5))
     }
 
+    // MARK: The play diary
+
+    /// The made-up diary: 4 h 12 min on five visits, three days in a row up to yesterday.
+    func testThePlayDiary() {
+        XCTAssertTrue(app.buttons["library-diary"].waitForExistence(timeout: 15))
+        app.buttons["library-diary"].tap()
+        XCTAssertTrue(anything("4 h 12 min").waitForExistence(timeout: 5))
+        XCTAssertTrue(anything("in the last 7 days").exists)
+        let streak = anything("Days in a row")
+        XCTAssertTrue(streak.exists)
+        shot("Play diary")
+        let racer = app.descendants(matching: .any)["diary-game-test.hydrogenvm.skyracer"].firstMatch
+        scroll(to: racer)
+        XCTAssertTrue(racer.label.contains("3 h 21 min"), racer.label)
+        let year = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'diary-year-'")).firstMatch
+        scroll(to: year)
+        shot("Play diary, further down")
+        year.tap()
+        XCTAssertTrue(app.buttons["year-share"].waitForExistence(timeout: 5))
+        shot("The year in games")
+        back()
+        back()
+        openGame("Sky Racer")
+        XCTAssertTrue(anything("Played 3 h 21 min").waitForExistence(timeout: 5))
+    }
+
     // MARK: Looks, the museum, the workshop, remixes
 
     func testLooks() {
@@ -443,6 +469,11 @@ final class LibraryUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 5))
         shot("Dark Settings")
+        app.tabBars.buttons["Library"].tap()
+        for _ in 0..<3 where !app.buttons["library-diary"].exists { back() }
+        app.buttons["library-diary"].tap()
+        XCTAssertTrue(anything("in the last 7 days").waitForExistence(timeout: 5))
+        shot("Dark play diary")
     }
 
     // MARK: Helpers

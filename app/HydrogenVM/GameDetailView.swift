@@ -31,6 +31,7 @@ struct GameDetailView: View {
     @State private var playerCount = 1
     @State private var playerDetail = "One save. Add one for someone else"
     @State private var modsDetail = "Change pictures, sounds and levels"
+    @State private var played: String?
     @State private var reloads = 0
     @State private var makingShortcut = false
     @State private var configuringController = false
@@ -103,7 +104,7 @@ struct GameDetailView: View {
     }
 
     private var details: String {
-        [app.info.version.isEmpty ? nil : "Version \(app.info.version)",
+        [played, app.info.version.isEmpty ? nil : "Version \(app.info.version)",
          app.info.isAndroid ? "Android" : app.info.minimumOSVersion.isEmpty ? "iPhone" : "iOS \(app.info.minimumOSVersion) or later"]
             .compactMap { $0 }.joined(separator: " · ")
     }
@@ -163,6 +164,9 @@ struct GameDetailView: View {
         playerCount = count
         playerDetail = count == 1 && current.name == PlayerSaves.firstName ? "One save. Add one for someone else"
                                                                            : count == 1 ? current.name : "\(current.name) · \(count) saves"
+        let id = app.info.bundleIdentifier
+        let seconds = await Task.detached(priority: .userInitiated) { DiaryFile.usual.read().seconds(of: id) }.value
+        played = seconds > 0 ? "Played \(PlayDiary.text(seconds))" : nil
         await model.reload(sizes: false, of: current.save)
     }
 

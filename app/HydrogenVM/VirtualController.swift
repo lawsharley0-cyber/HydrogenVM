@@ -52,36 +52,6 @@ enum VirtualControllerButton: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-/// Normalized position (0...1 in the upright guest viewport) where a virtual control
-/// lands on the guest screen.
-struct NormalizedTargetPoint: Codable, Equatable {
-    var u: Double
-    var v: Double
-
-    init(u: Double, v: Double) {
-        self.u = min(max(u, 0.04), 0.96)
-        self.v = min(max(v, 0.04), 0.96)
-    }
-
-    /// Converts upright normalized `(u, v)` into the portrait framebuffer guest points
-    /// expected by `HVMSession.touch(_:x:y:finger:)`, matching `PlayerGeometry.guestPoint`.
-    func guestPoint(guestSize: CGSize, orientation: GuestOrientation) -> CGPoint {
-        let clampedU = min(max(u, 0), 1)
-        let clampedV = min(max(v, 0), 1)
-        let normalized: CGPoint
-        switch orientation {
-        case .portrait: normalized = CGPoint(x: clampedU, y: clampedV)
-        case .upsideDown: normalized = CGPoint(x: 1 - clampedU, y: 1 - clampedV)
-        case .landscapeLeft: normalized = CGPoint(x: clampedV, y: 1 - clampedU)
-        case .landscapeRight: normalized = CGPoint(x: 1 - clampedV, y: clampedU)
-        }
-        return CGPoint(
-            x: min(normalized.x * guestSize.width, max(0, guestSize.width - 0.5)),
-            y: min(normalized.y * guestSize.height, max(0, guestSize.height - 0.5))
-        )
-    }
-}
-
 /// Per-game on-screen controller layout and mapping, saved per bundle identifier.
 struct VirtualControllerLayout: Codable, Equatable {
     var enabled: Bool = false

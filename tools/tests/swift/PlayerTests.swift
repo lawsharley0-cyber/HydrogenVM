@@ -402,6 +402,180 @@ struct PlayerTests {
                   && OldPhoneLook(container: small, guest: CGSize(width: CGFloat.nan, height: 1), orientation: .portrait, displayScale: 3) == nil, "no phone without a size")
         }
         screenSuite.removePersistentDomain(forName: "hvm.player.tests.281b")
+        buttonsOverTheGame()
+        slowAndFast()
+        helpingFinger()
+        photos()
         print("Player geometry/activity: \(checks) checks passed")
+    }
+
+    static func buttonsOverTheGame() {
+        // A tap switches, holding switches for as long as it lasts, and dragging switches nothing.
+        for wasOn in [false, true] {
+            var button = ToolButton(isOn: wasOn)
+            button.down(at: 10)
+            check(button.isOn != wasOn && button.isPressed, "a button works as soon as the finger is down")
+            button.move(by: CGSize(width: 9, height: 9))
+            button.up(at: 10.2)
+            check(button.isOn != wasOn && !button.isPressed, "a tap, also of a finger that isn't quite still, switches it")
+            button = ToolButton(isOn: wasOn)
+            button.down(at: 10)
+            button.up(at: 11)
+            check(button.isOn == wasOn, "after holding it all is as before")
+            button.down(at: 20)
+            button.move(by: CGSize(width: 30, height: 0))
+            check(button.isOn == wasOn && button.isDragged, "a finger that moves the button switches nothing")
+            button.move(by: .zero)
+            button.up(at: 20.1)
+            check(button.isOn == wasOn && !button.isDragged, "also when it comes back and is quick")
+            button.up(at: 21)
+            button.down(at: 22)
+            button.down(at: 22.3)   // a second finger on it
+            button.up(at: 22.34)
+            check(button.isOn != wasOn, "one finger counts")
+        }
+
+        let upright = CGSize(width: 393, height: 759), turned = CGSize(width: 734, height: 372)
+        for screen in [upright, turned] {
+            for place in [ToolPlace(x: 0, y: 0), ToolPlace(x: 1, y: 1), ToolPlace(x: 0.3, y: 0.7), GameSpeed.usualPlace, HelpingFinger.usualPlace] {
+                let center = place.center(in: screen), half = ToolPlace.size / 2 + ToolPlace.margin - 0.001
+                check(CGRect(origin: .zero, size: screen).insetBy(dx: half, dy: half).contains(center), "a button is whole on the screen")
+                let again = ToolPlace(center: center, in: screen)
+                check(abs(again.x - place.x) < 1e-9 && abs(again.y - place.y) < 1e-9, "and stays where it was put")
+            }
+            check(ToolPlace(center: CGPoint(x: -500, y: 9999), in: screen) == ToolPlace(x: 0, y: 1), "one that is dragged away stops at the edge")
+            let speed = GameSpeed.usualPlace.center(in: screen), finger = HelpingFinger.usualPlace.center(in: screen)
+            check(abs(speed.y - finger.y) > ToolPlace.size + 4, "the two don't cover each other at first")
+        }
+        check(ToolPlace(center: CGPoint(x: 5, y: 5), in: .zero) == ToolPlace(x: 0, y: 0) && ToolPlace(x: .nan, y: .infinity) == ToolPlace(x: 1, y: 0.5), "no place is nowhere")
+
+        let name = "hvm.player.tests.tools", kept = UserDefaults(suiteName: name)!
+        kept.removePersistentDomain(forName: name)
+        check(ToolPlace.load("speed", "a.b", usual: GameSpeed.usualPlace, defaults: kept) == GameSpeed.usualPlace, "a new game has the usual place")
+        ToolPlace(x: 0.25, y: 0.5).save("speed", "a.b", defaults: kept)
+        check(ToolPlace.load("speed", "a.b", usual: GameSpeed.usualPlace, defaults: kept) == ToolPlace(x: 0.25, y: 0.5)
+              && ToolPlace.load("finger", "a.b", usual: HelpingFinger.usualPlace, defaults: kept) == HelpingFinger.usualPlace
+              && ToolPlace.load("speed", "a.c", usual: GameSpeed.usualPlace, defaults: kept) == GameSpeed.usualPlace, "each button of each game has its own")
+        kept.set([3.5], forKey: ToolPlace.key("speed", "a.b"))
+        check(ToolPlace.load("speed", "a.b", usual: GameSpeed.usualPlace, defaults: kept) == GameSpeed.usualPlace, "half a place is none")
+        kept.set([-4.0, 1e300], forKey: ToolPlace.key("speed", "a.b"))
+        check(ToolPlace.load("speed", "a.b", usual: GameSpeed.usualPlace, defaults: kept) == ToolPlace(x: 0, y: 1), "a wrong one is on the screen as well")
+
+        var finger = HelpingFinger()
+        finger.mode = .tap
+        finger.spot = NormalizedTargetPoint(u: 0.25, v: 0.75)
+        finger.button = ToolButton(isOn: true)
+        finger.save("a.b", defaults: kept)
+        let back = HelpingFinger.load("a.b", defaults: kept)
+        check(back.mode == .tap && back.spot == finger.spot && !back.button.isOn, "the helping finger is there again next time, and waits to be asked")
+        check(HelpingFinger.load("a.c", defaults: kept) == HelpingFinger(), "but not in another game")
+        PlayerTools.forget("a.b", defaults: kept)
+        check(kept.dictionaryRepresentation().keys.allSatisfy { !$0.hasSuffix(".a.b") }, "nothing of a deleted game stays")
+        kept.removePersistentDomain(forName: name)
+    }
+
+    static func slowAndFast() {
+        var speed = GameSpeed()
+        check(speed.now == 1 && !speed.hasButton, "a game starts at its own speed, with nothing over it")
+        speed.choose(0.25)
+        check(speed.now == 0.25 && speed.hasButton, "a chosen speed is there at once, with its button")
+        speed.button.down(at: 0); speed.button.up(at: 0.1)
+        check(speed.now == 1 && speed.hasButton, "a tap goes back to the game's own speed")
+        speed.button.down(at: 5)
+        check(speed.now == 0.25, "holding it is slow motion for a moment")
+        speed.button.up(at: 7)
+        check(speed.now == 1, "until the finger is up")
+        speed.choose(4)
+        speed.choose(3)
+        speed.choose(.nan)
+        check(speed.now == 4, "only what there is to choose")
+        speed.choose(1)
+        check(speed.now == 1 && !speed.hasButton, "normal speed takes the button away")
+        check(GameSpeed.choices.map(GameSpeed.title) == ["¼×", "½×", "1×", "2×", "4×"] && GameSpeed.title(2.64) == "2.6×", "names of the speeds")
+        check(Set(GameSpeed.choices.map(GameSpeed.spoken)).count == GameSpeed.choices.count, "and what VoiceOver says")
+        speed.choose(4)
+        check(speed.slowed(to: 2.5) == 2.5 && speed.slowed(to: 3.9) == nil && speed.slowed(to: 0.2) == 1, "a phone that can't keep up says how fast it is")
+        speed.choose(0.5)
+        check(speed.slowed(to: 0.5) == nil && speed.slowed(to: 0.1) == nil, "slow motion is never too slow")
+    }
+
+    static func photos() {
+        let upright = CGSize(width: 1179, height: 2556), wide = CGSize(width: 960, height: 640)
+        for size in [upright, wide, CGSize(width: 1, height: 1)] {
+            let all = CGRect(origin: .zero, size: size)
+            for shape in PhotoShape.allCases {
+                var frame = PhotoFrame(size)
+                frame.shape = shape
+                check(all.contains(frame.rect) && (frame.rect.width == size.width || frame.rect.height == size.height), "\(shape): as much of the game as there is room for")
+                if size.width > 1, let ratio = shape.ratio { check(abs(frame.rect.width / frame.rect.height - ratio) < 0.003, "\(shape): it has its shape") }
+                if shape == .whole { check(frame.rect == all && !frame.isZoomed, "all of the game") }
+                for (zoom, x, y) in [(2.0, 400.0, 0.0), (6, -9000, 9000), (99, 9000, -9000), (0.1, 5, 5), (1.7, 0, 0)] {
+                    let start = frame
+                    frame.zoom(to: zoom)
+                    frame.drag(from: start, by: CGSize(width: x, height: y), shown: 300)
+                    check(all.contains(frame.rect) && frame.rect.width >= 1 && frame.rect.height >= 1, "\(shape): never past an edge of the picture")
+                    check(frame.zoom >= 1 && frame.zoom <= PhotoFrame.closest, "\(shape): not nearer than one can see")
+                }
+            }
+        }
+        var frame = PhotoFrame(CGSize(width: 1000, height: 500))
+        frame.zoom(to: 2)
+        check(frame.rect == CGRect(x: 250, y: 125, width: 500, height: 250) && frame.isZoomed, "twice as near is the middle half")
+        let start = frame
+        frame.drag(from: start, by: CGSize(width: 50, height: -25), shown: 250)
+        check(frame.rect == CGRect(x: 150, y: 175, width: 500, height: 250), "the picture goes with the finger, by just as much")
+        frame.drag(from: start, by: CGSize(width: 10, height: 0), shown: 0)
+        frame.zoom(to: .nan)
+        check(frame.rect == CGRect(x: 150, y: 175, width: 500, height: 250), "nothing comes of nothing")
+        frame.zoom(to: 1)
+        check(frame.rect == CGRect(x: 0, y: 0, width: 1000, height: 500), "back again")
+
+        for paper in PhotoPaper.allCases {
+            for size in [upright, wide] {
+                let (whole, picture) = paper.layout(size)
+                check(picture.size == size && CGRect(origin: .zero, size: whole).contains(picture), "\(paper): the picture is on the paper, as large as it is")
+                check(abs(picture.minX - (whole.width - picture.maxX)) < 0.001, "\(paper): in the middle")
+                check(paper == .none ? whole == size : whole.height - picture.maxY > picture.minY * 2, "\(paper): with room to write below it")
+            }
+        }
+
+        // The picture that is upright for `told` is turned on by what the player turned it.
+        for told in GuestOrientation.allCases {
+            check(told.turns(after: told) == 0, "nothing to turn")
+            for held in GuestOrientation.allCases {
+                let degrees = held.displayAngle - told.displayAngle   // as the game on the screen, clockwise
+                let turns = Double(held.turns(after: told)) * .pi / 2
+                check(abs(sin(degrees) - sin(turns)) < 1e-9 && abs(cos(degrees) - cos(turns)) < 1e-9, "a photo is held as the game is")
+            }
+        }
+    }
+
+    static func helpingFinger() {
+        var finger = HelpingFinger()
+        check(!finger.hasButton && finger.next(isDown: false, speed: 1).move == .wait, "nobody asked for a helping finger")
+        finger.mode = .hold
+        check(!finger.hasButton, "it needs a spot")
+        finger.spot = NormalizedTargetPoint(u: 0.5, v: 0.5)
+        check(finger.hasButton && !finger.works && finger.next(isDown: false, speed: 1).move == .wait, "and waits until it is switched on")
+        finger.button = ToolButton(isOn: true)
+        check(finger.next(isDown: false, speed: 1).move == .press && finger.next(isDown: true, speed: 1).move == .wait, "it goes down once and stays")
+        finger.mode = .tap
+        check(!finger.works, "another way of helping starts switched off")
+        check(finger.next(isDown: true, speed: 1).move == .lift, "and lets go of the game")
+        finger.button = ToolButton(isOn: true)
+        // One second of tapping, at each speed of the game.
+        for speed in GameSpeed.choices {
+            var time = 0.0, down = false, presses = 0
+            while time < 0.999 {
+                let step = finger.next(isDown: down, speed: speed)
+                check(step.move == (down ? .lift : .press), "down and up in turns")
+                check(step.seconds * speed >= 1 / 30.0, "each long enough for the game to see")
+                if !down { presses += 1 }
+                down.toggle()
+                time += step.seconds
+            }
+            check(presses == Int((10 * speed).rounded(.up)), "ten times in a second of the game, not \(presses) at \(speed)")
+        }
+        check(finger.next(isDown: false, speed: 0).seconds == HelpingFinger.tapSeconds, "a wrong speed is no reason to stop")
     }
 }

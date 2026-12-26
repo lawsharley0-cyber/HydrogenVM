@@ -57,6 +57,14 @@ final class RunModel {
         session?.effectLevel = Float(value)
         UserDefaults.standard.set(value, forKey: PlaySettings.key(.effectLevel, app.info.bundleIdentifier))
     }
+    /// Slow motion and fast forward. Kept nowhere: the next start is at the game's own speed.
+    var speed = GameSpeed() { didSet { if speed.now != oldValue.now { applySpeed() } } }
+    /// The speed that this phone reaches, when that is less than was asked for.
+    private(set) var slowedSpeed: Double?
+    private(set) var finger: HelpingFinger
+    @ObservationIgnored private var fingerTask: Task<Void, Never>?
+    /// How the player turned the picture with the button in the controls.
+    @ObservationIgnored var turned: GuestOrientation?
     /// The player listens to something else, so the game's own music is silent.
     private(set) var otherMusicPlays = false
     /// The game sends one finished stream of sound, in which nobody can tell the music from the rest.
@@ -85,12 +93,51 @@ final class RunModel {
         activeTouches.removeAll()
     }
 
+    /// A game that is paused or put away is at its own speed, so that it saves without delay and finds no time gone when it
+    /// comes back.
+    private func applySpeed() {
+        guard let session else { return }
+        let wanted = running && !closing && activity.acceptsInput ? speed.now : 1
+        if session.speed != wanted { session.speed = wanted }
+    }
+
+    func setFinger(_ next: HelpingFinger) {
+        let changed = next.mode != finger.mode || next.spot != finger.spot
+        finger = next
+        if changed { finger.save(app.info.bundleIdentifier) }
+        guard fingerTask == nil, finger.works else { return }
+        fingerTask = Task { [weak self] in
+            while !Task.isCancelled, let seconds = self?.moveFinger() { try? await Task.sleep(for: .seconds(seconds)) }
+        }
+    }
+    func pressFinger(_ button: ToolButton) {
+        var next = finger
+        next.button = button
+        setFinger(next)
+    }
+    /// The next move of the helping finger. nil: it has nothing left to do.
+    private func moveFinger() -> Double? {
+        let down = activeTouches[HelpingFinger.index]
+        let step = finger.next(isDown: down != nil, speed: session?.currentSpeed ?? 1)
+        switch step.move {
+        case .press:
+            if let spot = finger.spot { touch(.began, at: spot.guestPoint(guestSize: screenSize, orientation: turned ?? orientation), finger: HelpingFinger.index) }
+        case .lift:
+            if let down { touch(.ended, at: down, finger: HelpingFinger.index) }
+        case .wait: break
+        }
+        if finger.works, running { return step.seconds }
+        fingerTask = nil
+        return nil
+    }
+
     func togglePause() {
         guard running, !closing else { return }
         cancelActiveTouches()
         activity.userPaused.toggle()
         reconcileActivity()
         syncVirtualController()
+        if !activity.userPaused { refreshMoment() }
     }
 
     private func reconcileActivity() {
@@ -107,6 +154,7 @@ final class RunModel {
         case nil: break
         }
         if inputEnabled && !motion.isAccelerometerActive { startSensors() }
+        applySpeed()
         syncVirtualController()
     }
 
@@ -151,6 +199,7 @@ final class RunModel {
         self.controllerLayout = VirtualControllerLayout.load(bundleID: app.info.bundleIdentifier)
         self.musicLevel = choice.musicLevel
         self.effectLevel = choice.effectLevel
+        self.finger = HelpingFinger.load(app.info.bundleIdentifier)
     }
 
     /// CI hook: HVM_AUTORUN=<bundle id> launches that app at startup (see LibraryView);
@@ -219,18 +268,69 @@ final class RunModel {
         }
     }
 
+    // MARK: Photo mode
+
+    /// The game as it was when the controls opened. A paused game draws nothing, so this is the picture that there is.
+    @ObservationIgnored private var moment: Still?
+    @ObservationIgnored private var hasControls = false
+    /// What is on photo mode's page. The game waits meanwhile.
+    private(set) var photo: Still?
+    @ObservationIgnored private var pausedForPhoto = false
+
+    /// False: nothing was drawn yet since the controls opened.
+    func openPhoto() -> Bool {
+        guard let moment, photo == nil else { return photo != nil }
+        photo = (turned ?? orientation).turns(after: orientation) == 0 ? moment : moment.turned((turned ?? orientation).turns(after: orientation))
+        pausedForPhoto = running && !closing && !activity.userPaused
+        if pausedForPhoto { togglePause() }
+        return true
+    }
+    func closePhoto() {
+        photo = nil
+        if pausedForPhoto, activity.userPaused { togglePause() }
+        pausedForPhoto = false
+    }
+    /// The controls closed. A paused game keeps its moment: there is no other until it goes on.
+    func controlsClosed() {
+        hasControls = false
+        clips.letGo()
+        if !activity.userPaused { moment = nil }
+    }
+    /// The game went on after a pause: with the controls still open, this is the moment for the next photo.
+    private func refreshMoment() {
+        if hasControls { takePicture(asPhoto: true) } else { moment = nil }
+    }
+
+    // MARK: The play diary
+
+    /// Written down every minute, and at the end.
+    @ObservationIgnored private var visit: Visit?
+    private func played(_ seconds: Double) {
+        guard visit != nil else { return }
+        visit!.seconds += seconds
+        if visit!.seconds.truncatingRemainder(dividingBy: 60) < seconds { noteVisit() }
+    }
+    private func noteVisit() {
+        guard DiaryFile.isOn, let visit else { return }
+        Task.detached(priority: .utility) {
+            do { try DiaryFile.usual.change { $0.note(visit) } } catch { Self.console("[diary] \(error.localizedDescription)") }
+        }
+    }
+
     // MARK: A picture of the game, for its save
 
     /// Has the game's next frame copied and keeps it with the save: what the pages show, and what a backup is known by.
     /// `then` comes when that is done, or when no frame came: a paused game draws none.
-    func takePicture(then: @escaping @MainActor () -> Void = {}) {
+    /// `asPhoto`: as large as it is, for photo mode too.
+    func takePicture(asPhoto: Bool = false, then: @escaping @MainActor () -> Void = {}) {
         guard let session, hasPicture else { return then() }
         session.keepNextFrame()
         let overlay = frame, save = save
         Task {
-            for _ in 0..<12 {
+            for _ in 0..<(asPhoto ? 50 : 12) {   // a game that was paused takes a moment to draw again
                 try? await Task.sleep(for: .milliseconds(20))
-                guard let picture = session.newStillPicture(withOverlay: overlay, longSide: 640) else { continue }
+                guard let picture = session.newStillPicture(withOverlay: overlay, longSide: asPhoto ? 4096 : Self.pictureSide) else { continue }
+                if asPhoto, hasControls { moment = Still(image: picture) }
                 // A save that is being deleted would come back as a folder with only this in it.
                 guard PlayerSaves.started(save) else { break }
                 // Waited for: the page behind the game looks at the picture as soon as the game has ended.
@@ -244,8 +344,12 @@ final class RunModel {
         }
     }
 
+    /// The longer side of the picture that is kept with a save.
+    private nonisolated static let pictureSide = 640
     private nonisolated static func keep(_ picture: CGImage, of save: GameSave) {
-        guard let data = UIImage(cgImage: picture).jpegData(compressionQuality: 0.8) else { return }
+        let whole = UIImage(cgImage: picture), much = CGFloat(pictureSide) / max(whole.size.width, whole.size.height)
+        let small = much < 1 ? whole.preparingThumbnail(of: CGSize(width: whole.size.width * much, height: whole.size.height * much)) ?? whole : whole
+        guard let data = small.jpegData(compressionQuality: 0.8) else { return }
         try? FileManager.default.createDirectory(at: save.picture.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: save.picture, options: .atomic)
     }
@@ -267,6 +371,10 @@ final class RunModel {
         guard session == nil else { return }
         lastKeepGoing = keepGoing
         sessionStartTime = Date()
+        visit = Visit(game: app.info.bundleIdentifier, title: app.title, start: Date(), seconds: 0)
+        speed = GameSpeed()
+        finger.button = ToolButton()
+        moment = nil
         let fallback = activeFallback ?? Self.compatFallback(for: app.info.bundleIdentifier)
         activeFallback = fallback
         // With mods on, the modded copy of the game runs, with saves of its own.
@@ -406,6 +514,8 @@ final class RunModel {
                 self.movie = nil
                 self.running = false
                 self.closing = false
+                self.noteVisit()
+                self.visit = nil
                 self.cancelActiveTouches()
                 self.virtualController?.disconnect()
                 self.stopSensors()
@@ -496,6 +606,8 @@ final class RunModel {
                     if session.otherMusicPlays != self.otherMusicPlays { self.otherMusicPlays = session.otherMusicPlays }
                     let mixes = (session.diagnostics["finishedMixVoices"]?.intValue ?? 0) > 0
                     if mixes != self.mixesItsSound { self.mixesItsSound = mixes }
+                    let slowed = self.speed.slowed(to: session.currentSpeed).map { ($0 * 10).rounded() / 10 }
+                    if slowed != self.slowedSpeed { self.slowedSpeed = slowed }
                 }
                 // GPU-presented games show frames without a new UIKit composite,
                 // so count what the engine presented rather than delivered images.
@@ -512,10 +624,11 @@ final class RunModel {
                     Self.setCompatFallback(fb, for: self.app.info.bundleIdentifier)
                     self.retryAfter = nil
                 }
+                if self.inputEnabled { self.played(1) }
                 self.fps = presented >= self.lastPresented ? max(Int(presented - self.lastPresented), self.frameCount) : self.frameCount
                 self.lastPresented = presented
                 self.frameCount = 0
-                self.meter.add(frames: self.fps, isPlaying: self.inputEnabled && self.keyboard == nil && self.photoPicker == nil && self.documentPicker == nil)
+                self.meter.add(frames: self.fps, isPlaying: self.inputEnabled && self.speed.now == 1 && self.keyboard == nil && self.photoPicker == nil && self.documentPicker == nil)
                 // On the GPU path onFrame rarely fires, so follow the guest's
                 // orientation here too (landscape games rotate at startup).
                 self.syncOrientation()
@@ -636,7 +749,7 @@ final class RunModel {
             enabled: running && !closing && controllerLayout.enabled,
             layout: controllerLayout,
             guestSize: screenSize,
-            orientation: effectiveOrientation ?? orientation,
+            orientation: effectiveOrientation ?? turned ?? orientation,
             inputEnabled: inputEnabled
         )
     }
@@ -711,6 +824,7 @@ final class RunModel {
         virtualController?.disconnect()
         userStopped = true
         closing = true
+        applySpeed()
         stopSensors()
         haptics.stop()
         // The game as it is left; then it may save and end.
@@ -728,6 +842,8 @@ final class RunModel {
         fpsTimer = nil
         activityTimer?.invalidate()
         activityTimer = nil
+        fingerTask?.cancel()
+        fingerTask = nil
         cancelActiveTouches()
         for o in lifecycleObservers { NotificationCenter.default.removeObserver(o) }
         lifecycleObservers.removeAll()
@@ -754,6 +870,7 @@ final class RunModel {
                     MainActor.assumeIsolated { self?.endBackgroundTask() }
                 }
                 self.cancelActiveTouches()
+                self.noteVisit()
                 self.activity.hostBackgrounded = true
                 self.reconcileActivity()
                 self.stopSensors()
@@ -791,8 +908,9 @@ final class RunModel {
 
     /// The player opened the in-game controls: the game as it is now goes to its save and into the clip.
     func controlsOpen() {
+        hasControls = true
         clips.putAside()
-        takePicture()
+        takePicture(asPhoto: true)
     }
 
     func submitText(_ text: String, focusId: UInt64, sequence: UInt64) {
@@ -999,6 +1117,9 @@ struct RunView: View {
     @State private var showFiles = false
     @State private var confirmInspect = false
     @State private var editingControllerTargets = false
+    @State private var choosingSpot = false
+    @State private var noPhoto = false
+    @State private var page = PlayerPage.play
     @State private var overrideOrientation: GuestOrientation?
     /// Display mode for this game; the global default lives in the library's Options menu.
     @AppStorage private var scaleSetting: String?
@@ -1079,7 +1200,7 @@ struct RunView: View {
                                    orientation: effectiveOrientation,
                                    mode: scaleMode,
                                    filter: PlayerFilter(rawValue: filterSetting) ?? .linear,
-                                   inputEnabled: model.inputEnabled && !editingControllerTargets,
+                                   inputEnabled: model.inputEnabled && !editingControllerTargets && !choosingSpot,
                                    onOverlayGesture: showDebugOverlay ? nil : {
                                        model.controlsOpen()
                                        overlay.summon()
@@ -1096,6 +1217,8 @@ struct RunView: View {
                             editingControllerTargets = false
                         }
                     }
+                    if model.finger.works, let spot = model.finger.spot { HelpingFingerMark(spot: spot, picture: playerGeo.rect) }
+                    if choosingSpot { HelpingFingerSpot(picture: playerGeo.rect) { helpAt($0) } }
                     if model.closing {
                         VStack(spacing: 12) {
                             ProgressView().tint(.white)
@@ -1125,6 +1248,8 @@ struct RunView: View {
             // The whole display, not the safe area: the picture is centred on the
             // physical screen (the notch and home indicator only take the letterbox).
             .ignoresSafeArea()
+
+            if model.running && !model.closing && !editingControllerTargets && !choosingSpot { toolButtons }
 
             // Bottom Log overlay if toggled
             if showLog {
@@ -1168,12 +1293,19 @@ struct RunView: View {
         }
         .animation(.easeOut(duration: 0.3), value: model.trophies.first?.id)
         .overlay(alignment: .topTrailing) {
-            if showDebugOverlay || overlay.visible {
+            if (showDebugOverlay || overlay.visible) && model.photo == nil {
                 floatingHUDPill
                     .padding(.horizontal, 16)
                     .padding(.top, 16)
                     .padding(.bottom, hudExpanded ? 16 : 0)
             }
+        }
+        // Not a cover of its own: this page must not go away, as it ends the game when it does.
+        .overlay {
+            if let photo = model.photo { PhotoPage(app: app, game: photo) { model.closePhoto() } }
+        }
+        .alert("No picture yet", isPresented: $noPhoto) { Button("OK", role: .cancel) {} } message: {
+            Text("Let the game go on for a moment, and open the controls when you see what you like.")
         }
         .statusBarHidden(true)
         .preferredColorScheme(.dark)
@@ -1186,7 +1318,8 @@ struct RunView: View {
             model.start(keepGoing: keepGoing, detailedRecording: detailedRecording)
             model.syncVirtualController(effectiveOrientation: effectiveOrientation)
         }
-        .onChange(of: hudExpanded) { _, open in if !open { model.clips.letGo() } }
+        .onChange(of: hudExpanded) { _, open in if !open { model.controlsClosed() } }
+        .onChange(of: overrideOrientation) { _, turned in model.turned = turned }
         .onChange(of: effectiveOrientation) { _, orientation in
             OrientationLock.shared.lock(hostMask(for: orientation), preferring: orientation.mask)
             model.syncVirtualController(effectiveOrientation: orientation)
@@ -1247,6 +1380,45 @@ struct RunView: View {
         }
     }
 
+    // MARK: Buttons over the game
+
+    /// Inside the safe area: under the notch or on the home bar nobody could press them.
+    private var toolButtons: some View {
+        GeometryReader { geo in
+            ZStack {
+                if model.speed.hasButton {
+                    FloatingTool("Speed", value: GameSpeed.spoken(model.slowedSpeed ?? model.speed.now), tool: GameSpeed.tool, usual: GameSpeed.usualPlace,
+                                 bundleID: app.info.bundleIdentifier, screen: geo.size, button: $model.speed.button) {
+                        VStack(spacing: 0) {
+                            Text(GameSpeed.title(model.speed.chosen)).font(.title3.weight(.bold))
+                            if let slowed = model.slowedSpeed { Text(GameSpeed.title(slowed)).font(.caption2.weight(.semibold)) }
+                        }
+                    }
+                }
+                if model.finger.hasButton {
+                    FloatingTool("Helping finger", value: model.finger.button.isOn ? "On" : "Off", tool: HelpingFinger.tool, usual: HelpingFinger.usualPlace,
+                                 bundleID: app.info.bundleIdentifier, screen: geo.size,
+                                 button: Binding { model.finger.button } set: { model.pressFinger($0) }) {
+                        Image(systemName: model.finger.mode == .hold ? "hand.point.up.left.fill" : "hand.tap.fill").font(.title3)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The player chose the spot for the helping finger, or changed their mind.
+    private func helpAt(_ spot: NormalizedTargetPoint?) {
+        choosingSpot = false
+        var finger = model.finger
+        if let spot { finger.spot = spot } else if finger.spot == nil { finger.mode = .off }
+        model.setFinger(finger)
+    }
+    private func chooseSpot() {
+        choosingSpot = true
+        hudExpanded = false
+        overlay.minimize()
+    }
+
     // MARK: - Floating Glassmorphic In-Game HUD Pill
 
     private var virtualScreenControls: some View {
@@ -1276,10 +1448,62 @@ struct RunView: View {
         }
     }
 
-    private var nextLaunchAndControllerControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            soundLevels
+    /// The controls that belong together, one page at a time: all of them at once don't fit on a phone that is held sideways.
+    @ViewBuilder private var pageControls: some View {
+        switch page {
+        case .play: playControls
+        case .picture: pictureControls
+        case .sound: soundLevels
+        case .more: moreControls
+        }
+    }
 
+    private var playControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Speed").font(.caption.weight(.semibold))
+                Picker("Speed", selection: Binding { model.speed.chosen } set: { model.speed.choose($0) }) {
+                    ForEach(GameSpeed.choices, id: \.self) { Text(GameSpeed.title($0)).accessibilityLabel(GameSpeed.spoken($0)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("player-speed")
+                if model.speed.hasButton {
+                    note(model.slowedSpeed.map { "This phone reaches \(GameSpeed.title($0)) in this part of the game." }
+                         ?? "The round button over the game switches between this and normal speed. Hold it down to switch only for that long.")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Helping finger").font(.caption.weight(.semibold))
+                Picker("Helping finger", selection: Binding { model.finger.mode } set: { mode in
+                    var finger = model.finger
+                    finger.mode = mode
+                    model.setFinger(finger)
+                    if mode != .off, finger.spot == nil { chooseSpot() }
+                }) {
+                    ForEach(HelpingFinger.Mode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("player-finger")
+                if model.finger.hasButton {
+                    Button("Choose another spot", systemImage: "scope", action: chooseSpot)
+                        .font(.caption).buttonStyle(.bordered).controlSize(.small)
+                        .accessibilityIdentifier("player-finger-again")
+                } else {
+                    note("Holds one spot of the game for you, or taps it ten times a second.")
+                }
+            }
+
+            controllerControls
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var controllerControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: $model.controllerLayout.enabled) {
                 Text("On-screen controller")
                     .font(.caption)
@@ -1310,7 +1534,11 @@ struct RunView: View {
                 .controlSize(.small)
                 .accessibilityIdentifier("player-virtual-controller-targets")
             }
+        }
+    }
 
+    private var moreControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: Binding(get: { !softwareRenderer }, set: { softwareRenderer = !$0 })) {
                 Text("GPU rendering for this game (next launch)")
                     .font(.caption)
@@ -1336,6 +1564,12 @@ struct RunView: View {
                 }
             }
             .accessibilityIdentifier("player-unlock-frame-rate")
+        }
+    }
+
+    private var pictureControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            pictureSize
 
             Toggle(isOn: $higherResolution) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1350,6 +1584,50 @@ struct RunView: View {
             // Taller guest screen and safe-area insets (issue #281, modes 3 and 4); next launch.
             virtualScreenControls
         }
+    }
+
+    private var pictureSize: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // Keep the segmented control's selection concrete; nil is
+            // only the persisted representation of the global default.
+            Picker("Scale Mode", selection: Binding<String>(get: { scaleSetting ?? "" }, set: { value in
+                if value.isEmpty {
+                    scaleSetting = nil
+                    PlayerSettings.clearScaleMode(bundleID: app.info.bundleIdentifier)
+                } else {
+                    scaleSetting = value
+                }
+            })) {
+                Text("Use Default").tag("")
+                ForEach(PlayerScaleMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("player-scale-mode")
+
+            if effectiveScaleMode.crops {
+                Picker("Crop Focus", selection: $cropFocusSetting) {
+                    ForEach(PlayerCropFocus.allCases) { focus in
+                        Text(focus.rawValue).tag(focus.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("player-crop-focus")
+            }
+            if effectiveScaleMode.extendsBars {
+                Text("The bars show a blurred, dimmed copy of the frame.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+
+            Picker("Interpolation", selection: $filterSetting) {
+                ForEach(PlayerFilter.allCases) { filter in
+                    Text(filter.rawValue).tag(filter.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Music and effects beside each other. The volume below is for all of it.
@@ -1462,14 +1740,24 @@ struct RunView: View {
                                 }
                             }
                         } label: {
-                            Label(effectiveOrientation.landscape ? "Landscape" : "Portrait",
-                                  systemImage: effectiveOrientation.landscape ? "rectangle.landscape.rotate" : "rectangle.portrait.rotate")
-                                .font(.caption.weight(.medium))
+                            Label("Turn the picture", systemImage: effectiveOrientation.landscape ? "rectangle.landscape.rotate" : "rectangle.portrait.rotate")
+                                .labelStyle(.iconOnly)
+                                .font(.caption.weight(.semibold))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .accessibilityValue(effectiveOrientation.landscape ? "Landscape" : "Portrait")
+                        .accessibilityIdentifier("player-turn")
 
                         Spacer()
+
+                        Button { noPhoto = !model.openPhoto() } label: {
+                            Label("Photo mode", systemImage: "camera.fill").labelStyle(.iconOnly).font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!model.running || model.closing)
+                        .accessibilityIdentifier("player-photo")
 
                         // Direct Save & Files Inspector Button
                         Button {
@@ -1488,59 +1776,16 @@ struct RunView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
 
-                    // Display Scaling & Interpolation Settings (kept outside ScrollView so segmented touches are never delayed)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Viewport Scaling & Interpolation")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-
-                        // Keep the segmented control's selection concrete; nil is
-                        // only the persisted representation of the global default.
-                        Picker("Scale Mode", selection: Binding<String>(get: { scaleSetting ?? "" }, set: { value in
-                            if value.isEmpty {
-                                scaleSetting = nil
-                                PlayerSettings.clearScaleMode(bundleID: app.info.bundleIdentifier)
-                            } else {
-                                scaleSetting = value
-                            }
-                        })) {
-                            Text("Use Default").tag("")
-                            ForEach(PlayerScaleMode.allCases) { mode in
-                                Text(mode.rawValue).tag(mode.rawValue)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("player-scale-mode")
-
-                        if effectiveScaleMode.crops {
-                            Picker("Crop Focus", selection: $cropFocusSetting) {
-                                ForEach(PlayerCropFocus.allCases) { focus in
-                                    Text(focus.rawValue).tag(focus.rawValue)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .accessibilityIdentifier("player-crop-focus")
-                        }
-                        if effectiveScaleMode.extendsBars {
-                            Text("The bars show a blurred, dimmed copy of the frame.")
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-
-                        Picker("Interpolation", selection: $filterSetting) {
-                            ForEach(PlayerFilter.allCases) { filter in
-                                Text(filter.rawValue).tag(filter.rawValue)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                    Picker("Controls", selection: $page) {
+                        ForEach(PlayerPage.allCases) { Text($0.title).tag($0) }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("player-page")
 
-                    // Lower controller & next-launch toggles scroll when viewport height is tight (e.g. landscape)
+                    // It scrolls when the screen isn't high enough.
                     ViewThatFits(in: .vertical) {
-                        nextLaunchAndControllerControls
-                        ScrollView(.vertical, showsIndicators: true) {
-                            nextLaunchAndControllerControls
-                        }
+                        pageControls
+                        ScrollView(.vertical, showsIndicators: true) { pageControls }
                     }
 
                     if savesClips && model.clips.state != .off { SaveThatButton(clips: model.clips) }
@@ -1602,6 +1847,12 @@ struct RunView: View {
                             .foregroundStyle(.white)
 
                         SpeedText(model: model)
+
+                        if model.speed.now != 1 {
+                            Text(GameSpeed.title(model.speed.now))
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.yellow)
+                        }
 
                         if model.activity.userPaused {
                             Text("PAUSED")
