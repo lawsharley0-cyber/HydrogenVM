@@ -55,14 +55,14 @@ LIMITS = {
 }
 
 
-def run_unit(root: str, build_dir: str) -> dict:
+def run_unit(root: str, build_dir: str, out_dir: str | None = None) -> dict:
     hvm_tests = os.path.join(build_dir, "hvm_tests")
     tests = os.path.join(build_dir, "tests")
     cases = []
     if not os.path.isfile(hvm_tests):
         return _suite([_case("hvm_tests", "fail", 127, 0, f"missing binary {hvm_tests}")])
     cases.append(_exec("selftest", [hvm_tests, "selftest"], root))
-    cases.append(_exec("fulltest", [hvm_tests, "fulltest"], root))
+    cases.append(_exec("fulltest", [hvm_tests, "fulltest"], root, log_dir=out_dir))
     asm_dir = os.path.join(root, "tests", "asm")
     if os.path.isdir(asm_dir):
         for name in sorted(os.listdir(asm_dir)):
@@ -448,7 +448,7 @@ def _unrun(item: dict, spec: dict, status: str, reason: str) -> dict:
     return row
 
 
-def _exec(name: str, cmd: list[str], cwd: str, timeout: float = 600) -> dict:
+def _exec(name: str, cmd: list[str], cwd: str, timeout: float = 600, log_dir: str | None = None) -> dict:
     started = time.monotonic()
     try:
         proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=timeout)
@@ -457,9 +457,20 @@ def _exec(name: str, cmd: list[str], cwd: str, timeout: float = 600) -> dict:
     except OSError as e:
         return _case(name, "fail", 127, round(time.monotonic() - started, 3), str(e))
     text = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    summary = text[-500:] if text else f"exit {proc.returncode}"
+    if log_dir:
+        os.makedirs(log_dir, exist_ok=True)
+        with open(os.path.join(log_dir, name + ".txt"), "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+    summary = _telling_lines(proc.stdout or "") or text[-500:] or f"exit {proc.returncode}"
     status = "pass" if proc.returncode == 0 else "fail"
     return _case(name, status, proc.returncode, round(time.monotonic() - started, 3), summary)
+
+
+def _telling_lines(out: str) -> str:
+    """The checks that failed and the count at the end. Warnings can follow them, so the last lines alone won't do."""
+    lines = [line.strip() for line in out.splitlines()]
+    count = [line for line in lines if re.search(r"\d+ passed, \d+ failed", line)][-1:]
+    return "\n".join([line for line in lines if line.startswith("FAIL")][:20] + count)
 
 
 def _case(name: str, status: str, exit_code, duration: float, summary: str) -> dict:

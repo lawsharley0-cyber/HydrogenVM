@@ -73,4 +73,5 @@ jobs:
           path: |
             build/compat-report/report.json
             build/compat-report/diff.json
+            build/compat-report/fulltest.txt
           if-no-files-found: warn

@@ -40,7 +40,7 @@ final class LibraryUITests: XCTestCase {
         // The row's middle is its name; the switch itself is at the right end.
         night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["Start the modded save over…"].waitForExistence(timeout: 10), "The modded game has its own save.")
-        XCTAssertEqual(night.value as? String, "1")
+        XCTAssertTrue(night.comesTo("1"))
         shot("A mod that is on")
         // Its save has backups and files of its own.
         app.buttons["mods-files"].tap()
@@ -55,8 +55,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["game-mods"].label.contains("1 of 1 on"), app.buttons["game-mods"].label)
         app.buttons["game-mods"].tap()
         night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-        XCTAssertTrue(NSPredicate(format: "value == '0'").evaluate(with: night) || XCTWaiter().wait(for: [
-            XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: night)], timeout: 10) == .completed)
+        XCTAssertTrue(night.comesTo("0"))
     }
 
     // MARK: Players, time machine, trophies
@@ -74,7 +73,7 @@ final class LibraryUITests: XCTestCase {
         name.typeText("Lea")
         app.alerts.buttons["Start"].tap()
         XCTAssertTrue(button("Lea").waitForExistence(timeout: 10))
-        XCTAssertTrue(button("Lea").isSelected, "The new save plays next.")
+        XCTAssertTrue(button("Lea").wait(for: \.isSelected, toEqual: true, timeout: 5), "The new save plays next.")
         XCTAssertFalse(button("First save").isSelected)
         shot("Who plays")
         back()
@@ -133,18 +132,22 @@ final class LibraryUITests: XCTestCase {
         let compare = app.descendants(matching: .any)["look-compare"]
         XCTAssertTrue(compare.waitForExistence(timeout: 10), "The picture the game starts with is there to compare.")
         let after = { Int((compare.value as? String ?? "").prefix { $0.isNumber }) ?? -1 }
+        let settles = { (range: ClosedRange<Int>) in
+            for _ in 0..<10 where !range.contains(after()) { Thread.sleep(forTimeInterval: 0.5) }
+            return range.contains(after())
+        }
         XCTAssertEqual(after(), 50)
         drag(compare, from: 0.5, to: 0.8)
         XCTAssertTrue(app.navigationBars["Sharper and looks"].exists, "A drag to the right moves the line, and doesn't go back.")
-        XCTAssertTrue((15...25).contains(after()), "\(after())")
+        XCTAssertTrue(settles(15...25), "\(after())")
         drag(compare, from: 0.8, to: 0.3)
-        XCTAssertTrue((65...75).contains(after()), "\(after())")
+        XCTAssertTrue(settles(65...75), "\(after())")
         let list = app.collectionViews.firstMatch
         for look in ["old-tv", "comic"] {   // from the top down
             let row = app.buttons["look-\(look)"]
             scroll(to: row, in: list)
             row.tap()
-            XCTAssertTrue(row.isSelected)
+            XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertTrue(compare.isHittable, "The picture stays while the choices scroll.")
             shot("Looks, \(look)")
         }
@@ -155,7 +158,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(compare.waitForExistence(timeout: 10))
         scroll(to: app.buttons["look-none"], in: app.collectionViews.firstMatch)
         app.buttons["look-none"].tap()
-        XCTAssertTrue(app.buttons["look-none"].isSelected)
+        XCTAssertTrue(app.buttons["look-none"].wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
     func testEnhanceForMeCanBeTakenBack() {
@@ -172,7 +175,7 @@ final class LibraryUITests: XCTestCase {
         scroll(to: fill)
         // Clear of the tab bar, with the row above it still on the screen.
         if fill.frame.maxY > app.tabBars.firstMatch.frame.minY { drag(app, from: CGVector(dx: 0.5, dy: 0.7), to: CGVector(dx: 0.5, dy: 0.5)) }
-        XCTAssertEqual(fill.value as? String, "1")
+        XCTAssertTrue(fill.comesTo("1"), "\(String(describing: fill.value))")
         fill.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
         let dropped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'while you play'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [dropped], timeout: 5), .completed, row.label)

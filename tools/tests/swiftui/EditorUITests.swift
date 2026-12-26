@@ -1,5 +1,14 @@
 import XCTest
 
+extension XCUIElement {
+    /// Whether its value is this, or gets there: a busy machine can take seconds to pass a tap on.
+    @MainActor func comesTo(_ value: String) -> Bool {
+        if self.value as? String == value { return true }
+        let there = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: self)
+        return XCTWaiter().wait(for: [there], timeout: 10) == .completed
+    }
+}
+
 @MainActor
 final class EditorUITests: XCTestCase {
     var app: XCUIApplication!
@@ -24,13 +33,13 @@ final class EditorUITests: XCTestCase {
         // SwiftUI can expose the label and thumb as one accessibility element.
         // Tap the actual thumb rather than the center of the label's row.
         control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        XCTAssertEqual(control.value as? String, "1", "The switch must change before testing persistence.")
+        XCTAssertTrue(control.comesTo("1"), "The switch must change before testing persistence.")
     }
 
     func testSaveAndCloseFromNestedJSONPersistsOnReopen() {
         openNestedJSON()
         turnOn(app.switches["enabled"])
-        XCTAssertTrue(app.buttons["save-changes"].isEnabled)
+        XCTAssertTrue(app.buttons["save-changes"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
         app.buttons["editor-close"].tap()
         app.buttons["Save & Close"].tap()
         XCTAssertTrue(app.staticTexts["disk-json"].waitForExistence(timeout: 5))
@@ -57,7 +66,7 @@ final class EditorUITests: XCTestCase {
         app.buttons["BackButton"].tap()
         // The root must retain the edited model and a reachable Save button.
         let save = app.buttons["save-changes"]
-        XCTAssertTrue(save.isEnabled)
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         save.tap()
         XCTAssertTrue(app.buttons["Save Anyway"].waitForExistence(timeout: 5))
         app.buttons["Save Anyway"].tap()

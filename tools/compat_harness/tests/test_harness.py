@@ -21,6 +21,30 @@ from compat_harness.frame import encode_rgba_png  # noqa: E402
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 
+class UnitReportTests(unittest.TestCase):
+    def test_a_failed_check_is_named_though_warnings_follow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build, out = os.path.join(tmp, "build"), os.path.join(tmp, "out")
+            os.makedirs(build)
+            tests = os.path.join(build, "hvm_tests")
+            with open(tests, "w", encoding="utf-8") as f:
+                f.write(textwrap.dedent("""\
+                    #!/bin/sh
+                    echo "  ok   the first"
+                    echo "  FAIL the second"
+                    echo "$1: 1 passed, 1 failed"
+                    i=0; while [ $i -lt 40 ]; do echo "[warn] a link, so the game can't use it" >&2; i=$((i+1)); done
+                    exit 1
+                    """))
+            os.chmod(tests, 0o755)
+            unit = runner.run_unit(tmp, build, out)
+            case = next(c for c in unit["cases"] if c["id"] == "fulltest")
+            self.assertEqual(case["status"], "fail")
+            self.assertEqual(case["summary"], "FAIL the second\nfulltest: 1 passed, 1 failed")
+            with open(os.path.join(out, "fulltest.txt"), encoding="utf-8") as f:
+                self.assertIn("ok   the first", f.read())
+
+
 class HarnessFlowTests(unittest.TestCase):
     def test_case_list_matches_run_tests_script(self):
         with open(os.path.join(ROOT, "tools", "run_tests.sh"), encoding="utf-8") as fh:
