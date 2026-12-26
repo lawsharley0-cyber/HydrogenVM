@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -198,7 +199,12 @@ private:
         if (g == group_.end()) return nullptr;
         if (const auto it = studios_.find(g->second.id); it != studios_.end()) return it->second.context ? &it->second : nullptr;
         if (!make) return nullptr;
+        if (!ownNames_) {
+            ownNames_ = takesOwnNames(g->second.api);
+            inner_->makeCurrent(context);
+        }
         Studio& s = studios_[g->second.id];
+        s.ownNames = *ownNames_;
         bool desktop = false;
         s.context = inner_->createContext(g->second.api, context, desktop);   // contexts of one kind can share, on every system
         if (!s.context) return nullptr;
@@ -242,14 +248,6 @@ private:
         s.lookReach = gl.GetUniformLocation(s.look, "reach");
         s.lookUp = gl.GetUniformLocation(s.look, "up");
         gl.GenFramebuffers(1, &s.readFbo);
-        // Does this driver take a name that it didn't give?
-        Screen probe;
-        texture(s, probe.gameTexture, 4, 4);
-        gl.BindFramebuffer(kFramebuffer, s.readFbo);
-        gl.FramebufferTexture2D(kFramebuffer, kColor0, kTexture2D, probe.gameTexture, 0);
-        s.ownNames = gl.CheckFramebufferStatus(kFramebuffer) == kComplete;
-        gl.FramebufferTexture2D(kFramebuffer, kColor0, kTexture2D, 0, 0);
-        drop(gl, probe);
         // One triangle that covers everything.
         static const float kCorners[] = {-1, -1, 3, -1, -1, 3};
         s.corners = named(s, gl.GenBuffers);
@@ -258,6 +256,36 @@ private:
         gl.VertexAttribPointer(0, 2, 0x1406, 0, 0, nullptr);
         gl.EnableVertexAttribArray(0);
         return true;
+    }
+
+    // Does this driver take names that it didn't give, and still give a game small ones? Some go on from the highest name in
+    // use, and there are games that keep a texture's name in 16 bits. Tried in a context that shares nothing with the game.
+    bool takesOwnNames(int api) {
+        bool desktop = false;
+        Studio s;
+        s.context = inner_->createContext(api, nullptr, desktop);
+        if (!s.context) return false;
+        bool takes = false;
+        if (inner_->makeCurrent(s.context) && s.gl.load(*inner_, s.context)) {
+            const Gl& gl = s.gl;
+            uint32_t own = 0, given[3] = {};
+            texture(s, own, 4, 4);
+            gl.GenFramebuffers(1, &s.readFbo);
+            gl.BindFramebuffer(kFramebuffer, s.readFbo);
+            gl.FramebufferTexture2D(kFramebuffer, kColor0, kTexture2D, own, 0);
+            takes = gl.CheckFramebufferStatus(kFramebuffer) == kComplete;
+            gl.BindRenderbuffer(kRenderbuffer, own);
+            gl.RenderbufferStorage(kRenderbuffer, kRgba8, 4, 4);
+            gl.BindBuffer(kArrayBuffer, own);
+            gl.BufferData(kArrayBuffer, 4, "own", 0x88E4);
+            gl.GenTextures(1, &given[0]);
+            gl.GenRenderbuffers(1, &given[1]);
+            gl.GenBuffers(1, &given[2]);
+            for (const uint32_t name : given) takes = takes && name && name < 0x10000;
+        }
+        inner_->makeCurrent(nullptr);
+        inner_->destroyContext(s.context);
+        return takes;
     }
 
     // Textures, renderbuffers and buffers are shared with the game's contexts, and OpenGL ES lets a game use any number for
@@ -392,6 +420,7 @@ private:
     std::unordered_map<void*, Group> group_;
     uint32_t lastGroup_ = 0;
     std::unordered_map<uint32_t, Studio> studios_;
+    std::optional<bool> ownNames_;   // asked once: it is the same driver for all
     std::unordered_map<uint32_t, Placed> placed_;
 };
 

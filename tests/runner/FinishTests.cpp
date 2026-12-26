@@ -186,9 +186,11 @@ struct Books {
     bool direct = true, refuseShaders = false, native = true, full = false;
     std::map<void*, uint32_t> buffer;                 // the renderbuffer bound in each context
     std::map<uint32_t, uint32_t> screen;              // the one behind each drawable
-    std::set<uint32_t> kept;                          // textures, framebuffers, renderbuffers and buffers that were asked for or just used
+    std::map<void*, void*> shares;                    // each context, and the first of those that it shares with
+    std::map<void*, std::set<uint32_t>> kept;         // textures, framebuffers, renderbuffers and buffers that were asked for or just used
     bool counted = false;                             // one of the finishing context's could be a number that a game uses by itself
     bool noNames = false, noLarge = false;            // a driver that knows only the names it gave, or has no room for a larger texture
+    bool fromHighest = false;                         // or that goes on from the highest name in use
     std::map<void*, uint32_t> texture;
     uint32_t attached = 0;                            // the texture behind the framebuffer that is bound
     int32_t widest = 0;
@@ -196,9 +198,20 @@ struct Books {
     static constexpr uint32_t kOwn = 0x40000000;
     void use(uint32_t name) {
         if (!name) return;
-        kept.insert(name);
+        names_().insert(name);
         counted = counted || name < kOwn;
     }
+    uint32_t give() {
+        const uint32_t name = fromHighest && !names_().empty() ? *names_().rbegin() + 1 : ++names;
+        names_().insert(name);
+        return name;
+    }
+    size_t held() const {
+        size_t n = 0;
+        for (const auto& [root, all] : kept) n += all.size();
+        return n;
+    }
+    std::set<uint32_t>& names_() { return kept[shares[current]]; }
 };
 Books* books = nullptr;
 std::string whose() { return books->current ? "c" + std::to_string(reinterpret_cast<uintptr_t>(books->current)) : "none"; }
@@ -211,10 +224,17 @@ struct BookPlatform final : HostGL::Platform {
         desktop = false;
         void* c = reinterpret_cast<void*>(uintptr_t(++b.made));
         b.alive.insert(c);
+        b.shares[c] = share ? b.shares[share] : c;
         b.log.push_back("create " + std::to_string(api) + (share ? " sharing" : ""));
         return c;
     }
-    void destroyContext(void* c) override { b.alive.erase(c); }
+    void destroyContext(void* c) override {
+        b.alive.erase(c);
+        void* const root = b.shares[c];
+        b.shares.erase(c);
+        if (std::none_of(b.shares.begin(), b.shares.end(), [&](const auto& s) { return s.second == root; })) b.kept.erase(root);
+        if (c == reinterpret_cast<void*>(uintptr_t(b.made))) --b.made;   // one that only asked something doesn't count
+    }
     bool makeCurrent(void* c) override { b.current = c; return !c || b.alive.contains(c); }
     bool drawableStorage(void*, uint32_t layer, int w, int h, bool& handled) override {
         handled = b.native;
@@ -247,8 +267,8 @@ struct BookPlatform final : HostGL::Platform {
         if (s == "glBindRenderbuffer") return reinterpret_cast<void*>(+[](uint32_t, uint32_t name) { books->use(name); books->buffer[books->current] = name; });
         if (s == "glRenderbufferStorage") return reinterpret_cast<void*>(+[](uint32_t, uint32_t, int32_t w, int32_t h) { books->log.push_back("room for " + std::to_string(w) + "x" + std::to_string(h) + " by " + whose()); });
         if (s == "glFlush") return reinterpret_cast<void*>(+[] { books->log.push_back("flush by " + whose()); });
-        if (s.starts_with("glDelete")) return reinterpret_cast<void*>(+[](int32_t n, const uint32_t* v) { while (n--) books->kept.erase(*v++); });
-        if (s.starts_with("glGen")) return reinterpret_cast<void*>(+[](int32_t n, uint32_t* v) { while (n--) books->kept.insert(*v++ = ++books->names); });
+        if (s.starts_with("glDelete")) return reinterpret_cast<void*>(+[](int32_t n, const uint32_t* v) { while (n--) books->names_().erase(*v++); });
+        if (s.starts_with("glGen")) return reinterpret_cast<void*>(+[](int32_t n, uint32_t* v) { while (n--) *v++ = books->give(); });
         if (s == "glFramebufferRenderbuffer")
             return reinterpret_cast<void*>(+[](uint32_t, uint32_t, uint32_t, uint32_t rb) { if (rb == books->bound) books->log.push_back("reads the game's " + std::to_string(rb) + " by " + whose()); });
         if (s == "glReadPixels") return reinterpret_cast<void*>(+[](int32_t, int32_t, int32_t w, int32_t h, uint32_t, uint32_t, void* to) { std::memset(to, 7, size_t(w) * size_t(h) * 4); });
@@ -290,21 +310,21 @@ void contexts(const Check& check) {
         b.bound = 55;
 
         // The game makes its drawable again, half as large.
-        const size_t kept = b.kept.size();
+        const size_t kept = b.held();
         check(!b.counted, "none of what it shares with the game has a number that a game would count to");
         p->makeCurrent(game);
         p->drawableStorage(game, 7, 640, 960, handled);
         b.log.clear();
         p->presentDirect(game, 7);
         check(count(b, "storage 7 1280x1920 by c3") == 1 && std::fabs(b.placed[7][0] - 1 / 640.f) < 1e-7f, "a drawable of another size gets a buffer that fits, and is placed anew");
-        check(b.kept.size() == kept, "what the old size needed is given back");
+        check(b.held() == kept, "what the old size needed is given back");
         // Another drawable, larger than the display: shown in turn with the first.
         p->drawableStorage(game, 9, 2000, 3000, handled);
         for (uint32_t layer : {7u, 9u, 7u, 9u}) p->presentDirect(game, layer);
-        check(b.right && b.kept.size() > kept, "with two drawables each is shown with its own buffer");
+        check(b.right && b.held() > kept, "with two drawables each is shown with its own buffer");
         p->releaseLayer(9);
         p->presentDirect(game, 7);
-        check(b.kept.size() == kept, "and what one had goes when the game gives it up");
+        check(b.held() == kept, "and what one had goes when the game gives it up");
         b.released.clear();
         int w = 0, h = 0;
         std::vector<uint8_t> rgba;
@@ -390,6 +410,19 @@ void contexts(const Check& check) {
             check(names ? b.counted && count(b, "draws by c2") == 2 : count(b, "draws by c2") == 1, names ? "for everything" : "in one step");
             p->destroyContext(game);
         }
+        b = {};
+        b.fromHighest = true;
+        auto p = finishingPlatform(inner, {Look::Vivid, true}, 1206);
+        void* game = p->createContext(2, nullptr, desktop);
+        p->makeCurrent(game);
+        b.bound = 55;
+        p->drawableStorage(game, 7, 320, 480, handled);
+        const bool shown = p->presentDirect(game, 7);
+        uint32_t next = 0;
+        reinterpret_cast<void (*)(int32_t, uint32_t*)>(p->proc(game, "glGenTextures"))(1, &next);
+        check(shown && b.current == game && count(b, "draws by c2") == 2 && next < 0x10000, "one that goes on from the highest name in use still gives the game small ones");
+        p->destroyContext(game);
+        check(b.alive.empty() && !b.held(), "and nothing is left behind there");
     }
     {   // A driver that refuses the shaders: better the game as it is than a black screen.
         b = {};
@@ -423,13 +456,14 @@ void shaders(const Check& check) {
     const Case cases[] = {{{Look::None, true}, 240, 1}, {{Look::Vivid, false}, 80, 1}, {{Look::Vivid, true}, 160, 1}, {{Look::OldTv, false}, 320, 1}, {{Look::OldTv, true}, 320, 3},
                           {{Look::Comic, false}, 80, 1}, {{Look::Comic, true}, 320, 4}, {{Look::Protan, false}, 160, 1}, {{Look::Deutan, false}, 80, 1}, {{Look::Tritan, true}, 160, 2}};
     double worstMean = 0, worstOver = 0;
-    bool sizes = true, errors = false, guest = true;
+    bool sizes = true, errors = false, guest = true, small = true;
     int compared = 0;
     const auto report = [&] {
         if (!compared) return;
         check(sizes, "the graphics chip's pictures are as large as the processor's");
         check(sizes && worstMean <= 0.6 && worstOver <= 1.5, "and look the same, with every look, sharper or not, whichever way the game is held");
         check(guest && !errors, "and the game's own bindings are as it left them, without an error");
+        check(small, "the numbers that the driver gives the game stay small");
         check(compared == int(std::size(cases)), "every one of them");
     };
     for (const Case& c : cases) {
@@ -475,6 +509,10 @@ void shaders(const Check& check) {
             FINISH_CALL("glBindTexture", uint32_t, uint32_t)(0x0DE1, tex);
             FINISH_CALL("glBindRenderbuffer", uint32_t, uint32_t)(0x8D41, rb);
         }
+        uint32_t given[3] = {};
+        genTex(1, &given[0]); gen(1, &given[1]);
+        FINISH_CALL("glGenBuffers", int, uint32_t*)(1, &given[2]);
+        for (const uint32_t name : given) small = small && name && name < 0x10000;
         int32_t bound[3] = {};
         const auto get = FINISH_CALL("glGetIntegerv", uint32_t, int32_t*);
         get(0x8CA7, &bound[0]); get(0x8CA6, &bound[1]); get(0x8069, &bound[2]);
