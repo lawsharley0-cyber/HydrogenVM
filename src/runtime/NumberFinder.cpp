@@ -346,7 +346,7 @@ std::optional<double> NumberFinder::read(Ctx& x, const Place& place, double scal
     }
     const auto as = [&]<class T>(T) -> std::optional<T> {
         T v;
-        return p_.mem().copyOut(place.addr, &v, sizeof v, Memory::kProtWrite) ? std::optional(v) : std::nullopt;
+        return p_.mem().copyOut(place.addr, &v, sizeof v, Memory::kProtRead) ? std::optional(v) : std::nullopt;   // locked for a while isn't gone
     };
     const auto whole = [&]<class U>(U) {
         const auto v = as(U{});
@@ -552,8 +552,9 @@ NumberFinder::Result NumberFinder::put(Ctx& x, Found& f, double to, Put how) {
     if (!written) return {Answer::None, 0, largest, f.id};
     f.value = how == Put::Back ? f.before : to;
     used_ = true;
-    p_.logf(LogLevel::Info, "Numbers: the player changed %.10g to %.10g in %zu place%s (%s)", now, f.value, written, written == 1 ? "" : "s", where.c_str());
-    // What the player typed goes into a recording. What the game had belongs to the game: just that it was put back.
+    // What the player typed goes into the log and a recording. What the game had belongs to the game: just that it was put back.
+    p_.logf(LogLevel::Info, "Numbers: the player %s in %zu place%s (%s)", how == Put::Back ? "put one back" : ("changed one to " + NumberStore::text(to, false)).c_str(),
+            written, written == 1 ? "" : "s", where.c_str());
     p_.noteInput(SessionEvent::input(SessionEvent::Kind::Number, how == Put::Back, 0, how == Put::Back ? 0 : float(f.value)));
     return {Answer::Done, written, largest, f.id};
 }
@@ -616,7 +617,7 @@ NumberFinder::Result NumberFinder::hold(int id, bool on) {
         if (lost) return {Answer::None, 0, 0, id};
         f->held = on;
         countHeld();
-        p_.logf(LogLevel::Info, "Numbers: %.10g %s", f->value, on ? "stays what it is" : "goes its own way again");
+        p_.logf(LogLevel::Info, "Numbers: one %s", on ? "stays what it is" : "goes its own way again");
         return {Answer::Done, f->places.size(), 0, id};
     });
 }
@@ -671,7 +672,7 @@ void NumberFinder::keep() {
         }
         if (alive) continue;
         f.held = false;
-        p_.logf(LogLevel::Info, "Numbers: what kept %.10g is gone from the game", f.value);
+        p_.logf(LogLevel::Info, "Numbers: one that was held is gone from the game");
     }
     countHeld();
 }

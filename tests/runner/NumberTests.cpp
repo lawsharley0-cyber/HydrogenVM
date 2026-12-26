@@ -412,11 +412,14 @@ void objectsAndSettings(const Check& check) {
     check(energy.answer == Answer::Done && std::abs(double(std::bit_cast<float>(uint32_t(n.r.send(n.cpu, ud, "floatForKey:", {n.string("energy")})))) - 100) < 0.01,
           "numbers: a setting that the game never made is made");
     // Two in one setting: it is the game's again when both are back, and what it says about it later counts.
-    const uint32_t both = n.send(n.r.getClass("NSMutableDictionary"), "dictionary");
+    const auto both = [&](double coins, double lives) {
+        const uint32_t all = n.send(n.r.getClass("NSMutableDictionary"), "dictionary");
+        n.send(all, "setObject:forKey:", {Foundation::makeNumberDouble(n.x, coins), n.string("coins")});
+        n.send(all, "setObject:forKey:", {Foundation::makeNumberDouble(n.x, lives), n.string("lives")});
+        return all;
+    };
     const auto promise = [&](double coins, double lives) {
-        n.send(both, "setObject:forKey:", {Foundation::makeNumberDouble(n.x, coins), n.string("coins")});
-        n.send(both, "setObject:forKey:", {Foundation::makeNumberDouble(n.x, lives), n.string("lives")});
-        n.send(ud, "registerDefaults:", {n.send(n.r.getClass("NSDictionary"), "dictionaryWithObject:forKey:", {both, n.string("player")})});
+        n.send(ud, "registerDefaults:", {n.send(n.r.getClass("NSDictionary"), "dictionaryWithObject:forKey:", {both(coins, lives), n.string("player")})});
     };
     const auto coins = [&] { return n.intOf(n.send(n.send(ud, "objectForKey:", {n.string("player")}), "objectForKey:", {n.string("coins")})); };
     promise(71.5, 71.5);
@@ -431,10 +434,21 @@ void objectsAndSettings(const Check& check) {
     n.p.numbers().startOver();
     n.find(80);
     const int own = n.change(301).id;
-    n.send(ud, "setObject:forKey:", {both, n.string("player")});   // the game's own from here on
+    n.send(ud, "setObject:forKey:", {both(80, 90), n.string("player")});   // the game's own from here on
+    check(coins() == 80, "numbers: a game that sets its old number again gets that one");
     n.paused([&] { return n.p.numbers().putBack(own); });
     promise(81, 91);
     check(coins() == 80, "numbers: what the game has set since is its own");
+    // The game says something else about it while the player's number is there. That counts once the player's is gone.
+    n.send(ud, "removeObjectForKey:", {n.string("player")});
+    promise(72.5, 73.5);
+    n.p.numbers().startOver();
+    n.find(72.5, 0.1);
+    const int meanwhile = n.change(302).id;
+    promise(82, 92);
+    const bool isStillMine = coins() == 302;
+    n.paused([&] { return n.p.numbers().putBack(meanwhile); });
+    check(isStillMine && coins() == 82, "numbers: put back, a setting is what the game says about it by now");
     // In words, and then as a number.
     n.send(ud, "setObject:forKey:", {n.string("1e6"), n.string("bank")});
     n.p.numbers().startOver();
@@ -443,6 +457,18 @@ void objectsAndSettings(const Check& check) {
     n.send(ud, "setInteger:forKey:", {5000, n.string("bank")});
     n.paused([&] { return n.p.numbers().putBack(inWords); });
     check(n.send(ud, "integerForKey:", {n.string("bank")}) == 1'000'000, "numbers: and a setting in the way that the game keeps it by now");
+    // Where that has no room for the number, it isn't back.
+    n.send(ud, "setObject:forKey:", {n.string("61.75"), n.string("bank")});
+    n.p.numbers().startOver();
+    n.find(61.75, 0.01);
+    const int fraction = n.change(5000).id;
+    n.send(ud, "setInteger:forKey:", {5000, n.string("bank")});
+    const Result noRoom = n.paused([&] { return n.p.numbers().putBack(fraction); });
+    const bool isLeft = n.send(ud, "integerForKey:", {n.string("bank")}) == 5000;
+    n.send(ud, "setObject:forKey:", {n.string("5000"), n.string("bank")});
+    const Result hasRoom = n.paused([&] { return n.p.numbers().putBack(fraction); });
+    check(noRoom.answer == Answer::Partly && isLeft && hasRoom.answer == Answer::Done && Foundation::utf8(n.x, n.send(ud, "stringForKey:", {n.string("bank")})) == "61.75",
+          "numbers: a setting that can't keep a fraction isn't put back to another number");
     const auto level = [&](const char* key, float v) { n.send(ud, "setFloat:forKey:", {std::bit_cast<uint32_t>(v), n.string(key)}); };
     level("fuel", 199.8f);
     level("size", 199.4f);   // could be shown as 200 and as 199, but never moves
@@ -586,6 +612,39 @@ void javaGames(const Check& check) {
     call(kEditor.c_str(), "putLong", "(Ljava/lang/String;J)Landroid/content/SharedPreferences$Editor;", editor, {Android::JValue(j.newString("bank")), Android::JValue(uint64_t(5000))});
     g.paused([&] { return g.p.numbers().putBack(large); });
     check(int64_t(call(kPrefs.c_str(), "getLong", "(Ljava/lang/String;J)J", prefs, {Android::JValue(j.newString("bank")), 0})) == 1'000'000'000'000, "numbers: and in the way that the game keeps them by now");
+    // Where that has no room for the number, it isn't back.
+    const auto asInt = [&] {
+        const uint32_t editor = uint32_t(call(kPrefs.c_str(), "edit", "()Landroid/content/SharedPreferences$Editor;", prefs, {}));
+        call(kEditor.c_str(), "putInt", "(Ljava/lang/String;I)Landroid/content/SharedPreferences$Editor;", editor, {Android::JValue(j.newString("bank")), Android::JValue(5000)});
+    };
+    const auto noRoom = [&](const char* text, double shown, double step) {
+        write(text);
+        g.p.numbers().startOver();
+        g.find(shown, step);
+        const int id = g.change(5000).id;
+        asInt();
+        const Result no = g.paused([&] { return g.p.numbers().putBack(id); });
+        const bool isLeft = call(kPrefs.c_str(), "getInt", "(Ljava/lang/String;I)I", prefs, {Android::JValue(j.newString("bank")), 0}) == 5000;
+        write("5000");
+        return no.answer == Answer::Partly && isLeft && g.paused([&] { return g.p.numbers().putBack(id); }).answer == Answer::Done && bank() == text;
+    };
+    const bool noFraction = noRoom("61.75", 61.75, 0.01), noBillions = noRoom("3000000000", 3e9, 1);
+    check(noFraction && noBillions, "numbers: preferences that can't keep a number aren't put back to another one");
+    // The phone is full, say: back in the game, but the file still has the player's number.
+    const fs::path place = g.home / "Library/shared_prefs/game.prefs";
+    const auto saved = [&] { std::ifstream in(place); return std::string((std::istreambuf_iterator<char>(in)), {}); };
+    write("7654");
+    g.p.numbers().startOver();
+    g.find(7654);
+    const int unsaved = g.change(5000).id;
+    const bool wasSaved = saved().find("5000") != std::string::npos;
+    fs::remove(place);
+    fs::create_directories(place / "in the way");
+    const Result onlyThere = g.paused([&] { return g.p.numbers().putBack(unsaved); });
+    fs::remove_all(place);
+    const Result there = g.paused([&] { return g.p.numbers().putBack(unsaved); });
+    check(wasSaved && onlyThere.answer == Answer::Partly && there.answer == Answer::Done && bank() == "7654" && saved().find("7654") != std::string::npos && saved().find("5000") == std::string::npos,
+          "numbers: put back only when it's saved, too");
 }
 
 // ---------------------------------------------------------------------------- the player ---
@@ -680,7 +739,7 @@ void keepsOneThere(const Check& check) {
     g.p.noteTick();
     check(held && g.get<int32_t>(object + 12) == 6400, "numbers: nor in what became another object");
     bool told = false;
-    for (const auto& line : log) told |= line.find("Numbers: the player changed 54 to 99 in 1 place (int32)") != std::string::npos;
+    for (const auto& line : log) told |= line.find("Numbers: the player changed one to 99 in 1 place (int32)") != std::string::npos;
     check(told && g.p.numbers().used(), "numbers: the log says that the player changed something");
 }
 
@@ -840,7 +899,7 @@ void onlyWhilePaused(const Check& check) {
         call.put<int32_t>(call.block(), 1234);
         const uint32_t waits = call.p.startThread(kCode, kWord, 64u << 10, false);
         const GuestThread* t = call.p.findThread(waits);
-        while (t->cpu.r[7] != 240 || !t->cpu.resting) std::this_thread::yield();
+        while (!t->blockedIn || t->blockedObject != kWord || !t->cpu.resting) std::this_thread::yield();
         std::atomic<bool> isDone{false};
         std::thread wakes([&] {   // so that this comes to an end in any case
             for (int i = 0; i < 300 && !isDone; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -959,6 +1018,30 @@ void signsAndLimits(const Check& check) {
               g.get<int64_t>(a + 16) == 60'000'000'000, "numbers: 64 bits have an end, too");
     g.p.numbers().startOver();
     check(g.find(1e14, 1e-9).answer == Answer::None, "numbers: more digits than any number has");
+
+    // A game may lock its memory for a while, as some do to notice their own changes. What it keeps there is not gone.
+    Game l("locked");
+    const uint32_t open = l.block(), page = 0x00200000;
+    l.p.mem().map(page, 4096, Memory::kProtRW);
+    const auto lock = [&](bool on) { l.p.mem().protect(page, 4096, on ? Memory::kProtRead : Memory::kProtRW); };
+    const auto back = [&](int id) { return l.paused([&] { return l.p.numbers().putBack(id); }).answer; };
+    l.put<int32_t>(open + 8, 4567);
+    l.put<int32_t>(page + 8, 4567);
+    l.find(4567);
+    const int two = l.change(5000).id;
+    lock(true);
+    const bool inPart = back(two) == Answer::Partly && l.get<int32_t>(open + 8) == 4567 && l.get<int32_t>(page + 8) == 5000 && !l.list().at(0).lost;
+    lock(false);
+    check(inPart && back(two) == Answer::Done && l.get<int32_t>(open + 8) == 4567 && l.get<int32_t>(page + 8) == 4567, "numbers: one in locked memory can be put back later");
+    l.put<int32_t>(open + 8, 1);
+    l.p.numbers().forget(two);
+    l.p.numbers().startOver();
+    l.find(4567);
+    const int only = l.change(5001).id;
+    lock(true);
+    const bool notGone = back(only) == Answer::Partly;
+    lock(false);
+    check(notGone && back(only) == Answer::Done && l.get<int32_t>(page + 8) == 4567, "numbers: also when it's the only one");
 
     // A place that takes no number for a moment.
     Game h("partly");

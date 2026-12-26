@@ -28,10 +28,11 @@ class TestLinker(unittest.TestCase):
     def test_folder_names_are_no_sdk_versions(self):
         """ld64 takes the last digits of the SDK's path for its version unless it is told one."""
         commands = []
-        with tempfile.TemporaryDirectory(prefix="sdk-959316") as sdk, patch.object(ios_build, "run", commands.append):
+        with tempfile.TemporaryDirectory(prefix="sdk-959316") as sdk, \
+             patch.multiple(ios_build, run=commands.append, CLANG="clang", LD="ld64"):   # neither has to be there
             libs = ios_build.build_stub_sdk(sdk, {"_objc_msgSend"}, "6.0")
             ios_build.link(["main.o"], str(Path(sdk) / "app"), sdk, libs, "6.0", True, False)
-        links = [command for command in commands if command[0] == ios_build.LD]
+        links = [command for command in commands if command[0] == "ld64"]
         self.assertGreaterEqual(len(links), 4)
         for command in links:
             self.assertEqual(command[command.index("-sdk_version") + 1], "6.0", command)

@@ -107,8 +107,8 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
   tells: some games share out parts of a large piece by themselves. There, only the beginning of an object shows that it
   became something else.
 - **Put back means as it was.** A setting that the player's change made is gone again, and a number that a game keeps as
-  text gets its own text back, unless the game keeps it as a number by now. If a place doesn't take it, the page says so,
-  and the number stays on the list for another try. It is no longer locked then.
+  text gets its own text back, unless the game keeps it as a number by now. If a place doesn't take it, can't keep it as it
+  was, or can't be saved, the page says so, and the number stays on the list for another try. It is no longer locked then.
 - **What it can't do.** A Java game's boxed numbers and hash maps, and numbers that a game scrambles in a way of its own.
   Nor a total that a game adds up anew with every picture: the score in Angry Birds 1.0 is the sum of what the blocks, the
   pigs and the birds that are left gave (`updateScore` in its script). After "No, put it back" the page says so. The high

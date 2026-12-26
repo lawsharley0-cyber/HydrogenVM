@@ -4,7 +4,6 @@
 #include <cmath>
 #include <functional>
 #include <map>
-#include <set>
 #include "Foundation.hpp"
 #include "runtime/NumberFinder.hpp"
 #include <filesystem>
@@ -29,7 +28,7 @@ struct Defaults {
     std::mutex mu;
     std::unordered_map<std::string, Domain> domains;     // by name (app id, or other persistent domains)
     std::vector<std::pair<std::string, PV>> registered;  // registration domain (not persisted)
-    std::set<std::string> byPlayer;                      // of the app's own: the game had only registered these
+    std::map<std::string, PV> byPlayer;                  // of the app's own: the game had only registered these, as this
     std::string appDomain;
     Class cls = 0;
     id standard = 0;
@@ -387,26 +386,32 @@ std::optional<double> settingAt(Ctx& x, const NumberStore::Spot& spot, NumberSto
     const bool isOwn = mine != own.end();
     if (!isOwn && said == d.registered.end()) return std::nullopt;
     const auto [key, value] = isOwn ? *mine : *said;
-    const bool isPlayers = !isOwn || d.byPlayer.count(key);
+    const auto made = d.byPlayer.find(key);
+    const PV without = isOwn ? made == d.byPlayer.end() ? nullptr : made->second : value;   // none: the game's own
     std::optional<double> now;
     const PV changed = withNumber(value, placeOf(key), spot.key, [&](const PV& old) -> PV {
         bool whole = false;
         now = settingsNumber(*old, whole);
         if (!now || what == NumberStore::Do::Read) return nullptr;
-        now = to;
+        const bool isBack = what == NumberStore::Do::PutBack;
         const auto* first = static_cast<const Plist::Value*>(spot.first.get());
+        const bool isSame = isBack && first && first->type == old->type;
+        if (isBack && !isSame && old->type == T::Integer && to != std::trunc(to)) { now.reset(); return nullptr; }   // it can't be what it was
+        now = to;
         if (!first) spot.first = old;
         // Just as it was, unless the game keeps it in another way by now: 1e12 in words is no good where it wants a number.
-        if (what == NumberStore::Do::PutBack && first && first->type == old->type) return std::make_shared<Plist::Value>(*first);
+        if (isSame) return std::make_shared<Plist::Value>(*first);
         if (old->type == T::Integer) return Plist::Value::makeInt(std::llround(to));
         if (old->type == T::Real) return Plist::Value::makeReal(to);
         return Plist::Value::makeString(NumberStore::text(to, whole));
     });
     if (!changed) return now;
     // Without the player's changes there would be no setting of this name. With the last of them put back, there is none.
-    const bool isAsSaid = what == NumberStore::Do::PutBack && isPlayers && said != d.registered.end() && sameValue(changed, said->second);
-    d.put(key, isAsSaid ? nullptr : changed);
-    if (isPlayers && !isAsSaid) d.byPlayer.insert(key);
+    const bool isGone = what == NumberStore::Do::PutBack && without && sameValue(changed, without);
+    d.put(key, isGone ? nullptr : changed);
+    // What the game was given for it may be changed, too: it isn't the right one again when the game sets the old number.
+    if (const auto given = d.handedOut.find(key); given != d.handedOut.end()) given->second.first = nullptr;
+    if (without && !isGone) d.byPlayer.emplace(key, without);
     return now;
 }
 } // namespace

@@ -402,7 +402,7 @@ extension NumberHunt.Note {
         case .didNotWork: "Everything is as it was. Coins, gems and lives usually work. A total, like a score, may not: some games add it up anew all the time."
         case .changed(let name, let value): "\(name): \(value) from now on."
         case .putBack(let name): "\(name) is as it was."
-        case .notAllBack(let name): "\(name) could only be put back in part. Try it once more."
+        case .notAllBack(let name): "\(name) isn't all back yet. Try it once more."
         }
     }
     var isGood: Bool {

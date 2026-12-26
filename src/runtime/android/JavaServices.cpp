@@ -15,6 +15,8 @@
 #include "runtime/Rest.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -122,11 +124,13 @@ void loadPrefs(const Process& p, Prefs& pr) {
         pr.values[unescape(line.substr(2, b - 2))] = {line[0], unescape(line.substr(b + 1))};
     }
 }
-void savePrefs(const Process& p, const Prefs& pr) {
+bool savePrefs(const Process& p, const Prefs& pr) {
     std::string out;
     for (const auto& [k, v] : pr.values) out += v.first + ("\t" + escape(k)) + "\t" + escape(v.second) + "\n";
     p.makeFolder(fs::path(pr.file).parent_path().string());
-    if (!p.writeFile(pr.file, out)) p.logf(LogLevel::Warning, "SharedPreferences: can't write %s", pr.file.c_str());
+    if (p.writeFile(pr.file, out)) return true;
+    p.logf(LogLevel::Warning, "SharedPreferences: can't write %s", pr.file.c_str());
+    return false;
 }
 std::string floatText(float v) {
     std::ostringstream os;
@@ -305,11 +309,13 @@ void offerNumbers(Jni& j) {
                 if (!v || what == NumberStore::Do::Read) return v;
                 // Just as it was, unless the game keeps it in another way by now: 1e12 in words is no good as a long.
                 const auto* first = static_cast<const std::pair<char, std::string>*>(spot.first.get());
-                const bool isSame = what == NumberStore::Do::PutBack && first && first->first == value.first;
+                const bool isBack = what == NumberStore::Do::PutBack, isSame = isBack && first && first->first == value.first;
+                const bool isInt = value.first == 'I', fits = isInt || value.first == 'J' ? to == std::trunc(to) && (!isInt || (to >= INT32_MIN && to <= INT32_MAX)) : true;
+                if (isBack && !isSame && !fits) return std::nullopt;   // it can't be what it was
                 const std::string text = isSame ? first->second : value.first == 'F' ? floatText(float(to)) : NumberStore::text(to, whole);
                 if (!first) spot.first = std::make_shared<std::pair<char, std::string>>(value);
                 value.second = text;
-                savePrefs(x.proc, *pr);
+                if (!savePrefs(x.proc, *pr) && isBack) return std::nullopt;   // the player's is still in the file: once more, please
                 return to;
             }
             return std::nullopt;
