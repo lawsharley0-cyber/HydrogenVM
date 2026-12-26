@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <ctime>
 
@@ -19,6 +20,8 @@ std::atomic<uint32_t> g_version{0};
 std::atomic<int64_t> g_changedAt{0}, g_lead{0};   // the phone's time of the last change, and the lead at that moment
 std::atomic<double> g_speed{1};
 std::mutex g_changing;
+std::mutex g_napping;               // for g_changed alone, which wakes the sleepers when the speed changes
+std::condition_variable g_changed;
 
 struct Reading { int64_t phone, lead; double speed; };
 int64_t leadAt(int64_t phone, int64_t changedAt, int64_t lead, double speed) noexcept {
@@ -36,14 +39,18 @@ Reading read() noexcept {
     }
 }
 template <class Lead> void change(double speed, Lead lead) noexcept {
-    std::lock_guard<std::mutex> lk(g_changing);
-    g_version.fetch_add(1, std::memory_order_acq_rel);
-    std::atomic_thread_fence(std::memory_order_release);
-    const int64_t phone = phoneNs();
-    g_lead.store(lead(phone), std::memory_order_relaxed);
-    g_changedAt.store(phone, std::memory_order_relaxed);
-    g_speed.store(speed, std::memory_order_relaxed);
-    g_version.fetch_add(1, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lk(g_changing);
+        g_version.fetch_add(1, std::memory_order_acq_rel);
+        std::atomic_thread_fence(std::memory_order_release);
+        const int64_t phone = phoneNs();
+        g_lead.store(lead(phone), std::memory_order_relaxed);
+        g_changedAt.store(phone, std::memory_order_relaxed);
+        g_speed.store(speed, std::memory_order_relaxed);
+        g_version.fetch_add(1, std::memory_order_release);
+    }
+    { std::lock_guard<std::mutex> lk(g_napping); }   // whoever saw the old version is asleep by now, and hears the call
+    g_changed.notify_all();
 }
 
 } // namespace
@@ -86,6 +93,12 @@ GuestClock::duration GuestClock::until(duration left, duration slice) noexcept {
     const double phone = std::ceil(double(left.count()) / speed());
     return phone >= double(slice.count()) ? slice : duration(int64_t(phone));
 }
+void GuestClock::nap(time_point due, duration slice) noexcept {
+    const uint32_t version = g_version.load(std::memory_order_acquire);   // before the speed that the length goes by
+    const duration length = until(due, slice);
+    std::unique_lock<std::mutex> lk(g_napping);
+    g_changed.wait_for(lk, length, [version] { return g_version.load(std::memory_order_acquire) != version; });
+}
 
 void GuestClock::setSpeed(double times) noexcept {
     if (!(times > 0)) return;
@@ -102,6 +115,7 @@ void SpeedGovernor::want(double times, bool exactly) {
     exactly_ = exactly;
     wanted_ = speed_ = times;
     since_ = 0;
+    without_ = kForgets;
 }
 double SpeedGovernor::wanted() const {
     std::lock_guard<std::mutex> lk(mu_);
@@ -118,8 +132,10 @@ double SpeedGovernor::count(int64_t phoneNs, Thread by, bool tick) {
     // The fastest at which this many frames would have been enough.
     const auto enoughFor = [gone](uint32_t frames, double needed) { return double(frames) * 1e9 / double(gone) / needed; };
     double possible = ticks_ ? enoughFor(ticks_, kTicksNeeded) : enoughFor(shown_ + shownElsewhere_, kShownNeeded);
-    // The main loop has it easy in a game that draws on another thread: that one has to keep up too.
-    if (ticks_ && shownElsewhere_) possible = std::min(possible, enoughFor(shownElsewhere_, kShownNeeded));
+    // The main loop has it easy in a game that draws on another thread: that one has to keep up too, and most of all when it
+    // got nothing done.
+    without_ = shownElsewhere_ ? 0 : std::min(without_ + 1, kForgets);
+    if (ticks_ && without_ < kForgets) possible = std::min(possible, enoughFor(shownElsewhere_, kShownNeeded));
     if (possible < speed_) speed_ = std::max(1.0, possible);
     else if (possible > speed_ * 1.1) speed_ = std::min(wanted_, speed_ * 1.25);   // up again in small steps
     since_ = phoneNs;

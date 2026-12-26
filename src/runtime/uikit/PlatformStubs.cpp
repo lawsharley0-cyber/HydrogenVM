@@ -1955,7 +1955,7 @@ void au_thread(Ctx& x, uint32_t uid) {
         }
         next += period;
         if (const auto now = GuestClock::now(); next + std::chrono::milliseconds(50) < now) next = now;
-        // In short slices: with a new speed the sound that is ready is over sooner or later.
+        // Wakes up for a new speed: the sound that is ready is over sooner or later then.
         GuestClock::sleepUntil(next, [&] { return x.proc.stopping(); });
     }
 }

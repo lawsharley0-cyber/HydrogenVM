@@ -46,10 +46,11 @@ struct GuestClock {
     static duration untilNs(int64_t dueNs, duration slice) noexcept { return until(time_point(duration(dueNs)), slice); }
     static duration until(duration left, duration slice) noexcept;   // the same for `left` of this clock's time
 
-    // Sleeps until this clock shows `due`, or `stop()` says so.
+    // Sleeps until this clock shows `due`, or `stop()` says so: that is asked after each slice. A new speed counts at once.
     template <class Stop> static void sleepUntil(time_point due, Stop stop, duration slice = std::chrono::milliseconds(5)) {
-        while (!stop() && now() < due) std::this_thread::sleep_for(until(due, slice));
+        while (!stop() && now() < due) nap(due, slice);
     }
+    static void nap(time_point due, duration slice) noexcept;   // one slice of that, or less when the speed changes
 
     static constexpr double kSlowest = 0.1, kFastest = 8;
     static double speed() noexcept;
@@ -73,6 +74,7 @@ public:
 
     static constexpr double kTicksNeeded = 48, kShownNeeded = 20;   // in each second of the game
     static constexpr int64_t kWindowNs = 250'000'000;
+    static constexpr int kForgets = 4;   // windows without a picture, and the other thread doesn't draw any more
 
 private:
     double count(int64_t phoneNs, Thread by, bool tick);
@@ -81,6 +83,7 @@ private:
     int64_t since_ = 0;
     bool exactly_ = false;
     uint32_t ticks_ = 0, shown_ = 0, shownElsewhere_ = 0;
+    int without_ = kForgets;   // windows since another thread showed a picture: a few of them are a thread that is stuck
     Thread ticker_;
 };
 

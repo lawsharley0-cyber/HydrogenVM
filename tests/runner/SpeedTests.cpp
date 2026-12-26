@@ -174,6 +174,14 @@ void clockItself(const Check& check) {
     GuestClock::sleepUntil(GuestClock::now() + 10s, [&] { return phoneNow() > start + 0.02; });
     const double stopped = phoneNow() - start;
     check(frame >= 0.1666 && stopped < 5, "speed: a sleep lasts to its end, and ends when it has to");
+    // Four seconds of the phone, in one piece, until the player lets go of slow motion.
+    GuestClock::setSpeed(0.25);
+    start = phoneNow();
+    std::thread player([] { phoneSleeps(0.05); GuestClock::setSpeed(8); });
+    GuestClock::sleepUntil(GuestClock::now() + 1s, [] { return false; }, 10s);
+    const double woken = phoneNow() - start;
+    player.join();
+    check(woken > 0.1 && woken < 2, "speed: a new speed counts at once for whoever sleeps");
     GuestClock::reset();
 }
 
@@ -217,6 +225,19 @@ void governor(const Check& check) {
     };
     check(drawsElsewhere(16, other) == 1 && drawsElsewhere(1000, other) == 4 && drawsElsewhere(16, std::this_thread::get_id()) == 4,
           "speed: a game that draws on another thread gets no faster than that one can");
+    // It gets stuck now and then for longer than one window, and in the end it stops for good.
+    SpeedGovernor stuck;
+    stuck.want(4);
+    double speed = 4, fastest = 0, shown = 0;
+    const double begin = at;
+    while (at < begin + 6) {
+        at += 1 / (60 * speed);
+        speed = stuck.tick(int64_t(at * 1e9));
+        if (at >= shown && at < begin + 3) { shown = at + 0.6; speed = stuck.shown(int64_t(at * 1e9), other); }
+        if (at > begin + 1 && at < begin + 3) fastest = std::max(fastest, speed);
+    }
+    check(fastest == 1, "speed: nor when it gets nothing done for a while");
+    check(speed == 4, "speed: a thread that doesn't draw any more holds nothing up");
     SpeedGovernor told;
     told.want(4, true);
     check(run(told, 2, true, able(25, 60), at) == 4, "speed: a replay takes the recording's word for it");
@@ -522,6 +543,21 @@ void timersOfAnAndroidGame(const Check& check) {
         fastest = std::min(fastest, phoneNow() - start);
     }
     check(missed >= 3 && fastest < 0.1, "speed: a new speed loses nothing that a timer has to tell");
+
+    // The first time out of many, at about the moment when the speed changes, each time a little earlier or later. What gets
+    // lost there would come back 1000 seconds later.
+    int lost = 0;
+    for (int i = 0; i < 4000; ++i) {
+        g.p.setSpeed(1);
+        set(fd, 1000, 60e-6);
+        const double due = phoneNow() + 30e-6 + (i % 400) * 1e-7;
+        while (phoneNow() < due) {}
+        g.p.setSpeed(2);
+        bool went = false;
+        for (const double end = phoneNow() + 0.05; !went && phoneNow() < end;) went = read(fd) > 0;
+        lost += !went;
+    }
+    check(!lost, "speed: also when it goes off at that very moment");
 
     g.p.setSpeed(0.1);
     const uint32_t far = timer(kNonblock);

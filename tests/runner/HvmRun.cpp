@@ -70,7 +70,8 @@ int hvmRunMain(int argc, char** argv) {
     Runtime::ProcessConfig cfg;
     Runtime::Finish finish;
     bool quiet = false;
-    double runFor = 0, speed = 1;
+    double runFor = 0;
+    std::optional<double> speed;
     bool timedStop = false;   // --run-for elapsed while the app was still running: not a failure
     bool graceful = false;    // end --run-for with requestGracefulStop (save, then stop) instead of a hard stop
     int launches = 1;         // run the app this many times in one host process (like reopening it in the iOS app)
@@ -186,7 +187,7 @@ int hvmRunMain(int argc, char** argv) {
             const char* const number = i + 1 < argc ? argv[++i] : "";
             const auto given = Runtime::speedFrom(number);
             if (!given) { std::fprintf(stderr, "--speed requires a number above 0 such as 0.5 or 2, not \"%s\"\n", number); return 2; }
-            speed = *given;
+            speed = given;
         }
         else if (!std::strcmp(argv[i], "--trophies") && i + 1 < argc) {
             cfg.trophyFile = argv[++i];
@@ -216,7 +217,7 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--quiet")) quiet = true;
         else if (!std::strcmp(argv[i], "--")) { for (++i; i < argc; ++i) cfg.extraArgs.push_back(argv[i]); }
     }
-    if (speed != 1 && !cfg.replayPath.empty()) { std::fprintf(stderr, "--speed doesn't go with --replay, which has the speed of the recording\n"); return 2; }
+    if (speed && !cfg.replayPath.empty()) { std::fprintf(stderr, "--speed doesn't go with --replay, which has the speed of the recording\n"); return 2; }
     if (cfg.internetAccess) {
         // Old game TLS in, modern TLS out (TlsBridge.hpp). HVM_TLS_BRIDGE_NOVERIFY=1 accepts a
         // local test server's self-signed certificate.
@@ -355,7 +356,7 @@ int hvmRunMain(int argc, char** argv) {
         const auto wallStart = std::chrono::steady_clock::now();
         EntryTrace entryTrace;
         Runtime::Process proc(cfg);
-        if (speed != 1) proc.setSpeed(speed);
+        if (speed) proc.setSpeed(*speed);
         struct FrameProcessScope {
             std::atomic<Runtime::Process*>& slot;
             ~FrameProcessScope() { slot.store(nullptr,std::memory_order_release); }

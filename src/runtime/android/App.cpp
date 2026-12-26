@@ -1804,7 +1804,7 @@ int runActivity(Process& p, CPU::Cpu& c) {
         }
         next += std::chrono::microseconds(16667);
         if (const auto now = clock::now(); now - next > 100ms) next = now;
-        clock::sleepUntil(next, stopActivity, 20ms);
+        clock::sleepUntil(next, [&] { return stopActivity() || p.backgroundRequested(); }, 20ms);
     }
     // Closing: onPause is where Android games save. Saying the request arrived gives a slow save
     // more time before the watchdog in requestGracefulStop() stops it.

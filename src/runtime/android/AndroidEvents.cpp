@@ -401,13 +401,16 @@ timespec scaled(const timespec& ts, double by) {
     return timespecOf(std::chrono::nanoseconds(ns >= 9.2e18 ? int64_t(9.2e18) : std::max<int64_t>(1, int64_t(ns))));
 }
 // Sets a timer that runs again when the speed isn't the one it was set for. Caller holds timer.mu. Setting it takes away what
-// went off and wasn't read yet: then it waits for that.
+// went off and wasn't read yet: then it waits for that. In this order, because it can go off at any moment: before the look at
+// what is unread, that sees it, and after it, it goes off once more in the time that was left.
 void follow(int fd, Timer& timer) {
     const double speed = Clock::speed();
-    pollfd unread{fd, POLLIN, 0};
-    if (timer.speed == speed || ::poll(&unread, 1, 0) > 0) return;
+    if (timer.speed == speed) return;
     TimerSpec left{};
-    if (::timerfd_gettime(fd, &left) == 0 && spanOf(left.it_value).count()) {
+    const bool runs = ::timerfd_gettime(fd, &left) == 0 && spanOf(left.it_value).count();
+    pollfd unread{fd, POLLIN, 0};
+    if (::poll(&unread, 1, 0) > 0) return;
+    if (runs) {
         left = {scaled(timer.every, 1 / speed), scaled(left.it_value, timer.speed / speed)};
         ::timerfd_settime(fd, 0, &left, nullptr);
     }
