@@ -31,6 +31,7 @@ LIB = "libhvmtestlab.so"
 NA_LIB = "libhvmnativeactivity.so"
 LIFECYCLE_SRC = ROOT / "tests" / "android" / "native_lifecycle_test.c"
 LIFECYCLE_LIB = "libhvmnativelifecycle.so"
+SLOW_SRC = ROOT / "tests" / "android" / "slow_pause_test.c"
 CLANG_FLAGS = ["--target=armv7a-linux-androideabi19", "-march=armv7-a", "-mfloat-abi=softfp", "-marm",
                "-O1", "-fPIC", "-shared", "-nostdlib", "-fuse-ld=lld", "-ffreestanding",
                "-fno-builtin", "-fno-stack-protector", "-Wl,-soname," + LIB]
@@ -272,6 +273,7 @@ def main() -> int:
         activity_plist.write_bytes(plistlib.dumps(props))
         shutil.copyfile(java / "activity.dex", activity_app / "classes.dex")
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
+        slow_app = build_bundle(work, SLOW_SRC, "libunity.so", "SlowPauseTest.app", "Unity")
         unity4_app = build_bundle(work, java / "Unity4Driver.c", "libunity.so", "Unity4Driver.app", "Unity")
         checks = {
             "DexLayout": "DEX layout",
@@ -314,6 +316,12 @@ def main() -> int:
             runs.append(run_once(args.hvm, lifecycle_app, lifecycle_home, phone, args.timeout,
                                  extra_args=["--lifecycle", "bg@0.6,fg@1.2", "--run-for", "2", "--graceful"],
                                  mode_suffix=" (native game paused, resumed and closed)"))
+            slow_home = work / ("slow-home-phone" if phone else "slow-home")
+            slow_home.mkdir()
+            runs.append(run_once(args.hvm, slow_app, slow_home, phone, args.timeout,
+                                 extra_args=["--speed", "0.1", "--run-for", "1.5", "--graceful", "--lifecycle",
+                                             "bg@0.6,fg@0.8,bg@0.83,fg@1,bg@1.03,fg@1.2"],
+                                 mode_suffix=" (put away in slow motion)"))
 
     (out / "report.json").write_text(json.dumps({"runs": runs}, indent=2))
     broken = failed = 0
