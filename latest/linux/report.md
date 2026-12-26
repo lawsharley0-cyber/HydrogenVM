@@ -1,29 +1,29 @@
-# HydrogenVM report — a3f1fc4
+# HydrogenVM report — b295def
 
-2026-12-26T01:05:11+00:00 · AMD EPYC 9V74 80-Core Processor (x86_64, Linux 7.0.0-1020-azure)
+2026-12-26T07:08:45+00:00 · AMD EPYC 9V74 80-Core Processor (x86_64, Linux 7.0.0-1020-azure)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 383.1s |
-| tools | 1 | 0 | 0 | 6.4s |
+| build | 1 | 0 | 0 | 383.9s |
+| tools | 1 | 0 | 0 | 6.2s |
 | cpu | 15 | 0 | 0 | 0.6s |
 | ios | 6 | 0 | 0 | 2.2s |
 | bench | 5 | 0 | 0 | 19.0s |
 
 ## Speed
 
-CoreMark **2226.2** iterations/s (745.3 guest MIPS)
+CoreMark **2230.0** iterations/s (745.3 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **154.6%** | 928 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **115.9%** | 928 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **92.8%** | 742 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **48.9%** | 636 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **154.9%** | 929 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **116.1%** | 929 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **92.9%** | 743 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **49.0%** | 637 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 565 MIPS, ctests_arm 651 MIPS, ftests_vfp_thumb_softfp 543 MIPS, ftests_neon_thumb 493 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 569 MIPS, ctests_arm 656 MIPS, ftests_vfp_thumb_softfp 586 MIPS, ftests_neon_thumb 497 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
@@ -32,13 +32,13 @@ Raw interpreter speed (CPU test programs): ctests_thumb 565 MIPS, ctests_arm 651
 | BinPlist | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | ObjCTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | FoundationTest | 0.66s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.04s | 61 | 0.32 ms | 5.86 ms | 0 |
+| UIKitTest | 1.04s | 61 | 0.32 ms | 5.97 ms | 0 |
 
 ## Problems (45)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 48.9% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 49.0% of iPhone 5 single-core speed (goal: 100%)
 
 ### Warnings (44)
 
@@ -85,5 +85,5 @@ Raw interpreter speed (CPU test programs): ctests_thumb 565 MIPS, ctests_arm 651
 - **build / compiler**: src/runtime/uikit/UIControls.cpp:14:60: warning: unused variable 'kP' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/uikit/UIControls.cpp:17:4: warning: unused function 'allocInit' [-Wunused-function]
 - **build / compiler**: src/runtime/uikit/UIView.cpp:14:17: warning: unused variable 'kPi' [-Wunused-const-variable]
-- **build / compiler**: tests/runner/TestRunner.cpp:14150:29: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
+- **build / compiler**: tests/runner/TestRunner.cpp:14152:29: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
 
