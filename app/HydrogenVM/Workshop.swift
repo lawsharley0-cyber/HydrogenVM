@@ -76,7 +76,7 @@ struct Workshop: Sendable {
         var isEmpty: Bool { changes.isEmpty }
     }
     var changes: Changes {
-        let mod = mine
+        let mod = mine.map(store.fitting)
         return Changes(changes: mod?.changes ?? [:], package: mod.map(store.package), bundle: store.bundle)
     }
 
@@ -109,8 +109,11 @@ struct Workshop: Sendable {
         do { try edit { folder, changes, gamesOwn in
             var done = 0
             for (path, places) in Self.byPath(places) {
+                guard let before = changes[path] else { continue }
+                // On a whole new sheet some figures can be the game's again.
+                let places = places.filter { let key = Self.key($0); return key.isEmpty || before.contains(key) || (before.contains("") && gamesOwn[path]?.contains(key) != true) }
                 let keys = places.map(Self.key)
-                guard let before = changes[path], before.contains(where: { $0.isEmpty || keys.contains($0) }) || keys.contains("") else { continue }
+                guard !keys.isEmpty else { continue }
                 done += 1
                 let left = before.filter { !keys.contains($0) }, own = folder.appendingPathComponent(path)
                 if left.isEmpty || keys.contains("") {
@@ -134,13 +137,18 @@ struct Workshop: Sendable {
 
     private func edit(_ work: (URL, inout [String: [String]], inout [String: [String]]) throws -> Void) throws {
         try store.make(replacing: { $0.changes != nil }, atTop: false) { folder, old in
+            let old = old.map(store.fitting)
             var changes = old?.changes ?? [:], gamesOwn = old?.gamesOwn ?? [:]
+            for path in ModStore.files(in: folder) where changes[path] == nil { try FileManager.default.removeItem(at: folder.appendingPathComponent(path)) }
             try work(folder, &changes, &gamesOwn)
             guard !changes.isEmpty else { return nil }
             var mod = old ?? Mod(id: "", info: ModInfo(name: "My mod"), versions: nil, isOn: true, files: 0)
             mod.changes = changes
             mod.gamesOwn = gamesOwn.isEmpty ? nil : gamesOwn
-            mod.madeWith = GameFolder(bundle: store.bundle).version
+            mod.madeWith = GameFolder.version(of: store.bundle)
+            mod.originals = Dictionary(uniqueKeysWithValues: changes.keys.compactMap { path in
+                (old?.originals?[path] ?? ModStore.mark(store.bundle.appendingPathComponent(path))).map { (path, $0) }
+            })
             return mod
         }
     }
@@ -180,7 +188,7 @@ struct Workshop: Sendable {
                 if work.changed == 0, sounds.isEmpty { throw WorkshopError.nothingToRemix }
             } else if sounds.isEmpty { throw WorkshopError.nothingToRemix }
             guard progress(1) else { throw CancellationError() }
-            return Mod(id: "", info: ModInfo(name: "Remix: " + remix.name), versions: nil, isOn: true, files: 0, remix: remix)
+            return Mod(id: "", info: ModInfo(name: "Remix: " + remix.name), versions: nil, isOn: true, files: 0, madeWith: GameFolder.version(of: bundle), remix: remix)
         }
     }
 

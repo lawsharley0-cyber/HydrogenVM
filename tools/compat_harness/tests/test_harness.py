@@ -302,5 +302,24 @@ class HarnessFlowTests(unittest.TestCase):
         self.assertEqual(line, "previous ok=True regressions=0 attention=1 informational=2")
 
 
+class LogOfASuite(unittest.TestCase):
+    """What a suite printed can be read afterwards, also when it hung."""
+
+    def run_it(self, code: str, timeout: float) -> tuple[dict, str]:
+        with tempfile.TemporaryDirectory() as place:
+            case = runner._exec("suite", [sys.executable, "-u", "-c", code], place, timeout=timeout, log_dir=os.path.join(place, "logs"))
+            with open(os.path.join(place, "logs", "suite.txt"), encoding="utf-8") as f:
+                return case, f.read()
+
+    def test_one_that_ends(self):
+        case, log = self.run_it("import sys; print('FAIL two'); print('why', file=sys.stderr); sys.exit(1)", 30)
+        self.assertEqual((case["status"], case["exitCode"], case["summary"]), ("fail", 1, "FAIL two"))
+        self.assertEqual(log, "FAIL two\nwhy\n")
+
+    def test_one_that_hangs(self):
+        case, log = self.run_it("import sys, time; print('ok one'); print('w\u00e4rnung', file=sys.stderr); time.sleep(60)", 2)
+        self.assertEqual((case["status"], case["exitCode"], case["summary"]), ("fail", None, "timeout"))
+        self.assertEqual(log, "ok one\nw\u00e4rnung\n")
+
 if __name__ == "__main__":
     unittest.main()

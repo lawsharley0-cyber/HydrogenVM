@@ -23,6 +23,8 @@ struct WorkshopTests {
         try changes(top.appendingPathComponent("a"))
         try remixes(top.appendingPathComponent("b"))
         try sharing(top.appendingPathComponent("c"))
+        try updates(top.appendingPathComponent("d"))
+        try leftovers(top.appendingPathComponent("e"))
         recordings()
         samples()
         print("workshop: \(checks) checks passed")
@@ -85,6 +87,15 @@ struct WorkshopTests {
         try workshop.change([red], make: put("ant"))
         try workshop.undo([red], restore: { own, _, _ in Data(fm.text(own)!.replacingOccurrences(of: "ant", with: "red").utf8) })
         check(played("sheet.png") == "red,sheet" && workshop.changes.has(sheet), "a figure on it goes back alone")
+        try store.setOn(false, store.mods[0])
+        let idle = store.mods
+        try workshop.undo([red], restore: { _, _, _ in check(false, "it is the game's already"); return nil })
+        check(store.mods == idle, "going back twice is going back once")
+        try workshop.undo([red, blue], restore: { own, _, places in
+            check(places == [blue], "only what isn't the game's yet")
+            return Data(fm.text(own)!.replacingOccurrences(of: "sheet", with: "blue").utf8)
+        })
+        check(played("sheet.png") == "red,blue" && workshop.changes.has(sheet), "both are back")
         try workshop.change([red], make: put("ant"))
         try workshop.undo([sheet], restore: { _, _, _ in check(false, "the whole sheet is the game's own again"); return nil })
         check(played("sheet.png") == "red,blue" && !workshop.changes.has(red), "and the whole sheet with everything on it")
@@ -289,6 +300,89 @@ struct WorkshopTests {
         let gone = store.mods[0], left = (try? fm.all.contentsOfDirectory(atPath: top.path).count) ?? 0
         try store.remove(gone)
         check(failure { _ = try store.share(gone, as: "x", into: top) } as? ModError == .gone && (try? fm.all.contentsOfDirectory(atPath: top.path).count) == left, "one that was removed isn't sent as an empty one")
+    }
+
+    static func about(_ version: String) -> String { "<plist version=\"1.0\"><dict><key>CFBundleShortVersionString</key><string>\(version)</string></dict></plist>" }
+
+    /// What the player made stays with an updated game, but for files that are different in it.
+    static func updates(_ top: URL) throws {
+        let store = try game(top, ["Info.plist": about("1.0"), "sheet.png": "red,blue", "sky.png": "sky", "sea.png": "sea", "a.wav": "a"]), workshop = Workshop(store: store)
+        func played(_ path: String) -> String? { store.launch.flatMap { fm.text($0.bundle.appendingPathComponent(path)) } }
+        func put(_ text: String) -> (URL, [Exhibit.Place]) throws -> Data? { { _, _ in Data(text.utf8) } }
+        func install(_ files: [String: String]) throws { for (path, text) in files { try Data(text.utf8).write(to: store.bundle.appendingPathComponent(path)) } }
+        let red = Exhibit.Place(path: "sheet.png", figure: Figure(name: "red", x: 0, y: 0, width: 9, height: 9), bytes: 8), sky = Exhibit.Place(path: "sky.png", bytes: 3), sea = Exhibit.Place(path: "sea.png", bytes: 3)
+        try workshop.change([red], make: put("cat,blue"))
+        try workshop.change([sky], make: put("my sky"))
+
+        // Edited by hand, it is the same version still, and the mod goes over it as any mod does.
+        try install(["sky.png": "a new sky"])
+        check(store.needsRebuild, "the game's files are others now")
+        try store.rebuild()
+        check(played("sky.png") == "my sky" && workshop.changes.has(sky), "a mod wins against a file that was edited")
+        try install(["sky.png": "sky"])
+
+        try install(["Info.plist": about("1.1"), "sheet.png": "green,red,blue", "sky.png": "another sky"])
+        check(!workshop.changes.has(red) && workshop.changes.has(sky) && workshop.changes.file("sheet.png") == store.bundle.appendingPathComponent("sheet.png"), "the museum shows the new sheet, and the player's sky")
+        try store.rebuild()
+        check(played("sheet.png") == "green,red,blue" && played("sky.png") == "my sky", "so does the game")
+        check(store.mods[0].files == 2 && store.mods[0].changes?.count == 2, "nothing is thrown away by that: the old version may come back")
+        try install(["Info.plist": about("1.0"), "sheet.png": "red,blue", "sky.png": "sky"])
+        try store.rebuild()
+        check(played("sheet.png") == "cat,blue" && workshop.changes.has(red), "and then it all fits again")
+
+        try install(["Info.plist": about("1.1"), "sheet.png": "green,red,blue", "sky.png": "another sky"])
+        try workshop.change([sea], make: put("my sea"))
+        check(played("sea.png") == "my sea" && played("sky.png") == "my sky" && played("sheet.png") == "green,red,blue", "with the next change, the mod is one for the new version")
+        check(store.mods[0].madeWith == "1.1" && store.mods[0].files == 2 && store.mods[0].changes?.keys.sorted() == ["sea.png", "sky.png"] && store.mods[0].isOwnWork, "without the old sheet, which has the game's art on it")
+        try workshop.change([red], make: { file, _ in Data(fm.text(file)!.replacingOccurrences(of: "red", with: "dog").utf8) })
+        check(played("sheet.png") == "green,dog,blue", "a new figure goes on the new sheet")
+        try install(["Info.plist": about("1.2")])
+        try fm.all.removeItem(at: store.bundle.appendingPathComponent("sea.png"))
+        try store.rebuild()
+        check(played("sea.png") == nil && played("sheet.png") == "green,dog,blue", "a picture that the game doesn't have any more doesn't come back")
+
+        // A remix is all of the game's art, and made again in a moment.
+        var museum = GameMuseum()
+        museum.exhibits = [.picture: [Exhibit(kind: .picture, title: "sky", places: [sky])]]
+        let convert: @Sendable (URL, Remix.Look) -> Data? = { url, look in Data("\(look.rawValue) \(fm.text(url)!)".utf8) }
+        try store.remove(store.mods[0])
+        try workshop.remix(Remix(look: .night), of: museum, convert: convert) { _ in true }
+        try install(["Info.plist": about("1.3"), "sky.png": "blue sky"])
+        do { try store.rebuild(); check(false, "an old remix") } catch { check(error as? ModError == .oldRemix("Remix: Night") && store.launch == nil, "a remix of an old version says so, and the game starts without it") }
+        try workshop.remix(Remix(look: .night), of: museum, convert: convert) { _ in true }
+        check(played("sky.png") == "night blue sky" && store.mods.count == 1, "made again, it fits")
+    }
+
+    /// What an app that was closed in the middle of a change left behind.
+    static func leftovers(_ top: URL) throws {
+        let store = try game(top, ["Info.plist": about("1.0"), "sky.png": "sky"]), workshop = Workshop(store: store), sky = Exhibit.Place(path: "sky.png", bytes: 3)
+        let packages = store.folder.appendingPathComponent("packages"), list = store.folder.appendingPathComponent("list.json")
+        func there() -> [String] { ((try? fm.all.contentsOfDirectory(atPath: packages.path)) ?? []).sorted() }
+        try workshop.change([sky]) { _, _ in Data("me".utf8) }
+        let stray = packages.appendingPathComponent("stray")
+        try fm.all.createDirectory(at: stray, withIntermediateDirectories: true)
+        try Data("a photo".utf8).write(to: stray.appendingPathComponent("sky.png"))
+        store.removeOldCopies()
+        check(there() == [store.mods[0].id], "a photo that no list names is deleted when a game starts")
+
+        let kept = try Data(contentsOf: list)
+        try Data("{".utf8).write(to: list)
+        store.removeOldCopies()
+        check(there().count == 1, "but nothing is while the list can't be read")
+        do { try workshop.change([sky]) { _, _ in Data("you".utf8) }; check(false, "a list that can't be read") } catch { check(there().count == 1 && fm.text(list) == "{", "and nothing is changed") }
+        try kept.write(to: list)
+
+        // Mods arrive while games start.
+        let zip = try store.share(store.mods[0], as: "One", into: top)
+        final class Done: @unchecked Sendable { let lock = NSLock(); var isDone = false; var all: Bool { get { lock.withLock { isDone } } set { lock.withLock { isDone = newValue } } } }
+        let done = Done(), group = DispatchGroup()
+        DispatchQueue.global().async(group: group) { while !done.all { store.removeOldCopies() } }
+        for n in 1...30 {
+            if n.isMultiple(of: 2) { _ = try store.add(zip) } else { try workshop.change([sky]) { _, _ in Data("me \(n)".utf8) } }
+        }
+        done.all = true
+        group.wait()
+        check(store.mods.count == 16 && there() == store.mods.map(\.id).sorted() && store.mods.allSatisfy { ModStore.files(in: store.package($0)) == ["sky.png"] }, "one that is on its way isn't taken for a stray one")
     }
 
     /// A word in a quiet room: `lead` and `tail` in frames, at 8000 a second.

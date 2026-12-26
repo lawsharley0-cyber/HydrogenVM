@@ -452,18 +452,26 @@ def _exec(name: str, cmd: list[str], cwd: str, timeout: float = 600, log_dir: st
     started = time.monotonic()
     try:
         proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
+        _keep_log(log_dir, name, (e.stdout or b"") + (e.stderr or b""))   # bytes, even with text=True
         return _case(name, "fail", None, round(time.monotonic() - started, 3), "timeout")
     except OSError as e:
         return _case(name, "fail", 127, round(time.monotonic() - started, 3), str(e))
     text = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    if log_dir:
-        os.makedirs(log_dir, exist_ok=True)
-        with open(os.path.join(log_dir, name + ".txt"), "w", encoding="utf-8") as f:
-            f.write(text + "\n")
+    _keep_log(log_dir, name, text)
     summary = _telling_lines(proc.stdout or "") or text[-500:] or f"exit {proc.returncode}"
     status = "pass" if proc.returncode == 0 else "fail"
     return _case(name, status, proc.returncode, round(time.monotonic() - started, 3), summary)
+
+
+def _keep_log(folder: str | None, name: str, text) -> None:
+    if not folder:
+        return
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace").strip()
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, name + ".txt"), "w", encoding="utf-8") as f:
+        f.write(text + "\n")
 
 
 def _telling_lines(out: str) -> str:

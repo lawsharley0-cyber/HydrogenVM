@@ -162,6 +162,9 @@ private struct ModRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(mod.info.name).foregroundStyle(Gloss.ink).lineLimit(2)
                     Text(detail).font(.footnote).foregroundStyle(Gloss.inkSoft)
+                    if model.outgrown.contains(mod.id) {
+                        Text("Some of it doesn't fit the updated game and is left out. You can put it in again in the museum.").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                    }
                 }
             }
             .accessibilityIdentifier("mod-switch-\(mod.info.name)")
@@ -214,6 +217,8 @@ final class ModsModel {
     private(set) var conflicts: [(path: String, mods: [String])] = []
     private(set) var needsRebuild = false
     private(set) var hasSave = false
+    /// The player's own mods that the game changed under, with an update.
+    private(set) var outgrown: Set<String> = []
     private(set) var working: String?
     var message: Message?
     /// A mod's .zip, ready to be sent.
@@ -228,6 +233,7 @@ final class ModsModel {
         conflicts = store.conflicts()
         needsRebuild = store.needsRebuild
         hasSave = store.moddedSave != nil
+        outgrown = Set(mods.filter { store.fitting($0).changes != $0.changes }.map(\.id))
     }
 
     /// `work` answers something to tell the player, or nil. `onSave`: it changes the save, so it waits for a backup that the

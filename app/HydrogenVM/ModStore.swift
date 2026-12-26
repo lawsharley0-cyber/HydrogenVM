@@ -1,4 +1,5 @@
 import Foundation
+import zlib
 
 /// One added mod. The list's order decides who wins when two change the same file: the lower one.
 struct Mod: Codable, Identifiable, Equatable, Sendable {
@@ -14,6 +15,8 @@ struct Mod: Codable, Identifiable, Equatable, Sendable {
     var gamesOwn: [String: [String]]?
     /// The version of the game that it was last changed with.
     var madeWith: String?
+    /// The game's own files behind the changed ones, each as `ModStore.mark` knows it: whether a change still fits an updated game.
+    var originals: [String: String]?
     /// A mod that "Remix" made: how.
     var remix: Remix?
 
@@ -59,7 +62,8 @@ struct ModStore: Sendable {
     }
     /// The modded game's own save, once it has one.
     var moddedSave: GameSave? { save(read()) }
-    func package(_ mod: Mod) -> URL { folder.appendingPathComponent("packages", isDirectory: true).appendingPathComponent(mod.id, isDirectory: true) }
+    private var packages: URL { folder.appendingPathComponent("packages", isDirectory: true) }
+    func package(_ mod: Mod) -> URL { packages.appendingPathComponent(mod.id, isDirectory: true) }
 
     /// One change at a time, from reading the list to writing it: two pages can show the same game.
     private static let changing = NSLock()
@@ -67,8 +71,20 @@ struct ModStore: Sendable {
     /// closed is still saving for a moment, while the player may already start it again.
     private static let runningLock = NSLock()
     nonisolated(unsafe) private static var running: [Launch] = []
+    /// Packages that are on their way into the list.
+    nonisolated(unsafe) private static var arriving: Set<String> = []
+    private func whileArriving<Result>(_ id: String, _ work: () throws -> Result) rethrows -> Result {
+        Self.runningLock.withLock { _ = Self.arriving.insert(id) }
+        defer { Self.runningLock.withLock { _ = Self.arriving.remove(id) } }
+        return try work()
+    }
 
-    private func read() -> List { (try? JSONDecoder().decode(List.self, from: Data(contentsOf: listFile))) ?? List() }
+    private func read() -> List { (try? readToChange()) ?? List() }
+    /// A list that is there but can't be read is no empty list: everything would be deleted as something that it doesn't name.
+    private func readToChange() throws -> List {
+        guard FileManager.default.fileExists(atPath: listFile.path) else { return List() }
+        return try JSONDecoder().decode(List.self, from: Data(contentsOf: listFile))
+    }
     private func write(_ list: List) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(list).write(to: listFile, options: .atomic)
@@ -127,17 +143,19 @@ struct ModStore: Sendable {
     @discardableResult
     func add(_ zip: URL) throws -> (mod: Mod, skipped: Int) {
         let id = UUID().uuidString
-        let package = folder.appendingPathComponent("packages", isDirectory: true).appendingPathComponent(id, isDirectory: true)
-        let result = try ModPackage.unpack(zip, for: bundle, gameID: gameID, into: package)
-        let mod = Mod(id: id, info: result.info, versions: result.versions, isOn: false, files: result.files)
-        do {
-            try Self.changing.withLock {
-                var list = read()
-                list.mods.append(mod)
-                try write(list)
-            }
-        } catch { try? FileManager.default.removeItem(at: package); throw error }
-        return (mod, result.skipped)
+        let package = packages.appendingPathComponent(id, isDirectory: true)
+        return try whileArriving(id) {
+            let result = try ModPackage.unpack(zip, for: bundle, gameID: gameID, into: package)
+            let mod = Mod(id: id, info: result.info, versions: result.versions, isOn: false, files: result.files)
+            do {
+                try Self.changing.withLock {
+                    var list = try readToChange()
+                    list.mods.append(mod)
+                    try write(list)
+                }
+            } catch { try? FileManager.default.removeItem(at: package); throw error }
+            return (mod, result.skipped)
+        }
     }
 
     func setOn(_ isOn: Bool, _ mod: Mod) throws {
@@ -156,10 +174,7 @@ struct ModStore: Sendable {
 
     func remove(_ mod: Mod) throws {
         try change(takingOff: true) { $0.removeAll { $0.id == mod.id } }
-        delete(mod)
     }
-    /// Its files, once the list doesn't name it any more. Not while `share` reads them.
-    private func delete(_ mod: Mod) { Self.changing.withLock { try? FileManager.default.removeItem(at: package(mod)) } }
 
     func rebuild() throws { try change { _ in } }
 
@@ -185,14 +200,38 @@ struct ModStore: Sendable {
             new.isOn = true
             new.files = Self.files(in: making).count
             try fm.createDirectory(at: package(new).deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.moveItem(at: making, to: package(new))
-            do {
-                try change(goOn: goOn) { list in
-                    if let index = list.firstIndex(where: { $0.id == before?.id }) { list[index] = new } else { list.insert(new, at: atTop ? 0 : list.count) }
-                }
-            } catch { try? fm.removeItem(at: package(new)); throw error }
-            if let before { delete(before) }
+            try whileArriving(id) {
+                try fm.moveItem(at: making, to: package(new))
+                do {
+                    try change(goOn: goOn) { list in
+                        if let index = list.firstIndex(where: { $0.id == before?.id }) { list[index] = new } else { list.insert(new, at: atTop ? 0 : list.count) }
+                    }
+                } catch { try? fm.removeItem(at: package(new)); throw error }
+            }
         }
+    }
+
+    // MARK: The game was updated
+
+    /// Tells one file from another: its size and its checksum. nil: there is none.
+    static func mark(_ file: URL) -> String? {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+        let sum = data.withUnsafeBytes { bytes in crc32(0, bytes.bindMemory(to: UInt8.self).baseAddress, uInt(bytes.count)) }
+        return "\(data.count)/\(sum)"
+    }
+    /// The player's own mod without what an updated game has no place for. A picture that is all theirs stays. An old sheet
+    /// with the game's figures on it goes when the new version has another one, or they would be in the wrong places.
+    func fitting(_ mod: Mod) -> Mod {
+        guard mod.changes != nil, let originals = mod.originals, mod.madeWith != GameFolder.version(of: bundle) else { return mod }
+        var mod = mod
+        for path in originals.keys {
+            let now = Self.mark(bundle.appendingPathComponent(path))
+            if now == originals[path] || (now != nil && mod.gamesOwn?[path] == nil) { continue }
+            mod.changes?[path] = nil
+            mod.gamesOwn?[path] = nil
+            mod.originals?[path] = nil
+        }
+        return mod
     }
 
     /// A mod as a .zip that others can add, called `name`, in a folder of its own: an earlier one may still be on its way.
@@ -233,7 +272,7 @@ struct ModStore: Sendable {
             SaveSnapshotStore.working.lock()
             defer { SaveSnapshotStore.working.unlock() }
             let new = UUID().uuidString
-            var list = read()
+            var list = try readToChange()
             let old = list.home
             list.home = new
             do {
@@ -260,7 +299,7 @@ struct ModStore: Sendable {
     private func change(takingOff: Bool = false, goOn: () -> Bool = { true }, _ edit: (inout [Mod]) -> Void) throws {
         try Self.changing.withLock {
             let fm = FileManager.default, new = UUID().uuidString
-            var list = read()
+            var list = try readToChange()
             edit(&list.mods)
             do {
                 let wanted = recipe(list.mods)
@@ -301,12 +340,14 @@ struct ModStore: Sendable {
         let original = GameFolder(bundle: bundle)
         for mod in mods where mod.isOn {
             if let versions = mod.versions, !versions.isEmpty, !versions.contains(original.version) { throw ModError.outdated(mod.info.name) }
+            if mod.remix != nil, let madeWith = mod.madeWith, madeWith != original.version { throw ModError.oldRemix(mod.info.name) }
             if Self.files(in: package(mod)).contains(where: original.isProtected) { throw ModError.outdated(mod.info.name) }
         }
         try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.copyItem(at: bundle, to: copy)
         for mod in mods where mod.isOn {
-            for path in Self.files(in: package(mod)) {
+            let changes = fitting(mod).changes
+            for path in Self.files(in: package(mod)) where changes == nil || changes?[path] != nil {
                 guard goOn() else { throw CancellationError() }
                 // A link inside the game could lead a mod's file out of the copy, or to the program: none is followed.
                 var folder = copy
@@ -327,14 +368,15 @@ struct ModStore: Sendable {
     func removeOldCopies() {
         guard Self.changing.try() else { return }   // a change is being made, and does this too
         defer { Self.changing.unlock() }
-        removeAll(but: read())
+        if let list = try? readToChange() { removeAll(but: list) }
     }
 
     private func removeAll(but list: List) {
         let fm = FileManager.default, bin = folder.appendingPathComponent(".old", isDirectory: true)
         // Moved away first, which is quick, so that `start` doesn't wait and never answers a folder that is going.
         Self.runningLock.withLock {
-            for (folder, kept) in [(games, [list.copy] + Self.running.map(\.copyName)), (homes, [list.home] + Self.running.map(\.homeName))] {
+            for (folder, kept) in [(games, [list.copy] + Self.running.map(\.copyName)), (homes, [list.home] + Self.running.map(\.homeName)),
+                                   (packages, list.mods.map(\.id) + Array(Self.arriving))] as [(URL, [String?])] {
                 for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where !kept.contains(name) {
                     try? fm.createDirectory(at: bin, withIntermediateDirectories: true)
                     try? fm.moveItem(at: folder.appendingPathComponent(name), to: bin.appendingPathComponent(UUID().uuidString))
