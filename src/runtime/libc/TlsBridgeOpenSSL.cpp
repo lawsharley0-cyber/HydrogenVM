@@ -125,6 +125,10 @@ public:
         if (!ok) { if (why) *why = sslError(); return false; }
         // Server side: modern TLS, the server's certificate checked against the system's roots.
         SSL_CTX_set_min_proto_version(client_, TLS1_2_VERSION);
+        // A TLS 1.3 server sends tickets by itself. SSL_read() must come back after them and not wait for the server's answer:
+        // the game hasn't asked yet, and pump() has to hear it.
+        SSL_CTX_clear_mode(client_, SSL_MODE_AUTO_RETRY);
+        SSL_CTX_clear_mode(server_, SSL_MODE_AUTO_RETRY);
         if (verify_) {
             SSL_CTX_set_default_verify_paths(client_);
             SSL_CTX_set_verify(client_, SSL_VERIFY_PEER, nullptr);

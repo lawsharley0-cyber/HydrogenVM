@@ -2698,6 +2698,8 @@ int runFullSubsystemTests() {
                 SSL* cs = SSL_new(cctx); SSL_set_fd(cs, cfd);
                 if (SSL_connect(cs) == 1) {
                     clientVersion = SSL_get_version(cs);
+                    // Later than the tickets that a TLS 1.3 server sends by itself: the bridge must not wait for more of those.
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
                     SSL_write(cs, "GET /locate?service=auth HTTP/1.1\r\n", 35);
                     char b[64] = {}; const int n = SSL_read(cs, b, 19);
                     if (n > 0) clientGot.assign(b, size_t(n));
