@@ -256,6 +256,15 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
             return kb;
         };
         const auto costs = [&](const Bytes& file, ImagePtr& p) { const long before = most(true); p = decodePng(file.data(), file.size()); return before < 0 ? 0 : most(false) - before; };
+#ifdef __linux__
+        // Or the next ones would be right wherever nothing is measured.
+        const long none = most(true);
+        {
+            Bytes much(size_t(48) << 20);
+            for (size_t i = 0; i < much.size(); i += 4096) const_cast<volatile uint8_t&>(much[i]) = 1;   // or the compiler leaves them out
+            check(none > 0 && most(false) - none > 40 << 10, "48 MB show when they are taken, so the next checks do measure");
+        }
+#endif
         ImagePtr p;
         for (const bool passes : {false, true}) {
             const long kb = costs(made(3, 2, passes, size_t(128) << 20), p);
