@@ -134,7 +134,7 @@ struct PlayDiary: Codable, Equatable, Sendable {
 struct DiaryFile: Sendable {
     static let offKey = "diary.off"
     static var isOn: Bool { !UserDefaults.standard.bool(forKey: offKey) }
-    /// Posted when the file has changed, on the thread that did it.
+    /// Posted when the file may have changed, on the thread that did it.
     static let changed = Notification.Name("HydrogenVM.diary.changed")
     let url: URL
     private static let changing = NSLock()
@@ -182,8 +182,8 @@ struct DiaryFile: Sendable {
     private var aside: URL { url.appendingPathExtension("unreadable") }
 
     private func work(_ work: () throws -> Void) throws {
+        defer { NotificationCenter.default.post(name: Self.changed, object: nil) }   // half of it may be done when it fails
         try Self.changing.withLock(work)
-        NotificationCenter.default.post(name: Self.changed, object: nil)
     }
     private func change(_ change: (inout PlayDiary) -> Void) throws {
         // One that can't be read is put aside, not written over.

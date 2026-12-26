@@ -103,6 +103,11 @@ struct DiaryTests {
         try file.forget("a")
         try note("a", start, 120)
         check(heard.all == [60, 120, 0, 120], "a change is told when it is in the file: \(heard.all)")
+        // Half of a change may be done when it fails: a page has to look again then, too.
+        let blocked = DiaryFile(url: file.url.appending(path: "play-diary.json"))   // a file stands where its folder should be
+        var failed = false
+        do { try blocked.note(Visit(game: "a", title: "A", start: start, seconds: 60), since: 0) } catch { failed = true }
+        check(failed && heard.all == [60, 120, 0, 120, 120], "one that fails is told as well: \(heard.all)")
         NotificationCenter.default.removeObserver(hearing)
         check(file.read().visits == [Visit(game: "a", title: "A", start: start, seconds: 120)], "a visit is found again in the file")
         DispatchQueue.concurrentPerform(iterations: 40) { n in

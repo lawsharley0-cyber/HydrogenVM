@@ -210,24 +210,29 @@ final class PlayerUITests: XCTestCase {
         // Another look is another photo: it isn't saved yet, and can't be before it is there.
         let outgoing = app.staticTexts["probe-outgoing"]   // "0 of 1": none now, one so far
         wait(outgoing, until: "label BEGINSWITH %@", "0 of ")
-        let before = outgoing.label
         app.buttons["photo-look-vivid"].tap()
         XCTAssertFalse(app.buttons["photo-save"].isEnabled, "This look isn't on the picture yet.")
         XCTAssertFalse(app.buttons["photo-share"].isEnabled)
         wait(app.buttons["photo-save"], until: "label == %@ AND isEnabled == true", "Save")
-        app.buttons["photo-share"].tap()
-        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
-        keepPicture(of: app, "Sharing a photo")
-        // iOS's own sheet, by its button or with a swipe: what was made for it goes with it.
+        // iOS's own sheet, closed by its button and then with a swipe: what was made for it goes with it, both times.
         let sheet = app.otherElements["ActivityListView"]
-        for _ in 0..<4 where sheet.exists {
-            let close = app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch
-            if close.exists, close.isHittable { close.tap() } else { sheet.swipeDown(velocity: .fast) }
-            _ = sheet.waitForNonExistence(timeout: 3)
+        let close = app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch
+        for byButton in [true, false] {
+            let before = outgoing.label
+            app.buttons["photo-share"].tap()
+            XCTAssertTrue(sheet.waitForExistence(timeout: 15))
+            if byButton {
+                XCTAssertTrue(close.waitForExistence(timeout: 10))
+                keepPicture(of: app, "Sharing a photo")
+            }
+            for _ in 0..<4 where sheet.exists {
+                if !byButton { sheet.swipeDown(velocity: .fast) } else if close.exists { close.tap() }
+                _ = sheet.waitForNonExistence(timeout: 3)
+            }
+            XCTAssertFalse(sheet.exists)
+            wait(outgoing, until: "label BEGINSWITH %@", "0 of ")
+            XCTAssertNotEqual(outgoing.label, before, "There was one more.")
         }
-        XCTAssertFalse(sheet.exists)
-        wait(outgoing, until: "label BEGINSWITH %@", "0 of ")
-        XCTAssertNotEqual(outgoing.label, before, "There was one more.")
         app.terminate()
     }
 

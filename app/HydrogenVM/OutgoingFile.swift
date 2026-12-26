@@ -2,7 +2,7 @@ import Foundation
 
 /// A picture on its way out of the app: to the share sheet, or to Photos. It has a folder of its own, as an earlier one of
 /// that name may still be on its way, and it is deleted when nobody holds it any more: or at the next start, if the app was
-/// ended before. No UI here: tools/tests/swift/PlayerTests.swift tests it.
+/// ended before, or another app has it now. No UI here: tools/tests/swift/PlayerTests.swift tests it.
 final class OutgoingFile: Identifiable, Sendable {
     let url: URL
     private let folder: URL
@@ -13,7 +13,12 @@ final class OutgoingFile: Identifiable, Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try data.write(to: url)
     }
-    deinit { try? FileManager.default.removeItem(at: folder) }
+    deinit { delete() }
+    /// Nobody needs it any more, even if somebody still holds it.
+    func delete() { try? FileManager.default.removeItem(at: folder) }
+    /// Another app has it now, and may read it later than we are told: it stays until the next start.
+    @MainActor func handOn() { Self.handedOn.append(self) }
+    @MainActor private static var handedOn: [OutgoingFile] = []
 
     private static let prefix = "Outgoing-"
     /// What the last run of the app didn't get to delete. Only at the start: later there may be some on their way.

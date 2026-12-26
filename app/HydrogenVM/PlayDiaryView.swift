@@ -192,7 +192,7 @@ private struct YearPage: View {
         .background(LinenBackground())
         .navigationTitle("Your \(String(year.year))")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $sent) { ShareSheet(items: [$0.url]) }
+        .shareSheet($sent)
     }
 
     private func share() {

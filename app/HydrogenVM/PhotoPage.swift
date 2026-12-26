@@ -58,7 +58,7 @@ struct PhotoPage: View {
         .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(problem ?? "") }
-        .sheet(item: $sent) { ShareSheet(items: [$0.url]) }
+        .shareSheet($sent)
         .accessibilityAddTraits(.isModal)
     }
 

@@ -595,6 +595,18 @@ struct PlayerTests {
         check(folders() == 0, "nothing is left behind")
         check((try? OutgoingFile(Data(), named: "a/b.png", in: place)) == nil && folders() == 0, "not even by one that couldn't be written")
 
+        // iOS's sheet was closed, but somebody goes on holding the file. Or another app has it, and nobody here holds it.
+        let held = try? OutgoingFile(Data("five".utf8), named: "My game.png", in: place)
+        held?.delete()
+        check(held != nil && folders() == 0, "one that was not sent is deleted at once")
+        var given = try? OutgoingFile(Data("six".utf8), named: "My game.png", in: place)
+        let there = given?.url
+        given?.handOn()
+        given = nil
+        check((try? Data(contentsOf: there!)) == Data("six".utf8), "one that another app has stays")
+        OutgoingFile.deleteLeftovers(in: place)
+        check(folders() == 0, "until the next start")
+
         // The app was ended while one was on its way: nobody lets go of it.
         let lost = place.appending(path: "Outgoing-\(UUID().uuidString)"), another = place.appending(path: "Another file")
         try? fm.createDirectory(at: lost, withIntermediateDirectories: true)
