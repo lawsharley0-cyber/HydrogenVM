@@ -16,6 +16,7 @@ struct PlaySettingsTests {
 
     static func main() {
         choices()
+        looks()
         days()
         occasions()
         buzzes()
@@ -29,20 +30,38 @@ struct PlaySettingsTests {
         func set(_ value: Any, _ name: PlaySettings.Name, _ id: String = id) { defaults.set(value, forKey: PlaySettings.key(name, id)) }
         func now(_ id: String = id) -> PlaySettings.Choice { PlaySettings.choice(id, defaults: defaults) }
 
-        check(now() == PlaySettings.Choice(vibration: true, dateDays: 0, language: "", tabletVersion: false, trophies: false, musicLevel: 1, effectLevel: 1),
+        check(now() == PlaySettings.Choice(vibration: true, dateDays: 0, language: "", tabletVersion: false, trophies: false, musicLevel: 1, effectLevel: 1, sharp2D: false, look: .none),
               "a game that nobody changed: it vibrates, and all else is as it always was")
         set(false, .vibration); set(-40, .dateDays); set("pt-BR", .language); set(true, .tabletVersion); set(true, .trophies); set(0.25, .musicLevel); set(0.5, .effectLevel)
-        check(now() == PlaySettings.Choice(vibration: false, dateDays: -40, language: "pt-BR", tabletVersion: true, trophies: true, musicLevel: 0.25, effectLevel: 0.5),
+        set(true, .sharp2D); set("old-tv", .look)
+        check(now() == PlaySettings.Choice(vibration: false, dateDays: -40, language: "pt-BR", tabletVersion: true, trophies: true, musicLevel: 0.25, effectLevel: 0.5, sharp2D: true, look: .oldTV),
               "every choice is read")
         check(now("com.example.game2") == PlaySettings.Choice(), "and is only this game's")
         set(7.0, .musicLevel); set(-1.0, .effectLevel)
         check(now().musicLevel == 1 && now().effectLevel == 0, "a level stays between silent and full")
+        set("sepia", .look)
+        check(now().look == .none, "a look that this version doesn't know is none")
         set("loud", .musicLevel); set(Double.nan, .effectLevel)
         check(now().musicLevel == 1 && now().effectLevel == 1, "something else there is no level")
         set(0.5, .musicLevel); set(0.5, .effectLevel)
         PlaySettings.forget(id, defaults: defaults)
         check(now() == PlaySettings.Choice(), "a game that was deleted and comes back starts like a new one")
         check(Set(PlaySettings.Name.allCases.map { PlaySettings.key($0, id) }).count == PlaySettings.Name.allCases.count, "no two choices share a place")
+    }
+
+    static func looks() {
+        // The engine goes by these names (lookNamed in runtime/gl/Finish.cpp).
+        check(PictureLook.allCases.map(\.rawValue) == ["", "vivid", "old-tv", "comic", "protan", "deutan", "tritan"], "the looks have the engine's names")
+        check(PictureLook.allCases.filter(\.helpsToSee) == [.protan, .deutan, .tritan], "three of them help color-blind players")
+        check(Set(PictureLook.allCases.map(\.title)).count == 7 && Set(PictureLook.allCases.map(\.detail)).count == 7, "each says what it is")
+        let fm = FileManager.default, bundle = fm.temporaryDirectory.appending(path: "hvm-look-tests-\(UUID().uuidString)")
+        try! fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: bundle) }
+        check(PictureLook.launchPicture(in: bundle) == nil, "a game without a picture for its start has none")
+        for (name, best) in [("Default-Landscape.png", "Default-Landscape.png"), ("Default.png", "Default.png"), ("Default@2x.png", "Default@2x.png"), ("Default-568h@2x.png", "Default@2x.png")] {
+            try! Data([1]).write(to: bundle.appending(path: name))
+            check(PictureLook.launchPicture(in: bundle)?.lastPathComponent == best, "the best picture for the start is taken")
+        }
     }
 
     static func days() {

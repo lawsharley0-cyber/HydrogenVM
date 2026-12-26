@@ -11,22 +11,28 @@ A=app/HydrogenVM; T=tools/tests/swift; OUT=${OUT:-build/swift-tests}; mkdir -p "
 if [ -z "${SWIFTC:-}" ]; then
   if command -v xcrun >/dev/null; then SWIFTC="xcrun swiftc"; else SWIFTC=swiftc; fi
 fi
-FLAGS=(-swift-version 6)
+FLAGS=(-swift-version 6); MORE=(); PLACE=${TMPDIR:-/tmp}
 if [ "$(uname)" = Linux ]; then
   # Apple's Swift knows the system's zlib by itself.
   mkdir -p "$OUT/zlib"
   printf '#include <zlib.h>\n' >"$OUT/zlib/shim.h"
   printf 'module zlib [system] {\n  header "shim.h"\n  link "z"\n  export *\n}\n' >"$OUT/zlib/module.modulemap"
   FLAGS+=(-I "$OUT/zlib")
+  # A temporary folder with two names, as on an iPhone: see TwoNames.swift.
+  MORE=("$T/TwoNames.swift")
+  mkdir -p "$OUT/private"; ln -sfn "$(cd "$OUT/private" && pwd)" "$OUT/tmp"; PLACE=$(cd "$OUT" && pwd)/tmp
 fi
 
 sources() {   # what each test needs beside itself
   case $1 in
     saves) echo SavesTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ModPackage ZipWriter SavePackage PlayerSaves BackupCopies ;;
     files) echo FileModelsTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ;;
-    mods) echo ModTests ModPackage ModStore SaveSnapshotStore ;;
+    mods) echo ModTests ModPackage ModStore SaveSnapshotStore ZipWriter Workshop GameMuseum SpriteSheet ;;
+    workshop) echo WorkshopTests Workshop Recording GameMuseum SpriteSheet ModPackage ModStore SaveSnapshotStore ZipWriter ;;
     settings) echo PlaySettingsTests PlaySettings ;;
     player) echo PlayerTests PlayerGeometry PlayerActivity PlayerOverlay HomeScreenLink ;;
+    enhance) echo EnhanceTests Enhance PlaySettings ;;
+    museum) echo MuseumTests SpriteSheet GameMuseum SaveSnapshotStore ;;
     recent) echo RecentSaveFilesTests RecentSaveFiles ;;
     batch) echo BatchSelectionTests BatchSelection BatchSnapshot ;;
     editor) echo SaveFileStoreTests SaveFileStore SaveCompression SaveTextCodec SQLiteEditStore SaveSnapshotStore SaveConfigLine JSONSaveDocument PlistSaveDocument ;;
@@ -34,14 +40,14 @@ sources() {   # what each test needs beside itself
   esac
 }
 
-all="saves files mods settings player recent batch"
+all="saves files mods settings player recent batch museum workshop enhance"
 [ "$(uname)" = Darwin ] && all="$all editor"   # the editors use Apple's SQLite module
 names=${*:-$all}
 build() {
   local name=$1 files libs=(-lz)
   read -ra files <<<"$(sources "$name")"
   [ "$name" = editor ] && libs+=(-lsqlite3)
-  $SWIFTC "${FLAGS[@]}" -o "$OUT/$name" "$T/${files[0]}.swift" $(printf "$A/%s.swift " "${files[@]:1}") "${libs[@]}"
+  $SWIFTC "${FLAGS[@]}" -o "$OUT/$name" "$T/${files[0]}.swift" $(printf "$A/%s.swift " "${files[@]:1}") ${MORE[@]+"${MORE[@]}"} "${libs[@]}"
 }
 failed=0
 report() {   # the lines that say why, or the last ones
@@ -61,7 +67,7 @@ done
 for i in "${!pids[@]}"; do
   name=${list[$i]}
   if ! wait "${pids[$i]}"; then report "$name"
-  elif "$OUT/$name" >"$OUT/$name.log" 2>&1; then echo "ok      $name: $(tail -1 "$OUT/$name.log")"
+  elif TMPDIR=$PLACE "$OUT/$name" >"$OUT/$name.log" 2>&1; then echo "ok      $name: $(tail -1 "$OUT/$name.log")"
   else report "$name"; fi
 done
 exit $failed

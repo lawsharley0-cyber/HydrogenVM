@@ -1,0 +1,206 @@
+import Foundation
+
+/// How "Remix" changes a game's pictures. The maths is the engine's (runtime/graphics/ArtFile.hpp).
+struct Remix: Codable, Equatable, Sendable {
+    enum Look: String, Codable, CaseIterable, Identifiable, Sendable {
+        case night, grey, comic, bigPixels = "big-pixels", otherColors = "other-colors"
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .night: "Night"
+            case .grey: "Black and white"
+            case .comic: "Comic"
+            case .bigPixels: "Big pixels"
+            case .otherColors: "Other colors"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .night: "Moonlight, and lamps that glow"
+            case .grey: "Like a very old film"
+            case .comic: "Bold colors, inked edges"
+            case .bigPixels: "As if made for a much older console"
+            case .otherColors: "Green tomatoes, blue pigs"
+            }
+        }
+    }
+    var look: Look?
+    var mixedSounds = false
+
+    var isNothing: Bool { look == nil && !mixedSounds }
+    var name: String { [look?.title, mixedSounds ? "Mixed-up sounds" : nil].compactMap { $0 }.joined(separator: ", ") }
+
+    /// Which sound is heard in the place of which: every sound that has another of its kind gets one, and never its own.
+    /// Songs only change places with songs.
+    static func mixed<R: RandomNumberGenerator>(_ museum: GameMuseum, using random: inout R) -> [String: String] {
+        var result: [String: String] = [:]
+        for kind in [Exhibit.Kind.sound, .song] {
+            let groups = Dictionary(grouping: museum.all(kind)) { ($0.best.path as NSString).pathExtension.lowercased() }
+            for (_, sounds) in groups.sorted(by: { $0.key < $1.key }) where sounds.count > 1 {
+                let order = sounds.shuffled(using: &random)
+                for (index, sound) in order.enumerated() {
+                    // In every language and size the same new one.
+                    for place in sound.places { result[place.path] = order[(index + 1) % order.count].best.path }
+                }
+            }
+        }
+        return result
+    }
+}
+
+/// Changes the player makes to a game in the museum. They are a mod like any other: "My mod" can be switched off, moved,
+/// removed and shared, and the game itself is only ever read.
+struct Workshop: Sendable {
+    let store: ModStore
+
+    private var mine: Mod? { store.mods.first { $0.changes != nil } }
+    /// Which thing in a file: a figure on a sheet, or all of it.
+    static func key(_ place: Exhibit.Place) -> String { place.figure.map { "\($0.name)/\($0.x)/\($0.y)" } ?? "" }
+
+    /// What the museum shows: which files the player has changed, and where those are.
+    struct Changes: Equatable, Sendable {
+        fileprivate var changes: [String: [String]] = [:]
+        fileprivate var package: URL?
+        let bundle: URL
+        /// The player's version of a file, or the game's own.
+        func file(_ path: String) -> URL { (changes[path] == nil ? bundle : package ?? bundle).appendingPathComponent(path) }
+        /// Changed itself: not the sheet it lies on because of another figure.
+        func has(_ place: Exhibit.Place) -> Bool { changes[place.path]?.contains { $0 == Workshop.key(place) || $0.isEmpty } ?? false }
+        var isEmpty: Bool { changes.isEmpty }
+    }
+    var changes: Changes {
+        let mod = mine
+        return Changes(changes: mod?.changes ?? [:], package: mod.map(store.package), bundle: store.bundle)
+    }
+
+    /// Puts new files in the place of the game's: `make` gets what is there now, the player's version or the game's own, and
+    /// answers the new file, or nil when this one can't be changed. `places` are what the change is about.
+    func change(_ places: [Exhibit.Place], make: (URL, [Exhibit.Place]) throws -> Data?) throws {
+        try edit { folder, changes in
+            var done = 0
+            for (path, places) in Self.byPath(places) {
+                let own = folder.appendingPathComponent(path), has = changes[path] != nil
+                guard let data = try make(has ? own : store.bundle.appendingPathComponent(path), places) else { continue }
+                try FileManager.default.createDirectory(at: own.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: own)
+                let keys = places.map(Self.key)
+                changes[path] = keys.contains("") ? [""] : (changes[path] ?? []).filter { !keys.contains($0) } + keys
+                done += 1
+            }
+            guard done > 0 else { throw WorkshopError.cannotChange }
+        }
+    }
+
+    /// Back to the game's own. A file with other changes on it stays; `restore` puts the old figures back on it: it gets the
+    /// player's file, the game's own, and the places.
+    func undo(_ places: [Exhibit.Place], restore: (URL, URL, [Exhibit.Place]) throws -> Data?) throws {
+        try edit { folder, changes in
+            for (path, places) in Self.byPath(places) {
+                guard let before = changes[path] else { continue }
+                let keys = places.map(Self.key), left = before.filter { !keys.contains($0) }, own = folder.appendingPathComponent(path)
+                if left.isEmpty || keys.contains("") {
+                    changes[path] = nil
+                    try FileManager.default.removeItem(at: own)
+                } else {
+                    guard let data = try restore(own, store.bundle.appendingPathComponent(path), places) else { throw WorkshopError.cannotChange }
+                    try data.write(to: own)
+                    changes[path] = left
+                }
+            }
+        }
+    }
+
+    private static func byPath(_ places: [Exhibit.Place]) -> [(String, [Exhibit.Place])] {
+        Dictionary(grouping: places, by: \.path).sorted { $0.key < $1.key }
+    }
+
+    private func edit(_ work: (URL, inout [String: [String]]) throws -> Void) throws {
+        try store.make(replacing: { $0.changes != nil }, atTop: false) { folder, old in
+            var changes = old?.changes ?? [:]
+            try work(folder, &changes)
+            guard !changes.isEmpty else { return nil }
+            var mod = old ?? Mod(id: "", info: ModInfo(name: "My mod"), versions: nil, isOn: true, files: 0)
+            mod.changes = changes
+            return mod
+        }
+    }
+
+    /// Makes the remix, in the place of an earlier one. It is the first mod in the list, so whatever else is changed shows.
+    /// `convert` answers a picture's file in the new look, or nil when it stays as it is; it is called from several threads.
+    /// `progress` gets 0...1 and answers whether to go on.
+    func remix(_ remix: Remix, of museum: GameMuseum, convert: @escaping @Sendable (URL, Remix.Look) -> Data?, progress: @escaping @Sendable (Double) -> Bool) throws {
+        var random = SystemRandomNumberGenerator()
+        let sounds = remix.mixedSounds ? Remix.mixed(museum, using: &random) : [:]
+        let bundle = store.bundle
+        try store.make(replacing: { $0.remix != nil }, atTop: true) { folder, old in
+            let fm = FileManager.default
+            // Nothing of the earlier one is used.
+            try fm.removeItem(at: folder)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            guard !remix.isNothing else { return nil }
+            @Sendable func place(_ path: String) throws -> URL {
+                let url = folder.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                return url
+            }
+            for (path, other) in sounds { try fm.copyItem(at: bundle.appendingPathComponent(other), to: place(path)) }
+            if let look = remix.look {
+                let paths = Set((museum.all(.picture) + museum.all(.figure)).flatMap { $0.places.map(\.path) }).sorted()
+                let work = Work(paths)
+                // No more at once than there are fast processors on a phone: a large sheet needs 64 MB while it is changed.
+                DispatchQueue.concurrentPerform(iterations: 2) { _ in
+                    while let path = work.next(progress) {
+                        autoreleasepool {
+                            guard let data = convert(bundle.appendingPathComponent(path), look) else { return }
+                            work.failing { try data.write(to: place(path)) }
+                        }
+                    }
+                }
+                if let error = work.error { throw error }
+                if work.changed == 0, sounds.isEmpty { throw WorkshopError.nothingToRemix }
+            } else if sounds.isEmpty { throw WorkshopError.nothingToRemix }
+            guard progress(1) else { throw CancellationError() }
+            return Mod(id: "", info: ModInfo(name: "Remix: " + remix.name), versions: nil, isOn: true, files: 0, remix: remix)
+        }
+    }
+
+    /// The pictures still to do, for the threads that do them.
+    private final class Work: @unchecked Sendable {
+        private let lock = NSLock()
+        private let paths: [String]
+        private var index = 0
+        private(set) var changed = 0
+        private(set) var error: (any Error)?
+        init(_ paths: [String]) { self.paths = paths }
+
+        func next(_ progress: (Double) -> Bool) -> String? {
+            lock.withLock {
+                guard error == nil, index < paths.count else { return nil }
+                guard progress(Double(index) / Double(paths.count)) else { error = CancellationError(); return nil }
+                index += 1
+                return paths[index - 1]
+            }
+        }
+        func failing(_ write: () throws -> Void) {
+            do { try write(); lock.withLock { changed += 1 } } catch { lock.withLock { self.error = self.error ?? error } }
+        }
+    }
+}
+
+enum WorkshopError: LocalizedError, Equatable {
+    case cannotChange, nothingToRemix, noSound
+    /// The game's sound is packed, and the new one isn't of the same kind.
+    case needs(kind: String)
+    var errorDescription: String? {
+        switch self {
+        case .cannotChange: "This one is packed in a way that can't be written again, so it can only be looked at."
+        case .nothingToRemix: "Nothing was found in this game that can be remixed."
+        case .needs(let kind): "The game's own sound is a .\(kind) file, and it may read it with code of its own. So only another .\(kind) file can take its place."
+        case .noSound: "There is no sound in this file that can be read."
+        }
+    }
+}
+
+#if !canImport(ObjectiveC)
+private func autoreleasepool(_ work: () -> Void) { work() }   // the tests also run on Linux
+#endif

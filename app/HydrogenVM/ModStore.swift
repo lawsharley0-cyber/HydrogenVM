@@ -7,6 +7,10 @@ struct Mod: Codable, Identifiable, Equatable, Sendable {
     var versions: [String]? // the versions of the game it is for, when it says so
     var isOn: Bool
     var files: Int
+    /// A mod made in the museum (Workshop.swift): what the player changed in each file.
+    var changes: [String: [String]]?
+    /// A mod that "Remix" made: how.
+    var remix: Remix?
 }
 
 /// A game's mods, kept in a folder of the app's own. Not in the game's home, where a game can change what it likes: the
@@ -145,6 +149,54 @@ struct ModStore: Sendable {
     }
 
     func rebuild() throws { try change { _ in } }
+
+    /// One mod at a time is made in the app, from reading what is there to the list naming the new one.
+    private static let making = NSLock()
+
+    /// A mod made in the app: `fill` puts its files into a folder, which starts with those of the mod whose place it takes
+    /// (nil: none yet) and answers what the list should say about it, or nil when nothing is left of it. Then it is on.
+    /// Nothing changes when this throws.
+    func make(replacing old: (Mod) -> Bool, atTop: Bool, fill: (URL, Mod?) throws -> Mod?) throws {
+        try Self.making.withLock {
+            let fm = FileManager.default, id = UUID().uuidString, workplace = folder.appendingPathComponent(".making", isDirectory: true)
+            try? fm.removeItem(at: workplace)   // left by an app that was closed meanwhile
+            defer { try? fm.removeItem(at: workplace) }
+            let making = workplace.appendingPathComponent(id, isDirectory: true), before = mods.first(where: old)
+            try fm.createDirectory(at: workplace, withIntermediateDirectories: true)
+            if let before { try fm.copyItem(at: package(before), to: making) } else { try fm.createDirectory(at: making, withIntermediateDirectories: true) }
+            guard var new = try fill(making, before) else {
+                if let before { try remove(before) }
+                return
+            }
+            new.id = id
+            new.isOn = true
+            new.files = Self.files(in: making).count
+            try fm.createDirectory(at: package(new).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: making, to: package(new))
+            do {
+                try change { list in
+                    if let index = list.firstIndex(where: { $0.id == before?.id }) { list[index] = new } else { list.insert(new, at: atTop ? 0 : list.count) }
+                }
+            } catch { try? fm.removeItem(at: package(new)); throw error }
+            if let before { try? fm.removeItem(at: package(before)) }
+        }
+    }
+
+    /// A mod as a .zip that others can add, called `name`.
+    func share(_ mod: Mod, as name: String, into folder: URL) throws -> URL {
+        var safe = name.map { "/\\:\0\n".contains($0) ? "-" : String($0) }.joined()
+        while safe.utf8.count > 200 { safe.removeLast() }   // a file's name has 255 bytes at the most
+        let url = folder.appendingPathComponent((safe.isEmpty ? "Mod" : safe) + ".zip")
+        let writer = try ZipWriter(url: url)
+        let about = ModInfo.Manifest(format: "hydrogenvm-mod", schema: 1, name: name, author: mod.info.author, version: mod.info.version,
+                                     game: .init(id: gameID, versions: [GameFolder(bundle: bundle).version].filter { !$0.isEmpty }), files: "files/")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try writer.add("mod.json", data: encoder.encode(about))
+        for path in Self.files(in: package(mod)) { try writer.add("files/" + path, file: package(mod).appendingPathComponent(path)) }
+        try writer.finish()
+        return url
+    }
 
     /// The modded game starts over from the original game's current save. The old one goes when the list names the new one.
     func resetSave() throws {

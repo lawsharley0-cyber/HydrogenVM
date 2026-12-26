@@ -1,0 +1,239 @@
+import Foundation
+
+/// The mod workshop and "Remix": what the player changes in the museum becomes a mod, piece by piece, and the game itself
+/// is only read. Pictures stand for themselves here as texts; the engine's own tests change real ones.
+@main
+struct WorkshopTests {
+    nonisolated(unsafe) static var checks = 0
+
+    static func check(_ condition: Bool, _ message: String) {
+        checks += 1
+        if !condition { print("FAILED: \(message)"); exit(1) }
+    }
+
+    static let fm = Files()
+    struct Files: Sendable {
+        var all: FileManager { .default }
+        func text(_ url: URL) -> String? { (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } }
+    }
+
+    static func main() throws {
+        let top = fm.all.temporaryDirectory.appendingPathComponent("workshop-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.all.removeItem(at: top) }
+        try changes(top.appendingPathComponent("a"))
+        try remixes(top.appendingPathComponent("b"))
+        recordings()
+        samples()
+        print("workshop: \(checks) checks passed")
+    }
+
+    static func game(_ top: URL, _ files: [String: String]) throws -> ModStore {
+        let bundle = top.appendingPathComponent("Game.app", isDirectory: true)
+        for (path, text) in files {
+            let url = bundle.appendingPathComponent(path)
+            try fm.all.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        try fm.all.createDirectory(at: top.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        return ModStore(home: top, bundle: bundle, gameID: "com.example.game", folder: top.appendingPathComponent("kept/Mods"))
+    }
+
+    static func changes(_ top: URL) throws {
+        let store = try game(top, ["sheet.png": "red,blue", "art/sky.png": "sky", "art/sky@2x.png": "SKY", "packed.pvr": "no", "Info.plist": "x"])
+        let workshop = Workshop(store: store)
+        func figure(_ name: String, _ x: Int) -> Exhibit.Place { .init(path: "sheet.png", figure: Figure(name: name, x: x, y: 0, width: 9, height: 9), bytes: 8) }
+        let red = figure("red", 0), blue = figure("blue", 9), sky = [Exhibit.Place(path: "art/sky.png", bytes: 3), .init(path: "art/sky@2x.png", bytes: 3)]
+        /// Puts a word in the place of a figure on the made-up sheet.
+        func put(_ word: String) -> (URL, [Exhibit.Place]) throws -> Data? {
+            { file, places in
+                var words = fm.text(file)!.components(separatedBy: ",")
+                for place in places { words[place.figure == nil ? 0 : place.figure!.x / 9] = word }
+                return Data(words.joined(separator: ",").utf8)
+            }
+        }
+        func played(_ path: String) -> String? { store.launch.flatMap { fm.text($0.bundle.appendingPathComponent(path)) } }
+
+        check(workshop.changes.isEmpty && workshop.changes.file("sheet.png") == store.bundle.appendingPathComponent("sheet.png"), "at first nothing is changed")
+        try workshop.change([red], make: put("cat"))
+        check(played("sheet.png") == "cat,blue" && store.mods.map(\.info.name) == ["My mod"] && store.mods[0].isOn, "a new figure is played at once")
+        check(workshop.changes.has(red) && !workshop.changes.has(blue) && fm.text(workshop.changes.file("sheet.png")) == "cat,blue", "the museum shows it, and only that one as changed")
+        try workshop.change([blue], make: put("dog"))
+        check(played("sheet.png") == "cat,dog" && store.mods.count == 1 && workshop.changes.has(red) && workshop.changes.has(blue), "a second one on the same sheet keeps the first")
+        try workshop.change([red], make: put("cow"))
+        check(played("sheet.png") == "cow,dog" && store.mods[0].changes == ["sheet.png": ["blue/9/0", "red/0/0"]], "changing one again counts once")
+        try workshop.change(sky, make: put("night"))
+        check(played("art/sky.png") == "night" && played("art/sky@2x.png") == "night" && store.mods[0].files == 3, "a picture in two sizes changes in both")
+
+        // Back again.
+        let back: (URL, URL, [Exhibit.Place]) throws -> Data? = { own, original, places in
+            var words = fm.text(own)!.components(separatedBy: ",")
+            let old = fm.text(original)!.components(separatedBy: ",")
+            for place in places { words[place.figure!.x / 9] = old[place.figure!.x / 9] }
+            return Data(words.joined(separator: ",").utf8)
+        }
+        try workshop.undo([red], restore: back)
+        check(played("sheet.png") == "red,dog" && !workshop.changes.has(red) && workshop.changes.has(blue), "one figure goes back, the other stays")
+        try workshop.undo([blue], restore: { _, _, _ in check(false, "with nothing left on it the sheet is the game's own again"); return nil })
+        check(played("sheet.png") == "red,blue" && store.mods[0].files == 2 && workshop.changes.file("sheet.png").path.contains("Game.app"), "then the whole sheet is the game's own")
+
+        // The sheet as a whole, and a figure on it.
+        let sheet = Exhibit.Place(path: "sheet.png", bytes: 8)
+        try workshop.change([blue], make: put("bee"))
+        try workshop.change([sheet, red], make: { _, _ in Data("new,sheet".utf8) })
+        check(store.mods[0].changes?["sheet.png"] == [""] && workshop.changes.has(sheet) && workshop.changes.has(blue), "a new sheet is new for every figure on it")
+        try workshop.change([red], make: put("ant"))
+        try workshop.undo([red], restore: { own, _, _ in Data(fm.text(own)!.replacingOccurrences(of: "ant", with: "red").utf8) })
+        check(played("sheet.png") == "red,sheet" && workshop.changes.has(sheet), "a figure on it goes back alone")
+        try workshop.change([red], make: put("ant"))
+        try workshop.undo([sheet], restore: { _, _, _ in check(false, "the whole sheet is the game's own again"); return nil })
+        check(played("sheet.png") == "red,blue" && !workshop.changes.has(red), "and the whole sheet with everything on it")
+        let same = store.mods
+        try workshop.undo([sheet, red], restore: { _, _, _ in check(false, "nothing to put back"); return nil })
+        check(same.map(\.changes) == store.mods.map(\.changes) && played("art/sky.png") == "night", "what isn't changed can't go back, and nothing else does")
+
+        // What can't be changed.
+        let before = store.mods
+        func failure(_ work: () throws -> Void) -> (any Error)? { do { try work(); return nil } catch { return error } }
+        check(failure { try workshop.change([.init(path: "packed.pvr", bytes: 2)]) { _, _ in nil } } as? WorkshopError == .cannotChange && store.mods == before, "a file that can't be written again leaves everything as it was")
+        struct Full: Error {}
+        check(failure { try workshop.change([red]) { _, _ in throw Full() } } is Full && store.mods == before && played("art/sky.png") == "night", "so does a full disk")
+        check(ModStore.files(in: store.folder.appendingPathComponent("packages")).count == 2 && !fm.all.fileExists(atPath: store.folder.appendingPathComponent(".making").path), "nothing is left lying around")
+        try workshop.change([sky[0], .init(path: "packed.pvr", bytes: 2)]) { file, _ in file.lastPathComponent == "packed.pvr" ? nil : Data("day".utf8) }
+        check(played("art/sky.png") == "day" && played("art/sky@2x.png") == "night", "of several files, those that can be changed are")
+        check(failure { try workshop.change([.init(path: "Info.plist", bytes: 1)]) { _, _ in Data("evil".utf8) } } != nil && played("Info.plist") == "x", "the file that says what the game is stays out of reach")
+
+        // Off, then another change: the player wants to see it.
+        try store.setOn(false, store.mods[0])
+        check(store.launch == nil && workshop.changes.has(sky[0]), "switched off, it is still there")
+        try workshop.change([red], make: put("owl"))
+        check(store.mods[0].isOn && played("sheet.png") == "owl,blue" && played("art/sky@2x.png") == "night", "a new change switches it on again")
+
+        // Shared, and added to another copy of the game.
+        let zip = try store.share(store.mods[0], as: "Owls: 2/3", into: top)
+        check(zip.lastPathComponent == "Owls- 2-3.zip", "a name for a file: \(zip.lastPathComponent)")
+        check(try store.share(store.mods[0], as: String(repeating: "\u{1F989}", count: 90), into: top).lastPathComponent.utf8.count <= 255, "also from a very long one")
+        let friend = try game(top.appendingPathComponent("friend"), ["sheet.png": "red,blue", "art/sky.png": "sky", "art/sky@2x.png": "SKY"])
+        let added = try friend.add(zip)
+        try friend.setOn(true, added.mod)
+        check(added.mod.info.name == "Owls: 2/3" && added.skipped == 0 && added.mod.changes == nil && friend.launch.flatMap { fm.text($0.bundle.appendingPathComponent("sheet.png")) } == "owl,blue", "a friend's game has it too")
+        let other = ModStore(home: friend.home, bundle: friend.bundle, gameID: "com.example.other", folder: top.appendingPathComponent("other"))
+        check(failure { try other.add(zip) } as? ModError == .wrongGame("com.example.game"), "but no other game takes it")
+
+        try workshop.undo([red] + sky, restore: back)
+        check(store.mods.isEmpty && store.launch == nil && workshop.changes.isEmpty, "with the last change undone the mod is gone")
+        check(ModStore.files(in: store.folder.appendingPathComponent("packages")).isEmpty, "and its files")
+        check(fm.text(store.bundle.appendingPathComponent("sheet.png")) == "red,blue" && fm.text(store.bundle.appendingPathComponent("art/sky.png")) == "sky", "the game was only read")
+    }
+
+    static func remixes(_ top: URL) throws {
+        var files = ["a.png": "a", "b.png": "b", "b@2x.png": "B", "figures.png": "f", "zoo.png": "z", "packed.pvr": "p", "LOUD.WAV": "loud", "click.mp3": "click"]
+        for i in 0..<9 { files["s\(i).wav"] = "sound \(i)" }
+        files["de.lproj/s0.wav"] = "Ton 0"; files["only.caf"] = "only"; files["song1.mp3"] = "song 1"; files["song2.mp3"] = "song 2"
+        let store = try game(top, files), workshop = Workshop(store: store)
+        var museum = GameMuseum()
+        func one(_ kind: Exhibit.Kind, _ paths: String...) -> Exhibit { Exhibit(kind: kind, title: paths[0], places: paths.map { .init(path: $0, bytes: 1) }) }
+        museum.exhibits = [.picture: [one(.picture, "a.png"), one(.picture, "b@2x.png", "b.png"), one(.picture, "packed.pvr"), one(.picture, "zoo.png")], .figure: [one(.figure, "figures.png")], .song: [one(.song, "song1.mp3"), one(.song, "song2.mp3")],
+                           .sound: [one(.sound, "s0.wav", "de.lproj/s0.wav"), one(.sound, "only.caf"), one(.sound, "LOUD.WAV"), one(.sound, "click.mp3")] + (1..<9).map { one(.sound, "s\($0).wav") }]
+        func played(_ path: String) -> String? { store.launch.flatMap { fm.text($0.bundle.appendingPathComponent(path)) } }
+        let convert: @Sendable (URL, Remix.Look) -> Data? = { url, look in url.pathExtension == "pvr" ? nil : Data("\(look.rawValue) \(fm.text(url)!)".utf8) }
+
+        for _ in 0..<20 {
+            var random = SystemRandomNumberGenerator()
+            let mixed = Remix.mixed(museum, using: &random)
+            check(mixed.count == 13 && mixed["only.caf"] == nil && mixed["click.mp3"] == nil && mixed["LOUD.WAV"] != nil && mixed["song1.mp3"] == "song2.mp3" && mixed["song2.mp3"] == "song1.mp3", "songs change with songs, and one of its kind stays")
+            check(mixed.allSatisfy { $0.key != $0.value } && Set((0..<9).compactMap { mixed["s\($0).wav"] } + [mixed["LOUD.WAV"]!]).count == 10 && mixed["s0.wav"] == mixed["de.lproj/s0.wav"], "every sound is heard once, never in its own place")
+        }
+
+        // A change of the player's own first.
+        try workshop.change([.init(path: "a.png", bytes: 1)]) { _, _ in Data("mine".utf8) }
+        try workshop.remix(Remix(look: .night), of: museum, convert: convert) { _ in true }
+        check(played("b.png") == "night b" && played("b@2x.png") == "night B" && played("figures.png") == "night f" && played("zoo.png") == "night z" && played("packed.pvr") == "p" && played("s1.wav") == "sound 1", "night falls on every picture that can be written")
+        check(played("a.png") == "mine" && store.mods.map(\.info.name) == ["Remix: Night", "My mod"], "the player's own pictures stay on top")
+        try workshop.remix(Remix(look: nil, mixedSounds: true), of: museum, convert: convert) { _ in true }
+        check(played("b.png") == "b" && played("s1.wav") != "sound 1" && played("only.caf") == "only" && store.mods.map(\.info.name) == ["Remix: Mixed-up sounds", "My mod"], "another remix takes the place of the first")
+        try workshop.remix(Remix(look: .comic, mixedSounds: true), of: museum, convert: convert) { _ in true }
+        check(played("b.png") == "comic b" && played("song1.mp3") == "song 2" && store.mods[0].remix == Remix(look: .comic, mixedSounds: true), "both at once")
+
+        try workshop.undo([.init(path: "a.png", bytes: 1)]) { _, _, _ in nil }
+        check(played("a.png") == "comic a" && store.mods.count == 1, "the player's own picture goes, the remix stays")
+        try workshop.change([.init(path: "a.png", bytes: 1)]) { _, _ in Data("mine".utf8) }
+        check(played("a.png") == "mine" && store.mods.map(\.info.name) == ["Remix: Comic, Mixed-up sounds", "My mod"], "one that comes later is on top, too")
+
+        let before = store.mods
+        do { try workshop.remix(Remix(look: .grey), of: museum, convert: convert) { $0 < 0.5 }; check(false, "stopped") } catch { check(error is CancellationError && store.mods == before && played("b.png") == "comic b", "stopped halfway, the earlier remix stays") }
+        do { try workshop.remix(Remix(look: .grey), of: museum, convert: convert) { $0 < 1 }; check(false, "stopped late") } catch { check(error is CancellationError && store.mods == before, "stopped at its last picture, too") }
+        do { try workshop.remix(Remix(look: nil, mixedSounds: true), of: museum, convert: convert) { _ in false }; check(false, "stopped sounds") } catch { check(error is CancellationError && store.mods == before, "and while sounds are mixed") }
+        do { try workshop.remix(Remix(look: .grey), of: GameMuseum(), convert: convert) { _ in true }; check(false, "nothing") } catch { check(error as? WorkshopError == .nothingToRemix && store.mods == before, "a game without pictures") }
+        var lonely = GameMuseum()
+        lonely.exhibits = [.sound: [one(.sound, "only.caf")]]
+        do { try workshop.remix(Remix(look: nil, mixedSounds: true), of: lonely, convert: convert) { _ in true }; check(false, "one sound") } catch { check(error as? WorkshopError == .nothingToRemix && store.mods == before, "a game with one sound") }
+        try workshop.remix(Remix(), of: museum, convert: convert) { _ in true }
+        check(store.mods.map(\.info.name) == ["My mod"] && played("b.png") == "b", "and off again")
+
+        // Lists from before there was a workshop are read as they are.
+        let old = Data(#"{"mods":[{"id":"1","info":{"name":"Old"},"isOn":false,"files":2}]}"#.utf8)
+        try old.write(to: store.folder.appendingPathComponent("list.json"))
+        check(store.mods == [Mod(id: "1", info: ModInfo(name: "Old"), versions: nil, isOn: false, files: 2)], "an older list")
+    }
+
+    /// A word in a quiet room: `lead` and `tail` in frames, at 8000 a second.
+    static func room(_ lead: Int, _ word: Int, _ tail: Int, loud: Double, hiss: Double, channels: Int = 1) -> [Int16] {
+        (0..<lead + word + tail).flatMap { frame -> [Int16] in
+            let level = frame >= lead && frame < lead + word ? loud : hiss
+            return (0..<channels).map { channel in channel == 1 && channels == 2 ? 0 : Int16(level * (frame % 2 == 0 ? 1 : -1)) }
+        }
+    }
+
+    static func recordings() {
+        let wave = Recording.write(room(4_000, 800, 8_000, loud: 5_000, hiss: 60), rate: 8_000, channels: 1)
+        let back = Recording.read(wave)!
+        check(back.rate == 8_000 && back.channels == 1 && back.samples.count == 12_800 && back.samples[4_001] == -5_000, "a recording is read as it was written")
+        check(wave.count == 44 + 2 * 12_800 && wave[4] == UInt8((wave.count - 8) & 0xFF) && wave[5] == UInt8((wave.count - 8) >> 8) && Array(wave[28..<32]) == [0x80, 0x3E, 0, 0], "its length and how much there is in a second")
+        let stereo = Recording.write([1, 2, 3, 4], rate: 8_000, channels: 2)
+        check(Array(stereo[28..<34]) == [0, 0x7D, 0, 0, 4, 0], "twice that for two sides")
+        var extensible = wave; (extensible[20], extensible[21]) = (0xFE, 0xFF)
+        check(Recording.read(extensible)?.samples == back.samples, "the newer way to say the same")
+        let tidy = Recording.read(Recording.tidied(wave)!)!
+        check(tidy.samples.count == 800 + 80 + 666, "the quiet before and after it goes, but for a breath: \(tidy.samples.count)")
+        check(tidy.samples.map { abs(Int($0)) }.max() == 29_000, "as loud as a game's own")
+        check(tidy.samples.first == 0 && tidy.samples.last == 0 && abs(Int(tidy.samples[60])) < 400, "no click where it is cut, and the room stays quiet")
+
+        let shy = Recording.read(Recording.tidied(Recording.write(room(10, 400, 10, loud: 400, hiss: 0), rate: 8_000, channels: 1))!)!
+        check(shy.samples.map { abs(Int($0)) }.max() == 4_800, "a whisper gets louder, though not as loud as a shout")
+        check(shy.samples.count == 420, "never longer than it was")
+        let shout = Recording.read(Recording.tidied(Recording.write(room(0, 400, 0, loud: 32_767, hiss: 0), rate: 8_000, channels: 1))!)!
+        check(shout.samples.map { abs(Int($0)) }.max() == 29_000, "a shout is brought down")
+        check(Recording.tidied(Recording.write(room(0, 0, 4_000, loud: 0, hiss: 300), rate: 8_000, channels: 1)) == nil, "nothing was said")
+        check(Recording.tidied(Recording.write([], rate: 8_000, channels: 1)) == nil, "nothing at all")
+
+        let two = Recording.read(Recording.tidied(Recording.write(room(1_000, 800, 1_000, loud: 5_000, hiss: 0, channels: 2), rate: 8_000, channels: 2))!)!
+        check(two.channels == 2 && two.samples.count == 2 * (800 + 80 + 666) && two.samples[2 * 100] != 0 && two.samples[2 * 100 + 1] == 0, "each side stays on its side")
+        let right = Recording.read(Recording.tidied(Recording.write([0] + room(1_000, 800, 1_000, loud: 5_000, hiss: 0, channels: 2).dropLast(), rate: 8_000, channels: 2))!)
+        check(right?.samples.count == 2 * (800 + 80 + 666), "also when only the right one has something")
+
+        // As iOS writes it: a piece of nothing first, here with an odd length.
+        var padded = Data(wave[0..<12]); padded.append(contentsOf: Array("FLLR".utf8) + [3, 0, 0, 0, 9, 9, 9, 0]); padded.append(wave[12...])
+        check(Recording.read(padded)?.samples == back.samples, "a piece before the sound")
+        for size in [0, 11, 20, 40, 43] { check(Recording.read(wave.prefix(size)) == nil, "cut off after \(size) bytes") }
+        check(Recording.read(wave.prefix(44 + 101))?.samples.count == 50, "cut off within the sound")
+        var bits = wave; bits[34] = 8
+        check(Recording.read(bits) == nil, "8 bits a sample are not read")
+        var many = wave; many[22] = 6
+        check(Recording.read(many) == nil, "nor six channels")
+        var rate = wave; for index in 24..<28 { rate[index] = 0 }
+        check(Recording.read(rate) == nil, "nor a rate of nothing")
+        check(Recording.read(wave[0...]) != nil && Recording.read(Data([1, 2]) + wave) == nil, "only a .wav")
+    }
+
+    static func samples() {
+        func one(_ kind: Exhibit.Kind, _ path: String, _ name: String?, _ width: Int?, _ height: Int?) -> Exhibit {
+            Exhibit(kind: kind, title: name ?? path, places: [.init(path: path, figure: name.map { Figure(name: $0, x: 0, y: 0, width: width ?? 0, height: height ?? 0) }, bytes: 1)], width: width, height: height)
+        }
+        var museum = GameMuseum()
+        check(museum.samples(3).isEmpty, "nothing to show")
+        museum.exhibits = [.figure: [one(.figure, "a.png", "small", 30, 30), one(.figure, "a.png", "large", 200, 90), one(.figure, "a.png", "dot", 10, 400), one(.figure, "b.png", "other", 40, 40)],
+                           .picture: [one(.picture, "sky.png", nil, 1024, 768), one(.picture, "tree.png", nil, 100, 100), one(.picture, "photo.jpg", nil, nil, nil)]]
+        check(museum.samples(3).map(\.title) == ["large", "other", "tree.png"], "large ones, each from another file: \(museum.samples(3).map(\.title))")
+        check(museum.samples(9).map(\.title) == ["large", "other", "tree.png", "small"], "then what is left, but no dots, no sheets and nothing unknown")
+    }
+}
