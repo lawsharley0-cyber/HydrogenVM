@@ -97,6 +97,16 @@ struct EnhanceTests {
         after(&second, 36, .right); after(&second, 42, .right); after(&second, 42, .right)
         check(second.ending == .notThePicture && second.setup.scale == 2, "it goes back one step, not all of them")
 
+        // Less to draw, and only now the game shows that it was made for 60 pictures a second.
+        var hidden = new()
+        after(&hidden, 25, .right); after(&hidden, 45, .right)
+        check(hidden.isTrying && hidden.setup == Setup(scale: 1, fills: true, sharp: true), "nearly twice as fast isn't \"no better\"")
+        after(&hidden, 60, .right)
+        check(hidden.ending == .best && hidden.setup.scale == 1, "and it goes on until it is smooth")
+        var fallen = new()
+        after(&fallen, 45, .right); after(&fallen, 30, .right)
+        check(fallen.ending == .notThePicture && fallen.setup.scale == 3, "once it was seen above 30, an even 30 isn't smooth any more")
+
         var odd = new()
         after(&odd, 60, .wrong)
         check(odd.setup == Setup(scale: 3, fills: false, sharp: true) && odd.isTrying, "it looked wrong: the full screen is the first suspect")

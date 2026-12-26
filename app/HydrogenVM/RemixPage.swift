@@ -11,11 +11,15 @@ struct RemixPage: View {
 
     init(model: MuseumModel) {
         self.model = model
-        _chosen = State(initialValue: model.remix ?? Remix(look: .night))
+        _chosen = State(initialValue: model.remix ?? Remix(look: Self.hasPictures(model) ? .night : nil))
     }
 
-    private var hasPictures: Bool { !(model.museum?.all(.picture).isEmpty ?? true) || !(model.museum?.all(.figure).isEmpty ?? true) }
+    private static func hasPictures(_ model: MuseumModel) -> Bool { [Exhibit.Kind.picture, .figure].contains { !(model.museum?.all($0).isEmpty ?? true) } }
+    private var hasPictures: Bool { Self.hasPictures(model) }
     private var hasSounds: Bool { [Exhibit.Kind.sound, .song].contains { (model.museum?.all($0).count ?? 0) > 1 } }
+
+    /// Without what this game has nothing of.
+    private var wanted: Remix { Remix(look: hasPictures ? chosen.look : nil, mixedSounds: hasSounds && chosen.mixedSounds) }
 
     var body: some View {
         NavigationStack {
@@ -87,9 +91,9 @@ struct RemixPage: View {
                 }
                 Button("Stop", role: .destructive) { progress.cancel() }.accessibilityIdentifier("remix-stop")
             } else {
-                Button(model.remix == nil ? "Make the remix" : "Make it again", systemImage: "wand.and.stars") { start(chosen) }
+                Button(model.remix == nil ? "Make the remix" : "Make it again", systemImage: "wand.and.stars") { start(wanted) }
                     .fontWeight(.semibold)
-                    .disabled(chosen.isNothing || (chosen == model.remix && !chosen.mixedSounds))
+                    .disabled(wanted.isNothing || (wanted == model.remix && !wanted.mixedSounds))
                     .accessibilityIdentifier("remix-make")
                 if model.remix != nil {
                     Button("Take the remix off", role: .destructive) { start(Remix()) }.accessibilityIdentifier("remix-remove")
@@ -120,6 +124,7 @@ private struct Samples: View {
     let model: MuseumModel
     let look: Remix.Look?
     @State private var stills: [Still] = []
+    @State private var isDrawn = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -128,11 +133,15 @@ private struct Samples: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(white: 0.56), in: .rect(cornerRadius: 10, style: .continuous))
             }
-            if stills.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+            if stills.isEmpty {
+                if isDrawn {
+                    Text("This game's pictures can't be shown in advance.").font(.footnote).foregroundStyle(Gloss.inkSoft).frame(maxWidth: .infinity)
+                } else { ProgressView().frame(maxWidth: .infinity) }
+            }
         }
         .frame(height: 120)
         .accessibilityElement()
-        .accessibilityLabel("Some of the game's pictures in this look")
+        .accessibilityLabel(stills.isEmpty && isDrawn ? "This game's pictures can't be shown in advance" : "Some of the game's pictures in this look")
         .accessibilityIdentifier("remix-samples")
         .task(id: look) {
             var new: [Still] = []
@@ -141,6 +150,7 @@ private struct Samples: View {
                 if Task.isCancelled { return }
             }
             stills = new
+            isDrawn = true
         }
     }
 }

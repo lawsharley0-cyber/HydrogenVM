@@ -74,9 +74,10 @@ struct Workshop: Sendable {
     }
 
     /// Puts new files in the place of the game's: `make` gets what is there now, the player's version or the game's own, and
-    /// answers the new file, or nil when this one can't be changed. `places` are what the change is about.
-    func change(_ places: [Exhibit.Place], make: (URL, [Exhibit.Place]) throws -> Data?) throws {
-        try edit { folder, changes in
+    /// answers the new file, or nil when this one can't be changed. `places` are what the change is about. `isGames`: what is
+    /// put there is the game's own too, from another place.
+    func change(_ places: [Exhibit.Place], isGames: Bool = false, make: (URL, [Exhibit.Place]) throws -> Data?) throws {
+        try edit { folder, changes, gamesOwn in
             var done = 0
             for (path, places) in Self.byPath(places) {
                 let own = folder.appendingPathComponent(path), has = changes[path] != nil
@@ -84,6 +85,8 @@ struct Workshop: Sendable {
                 try FileManager.default.createDirectory(at: own.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: own)
                 let keys = places.map(Self.key)
+                // A new figure on the game's sheet leaves all the others there. A whole new file leaves nothing.
+                if isGames || (!keys.contains("") && !has) { gamesOwn.insert(path) } else if keys.contains("") { gamesOwn.remove(path) }
                 changes[path] = keys.contains("") ? [""] : (changes[path] ?? []).filter { !keys.contains($0) } + keys
                 done += 1
             }
@@ -94,17 +97,19 @@ struct Workshop: Sendable {
     /// Back to the game's own. A file with other changes on it stays; `restore` puts the old figures back on it: it gets the
     /// player's file, the game's own, and the places.
     func undo(_ places: [Exhibit.Place], restore: (URL, URL, [Exhibit.Place]) throws -> Data?) throws {
-        try edit { folder, changes in
+        try edit { folder, changes, gamesOwn in
             for (path, places) in Self.byPath(places) {
                 guard let before = changes[path] else { continue }
                 let keys = places.map(Self.key), left = before.filter { !keys.contains($0) }, own = folder.appendingPathComponent(path)
                 if left.isEmpty || keys.contains("") {
                     changes[path] = nil
+                    gamesOwn.remove(path)
                     try FileManager.default.removeItem(at: own)
                 } else {
                     guard let data = try restore(own, store.bundle.appendingPathComponent(path), places) else { throw WorkshopError.cannotChange }
                     try data.write(to: own)
                     changes[path] = left
+                    gamesOwn.insert(path)
                 }
             }
         }
@@ -114,13 +119,15 @@ struct Workshop: Sendable {
         Dictionary(grouping: places, by: \.path).sorted { $0.key < $1.key }
     }
 
-    private func edit(_ work: (URL, inout [String: [String]]) throws -> Void) throws {
+    private func edit(_ work: (URL, inout [String: [String]], inout Set<String>) throws -> Void) throws {
         try store.make(replacing: { $0.changes != nil }, atTop: false) { folder, old in
-            var changes = old?.changes ?? [:]
-            try work(folder, &changes)
+            var changes = old?.changes ?? [:], gamesOwn = Set(old?.gamesOwn ?? [])
+            try work(folder, &changes, &gamesOwn)
             guard !changes.isEmpty else { return nil }
             var mod = old ?? Mod(id: "", info: ModInfo(name: "My mod"), versions: nil, isOn: true, files: 0)
             mod.changes = changes
+            mod.gamesOwn = gamesOwn.isEmpty ? nil : gamesOwn.sorted()
+            mod.madeWith = mod.madeWith ?? GameFolder(bundle: store.bundle).version
             return mod
         }
     }
@@ -132,7 +139,7 @@ struct Workshop: Sendable {
         var random = SystemRandomNumberGenerator()
         let sounds = remix.mixedSounds ? Remix.mixed(museum, using: &random) : [:]
         let bundle = store.bundle
-        try store.make(replacing: { $0.remix != nil }, atTop: true) { folder, old in
+        try store.make(replacing: { $0.remix != nil }, atTop: true, goOn: { progress(1) }) { folder, old in
             let fm = FileManager.default
             // Nothing of the earlier one is used.
             try fm.removeItem(at: folder)

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 extension Enhancement {
@@ -35,6 +36,7 @@ struct EnhanceRow: View {
     var body: some View {
         GlossLinkRow(title: "Enhance for me", systemImage: "sparkles",
                      detail: one?.detail ?? "Finds the best picture that this iPhone draws smoothly, while you play") {
+            one = Enhancement.valid(bundleID)
             if one?.asks == true { asking = true } else if one == nil { start() } else { choosing = true }
         }
         .accessibilityIdentifier("game-enhance")
@@ -44,6 +46,11 @@ struct EnhanceRow: View {
             guard one?.asks == true else { return }
             try? await Task.sleep(for: .milliseconds(600))
             if !Task.isCancelled { asking = true }
+        }
+        // A switch below was moved by hand. After all of a change is made, not in the middle of it.
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            let now = Enhancement.valid(bundleID)
+            if now != one { one = now }
         }
         .alert("Did everything look right?", isPresented: $asking) {
             Button("Yes") { answer(.right) }
@@ -71,7 +78,8 @@ struct EnhanceRow: View {
     }
 
     private func answer(_ answer: Enhancement.Answer) {
-        guard var new = one else { return }
+        // The question was about settings that may be others by now. Those the player chose stay.
+        guard var new = one, new == Enhancement.valid(bundleID) else { one = Enhancement.valid(bundleID); return }
         new.answer(answer)
         new.use(for: bundleID)
         one = new

@@ -98,10 +98,10 @@ final class MuseumModel {
 
     // MARK: Sounds
 
-    /// `made`: any sound file. The game gets one of the kind it has there.
-    func put(_ made: Data, on exhibit: Exhibit) async -> String? {
+    /// `made`: any sound file. The game gets one of the kind it has there. `isGames`: another one of its own.
+    func put(_ made: Data, on exhibit: Exhibit, isGames: Bool) async -> String? {
         await perform { workshop in
-            try workshop.change(exhibit.places) { file, _ in try SoundFiles.make(made, like: file) }
+            try workshop.change(exhibit.places, isGames: isGames) { file, _ in try SoundFiles.make(made, like: file) }
         }
     }
 

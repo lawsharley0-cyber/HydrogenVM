@@ -527,6 +527,8 @@ final class RunModel {
     private func enhance(crashed: Bool) {
         guard var one = enhancement, one.isTrying else { return }
         enhancement = nil
+        // Settings that the player changed meanwhile stay: this visit says nothing about them.
+        guard Enhancement.valid(app.info.bundleIdentifier) == one else { return }
         if crashed { one.crashed() } else { one.played(meter) }
         one.use(for: app.info.bundleIdentifier)
     }

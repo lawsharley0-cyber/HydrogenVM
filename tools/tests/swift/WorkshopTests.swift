@@ -22,6 +22,7 @@ struct WorkshopTests {
         defer { try? fm.all.removeItem(at: top) }
         try changes(top.appendingPathComponent("a"))
         try remixes(top.appendingPathComponent("b"))
+        try sharing(top.appendingPathComponent("c"))
         recordings()
         samples()
         print("workshop: \(checks) checks passed")
@@ -108,18 +109,20 @@ struct WorkshopTests {
         try workshop.change([red], make: put("owl"))
         check(store.mods[0].isOn && played("sheet.png") == "owl,blue" && played("art/sky@2x.png") == "night", "a new change switches it on again")
 
-        // Shared, and added to another copy of the game.
+        // Shared, and added to another copy of the game. Not while the game's own blue one lies beside the owl.
+        check(failure { _ = try store.share(store.mods[0], as: "Owls", into: top) } as? ModError == .gamesOwn("My mod"), "the game's art isn't the player's to share")
+        try workshop.change([sheet], make: { _, _ in Data("owl,moon".utf8) })
         let zip = try store.share(store.mods[0], as: "Owls: 2/3", into: top)
         check(zip.lastPathComponent == "Owls- 2-3.zip", "a name for a file: \(zip.lastPathComponent)")
         check(try store.share(store.mods[0], as: String(repeating: "\u{1F989}", count: 90), into: top).lastPathComponent.utf8.count <= 255, "also from a very long one")
         let friend = try game(top.appendingPathComponent("friend"), ["sheet.png": "red,blue", "art/sky.png": "sky", "art/sky@2x.png": "SKY"])
         let added = try friend.add(zip)
         try friend.setOn(true, added.mod)
-        check(added.mod.info.name == "Owls: 2/3" && added.skipped == 0 && added.mod.changes == nil && friend.launch.flatMap { fm.text($0.bundle.appendingPathComponent("sheet.png")) } == "owl,blue", "a friend's game has it too")
+        check(added.mod.info.name == "Owls: 2/3" && added.skipped == 0 && added.mod.changes == nil && friend.launch.flatMap { fm.text($0.bundle.appendingPathComponent("sheet.png")) } == "owl,moon", "a friend's game has it too")
         let other = ModStore(home: friend.home, bundle: friend.bundle, gameID: "com.example.other", folder: top.appendingPathComponent("other"))
         check(failure { try other.add(zip) } as? ModError == .wrongGame("com.example.game"), "but no other game takes it")
 
-        try workshop.undo([red] + sky, restore: back)
+        try workshop.undo([sheet] + sky, restore: back)
         check(store.mods.isEmpty && store.launch == nil && workshop.changes.isEmpty, "with the last change undone the mod is gone")
         check(ModStore.files(in: store.folder.appendingPathComponent("packages")).isEmpty, "and its files")
         check(fm.text(store.bundle.appendingPathComponent("sheet.png")) == "red,blue" && fm.text(store.bundle.appendingPathComponent("art/sky.png")) == "sky", "the game was only read")
@@ -160,13 +163,36 @@ struct WorkshopTests {
         check(played("a.png") == "mine" && store.mods.map(\.info.name) == ["Remix: Comic, Mixed-up sounds", "My mod"], "one that comes later is on top, too")
 
         let before = store.mods
-        do { try workshop.remix(Remix(look: .grey), of: museum, convert: convert) { $0 < 0.5 }; check(false, "stopped") } catch { check(error is CancellationError && store.mods == before && played("b.png") == "comic b", "stopped halfway, the earlier remix stays") }
-        do { try workshop.remix(Remix(look: .grey), of: museum, convert: convert) { $0 < 1 }; check(false, "stopped late") } catch { check(error is CancellationError && store.mods == before, "stopped at its last picture, too") }
-        do { try workshop.remix(Remix(look: nil, mixedSounds: true), of: museum, convert: convert) { _ in false }; check(false, "stopped sounds") } catch { check(error is CancellationError && store.mods == before, "and while sounds are mixed") }
-        do { try workshop.remix(Remix(look: .grey), of: GameMuseum(), convert: convert) { _ in true }; check(false, "nothing") } catch { check(error as? WorkshopError == .nothingToRemix && store.mods == before, "a game without pictures") }
+        // The last word comes when everything is made, just before the list names it.
+        final class Asked: @unchecked Sendable { var done = 0, isMade = false }
+        let asked = Asked(), games = store.folder.appendingPathComponent("games")
+        try workshop.remix(Remix(look: .night), of: museum, convert: convert) {
+            guard $0 == 1 else { return true }
+            asked.done += 1
+            asked.isMade = ((try? fm.all.contentsOfDirectory(at: games, includingPropertiesForKeys: nil)) ?? []).contains {
+                fm.text($0.appendingPathComponent("Game.app/zoo.png")) == "night z" && fm.text($0.appendingPathComponent("Game.app/a.png")) == "mine"
+            }
+            return true
+        }
+        check(asked.done > 2 && asked.isMade && played("b.png") == "night b", "it asks to the end whether to go on")
+        try workshop.remix(before[0].remix!, of: museum, convert: convert) { _ in true }
+        let same = store.mods, copy = store.launch?.bundle
+        for stop in 1...asked.done {
+            let now = Asked()
+            do {
+                try workshop.remix(Remix(look: .night), of: museum, convert: convert) { if $0 == 1 { now.done += 1 }; return now.done < stop }
+                check(false, "stopped at \(stop)")
+            } catch { check(error is CancellationError && store.mods == same && store.launch?.bundle == copy && played("b.png") == "comic b", "stopped at \(stop) of \(asked.done), the earlier remix stays") }
+        }
+        check(ModStore.files(in: store.folder.appendingPathComponent("packages")) == ModStore.files(in: store.folder.appendingPathComponent("packages")).filter { path in store.mods.contains { path.hasPrefix($0.id) } }
+            && (try? fm.all.contentsOfDirectory(atPath: games.path).count) == 1, "and nothing of the others")
+        do { try workshop.remix(Remix(look: .grey), of: museum, convert: convert) { $0 < 0.5 }; check(false, "stopped") } catch { check(error is CancellationError && store.mods == same && played("b.png") == "comic b", "stopped halfway, the earlier remix stays") }
+        do { try workshop.remix(Remix(look: .grey), of: museum, convert: convert) { $0 < 1 }; check(false, "stopped late") } catch { check(error is CancellationError && store.mods == same, "stopped at its last picture, too") }
+        do { try workshop.remix(Remix(look: nil, mixedSounds: true), of: museum, convert: convert) { _ in false }; check(false, "stopped sounds") } catch { check(error is CancellationError && store.mods == same, "and while sounds are mixed") }
+        do { try workshop.remix(Remix(look: .grey), of: GameMuseum(), convert: convert) { _ in true }; check(false, "nothing") } catch { check(error as? WorkshopError == .nothingToRemix && store.mods == same, "a game without pictures") }
         var lonely = GameMuseum()
         lonely.exhibits = [.sound: [one(.sound, "only.caf")]]
-        do { try workshop.remix(Remix(look: nil, mixedSounds: true), of: lonely, convert: convert) { _ in true }; check(false, "one sound") } catch { check(error as? WorkshopError == .nothingToRemix && store.mods == before, "a game with one sound") }
+        do { try workshop.remix(Remix(look: nil, mixedSounds: true), of: lonely, convert: convert) { _ in true }; check(false, "one sound") } catch { check(error as? WorkshopError == .nothingToRemix && store.mods == same, "a game with one sound") }
         try workshop.remix(Remix(), of: museum, convert: convert) { _ in true }
         check(store.mods.map(\.info.name) == ["My mod"] && played("b.png") == "b", "and off again")
 
@@ -174,6 +200,54 @@ struct WorkshopTests {
         let old = Data(#"{"mods":[{"id":"1","info":{"name":"Old"},"isOn":false,"files":2}]}"#.utf8)
         try old.write(to: store.folder.appendingPathComponent("list.json"))
         check(store.mods == [Mod(id: "1", info: ModInfo(name: "Old"), versions: nil, isOn: false, files: 2)], "an older list")
+    }
+
+    /// Only what is the player's own is given away, and it says which version of the game it was made with.
+    static func sharing(_ top: URL) throws {
+        func about(_ version: String) -> String { "<plist version=\"1.0\"><dict><key>CFBundleShortVersionString</key><string>\(version)</string></dict></plist>" }
+        let files = ["Info.plist": about("1.0"), "sheet.png": "red,blue", "sky.png": "sky", "a.wav": "a", "b.wav": "b"]
+        let store = try game(top, files), workshop = Workshop(store: store)
+        func failure(_ work: () throws -> Void) -> (any Error)? { do { try work(); return nil } catch { return error } }
+        func refuses() -> Bool { failure { _ = try store.share(store.mods[0], as: "x", into: top) } as? ModError == .gamesOwn("My mod") && !store.mods[0].isOwnWork }
+        func shares() -> Bool { store.mods[0].isOwnWork && failure { _ = try store.share(store.mods[0], as: "x", into: top) } == nil }
+        func put(_ text: String) -> (URL, [Exhibit.Place]) throws -> Data? { { _, _ in Data(text.utf8) } }
+        let sheet = Exhibit.Place(path: "sheet.png", bytes: 8), red = Exhibit.Place(path: "sheet.png", figure: Figure(name: "red", x: 0, y: 0, width: 9, height: 9), bytes: 8)
+        let sky = Exhibit.Place(path: "sky.png", bytes: 3), a = Exhibit.Place(path: "a.wav", bytes: 1)
+
+        try workshop.change([sky], make: put("photo"))
+        check(shares(), "a picture of the player's own")
+        try workshop.change([red], make: put("me,blue"))
+        check(refuses() && store.mods[0].gamesOwn == ["sheet.png"], "a figure on the game's sheet")
+        try workshop.change([sheet], make: put("me,you"))
+        check(shares(), "a whole sheet of the player's own")
+        try workshop.change([red], make: put("us,you"))
+        check(shares(), "and a figure on that one")
+        try workshop.undo([red]) { _, _, _ in Data("red,you".utf8) }
+        check(refuses(), "the game's figure is back on it")
+        try workshop.undo([sheet]) { _, _, _ in nil }
+        check(shares() && store.mods[0].gamesOwn == nil, "the sheet isn't in it any more")
+        try workshop.change([a], isGames: true, make: put("b"))
+        check(refuses(), "another sound of the game")
+        try workshop.change([a], make: put("moo"))
+        check(shares(), "then one of the player's own")
+
+        // Each has a place of its own, and only the .zip in it.
+        let mod = store.mods[0], one = try store.share(mod, as: "Same", into: top), two = try store.share(mod, as: "Same", into: top)
+        check(one != two && one.lastPathComponent == "Same.zip" && two.lastPathComponent == "Same.zip" && fm.text(one) != nil, "two with one name are two files")
+        check((try? fm.all.contentsOfDirectory(atPath: one.deletingLastPathComponent().path)) == ["Same.zip"], "nothing else is left there")
+
+        // The game is updated: what was made with the old one is still for the old one.
+        try Data(about("2.0").utf8).write(to: store.bundle.appendingPathComponent("Info.plist"))
+        try store.rebuild()
+        try workshop.change([sky], make: put("photo 2"))
+        let zip = try store.share(store.mods[0], as: "Old", into: top)
+        let new = try game(top.appendingPathComponent("new"), files.merging(["Info.plist": about("2.0")]) { $1 }), old = try game(top.appendingPathComponent("old"), files)
+        check(failure { _ = try new.add(zip) } as? ModError == .wrongVersion("1.0") && failure { _ = try old.add(zip) } == nil, "it says the version that it was made with")
+
+        // The page may still show a mod that is gone.
+        let gone = store.mods[0], left = (try? fm.all.contentsOfDirectory(atPath: top.path).count) ?? 0
+        try store.remove(gone)
+        check(failure { _ = try store.share(gone, as: "x", into: top) } as? ModError == .gone && (try? fm.all.contentsOfDirectory(atPath: top.path).count) == left, "one that was removed isn't sent as an empty one")
     }
 
     /// A word in a quiet room: `lead` and `tail` in frames, at 8000 a second.

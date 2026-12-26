@@ -152,6 +152,8 @@ struct MuseumTests {
 
     static func heads() {
         check(PictureHead.read(png(300, 200)).map { [$0.width, $0.height] } == [300, 200] && PictureHead.read(png(300, 200, crushed: true)).map { [$0.width, $0.height] } == [300, 200], "a PNG file's size, also of a crushed one")
+        check(PictureHead.read(png(16_384, 1)) != nil && PictureHead.read(png(16_385, 1)) == nil && PictureHead.read(png(0xFFFF_FFFF, 0xFFFF_FFFF)) == nil && PictureHead.read(png(0, 5)) == nil,
+              "a size that no picture has isn't believed")
         check(PictureHead.read(Data("this is not a picture at all, sorry".utf8)) == nil && PictureHead.read(Data([0x89, 0x50])) == nil, "what is no picture")
         var pvr = [UInt8](repeating: 0, count: 60)
         (pvr[0], pvr[4], pvr[9]) = (52, 64, 1)

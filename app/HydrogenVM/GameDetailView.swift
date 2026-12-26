@@ -227,12 +227,7 @@ struct GameDetailView: View {
             GlossRule()
             GlossToggleRow(title: "Fill the screen",
                            hint: "Gives the game a taller screen, shaped like this iPhone. A few games show a black strip instead; turn it off for those.",
-                           isOn: $fillScreen)
-                .onChange(of: fillScreen) { _, isOn in
-                    GuestScreenSettings.setVirtualScreen(isOn, bundleID: app.info.bundleIdentifier)
-                    // Switching it back on is a new try: forget an earlier "Broken" mark.
-                    if isOn { GuestScreenSettings.setRecord(.unknown, bundleID: app.info.bundleIdentifier) }
-                }
+                           isOn: fillSwitch)
             GlossRule()
             GlossToggleRow(title: "Old phone look",
                            hint: "Plays the game inside the picture of an early phone, with its fine pixels and a round button that pauses. The game then keeps its own screen shape.",
@@ -248,6 +243,16 @@ struct GameDetailView: View {
                            hint: "Experimental. Lets a 30 fps game run at 60. Some games then play too fast.",
                            isOn: $unlockFrameRate)
         }
+    }
+
+    /// Only the player's own finger writes it: "Enhance for me" and its "Undo" have done so already when they move the switch.
+    private var fillSwitch: Binding<Bool> {
+        Binding(get: { fillScreen }, set: { isOn in
+            fillScreen = isOn
+            GuestScreenSettings.setVirtualScreen(isOn, bundleID: app.info.bundleIdentifier)
+            // Switching it back on is a new try: forget an earlier "Broken" mark.
+            if isOn { GuestScreenSettings.setRecord(.unknown, bundleID: app.info.bundleIdentifier) }
+        })
     }
 
     /// "Sharper 2D · Comic"

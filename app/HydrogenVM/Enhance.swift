@@ -23,12 +23,21 @@ struct PictureMeter: Equatable, Sendable {
 
     var hasEnough: Bool { seconds.count >= Self.enough }
 
-    /// 0...1: how close it came to the speed that the game was made for. That is 60 pictures a second for a game that ever
-    /// gets well above 30.
-    var score: Double {
-        guard !seconds.isEmpty else { return 0 }
-        let best = seconds.sorted()[seconds.count * 9 / 10], goal = best > 33 ? 60.0 : 30.0
-        return seconds.reduce(0) { $0 + min(1, Double($1) / goal) } / Double(seconds.count)
+    /// Made for 60 pictures a second: it ever got well above 30.
+    var isFast: Bool { !seconds.isEmpty && seconds.sorted()[seconds.count * 9 / 10] > 33 }
+
+    /// How close it came to 30 and to 60 pictures a second.
+    var speed: Speed {
+        func score(_ goal: Double) -> Double { seconds.isEmpty ? 0 : seconds.reduce(0) { $0 + min(1, Double($1) / goal) } / Double(seconds.count) }
+        return Speed(of30: score(30), of60: score(60))
+    }
+    /// 0...1, for this visit alone.
+    var score: Double { speed.score(isFast: isFast) }
+
+    struct Speed: Codable, Equatable, Sendable {
+        var of30 = 0.0, of60 = 0.0
+        /// 0...1: how close it came to the speed that the game was made for.
+        func score(isFast: Bool) -> Double { isFast ? of60 : of30 }
     }
 }
 
@@ -71,10 +80,13 @@ struct Enhancement: Codable, Equatable, Sendable {
     let before: Setup
     private(set) var ending: Ending?
     /// How smooth the last visit was, until the player has answered.
-    private(set) var pending: Double?
+    private(set) var pending: PictureMeter.Speed?
+    /// One visit has shown that the game was made for 60 pictures a second. From then on every visit is measured by that,
+    /// those before it too: with less to draw, a game may only then get above 30.
+    private var isFast = false
     /// What was taken back for speed, and how smooth it was with it.
     private var slower: Slower?
-    private struct Slower: Codable, Equatable, Sendable { let setup: Setup; let score: Double }
+    private struct Slower: Codable, Equatable, Sendable { let setup: Setup; let speed: PictureMeter.Speed }
 
     static let smooth = 0.9, better = 0.05
 
@@ -92,23 +104,24 @@ struct Enhancement: Codable, Equatable, Sendable {
     /// The game was closed. Too short a visit counts as none.
     mutating func played(_ meter: PictureMeter) {
         guard isTrying, meter.hasEnough else { return }
-        pending = meter.score
+        pending = meter.speed
+        isFast = isFast || meter.isFast
     }
 
     /// The game stopped by itself, which can't be right. No question is needed.
     mutating func crashed() {
         guard isTrying else { return }
         pending = nil
-        step(.wrong, score: 0)
+        step(.wrong, .init())
     }
 
     mutating func answer(_ answer: Answer) {
-        guard isTrying, let score = pending else { return }
+        guard isTrying, let speed = pending else { return }
         pending = nil
-        step(answer, score: score)
+        step(answer, speed)
     }
 
-    private mutating func step(_ answer: Answer, score: Double) {
+    private mutating func step(_ answer: Answer, _ speed: PictureMeter.Speed) {
         if answer == .wrong {
             // What can go wrong, the most likely first. How fast it was with that doesn't count any more.
             slower = nil
@@ -116,7 +129,8 @@ struct Enhancement: Codable, Equatable, Sendable {
             if setup == Setup() { ending = .original }
             return
         }
-        if let last = slower, score < last.score + Self.better {
+        let score = speed.score(isFast: isFast)
+        if let last = slower, score < last.speed.score(isFast: isFast) + Self.better {
             // Then the player may as well have the better picture.
             setup = last.setup
             ending = .notThePicture
@@ -125,7 +139,7 @@ struct Enhancement: Codable, Equatable, Sendable {
         if score >= Self.smooth { ending = .best; return }
         var less = setup
         if less.scale > 1 { less.scale -= 1 } else if less.sharp { less.sharp = false } else { ending = .slowest; return }
-        slower = Slower(setup: setup, score: score)
+        slower = Slower(setup: setup, speed: speed)
         setup = less
     }
 }

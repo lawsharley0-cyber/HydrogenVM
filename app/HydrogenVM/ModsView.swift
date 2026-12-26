@@ -44,7 +44,7 @@ struct ModsView: View {
             Button("Share…") { model.share(mod, as: sharedName) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("It is sent as a .zip that others add on their own Mods page. What it changes in the game goes along, so share it with people who have the game too.")
+            Text("It is sent as a .zip that others add on their own Mods page. They need the game too: only your own pictures and sounds are in it.")
         }
         .sheet(item: Binding(get: { model.shared }, set: { model.shared = $0 })) { ShareSheet(items: [$0.url]) }
         .alert("Start the modded save over?", isPresented: $restarting) {
@@ -57,6 +57,15 @@ struct ModsView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(model.message?.text ?? "") }
         .onAppear { model.reload() }
+    }
+
+    private func share(_ mod: Mod) {
+        guard mod.isOwnWork else {
+            model.message = .init(title: "This one can't be shared", text: ModError.gamesOwn(mod.info.name).localizedDescription)
+            return
+        }
+        sharedName = mod.info.name
+        sharing = mod
     }
 
     private func shown(_ mod: Binding<Mod?>) -> Binding<Bool> {
@@ -76,7 +85,7 @@ struct ModsView: View {
         Section {
             ForEach(model.mods) { mod in
                 ModRow(mod: mod, isFirst: mod.id == model.mods.first?.id, isLast: mod.id == model.mods.last?.id,
-                       model: model, share: { sharedName = mod.info.name; sharing = mod }, remove: { removing = mod })
+                       model: model, share: { share(mod) }, remove: { removing = mod })
             }
             Button { adding = true } label: { Label("Add a mod…", systemImage: "plus") }
                 .accessibilityIdentifier("mods-add")

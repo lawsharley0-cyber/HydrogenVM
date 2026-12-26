@@ -9,8 +9,15 @@ struct Mod: Codable, Identifiable, Equatable, Sendable {
     var files: Int
     /// A mod made in the museum (Workshop.swift): what the player changed in each file.
     var changes: [String: [String]]?
+    /// Files among them that still hold something of the game's own.
+    var gamesOwn: [String]?
+    /// The version of the game that they were made with.
+    var madeWith: String?
     /// A mod that "Remix" made: how.
     var remix: Remix?
+
+    /// Everything in it is the player's own. What came as a .zip has a source of its own.
+    var isOwnWork: Bool { changes != nil && (gamesOwn ?? []).isEmpty }
 }
 
 /// A game's mods, kept in a folder of the app's own. Not in the game's home, where a game can change what it likes: the
@@ -145,8 +152,10 @@ struct ModStore: Sendable {
 
     func remove(_ mod: Mod) throws {
         try change(takingOff: true) { $0.removeAll { $0.id == mod.id } }
-        try? FileManager.default.removeItem(at: package(mod))
+        delete(mod)
     }
+    /// Its files, once the list doesn't name it any more. Not while `share` reads them.
+    private func delete(_ mod: Mod) { Self.changing.withLock { try? FileManager.default.removeItem(at: package(mod)) } }
 
     func rebuild() throws { try change { _ in } }
 
@@ -155,8 +164,8 @@ struct ModStore: Sendable {
 
     /// A mod made in the app: `fill` puts its files into a folder, which starts with those of the mod whose place it takes
     /// (nil: none yet) and answers what the list should say about it, or nil when nothing is left of it. Then it is on.
-    /// Nothing changes when this throws.
-    func make(replacing old: (Mod) -> Bool, atTop: Bool, fill: (URL, Mod?) throws -> Mod?) throws {
+    /// Nothing changes when this throws. `goOn`: whether the player still wants it, asked until the list names it.
+    func make(replacing old: (Mod) -> Bool, atTop: Bool, goOn: () -> Bool = { true }, fill: (URL, Mod?) throws -> Mod?) throws {
         try Self.making.withLock {
             let fm = FileManager.default, id = UUID().uuidString, workplace = folder.appendingPathComponent(".making", isDirectory: true)
             try? fm.removeItem(at: workplace)   // left by an app that was closed meanwhile
@@ -174,26 +183,40 @@ struct ModStore: Sendable {
             try fm.createDirectory(at: package(new).deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.moveItem(at: making, to: package(new))
             do {
-                try change { list in
+                try change(goOn: goOn) { list in
                     if let index = list.firstIndex(where: { $0.id == before?.id }) { list[index] = new } else { list.insert(new, at: atTop ? 0 : list.count) }
                 }
             } catch { try? fm.removeItem(at: package(new)); throw error }
-            if let before { try? fm.removeItem(at: package(before)) }
+            if let before { delete(before) }
         }
     }
 
-    /// A mod as a .zip that others can add, called `name`.
-    func share(_ mod: Mod, as name: String, into folder: URL) throws -> URL {
+    /// A mod as a .zip that others can add, called `name`, in a folder of its own: an earlier one may still be on its way.
+    func share(_ mod: Mod, as name: String, into parent: URL) throws -> URL {
+        let fm = FileManager.default, folder = parent.appendingPathComponent("Mod-" + UUID().uuidString, isDirectory: true)
+        let files = folder.appendingPathComponent("files", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: files) }
+        do { return try share(mod, as: name, copying: files, into: folder) } catch { try? fm.removeItem(at: folder); throw error }
+    }
+    private func share(_ mod: Mod, as name: String, copying files: URL, into folder: URL) throws -> URL {
+        // As it is now, and all of it from one moment: it can be changed or removed while it is packed.
+        let mod = try Self.changing.withLock {
+            guard let now = read().mods.first(where: { $0.id == mod.id }) else { throw ModError.gone }
+            guard now.isOwnWork else { throw ModError.gamesOwn(now.info.name) }
+            try FileManager.default.copyItem(at: package(now), to: files)
+            return now
+        }
         var safe = name.map { "/\\:\0\n".contains($0) ? "-" : String($0) }.joined()
         while safe.utf8.count > 200 { safe.removeLast() }   // a file's name has 255 bytes at the most
         let url = folder.appendingPathComponent((safe.isEmpty ? "Mod" : safe) + ".zip")
         let writer = try ZipWriter(url: url)
         let about = ModInfo.Manifest(format: "hydrogenvm-mod", schema: 1, name: name, author: mod.info.author, version: mod.info.version,
-                                     game: .init(id: gameID, versions: [GameFolder(bundle: bundle).version].filter { !$0.isEmpty }), files: "files/")
+                                     game: .init(id: gameID, versions: [mod.madeWith ?? GameFolder(bundle: bundle).version].filter { !$0.isEmpty }), files: "files/")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try writer.add("mod.json", data: encoder.encode(about))
-        for path in Self.files(in: package(mod)) { try writer.add("files/" + path, file: package(mod).appendingPathComponent(path)) }
+        for path in Self.files(in: files) { try writer.add("files/" + path, file: files.appendingPathComponent(path)) }
         try writer.finish()
         return url
     }
@@ -229,7 +252,7 @@ struct ModStore: Sendable {
 
     /// `takingOff`: the change only takes a mod away. That works even while another mod doesn't fit the updated game (two
     /// such mods would keep each other on). The original starts until the rest can be applied.
-    private func change(takingOff: Bool = false, _ edit: (inout [Mod]) -> Void) throws {
+    private func change(takingOff: Bool = false, goOn: () -> Bool = { true }, _ edit: (inout [Mod]) -> Void) throws {
         try Self.changing.withLock {
             let fm = FileManager.default, new = UUID().uuidString
             var list = read()
@@ -240,7 +263,7 @@ struct ModStore: Sendable {
                     (list.built, list.copy) = (nil, nil)
                 } else if list.built != wanted || !fm.fileExists(atPath: game(list.copy ?? "").path) {
                     do {
-                        try build(list.mods, in: game(new))
+                        try build(list.mods, in: game(new), goOn: goOn)
                         (list.built, list.copy) = (wanted, new)
                     } catch let error as ModError {   // a mod that doesn't fit, not a full disk
                         guard takingOff else { throw error }
@@ -257,6 +280,7 @@ struct ModStore: Sendable {
                     try SaveSnapshotStore.create(home: home, destination: homes.appendingPathComponent(new), .everything)
                     list.home = new
                 }
+                guard goOn() else { throw CancellationError() }
                 try write(list)
             } catch {
                 for folder in [games, homes] { try? fm.removeItem(at: folder.appendingPathComponent(new)) }
@@ -266,7 +290,7 @@ struct ModStore: Sendable {
         }
     }
 
-    private func build(_ mods: [Mod], in copy: URL) throws {
+    private func build(_ mods: [Mod], in copy: URL, goOn: () -> Bool) throws {
         let fm = FileManager.default
         // Checked when the mod was added, but the game may have been updated since.
         let original = GameFolder(bundle: bundle)
@@ -278,6 +302,7 @@ struct ModStore: Sendable {
         try fm.copyItem(at: bundle, to: copy)
         for mod in mods where mod.isOn {
             for path in Self.files(in: package(mod)) {
+                guard goOn() else { throw CancellationError() }
                 // A link inside the game could lead a mod's file out of the copy, or to the program: none is followed.
                 var folder = copy
                 for part in path.split(separator: "/").dropLast() {

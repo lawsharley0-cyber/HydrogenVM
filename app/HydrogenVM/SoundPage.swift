@@ -16,7 +16,12 @@ struct SoundPage: View {
     @State private var isBusy = false
     @State private var problem: String?
 
-    private struct Made { let title: String; let data: Data }
+    private struct Made {
+        let title: String
+        let data: Data
+        /// Another sound of the same game, and not the player's own.
+        var isGames = false
+    }
     private var kind: String { (exhibit.best.path as NSString).pathExtension.lowercased() }
 
     var body: some View {
@@ -85,6 +90,8 @@ struct SoundPage: View {
         } footer: {
             if recorder.isDenied {
                 Text("HydrogenVM may not use the microphone. You can allow it in the Settings app, under Privacy & Security, then Microphone.")
+            } else if recorder.hasFailed {
+                Text("The microphone can't be used right now. Another app may have it.")
             } else if !SoundFiles.takesAny(kind) {
                 Text("The game's own sound is an .\(kind) file, and it may read it with code of its own. So only another .\(kind) file can take its place, and a recording can't yet.")
             }
@@ -114,7 +121,7 @@ struct SoundPage: View {
                 Label("Listen to it", systemImage: player.playing == "made" ? "stop.circle.fill" : "play.circle.fill")
             }
             .accessibilityIdentifier("sound-listen-made")
-            Button("Use it", systemImage: "checkmark") { work { await model.put(made.data, on: exhibit) } }
+            Button("Use it", systemImage: "checkmark") { work { await model.put(made.data, on: exhibit, isGames: made.isGames) } }
                 .fontWeight(.semibold)
                 .accessibilityIdentifier("sound-use")
             Button("Try something else", systemImage: "arrow.counterclockwise") { player.stop(); self.made = nil }
@@ -149,7 +156,7 @@ struct SoundPage: View {
 
     private func swap(_ other: Exhibit) {
         guard let data = try? Data(contentsOf: model.original(other)) else { problem = "This sound can't be opened."; return }
-        made = Made(title: other.title, data: data)
+        made = Made(title: other.title, data: data, isGames: true)
     }
 
     private func takeRecording() {
@@ -216,6 +223,8 @@ final class SoundRecorder {
     static let longest = 30.0
     private(set) var isRecording = false
     private(set) var isDenied = false
+    /// iOS didn't let it begin, for example during a call.
+    private(set) var hasFailed = false
     private(set) var seconds = 0.0
     /// 0...1
     private(set) var level = 0.0
@@ -231,6 +240,7 @@ final class SoundRecorder {
         asked += 1
         let mine = asked, isAllowed = await AVAudioApplication.requestRecordPermission()
         isDenied = !isAllowed
+        hasFailed = false
         guard isAllowed, mine == asked, !isRecording else { return }
         finished = nil
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("Workshop recording.wav")
@@ -241,9 +251,9 @@ final class SoundRecorder {
             let recorder = try AVAudioRecorder(url: file, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44_100.0, AVNumberOfChannelsKey: 1,
                                                                      AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false])
             recorder.isMeteringEnabled = true
-            guard recorder.record(forDuration: Self.longest) else { return }
+            guard recorder.record(forDuration: Self.longest) else { failed(); return }
             self.recorder = recorder
-        } catch { return }
+        } catch { failed(); return }
         seconds = 0
         isRecording = true
         watch = Task {
@@ -269,7 +279,16 @@ final class SoundRecorder {
         self.recorder = nil
         finished = keep ? recorder.url : nil
         isRecording = false
+        Self.letGo()
     }
+
+    private func failed() {
+        hasFailed = true
+        Self.letGo()
+    }
+
+    /// Gives the microphone back, and other apps may play on.
+    private static func letGo() { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
 }
 
 /// Brings a sound into the kind of file that a game has there.

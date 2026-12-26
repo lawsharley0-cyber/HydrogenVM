@@ -48,11 +48,13 @@ trace: round 1 is the first table, [round 2](#round-2) the second.
 | 15 | **Enhance for me** | Starts with the best picture (three times the resolution, full screen, crisp edges) and steps down if this phone is too slow or the player says that something looked wrong (`Enhance.swift`). It measures while the player plays and asks one question afterwards, for six visits at the most. "Unlock frame rate" isn't part of it, as nothing can tell whether a game then runs too fast |
 | 16 | **Sharper 2D games** | The game's finished picture is enlarged along its edges, with AMD's FSR 1 (`src/runtime/gl/Finish*.cpp`; its license is under Settings, Thanks to). Detail that was never drawn doesn't appear. Only for what the graphics chip draws |
 | 17 | **Looks** | The same last step before the screen: strong colors, old TV, comic, and three for players who mix up colors. A page with a line to drag between before and after. The game itself doesn't notice, and its saves don't change |
-| 19 | **Mod workshop** | A photo (iOS can cut the person or pet out of it) goes into the place of a picture or of one figure in a sheet; a recording, a file or another sound of the game into the place of a sound (`Workshop.swift`, `ArtFile.cpp`, `SoundFile.cpp`). It all ends up in one mod, "My mod", which can be shared. Compressed textures can only be looked at, and `.mp3` and `.ogg` sounds only take a file of the same kind |
+| 19 | **Mod workshop** | A photo (iOS can cut the person or pet out of it) goes into the place of a picture or of one figure in a sheet; a recording, a file or another sound of the game into the place of a sound (`Workshop.swift`, `ArtFile.cpp`, `SoundFile.cpp`). It all ends up in one mod, "My mod". It can be shared when all of it is the player's own (see below). Compressed textures can only be looked at, and `.mp3` and `.ogg` sounds only take a file of the same kind |
 | 20 | **Remix** | Night, black and white, comic, big pixels and more, over all of a game's pictures, and all sounds mixed up. Writes a mod, which can't be shared, as it is the game's own art in another color. Pictures with letters change too, so small text is harder to read with big pixels |
 
-A mod made here holds parts of the game's own art. Shared, it is meant for a friend who has the same game; the app
-hosts nothing.
+**What can be shared.** Whole pictures and sounds of the player's own can be passed on as a `.zip`, for the version of the
+game they were made with. A mod with anything of the game's in it can't: a new figure lies on a sheet with all the others,
+and a swapped sound is the game's (`Mod.gamesOwn`). Next step: share only the changed figure, and put it on the friend's own
+sheet. The app hosts nothing.
 
 ## Open ideas
 

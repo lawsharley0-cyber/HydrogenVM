@@ -190,7 +190,16 @@ struct GameMuseum: Sendable {
 
 /// What the first bytes of a picture say. nil: it is none, or the game has made it unreadable for others.
 enum PictureHead {
+    /// No picture has more pixels a side. A file can say anything, and two such numbers are multiplied later.
+    static let longest = 16_384
+
     static func read(_ data: Data) -> (width: Int?, height: Int?)? {
+        guard let size = said(data) else { return nil }
+        for side in [size.width, size.height].compactMap({ $0 }) where !(1...longest).contains(side) { return nil }
+        return size
+    }
+
+    private static func said(_ data: Data) -> (width: Int?, height: Int?)? {
         let bytes = [UInt8](data.prefix(64))
         func le(_ at: Int) -> Int { (0..<4).reduce(0) { $0 | Int(bytes[at + $1]) << (8 * $1) } }
         func be(_ at: Int, _ count: Int) -> Int { (0..<count).reduce(0) { $0 << 8 | Int(bytes[at + $1]) } }

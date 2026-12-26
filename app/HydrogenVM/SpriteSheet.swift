@@ -39,7 +39,10 @@ struct SpriteSheet: Equatable, Sendable {
         }
         return sheets.compactMap { sheet in
             var sheet = sheet
-            sheet.figures = Array(sheet.figures.lazy.filter { $0.x >= 0 && $0.y >= 0 && $0.width > 0 && $0.height > 0 && !$0.name.isEmpty }.prefix(maxFigures))
+            sheet.figures = Array(sheet.figures.lazy.filter { one in
+                let sides = 1...PictureHead.longest, places = 0...PictureHead.longest
+                return places.contains(one.x) && places.contains(one.y) && sides.contains(one.width) && sides.contains(one.height) && !one.name.isEmpty
+            }.prefix(maxFigures))
             return sheet.figures.isEmpty ? nil : sheet
         }
     }
