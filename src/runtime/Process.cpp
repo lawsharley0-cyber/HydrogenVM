@@ -189,7 +189,6 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
             session_.startRecording(cfg_.recordPath, app, cfg_.detailedRecording, cfg_.inputRecordingPath);
         else logf(LogLevel::Warning, "This session isn't recorded: %s is a link out of the game's folder", cfg_.recordPath.c_str());
     }
-    if (cfg_.gles1Emulate) ::setenv("HVM_GL1_EMULATE", "1", 1);
     mem_ = std::make_unique<Memory::GuestArena>(cfg_.hostPageSize);
     if (cfg_.memoryBudgetBytes) mem_->setCommitBudget(cfg_.memoryBudgetBytes);
     engine_ = std::make_unique<CPU::Engine>(*mem_);

@@ -265,7 +265,7 @@ int main(int argc, char** argv) {
             have = files(home);
             links = fs::is_symlink(card) && have["Documents/card/Android/obb/com.x/main.obb"] == "main.obb 3" && have["Documents/card/Android/data/com.x/files/c.sav"] == "c";
             // Or the card is one of those folders.
-            for (const std::string to : {"Documents", "Library"}) {
+            for (const std::string to : {"Documents", "Library", "Data"}) {
                 fs::remove(card);
                 fs::create_symlink("../../" + to, card);
                 write(home / to / "Android/data/com.x/files/d.sav", "d");

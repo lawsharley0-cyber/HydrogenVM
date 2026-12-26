@@ -1,9 +1,8 @@
 import Foundation
 
-/// What the player chose for one game besides its picture: what the game is told about the phone, how it feels and how it
-/// sounds. No UI here: tools/tests/swift/PlaySettingsTests.swift tests it.
+/// What the player chose for one game: what it is told about the phone, how it looks, feels and sounds. No UI here: tools/tests/swift/PlaySettingsTests.swift tests it.
 enum PlaySettings {
-    enum Name: String, CaseIterable { case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel }
+    enum Name: String, CaseIterable { case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance }
 
     static func key(_ name: Name, _ bundleID: String) -> String { "play.\(name.rawValue).\(bundleID)" }
 
@@ -18,6 +17,10 @@ enum PlaySettings {
         var trophies = false
         var musicLevel = 1.0
         var effectLevel = 1.0
+        var sharp2D = false
+        var look = PictureLook.none
+        /// How many times its own resolution a game draws in with "Higher resolution": 2 or 3.
+        var scale = 3
     }
 
     static func choice(_ bundleID: String, defaults: UserDefaults = .standard) -> Choice {
@@ -29,12 +32,52 @@ enum PlaySettings {
         let usual = Choice()
         return Choice(vibration: value(.vibration, usual.vibration), dateDays: value(.dateDays, 0), language: value(.language, ""),
                       tabletVersion: value(.tabletVersion, false), trophies: value(.trophies, false),
-                      musicLevel: level(.musicLevel), effectLevel: level(.effectLevel))
+                      musicLevel: level(.musicLevel), effectLevel: level(.effectLevel),
+                      sharp2D: value(.sharp2D, false), look: PictureLook(rawValue: value(.look, "")) ?? .none, scale: value(.scale, 3) == 2 ? 2 : 3)
     }
 
     /// Nothing of a deleted game stays behind.
     static func forget(_ bundleID: String, defaults: UserDefaults = .standard) {
         for name in Name.allCases { defaults.removeObject(forKey: key(name, bundleID)) }
+    }
+}
+
+/// How a game's finished picture is changed on its way to the display. The raw values are the engine's names.
+enum PictureLook: String, CaseIterable, Identifiable, Sendable {
+    case none = "", vivid, oldTV = "old-tv", comic, protan, deutan, tritan
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .none: "As it is"
+        case .vivid: "Strong colors"
+        case .oldTV: "Old TV"
+        case .comic: "Comic"
+        case .protan: "Red is hard to see"
+        case .deutan: "Green is hard to see"
+        case .tritan: "Blue is hard to see"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .none: "The game's own picture"
+        case .vivid: "Richer, with a little more contrast"
+        case .oldTV: "Fine lines across, and dim corners"
+        case .comic: "Black outlines and fewer shades"
+        case .protan: "Protanopia: reds get a blue tint"
+        case .deutan: "Deuteranopia: reds and greens drift apart"
+        case .tritan: "Tritanopia: blues get lighter and warmer"
+        }
+    }
+    /// Colors that a color-blind player mixes up are moved apart.
+    var helpsToSee: Bool { self == .protan || self == .deutan || self == .tritan }
+
+    /// The picture that a game shows while it starts, for a game that has no other yet. iPhone games keep it under one of
+    /// these names; the larger one is the better one.
+    static func launchPicture(in bundle: URL) -> URL? {
+        ["Default@2x.png", "Default-568h@2x.png", "Default.png", "Default-Landscape@2x.png", "Default-Landscape.png", "Default-Portrait.png", "LaunchImage@2x.png", "LaunchImage.png"]
+            .map { bundle.appending(path: $0) }
+            .first { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
     }
 }
 

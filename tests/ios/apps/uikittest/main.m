@@ -359,9 +359,10 @@ static unsigned pixelAt(CGImageRef img, int x, int y) {
 
 - (void)finish {
     // The scripted taps are timed from the first frame, which can come late
-    // (simulator, slow CI machines): wait up to 5 s more for both of them.
+    // (simulator, slow CI machines; one was so busy that 5 s were too short):
+    // wait up to 30 s more for both of them.
     static int waits = 0;
-    if ((touchesEnded < 1 || tapGestures < 1) && waits++ < 50) {
+    if ((touchesEnded < 1 || tapGestures < 1) && waits++ < 300) {
         [self performSelector:@selector(finish) withObject:nil afterDelay:0.1];
         return;
     }

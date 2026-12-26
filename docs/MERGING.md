@@ -32,7 +32,8 @@ CodeRabbit's settings follow this page; if one disagrees, fix it there.
 | `Test Lab — Linux headless` | The iOS test game passes every case | 7 min | engine changes |
 | `cpudiff` | The CPU matches an independent emulator | 6 min | CPU and memory changes |
 | `Build Android APK` | The Android app builds | – | `android/` and `src/` changes |
-| `editor` | The iPhone app compiles, and its save-editor and player screens work in a simulator | 45 min | `app/` changes |
+| `editor` | The iPhone app compiles, and a walk through its screens works in a simulator | 35 min | `app/` changes |
+| `crash journal` | The app says what happened after a game took it down (runs beside `editor`) | 30 min | `app/` changes |
 
 GitHub blocks a merge on the three in bold. The others don't block it, so **look at them yourself**.
 

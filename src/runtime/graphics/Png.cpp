@@ -3,7 +3,9 @@
 // IPAs) and encoding (for screenshots), plus the image-decoder dispatcher.
 #include "Graphics.hpp"
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <new>
 #include <zlib.h>
 
 #if defined(__clang__)
@@ -24,25 +26,18 @@ namespace {
 
 uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 
-bool inflateAll(const std::vector<uint8_t>& in, std::vector<uint8_t>& out, bool raw, size_t expected) {
+// Unpacks as much as the picture needs into `out`, and answers how much there was. What a file has beyond that is no part of
+// it, and could be any amount.
+size_t inflateRows(const std::vector<uint8_t>& in, uint8_t* out, bool raw, size_t needed) {
     z_stream zs{};
-    if (inflateInit2(&zs, raw ? -15 : 15) != Z_OK) return false;
-    out.resize(expected ? expected : in.size() * 4 + 1024);
+    if (inflateInit2(&zs, raw ? -15 : 15) != Z_OK) return 0;
     zs.next_in = const_cast<Bytef*>(in.data());
     zs.avail_in = uInt(in.size());
-    size_t written = 0;
-    int rc;
-    do {
-        if (written == out.size()) out.resize(out.size() * 2);
-        zs.next_out = out.data() + written;
-        zs.avail_out = uInt(out.size() - written);
-        rc = inflate(&zs, Z_NO_FLUSH);
-        written = out.size() - zs.avail_out;
-        if (rc == Z_BUF_ERROR && zs.avail_in == 0) break;   // truncated stream: keep what we have
-    } while (rc == Z_OK || (rc == Z_BUF_ERROR && zs.avail_out == 0));
+    zs.next_out = out;
+    zs.avail_out = uInt(needed);
+    for (int rc = Z_OK; rc == Z_OK && zs.avail_out;) rc = inflate(&zs, Z_NO_FLUSH);
     inflateEnd(&zs);
-    out.resize(written);
-    return rc == Z_STREAM_END || rc == Z_BUF_ERROR || written > 0;
+    return needed - zs.avail_out;
 }
 
 uint8_t paeth(int a, int b, int c) {
@@ -110,13 +105,23 @@ ImagePtr decodePng(const uint8_t* d, size_t n, std::string* error) {
     const size_t bpp = std::max<size_t>(1, bitsPerPixel / 8);
 
     auto rowBytesFor = [&](uint32_t pw) { return (size_t(pw) * bitsPerPixel + 7) / 8; };
-    size_t expected = 0;
-    if (!interlace) expected = (rowBytesFor(w) + 1) * h;
-    std::vector<uint8_t> raw;
+    // Adam7: seven smaller pictures, each with every dx-th column and dy-th row from (sx, sy) on.
+    static const uint32_t sx[7] = {0, 4, 0, 2, 0, 1, 0}, sy[7] = {0, 0, 4, 0, 2, 0, 1}, dx[7] = {8, 8, 4, 4, 2, 2, 1}, dy[7] = {8, 8, 8, 4, 4, 2, 2};
+    auto passWidth = [&](int i) { return w > sx[i] ? (w - sx[i] + dx[i] - 1) / dx[i] : 0; };
+    auto passHeight = [&](int i) { return h > sy[i] ? (h - sy[i] + dy[i] - 1) / dy[i] : 0; };
+    size_t needed = 0;
+    if (!interlace) needed = (rowBytesFor(w) + 1) * h;
+    else for (int i = 0; i < 7; ++i) if (passWidth(i)) needed += (rowBytesFor(passWidth(i)) + 1) * passHeight(i);
+    // Deflate makes at most 1032 bytes of one, so this can't be all of it: no need to make room first.
+    if (needed / 1032 > idat.size()) return fail("PNG data cut off");
+    // Not touched before there is something to put into it, so a file that says a lot and holds nothing takes no memory.
+    const std::unique_ptr<uint8_t[]> raw(new (std::nothrow) uint8_t[needed]);
+    if (!raw) return fail("no room for the PNG");
     // CgBI streams are raw deflate (no zlib header); fall back to the other kind if needed.
-    if (!inflateAll(idat, raw, cgbi, expected) || raw.empty()) {
-        if (!inflateAll(idat, raw, !cgbi, expected) || raw.empty()) return fail("PNG inflate failed");
-    }
+    size_t got = inflateRows(idat, raw.get(), cgbi, needed);
+    if (!got) got = inflateRows(idat, raw.get(), !cgbi, needed);
+    if (!got) return fail("PNG inflate failed");
+    if (got < needed) return fail("PNG data cut off");
 
     auto img = std::make_shared<Image>();
     img->width = int(w);
@@ -176,19 +181,17 @@ ImagePtr decodePng(const uint8_t* d, size_t n, std::string* error) {
 
     if (!interlace) {
         const size_t rb = rowBytesFor(w);
-        if (!unfilter(raw.data(), rb, h, bpp, raw.size())) return fail("PNG data corrupt");
-        for (uint32_t y = 0; y < h; ++y) for (uint32_t x = 0; x < w; ++x) put(raw.data() + size_t(y) * rb, x, x, y);
+        if (!unfilter(raw.get(), rb, h, bpp, needed)) return fail("PNG data corrupt");
+        for (uint32_t y = 0; y < h; ++y) for (uint32_t x = 0; x < w; ++x) put(raw.get() + size_t(y) * rb, x, x, y);
     } else {
-        static const int sx[7] = {0, 4, 0, 2, 0, 1, 0}, sy[7] = {0, 0, 4, 0, 2, 0, 1}, dx[7] = {8, 8, 4, 4, 2, 2, 1}, dy[7] = {8, 8, 8, 4, 4, 2, 2};
         size_t off = 0;
         for (int pass = 0; pass < 7; ++pass) {
-            const uint32_t pw = (w - uint32_t(sx[pass]) + uint32_t(dx[pass]) - 1) / uint32_t(dx[pass]);
-            const uint32_t ph = (h - uint32_t(sy[pass]) + uint32_t(dy[pass]) - 1) / uint32_t(dy[pass]);
-            if (w <= uint32_t(sx[pass]) || h <= uint32_t(sy[pass]) || !pw || !ph) continue;
+            const uint32_t pw = passWidth(pass), ph = passHeight(pass);
+            if (!pw || !ph) continue;
             const size_t rb = rowBytesFor(pw);
-            if (off >= raw.size() || !unfilter(raw.data() + off, rb, ph, bpp, raw.size() - off)) return fail("PNG interlaced data corrupt");
+            if (off >= needed || !unfilter(raw.get() + off, rb, ph, bpp, needed - off)) return fail("PNG interlaced data corrupt");
             for (uint32_t y = 0; y < ph; ++y)
-                for (uint32_t x = 0; x < pw; ++x) put(raw.data() + off + size_t(y) * rb, x, uint32_t(sx[pass]) + x * uint32_t(dx[pass]), uint32_t(sy[pass]) + y * uint32_t(dy[pass]));
+                for (uint32_t x = 0; x < pw; ++x) put(raw.get() + off + size_t(y) * rb, x, sx[pass] + x * dx[pass], sy[pass] + y * dy[pass]);
             off += (rb + 1) * ph;
         }
     }

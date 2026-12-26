@@ -24,6 +24,8 @@ struct GameDetailView: View {
     @AppStorage private var tabletVersion: Bool
     @AppStorage private var trophies: Bool
     @AppStorage private var oldPhone: Bool
+    @AppStorage private var sharp2D: Bool
+    @AppStorage private var look: String
     /// The languages that the game brings along; empty until they were looked up.
     @State private var languages: [String] = []
     @State private var playerCount = 1
@@ -55,6 +57,8 @@ struct GameDetailView: View {
         _language = AppStorage(wrappedValue: "", PlaySettings.key(.language, id))
         _tabletVersion = AppStorage(wrappedValue: false, PlaySettings.key(.tabletVersion, id))
         _trophies = AppStorage(wrappedValue: false, PlaySettings.key(.trophies, id))
+        _sharp2D = AppStorage(wrappedValue: false, PlaySettings.key(.sharp2D, id))
+        _look = AppStorage(wrappedValue: "", PlaySettings.key(.look, id))
         _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: id))
         _virtualControllerEnabled = AppStorage(wrappedValue: false, VirtualControllerLayout.enabledKey(id))
     }
@@ -195,6 +199,12 @@ struct GameDetailView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-mods")
             GlossRule()
+            NavigationLink(value: LibraryRoute.museum(app)) {
+                GlossLinkLabel(title: "Game museum", systemImage: "building.columns", detail: "Look at its pictures, hear its songs, put in your own")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-museum")
+            GlossRule()
             NavigationLink(value: LibraryRoute.trophies(app)) {
                 GlossLinkLabel(title: "Trophies", systemImage: "trophy", detail: trophies ? "Achievements and high scores" : "Off. Keep achievements and high scores")
             }
@@ -207,14 +217,17 @@ struct GameDetailView: View {
     @ViewBuilder private var pictureCard: some View {
         GlossSectionLabel("Picture")
         GlossCard {
+            EnhanceRow(bundleID: app.info.bundleIdentifier) { fillScreen = GuestScreenSettings.virtualScreen(bundleID: app.info.bundleIdentifier) }
+            GlossRule()
+            NavigationLink(value: LibraryRoute.look(app)) {
+                GlossLinkLabel(title: "Sharper and looks", systemImage: "wand.and.stars", detail: lookDetail)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-look")
+            GlossRule()
             GlossToggleRow(title: "Fill the screen",
                            hint: "Gives the game a taller screen, shaped like this iPhone. A few games show a black strip instead; turn it off for those.",
-                           isOn: $fillScreen)
-                .onChange(of: fillScreen) { _, isOn in
-                    GuestScreenSettings.setVirtualScreen(isOn, bundleID: app.info.bundleIdentifier)
-                    // Switching it back on is a new try: forget an earlier "Broken" mark.
-                    if isOn { GuestScreenSettings.setRecord(.unknown, bundleID: app.info.bundleIdentifier) }
-                }
+                           isOn: fillSwitch)
             GlossRule()
             GlossToggleRow(title: "Old phone look",
                            hint: "Plays the game inside the picture of an early phone, with its fine pixels and a round button that pauses. The game then keeps its own screen shape.",
@@ -223,11 +236,30 @@ struct GameDetailView: View {
             GlossToggleRow(title: "Higher resolution",
                            hint: "Draws 3D games as sharp as this screen. Uses more battery.",
                            isOn: $higherResolution)
+                // By hand it is always all of it; "Enhance for me" may choose less.
+                .onChange(of: higherResolution) { _, isOn in if !isOn { UserDefaults.standard.removeObject(forKey: PlaySettings.key(.scale, app.info.bundleIdentifier)) } }
             GlossRule()
             GlossToggleRow(title: "Unlock frame rate",
                            hint: "Experimental. Lets a 30 fps game run at 60. Some games then play too fast.",
                            isOn: $unlockFrameRate)
         }
+    }
+
+    /// Only the player's own finger writes it: "Enhance for me" and its "Undo" have done so already when they move the switch.
+    private var fillSwitch: Binding<Bool> {
+        Binding(get: { fillScreen }, set: { isOn in
+            fillScreen = isOn
+            GuestScreenSettings.setVirtualScreen(isOn, bundleID: app.info.bundleIdentifier)
+            // Switching it back on is a new try: forget an earlier "Broken" mark.
+            if isOn { GuestScreenSettings.setRecord(.unknown, bundleID: app.info.bundleIdentifier) }
+        })
+    }
+
+    /// "Sharper 2D · Comic"
+    private var lookDetail: String {
+        let look = PictureLook(rawValue: look) ?? .none
+        let chosen = [sharp2D ? "Sharper 2D" : nil, look == .none ? nil : look.title].compactMap { $0 }
+        return chosen.isEmpty ? "Crisp edges, old TV, comic and more" : chosen.joined(separator: " · ")
     }
 
     /// "German" for "de", in the phone's own language.

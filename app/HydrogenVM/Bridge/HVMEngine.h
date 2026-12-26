@@ -65,6 +65,31 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy) NSArray<HVMHighScore *> *scores;
 @end
 
+/// A figure's place on a sheet (see Figure in SpriteSheet.swift). A width of 0 means the whole picture.
+typedef struct {
+    NSInteger x, y, width, height, turn;
+} HVMArtPlace;
+
+/// One of a game's picture files, for the museum, the workshop and "Remix" (runtime/graphics/ArtFile.hpp). Use it off the
+/// main thread, and on one thread at a time.
+@interface HVMArt : NSObject
+/// nil: it can't be read, or is larger than a game's picture can be.
+- (nullable instancetype)initWithPath:(NSString *)path;
+- (instancetype)init NS_UNAVAILABLE;
+@property (nonatomic, readonly) NSInteger width;
+@property (nonatomic, readonly) NSInteger height;
+/// What lies at a place, upright, no side longer than `longest` (0: as large as it is). nil: the place is not on it.
+- (nullable CGImageRef)pictureAt:(HVMArtPlace)place longest:(NSInteger)longest CF_RETURNS_RETAINED NS_SWIFT_NAME(picture(at:longest:));
+/// Puts a picture there: all of it, in the middle, or cut to fill the place. NO: the place is not on it.
+- (BOOL)put:(CGImageRef)picture at:(HVMArtPlace)place fill:(BOOL)fill NS_SWIFT_NAME(put(_:at:fill:));
+/// Puts back what lies there on `original`.
+- (BOOL)putBackFrom:(HVMArt *)original at:(HVMArtPlace)place NS_SWIFT_NAME(putBack(from:at:));
+/// Changes all of it: "night", "grey", "comic", "big-pixels" or "other-colors".
+- (BOOL)remix:(NSString *)name NS_SWIFT_NAME(remix(_:));
+/// The changed picture as the same kind of file as it was. nil: that kind can't be written.
+@property (nonatomic, readonly, nullable) NSData *file;
+@end
+
 /// The game asks the phone to vibrate, or to stop.
 @interface HVMVibration : NSObject
 /// iOS games: the iPhone's one fixed buzz.
@@ -160,6 +185,11 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 @property (nonatomic) NSInteger resolutionScale;
 /// With resolutionScale > 1: the display's short side in pixels, so the factor stops at what it can show.
 @property (nonatomic) NSInteger displayShortSidePixels;
+/// "Sharper 2D": the game's picture is enlarged along its edges, not across them. And the look: "vivid", "old-tv",
+/// "comic", "protan", "deutan" or "tritan"; "" is none. Both need displayShortSidePixels, and leave the game itself
+/// alone (runtime/gl/Finish.hpp). With the software renderer only a look's colours show.
+@property (nonatomic) BOOL sharpPicture;
+@property (nonatomic, copy) NSString *look;
 /// Test runs: check every GL call for errors and count draws (slower). Read the
 /// results from diagnostics (glErrors, glDraws, glEmptyPresents, glLastFrameDraws)
 /// and glErrorLog. Set before start.
@@ -303,9 +333,17 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 + (nullable HVMAppInfo *)appInfoAtPath:(NSString *)appPath;
 /// The languages a game brings along, as "de" or "pt-BR", English first. Empty when it doesn't say. Reads its folder.
 + (NSArray<NSString *> *)languagesOfAppAtPath:(NSString *)appPath;
+/// A picture as "Sharper 2D" and a look (see HVMSession.look) show it, enlarged for a display whose short side has that
+/// many pixels. With neither it is only enlarged. nil: it can't be read.
++ (nullable CGImageRef)finishedPicture:(CGImageRef)picture look:(NSString *)look sharp:(BOOL)sharp forDisplay:(NSInteger)shortSide CF_RETURNS_RETAINED;
 /// Decode an image file with the engine's decoder (handles Xcode-crushed CgBI PNGs).
 + (nullable CGImageRef)decodeImageAtPath:(NSString *)path CF_RETURNS_RETAINED;
-/// Install the CoreText text renderer and ImageIO decoder (call once at launch).
+/// A sound file as a .wav that every player in iOS takes. nil: there is no sound in it that the engine can read.
++ (nullable NSData *)waveFromSoundAtPath:(NSString *)path NS_SWIFT_NAME(wave(ofSoundAt:));
+/// What to write in the place of the game's sound at `original` so that `made` is heard instead: a file of the same kind
+/// (runtime/audio/SoundFile.hpp). nil: `made` can't be turned into that kind.
++ (nullable NSData *)soundLikeFileAtPath:(NSString *)original from:(NSData *)made NS_SWIFT_NAME(sound(likeFileAt:from:));
+/// Install the CoreText text renderer and what ImageIO reads and writes (call once at launch).
 + (void)installPlatformServices;
 /// Choose ONE safe-mode fallback id from a crash report/log and current session settings.
 + (nullable NSString *)chooseFallbackForCrashReport:(NSString *)crashReport

@@ -21,6 +21,30 @@ from compat_harness.frame import encode_rgba_png  # noqa: E402
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 
+class UnitReportTests(unittest.TestCase):
+    def test_a_failed_check_is_named_though_warnings_follow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            build, out = os.path.join(tmp, "build"), os.path.join(tmp, "out")
+            os.makedirs(build)
+            tests = os.path.join(build, "hvm_tests")
+            with open(tests, "w", encoding="utf-8") as f:
+                f.write(textwrap.dedent("""\
+                    #!/bin/sh
+                    echo "  ok   the first"
+                    echo "  FAIL the second"
+                    echo "$1: 1 passed, 1 failed"
+                    i=0; while [ $i -lt 40 ]; do echo "[warn] a link, so the game can't use it" >&2; i=$((i+1)); done
+                    exit 1
+                    """))
+            os.chmod(tests, 0o755)
+            unit = runner.run_unit(tmp, build, out)
+            case = next(c for c in unit["cases"] if c["id"] == "fulltest")
+            self.assertEqual(case["status"], "fail")
+            self.assertEqual(case["summary"], "FAIL the second\nfulltest: 1 passed, 1 failed")
+            with open(os.path.join(out, "fulltest.txt"), encoding="utf-8") as f:
+                self.assertIn("ok   the first", f.read())
+
+
 class HarnessFlowTests(unittest.TestCase):
     def test_case_list_matches_run_tests_script(self):
         with open(os.path.join(ROOT, "tools", "run_tests.sh"), encoding="utf-8") as fh:
@@ -277,6 +301,25 @@ class HarnessFlowTests(unittest.TestCase):
         })
         self.assertEqual(line, "previous ok=True regressions=0 attention=1 informational=2")
 
+
+class LogOfASuite(unittest.TestCase):
+    """What a suite printed can be read afterwards, also when it hung."""
+
+    def run_it(self, code: str, timeout: float) -> tuple[dict, str]:
+        with tempfile.TemporaryDirectory() as place:
+            case = runner._exec("suite", [sys.executable, "-u", "-c", code], place, timeout=timeout, log_dir=os.path.join(place, "logs"))
+            with open(os.path.join(place, "logs", "suite.txt"), encoding="utf-8") as f:
+                return case, f.read()
+
+    def test_one_that_ends(self):
+        case, log = self.run_it("import sys; print('FAIL two'); print('why', file=sys.stderr); sys.exit(1)", 30)
+        self.assertEqual((case["status"], case["exitCode"], case["summary"]), ("fail", 1, "FAIL two"))
+        self.assertEqual(log, "FAIL two\nwhy\n")
+
+    def test_one_that_hangs(self):
+        case, log = self.run_it("import sys, time; print('ok one'); print('w\u00e4rnung', file=sys.stderr); time.sleep(60)", 2)
+        self.assertEqual((case["status"], case["exitCode"], case["summary"]), ("fail", None, "timeout"))
+        self.assertEqual(log, "ok one\nw\u00e4rnung\n")
 
 if __name__ == "__main__":
     unittest.main()

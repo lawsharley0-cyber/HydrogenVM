@@ -89,6 +89,9 @@ public:
     // presentRenderbuffer: on a host CAEAGLLayer). Return false to have the
     // backend read the pixels back for the software compositor instead.
     virtual bool presentDirect(void* ctx, uint32_t layer) { return false; }
+    // After presentDirect returned false: the frame as it should be shown, if that isn't what the game drew
+    // (Finish.hpp). Bottom row first.
+    virtual bool finished(uint32_t layer, int& width, int& height, std::vector<uint8_t>& rgba) { return false; }
     // The guest layer went away.
     virtual void releaseLayer(uint32_t layer) {}
     // Where the directly presented drawable of `layer` sits on the guest screen:

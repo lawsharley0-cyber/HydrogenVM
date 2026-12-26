@@ -85,6 +85,7 @@ struct SettingsView: View {
             }
             NavigationLink("Advanced") { AdvancedSettingsView() }
             NavigationLink("Check this iPhone") { DiagnosticsView() }
+            NavigationLink("Thanks to") { ThanksView() }
             LabeledContent("Version", value: Self.version)
         } header: {
             Text("More")
@@ -127,4 +128,35 @@ private struct AdvancedSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $testingAllGames) { BatchTestView(installedApps: LibraryStore.shared.apps) }
     }
+}
+
+/// What others made that is in this app, with the words that their licenses ask for.
+private struct ThanksView: View {
+    var body: some View {
+        List {
+            Section("AMD FidelityFX Super Resolution 1.0") {
+                Text("\u{201C}Sharper 2D\u{201D} enlarges the picture with AMD's method, written anew for this app.").foregroundStyle(Gloss.ink)
+                Text(Self.mit).font(.caption).foregroundStyle(Gloss.inkSoft).textSelection(.enabled)
+            }
+            .listRowBackground(Gloss.card)
+            Section("Pictures, letters and sounds") {
+                Text("stb_image, stb_truetype and stb_vorbis by Sean Barrett and others, dr_wav by David Reid, and minimp3 by lieff. All three gave their work to the public domain.")
+                    .foregroundStyle(Gloss.ink)
+            }
+            .listRowBackground(Gloss.card)
+        }
+        .glossList()
+        .navigationTitle("Thanks to")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private static let mit = """
+        Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+        """
 }

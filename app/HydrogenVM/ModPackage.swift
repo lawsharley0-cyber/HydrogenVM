@@ -30,8 +30,8 @@ struct ModInfo: Codable, Equatable, Sendable {
 }
 
 enum ModError: LocalizedError, Equatable {
-    case notAZip, damaged, unsafePath(String), tooLarge, program(String), wrongGame(String), wrongVersion(String), nothingFits, tooNew, outdated(String)
-    case notAFile(String), playing
+    case notAZip, damaged, unsafePath(String), tooLarge, program(String), wrongGame(String), wrongVersion(String), nothingFits, tooNew, outdated(String), oldRemix(String)
+    case notAFile(String), playing, gone, gamesOwn(String)
 
     var errorDescription: String? {
         switch self {
@@ -41,11 +41,15 @@ enum ModError: LocalizedError, Equatable {
         case .tooLarge: "This is too large: more than 2 GB, more than 20,000 files, or one file over 500 MB."
         case .program(let name): "This mod replaces program code (\(name)). Mods can only change pictures, sounds and other data."
         case .wrongGame(let id): "This mod is for another game (\(id))."
+        case .wrongVersion(""): "This mod is for another version of the game."
         case .wrongVersion(let versions): "This mod is for version \(versions) of the game."
         case .nothingFits: "None of the files in this .zip belong to this game."
         case .tooNew: "This mod needs a newer version of HydrogenVM."
         case .outdated(let name): "\u{201C}\(name)\u{201D} was made for another version of this game. Switch it off to use the other mods."
+        case .oldRemix(let name): "\u{201C}\(name)\u{201D} was made from an earlier version of this game. Make it again in the museum, or switch it off."
         case .notAFile(let path): "This mod puts a file where the game has a folder or a link (\(path))."
+        case .gone: "This mod isn't there any more."
+        case .gamesOwn(let name): "\u{201C}\(name)\u{201D} also holds art or sounds of the game itself: a figure lies on one sheet with many others, and a sound you swapped is one of the game's. Those aren't yours to give away. A mod made only of whole pictures and sounds of your own can be shared."
         case .playing: "The game is running, so its save was left as it is. Close the game first."
         }
     }
@@ -217,10 +221,9 @@ struct GameFolder {
 
     init(bundle: URL) {
         self.bundle = bundle
-        let info = (try? Data(contentsOf: bundle.appendingPathComponent("Info.plist")))
-            .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+        let info = Self.info(bundle)
         executable = info?["CFBundleExecutable"] as? String
-        version = info?["CFBundleShortVersionString"] as? String ?? info?["CFBundleVersion"] as? String ?? ""
+        version = Self.version(info)
         var files: Set<String> = [], byName: [String: [String]] = [:], byLowerCase: [String: [String]] = [:]
         FolderWalk.files(below: bundle) { path, _ in
             files.insert(path)
@@ -231,6 +234,13 @@ struct GameFolder {
         self.byLowerCase = byLowerCase
         self.byName = byName
     }
+
+    private static func info(_ bundle: URL) -> [String: Any]? {
+        (try? Data(contentsOf: bundle.appendingPathComponent("Info.plist"))).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+    }
+    private static func version(_ info: [String: Any]?) -> String { info?["CFBundleShortVersionString"] as? String ?? info?["CFBundleVersion"] as? String ?? "" }
+    /// Without looking at all the game's files.
+    static func version(of bundle: URL) -> String { version(info(bundle)) }
 
     /// The same path in the game; else, for a .zip that is only loose files, the one file with that
     /// name. `named`: the mod says with a mod.json which game it is for, so it may also add files.

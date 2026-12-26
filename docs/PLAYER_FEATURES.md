@@ -6,11 +6,13 @@ that was built since 2026-12-22 has been tried on a phone yet.**
 
 ## Already in the app
 
-- **Picture:** Higher resolution (up to 3x), Fill the screen, Unlock frame rate, Old phone look.
+- **Picture:** Higher resolution (up to 3x), Sharper 2D, looks, Fill the screen, Unlock frame rate, Old phone look, and
+  "Enhance for me", which finds the best of them.
 - **Playing:** game controllers and a placeable on-screen controller, vibration, music and effects apart, "Save that!".
 - **What the game sees:** its day (Time machine), its language, the iPad version it may bring.
 - **Saves:** a save for each player, backups by hand and automatic ones, with a picture; swapping saves; a folder that
   gets a copy of every backup; an editor with a value scanner.
+- **Making things:** the game museum, the mod workshop and Remix.
 - **More:** mods, trophies and scores, Home Screen icons, a per-game internet switch, stand-ins for some closed game
   servers, and Test All Games. Quick save has engine code (E4) but no button.
 
@@ -18,7 +20,7 @@ that was built since 2026-12-22 has been tried on a phone yet.**
 
 The owner agreed to ideas 1 to 8 and to "Saved 2 minutes ago" and the quick check, and left the choice among 11 to 20
 to the head engineer. All are taken, in two rounds, so that there is something to play sooner and a fault is easier to
-trace. This is **round 1**; [round 2](#round-2) follows in an app of its own.
+trace: round 1 is the first table, [round 2](#round-2) the second.
 
 | # | What | How it works, and its limits |
 |---|---|---|
@@ -38,39 +40,21 @@ trace. This is **round 1**; [round 2](#round-2) follows in an app of its own.
 | 13 | **Backups with a picture** | Taken when the player leaves the game or opens the controls, and kept with the save |
 | 18 | **Your music, the game's sounds** | Two sliders in the player, and a game hears whether the player's own music is on. A game that mixes everything into one stream can't be taken apart |
 
-## Round 2
+### Round 2
 
-| # | Idea | What the player gets | Size |
-|---|---|---|---|
-| 14 | **Game museum** | All pictures, sounds and songs of a game on one page, as a gallery and a playlist | medium |
-| 15 | **Enhance for me** | One tap tries the picture settings and keeps the best ones that this iPhone runs smoothly | medium |
-| 16 | **Sharper 2D games** | Pictures drawn for the small screens of 2009 get clean edges on a big one | medium |
-| 17 | **Looks** | Vivid colours, old TV, comic, help for colour-blind players, and a line to drag between before and after | small, after 16 |
-| 19 | **Mod workshop** | Tap a picture or sound and put in your own photo, drawing or recording. The app makes the mod | medium |
-| 20 | **Remix** | The app makes mods by itself: night, black and white, comic, big pixels, all sounds mixed up | medium |
+| # | What | How it works, and its limits |
+|---|---|---|
+| 14 | **Game museum** | Finds a game's pictures, sounds and songs, and cuts the figures out of its big sheets (`GameMuseum.swift`, `SpriteSheet.swift`; Cocos2d, Sparrow, TexturePacker and Rovio lists). The engine's own decoders open what iOS can't, such as `.ogg`, `.pvr` and `.webp`. Unity games pack their art into a few big files, so there is little to show |
+| 15 | **Enhance for me** | Starts with the best picture (three times the resolution, full screen, crisp edges) and steps down if this phone is too slow or the player says that something looked wrong (`Enhance.swift`). It measures while the player plays and asks one question afterwards, for six visits at the most. "Unlock frame rate" isn't part of it, as nothing can tell whether a game then runs too fast |
+| 16 | **Sharper 2D games** | The game's finished picture is enlarged along its edges, with AMD's FSR 1 (`src/runtime/gl/Finish*.cpp`; its license is under Settings, Thanks to). Detail that was never drawn doesn't appear. Only for what the graphics chip draws |
+| 17 | **Looks** | The same last step before the screen: strong colors, old TV, comic, and three for players who mix up colors. A page with a line to drag between before and after. The game itself doesn't notice, and its saves don't change |
+| 19 | **Mod workshop** | A photo (iOS can cut the person or pet out of it) goes into the place of a picture or of one figure in a sheet; a recording, a file or another sound of the game into the place of a sound (`Workshop.swift`, `ArtFile.cpp`, `SoundFile.cpp`). It all ends up in one mod, "My mod". It can be shared when all of it is the player's own (see below). Compressed textures can only be looked at, and `.mp3` and `.ogg` sounds only take a file of the same kind |
+| 20 | **Remix** | Night, black and white, comic, big pixels and more, over all of a game's pictures, and all sounds mixed up. Writes a mod, which can't be shared, as it is the game's own art in another color. Pictures with letters change too, so small text is harder to read with big pixels |
 
-What is there already, and the catch:
-
-14. **Game museum.** Checked: in Files every picture is a line with the same symbol. The app may already use the
-    engine's decoder, which also reads the squeezed pictures in iPhone apps. Android's `.ogg` sounds can't be played
-    in Files yet, and games that pack their art into a few big files (Unity) have little to show. Later it could
-    fill up while you play, as one function sees every file that a game asks for (`Process::hostPath`).
-15. **Enhance for me.** Checked: Fill the screen, Higher resolution and Unlock frame rate are off in every game, each
-    with a warning that the player has to judge. The engine already counts slow frames. It can measure speed, but
-    not see whether a game looks right or runs too fast, so it ends with one question. It has to measure while
-    playing, not in the menu.
-16. **Sharper 2D games.** Checked: Higher resolution makes the edges of 3D shapes sharper, while pictures are only
-    stretched, softly or in blocks. AMD's FSR 1 is free to use (MIT license), Apple has MetalFX. Both need the
-    finished picture before it is shown, and today it goes straight to the screen. Edges get cleaner; detail that was
-    never drawn doesn't appear.
-17. **Looks.** Uses the same last step before the screen as number 16. PPSSPP has a few such effects, scanlines for
-    example. Off by default, and one choice per game.
-19. **Mod workshop.** Checked: the photo picker, the mod list and the safe copy of the game are there. iOS can cut a
-    person or a pet out of a photo. The new picture is brought to the size of the old one. Many games keep all
-    figures in one big picture, so the workshop has to show which part is replaced. It starts from the museum (14).
-20. **Remix.** Checked: a mod is only a folder with the changed files, so the app can write one, and iOS brings the
-    filters. Text and buttons have to stay readable. It takes time and storage for each picture that changes, and
-    like every mod it can't change Unity games on Android yet.
+**What can be shared.** Whole pictures and sounds of the player's own can be passed on as a `.zip`, for the version of the
+game they were made with. A mod with anything of the game's in it can't: a new figure lies on a sheet with all the others,
+and a swapped sound is the game's (`Mod.gamesOwn`). Next step: share only the changed figure, and put it on the friend's own
+sheet. The app hosts nothing.
 
 ## Open ideas
 
@@ -221,7 +205,7 @@ it off brings back the original, and the original save is byte-for-byte unchange
   last five, and never removes a backup the player made or renamed. Restoring one leaves alone whatever it
   left out; a backup the player made has the game's caches, and brings those back. A modded copy's own
   save gets them too, and has a Files & Saves page of its own, opened from the Mods page.
-- **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution: now part of idea 16.
+- **Upscaling with MetalFX** isn't needed any more: Sharper 2D (16) does it with FSR 1, on every iPhone that runs the app.
 - **New achievements** need a list per game that someone has to write. Not worth it until the library is steady.
   Bringing back the ones the games already have is number 3 of the ten more ideas.
 

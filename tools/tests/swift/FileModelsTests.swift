@@ -349,6 +349,7 @@ struct FileModelsTests {
         try SaveSnapshotStore.importGameData(imported, to: "com.x/main.obb", home: fresh)
         check(dataIn(fresh) == "first" && !fm.fileExists(atPath: freshCopy.path), "and for a game without any data yet, or without mods")
         // Two imports of the same file at once: the game and its copy end up with the same one.
+        try fm.createDirectory(at: freshCopy, withIntermediateDirectories: true)
         for turn in 0..<200 {
             let done = DispatchSemaphore(value: 0)
             DispatchQueue.concurrentPerform(iterations: 2) {

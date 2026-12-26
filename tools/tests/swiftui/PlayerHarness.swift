@@ -125,6 +125,8 @@ final class HVMSession {
     var clockShiftSeconds: Int64 = 0
     var language: String?
     var tabletVersion = false
+    var sharpPicture = false
+    var look = ""
     var trophyFile: String?
     var playerName: String?
     var musicLevel: Float = 1

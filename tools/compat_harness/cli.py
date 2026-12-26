@@ -150,7 +150,7 @@ def _resolve_manifest(args: argparse.Namespace, root: str) -> tuple[dict, list[d
 
 def _setup_and_run_suites(args: argparse.Namespace, root: str, hvm: str, manifest: dict, resolved: list[dict], allow: bool) -> tuple[dict, dict, dict, dict]:
     if args.cmd == "unit" or (args.cmd == "run" and not args.skip_unit):
-        unit = runner.run_unit(root, args.build_dir)
+        unit = runner.run_unit(root, args.build_dir, args.out if args.cmd == "run" else None)
     else:
         unit = {"status": "skip", "passed": 0, "failed": 0, "cases": []}
     if args.cmd == "unit" or (args.cmd == "run" and not args.skip_python):
