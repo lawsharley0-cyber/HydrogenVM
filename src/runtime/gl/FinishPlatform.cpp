@@ -2,6 +2,7 @@
 #include "runtime/gl/Finish.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <iterator>
 #include <mutex>
@@ -55,8 +56,9 @@ struct Gl {
 
 class FinishingPlatform final : public HostGL::Platform {
 public:
-    FinishingPlatform(std::shared_ptr<HostGL::Platform> inner, Finish finish, int displayShort, std::function<int()> heldAs)
-        : inner_(std::move(inner)), finish_(finish), displayShort_(displayShort), heldAs_(std::move(heldAs)) {}
+    FinishingPlatform(std::shared_ptr<HostGL::Platform> inner, Finish finish, int displayShort, std::function<int()> heldAs, bool coloursLater)
+        : inner_(std::move(inner)), finish_(finish), displayShort_(displayShort), heldAs_(std::move(heldAs)),
+          coloursLater_(coloursLater && finish.look != Look::None && Finish{finish.look}.colourOnly()) {}
 
     ~FinishingPlatform() override {
         for (auto& [root, studio] : studios_) if (studio.context) inner_->destroyContext(studio.context);
@@ -181,6 +183,7 @@ private:
     struct Studio {
         void* context = nullptr;
         Gl gl;
+        bool ownNames = true;
         uint32_t enlarge = 0, look = 0, corners = 0, readFbo = 0;
         int32_t enlargeTexel = -1, enlargeRatio = -1, lookPixel = -1, lookPeriod = -1, lookReach = -1, lookUp = -1;
         std::unordered_map<uint32_t, Screen> screens;
@@ -238,19 +241,38 @@ private:
         s.lookPeriod = gl.GetUniformLocation(s.look, "period");
         s.lookReach = gl.GetUniformLocation(s.look, "reach");
         s.lookUp = gl.GetUniformLocation(s.look, "up");
+        gl.GenFramebuffers(1, &s.readFbo);
+        // Does this driver take a name that it didn't give?
+        Screen probe;
+        texture(s, probe.gameTexture, 4, 4);
+        gl.BindFramebuffer(kFramebuffer, s.readFbo);
+        gl.FramebufferTexture2D(kFramebuffer, kColor0, kTexture2D, probe.gameTexture, 0);
+        s.ownNames = gl.CheckFramebufferStatus(kFramebuffer) == kComplete;
+        gl.FramebufferTexture2D(kFramebuffer, kColor0, kTexture2D, 0, 0);
+        drop(gl, probe);
         // One triangle that covers everything.
         static const float kCorners[] = {-1, -1, 3, -1, -1, 3};
-        gl.GenBuffers(1, &s.corners);
+        s.corners = named(s, gl.GenBuffers);
         gl.BindBuffer(kArrayBuffer, s.corners);
         gl.BufferData(kArrayBuffer, sizeof kCorners, kCorners, 0x88E4);
         gl.VertexAttribPointer(0, 2, 0x1406, 0, 0, nullptr);
         gl.EnableVertexAttribArray(0);
-        gl.GenFramebuffers(1, &s.readFbo);
         return true;
     }
 
-    static void texture(const Gl& gl, uint32_t& name, int width, int height) {
-        if (!name) gl.GenTextures(1, &name);
+    // Textures, renderbuffers and buffers are shared with the game's contexts, and OpenGL ES lets a game use any number for
+    // one without asking (Quake and its children count for themselves). Ours are far from where anyone would count.
+    static uint32_t named(const Studio& s, void (*gen)(int32_t, uint32_t*)) {
+        static std::atomic<uint32_t> last{0x48564D00};
+        uint32_t name = 0;
+        if (s.ownNames) name = ++last;
+        else gen(1, &name);
+        return name;
+    }
+
+    static void texture(const Studio& s, uint32_t& name, int width, int height) {
+        const Gl& gl = s.gl;
+        if (!name) name = named(s, gl.GenTextures);
         gl.BindTexture(kTexture2D, name);
         gl.TexParameteri(kTexture2D, 0x2801, 0x2601);   // linear
         gl.TexParameteri(kTexture2D, 0x2800, 0x2601);
@@ -275,14 +297,19 @@ private:
         drop(gl, s);
         const int w = s.width * s.factor, h = s.height * s.factor;
         if (w <= 0 || h <= 0) return false;
-        texture(gl, s.gameTexture, s.width, s.height);
+        texture(studio, s.gameTexture, s.width, s.height);
         if (studio.enlarge && s.factor > 1) {
-            texture(gl, s.largeTexture, w, h);
+            texture(studio, s.largeTexture, w, h);
             gl.GenFramebuffers(1, &s.largeFbo);
             gl.BindFramebuffer(kFramebuffer, s.largeFbo);
             gl.FramebufferTexture2D(kFramebuffer, kColor0, kTexture2D, s.largeTexture, 0);
+            if (gl.CheckFramebufferStatus(kFramebuffer) != kComplete) {   // no room for it: enlarged as without "Sharper 2D"
+                gl.DeleteFramebuffers(1, &s.largeFbo);
+                gl.DeleteTextures(1, &s.largeTexture);
+                s.largeFbo = s.largeTexture = 0;
+            }
         }
-        gl.GenRenderbuffers(1, &s.screenBuffer);
+        s.screenBuffer = named(studio, gl.GenRenderbuffers);
         gl.BindRenderbuffer(kRenderbuffer, s.screenBuffer);
         bool handled = false;
         const bool ok = inner_->drawableStorage(studio.context, layer, w, h, handled);
@@ -348,9 +375,10 @@ private:
     }
 
     void read(Studio& studio, Screen& s) {
+        if (coloursLater_ && !s.largeFbo) return;   // the game's own picture will do. Else the enlarged one, which has no colours yet.
         const int w = s.width * s.factor, h = s.height * s.factor;
         s.read.resize(size_t(w) * size_t(h) * 4);
-        studio.gl.BindFramebuffer(kFramebuffer, s.screenFbo);
+        studio.gl.BindFramebuffer(kFramebuffer, coloursLater_ ? s.largeFbo : s.screenFbo);
         studio.gl.ReadPixels(0, 0, w, h, kRgba, kUnsignedByte, s.read.data());
     }
 
@@ -358,6 +386,7 @@ private:
     const Finish finish_;
     const int displayShort_;
     const std::function<int()> heldAs_;
+    const bool coloursLater_;
     std::mutex drawing_;   // one frame at a time; taken before mu_
     std::mutex mu_;        // group_, placed_ and the list of studios
     std::unordered_map<void*, Group> group_;
@@ -368,9 +397,9 @@ private:
 
 } // namespace
 
-std::shared_ptr<HostGL::Platform> finishingPlatform(std::shared_ptr<HostGL::Platform> inner, Finish finish, int displayShort, std::function<int()> heldAs) {
+std::shared_ptr<HostGL::Platform> finishingPlatform(std::shared_ptr<HostGL::Platform> inner, Finish finish, int displayShort, std::function<int()> heldAs, bool coloursLater) {
     if (!inner || !finish.any()) return inner;
-    return std::make_shared<FinishingPlatform>(std::move(inner), finish, displayShort, std::move(heldAs));
+    return std::make_shared<FinishingPlatform>(std::move(inner), finish, displayShort, std::move(heldAs), coloursLater);
 }
 
 } // namespace Hydrogen::Runtime

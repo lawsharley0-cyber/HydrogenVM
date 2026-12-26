@@ -429,6 +429,7 @@ struct SessionCore {
     std::atomic<bool> ready{false};       // load() finished: input handlers are installed
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> framePending{false};
+    std::shared_ptr<const RT::Pixels> plainFrame;   // the last frame before a look coloured it; guarded by mu
     std::atomic<float> outputVolume{1};
     // Log batching: lines are flushed to the main queue a few times a second.
     std::mutex logMu;
@@ -908,7 +909,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
                 std::shared_ptr<RT::Process> p;
                 if (auto c = weakCore.lock()) { std::lock_guard<std::mutex> lk(c->mu); p = c->proc; }
                 return p ? int(RT::UIKit::ui(*p).statusBarOrientation) : 1;
-            });
+            }, true);
         }
         cfg.screenWidth = 320;
         cfg.screenHeight = 568;   // UIKit drops to 480 unless the app opts into 4"
@@ -949,7 +950,12 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             const float gw = p ? RT::UIKit::ui(*p).screenW : 0, gh = p ? RT::UIKit::ui(*p).shownH() : 0;   // the shown band (Fill the screen)
             const CGSize size = gw > 0 && gh > 0 ? CGSizeMake(gw, gh) : CGSizeMake(float(w) / 2, float(h) / 2);
             NSMutableData *pixels = [NSMutableData dataWithBytes:rgba length:size_t(w) * size_t(h) * 4];
-            // What UIKit draws over the game, or all of it when no graphics chip took part.
+            if (finish.look != RT::Look::None && RT::Finish{finish.look}.colourOnly()) {   // else nothing changes below
+                auto plain = std::make_shared<RT::Pixels>(RT::Pixels{w, h, std::vector<uint8_t>(rgba, rgba + size_t(w) * size_t(h) * 4), false});
+                std::lock_guard<std::mutex> lk(core->mu);
+                core->plainFrame = std::move(plain);
+            }
+            // What UIKit draws over the game, or all of the frame when the graphics chip doesn't show it.
             RT::finishColours(static_cast<uint8_t *>(pixels.mutableBytes), size_t(w) * size_t(h), finish.look);
             CGDataProviderRef dp = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
             CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -1228,7 +1234,10 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         NSData *data = (__bridge_transfer NSData *)CGDataProviderCopyData(CGImageGetDataProvider(overlay));
         const size_t w = CGImageGetWidth(overlay), h = CGImageGetHeight(overlay);
         const auto *bytes = static_cast<const uint8_t *>(data.bytes);
-        if (data.length == w * h * 4) over = {int(w), int(h), std::vector<uint8_t>(bytes, bytes + data.length), false};
+        std::shared_ptr<const RT::Pixels> plain;
+        { std::lock_guard<std::mutex> lk(_core->mu); plain = _core->plainFrame; }
+        if (plain && plain->width == int(w) && plain->height == int(h)) over = *plain;   // a picture has the game's own colours; whoever shows it adds a look
+        else if (data.length == w * h * 4) over = {int(w), int(h), std::vector<uint8_t>(bytes, bytes + data.length), false};
     }
     const CGSize screen = self.screenSize;
     RT::Pixels picture = RT::stillPicture(drawn, unit, over, float(screen.width), float(screen.height), int(self.interfaceOrientation), int(longSide));

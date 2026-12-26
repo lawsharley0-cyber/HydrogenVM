@@ -50,9 +50,10 @@ FinishNumbers finishNumbers(int outWidth, int outHeight);
 // A platform that shows `inner`'s drawables finished. The game draws into a buffer of its own; a second context, which shares
 // that buffer, makes the picture for the screen, so nothing that the game set in its context is ever touched.
 // `displayShort`: see finishFactor. `heldAs`: UIKit's number for how the game is held; an old television has its lines from
-// left to right for the player.
+// left to right for the player. `coloursLater`: whoever puts a frame together that can't be shown directly calls
+// `finishColours` for all of it, so `finished` leaves the colours of a look that is only colours to them.
 std::shared_ptr<HostGL::Platform> finishingPlatform(std::shared_ptr<HostGL::Platform> inner, Finish finish, int displayShort,
-                                                    std::function<int()> heldAs = {});
+                                                    std::function<int()> heldAs = {}, bool coloursLater = false);
 // The quarter turns for finishPicture's `up`: `unit` is the drawable's place on the screen (Platform::layerGeometry).
 int upFor(const float unit[6], int interfaceOrientation);
 

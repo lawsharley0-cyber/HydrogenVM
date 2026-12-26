@@ -307,18 +307,18 @@ int hvmRunMain(int argc, char** argv) {
         cfg.hostGL = Runtime::finishingPlatform(cfg.hostGL, finish, int(cfg.displayShortSidePixels ? cfg.displayShortSidePixels : 1206), [&frameProcess] {
             auto* active = frameProcess.load(std::memory_order_acquire);
             return active ? Runtime::UIKit::ui(*active).statusBarOrientation : 1;
-        });
+        }, true);
     if (!screenshot.empty() || !frameFile.empty() || !frameShm.empty()) {
         cfg.present = [&](const uint8_t* rgba, int w, int h) {
             std::lock_guard<std::mutex> lk(frameMu);
             lastFrame.width = w; lastFrame.height = h;
             lastFrame.rgba.assign(rgba, rgba + size_t(w) * size_t(h) * 4);
-            if (!cfg.hostGL) Runtime::finishColours(lastFrame.rgba.data(), size_t(w) * size_t(h), finish.look);
+            Runtime::finishColours(lastFrame.rgba.data(), size_t(w) * size_t(h), finish.look);
             if (liveFrame.isOpen()) {
                 auto* active = frameProcess.load(std::memory_order_acquire);
                 const float scale = active ? Runtime::UIKit::ui(*active).scale : cfg.screenScale;
                 const int orientation = active ? Runtime::UIKit::ui(*active).statusBarOrientation : 1;
-                liveFrame.publish(rgba, w, h, scale, uint32_t(orientation >= 1 && orientation <= 4 ? orientation : 1));
+                liveFrame.publish(lastFrame.rgba.data(), w, h, scale, uint32_t(orientation >= 1 && orientation <= 4 ? orientation : 1));
             }
             const auto now = std::chrono::steady_clock::now();
             if (!frameFile.empty() && now - lastPublished >= std::chrono::milliseconds(100)) {
@@ -331,7 +331,7 @@ int hvmRunMain(int argc, char** argv) {
                 const float scale=active ? Runtime::UIKit::ui(*active).scale : cfg.screenScale;
                 const uint32_t header[] = {0x31465648, uint32_t(w), uint32_t(h), std::bit_cast<uint32_t>(scale)};
                 out.write(reinterpret_cast<const char*>(header), sizeof header);
-                out.write(reinterpret_cast<const char*>(rgba), size_t(w)*size_t(h)*4);
+                out.write(reinterpret_cast<const char*>(lastFrame.rgba.data()), size_t(w)*size_t(h)*4);
                 out.close();
                 if (!out) throw std::runtime_error("Cannot write live frame: " + temporary);
                 fs::rename(temporary, frameFile);

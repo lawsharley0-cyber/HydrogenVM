@@ -197,14 +197,58 @@ std::vector<uint8_t> wrapped(Wrap wrap, const uint8_t* original, const std::vect
     return status == Z_STREAM_END ? out : std::vector<uint8_t>{};
 }
 
+// How large a PNG, JPEG, GIF, BMP or WebP says that it is, without unpacking it: a file of a few kilobytes can ask for
+// gigabytes. Nothing for any other kind.
+struct Size { int width = 0, height = 0; };
+std::optional<Size> sizeSaid(const uint8_t* d, size_t n) {
+    const auto le = [d](size_t at, int bytes) { uint32_t v = 0; for (int i = 0; i < bytes; ++i) v |= uint32_t(d[at + size_t(i)]) << (8 * i); return v; };
+    const auto be = [d](size_t at) { return uint32_t(be16(d + at)) << 16 | uint32_t(be16(d + at + 2)); };
+    // Far more than any picture has, and the same for everything larger: a size is only compared.
+    const auto size = [](uint32_t w, uint32_t h) { return Size{int(std::min(w, 1u << 30)), int(std::min(h, 1u << 30))}; };
+    if (n >= 8 && d[0] == 0x89 && !std::memcmp(d + 1, "PNG", 3)) {
+        // Each header counts, as in decodePng: a second one would have the last word there.
+        std::optional<Size> most;
+        for (size_t at = 8; at + 20 <= n; at += 12 + size_t(be(at))) {
+            if (size_t(be(at)) > n - at) break;
+            if (std::memcmp(d + at + 4, "IHDR", 4)) continue;
+            const Size one = size(be(at + 8), be(at + 12));
+            most = most ? Size{std::max(most->width, one.width), std::max(most->height, one.height)} : one;
+        }
+        return most;
+    }
+    if (n >= 4 && d[0] == 0xFF && d[1] == 0xD8) {
+        for (size_t at = 2; at + 9 <= n;) {
+            if (d[at] != 0xFF) return std::nullopt;
+            const uint8_t kind = d[at + 1];
+            if (kind == 0xFF) { ++at; continue; }   // filling
+            if (kind >= 0xC0 && kind <= 0xCF && kind != 0xC4 && kind != 0xC8 && kind != 0xCC) return size(be16(d + at + 7), be16(d + at + 5));
+            if (kind == 0xD9 || kind == 0xDA) return std::nullopt;
+            at += kind == 0x01 || (kind >= 0xD0 && kind <= 0xD8) ? 2 : 2 + size_t(be16(d + at + 2));
+        }
+        return std::nullopt;
+    }
+    if (n >= 10 && !std::memcmp(d, "GIF8", 4)) return size(le(6, 2), le(8, 2));
+    if (n >= 26 && d[0] == 'B' && d[1] == 'M') {
+        if (le(14, 4) == 12) return size(le(18, 2), le(20, 2));
+        const uint32_t w = le(18, 4), h = le(22, 4);
+        return size(w, h >> 31 ? 0u - h : h);   // a height below zero: the first row comes first
+    }
+    if (n >= 30 && !std::memcmp(d, "RIFF", 4) && !std::memcmp(d + 8, "WEBP", 4)) {
+        if (!std::memcmp(d + 12, "VP8X", 4)) return size(le(24, 3) + 1, le(27, 3) + 1);
+        if (!std::memcmp(d + 12, "VP8L", 4)) return size((le(21, 4) & 0x3FFF) + 1, (le(21, 4) >> 14 & 0x3FFF) + 1);
+        if (!std::memcmp(d + 12, "VP8 ", 4)) return size(le(26, 2) & 0x3FFF, le(28, 2) & 0x3FFF);
+    }
+    return std::nullopt;
+}
+
 // The middle of `width` x `height` pixels of a smaller or larger version of `from`: each is the mean of what lies under it.
-// Where that version ends, nothing is left.
-Image resized(const Image& from, double scale, int width, int height) {
+// Where that version ends, nothing is left. `sx` and `sy`: how much larger it is than `from`.
+Image resized(const Image& from, double sx, double sy, int width, int height) {
     Image out;
     out.width = width; out.height = height;
     out.rgba.resize(size_t(width) * size_t(height) * 4);
     struct Share { int first = 0; std::vector<float> weights; };
-    const auto shares = [scale](int size, int source) {
+    const auto shares = [](int size, int source, double scale) {
         std::vector<Share> all(static_cast<size_t>(size));
         const double step = 1 / scale, origin = (source - size * step) / 2, reach = std::max(step, 1.0);
         for (int i = 0; i < size; ++i) {
@@ -223,7 +267,7 @@ Image resized(const Image& from, double scale, int width, int height) {
         }
         return all;
     };
-    const auto across = shares(width, from.width), down = shares(height, from.height);
+    const auto across = shares(width, from.width, sx), down = shares(height, from.height, sy);
     // Along the rows first, then the columns.
     std::vector<float> rows(size_t(from.height) * size_t(width) * 4);
     for (int y = 0; y < from.height; ++y)
@@ -281,6 +325,8 @@ ImagePtr decodeArt(const uint8_t* data, size_t n) {
         std::vector<uint8_t> plain;
         return unwrapped(wrap, data, n, plain) ? read(plain.data(), plain.size()) : nullptr;
     }
+    const auto said = sizeSaid(data, n);
+    if (!said || said->width > kLongestArt || said->height > kLongestArt) return nullptr;
     ImagePtr image = decodeImage(data, n);
     return image && image->width > 0 && image->height > 0 && image->width <= kLongestArt && image->height <= kLongestArt ? image : nullptr;
 }
@@ -317,7 +363,7 @@ std::vector<uint8_t> encodeLike(const uint8_t* original, size_t n, const Image& 
                 const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
                 const size_t size = size_t(nw) * size_t(nh) * size_t(t->plain->bytes);
                 if (at + size > n) break;
-                if (picture.width * nh == picture.height * nw) write(at, resized(picture, double(nw) / picture.width, nw, nh));
+                write(at, resized(picture, double(nw) / picture.width, double(nh) / picture.height, nw, nh));   // a long one's last versions are narrower than itself
                 at += size;
                 w = nw; h = nh;
             }
@@ -333,7 +379,7 @@ std::vector<uint8_t> encodeLike(const uint8_t* original, size_t n, const Image& 
     if (n >= 3 && original[0] == 0xFF && original[1] == 0xD8) {
         std::function<std::vector<uint8_t>(const Image&)> encoder;
         { std::lock_guard<std::mutex> lk(jpegMu); encoder = jpegEncoder; }
-        const ImagePtr old = decodeImage(original, n);
+        const auto old = sizeSaid(original, n);
         return encoder && old && old->width == picture.width && old->height == picture.height ? encoder(picture) : std::vector<uint8_t>{};
     }
     return {};
@@ -357,7 +403,7 @@ ImagePtr cutOut(const Image& sheet, ArtPlace p) {
 ImagePtr shrunk(const ImagePtr& picture, int longest) {
     if (!picture || longest <= 0 || std::max(picture->width, picture->height) <= longest) return picture;
     const double scale = double(longest) / std::max(picture->width, picture->height);
-    auto out = std::make_shared<Image>(resized(*picture, scale, std::max(1, int(std::lround(picture->width * scale))), std::max(1, int(std::lround(picture->height * scale)))));
+    auto out = std::make_shared<Image>(resized(*picture, scale, scale, std::max(1, int(std::lround(picture->width * scale))), std::max(1, int(std::lround(picture->height * scale)))));
     out->opaque = picture->opaque;
     return out;
 }
@@ -367,7 +413,8 @@ bool putInto(Image& sheet, ArtPlace p, const Image& picture, bool fill) {
         picture.rgba.size() < size_t(picture.width) * size_t(picture.height) * 4) return false;
     const int w = p.turn ? p.h : p.w, h = p.turn ? p.w : p.h;
     const double sx = double(w) / picture.width, sy = double(h) / picture.height;
-    const Image upright = resized(picture, fill ? std::max(sx, sy) : std::min(sx, sy), w, h);
+    const double scale = fill ? std::max(sx, sy) : std::min(sx, sy);
+    const Image upright = resized(picture, scale, scale, w, h);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) std::memcpy(&sheet.rgba[onPlace(sheet, p, x, y)], &upright.rgba[(size_t(y) * size_t(w) + size_t(x)) * 4], 4);
     // A picture that had no holes gets none: a game may not expect them.

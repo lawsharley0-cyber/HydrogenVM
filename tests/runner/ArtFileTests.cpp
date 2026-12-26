@@ -134,8 +134,54 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         newer[44] = 2;
         const Bytes dark = encodeLike(newer.data(), newer.size(), filled(2, 2, [](int, int) { return Rgba{0, 0, 0, 255}; }));
         check(dark.size() == newer.size() && dark[68] == 0 && dark[71] == 255, "in files of version 3 too");
+        // 8 x 4, then 4 x 2, 2 x 1 and 1 x 1: the last one has another shape than the picture.
+        const Bytes wide = pvr2(8, 4, 0x115, Bytes((32 + 8 + 2 + 1) * 3, 255), 3);
+        const Bytes sides = encodeLike(wide.data(), wide.size(), filled(8, 4, [](int x, int) { return x < 4 ? Rgba{0, 0, 0, 255} : Rgba{200, 0, 0, 255}; }));
+        const auto red = [&](size_t pixel) { return sides.size() == wide.size() ? int(sides[52 + pixel * 3]) : -1; };
+        check(red(32) == 0 && red(35) == 200 && red(40) <= 25 && red(41) >= 175 && red(42) > 60 && red(42) < 140, "every version of a wide texture is made from the new picture");
         const Bytes cut(file.begin(), file.end() - 4);
         check(encodeLike(cut.data(), cut.size(), filled(4, 4, [](int, int) { return Rgba{0, 0, 255, 255}; })).size() == cut.size(), "missing smaller versions are no harm");
+    }
+    // ---- What a file says about its size is believed before anything is unpacked.
+    {
+        int asked = 0;
+        setPlatformImageDecoder([&asked](const uint8_t*, size_t) { ++asked; auto p = std::make_shared<Image>(); p->width = p->height = 1; p->rgba.assign(4, 255); return p; });
+        const auto be = [](Bytes& b, uint32_t v, int bytes = 4) { for (int i = bytes - 1; i >= 0; --i) b.push_back(uint8_t(v >> (8 * i))); };
+        const auto text = [](const char* t) { return Bytes(t, t + std::strlen(t)); };
+        const auto jpeg = [&](uint32_t w, uint32_t h) {
+            Bytes b{0xFF, 0xD8, 0xFF, 0xE1, 0, 6, 0xFF, 0xC0, 9, 9, 0xFF, 0xFF, 0xC2, 0, 11, 8};   // a preview's header inside another piece doesn't count
+            be(b, h, 2); be(b, w, 2);
+            b.insert(b.end(), {1, 1, 0x11, 0});
+            return b;
+        };
+        const auto gif = [&](uint32_t w, uint32_t h) { Bytes b = text("GIF89a"); le(b, w, 2); le(b, h, 2); b.resize(40); return b; };
+        const auto bmp = [&](int w, int h) { Bytes b = text("BM"); b.resize(14); le(b, 40); le(b, uint32_t(w)); le(b, uint32_t(h)); b.resize(60); return b; };
+        const auto webp = [&](const char* kind, uint32_t w, uint32_t h) {
+            Bytes b = text("RIFF....WEBP");
+            const Bytes k = text(kind);
+            b.insert(b.end(), k.begin(), k.end()); le(b, 10);
+            if (k[3] == 'X') { le(b, 0); le(b, w - 1, 3); le(b, h - 1, 3); }
+            else if (k[3] == 'L') { b.push_back(0x2F); le(b, (w - 1) | (h - 1) << 14); }
+            else { b.insert(b.end(), {0, 0, 0, 0x9D, 1, 0x2A}); le(b, w, 2); le(b, h, 2); }
+            b.resize(40);
+            return b;
+        };
+        for (const Bytes& b : {jpeg(4096, 16), gif(16, 4096), bmp(4096, -16), webp("VP8X", 4096, 16), webp("VP8L", 16, 4096), webp("VP8 ", 4096, 16)}) read(b);
+        check(asked == 6, "a picture as large as a game's can be is unpacked, of every kind");
+        asked = 0;
+        for (const Bytes& b : {jpeg(4097, 16), jpeg(16, 65535), gif(16, 4097), bmp(16, -4097), bmp(1 << 29, 16), webp("VP8X", 16777216, 16), webp("VP8L", 16, 4097), webp("VP8 ", 16383, 16), text("II*.........................")}) read(b);
+        check(asked == 0, "a larger one, or one that says nothing, isn't even started on");
+        // A PNG of a few hundred bytes that would need 2 GB, also behind a first header that is modest.
+        Bytes png = encodePng(filled(2, 2, [](int, int) { return Rgba{1, 2, 3, 255}; }));
+        check(read(png) != nullptr, "a small PNG");
+        Bytes twice = png;
+        Bytes head(png.begin() + 8, png.begin() + 33);
+        for (size_t i : {8u, 12u}) { head[i] = 0; head[i + 1] = 0; head[i + 2] = 0x40; head[i + 3] = 0; }
+        twice.insert(twice.begin() + 33, head.begin(), head.end());
+        std::copy(head.begin(), head.end(), png.begin() + 8);
+        asked = 0;
+        check(!read(png) && !read(twice) && asked == 0, "a PNG that says it is 16384 x 16384 isn't unpacked");
+        setPlatformImageDecoder({});
     }
     // ---- Compressed textures are read, and never written.
     {
