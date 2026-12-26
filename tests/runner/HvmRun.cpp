@@ -236,7 +236,7 @@ int hvmRunMain(int argc, char** argv) {
         // iOS can move an app's data container to a new path (reinstalls, updates): reach the
         // home through a fresh alias each run and drop the old ones, so anything that stored an
         // absolute path from an earlier run points nowhere, as it would on the phone.
-        const fs::path real = fs::weakly_canonical(home.empty() ? fs::temp_directory_path() / "hvm-apps" : fs::path(home));
+        const fs::path real = fs::weakly_canonical(fs::absolute(home.empty() ? fs::temp_directory_path() / "hvm-apps" : fs::path(home)));   // a link to a relative path would lead nowhere
         std::error_code ec;
         fs::create_directories(real, ec);
         const fs::path aliases = fs::temp_directory_path() / "hvm-phone-containers";

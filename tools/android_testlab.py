@@ -211,7 +211,7 @@ def run_java_check(work: Path, timeout: int, source: str, label: str) -> dict:
              str(ROOT / "src/runtime/android/dex/CoreRandom.cpp"),
              str(ROOT / "src/runtime/android/dex/CoreRegex.cpp"), *extra_sources,
              str(ROOT / "src/runtime/android/dex/Interpreter.cpp"), str(ROOT / "src/runtime/android/dex/Heap.cpp"),
-             str(ROOT / "src/runtime/android/dex/Machine.cpp"), *extra_flags,
+             str(ROOT / "src/runtime/android/dex/Machine.cpp"), str(ROOT / "src/runtime/GuestClock.cpp"), *extra_flags,
              "-o", str(executable)], capture_output=True, text=True, timeout=timeout,
         )
         run = subprocess.run([str(executable), str(fixtures)], capture_output=True, text=True,
