@@ -157,6 +157,11 @@ final class PlayerUITests: XCTestCase {
         choose("Off")
         app.buttons["hud-minimize"].tap()
         XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+
+        // The next walk begins as this one did: nothing is left of what was chosen here.
+        _ = open()
+        choose("Holds")
+        XCTAssertTrue(app.buttons["player-finger-cancel"].waitForExistence(timeout: 5))
     }
 
     @MainActor
