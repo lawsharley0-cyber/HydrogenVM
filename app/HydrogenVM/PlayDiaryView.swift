@@ -140,15 +140,18 @@ private struct DayBar: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            VStack(spacing: 3) {
-                Spacer(minLength: 0)
-                if isShown { Text(PlayDiary.text(day.seconds)).font(.caption.weight(.semibold)).foregroundStyle(Gloss.ink).fixedSize() }
-                UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
-                    .fill(Gloss.link)
-                    .frame(width: 22, height: day.seconds > 0 ? max(Self.height * part, 3) : 0)
-            }
-            .frame(height: Self.height + 20)
-            .frame(maxWidth: .infinity)
+            UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
+                .fill(Gloss.link)
+                .frame(width: 22, height: day.seconds > 0 ? max(Self.height * part, 3) : 0)
+                .overlay(alignment: .top) {
+                    // Above the bar, and wider than it: the days stay the same distance apart.
+                    if isShown {
+                        Text(PlayDiary.text(day.seconds)).font(.caption.weight(.semibold)).foregroundStyle(Gloss.ink).fixedSize()
+                            .alignmentGuide(.top) { $0[.bottom] + 3 }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.height + 20, alignment: .bottom)
             .overlay(alignment: .bottom) { Rectangle().fill(Gloss.rowRule).frame(height: 1) }
             Text(day.date.formatted(.dateTime.weekday(.abbreviated))).font(.caption2).foregroundStyle(Gloss.inkSoft)
         }
@@ -201,8 +204,8 @@ private struct YearCard: View {
 
     private func fact(_ number: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(number).font(.system(size: 20, weight: .bold))
-            Text(text).font(.system(size: 12)).opacity(0.8)
+            Text(number).font(.system(size: 20, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(text).font(.system(size: 12)).opacity(0.8).lineLimit(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

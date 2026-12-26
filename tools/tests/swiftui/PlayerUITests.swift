@@ -123,6 +123,7 @@ final class PlayerUITests: XCTestCase {
         }
         choose("Holds")
         XCTAssertTrue(app.buttons["player-finger-cancel"].waitForExistence(timeout: 5), "It asks for the spot.")
+        XCTAssertTrue(app.buttons["player-finger-cancel"].isHittable, "Nothing lies over the way out.")
         keepPicture(of: app, "Where the finger helps")
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(button.waitForExistence(timeout: 5))
@@ -167,7 +168,7 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
         wait(app.staticTexts["probe-lifecycle"], label: "paused")
         func size() -> CGSize {
-            let numbers = (photo.value as? String ?? "").split(separator: " ").compactMap { Double($0) }
+            let numbers = (photo.value as? String ?? "").split(separator: " ").compactMap { Double($0.filter(\.isNumber)) }   // "960 by 1,440 pixels"
             return numbers.count == 2 ? CGSize(width: numbers[0], height: numbers[1]) : .zero
         }
         func comes(to wanted: CGSize) -> Bool {

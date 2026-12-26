@@ -1294,7 +1294,7 @@ struct RunView: View {
         }
         .animation(.easeOut(duration: 0.3), value: model.trophies.first?.id)
         .overlay(alignment: .topTrailing) {
-            if (showDebugOverlay || overlay.visible) && model.photo == nil {
+            if (showDebugOverlay || overlay.visible) && model.photo == nil && !choosingSpot {
                 floatingHUDPill
                     .padding(.horizontal, 16)
                     .padding(.top, 16)
@@ -1444,7 +1444,7 @@ struct RunView: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("player-virtual-screen-record")
                 Text("Mark a game Broken and it goes back to the normal screen.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(Self.noteInk)
             }
         }
     }
@@ -1499,8 +1499,10 @@ struct RunView: View {
         }
     }
 
+    /// Not .secondary: on this glass that takes the colors of the game behind it, down to not being there at all.
+    private static let noteInk = Color.white.opacity(0.85)
     private func note(_ text: String) -> some View {
-        Text(text).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(.caption2).foregroundStyle(Self.noteInk).fixedSize(horizontal: false, vertical: true)
     }
 
     private var controllerControls: some View {
@@ -1551,7 +1553,7 @@ struct RunView: View {
                     Text("Allow internet for this game (next launch)")
                         .font(.caption)
                     Text("Lets it reach its own servers, e.g. to download levels.")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(Self.noteInk)
                 }
             }
             .accessibilityIdentifier("player-allow-internet")
@@ -1561,7 +1563,7 @@ struct RunView: View {
                     Text("Unlock frame rate (experimental, next launch)")
                         .font(.caption)
                     Text("Runs games capped at 30 fps at 60. A game that counts frames instead of time may run too fast.")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(Self.noteInk)
                 }
             }
             .accessibilityIdentifier("player-unlock-frame-rate")
@@ -1577,7 +1579,7 @@ struct RunView: View {
                     Text("Higher resolution (next launch)")
                         .font(.caption)
                     Text("Draws the game's 3D at up to 3x the pixels. Needs GPU rendering.")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(Self.noteInk)
                 }
             }
             .accessibilityIdentifier("player-higher-resolution")
@@ -1618,7 +1620,7 @@ struct RunView: View {
             }
             if effectiveScaleMode.extendsBars {
                 Text("The bars show a blurred, dimmed copy of the frame.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(Self.noteInk)
             }
 
             Picker("Interpolation", selection: $filterSetting) {
@@ -1635,7 +1637,7 @@ struct RunView: View {
     @ViewBuilder private var soundLevels: some View {
         if model.mixesItsSound {
             Text("This game mixes its sound by itself, so its music and effects can't be set apart.")
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.caption2).foregroundStyle(Self.noteInk)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             VStack(spacing: 2) {
@@ -1643,7 +1645,7 @@ struct RunView: View {
                 level("burst", "Effects", Binding { model.effectLevel } set: { model.setEffectLevel($0) })
                 if model.otherMusicPlays {
                     Text("You're listening to something else, so the game's own music is silent.")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(Self.noteInk)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -1786,7 +1788,8 @@ struct RunView: View {
                     // It scrolls when the screen isn't high enough.
                     ViewThatFits(in: .vertical) {
                         pageControls
-                        ScrollView(.vertical, showsIndicators: true) { pageControls }
+                        // A switch is a little wider than its row, and a scroll view cuts that off.
+                        ScrollView(.vertical, showsIndicators: true) { pageControls.padding(.horizontal, 4) }.padding(.horizontal, -4)
                     }
 
                     if savesClips && model.clips.state != .off { SaveThatButton(clips: model.clips) }
