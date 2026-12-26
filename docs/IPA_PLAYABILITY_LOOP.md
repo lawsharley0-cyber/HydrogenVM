@@ -80,6 +80,10 @@ results.
   `iPhone5,2`). Use it when a title's own device table predates the default
   — a March 2012 build may treat `iPhone5,2` as unknown and present the
   wrong scale, while `iPhone4,1` matches a 3.5-inch retina phone of that era.
+- `--numbers "8:find=600;12:find=0;13:change=9999;20:hold;30:back"` changes a number that the game shows, as "Change a
+  number" does in the app: seconds after launch, then what to do. The game is paused for each step, and a `[numbers]` line
+  says how many places are left and how long it took. `find=12500~100` is for a screen that says 12.5K, and `again` starts
+  another search. Change the number in the game between two searches, with `--tap`.
 - `--input-file FILE` reads typed text and keys while the game runs. Use
   `tools/bench/input_feed.py FILE 34:type:Lawson 37:backspace 38:return &`.
   The run log prints `Keyboard: shown/hidden` when a game asks for a keyboard.

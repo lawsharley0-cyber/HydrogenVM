@@ -561,17 +561,24 @@ void NumberFinder::countHeld() {
 void NumberFinder::keep() {
     std::unique_lock lk(mu_, std::try_to_lock);
     if (!lk) return;   // another of the game's threads shows a picture at the same time
-    Ctx x{p_, p_.currentThread().cpu, p_.mem()};
+    GuestThread& thread = p_.currentThread();
+    Ctx x{p_, thread.cpu, p_.mem()};
+    // The game's lists and number objects have no lock: the main thread may be changing one right now.
+    const bool alone = &thread == &p_.mainThread();
     for (Found& f : found_) {
         if (!f.held) continue;
         size_t alive = 0;
         for (const Place& at : f.places) {
+            if (!alone && (at.kind == kStore || at.kind == kObject)) { ++alive; continue; }
             if (at.kind != kStore && blockOf(at.addr) != at.block) continue;
             const auto v = read(x, at, f.scale);
             if (!v) continue;
             ++alive;
             // A game adds to a number, or takes something off. What is a hundred times as much is no longer that number.
-            if (*v != f.value && std::abs(*v) <= std::abs(f.value) * 100 + 1000) write(x, at, f.scale, f.value);
+            // And a place may keep fewer digits than the player typed.
+            const double off = std::abs(*v - f.value);
+            const bool same = off < 0.5 && off <= 1e-7 * std::max(1.0, std::abs(f.value));
+            if (!same && std::abs(*v) <= std::abs(f.value) * 100 + 1000) write(x, at, f.scale, f.value);
         }
         if (alive) continue;
         f.held = false;

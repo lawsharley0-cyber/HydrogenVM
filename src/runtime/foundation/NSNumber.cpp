@@ -1,6 +1,7 @@
 // HydrogenVM — NSValue, NSNumber, CFBoolean.
 #include <algorithm>
 #include <limits>
+#include <map>
 #include "Foundation.hpp"
 #include "runtime/NumberFinder.hpp"
 #include <cmath>
@@ -31,6 +32,7 @@ struct Numbers {
     explicit Numbers(Process&) {}
     Class nsValue = 0, nsNumber = 0, cfNumber = 0, cfBoolean = 0, concreteValue = 0;
     id yes = 0, no = 0;
+    std::map<std::pair<char, double>, id> given;   // see anotherNumber(). They never change, so each is made once
 };
 Numbers& N(Ctx& x) { return x.proc.service<Numbers>(); }
 
@@ -248,8 +250,9 @@ std::optional<double> plainNumber(Ctx& x, id n, bool& whole) {
 }
 id anotherNumber(Ctx& x, id like, double v) {
     const NumberData* d = nd(x, like);
-    const id n = newNumber(x, d ? d->type : 'd', std::llround(v), v, true);
-    rt(x).makeImmortal(n);
+    const char type = d ? d->type : 'd';
+    id& n = N(x).given[{type, v}];
+    if (!n) rt(x).makeImmortal(n = newNumber(x, type, std::llround(v), v, true));
     return n;
 }
 

@@ -245,7 +245,7 @@ struct NumberPage: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Numbers you changed").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
             ForEach(hunter.numbers) { row($0) }
-            if hunter.numbers.contains(where: { !$0.isLost }) { small("The lock keeps a number as it is, whatever happens in the game.") }
+            if hunter.numbers.contains(where: { !$0.isLost }) { small("The lock keeps a number as it is, whatever happens in the game. The screen may show that one step later.") }
         }
     }
 

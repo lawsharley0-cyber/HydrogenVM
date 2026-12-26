@@ -393,6 +393,27 @@ void javaGames(const Check& check) {
     std::ifstream file(g.home / "Library/shared_prefs/game.prefs");
     const std::string text((std::istreambuf_iterator<char>(file)), {});
     check(gems.places == 1 && kept == 900 && text.find("gems\t900") != std::string::npos, "numbers: an Android game's preferences, and their file");
+
+    // Held, and with more digits than the file has: that is no reason to write the file with every picture.
+    const auto run = [&](float meters) {
+        const uint32_t editor = uint32_t(call(kPrefs.c_str(), "edit", "()Landroid/content/SharedPreferences$Editor;", prefs, {}));
+        call(kEditor.c_str(), "putFloat", "(Ljava/lang/String;F)Landroid/content/SharedPreferences$Editor;", editor, {Android::JValue(j.newString("meters")), Android::JValue(std::bit_cast<uint32_t>(meters))});
+        call(kEditor.c_str(), "commit", "()Z", editor, {});
+    };
+    const auto meters = [&] { return std::bit_cast<float>(uint32_t(call(kPrefs.c_str(), "getFloat", "(Ljava/lang/String;F)F", prefs, {Android::JValue(j.newString("meters")), 0}))); };
+    run(812.25f);
+    g.p.numbers().startOver();
+    g.find(812);
+    run(640.5f);
+    g.find(640);
+    const int id = g.change(1000).id;
+    g.paused([&] { g.p.numbers().hold(id, true); return g.p.numbers().set(id, 123456.789012); });
+    fs::remove(g.home / "Library/shared_prefs/game.prefs");
+    g.p.noteTick();
+    const bool quiet = !fs::exists(g.home / "Library/shared_prefs/game.prefs") && meters() == 123456.789012f;
+    run(5);
+    g.p.noteTick();
+    check(id && quiet && meters() == 123456.789012f, "numbers: a held one is written only when it changes");
 }
 
 // ---------------------------------------------------------------------------- the player ---
@@ -452,6 +473,37 @@ void keepsOneThere(const Check& check) {
     check(told && g.p.numbers().used(), "numbers: the log says that the player changed something");
 }
 
+// A number object that is held: the game puts another one there with every change.
+void keepsObjects(const Check& check) {
+    Game g("holdobjects");
+    const uint32_t bag = g.send(g.send(g.r.getClass("NSMutableDictionary"), "alloc"), "init"), key = g.string("energy");
+    const auto say = [&](int v) { g.send(bag, "setObject:forKey:", {g.number(v), key}); };
+    say(5120);
+    g.find(5120);
+    say(5119);
+    g.find(5119);
+    const int id = g.change(7000).id;
+    g.paused([&] { return g.p.numbers().hold(id, true); });
+    std::vector<uint32_t> objects;
+    bool kept = true;
+    for (int hit = 1; hit < 5; ++hit) {
+        say(7000 - hit);
+        g.p.noteTick();
+        objects.push_back(g.send(bag, "objectForKey:", {key}));
+        kept &= g.intOf(objects.back()) == 7000;
+    }
+    check(kept && std::all_of(objects.begin(), objects.end(), [&](uint32_t o) { return o == objects[0]; }), "numbers: one object is enough for a number that is held");
+    // The game's lists belong to its main thread. Another one that shows a picture meanwhile leaves them alone.
+    say(6000);
+    const uint32_t shows = g.p.registerHostFunction("numbers_shows_a_picture", [](Ctx& x) { x.proc.noteShown(); });
+    const uint32_t thread = g.p.startThread(shows, 0, 64u << 10, false);
+    uint32_t returned = 0;
+    g.p.joinThread(thread, &returned);
+    const int then = g.intOf(g.send(bag, "objectForKey:", {key}));
+    g.p.noteTick();
+    check(then == 6000 && g.intOf(g.send(bag, "objectForKey:", {key})) == 7000, "numbers: only the main thread looks into the game's lists");
+}
+
 void onlyWhilePaused(const Check& check) {
     Game g("paused");
     g.put<int32_t>(g.block(), 1234);
@@ -502,6 +554,7 @@ int runNumberTests(const Check& check) {
     objectsAndSettings(check);
     javaGames(check);
     keepsOneThere(check);
+    keepsObjects(check);
     onlyWhilePaused(check);
     inARecording(check);
     return 0;
