@@ -618,7 +618,8 @@ int hvmRunMain(int argc, char** argv) {
                     if (ev.l.background) proc.enterBackground(); else proc.enterForeground();
                 } else if (ev.type == TimelineEvent::Number) {
                     auto& numbers = proc.numbers();
-                    proc.enterBackground();
+                    const bool ran = !proc.backgroundRequested();   // or --lifecycle has it in the background, and brings it back
+                    if (ran) proc.enterBackground();
                     if (ev.n.what == "again") numbers.startOver();
                     const auto from = steady_clock::now();
                     const auto known = numbers.list();   // waits until the game has come to rest
@@ -626,13 +627,13 @@ int hvmRunMain(int argc, char** argv) {
                     const int last = known.empty() ? 0 : known.back().id;
                     const auto r = ev.n.what == "find" ? numbers.find({ev.n.value, ev.n.off}) : ev.n.what == "change" ? numbers.change(ev.n.value)
                                  : ev.n.what == "hold" ? numbers.hold(last, true) : ev.n.what == "back" ? numbers.putBack(last) : Runtime::NumberFinder::Result{Runtime::NumberFinder::Answer::Done};
-                    static const char* const answers[] = {"done", "none", "everywhere", "too big", "not with the internet", "not now"};
+                    static const char* const answers[] = {"done", "none", "everywhere", "too big", "not with the internet", "not now", "partly"};
                     std::fprintf(stderr, "[numbers] %.1f s: %s %.10g: %s, %zu places (%.0f ms after a pause of %.0f ms)\n", ev.n.at, ev.n.what.c_str(), ev.n.value,
                                  answers[int(r.answer)], r.places, duration<double, std::milli>(steady_clock::now() - rested).count(), duration<double, std::milli>(rested - from).count());
                     for (const auto& k : numbers.list()) {
                         std::fprintf(stderr, "[numbers]   number %d is %.10g%s, was %.10g, in %zu places%s\n", k.id, k.value, k.lost ? " (gone)" : "", k.before, k.places, k.held ? ", held" : "");
                     }
-                    proc.enterForeground();
+                    if (ran) proc.enterForeground();
                 }
             }
             if (runFor > 0) {

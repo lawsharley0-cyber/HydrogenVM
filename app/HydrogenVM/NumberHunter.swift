@@ -58,14 +58,16 @@ final class NumberHunter {
         if let spot = NumberSpot.at(point, in: spots) { return choose(spot) }
         guard let picture, !isReading else { return }
         isReading = true
+        let (step, typed) = (hunt.step, pad)
         reading = Task {
             let part = CGRect(x: point.x - 0.15, y: point.y - 0.06, width: 0.3, height: 0.12).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
             let found = await NumberReader.read(picture, part: part)
             guard !Task.isCancelled else { return }
             isReading = false
-            guard let spot = NumberSpot.at(point, in: found) else { missedAt += 1; return }
+            let isMeant = hunt.step == step && pad == typed   // the player went on meanwhile: that counts more
+            guard let spot = NumberSpot.at(point, in: found) else { if isMeant { missedAt += 1 }; return }
             spots.append(spot)
-            choose(spot)
+            if isMeant { choose(spot) }
         }
     }
     private func choose(_ spot: NumberSpot) {
@@ -139,12 +141,14 @@ final class NumberHunter {
         _ = await ask { session.holdNumber(id, on: on, then: $0) }
         await refresh()
     }
+    /// true: nothing of the change is left.
     @discardableResult func putBack(_ id: Int) async -> Bool {
         guard let session, !isBusy else { return false }
         let answer = await ask { session.putNumberBack(id, then: $0) }
         guard self.session === session else { return false }
+        hunt.putBack(name(id), answer)
         await refresh()
-        return answer.kind == .done || answer.kind == .nothing   // what is gone needs nothing more
+        return answer.isUndone
     }
     func forget(_ id: Int) {
         session?.forgetNumber(id)
@@ -166,6 +170,7 @@ final class NumberHunter {
             guard let at = numbers.firstIndex(where: { $0.id == one.id }) else { continue }
             numbers[at].isKept = one.isKept
             numbers[at].isLost = one.isLost
+            numbers[at].before = one.before
             if !one.isLost { numbers[at].value = one.value }
         }
     }
@@ -190,6 +195,7 @@ private extension NumberAnswer.Kind {
         case .tooBig: self = .tooBig
         case .internet: self = .internet
         case .notNow: self = .notNow
+        case .partly: self = .partly
         @unknown default: self = .notNow
         }
     }

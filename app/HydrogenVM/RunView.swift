@@ -322,8 +322,8 @@ final class RunModel {
         guard !activity.userPaused else { return showNumbers() }
         opensNumbers = true
         moment = nil
-        takePicture(asPhoto: true) { [weak self] in
-            guard let self else { return }
+        takePicture(asPhoto: true) { [weak self, weak game = session] in
+            guard let self, self.session === game else { return }   // another try of the game began meanwhile
             if self.running, !self.closing { self.showNumbers() }
             self.opensNumbers = false
         }
@@ -429,6 +429,7 @@ final class RunModel {
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
                            homePath: save.home.path(percentEncoded: false))
         numbers.reset(for: s)
+        opensNumbers = false
         activeMods = modded?.mods ?? []
         if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
         else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }

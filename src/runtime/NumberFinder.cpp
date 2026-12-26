@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <unordered_map>
@@ -67,6 +69,16 @@ using Pair = std::array<uint32_t, 2>;   // a key, and a number mixed with it
 
 } // namespace
 
+std::string NumberStore::text(double value, bool whole) {
+    char text[40];
+    if (whole) std::snprintf(text, sizeof text, "%.0f", value);
+    else for (int digits = 15; digits <= 17; ++digits) {
+        std::snprintf(text, sizeof text, "%.*g", digits, value);
+        if (std::strtod(text, nullptr) == value) break;
+    }
+    return text;
+}
+
 const char* NumberFinder::kindName(Kind k) {
     switch (k) {
         case kInt64: return "int64";
@@ -85,7 +97,9 @@ const char* NumberFinder::kindName(Kind k) {
 NumberFinder::Range NumberFinder::rangeOf(Shown shown) const {
     Range r;
     const double value = shown.value * scale_, step = shown.step * scale_;
-    if (step > 1.0001) {   // 12.5K: anything between 12.4K and 12.6K
+    if (std::abs(value) + step > 9e18) {
+        // No whole number of the game goes that far.
+    } else if (step > 1.0001) {   // 12.5K: anything between 12.4K and 12.6K
         r.ints = true;
         r.lo = int64_t(std::floor(value - step)) + 1;
         r.hi = int64_t(std::ceil(value + step)) - 1;
@@ -266,9 +280,8 @@ std::vector<NumberFinder::Place> NumberFinder::places(Ctx& x) const {
             Place at;
             at.kind = Kind(k);
             at.addr = addr;
-            at.block = blockOf(addr);
             at.before = seen_;
-            all.push_back(std::move(at));
+            if (settle(at)) all.push_back(std::move(at));
         }
     }
     // As long as the number was the same each time, much of what has it does so by chance. Of that, a small number or two that
@@ -286,30 +299,55 @@ std::vector<NumberFinder::Place> NumberFinder::places(Ctx& x) const {
 
 // ---------------------------------------------------------------------------- one place ---
 
-// Memory that a game gives back gets another use. The start of a piece tells most of them apart: for an object it is the
-// address of its class or of its functions, and never changes.
-NumberFinder::Block NumberFinder::blockOf(uint32_t addr) const {
-    Block b;
-    if (!p_.heap().block(addr, b.start, b.size)) return {};
+uint32_t NumberFinder::widthOf(Kind k) {
+    switch (k) {
+        case kInt8: return 1;
+        case kInt16: return 2;
+        case kInt64: case kDouble: case kHiddenInt: case kHiddenFloat: return 8;
+        default: return 4;
+    }
+}
+// Memory that a game gives back gets another use, and the heap knows when that happened (Heap::track). A game that hands out
+// parts of its own large pieces doesn't tell anyone. But an object begins with the address of its class or of its functions,
+// and that never changes.
+uint32_t NumberFinder::headOf(uint32_t block, uint32_t addr) const {
     uint32_t head = 0, first = 0;
-    if (b.start / 4 == addr / 4 || b.size < 4 || !p_.mem().copyOut(b.start, &head, 4, Memory::kProtRead)) return b;
-    if (head % 4 == 0 && !p_.heap().owns(head) && p_.mem().copyOut(head, &first, 4, Memory::kProtRead) && first >= GuestArena::kGuestPageSize && p_.mem().isMapped(first)) b.head = head;
-    return b;
+    if (block / 4 == addr / 4 || !p_.mem().copyOut(block, &head, 4, Memory::kProtRead)) return 0;
+    const bool points = head % 4 == 0 && !p_.heap().owns(head) && p_.mem().copyOut(head, &first, 4, Memory::kProtRead) &&
+                        first >= GuestArena::kGuestPageSize && p_.mem().isMapped(first);
+    return points ? head : 0;
+}
+bool NumberFinder::settle(Place& place) const {
+    if (place.kind == kStore || !p_.heap().owns(place.addr)) return true;   // the game's variables and stacks stay
+    place.number = p_.heap().track(place.addr, widthOf(place.kind), place.block);
+    if (!place.number) return false;
+    place.head = headOf(place.block, place.addr);
+    return true;
+}
+bool NumberFinder::isThere(const Place& place) const {
+    if (place.kind == kStore || !p_.heap().owns(place.addr)) return true;
+    return p_.heap().tracks(place.block, place.number) && headOf(place.block, place.addr) == place.head;
+}
+
+// 200 in a byte could also be -56. Where the player saw more than half of what has room, there is no sign. Below zero there is
+// one, and it's the player who put it there.
+bool NumberFinder::hasSign(const Place& place, double scale) {
+    const double half = place.kind == kInt64 ? 9.2e18 : place.kind == kInt32 ? INT32_MAX : place.kind == kInt16 ? INT16_MAX : INT8_MAX;
+    return place.minus || place.before * scale <= half;
 }
 
 std::optional<double> NumberFinder::read(Ctx& x, const Place& place, double scale) const {
     if (place.kind == kStore) {
-        const auto v = stores_[place.store].at(x, place.spot, std::nullopt);
+        const auto v = stores_[place.store].at(x, place.spot, NumberStore::Do::Read, 0);
         return v ? std::optional(place.spot.whole ? *v / scale : *v) : std::nullopt;
     }
     const auto as = [&]<class T>(T) -> std::optional<T> {
         T v;
         return p_.mem().copyOut(place.addr, &v, sizeof v, Memory::kProtWrite) ? std::optional(v) : std::nullopt;
     };
-    // 200 in a byte could also be -56. It has the sign that the player saw.
     const auto whole = [&]<class U>(U) {
         const auto v = as(U{});
-        return v ? std::optional((place.before < 0 ? double(std::make_signed_t<U>(*v)) : double(*v)) / scale) : std::nullopt;
+        return v ? std::optional((hasSign(place, scale) ? double(std::make_signed_t<U>(*v)) : double(*v)) / scale) : std::nullopt;
     };
     switch (place.kind) {
         case kInt64: return whole(uint64_t{});
@@ -341,20 +379,25 @@ double NumberFinder::most(const std::vector<Place>& places, double scale) {
     return largest;
 }
 double NumberFinder::most(const Place& place, double scale) {
+    // More digits than a fraction keeps exactly, and room for all of them.
+    const double huge = std::min(1e15, std::floor(9e18 / scale));
     switch (place.kind) {
         case kStore: case kObject:
-            if ((place.kind == kStore && !place.spot.whole) || std::abs(place.before) * scale > INT32_MAX) return 1e15;
+            if (place.kind == kStore && place.spot.most > 0) return std::floor(place.spot.most / (place.spot.whole ? scale : 1));
+            if (place.kind == kStore && !place.spot.whole) return 1e15;
+            if (std::abs(place.before) * scale > INT32_MAX) return huge;
             [[fallthrough]];   // most of what a 32-bit game does with a whole number has 32 bits
         case kInt32: case kHiddenInt: return std::floor(INT32_MAX / scale);
         // A place that had more than half already has no sign.
         case kInt16: return std::floor((place.before * scale > INT16_MAX ? UINT16_MAX : INT16_MAX) / scale);
         case kInt8: return std::floor((place.before * scale > INT8_MAX ? UINT8_MAX : INT8_MAX) / scale);
-        default: return 1e15;   // more digits than a fraction keeps exactly
+        case kInt64: return huge;
+        default: return 1e15;
     }
 }
 
-bool NumberFinder::write(Ctx& x, const Place& place, double scale, double value) const {
-    value = std::clamp(value, -most(place, scale), most(place, scale));
+bool NumberFinder::write(Ctx& x, const Place& place, double scale, double value, bool back) const {
+    if (!back) value = std::clamp(value, -most(place, scale), most(place, scale));
     const int64_t whole = std::llround(value * scale);
     uint32_t fault = 0;
     const auto put = [&](auto v) { return p_.mem().copyInWritable(place.addr, &v, sizeof v, fault); };
@@ -378,11 +421,11 @@ bool NumberFinder::write(Ctx& x, const Place& place, double scale, double value)
             bool isWhole = false;
             if (!p_.mem().copyOut(place.addr, &object, 4, Memory::kProtWrite) || !objects_.value(x, object, isWhole)) return false;
             // Others may have the same object for a number of their own, so it stays as it is. The game lets go of the new one
-            // in its place: both are kept alive.
+            // in its place: both stay alive.
             const uint32_t other = objects_.another(x, object, isWhole ? double(whole) : value);
             return other && put(other);
         }
-        case kStore: return stores_[place.store].at(x, place.spot, place.spot.whole ? double(whole) : value).has_value();
+        case kStore: return stores_[place.store].at(x, place.spot, back ? NumberStore::Do::PutBack : NumberStore::Do::Write, place.spot.whole ? double(whole) : value).has_value();
         default: return false;
     }
 }
@@ -416,20 +459,25 @@ NumberFinder::Result NumberFinder::find(Shown shown) {
         const bool moved = !first && seen_ != shown.value;
         auto hits = hits_;
         auto spots = spots_;
+        const double seen = seen_;
+        const bool movedBefore = moved_;
         if (!first) narrow(x, range, moved);
         searchStores(x, range, first, moved);
-        if (!count()) {   // a slip of the finger, more often than not: what was found before stays
-            if (first) hits_ = {}, spots_.clear();
-            else hits_ = std::move(hits), spots_ = std::move(spots);
-            return {Answer::None, count()};
-        }
         moved_ = !first && (moved_ || moved);
-        searching_ = true;
         seen_ = shown.value;
         const size_t n = count();
-        if (n > kFewPlaces) return {Answer::Done, n};
-        const auto left = places(x);
-        return {left.empty() ? Answer::None : Answer::Done, left.size(), most(left, scale_)};
+        auto few = n <= kFewPlaces ? places(x) : std::vector<Place>{};
+        if (n <= kFewPlaces && few.empty()) {   // a slip of the finger, more often than not: what was found before stays
+            if (first) hits_ = {}, spots_.clear();
+            else hits_ = std::move(hits), spots_ = std::move(spots);
+            seen_ = seen;
+            moved_ = movedBefore;
+            return {Answer::None, count()};
+        }
+        searching_ = true;
+        few_ = std::move(few);
+        if (few_.empty()) return {Answer::Done, n};
+        return {Answer::Done, few_.size(), most(few_, scale_)};
     });
 }
 
@@ -442,6 +490,7 @@ void NumberFinder::startOver() {
     std::lock_guard lk(mu_);
     hits_ = {};
     spots_.clear();
+    few_.clear();
     searching_ = false;
 }
 
@@ -454,7 +503,7 @@ NumberFinder::Found* NumberFinder::byId(int id) {
 double NumberFinder::valueOf(Ctx& x, const Found& f, bool& lost) const {
     std::map<double, size_t> votes, small;   // the small kinds are rarely what the player looks for, as in most()
     for (const Place& at : f.places) {
-        if (at.kind != kStore && blockOf(at.addr) != at.block) continue;
+        if (!isThere(at)) continue;
         if (const auto v = read(x, at, f.scale); v && !std::isnan(*v)) ++(at.kind == kInt16 || at.kind == kInt8 ? small : votes)[*v];
     }
     if (votes.empty()) votes = std::move(small);
@@ -470,22 +519,26 @@ NumberFinder::Result NumberFinder::put(Ctx& x, Found& f, double to, Put how) {
     if (lost) return {Answer::None, 0, 0, f.id};
     const double largest = most(f.places, f.scale);
     if (!std::isfinite(to) || std::abs(to) > largest) return {Answer::TooBig, f.places.size(), largest, f.id};
-    size_t written = 0;
+    size_t written = 0, refused = 0;
     std::string where;
-    for (const Place& at : f.places) {
-        if (at.kind != kStore && blockOf(at.addr) != at.block) continue;
+    for (Place& at : f.places) {
+        if (!isThere(at)) continue;
         const auto v = read(x, at, f.scale);
         // One that went its own way is something else by now. One that didn't move is a copy that the game may still use.
         if (!v || (how != Put::First && *v != f.value && std::abs(*v - now) > std::max(1.0, std::abs(now) * 0.02))) continue;
-        if (!write(x, at, f.scale, how == Put::Back ? at.before : to)) continue;
+        const double value = how == Put::Back ? at.before : to;
+        if (!write(x, at, f.scale, value, how == Put::Back)) { ++refused; continue; }
+        at.minus = value < 0;
         ++written;
         if (where.size() < 200) where += (where.empty() ? "" : ", ") + (at.kind == kStore ? stores_[at.store].name + " " + at.spot.key : std::string(kindName(at.kind)));
     }
+    if (how == Put::Back && refused) return {Answer::Partly, written, largest, f.id};
     if (!written) return {Answer::None, 0, largest, f.id};
     f.value = how == Put::Back ? f.before : to;
     used_ = true;
     p_.logf(LogLevel::Info, "Numbers: the player changed %.10g to %.10g in %zu place%s (%s)", now, f.value, written, written == 1 ? "" : "s", where.c_str());
-    p_.noteInput(SessionEvent::input(SessionEvent::Kind::Number, 0, 0, float(f.value)));
+    // What the player typed goes into a recording. What the game had belongs to the game: just that it was put back.
+    p_.noteInput(SessionEvent::input(SessionEvent::Kind::Number, how == Put::Back, 0, how == Put::Back ? 0 : float(f.value)));
     return {Answer::Done, written, largest, f.id};
 }
 
@@ -494,8 +547,8 @@ NumberFinder::Result NumberFinder::change(double to) {
         Found f;
         f.scale = scale_;
         if (searching_) {
-            if (count() > kFewPlaces) return {Answer::Everywhere, count()};
-            f.places = places(x);
+            if (few_.empty()) return {Answer::Everywhere, count()};
+            for (const Place& at : few_) if (isThere(at)) f.places.push_back(at);   // the game may have gone on since
         }
         for (Place& at : f.places) at.before = read(x, at, f.scale).value_or(seen_);
         if (f.places.empty()) return {Answer::None};
@@ -532,9 +585,10 @@ NumberFinder::Result NumberFinder::putBack(int id) {
     return paused([&](Ctx& x) -> Result {
         Found* f = byId(id);
         if (!f) return {Answer::None};
-        f->held = false;
+        const Result result = put(x, *f, f->before, Put::Back);
+        if (result.answer != Answer::Partly) f->held = false;
         countHeld();
-        return put(x, *f, f->before, Put::Back);
+        return result;
     });
 }
 NumberFinder::Result NumberFinder::hold(int id, bool on) {
@@ -562,16 +616,24 @@ void NumberFinder::countHeld() {
 void NumberFinder::keep() {
     std::unique_lock lk(mu_, std::try_to_lock);
     if (!lk) return;   // another of the game's threads shows a picture at the same time
-    GuestThread& thread = p_.currentThread();
-    Ctx x{p_, thread.cpu, p_.mem()};
-    // The game's lists and number objects have no lock: the main thread may be changing one right now.
-    const bool alone = &thread == &p_.mainThread();
+    Ctx x{p_, p_.currentThread().cpu, p_.mem()};
+    // The game's lists and number objects have no lock: another thread may be changing one right now. So the others stop for
+    // that. Ten times a second is often enough, and when one of them doesn't come to rest at once, the next time will do.
+    const auto isTheirs = [](const Place& at) { return at.kind == kStore || at.kind == kObject; };
+    const bool wants = std::any_of(found_.begin(), found_.end(), [&](const Found& f) { return f.held && std::any_of(f.places.begin(), f.places.end(), isTheirs); });
+    std::optional<Process::OtherThreadsPaused> others;
+    bool alone = false;
+    if (const auto now = std::chrono::steady_clock::now(); wants && now - looked_ >= std::chrono::milliseconds(100)) {
+        looked_ = now;
+        others.emplace(p_);
+        alone = others->atRest(0.004);
+    }
     for (Found& f : found_) {
         if (!f.held) continue;
         size_t alive = 0;
         for (const Place& at : f.places) {
-            if (!alone && (at.kind == kStore || at.kind == kObject)) { ++alive; continue; }
-            if (at.kind != kStore && blockOf(at.addr) != at.block) continue;
+            if (!alone && isTheirs(at)) { ++alive; continue; }
+            if (!isThere(at)) continue;
             const auto v = read(x, at, f.scale);
             if (!v) continue;
             ++alive;
@@ -579,7 +641,7 @@ void NumberFinder::keep() {
             // And a place may keep fewer digits than the player typed.
             const double off = std::abs(*v - f.value);
             const bool same = off < 0.5 && off <= 1e-7 * std::max(1.0, std::abs(f.value));
-            if (!same && std::abs(*v) <= std::abs(f.value) * 100 + 1000) write(x, at, f.scale, f.value);
+            if (!same && std::abs(*v) <= std::abs(f.value) * 100 + 1000) write(x, at, f.scale, f.value, false);
         }
         if (alive) continue;
         f.held = false;

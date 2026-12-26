@@ -22,16 +22,16 @@ struct ScreenNumber: Equatable, Sendable {
         self.text = text ?? Self.text(value, isTime: isTime)
     }
 
-    /// What the player typed. nil: that is no number.
-    init?(_ typed: String) {
-        let found = Self.all(in: typed)
+    /// What the player typed. nil: that is no number. `pointIsDecimal`: 1.234 is a bit more than one, and not 1,234.
+    init?(_ typed: String, pointIsDecimal: Bool = false) {
+        let found = Self.all(in: typed, pointIsDecimal: pointIsDecimal)
         guard found.count == 1, let only = found.first, typed[..<only.range.lowerBound].allSatisfy(\.isWhitespace),
               typed[only.range.upperBound...].allSatisfy(\.isWhitespace) else { return nil }
         self = only.number
     }
 
     /// Every number in a line of text, such as "Level 3   1,440 coins".
-    static func all(in line: String) -> [(range: Range<String.Index>, number: ScreenNumber)] {
+    static func all(in line: String, pointIsDecimal: Bool = false) -> [(range: Range<String.Index>, number: ScreenNumber)] {
         var letters = Array(line)
         // A round letter beside a digit is a zero that was read wrongly.
         for i in letters.indices where letters[i] == "O" || letters[i] == "o" {
@@ -59,7 +59,7 @@ struct ScreenNumber: Equatable, Sendable {
             }
             var start = i
             if start > 0, letters[start - 1] == "-" || letters[start - 1] == "\u{2212}", start == 1 || letters[start - 2].isWhitespace { start -= 1 }
-            if let (value, step, isTime) = read(letters[i..<end].filter { !sizes.keys.contains($0) }, lead: lead, marks: marks, many: many) {
+            if let (value, step, isTime) = read(letters[i..<end].filter { !sizes.keys.contains($0) }, lead: lead, marks: marks, many: many, pointIsDecimal: pointIsDecimal) {
                 let range = line.index(line.startIndex, offsetBy: start)..<line.index(line.startIndex, offsetBy: end)
                 found.append((range, ScreenNumber(value: start < i ? -value : value, step: step, isTime: isTime, text: String(letters[start..<end]))))
             }
@@ -73,7 +73,7 @@ struct ScreenNumber: Equatable, Sendable {
     private static let sizes: [Character: Double] = ["K": 1e3, "k": 1e3, "M": 1e6, "B": 1e9]
     private static func isDigit(_ letter: Character) -> Bool { letter.isASCII && letter.isNumber }
 
-    private static func read(_ letters: [Character], lead: Int, marks: [(mark: Character, digits: Int)], many: Double) -> (Double, Double, Bool)? {
+    private static func read(_ letters: [Character], lead: Int, marks: [(mark: Character, digits: Int)], many: Double, pointIsDecimal: Bool) -> (Double, Double, Bool)? {
         let parts = String(letters).split { !$0.isASCII || !$0.isNumber }.map(String.init)
         if marks.contains(where: { $0.mark == ":" }) {
             guard marks.count <= 2, marks.allSatisfy({ $0.mark == ":" && $0.digits == 2 }), lead <= 3 else { return nil }
@@ -88,7 +88,7 @@ struct ScreenNumber: Equatable, Sendable {
         if let last = marks.last, last.mark == "." || last.mark == "," {
             let isAlone = !marks.dropLast().contains { $0.mark == last.mark }
             // 1.500 is fifteen hundred in half of the world, and games don't show thousandths.
-            let isGroup = last.digits == 3 && marks.allSatisfy { $0.mark == last.mark } && parts[0] != "0" && lead <= 3 && !(many > 1 && last.mark == "." && isAlone)
+            let isGroup = !(pointIsDecimal && last.mark == ".") && last.digits == 3 && marks.allSatisfy { $0.mark == last.mark } && parts[0] != "0" && lead <= 3 && !(many > 1 && last.mark == "." && isAlone)
             if !isGroup {
                 guard isAlone else { return nil }   // 1.2.3 is a version
                 fraction = last.digits
@@ -127,8 +127,10 @@ struct NumberPad: Equatable {
     private(set) var text = ""
     /// It stands there already, from the picture or a suggestion: the first key starts another number.
     private(set) var isFilled = false
+    /// The point in it, if there is one, comes from the "." key. On a game's screen, 1.440 is a large number.
+    private var hasTypedPoint = false
 
-    var number: ScreenNumber? { ScreenNumber(text) }
+    var number: ScreenNumber? { ScreenNumber(text, pointIsDecimal: hasTypedPoint) }
     /// With the thousands apart, as soon as there are any.
     var shown: String {
         guard text.count > 3, text.allSatisfy(\.isNumber), let value = Double(text) else { return text }
@@ -138,6 +140,7 @@ struct NumberPad: Equatable {
     mutating func fill(_ text: String) {
         self.text = text
         isFilled = !text.isEmpty
+        hasTypedPoint = false
     }
     mutating func press(_ key: Character) {
         if key == Self.back {
@@ -156,6 +159,7 @@ struct NumberPad: Equatable {
         case ".":
             guard !hasSize, !text.contains("."), !text.contains(":") else { return }
             text += text.isEmpty ? "0." : "."
+            hasTypedPoint = true
         case ":":
             guard !hasSize, let last = text.last, last.isNumber, !text.contains("."), text.count(where: { $0 == ":" }) < 2 else { return }
             text.append(key)
@@ -194,11 +198,14 @@ struct NumberSpot: Identifiable, Equatable, Sendable {
 
 /// What the engine says.
 struct NumberAnswer: Equatable, Sendable {
-    enum Kind: Int, Sendable { case done, nothing, everywhere, tooBig, internet, notNow }
+    enum Kind: Int, Sendable { case done, nothing, everywhere, tooBig, internet, notNow, partly }
     var kind: Kind
     var places = 0
     var most = 0.0
     var id = 0
+
+    /// After "put back": nothing of the change is left. What is gone needs nothing more.
+    var isUndone: Bool { kind == .done || kind == .nothing }
 }
 
 /// A number that the player changed. It can be changed again, put back, or kept as it is.
@@ -207,7 +214,8 @@ struct FoundNumber: Identifiable, Equatable, Sendable {
     let id: Int
     var name: String
     var value: Double
-    let before: Double
+    /// What the game had. That may be more than its screen showed: 12,512 for 12.5K.
+    var before: Double
     var isKept = false
     /// The game threw away what the number was in.
     var isLost = false
@@ -235,7 +243,7 @@ struct NumberHunt: Equatable {
         case edit(Int)
     }
     enum Note: Equatable {
-        case zero, tooMany, notThere, notTogether(String, String), tooBig(Double), internet, notNow, gone, didNotWork, changed(String, String), putBack(String)
+        case zero, tooMany, notThere, notTogether(String, String), tooBig(Double), internet, notNow, gone, didNotWork, changed(String, String), putBack(String), notAllBack(String)
     }
 
     /// So many places at most are changed without asking for another round.
@@ -285,7 +293,7 @@ struct NumberHunt: Equatable {
             self = NumberHunt()
             note = shown.value == 0 ? .zero : .tooMany
         case .internet: note = .internet
-        case .notNow, .tooBig: note = .notNow
+        case .notNow, .tooBig, .partly: note = .notNow
         }
     }
     mutating func tryNow() { if canTryNow { step = .choose; note = nil } }
@@ -295,7 +303,7 @@ struct NumberHunt: Equatable {
     mutating func changed(to value: Double, _ answer: NumberAnswer, name: String = "") {
         note = nil
         switch answer.kind {
-        case .done:
+        case .done, .partly:
             if case .edit(let id) = step {
                 step = behind
                 note = .changed(name.isEmpty ? "Number \(id)" : name, ScreenNumber.text(value, isTime: isTime))
@@ -306,6 +314,16 @@ struct NumberHunt: Equatable {
         case .nothing, .everywhere:
             if case .edit = step { step = behind } else { self = NumberHunt() }
             note = .gone
+        }
+    }
+    /// From the list, or because it didn't work.
+    mutating func putBack(_ name: String, _ answer: NumberAnswer) {
+        switch answer.kind {
+        case .done: note = .putBack(name)
+        case .nothing: note = .gone
+        case .partly: note = .notAllBack(name)
+        case .internet: note = .internet
+        default: note = .notNow
         }
     }
     mutating func edit(_ id: Int) {
@@ -384,6 +402,7 @@ extension NumberHunt.Note {
         case .didNotWork: "Everything is as it was. Coins, gems and lives usually work. A total, like a score, may not: some games add it up anew all the time."
         case .changed(let name, let value): "\(name): \(value) from now on."
         case .putBack(let name): "\(name) is as it was."
+        case .notAllBack(let name): "\(name) could only be put back in part. Try it once more."
         }
     }
     var isGood: Bool {

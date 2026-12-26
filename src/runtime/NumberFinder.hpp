@@ -8,9 +8,11 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -28,12 +30,16 @@ struct NumberStore {
         std::string key;       // its name or position there
         double value = 0;
         bool whole = false;    // no fraction, ever
+        double most = 0;       // the largest one that the game has room for there, or 0 for no idea
+        mutable std::shared_ptr<const void> first;   // for the store: what it needs to put the first one back just as it was
     };
     using Wanted = std::function<bool(double value, bool whole)>;
+    enum class Do { Read, Write, PutBack };
+    static std::string text(double value, bool whole);   // as short as it can be without losing anything
     std::string name;          // for the log
     bool byKey = false;        // a new holder with the same key is the same place: games copy their lists when they save
     std::function<void(Ctx&, const Wanted&, std::vector<Spot>&)> find;                              // adds the wanted ones
-    std::function<std::optional<double>(Ctx&, const Spot&, std::optional<double> to)> at;           // reads one, or writes it. Nothing if it's gone
+    std::function<std::optional<double>(Ctx&, const Spot&, Do what, double to)> at;                 // what is there then. Nothing if that place is gone or can't have the number
 };
 
 // Number objects (NSNumber). The memory has their addresses, and a game puts another object there when the number changes.
@@ -59,7 +65,8 @@ public:
         Everywhere,   // too many places: 0, for one. The player should come back with another number
         TooBig,       // for the place that the game has for it: see Result::most
         Internet,     // the game may talk to the internet: others play there too
-        NotNow,       // only while the game is paused
+        NotNow,       // only while the game is paused, and all of it has come to rest
+        Partly,       // put back, but not everywhere: it can be tried again
     };
     struct Result { Answer answer = Answer::NotNow; size_t places = 0; double most = 0; int id = 0; };
 
@@ -99,14 +106,15 @@ private:
         float fromF = 0, toF = 0;
         bool has(double value, bool whole) const { return whole ? ints && value >= double(lo) && value <= double(hi) : value >= from && value <= to; }
     };
-    struct Block { uint32_t start = 0, size = 0, head = 0; bool operator==(const Block&) const = default; };
     struct Place {
         Kind kind = kInt32;
         uint32_t addr = 0;
-        Block block;               // the piece of memory that it is in
+        uint32_t block = 0, number = 0;   // the piece of the heap that it is in, see Heap::track(). 0: not in the heap
+        uint32_t head = 0;                // what that begins with, if that says whose it is
         size_t store = 0;
         NumberStore::Spot spot;
         double before = 0;
+        bool minus = false;               // the last number that the player put there is below zero
     };
     struct Found {
         int id = 0;
@@ -140,9 +148,13 @@ private:
     std::vector<uint32_t> own(Kind k) const;      // its addresses, without those that another kind has already
     size_t count() const;
     std::vector<Place> places(Ctx& x) const;
-    Block blockOf(uint32_t addr) const;
+    static uint32_t widthOf(Kind k);
+    uint32_t headOf(uint32_t block, uint32_t addr) const;
+    bool settle(Place& place) const;              // finds out what it is in. false: in nothing that is in use
+    bool isThere(const Place& place) const;       // still in that
+    static bool hasSign(const Place& place, double scale);
     std::optional<double> read(Ctx& x, const Place& place, double scale) const;
-    bool write(Ctx& x, const Place& place, double scale, double value) const;
+    bool write(Ctx& x, const Place& place, double scale, double value, bool back) const;
     static double most(const Place& place, double scale);
     static double most(const std::vector<Place>& places, double scale);
     double valueOf(Ctx& x, const Found& f, bool& lost) const;
@@ -158,12 +170,14 @@ private:
     std::mutex mu_;                               // all of the following
     std::array<Hits, kKinds> hits_;
     std::vector<std::vector<NumberStore::Spot>> spots_;   // for each store
+    std::vector<Place> few_;                      // what these are in, as soon as there are few enough to change them
     bool searching_ = false;
     double scale_ = 1;                            // 2.50 may be 250 cents
     double seen_ = 0;                             // what the player typed last
     bool moved_ = false;                          // it was another number before that
     std::vector<Found> found_;
     int lastId_ = 0;
+    std::chrono::steady_clock::time_point looked_{};      // into the game's lists, for the held ones
     std::atomic<bool> used_{false};
 };
 

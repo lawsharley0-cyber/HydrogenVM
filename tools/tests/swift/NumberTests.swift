@@ -86,7 +86,16 @@ struct NumberTests {
         filled.fill("1,440")
         check(filled.number?.value == 1440 && typed("7", after: filled).text == "7" && typed("<", after: filled).text.isEmpty, "a key replaces what was read")
         check(typed("7<", after: filled).text.isEmpty && typed("K", after: filled).text == "1,440K", "but a size goes with it")
-        check(NumberPad.keys.joined().allSatisfy { key in key == NumberPad.back || !typed("1\(key)").text.isEmpty }, "every key does something")
+        for key in NumberPad.keys.joined() where key != NumberPad.back { check(typed("1\(key)").text == "1\(key)", "the key \(key)") }
+        check(NumberPad.keys.joined().filter { $0 == NumberPad.back }.count == 1 && typed("1K<").text == "1", "and the one that takes back")
+        // The same digits: on a screen they are fifteen hundred, and on the keys one and a half.
+        check(typed("1.500").number == ScreenNumber(value: 1.5, step: 0.001, text: "1.500") && ScreenNumber("1.500")?.value == 1500, "a point from the keys is a point")
+        check(typed("1.234K").number?.value == 1234 && typed("12.5").number?.step == 0.1, "with a size, too")
+        filled.fill("1.440")
+        check(filled.number?.value == 1440 && typed("K", after: filled).number?.value == 1440, "one from the screen isn't")
+        check(typed("2.125", after: filled).number?.value == 2.125, "until the player types another")
+        filled.fill("350")
+        check(typed(".125", after: filled).number?.value == 350.125, "or goes on with it")
     }
 
     static func spots() {
@@ -139,8 +148,16 @@ struct NumberTests {
         hunt.edit(1)
         hunt.changed(to: 500, NumberAnswer(kind: .nothing))
         check(hunt.step == .check(1) && hunt.note == .gone && !hunt.note!.isGood, "the game threw it away")
-        hunt.startOver(.putBack("Coins"))
-        check(hunt.step == .ask && !hunt.isUnderway && hunt.note == .putBack("Coins"), "from the beginning")
+        hunt.putBack("Coins", NumberAnswer(kind: .partly))
+        check(hunt.step == .check(1) && hunt.note == .notAllBack("Coins") && !hunt.note!.isGood && !NumberAnswer(kind: .partly).isUndone, "it can be tried again")
+        hunt.putBack("Coins", NumberAnswer(kind: .notNow))
+        check(hunt.note == .notNow && !NumberAnswer(kind: .notNow).isUndone, "not yet")
+        hunt.putBack("Coins", NumberAnswer(kind: .nothing))
+        check(hunt.note == .gone && NumberAnswer(kind: .nothing).isUndone, "what is gone needs nothing more")
+        hunt.putBack("Coins", done(2))
+        check(hunt.note == .putBack("Coins") && hunt.note!.isGood && done(2).isUndone, "put back")
+        hunt.startOver(.didNotWork)
+        check(hunt.step == .ask && !hunt.isUnderway && hunt.note == .didNotWork, "from the beginning")
         coins.value = 90; coins.isTime = true
         check(coins.shown == "1:30", "a time stays a time")
 
@@ -185,6 +202,6 @@ struct NumberTests {
         check(hunt.step == .ask && hunt.note == .internet, "others play there too")
         hunt.searched(said("350"), NumberAnswer(kind: .notNow))
         check(hunt.note == .notNow, "not yet")
-        check([.zero, .tooMany, .notThere, .notTogether("1", "2"), .tooBig(5), .internet, .notNow, .gone, .didNotWork, .changed("a", "1"), .putBack("a")].allSatisfy { (note: NumberHunt.Note) in !note.text.isEmpty }, "each has its words")
+        check([.zero, .tooMany, .notThere, .notTogether("1", "2"), .tooBig(5), .internet, .notNow, .gone, .didNotWork, .changed("a", "1"), .putBack("a"), .notAllBack("a")].allSatisfy { (note: NumberHunt.Note) in !note.text.isEmpty }, "each has its words")
     }
 }

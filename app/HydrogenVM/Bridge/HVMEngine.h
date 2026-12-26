@@ -158,6 +158,7 @@ typedef NS_ENUM(NSInteger, HVMNumberAnswerKind) {
     HVMNumberAnswerKindTooBig,       // see `most`
     HVMNumberAnswerKindInternet,     // not in a game that may use the internet
     HVMNumberAnswerKindNotNow,       // only while the game is paused
+    HVMNumberAnswerKindPartly,       // put back, but not everywhere: it can be tried again
 };
 @interface HVMNumberAnswer : NSObject
 @property (nonatomic, readonly) HVMNumberAnswerKind kind;

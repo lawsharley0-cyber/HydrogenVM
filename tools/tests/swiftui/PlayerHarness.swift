@@ -97,7 +97,7 @@ struct HVMVibration {
     let repeatFrom: Int
 }
 
-enum HVMNumberAnswerKind { case done, nothing, everywhere, tooBig, internet, notNow }
+enum HVMNumberAnswerKind { case done, nothing, everywhere, tooBig, internet, notNow, partly }
 struct HVMNumberAnswer {
     let kind: HVMNumberAnswerKind
     var places = 0, most = 0.0, identifier = 0

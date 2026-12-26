@@ -196,6 +196,7 @@ static NSString *str(const std::string &s) {
         case RT::NumberFinder::Answer::TooBig: _kind = HVMNumberAnswerKindTooBig; break;
         case RT::NumberFinder::Answer::Internet: _kind = HVMNumberAnswerKindInternet; break;
         case RT::NumberFinder::Answer::NotNow: _kind = HVMNumberAnswerKindNotNow; break;
+        case RT::NumberFinder::Answer::Partly: _kind = HVMNumberAnswerKindPartly; break;
         }
         _places = NSInteger(result.places);
         _most = result.most;

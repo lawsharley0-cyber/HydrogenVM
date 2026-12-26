@@ -1,6 +1,7 @@
 #include "Process.hpp"
 #include "runtime/NumberFinder.hpp"
 #include <unordered_set>
+#include "HostThread.hpp"
 #include "MemoryDiagnostics.hpp"
 #include "Support.hpp"
 #include "compat/Profiles.hpp"
@@ -229,6 +230,7 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     mainThreadOwner_ = std::make_unique<GuestThread>(*this);
     mainThread_ = mainThreadOwner_.get();
     mainThread_->id = nextThreadId_++;
+    mainThread_->system = hostThreadId();
     t_thread = mainThread_;
     t_processIdentity = identity_;
 
@@ -509,6 +511,8 @@ private:
         using namespace std::chrono;
         const auto& events = p_.session().events();
         size_t delivered = 0;
+        const size_t leftOut = p_.session().leftOut();
+        if (leftOut) p_.logf(LogLevel::Warning, "Replay: the recording has %zu step%s that a replay can't repeat", leftOut, leftOut == 1 ? "" : "s");
         for (const SessionEvent& e : events) {
             for (;;) {
                 if (done_ || p_.stopping()) return;
@@ -527,13 +531,16 @@ private:
                 case SessionEvent::Kind::Foreground: p_.enterForeground(); break;
                 case SessionEvent::Kind::Speed: p_.setSpeed(e.x, true); break;
                 case SessionEvent::Kind::Number:
-                    p_.logf(LogLevel::Warning, "Replay: the player changed a number in the game to %g here. The replay goes on without that.", double(e.x));
-                    break;
+                    if (e.phase) p_.log(LogLevel::Warning, "Replay: the player put a number in the game back here. The replay goes on without that.");
+                    else p_.logf(LogLevel::Warning, "Replay: the player changed a number in the game to %g here. The replay goes on without that.", double(e.x));
+                    continue;
                 default: break;
             }
             ++delivered;
         }
-        p_.log(LogLevel::Info, "Replay: all " + std::to_string(delivered) + " recorded inputs delivered");
+        const std::string inputs = std::to_string(delivered) + " recorded inputs delivered";
+        if (leftOut) p_.log(LogLevel::Warning, "Replay: incomplete. " + inputs + ", " + std::to_string(leftOut) + " left out: the game may have taken another way");
+        else p_.log(LogLevel::Info, "Replay: all " + inputs);
     }
     Process& p_;
     std::atomic<bool> done_{false};
@@ -579,14 +586,40 @@ void Process::enterForeground() {
     setBackgrounded(false);
     if (handler) handler(Lifecycle::Foreground);
 }
-Process::OtherThreadsPaused::OtherThreadsPaused(Process& p) : p_(p) {
-    const uint32_t self = p.currentThread().id;
-    for (uint32_t id : p.liveThreadIds()) {
+Process::OtherThreadsPaused::OtherThreadsPaused(Process& p) : p_(p) { pauseOthers(); }
+void Process::OtherThreadsPaused::pauseOthers() {
+    const uint32_t self = p_.currentThread().id;
+    for (uint32_t id : p_.liveThreadIds()) {
         if (id == self) continue;
-        GuestThread* t = p.findThreadById(id);
-        if (!t || t->finished) continue;
-        p.engine().suspend(t->cpu);
+        GuestThread* t = p_.findThreadById(id);
+        if (!t || t->finished || std::find(paused_.begin(), paused_.end(), t) != paused_.end()) continue;
+        p_.engine().suspend(t->cpu);
         paused_.push_back(t);
+    }
+}
+bool Process::OtherThreadsPaused::atRest(double within) {
+    using namespace std::chrono;
+    const auto until = steady_clock::now() + duration_cast<steady_clock::duration>(duration<double>(within));
+    std::unordered_map<const GuestThread*, double> before;   // CPU time of those that slept at the last look
+    for (;;) {
+        pauseOthers();   // one of them may have been starting another
+        const GuestThread* busy = nullptr;
+        for (const GuestThread* t : paused_) {
+            if (t->finished || t->cpu.parked) continue;
+            // In a wait, a lock or a read. One that slept at the last look too, and did next to nothing in between, isn't in
+            // the middle of something: a wait wakes up now and then to see whether it is over.
+            const auto now = cpuTimeIfAsleep(t->system);
+            const auto then = before.find(t);
+            if (!now || then == before.end() || *now - then->second > 1e-4) busy = t;
+            if (now) before[t] = *now;
+            else before.erase(t);
+        }
+        if (!busy) return true;
+        if (steady_clock::now() >= until) {
+            if (within >= 0.5) p_.logf(LogLevel::Warning, "Paused: thread %u doesn't come to rest", busy->id);
+            return false;
+        }
+        std::this_thread::sleep_for(milliseconds(1));
     }
 }
 Process::OtherThreadsPaused::~OtherThreadsPaused() {
@@ -612,9 +645,11 @@ void Process::waitWhileBackgrounded() {
         const auto job = pausedWork_;
         job->state = PausedWork::Running;
         lk.unlock();
-        bool done = true;
-        try { job->work(); }
-        catch (const std::exception& e) { done = false; logf(LogLevel::Warning, "Paused: %s", e.what()); }
+        bool done = false;
+        try {
+            OtherThreadsPaused others(*this);
+            if (others.atRest(2)) { job->work(); done = true; }
+        } catch (const std::exception& e) { logf(LogLevel::Warning, "Paused: %s", e.what()); }
         lk.lock();
         job->state = done ? PausedWork::Done : PausedWork::Dropped;
         lifeCv_.notify_all();
@@ -1769,6 +1804,7 @@ uint32_t Process::startThread(uint32_t fn, uint32_t arg, uint32_t stackSize, boo
 void Process::threadMain(GuestThread* t, uint32_t fn, uint32_t arg) {
     t_thread = t;
     t_processIdentity = identity_;
+    t->system = hostThreadId();
     CPU::Engine::lastFault() = {};
     try {
         t->retval = uint32_t(engine_->callGuest(t->cpu, fn, {arg}));
@@ -2043,6 +2079,7 @@ int Process::run() {
     if (const char* prof = std::getenv("HVM_GUEST_PROFILE"); prof && *prof) sampler = std::make_unique<GuestSampler>(*this, prof);
     t_thread = mainThread_;
     t_processIdentity = identity_;
+    mainThread_->system = hostThreadId();
     CPU::Cpu& c = mainThread_->cpu;
     CPU::Engine::lastFault() = {};
     try {

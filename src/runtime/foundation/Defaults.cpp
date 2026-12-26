@@ -77,6 +77,9 @@ struct Defaults {
     }
     void set(const std::string& k, PV v) {
         std::lock_guard<std::mutex> lk(mu);
+        put(k, std::move(v));
+    }
+    void put(const std::string& k, PV v) {   // with the lock held
         Domain& d = app();
         for (auto it = d.values.begin(); it != d.values.end(); ++it) {
             if (it->first == k) { if (v) it->second = std::move(v); else d.values.erase(it); d.dirty = true; return; }
@@ -347,30 +350,65 @@ std::optional<double> settingsNumber(const Plist::Value& v, bool& whole) {
     whole = v.s.find_first_not_of("-0123456789") == std::string::npos;
     return *end || std::isspace(uint8_t(v.s[0])) ? std::nullopt : std::optional(number);
 }
+// A key may have a slash of its own.
+std::string placeOf(const std::string& key) {
+    std::string name;
+    for (const char c : key) name += c == '~' ? "~0" : c == '/' ? "~1" : std::string(1, c);
+    return name;
+}
 void eachNumber(const PV& v, const std::string& name, const std::function<void(const std::string&, double, bool)>& visit) {
     if (!v) return;
     bool whole = false;
     if (const auto number = settingsNumber(*v, whole)) visit(name, *number, whole);
     for (size_t i = 0; i < v->array.size(); ++i) eachNumber(v->array[i], name + "/" + std::to_string(i), visit);
-    for (const auto& [key, inside] : v->dict) eachNumber(inside, name + "/" + key, visit);
+    for (const auto& [key, inside] : v->dict) eachNumber(inside, name + "/" + placeOf(key), visit);
 }
-// A copy with another number at `place`. The old one stays as it is: what the game was given for it is compared with that.
-PV withNumber(const PV& v, const std::string& name, const std::string& place, double to) {
-    if (!v || !place.starts_with(name)) return nullptr;
-    bool whole = false;
-    if (name == place && settingsNumber(*v, whole)) {
-        if (v->type == T::Integer) return Plist::Value::makeInt(std::llround(to));
-        if (v->type == T::Real) return Plist::Value::makeReal(to);
-        char text[40];
-        std::snprintf(text, sizeof text, whole ? "%.0f" : "%.10g", to);
-        return Plist::Value::makeString(text);
-    }
+// A copy with something else at `place`, which `change` makes of what is there. The old one stays as it is: what the game was
+// given for it is compared with that.
+PV withNumber(const PV& v, const std::string& name, const std::string& place, const std::function<PV(const PV&)>& change) {
+    if (!v) return nullptr;
+    if (name == place) return change(v);
+    if (!place.starts_with(name + "/")) return nullptr;
     auto copy = std::make_shared<Plist::Value>(*v);
     for (size_t i = 0; i < copy->array.size(); ++i)
-        if (PV in = withNumber(copy->array[i], name + "/" + std::to_string(i), place, to)) { copy->array[i] = in; return copy; }
+        if (PV in = withNumber(copy->array[i], name + "/" + std::to_string(i), place, change)) { copy->array[i] = in; return copy; }
     for (auto& [key, inside] : copy->dict)
-        if (PV in = withNumber(inside, name + "/" + key, place, to)) { inside = in; return copy; }
+        if (PV in = withNumber(inside, name + "/" + placeOf(key), place, change)) { inside = in; return copy; }
     return nullptr;
+}
+struct FirstSetting {
+    PV value;
+    bool isMade = false;   // by the player: the game had only said what counts without a setting
+};
+std::optional<double> settingAt(Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) {
+    auto& d = D(x);
+    std::lock_guard<std::mutex> lk(d.mu);   // until it is done: the game may be saving something else of the same setting
+    auto& own = d.app().values;
+    const auto in = [&](const std::vector<std::pair<std::string, PV>>& all) {
+        return std::find_if(all.begin(), all.end(), [&](const auto& one) { const std::string name = placeOf(one.first); return spot.key == name || spot.key.starts_with(name + "/"); });
+    };
+    const auto mine = in(own), said = in(d.registered);
+    const bool isOwn = mine != own.end();
+    if (!isOwn && said == d.registered.end()) return std::nullopt;
+    const auto [key, value] = isOwn ? *mine : *said;
+    std::optional<double> now;
+    const PV changed = withNumber(value, placeOf(key), spot.key, [&](const PV& old) -> PV {
+        bool whole = false;
+        now = settingsNumber(*old, whole);
+        if (!now || what == NumberStore::Do::Read) return nullptr;
+        now = to;
+        const auto* first = static_cast<const FirstSetting*>(spot.first.get());
+        if (what == NumberStore::Do::PutBack && first) return first->value;
+        if (!first) spot.first = std::make_shared<FirstSetting>(FirstSetting{old, !isOwn});
+        if (old->type == T::Integer) return Plist::Value::makeInt(std::llround(to));
+        if (old->type == T::Real) return Plist::Value::makeReal(to);
+        return Plist::Value::makeString(NumberStore::text(to, whole));
+    });
+    if (!changed) return now;
+    const auto* first = static_cast<const FirstSetting*>(spot.first.get());
+    const bool isAsSaid = what == NumberStore::Do::PutBack && first && first->isMade && said != d.registered.end() && sameValue(changed, said->second);
+    d.put(key, isAsSaid ? nullptr : changed);
+    return now;
 }
 } // namespace
 
@@ -386,19 +424,9 @@ void registerDefaults(Process& p, ObjC::Runtime& r) {
     p.numbers().add({"settings", false,
         [settings](Ctx& x, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
             for (const auto& [key, value] : settings(x))
-                eachNumber(value, key, [&](const std::string& name, double v, bool whole) { if (wanted(v, whole)) out.push_back({0, name, v, whole}); });
+                eachNumber(value, placeOf(key), [&](const std::string& name, double v, bool whole) { if (wanted(v, whole)) out.push_back({0, name, v, whole, 0, {}}); });
         },
-        [settings](Ctx& x, const NumberStore::Spot& spot, std::optional<double> to) -> std::optional<double> {
-            for (const auto& [key, value] : settings(x)) {
-                if (!spot.key.starts_with(key)) continue;
-                std::optional<double> now;
-                eachNumber(value, key, [&](const std::string& name, double v, bool) { if (name == spot.key) now = v; });
-                if (!now) continue;
-                if (to) D(x).set(key, withNumber(value, key, spot.key, *to));
-                return to ? to : now;
-            }
-            return std::nullopt;
-        }});
+        &settingAt});
     ObjC::ClassBuilder ud = r.defineClass("NSUserDefaults", "NSObject");
     d.cls = ud.cls();
     ud.cm<&ud_standard>("standardUserDefaults").cm<&ud_reset>("resetStandardUserDefaults", "v@:");

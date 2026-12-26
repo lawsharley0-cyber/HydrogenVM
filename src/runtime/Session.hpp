@@ -46,13 +46,14 @@ struct SessionEvent {
         Background,
         Foreground,
         Speed,          // slow motion or fast forward, in x
-        Number,         // the player changed one of the game's numbers to x. Where it was isn't recorded
+        Number,         // the player changed one of the game's numbers to x, or put it back (phase 1). Not where, or what it was
         ClockRead,
         FileRead,
         RngSeed,
         NetAnswer,
         SchedPoint,
         Checkpoint,
+        Other,          // from a newer HydrogenVM: this one doesn't know what it is
     } kind = Kind::Touch;
     int phase = 0;
     uint32_t finger = 0;
@@ -119,6 +120,8 @@ public:
     // Input events (Touch, Accel, Background, Foreground) delivered by SessionReplayer.
     const std::vector<SessionEvent>& events() const { return events_; }
     const std::string& app() const { return app_; }
+    // What a replay can't repeat: changed numbers, and what a newer HydrogenVM wrote down. The game may take another way after that.
+    size_t leftOut() const { return leftOut_; }
 
     // Every random value the runtime hands the guest comes from here: a deterministic stream
     // from the session seed (a random seed when not recording or replaying).
@@ -175,6 +178,7 @@ private:
     std::atomic<uint64_t> nextSeq_{1};
     std::string app_;
     std::vector<SessionEvent> events_;
+    size_t leftOut_ = 0;
 
     // Replay cursors
     std::vector<SessionEvent> clockEvents_;

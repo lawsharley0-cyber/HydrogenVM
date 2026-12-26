@@ -5,6 +5,9 @@
 .field shots:[I 9
 .field lives:I 1
 .field gold:J 1
+.field twin:I 9
+.field twin:J 9
+.field tiny:B 9
 
 .method <init>()V 0x10001
 .registers 1
@@ -35,6 +38,32 @@ sget-object v0, Ltest/Purse;->shots:[I
 const/4 v1, 2
 aput v6, v0, v1
 return-void
+.end method
+
+.method more(IJB)V 9
+.registers 4
+sput v0, Ltest/Purse;->twin:I
+sput-wide v1, Ltest/Purse;->twin:J
+sput-byte v3, Ltest/Purse;->tiny:B
+return-void
+.end method
+
+.method twinInt()I 9
+.registers 1
+sget v0, Ltest/Purse;->twin:I
+return v0
+.end method
+
+.method twinLong()J 9
+.registers 2
+sget-wide v0, Ltest/Purse;->twin:J
+return-wide v0
+.end method
+
+.method tiny()I 9
+.registers 1
+sget-byte v0, Ltest/Purse;->tiny:B
+return v0
 .end method
 
 .method coins()I 9

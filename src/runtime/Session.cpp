@@ -39,6 +39,7 @@ const char* kindName(SessionEvent::Kind k) {
         case SessionEvent::Kind::NetAnswer: return "net";
         case SessionEvent::Kind::SchedPoint: return "sched";
         case SessionEvent::Kind::Checkpoint: return "checkpoint";
+        case SessionEvent::Kind::Other: break;
     }
     return "?";
 }
@@ -219,10 +220,13 @@ void Session::startReplay(const std::string& path) {
                 case SessionEvent::Kind::NetAnswer: netEvents_.push_back(std::move(e)); break;
                 case SessionEvent::Kind::SchedPoint: schedEvents_.push_back(std::move(e)); break;
                 case SessionEvent::Kind::Checkpoint: checkpointEvents_.push_back(std::move(e)); break;
+                case SessionEvent::Kind::Other: ++leftOut_; break;
                 default: break;
             }
         }
     }
+    // Replay goes on without them, and says so at the end. So must whoever adds another kind that a replay can't repeat.
+    for (const SessionEvent& e : events_) leftOut_ += e.kind == SessionEvent::Kind::Number;
     if (wall) g_wallOffsetNs = wall - hostWallNs();
     mode_ = Mode::Replay;
 }
@@ -510,7 +514,8 @@ std::string Session::format(const SessionEvent& e) {
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " speed %.4f", e.ms, e.swaps, e.hooks, e.x);
             return b;
         case SessionEvent::Kind::Number:
-            std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " number %.9g", e.ms, e.swaps, e.hooks, double(e.x));
+            if (e.phase) std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " number back", e.ms, e.swaps, e.hooks);
+            else std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " number %.9g", e.ms, e.swaps, e.hooks, double(e.x));
             return b;
         case SessionEvent::Kind::ClockRead:
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " clock %s %" PRIu64,
@@ -548,6 +553,7 @@ std::string Session::format(const SessionEvent& e) {
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " checkpoint %" PRIu64 " %016" PRIx64 " %" PRIu64 " %016" PRIx64,
                           e.ms, e.swaps, e.hooks, e.aux2, e.value, e.seq, e.aux);
             return b;
+        case SessionEvent::Kind::Other: break;
     }
     return "";
 }
@@ -565,7 +571,15 @@ bool Session::parse(const std::string& line, SessionEvent& e) {
     if (kind == "background") { e.kind = SessionEvent::Kind::Background; return true; }
     if (kind == "foreground") { e.kind = SessionEvent::Kind::Foreground; return true; }
     if (kind == "speed") { e.kind = SessionEvent::Kind::Speed; return bool(in >> e.x) && e.x > 0; }
-    if (kind == "number") { e.kind = SessionEvent::Kind::Number; return bool(in >> e.x); }
+    if (kind == "number") {
+        e.kind = SessionEvent::Kind::Number;
+        std::string what;
+        if (!(in >> what)) return false;
+        if (what == "back") { e.phase = 1; return true; }
+        char* end = nullptr;
+        e.x = std::strtof(what.c_str(), &end);
+        return !*end;
+    }
     if (kind == "clock") {
         e.kind = SessionEvent::Kind::ClockRead;
         std::string tok;
@@ -622,7 +636,8 @@ bool Session::parse(const std::string& line, SessionEvent& e) {
         } catch (...) { return false; }
         return true;
     }
-    return false;
+    e.kind = SessionEvent::Kind::Other;
+    return std::all_of(kind.begin(), kind.end(), [](char c) { return c >= 'a' && c <= 'z'; });
 }
 
 } // namespace Hydrogen::Runtime

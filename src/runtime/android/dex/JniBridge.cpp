@@ -431,17 +431,22 @@ public:
     // "Change a number": what the game's Java classes keep.
     void offerNumbers() {
         const auto fraction = [](char16_t type) { return type == u'F' || type == u'D'; };
+        const auto most = [](char16_t type) -> double { return type == u'B' ? INT8_MAX : type == u'S' ? INT16_MAX : type == u'C' ? UINT16_MAX : 0; };
         process.numbers().add({"Java", false,
-            [this, fraction](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+            [this, fraction, most](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
                 machine->numbers([&](uint32_t object, const std::u16string& name, char16_t type, Value& value) {
                     const double v = numberFrom(type, value.bits);
-                    if (wanted(v, !fraction(type))) out.push_back({object, toMutf8(name), v, !fraction(type)});
+                    if (wanted(v, !fraction(type))) out.push_back({object, toMutf8(name), v, !fraction(type), most(type), {}});
                 });
             },
-            [this](Ctx&, const NumberStore::Spot& spot, std::optional<double> to) {
+            [this, fraction](Ctx&, const NumberStore::Spot& spot, NumberStore::Do what, double to) {
                 std::optional<double> now;
                 machine->number(spot.holder, fromUtf8(spot.key), [&](uint32_t, const std::u16string&, char16_t type, Value& value) {
-                    if (to) value.bits = bitsFrom(type, *to);
+                    if (what != NumberStore::Do::Read) {
+                        const uint64_t bits = bitsFrom(type, to);
+                        if (!fraction(type) && numberFrom(type, bits) != to) return;   // no room for that one
+                        value.bits = bits;
+                    }
                     now = numberFrom(type, value.bits);
                 });
                 return now;

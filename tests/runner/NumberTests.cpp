@@ -6,6 +6,7 @@
 #include "runtime/android/Jni.hpp"
 #include "runtime/foundation/Foundation.hpp"
 
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -74,6 +75,14 @@ struct Game {
     Result find(double value, double step = 1) { return paused([&] { return p.numbers().find({value, step}); }); }
     Result change(double to) { return paused([&] { return p.numbers().change(to); }); }
     std::vector<NumberFinder::Number> list() { return paused([&] { return p.numbers().list(); }); }
+
+    // The next picture. It comes late enough for another look into the game's lists.
+    void picture() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(110));
+        p.noteTick();
+    }
+    // Another of the game's threads, inside of a function of ours.
+    uint32_t inside(const char* name, void (*what)(Ctx&)) { return p.startThread(p.registerHostFunction(name, what), 0, 64u << 10, false); }
 
     uint32_t block(uint32_t size = 64) { return p.heap().allocZeroed(size); }
     template <class T> void put(uint32_t at, T v) { p.mem().write<T>(at, v); }
@@ -240,6 +249,25 @@ void whatIsLeftAlone(const Check& check) {
     check(first.places == 1 && done.places == 1 && g.get<int32_t>(a) == 1000 && g.get<uint32_t>(a + 12) == (0x10002000u ^ 350) && g.get<uint16_t>(a + 20) == 350,
           "numbers: what is likely chance stays as it is until the number has moved once");
 
+    // Eight bytes that begin in one piece of memory and end in the next. The heap has them side by side.
+    Game e("edge");
+    uint32_t left = e.block(16), right = e.block(16);
+    while (right != left + 16) left = right, right = e.block(16);
+    e.put<double>(left + 12, 6543.25);
+    check(e.find(6543.25, 0.01).answer == Answer::None, "numbers: one that sticks out of its piece of memory is none");
+    // The game gives a place back before the player has typed the new number.
+    const uint32_t gone = e.block(48), large = e.block(512 * 1024), stays = e.block(48);
+    for (const uint32_t at : {gone, large, stays}) e.put<int32_t>(at + 8, 8642);
+    const Result all = e.find(8642);
+    check(all.places == 3, "numbers: a search that found nothing doesn't matter to the next one");
+    e.p.heap().free(gone);
+    e.p.heap().free(large);
+    const bool isAgain = e.block(512 * 1024) == large;   // it is something else now, that happens to have the same number
+    e.put<int32_t>(large + 8, 8642);
+    const Result only = e.change(9000);
+    check(isAgain && only.places == 1 && e.get<int32_t>(gone + 8) == 8642 && e.get<int32_t>(large + 8) == 8642 && e.get<int32_t>(stays + 8) == 9000,
+          "numbers: nothing is changed in memory that was given back before");
+
     // Below the stack pointer is what functions left there when they returned.
     Game s("stack");
     const uint32_t dead = s.p.mainThread().stackBase + 4096, live = s.cpu.r[CPU::kSP] + 64;
@@ -335,12 +363,47 @@ void objectsAndSettings(const Check& check) {
     const std::string text((std::istreambuf_iterator<char>(file)), {});
     check(text.find("320") != std::string::npos, "numbers: settings are saved with the game's own");
 
+    // A number in words keeps all of its digits, and gets its own ones back. And names that look alike are two.
+    Game w("words");
+    const uint32_t store = w.send(w.r.getClass("NSUserDefaults"), "standardUserDefaults");
+    const auto inside = [&](uint32_t value, uint32_t key) { return w.send(w.r.getClass("NSDictionary"), "dictionaryWithObject:forKey:", {value, key}); };
+    const auto textOf = [&](uint32_t key) { return Foundation::utf8(w.x, w.send(store, "stringForKey:", {key})); };
+    w.send(store, "setObject:forKey:", {w.string("00777.50"), w.string("bank")});
+    w.find(777.5, 0.1);
+    const int words = w.change(123456.789012).id;
+    const std::string now = textOf(w.string("bank"));
+    w.paused([&] { return w.p.numbers().putBack(words); });
+    check(now == "123456.789012" && textOf(w.string("bank")) == "00777.50", "numbers: a setting in words comes back as it was");
+    w.send(store, "setObject:forKey:", {w.number(9000), w.string("player/coins")});
+    w.send(store, "setObject:forKey:", {inside(w.number(3500), w.string("coins")), w.string("player")});
+    w.p.numbers().startOver();
+    w.find(3500);
+    w.change(4000);
+    const uint32_t player2 = w.send(store, "dictionaryForKey:", {w.string("player")});
+    check(int32_t(w.send(store, "integerForKey:", {w.string("player/coins")})) == 9000 && w.intOf(w.send(player2, "objectForKey:", {w.string("coins")})) == 4000,
+          "numbers: a setting with a slash in its name isn't one inside of another");
+    const uint32_t mixed = w.send(w.send(w.r.getClass("NSMutableDictionary"), "alloc"), "init"), one1 = w.number(1), name1 = w.string("#1");
+    w.send(mixed, "setObject:forKey:", {w.number(9000), name1});
+    w.send(mixed, "setObject:forKey:", {w.number(6100), one1});
+    w.p.numbers().startOver();
+    w.find(6100);
+    w.change(6200);
+    check(w.intOf(w.send(mixed, "objectForKey:", {name1})) == 9000 && w.intOf(w.send(mixed, "objectForKey:", {one1})) == 6200, "numbers: a key that is a number isn't one that looks like it");
+
     // What the game said is there without a setting of its own.
     Game n("registered");
     const uint32_t ud = n.send(n.r.getClass("NSUserDefaults"), "standardUserDefaults");
     const uint32_t start = n.send(n.r.getClass("NSDictionary"), "dictionaryWithObject:forKey:", {Foundation::makeNumberDouble(n.x, 61.5), n.string("energy")});
     n.send(ud, "registerDefaults:", {start});
     const Result energy = n.find(61.5, 0.1);
+    const int madeUp = n.change(100).id;
+    const auto isSaved = [&] { return n.send(n.send(ud, "persistentDomainForName:", {n.string("com.hydrogenvm.unknown")}), "objectForKey:", {n.string("energy")}) != 0; };
+    const auto isNow = [&] { return std::bit_cast<float>(uint32_t(n.r.send(n.cpu, ud, "floatForKey:", {n.string("energy")}))); };
+    const bool made = isSaved() && isNow() == 100;
+    n.paused([&] { return n.p.numbers().putBack(madeUp); });
+    check(made && !isSaved() && isNow() == 61.5f, "numbers: put back, that setting is gone again");
+    n.p.numbers().startOver();
+    n.find(61.5, 0.1);
     n.change(100);
     check(energy.answer == Answer::Done && std::abs(double(std::bit_cast<float>(uint32_t(n.r.send(n.cpu, ud, "floatForKey:", {n.string("energy")})))) - 100) < 0.01,
           "numbers: a setting that the game never made is made");
@@ -380,6 +443,23 @@ void javaGames(const Check& check) {
     check(first.places >= 4 && second.places == 4 && done.places == 4 && int32_t(java("coins", "()I")) == 5000 && int32_t(java("lives", "()I")) == 5000 &&
               int64_t(java("gold", "()J")) == 5000 && int32_t(java("shots", "()I")) == 5000,
           "numbers: what a Java game keeps in its classes, objects and arrays");
+    // Two fields of the same name, and one that only has room for a byte.
+    const auto more = [&](int twin, int64_t longTwin, int tiny) { java("more", "(IJB)V", {Android::JValue(uint32_t(twin)), Android::JValue(uint64_t(longTwin)), Android::JValue(uint32_t(tiny))}); };
+    more(7, 3500, 100);
+    g.p.numbers().startOver();
+    g.find(3500);
+    more(7, 3200, 100);
+    g.find(3200);
+    const Result twin = g.change(4444);
+    check(twin.places == 1 && int32_t(java("twinInt", "()I")) == 7 && int64_t(java("twinLong", "()J")) == 4444, "numbers: a Java class may have two fields of the same name");
+    g.p.numbers().startOver();
+    g.find(100);
+    more(7, 4444, 99);
+    g.find(99);
+    const Result over = g.change(999);
+    const int room = int32_t(java("tiny", "()I"));
+    check(over.answer == Answer::TooBig && over.most == 127 && room == 99 && g.change(120).answer == Answer::Done && int32_t(java("tiny", "()I")) == 120, "numbers: a Java byte has room for 127");
+
     keep(4990, 5000, 5000, 5000);
     g.p.numbers().startOver();
     g.find(4990);
@@ -421,11 +501,29 @@ void javaGames(const Check& check) {
     const int id = g.change(1000).id;
     g.paused([&] { g.p.numbers().hold(id, true); return g.p.numbers().set(id, 123456.789012); });
     fs::remove(g.home / "Library/shared_prefs/game.prefs");
-    g.p.noteTick();
+    g.picture();
     const bool quiet = !fs::exists(g.home / "Library/shared_prefs/game.prefs") && meters() == 123456.789012f;
     run(5);
-    g.p.noteTick();
+    g.picture();
     check(id && quiet && meters() == 123456.789012f, "numbers: a held one is written only when it changes");
+    // Smaller than any that Java's getFloat() can give back.
+    g.paused([&] { g.p.numbers().hold(id, false); return g.p.numbers().set(id, 1e-50); });
+    const bool isZero = meters() == 0;
+    run(1e-40f);
+    check(isZero && meters() == 1e-40f, "numbers: the smallest fractions don't stop an Android game");
+    // A number in words keeps all of its digits, and gets its own ones back.
+    const auto write = [&](const char* text) {
+        const uint32_t editor = uint32_t(call(kPrefs.c_str(), "edit", "()Landroid/content/SharedPreferences$Editor;", prefs, {}));
+        call(kEditor.c_str(), "putString", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;", editor, {Android::JValue(j.newString("bank")), Android::JValue(j.newString(text))});
+    };
+    const auto bank = [&] { return j.string(uint32_t(call(kPrefs.c_str(), "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", prefs, {Android::JValue(j.newString("bank")), 0}))); };
+    write("00777.50");
+    g.p.numbers().startOver();
+    g.find(777.5, 0.1);
+    const int words = g.change(123456.789012).id;
+    const std::string now = bank();
+    g.paused([&] { return g.p.numbers().putBack(words); });
+    check(now == "123456.789012" && bank() == "00777.50", "numbers: words in an Android game's preferences come back as they were");
 }
 
 // ---------------------------------------------------------------------------- the player ---
@@ -463,7 +561,21 @@ void keepsOneThere(const Check& check) {
     g.p.numbers().forget(id);
     check(gone.answer == Answer::None && g.get<int32_t>(player + 8) == 12 && g.list().empty(), "numbers: the player hears that it is gone");
 
-    // The same for a piece of the same size at the same place, that belongs to another class.
+    // The next piece of memory has the same size, the same address and nothing at its beginning either.
+    const uint32_t large = g.block(512 * 1024);
+    g.put<int32_t>(large + 400, 7310);
+    g.p.numbers().startOver();
+    g.find(7310);
+    const int reused = g.change(7500).id;
+    g.paused([&] { return g.p.numbers().hold(reused, true); });
+    g.p.heap().free(large);
+    const bool isSame = g.block(512 * 1024) == large;
+    g.put<int32_t>(large + 400, 7400);
+    g.p.noteTick();
+    check(isSame && g.get<int32_t>(large + 400) == 7400 && g.list().at(0).lost, "numbers: nor in what the heap gave out again");
+    g.p.numbers().forget(reused);
+
+    // Parts of a piece that a game shares out by itself: there, what an object begins with tells.
     const uint32_t vtableA = words + 0x100, vtableB = words + 0x200, object = g.block(48);
     g.put<uint32_t>(vtableA, words + 0x800);
     g.put<uint32_t>(vtableB, words + 0x900);
@@ -500,20 +612,26 @@ void keepsObjects(const Check& check) {
     bool kept = true;
     for (int hit = 1; hit < 5; ++hit) {
         say(7000 - hit);
-        g.p.noteTick();
+        g.picture();
         objects.push_back(g.send(bag, "objectForKey:", {key}));
         kept &= g.intOf(objects.back()) == 7000;
     }
     check(kept && std::all_of(objects.begin(), objects.end(), [&](uint32_t o) { return o == objects[0]; }), "numbers: one object is enough for a number that is held");
-    // The game's lists belong to its main thread. Another one that shows a picture meanwhile leaves them alone.
-    say(6000);
-    const uint32_t shows = g.p.registerHostFunction("numbers_shows_a_picture", [](Ctx& x) { x.proc.noteShown(); });
-    const uint32_t thread = g.p.startThread(shows, 0, 64u << 10, false);
-    uint32_t returned = 0;
-    g.p.joinThread(thread, &returned);
-    const int then = g.intOf(g.send(bag, "objectForKey:", {key}));
-    g.p.noteTick();
-    check(then == 6000 && g.intOf(g.send(bag, "objectForKey:", {key})) == 7000, "numbers: only the main thread looks into the game's lists");
+    // A game may draw from another thread. That one looks into the lists only while the main thread does nothing with them.
+    static std::atomic<int> step;
+    step = 0;
+    const auto show = [&](bool isBusy) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(110));
+        say(6000);
+        step = 0;
+        const uint32_t thread = g.inside(isBusy ? "numbers_show_busy" : "numbers_show", [](Ctx& x) { x.proc.noteShown(); step = 1; });
+        while (isBusy && !step) {}   // the main thread is in the middle of something
+        uint32_t returned = 0;
+        g.p.joinThread(thread, &returned);
+        return g.intOf(g.send(bag, "objectForKey:", {key}));
+    };
+    const int busy = show(true), atRest = show(false);
+    check(busy == 6000 && atRest == 7000, "numbers: a held one in a list comes back only when no other thread is at it");
 }
 
 void onlyWhilePaused(const Check& check) {
@@ -533,6 +651,36 @@ void onlyWhilePaused(const Check& check) {
     bool ran = false;
     const bool failed = g.paused([&] { return !g.p.whilePaused([&] { ran = true; throw std::runtime_error("no"); }) && g.p.whilePaused([] {}); });
     check(failed && ran, "numbers: work that fails doesn't take the game with it");
+
+    // Another of the game's threads was in the middle of a function of ours: that comes to an end first.
+    static std::atomic<bool> isIn, ends;
+    isIn = ends = false;
+    const uint32_t thread = g.inside("numbers_changes_a_list", [](Ctx&) {
+        isIn = true;
+        const auto from = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - from < std::chrono::milliseconds(150)) {}
+        isIn = false;
+    });
+    while (!isIn) std::this_thread::yield();
+    bool wasIn = true;
+    const bool looked = g.paused([&] { return g.p.whilePaused([&] { wasIn = isIn; }); });
+    uint32_t returned = 0;
+    g.p.joinThread(thread, &returned);
+    check(looked && !wasIn, "numbers: a search waits until every thread of the game stands still");
+    // One that never does, and one that sleeps in there.
+    const uint32_t restless = g.inside("numbers_never_rests", [](Ctx&) { isIn = true; while (!ends) {} });
+    while (!isIn) std::this_thread::yield();
+    const Result none = g.find(1234);
+    ends = true;
+    g.p.joinThread(restless, &returned);
+    isIn = ends = false;
+    const uint32_t asleep = g.inside("numbers_sleeps", [](Ctx&) { isIn = true; while (!ends) std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
+    while (!isIn) std::this_thread::yield();
+    const Result some = g.find(1234);
+    ends = true;
+    g.p.joinThread(asleep, &returned);
+    check(none.answer == Answer::NotNow && some.answer == Answer::Done, "numbers: never next to one that goes on, but one that sleeps is no problem");
+
     Game n("internet", false, nullptr, {}, true);
     n.put<int32_t>(n.block(), 1234);
     check(n.find(1234).answer == Answer::Internet, "numbers: not in a game that may use the internet");
@@ -545,24 +693,103 @@ void inARecording(const Check& check) {
         const uint32_t a = g.block();
         g.put<int32_t>(a, 4321);
         g.find(4321);
-        g.change(8000);
+        const int id = g.change(8000).id;
+        g.paused([&] { return g.p.numbers().putBack(id); });
     }
-    Session again;
-    again.startReplay(file);
-    int changed = 0;
-    for (const auto& e : again.events()) changed += e.kind == SessionEvent::Kind::Number && e.x == 8000;
-    check(changed == 1, "numbers: a recording says that a number was changed");
+    std::ifstream in(file);
+    std::string all((std::istreambuf_iterator<char>(in)), {});
+    in.close();
+    int changed = 0, back = 0;
+    {
+        Session again;
+        again.startReplay(file);
+        for (const auto& e : again.events()) if (e.kind == SessionEvent::Kind::Number) ++(e.phase ? back : changed), changed += e.phase == 0 && e.x != 8000;
+        check(changed == 1 && back == 1 && again.leftOut() == 2, "numbers: a recording says that a number was changed, and that a replay can't do that");
+    }
+    check(all.find("number back") != std::string::npos && all.find("4321") == std::string::npos, "numbers: what the game had is in no recording");
+    // One from a HydrogenVM that writes down more than this one knows.
+    std::ofstream(file, std::ios::app) << "99 1/1 teleport 3 4\n99 1/1 touch 0 1 2 3\n";
+    {
+        Session newer;
+        newer.startReplay(file);
+        check(newer.leftOut() == 3 && newer.events().back().kind == SessionEvent::Kind::Touch, "numbers: a step from a newer recording is left out, and the rest is read");
+    }
+    std::ofstream(file, std::ios::app) << "99 1/1 number many\n";
+    bool refused = false;
+    try { Session bad; bad.startReplay(file); } catch (const std::runtime_error&) { refused = true; }
+    check(refused, "numbers: a broken recording is still refused");
     std::error_code ec;
     fs::remove(file, ec);
 }
 
 } // namespace
 
+// Below zero, with a scale, and what can't be put back everywhere.
+void signsAndLimits(const Check& check) {
+    Game g("signs");
+    const uint32_t a = g.block();
+    const auto now = [&] { const auto all = g.list(); return all.empty() ? 0.0 : all.back().value; };
+    g.put<int32_t>(a + 8, 3500);
+    g.find(3500);
+    const int debt = g.change(-5).id;
+    const bool isBelow = g.get<int32_t>(a + 8) == -5 && now() == -5;
+    g.paused([&] { return g.p.numbers().hold(debt, true); });
+    g.put<int32_t>(a + 8, -7);
+    g.p.noteTick();
+    const bool isHeld = g.get<int32_t>(a + 8) == -5;
+    g.paused([&] { return g.p.numbers().putBack(debt); });
+    check(isBelow && isHeld && now() == 3500 && g.get<int32_t>(a + 8) == 3500, "numbers: below zero, and back");
+    g.p.numbers().forget(debt);
+    g.put<uint32_t>(a + 40, 0x11223300 | 199);
+    g.p.numbers().startOver();
+    g.find(199);
+    g.put<uint8_t>(a + 40, 200);
+    g.find(200);
+    const int byte = g.change(-5).id;
+    const double below = now();
+    g.paused([&] { return g.p.numbers().putBack(byte); });
+    check(below == -5 && now() == 200, "numbers: a byte with 200 in it has no sign, until the player gives it one");
+    g.p.numbers().forget(byte);
+
+    g.put<int64_t>(a + 16, 50'000'000'000);   // 50, in billionths
+    g.p.numbers().startOver();
+    const Result nano = g.find(50, 1e-9), over = g.change(10'000'000'000);
+    check(nano.places == 1 && over.answer == Answer::TooBig && over.most == 9'000'000'000 && g.get<int64_t>(a + 16) == 50'000'000'000 && g.change(60).answer == Answer::Done &&
+              g.get<int64_t>(a + 16) == 60'000'000'000, "numbers: 64 bits have an end, too");
+    g.p.numbers().startOver();
+    check(g.find(1e14, 1e-9).answer == Answer::None, "numbers: more digits than any number has");
+
+    // A place that takes no number for a moment.
+    Game h("partly");
+    static double kept[2];
+    static bool takes;
+    kept[0] = kept[1] = 4567;
+    takes = true;
+    h.p.numbers().add({"test", false,
+        [](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) { for (int i = 0; i < 2; ++i) if (wanted(kept[i], true)) out.push_back({0, std::to_string(i), kept[i], true, 0, {}}); },
+        [](Ctx&, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {
+            double& at = kept[std::stoi(spot.key)];
+            if (what == NumberStore::Do::Read) return at;
+            if (!takes && &at == &kept[1]) return std::nullopt;
+            return at = to;
+        }});
+    h.find(4567);
+    const int id = h.change(5000).id;
+    h.paused([&] { return h.p.numbers().hold(id, true); });
+    takes = false;
+    const Result half = h.paused([&] { return h.p.numbers().putBack(id); });
+    const bool isKnown = half.answer == Answer::Partly && h.list().size() == 1 && h.list()[0].held && kept[1] == 5000;
+    takes = true;
+    const Result whole = h.paused([&] { return h.p.numbers().putBack(id); });
+    check(isKnown && whole.answer == Answer::Done && kept[0] == 4567 && kept[1] == 4567 && !h.list()[0].held, "numbers: put back in part can be tried again");
+}
+
 int runNumberTests(const Check& check) {
     kindsInMemory(check);
     whatTheScreenShows(check);
     whatIsLeftAlone(check);
     everywhereAndNowhere(check);
+    signsAndLimits(check);
     objectsAndSettings(check);
     javaGames(check);
     keepsOneThere(check);

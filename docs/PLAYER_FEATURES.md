@@ -97,11 +97,15 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
   (a number stored as `key` and `number XOR key`). And what lives on HydrogenVM's side: number objects, dictionaries, lists
   and settings of iOS, an Android game's preferences, and the fields and arrays of its Java classes.
 - **As the screen shows it.** "12.5K" may be 12,512, "2.50" may be 250 cents, and "1:30" is 90 seconds.
-- **While the game stands still.** The search runs on the game's own parked thread (`Process::whilePaused`). In Tiny Tower on
-  the bench it takes about 10 milliseconds.
-- **Careful with what it writes.** Until the number has moved once, unlikely places stay as they are. Memory that the game
-  gave back, or that became something else, is never written to. A number that doesn't fit is refused with the largest one
-  that does.
+- **While the game stands still.** The search runs on the game's own parked thread (`Process::whilePaused`), and only when
+  every other thread of the game has come to rest: none is in the middle of changing a list. If one doesn't within two
+  seconds, the page says "not ready yet". In Tiny Tower on the bench a search takes about 10 milliseconds.
+- **Careful with what it writes.** Until the number has moved once, unlikely places stay as they are. A number that doesn't
+  fit is refused with the largest one that does. Memory that the game gave back is never written to, not even when the heap
+  has given out the same address again (`Heap::track`). One thing nobody tells: some games share out parts of a large piece
+  by themselves. There, only the beginning of an object shows that it became something else.
+- **Put back means as it was.** A setting that the player's change made is gone again, and a number that a game keeps as
+  text gets its own text back. If a place doesn't take it, the page says so, and the number stays on the list.
 - **What it can't do.** A Java game's boxed numbers and hash maps, and numbers that a game scrambles in a way of its own.
   Nor a total that a game adds up anew with every picture: the score in Angry Birds 1.0 is the sum of what the blocks, the
   pigs and the birds that are left gave (`updateScore` in its script). After "No, put it back" the page says so. The high
@@ -109,7 +113,9 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
   Many games draw a number only when it next changes, so the new one may show a little later; the page says so.
 - **Not in a game that may use the internet.** Other people play there too. The page says so, and nothing is searched.
 - **A report says it.** The log has a line for each change, and crash and problem reports say that numbers were changed, so
-  that nobody hunts a bug that isn't one.
+  that nobody hunts a bug that isn't one. A recording (`hvm run --record`) has them too. A replay can't repeat them: it
+  says how many steps it left out. Benches from before this refuse such a recording; from now on, steps that a bench doesn't
+  know are left out and counted.
 - On the bench: `hvm run --numbers` (see `IPA_PLAYABILITY_LOOP.md`). Tests: `tests/runner/NumberTests.cpp`,
   `tools/tests/swift/NumberTests.swift` and three walks in `PlayerUITests.swift`.
 

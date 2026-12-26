@@ -966,8 +966,10 @@ void Engine::park(Cpu& c) {
     c.in_guest.store(false, std::memory_order_seq_cst);
     c.publishProgress(false);
     std::unique_lock<std::mutex> lk(suspendMu_);
+    c.parked = true;
     suspendCv_.notify_all();
     suspendCv_.wait(lk, [&] { return c.suspend_count.load() == 0 || stopRequested(); });
+    c.parked = false;
     // Published while still holding suspendMu_: a suspend() that starts after this either sees in_guest and waits for
     // it to clear, or has already raised suspend_count, which enterGuest re-checks.
     c.in_guest.store(true, std::memory_order_seq_cst);

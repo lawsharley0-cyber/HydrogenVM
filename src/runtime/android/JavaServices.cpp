@@ -127,6 +127,12 @@ void savePrefs(const Process& p, const Prefs& pr) {
     p.makeFolder(fs::path(pr.file).parent_path().string());
     if (!p.writeFile(pr.file, out)) p.logf(LogLevel::Warning, "SharedPreferences: can't write %s", pr.file.c_str());
 }
+std::string floatText(float v) {
+    std::ostringstream os;
+    os.precision(9);
+    os << v;
+    return os.str();
+}
 std::shared_ptr<Prefs> prefsOf(Jni& j, jobject h) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     JObject* o = j.get(h);
@@ -287,17 +293,18 @@ void offerNumbers(Jni& j) {
             for (const auto& pr : files()) for (const auto& [key, value] : pr->values) {
                 bool whole = false;
                 const auto v = number(value, whole);
-                if (v && wanted(*v, whole)) out.push_back({0, pr->file + "/" + key, *v, whole});
+                if (v && wanted(*v, whole)) out.push_back({0, pr->file + "/" + key, *v, whole, 0, {}});
             }
         },
-        [=](Ctx& x, const NumberStore::Spot& spot, std::optional<double> to) -> std::optional<double> {
+        [=](Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {
             for (const auto& pr : files()) for (auto& [key, value] : pr->values) {
                 if (pr->file + "/" + key != spot.key) continue;
                 bool whole = false;
                 const auto v = number(value, whole);
-                if (!v || !to) return v;
-                char text[40];
-                std::snprintf(text, sizeof text, whole ? "%.0f" : "%.9g", *to);
+                if (!v || what == NumberStore::Do::Read) return v;
+                const auto* first = static_cast<const std::string*>(spot.first.get());
+                const std::string text = what == NumberStore::Do::PutBack && first ? *first : value.first == 'F' ? floatText(float(to)) : NumberStore::text(to, whole);
+                if (!first) spot.first = std::make_shared<std::string>(value.second);
                 value.second = text;
                 savePrefs(x.proc, *pr);
                 return to;
@@ -437,7 +444,7 @@ void registerJavaServices(Jni& j) {
                 case 'Z': return JValue(v == "true" ? 1 : 0);
                 case 'I': return JValue(uint32_t(std::stol(v)));
                 case 'J': return JValue(uint64_t(std::stoll(v)));
-                case 'F': return jfloat(std::stof(v));
+                case 'F': return jfloat(std::strtof(v.c_str(), nullptr));   // stof() throws at the smallest ones
             }
             return 0;
         });
@@ -467,7 +474,7 @@ void registerJavaServices(Jni& j) {
                     case 'Z': v = a[1] ? "true" : "false"; break;
                     case 'I': v = std::to_string(int32_t(a[1])); break;
                     case 'J': v = std::to_string(int64_t(a[1])); break;
-                    case 'F': { std::ostringstream os; os.precision(9); os << asFloat(a[1]); v = os.str(); break; }
+                    case 'F': v = floatText(asFloat(a[1])); break;
                 }
                 if (type == 'S' && !a[1]) pr->values.erase(str(j, a[0]));
                 else pr->values[str(j, a[0])] = {type, v};

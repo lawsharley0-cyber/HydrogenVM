@@ -44,10 +44,14 @@ public:
     bool unmapRegion(uint32_t addr, uint32_t size);
     static constexpr uint32_t kMapZoneSize = 256u << 20;
 
-    // The live block that has `addr` in it.
-    bool block(uint32_t addr, uint32_t& start, uint32_t& size) const {
+    // For someone who writes into a block now and then without owning it. A number that this block has for as long as it
+    // lives, and that no other ever gets, also not at the same address: 0 unless all of `size` bytes at `addr` are in one
+    // live block. `start` is where that begins.
+    uint32_t track(uint32_t addr, uint32_t size, uint32_t& start);
+    bool tracks(uint32_t start, uint32_t number) const {
         std::lock_guard<std::mutex> lk(mu_);
-        return liveSpan(addr, start, size);
+        const auto at = tracked_.find(start);
+        return at != tracked_.end() && at->second == number;
     }
 
     struct Stats { uint64_t liveBytes = 0, liveBlocks = 0, committed = 0, badFrees = 0; };
@@ -121,6 +125,8 @@ private:
     // rarely reuses a block at once; if a crash goes away with this set, that is the cause.
     std::deque<std::pair<uint32_t, uint32_t>> quarantine_;
     size_t quarantineMax_ = 0;
+    std::unordered_map<uint32_t, uint32_t> tracked_;   // start -> number, see track(). free() takes them out
+    uint32_t lastTracked_ = 0;
     mutable std::mutex mu_;
     Stats stats_;
 };

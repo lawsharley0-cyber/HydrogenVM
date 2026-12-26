@@ -48,6 +48,19 @@ int main() {
     {
         Memory::GuestArena mem;
         Heap heap(mem, 0x10000000, 0x11000000);
+        const uint32_t a = heap.alloc(48), big = heap.alloc(512 * 1024);
+        uint32_t start = 0, other = 0;
+        const uint32_t one = heap.track(a + 20, 8, start), two = heap.track(big + 4096, 4, other);
+        check(one && two && one != two && start == a && other == big && heap.track(a, 48, start) == one && heap.tracks(a, one), "heap: a block has one number for as long as it lives");
+        check(!heap.track(a + 44, 8, start) && !heap.track(0x10ff0000, 4, start), "heap: none for what sticks out of a block, or is in none");
+        check(heap.realloc(a, 40) == a && heap.tracks(a, one) && heap.realloc(a, 4000) != a && !heap.tracks(a, one), "heap: a block that moves isn't the same any more");
+        heap.free(big);
+        check(heap.alloc(512 * 1024) == big && !heap.tracks(big, two) && heap.track(big, 4, start) != two, "heap: nor is another one at the same address");
+    }
+
+    {
+        Memory::GuestArena mem;
+        Heap heap(mem, 0x10000000, 0x11000000);
         const auto before = heap.stats();
 
         for (int i = 0; i < 100; ++i) {

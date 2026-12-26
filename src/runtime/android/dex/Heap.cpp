@@ -106,18 +106,27 @@ Arena::Arena(size_t byteLimit, ClassAssignable classAssignable, std::function<vo
 Arena::~Arena() = default;
 
 void Arena::eachNumber(const NumberVisit& visit) {
-    std::lock_guard lock(storage_->mutex);
-    for (size_t i = 0; i < storage_->objects.size(); ++i) {
-        Object& object = *storage_->objects[i];
-        if (object.type.size() != 2 || object.backing) continue;   // backed: it's in the game's memory
-        for (size_t at = 0; at < object.elements.size(); ++at) visit(uint32_t(i + 1), object.type[1], uint32_t(at), object.elements[at]);
+    std::vector<std::pair<uint32_t, Object*>> arrays;   // an object stays where it is for good
+    {
+        std::lock_guard lock(storage_->mutex);
+        for (size_t i = 0; i < storage_->objects.size(); ++i)
+            if (storage_->objects[i]->type.size() == 2) arrays.emplace_back(uint32_t(i + 1), storage_->objects[i].get());
+    }
+    for (const auto& [reference, array] : arrays) {
+        std::lock_guard lock(array->mutex);
+        if (array->backing) continue;   // it's in the game's memory
+        for (size_t at = 0; at < array->elements.size(); ++at) visit(reference, array->type[1], uint32_t(at), array->elements[at]);
     }
 }
 void Arena::number(uint32_t reference, uint32_t index, const NumberVisit& visit) {
-    std::lock_guard lock(storage_->mutex);
-    if (!reference || reference > storage_->objects.size()) return;
-    Object& object = *storage_->objects[reference - 1];
-    if (object.type.size() == 2 && !object.backing && index < object.elements.size()) visit(reference, object.type[1], index, object.elements[index]);
+    Object* array = nullptr;
+    {
+        std::lock_guard lock(storage_->mutex);
+        if (reference && reference <= storage_->objects.size()) array = storage_->objects[reference - 1].get();
+    }
+    if (!array || array->type.size() != 2) return;
+    std::lock_guard lock(array->mutex);
+    if (!array->backing && index < array->elements.size()) visit(reference, array->type[1], index, array->elements[index]);
 }
 
 uint32_t Arena::object(std::u16string type) {

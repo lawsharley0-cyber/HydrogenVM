@@ -478,7 +478,8 @@ std::u16string digits(uint32_t v) {
 }
 }
 
-// A field is named like "Lgame/Player;.coins", what is in an array like "[12]".
+// A field is named like "Lgame/Player;.coins:I", what is in an array like "[12]". A class may have two of the same name that
+// differ in their type: that is what the end is for.
 void Machine::numbers(const NumberVisit& visit) {
     State& s = *state_;
     std::map<const BoundField*, std::pair<std::u16string, char16_t>> names;
@@ -487,7 +488,7 @@ void Machine::numbers(const NumberVisit& visit) {
         std::lock_guard data(s.dataMutex);
         for (auto& [className, cls] : s.classes) for (auto& [symbol, field] : cls->fields) {
             if (!isNumberType(symbol.second)) continue;
-            auto name = className + u"." + symbol.first;
+            auto name = className + u"." + symbol.first + u":" + symbol.second;
             if (field.isStatic) visit(0, name, symbol.second[0], field.initial);
             else names.emplace(&field, std::pair{std::move(name), symbol.second[0]});
         }
@@ -512,7 +513,7 @@ void Machine::number(uint32_t object, const std::u16string& name, const NumberVi
     const auto cls = dot == name.npos ? s.classes.end() : s.classes.find(std::u16string_view(name).substr(0, dot));
     if (cls == s.classes.end()) return;
     for (auto& [symbol, field] : cls->second->fields) {
-        if (symbol.first != std::u16string_view(name).substr(dot + 1) || !isNumberType(symbol.second) || field.isStatic != !object) continue;
+        if (symbol.first + u":" + symbol.second != std::u16string_view(name).substr(dot + 1) || !isNumberType(symbol.second) || field.isStatic != !object) continue;
         if (field.isStatic) return visit(0, name, symbol.second[0], field.initial);
         const auto value = s.instanceFields.find({object, &field});
         if (value != s.instanceFields.end()) visit(object, name, symbol.second[0], value->second);

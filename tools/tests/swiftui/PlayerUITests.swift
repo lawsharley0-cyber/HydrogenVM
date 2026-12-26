@@ -290,6 +290,9 @@ final class PlayerUITests: XCTestCase {
     func testChangeANumberSideways() {
         let app = open(4, environment: ["PLAYER_NUMBERS_TEST": "1"])
         let title = app.staticTexts["number-title"], go = app.buttons["number-go"]
+        app.buttons["probe-rotate"].tap()
+        for _ in 0..<40 where app.frame.width < app.frame.height { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertGreaterThan(app.frame.width, app.frame.height, "The phone is held sideways.")
         openNumbers(in: app)
         for key in ["1", "5", "9", "back"] { XCTAssertTrue(app.buttons["number-key-\(key)"].isHittable, key) }
         type("350", in: app)

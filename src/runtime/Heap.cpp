@@ -221,6 +221,15 @@ bool Heap::liveSpan(uint32_t addr, uint32_t& start, uint32_t& size) const {
     return uint64_t(addr) < uint64_t(start) + size;
 }
 
+uint32_t Heap::track(uint32_t addr, uint32_t size, uint32_t& start) {
+    std::lock_guard<std::mutex> lk(mu_);
+    uint32_t whole = 0;
+    if (!liveSpan(addr, start, whole) || uint64_t(addr) + size > uint64_t(start) + whole) return 0;
+    const auto [at, fresh] = tracked_.emplace(start, 0);
+    if (fresh) at->second = ++lastTracked_;
+    return at->second;
+}
+
 uint32_t Heap::allocZeroed(uint32_t size) {
     const uint32_t a = alloc(size);
     if (a) std::memset(mem_.host(a), 0, blockSize(a));
@@ -268,6 +277,7 @@ void Heap::free(uint32_t addr) {
     }
     stats_.liveBytes -= size;
     --stats_.liveBlocks;
+    if (!tracked_.empty()) tracked_.erase(addr);
     if (quarantineMax_) {
         quarantine_.push_back({addr, size});
         if (quarantine_.size() <= quarantineMax_) return;

@@ -169,6 +169,7 @@ struct GuestThread {
     std::thread::native_handle_type host{};
     bool hostJoinable = false; // guarded by Process::threadsMu_; independent of guest detach
     std::atomic<bool> finished{false};
+    std::atomic<uint32_t> system{0};   // hostThreadId()
     bool detached = false;
     bool pthreadExited = false;   // left via pthread_exit()
     uint32_t retval = 0;
@@ -273,7 +274,12 @@ public:
         ~OtherThreadsPaused();
         OtherThreadsPaused(const OtherThreadsPaused&) = delete;
         OtherThreadsPaused& operator=(const OtherThreadsPaused&) = delete;
+        // They run none of the game's code. But one that was inside a function of ours when it was told to stop goes on
+        // until that returns, and may be changing a list right now. True as soon as each of them stands still or sleeps,
+        // false if one doesn't in so many seconds: then nothing that belongs to them may be looked at.
+        bool atRest(double within);
     private:
+        void pauseOthers();   // all that aren't yet
         Process& p_;
         std::vector<GuestThread*> paused_;
     };
