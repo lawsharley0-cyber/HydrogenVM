@@ -132,6 +132,18 @@ void kindsInMemory(const Check& check) {
     check(byte.places == 1 && byte.most == 255 && tooBig && big.get<uint8_t>(c + 33) == 199 && big.change(255).answer == Answer::Done && big.get<uint8_t>(c + 33) == 255 && big.get<uint8_t>(c + 34) == 0,
           "numbers: the player hears how much fits, and nothing spills over");
 
+    // Two small ones that went along by chance have no room for it, and the player isn't told what those say.
+    Game mixed("mixed");
+    const uint32_t m = mixed.block();
+    for (const int points : {1090, 1070}) {
+        mixed.put<int32_t>(m, points);
+        mixed.put<int16_t>(m + 8, int16_t(points));
+        mixed.put<int16_t>(m + 14, int16_t(points));
+        mixed.find(points);
+    }
+    const Result points = mixed.change(500000);
+    check(points.places == 3 && mixed.get<int32_t>(m) == 500000 && mixed.list()[0].value == 500000, "numbers: the list says what the widest place has");
+
     // A slip of the finger: 32 for 320.
     Game slip("slip");
     const uint32_t s = slip.block();

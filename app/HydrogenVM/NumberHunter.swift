@@ -103,9 +103,9 @@ final class NumberHunter {
     }
     func tryNow() { hunt.tryNow() }
     func moreRounds() { hunt.moreRounds() }
-    func startOver() {
+    func startOver(_ note: NumberHunt.Note? = nil) {
         session?.startNumberSearchOver()
-        hunt.startOver()
+        hunt.startOver(note)
         pad = NumberPad()
         (chosen, hunted) = (nil, nil)
     }
@@ -115,7 +115,7 @@ final class NumberHunter {
     func failed(_ id: Int) async {
         guard await putBack(id) else { return }
         forget(id)
-        startOver()
+        startOver(.didNotWork)
     }
 
     // MARK: Numbers that were changed

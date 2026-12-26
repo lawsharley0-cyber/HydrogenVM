@@ -314,6 +314,7 @@ final class PlayerUITests: XCTestCase {
         app.buttons["number-failed"].tap()
         wait(app.staticTexts["probe-coins"], label: "320")
         wait(title, label: "Which number do you want to change?")
+        XCTAssertTrue(app.descendants(matching: .any)["number-note"].firstMatch.label.contains("as it was"), "The player hears why it may not have worked.")
         XCTAssertFalse(app.buttons["number-edit-1"].exists, "It is off the list.")
     }
 

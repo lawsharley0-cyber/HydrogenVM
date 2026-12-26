@@ -452,11 +452,12 @@ NumberFinder::Found* NumberFinder::byId(int id) {
 
 // What most of its places say. Where they differ, the ones that moved since the last change are the ones that the game uses.
 double NumberFinder::valueOf(Ctx& x, const Found& f, bool& lost) const {
-    std::map<double, size_t> votes;
+    std::map<double, size_t> votes, small;   // the small kinds are rarely what the player looks for, as in most()
     for (const Place& at : f.places) {
         if (at.kind != kStore && blockOf(at.addr) != at.block) continue;
-        if (const auto v = read(x, at, f.scale); v && !std::isnan(*v)) ++votes[*v];
+        if (const auto v = read(x, at, f.scale); v && !std::isnan(*v)) ++(at.kind == kInt16 || at.kind == kInt8 ? small : votes)[*v];
     }
+    if (votes.empty()) votes = std::move(small);
     lost = votes.empty();
     if (lost) return f.value;
     if (votes.size() > 1 && f.id) votes.erase(f.value);

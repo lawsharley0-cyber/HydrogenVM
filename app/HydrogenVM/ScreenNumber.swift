@@ -235,7 +235,7 @@ struct NumberHunt: Equatable {
         case edit(Int)
     }
     enum Note: Equatable {
-        case zero, tooMany, notThere, notTogether(String, String), tooBig(Double), internet, notNow, gone, changed(String, String), putBack(String)
+        case zero, tooMany, notThere, notTogether(String, String), tooBig(Double), internet, notNow, gone, didNotWork, changed(String, String), putBack(String)
     }
 
     /// So many places at most are changed without asking for another round.
@@ -381,6 +381,7 @@ extension NumberHunt.Note {
         case .internet: "This game may use the internet, so its numbers stay as they are: other people play there too. Switch off \u{201C}Allow internet\u{201D} under More, and start the game again."
         case .notNow: "The game isn\u{2019}t ready for that yet. Try again in a moment."
         case .gone: "The game keeps that number somewhere else now. Look for it once more."
+        case .didNotWork: "Everything is as it was. Coins, gems and lives usually work. A total, like a score, may not: some games add it up anew all the time."
         case .changed(let name, let value): "\(name): \(value) from now on."
         case .putBack(let name): "\(name) is as it was."
         }

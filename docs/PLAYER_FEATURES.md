@@ -103,6 +103,9 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
   gave back, or that became something else, is never written to. A number that doesn't fit is refused with the largest one
   that does.
 - **What it can't do.** A Java game's boxed numbers and hash maps, and numbers that a game scrambles in a way of its own.
+  Nor a total that a game adds up anew with every picture: the score in Angry Birds 1.0 is the sum of what the blocks, the
+  pigs and the birds that are left gave (`updateScore` in its script). After "No, put it back" the page says so. The high
+  score there is a number that lasts: it changes at once, brings three stars, and the game saves it.
   Many games draw a number only when it next changes, so the new one may show a little later; the page says so.
 - **Not in a game that may use the internet.** Other people play there too. The page says so, and nothing is searched.
 - **A report says it.** The log has a line for each change, and crash and problem reports say that numbers were changed, so

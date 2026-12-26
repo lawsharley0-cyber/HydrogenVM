@@ -185,6 +185,6 @@ struct NumberTests {
         check(hunt.step == .ask && hunt.note == .internet, "others play there too")
         hunt.searched(said("350"), NumberAnswer(kind: .notNow))
         check(hunt.note == .notNow, "not yet")
-        check([.zero, .tooMany, .notThere, .notTogether("1", "2"), .tooBig(5), .internet, .notNow, .gone, .changed("a", "1"), .putBack("a")].allSatisfy { (note: NumberHunt.Note) in !note.text.isEmpty }, "each has its words")
+        check([.zero, .tooMany, .notThere, .notTogether("1", "2"), .tooBig(5), .internet, .notNow, .gone, .didNotWork, .changed("a", "1"), .putBack("a")].allSatisfy { (note: NumberHunt.Note) in !note.text.isEmpty }, "each has its words")
     }
 }
