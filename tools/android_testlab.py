@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -194,29 +195,49 @@ def run_import_check(hvm: str, work: Path, timeout: int) -> dict:
             "cases": cases, "log": ""}
 
 
-def run_java_check(work: Path, timeout: int, source: str, label: str) -> dict:
-    """Run a host-side DEX check with the same C++ sources as the runtime."""
-    fixtures = ROOT / "tests/android/java"
-    executable = work / source
+def compile_java_checks(work: Path, timeout: int, sources: list[str]) -> dict:
+    """Object files for the DEX checks: what they share is compiled once, and everything side by side."""
+    dex = ROOT / "src/runtime/android/dex"
+    shared = [dex / (name + ".cpp") for name in ("DexFile", "CoreCollections", "CoreLang", "CoreMath", "CoreRandom",
+                                                 "CoreRegex", "Interpreter", "Heap", "Machine")]
+    shared.append(ROOT / "src/runtime/GuestClock.cpp")
+    if sys.platform == "darwin":
+        shared.append(dex / "CoreRegexApple.mm")
+    fixtures = [ROOT / "tests/android/java" / (source + ".cpp") for source in sources]
     compiler = shlex.split(os.environ.get("CXX", "c++"))
+
+    def build(source: Path) -> tuple[Path, str]:
+        made = work / (source.stem + ".o")
+        command = [*compiler, "-std=c++20", "-O2", "-pthread", "-I", str(ROOT / "src"), "-c", str(source), "-o", str(made)]
+        if source.suffix == ".mm":
+            command.append("-fobjc-arc")
+        try:
+            run = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+            return made, "" if run.returncode == 0 else run.stdout + run.stderr
+        except (OSError, subprocess.TimeoutExpired) as err:
+            return made, str(err)
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        built = dict(zip([*shared, *fixtures], pool.map(build, [*shared, *fixtures])))
+    return {"compiler": compiler, "shared": [built[source] for source in shared],
+            "checks": {source: built[fixture] for source, fixture in zip(sources, fixtures)}}
+
+
+def run_java_check(work: Path, timeout: int, objects: dict, source: str, label: str) -> dict:
+    """Run a host-side DEX check with the same C++ sources as the runtime."""
+    parts = [objects["checks"][source], *objects["shared"]]
+    executable = work / source
+    libraries = ["-framework", "Foundation"] if sys.platform == "darwin" else ["-licui18n", "-licuuc"]
     try:
-        extra_sources = [str(ROOT / "src/runtime/android/dex/CoreRegexApple.mm")] if sys.platform == "darwin" else []
-        extra_flags = ["-fobjc-arc", "-framework", "Foundation"] if sys.platform == "darwin" else ["-licui18n", "-licuuc"]
-        build = subprocess.run(
-            [*compiler, "-std=c++20", "-O2", "-pthread", "-I", str(ROOT / "src"),
-             str(fixtures / (source + ".cpp")), str(ROOT / "src/runtime/android/dex/DexFile.cpp"),
-             str(ROOT / "src/runtime/android/dex/CoreCollections.cpp"),
-             str(ROOT / "src/runtime/android/dex/CoreLang.cpp"),
-             str(ROOT / "src/runtime/android/dex/CoreMath.cpp"),
-             str(ROOT / "src/runtime/android/dex/CoreRandom.cpp"),
-             str(ROOT / "src/runtime/android/dex/CoreRegex.cpp"), *extra_sources,
-             str(ROOT / "src/runtime/android/dex/Interpreter.cpp"), str(ROOT / "src/runtime/android/dex/Heap.cpp"),
-             str(ROOT / "src/runtime/android/dex/Machine.cpp"), str(ROOT / "src/runtime/GuestClock.cpp"), *extra_flags,
-             "-o", str(executable)], capture_output=True, text=True, timeout=timeout,
-        )
-        run = subprocess.run([str(executable), str(fixtures)], capture_output=True, text=True,
-                             timeout=timeout) if build.returncode == 0 else build
-        output, code = run.stdout + run.stderr, run.returncode
+        if problems := "".join(problem for _, problem in parts):
+            output, code = problems, 1
+        else:
+            run = subprocess.run([*objects["compiler"], "-pthread", *(str(made) for made, _ in parts), *libraries,
+                                  "-o", str(executable)], capture_output=True, text=True, timeout=timeout)
+            if run.returncode == 0:
+                run = subprocess.run([str(executable), str(ROOT / "tests/android/java")], capture_output=True, text=True,
+                                     timeout=timeout)
+            output, code = run.stdout + run.stderr, run.returncode
     except (OSError, subprocess.TimeoutExpired) as err:
         output, code = str(err), None
     return {"mode": f"java ({label}, host)", "group": "java", "exitCode": code, "finished": "done:" in output,
@@ -252,17 +273,19 @@ def main() -> int:
         shutil.copyfile(java / "activity.dex", activity_app / "classes.dex")
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
         unity4_app = build_bundle(work, java / "Unity4Driver.c", "libunity.so", "Unity4Driver.app", "Unity")
-        runs = [
-            run_import_check(args.hvm, work, args.timeout),
-            run_java_check(work, args.timeout, "DexLayout", "DEX layout"),
-            run_java_check(work, args.timeout, "DexExecution", "Dalvik execution"),
-            run_java_check(work, args.timeout, "DexLinkage", "Dalvik class linkage and threads"),
-            run_java_check(work, args.timeout, "DexRandom", "java.util.Random"),
-            run_java_check(work, args.timeout, "DexMath", "java.lang.Math"),
-            run_java_check(work, args.timeout, "DexLang", "java.lang core"),
-            run_java_check(work, args.timeout, "DexRegex", "java.util.regex and Locale"),
-            run_java_check(work, args.timeout, "DexStdlib", "collections, reflection, and format"),
-        ]
+        checks = {
+            "DexLayout": "DEX layout",
+            "DexExecution": "Dalvik execution",
+            "DexLinkage": "Dalvik class linkage and threads",
+            "DexRandom": "java.util.Random",
+            "DexMath": "java.lang.Math",
+            "DexLang": "java.lang core",
+            "DexRegex": "java.util.regex and Locale",
+            "DexStdlib": "collections, reflection, and format",
+        }
+        objects = compile_java_checks(work, args.timeout, list(checks))
+        runs = [run_import_check(args.hvm, work, args.timeout),
+                *(run_java_check(work, args.timeout, objects, source, label) for source, label in checks.items())]
         for phone in ([False, True] if args.phone else [False]):
             home = work / ("home-phone" if phone else "home")
             home.mkdir()
