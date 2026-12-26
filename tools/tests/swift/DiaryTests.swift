@@ -17,12 +17,13 @@ struct DiaryTests {
     }
     static func visit(_ game: String, _ start: Date, minutes: Double) -> Visit { Visit(game: game, title: game.uppercased(), start: start, seconds: minutes * 60) }
 
-    static func main() throws {
+    static func main() async throws {
         written()
         days()
         years()
         words()
         try file()
+        try await looks()
         print("Play diary: \(checks) checks passed")
     }
 
@@ -143,6 +144,43 @@ struct DiaryTests {
             try note("c", later, 60)
             check(file.read().visits.count == 1, "and the diary goes on")
         }
+    }
+}
+
+extension DiaryTests {
+    /// What a page shows while visits are written.
+    @MainActor static func looks() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "diary-looks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = DiaryFile(url: folder.appending(path: "play-diary.json")), start = Date()
+        @Sendable func note(minutes: Double) { try! file.note(Visit(game: "a", title: "A", start: start, seconds: minutes * 60), since: 0) }
+        note(minutes: 1)
+        // The first look is slow: it has read the file, and two changes come before it is done.
+        let hasRead = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0), looked = Heard()
+        DispatchQueue.global().async {
+            hasRead.wait()
+            note(minutes: 2)
+            note(minutes: 3)
+            Thread.sleep(forTimeInterval: 0.3)   // long enough for another look to overtake it, if it could
+            goOn.signal()
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) { preconditionFailure("a page isn't told of a change") }
+        var seen: [Double] = []
+        for await minutes in file.looks({ file -> Double in
+            let minutes = file.read().seconds(of: "a") / 60
+            looked.add(minutes)
+            if looked.all.count == 1 { hasRead.signal(); goOn.wait() }
+            return minutes
+        }) {
+            seen.append(minutes)
+            // The page shows the newest, and then the game that was just left writes its last note.
+            if minutes == 3 { DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { note(minutes: 4) } }
+            if seen.count == 3 { break }
+        }
+        check(seen == [1, 3, 4], "an older look never comes after a newer one, and a late visit is seen: \(seen)")
+        note(minutes: 5)
+        try await Task.sleep(for: .milliseconds(200))
+        check(looked.all == [1, 3, 4], "nothing is read for a page that has gone: \(looked.all)")
     }
 }
 

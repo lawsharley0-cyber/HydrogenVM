@@ -21,7 +21,7 @@ final class OutgoingFile: Identifiable, Sendable {
     @MainActor private static var handedOn: [OutgoingFile] = []
 
     private static let prefix = "Outgoing-"
-    /// What the last run of the app didn't get to delete. Only at the start: later there may be some on their way.
+    /// What the last run of the app didn't get to delete, and what was handed on. Only when none can be on its way.
     static func deleteLeftovers(in place: URL = FileManager.default.temporaryDirectory) {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: place.path)) ?? [] where name.hasPrefix(prefix) {
             try? FileManager.default.removeItem(at: place.appending(path: name))

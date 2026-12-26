@@ -157,6 +157,17 @@ struct DiaryFile: Sendable {
     /// There is something to clear, even if it can't be read.
     var isThere: Bool { [url, aside].contains { FileManager.default.fileExists(atPath: $0.path) } }
 
+    /// What a page wants of it: now, and again each time it may have changed, as with the visit that has just ended, which is
+    /// written a moment later. One look after the other, so that an older one never comes after a newer one.
+    func looks<What: Sendable>(_ look: @escaping @Sendable (DiaryFile) -> What) -> AsyncMapSequence<AsyncStream<Void>, What> {
+        AsyncStream(Void.self, bufferingPolicy: .bufferingNewest(1)) { told in
+            // Listens before the first look, so that no change falls in between.
+            nonisolated(unsafe) let hearing = NotificationCenter.default.addObserver(forName: Self.changed, object: nil, queue: nil) { _ in told.yield() }
+            told.onTermination = { _ in NotificationCenter.default.removeObserver(hearing) }
+            told.yield()
+        }.map { _ in await Task.detached(priority: .userInitiated) { look(self) }.value }
+    }
+
     /// For a visit that begins, and then for each note about it. The last one is written after the game has closed, maybe
     /// later than the player deleted that visit: it doesn't come back then. Counted, as the phone's clock can be set.
     func begin(_ game: String) -> Int { Self.changing.withLock { forgotten.times(game) } }

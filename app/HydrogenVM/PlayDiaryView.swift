@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 /// The play diary: this week, the streak, every game's time, and the year as a picture to share. PlayDiary.swift counts.
@@ -7,8 +6,6 @@ struct PlayDiaryView: View {
     @State private var isLoaded = false
     /// There is a file: maybe one that can't be read.
     @State private var isThere = false
-    /// Counted up each time the file changes: also by the visit that has just ended, which is written a moment later.
-    @State private var changes = 0
     /// The day whose time is written over its bar. nil: the one with most.
     @State private var day: Date?
     @AppStorage(DiaryFile.offKey) private var isOff = false
@@ -24,10 +21,19 @@ struct PlayDiaryView: View {
         .glossList()
         .navigationTitle("Play diary")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: changes) { await load() }
-        .onReceive(NotificationCenter.default.publisher(for: DiaryFile.changed).receive(on: RunLoop.main)) { _ in changes += 1 }
+        .task {
+            for await now in DiaryFile.usual.looks({ ($0.read(), $0.isThere) }) {
+                (diary, isThere) = now
+                isLoaded = true
+            }
+        }
         .alert("Clear the diary?", isPresented: $isClearing) {
-            Button("Clear It", role: .destructive) { change { try $0.clear() } }
+            Button("Clear It", role: .destructive) {
+                change {
+                    try $0.clear()
+                    OutgoingFile.deleteLeftovers()   // a year's picture that was shared
+                }
+            }
             Button("Cancel", role: .cancel) {}
         } message: { Text("All of it is deleted from this iPhone. Your games and saves stay as they are.") }
         .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -35,12 +41,6 @@ struct PlayDiaryView: View {
         } message: { Text(problem ?? "") }
     }
 
-    private func load() async {
-        let now = await Task.detached(priority: .userInitiated) { (DiaryFile.usual.read(), DiaryFile.usual.isThere) }.value
-        guard !Task.isCancelled else { return }   // the next one knows better
-        (diary, isThere) = now
-        isLoaded = true
-    }
     private func change(_ work: @escaping @Sendable (DiaryFile) throws -> Void) {
         Task {
             problem = await Task.detached(priority: .userInitiated) { () -> String? in
