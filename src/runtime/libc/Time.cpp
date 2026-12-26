@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cstring>
 #include <ctime>
-#include <mutex>
 #include <sys/time.h>
 #include <thread>
 
@@ -52,24 +51,13 @@ int32_t t_gettimeofday(Ctx& x, GuestPtr tv, GuestPtr tz) {
     if (tz) { x.mem.write<int32_t>(tz, 0); x.mem.write<int32_t>(tz + 4, 0); }
     return 0;
 }
-// The processor time used so far. Games measure their frames with it, so it follows the speed too.
-struct ProcessorTime {
-    explicit ProcessorTime(Process&) {}
-    std::mutex mu;
-    double last = 0, game = 0;   // microseconds
-};
-uint32_t t_clock(Ctx& x) {
-    auto& t = x.proc.service<ProcessorTime>();
-    std::lock_guard<std::mutex> lk(t.mu);
-    const double now = double(std::clock()) * (1000000.0 / CLOCKS_PER_SEC);
-    t.game += (now - t.last) * (t.last > 0 ? Clock::speed() : 1);
-    t.last = now;
-    return uint32_t(uint64_t(t.game));
-}
+uint32_t t_clock(Ctx& x) { return uint32_t(x.proc.processorMicros()); }
 uint64_t t_mach_absolute_time(Ctx& x) {
     auto& session = x.proc.session();
     if (session.replayingDetails()) {
-        if (auto v = session.replayClockRead("mach_absolute")) return *v;
+        const auto then = session.replayClockRead("mach_absolute");
+        session.setReplayClockAhead(then ? int64_t(*then) - Clock::nowNs() : 0);
+        if (then) return *then;
     }
     const uint64_t now = uint64_t(Clock::nowNs());
     if (session.recordingDetails())
@@ -102,16 +90,11 @@ int32_t t_clock_gettime(Ctx& x, uint32_t clk, GuestPtr ts) {
         v.tv_sec = time_t(*rec / 1000000000ULL);
         v.tv_nsec = long(*rec % 1000000000ULL);
     } else {
-        ::clock_gettime(CLOCK_MONOTONIC, &v);
-        if (const int64_t lead = Clock::leadNs()) {
-            const int64_t ns = int64_t(v.tv_sec) * 1000000000LL + v.tv_nsec + lead;
-            v.tv_sec = time_t(ns / 1000000000);
-            v.tv_nsec = long(ns % 1000000000);
-        }
-        if (x.proc.session().recordingDetails()) {
-            const uint64_t ns = uint64_t(v.tv_sec) * 1000000000ULL + uint64_t(v.tv_nsec);
-            x.proc.session().recordClockRead("monotonic", ns, x.proc.sessionMs(), x.proc.sessionSwaps(), x.proc.sessionHooks());
-        }
+        const int64_t ns = Clock::monotonicNs();
+        v.tv_sec = time_t(ns / 1000000000);
+        v.tv_nsec = long(ns % 1000000000);
+        if (x.proc.session().recordingDetails())
+            x.proc.session().recordClockRead("monotonic", uint64_t(ns), x.proc.sessionMs(), x.proc.sessionSwaps(), x.proc.sessionHooks());
     }
     x.mem.write<int32_t>(ts, int32_t(v.tv_sec));
     x.mem.write<int32_t>(ts + 4, int32_t(v.tv_nsec));

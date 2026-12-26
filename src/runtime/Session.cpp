@@ -112,7 +112,10 @@ uint64_t Session::fnv1a64(const void* data, size_t len) {
     return h;
 }
 
-int64_t guestWallNowNs() { return hostWallNs() + guestWallShiftNs(); }
+int64_t guestWallNowNs() {
+    static GuestClock::Beside date(&hostWallNs);
+    return date.nowNs() + g_wallOffsetNs.load(std::memory_order_relaxed);
+}
 int64_t guestWallShiftNs() { return g_wallOffsetNs.load(std::memory_order_relaxed) + GuestClock::leadNs(); }
 void setGuestWallShiftNs(int64_t shift) { g_wallOffsetNs = shift; }
 std::optional<int64_t> secondsToDay(const std::string& day, int64_t now) {

@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <thread>
+#include <cstdlib>
+#include <ctime>
 
 namespace Hydrogen::Runtime {
 namespace {
@@ -52,6 +53,28 @@ GuestClock::time_point GuestClock::now() noexcept {
     return time_point(duration(r.phone + r.lead));
 }
 int64_t GuestClock::leadNs() noexcept { return read().lead; }
+int64_t GuestClock::Beside::nowNs() noexcept {
+    // The phone's two clocks can't be read at the same moment. How far they are apart is between `least` and `most`, and that
+    // is a wide gap when the thread was held up in the middle: what is known already stays as long as it fits in.
+    for (int tries = 0;; ++tries) {
+        const int64_t before = phoneNs(), now = phoneNs_();
+        const Reading r = read();
+        const int64_t least = now - r.phone, most = now - before;
+        int64_t known = apart_.load(std::memory_order_relaxed);
+        if (known == INT64_MIN && most - least > 2'000 && tries < 20) continue;   // the first time, a good look
+        int64_t apart = std::clamp(known, least, most);
+        while (apart != known && !apart_.compare_exchange_weak(known, apart, std::memory_order_relaxed)) apart = std::clamp(known, least, most);
+        return r.speed == 1 && r.lead == 0 ? now : r.phone + r.lead + apart;
+    }
+}
+int64_t GuestClock::monotonicNs() noexcept {
+    static Beside clock([] {
+        timespec t{};
+        ::clock_gettime(CLOCK_MONOTONIC, &t);
+        return int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
+    });
+    return clock.nowNs();
+}
 double GuestClock::speed() noexcept { return g_speed.load(std::memory_order_relaxed); }
 
 GuestClock::duration GuestClock::until(time_point due, duration slice) noexcept {
@@ -74,8 +97,9 @@ void GuestClock::setSpeed(double times) noexcept {
 }
 void GuestClock::reset() noexcept { change(1, [](int64_t) { return int64_t(0); }); }
 
-void SpeedGovernor::want(double times) {
+void SpeedGovernor::want(double times, bool exactly) {
     std::lock_guard<std::mutex> lk(mu_);
+    exactly_ = exactly;
     wanted_ = speed_ = times;
     since_ = 0;
 }
@@ -83,20 +107,31 @@ double SpeedGovernor::wanted() const {
     std::lock_guard<std::mutex> lk(mu_);
     return wanted_;
 }
-double SpeedGovernor::count(int64_t phoneNs, bool tick) {
+double SpeedGovernor::count(int64_t phoneNs, Thread by, bool tick) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (wanted_ <= 1) return speed_;
-    if (!since_) { since_ = phoneNs; ticks_ = shown_ = 0; return speed_; }   // the start of the window isn't a frame in it
-    ++(tick ? ticks_ : shown_);
+    if (wanted_ <= 1 || exactly_) return speed_;
+    if (tick) ticker_ = by;
+    if (!since_) { since_ = phoneNs; ticks_ = shown_ = shownElsewhere_ = 0; return speed_; }   // the start of the window isn't a frame in it
+    ++(tick ? ticks_ : by == ticker_ ? shown_ : shownElsewhere_);
     const int64_t gone = phoneNs - since_;
     if (gone < kWindowNs) return speed_;
     // The fastest at which this many frames would have been enough.
-    const double possible = double(ticks_ ? ticks_ : shown_) * 1e9 / double(gone) / (ticks_ ? kTicksNeeded : kShownNeeded);
+    const auto enoughFor = [gone](uint32_t frames, double needed) { return double(frames) * 1e9 / double(gone) / needed; };
+    double possible = ticks_ ? enoughFor(ticks_, kTicksNeeded) : enoughFor(shown_ + shownElsewhere_, kShownNeeded);
+    // The main loop has it easy in a game that draws on another thread: that one has to keep up too.
+    if (ticks_ && shownElsewhere_) possible = std::min(possible, enoughFor(shownElsewhere_, kShownNeeded));
     if (possible < speed_) speed_ = std::max(1.0, possible);
     else if (possible > speed_ * 1.1) speed_ = std::min(wanted_, speed_ * 1.25);   // up again in small steps
     since_ = phoneNs;
-    ticks_ = shown_ = 0;
+    ticks_ = shown_ = shownElsewhere_ = 0;
     return speed_;
+}
+
+std::optional<double> speedFrom(const std::string& number) {
+    char* end = nullptr;
+    const double times = std::strtod(number.c_str(), &end);
+    if (number.empty() || end != number.c_str() + number.size() || !std::isfinite(times) || times <= 0) return std::nullopt;
+    return times;
 }
 
 } // namespace Hydrogen::Runtime

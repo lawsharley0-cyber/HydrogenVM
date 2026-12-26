@@ -124,12 +124,21 @@ struct Kqueue {
 };
 #endif
 
+#ifdef __linux__
+// A timer of the system's, one for all of its descriptors. It runs in the phone's time, set for the game's speed.
+struct Timer {
+    explicit Timer(bool dated) : dated(dated) {}
+    const bool dated;     // on the wall clock, whose date the player or a replay can shift
+    std::mutex mu;        // held from looking at the speed until the timer is set for it
+    timespec every{};     // as the game set it
+    double speed = 1;     // that it is set for
+};
+#endif
+
 struct Entry {
     bool socket = false;
-    bool dated = false;   // a timer on the wall clock, whose date the player or a replay can shift
 #ifdef __linux__
-    bool timer = false;
-    timespec every{};     // as the game set it: the system's own timer runs in the phone's time
+    std::shared_ptr<Timer> timer;
 #endif
 #ifdef __APPLE__
     std::shared_ptr<Counter> counter;
@@ -200,10 +209,14 @@ int32_t a_dup2(Ctx& x, int from, int to) {
     if (result > 2) duplicate(x.proc, from, to);
     return result;
 }
+#ifdef __linux__
+void follow(int fd, Timer& timer);
+#endif
 int32_t a_read(Ctx& x, int fd, GuestPtr ptr, uint32_t count) {
     if (!guestSpan(x, ptr, count, Memory::kProtWrite)) return linuxFailure(x, 14);
+    const Entry entry = entryFor(x.proc, fd);
 #ifdef __APPLE__
-    if (auto c = entryFor(x.proc, fd).counter) {
+    if (const auto& c = entry.counter) {
         if (count < 8) return linuxFailure(x, 22);
         std::unique_lock lock(c->mu);
         while (!c->value) {
@@ -220,8 +233,15 @@ int32_t a_read(Ctx& x, int fd, GuestPtr ptr, uint32_t count) {
         return 8;
     }
 #endif
-    if (isAndroidHostSocket(x.proc, fd)) return int32_t(callIos(x, "android:recv", {uint32_t(fd), ptr, count, 0}));
-    return int32_t(callIos(x, "_read", {uint32_t(fd), ptr, count}));
+    if (entry.socket) return int32_t(callIos(x, "android:recv", {uint32_t(fd), ptr, count, 0}));
+    const auto result = int32_t(callIos(x, "_read", {uint32_t(fd), ptr, count}));
+#ifdef __linux__
+    if (entry.timer) {
+        std::lock_guard lock(entry.timer->mu);
+        follow(fd, *entry.timer);   // to a new speed, now that nothing waits to be read
+    }
+#endif
+    return result;
 }
 int32_t a_write(Ctx& x, int fd, GuestPtr ptr, uint32_t count) {
     if (!guestSpan(x, ptr, count, Memory::kProtRead)) return linuxFailure(x, 14);
@@ -350,8 +370,7 @@ int32_t a_timerCreate(Ctx& x, int clock, int flags) {
     trackAndroidFd(x.proc, fd);
     auto& state = x.proc.service<Descriptors>();
     std::lock_guard lock(state.mu);
-    state.entries[fd].timer = true;
-    state.entries[fd].dated = clock == 0;
+    state.entries[fd].timer = std::make_shared<Timer>(clock == 0);
     return fd;
 #else
     return makeCounter(x, flags, 0, clock);
@@ -374,10 +393,25 @@ std::chrono::nanoseconds spanOf(const timespec& ts) {
 }
 #ifdef __linux__
 // The game's span of time in the phone's, or back. Zero stays zero, and nothing else becomes it: zero switches a timer off.
+// The longest one is some 290 years.
 timespec scaled(const timespec& ts, double by) {
     const auto span = spanOf(ts);
     if (by == 1 || span.count() == 0) return ts;
-    return timespecOf(std::chrono::nanoseconds(std::max<int64_t>(1, int64_t(double(span.count()) * by))));
+    const double ns = double(span.count()) * by;
+    return timespecOf(std::chrono::nanoseconds(ns >= 9.2e18 ? int64_t(9.2e18) : std::max<int64_t>(1, int64_t(ns))));
+}
+// Sets a timer that runs again when the speed isn't the one it was set for. Caller holds timer.mu. Setting it takes away what
+// went off and wasn't read yet: then it waits for that.
+void follow(int fd, Timer& timer) {
+    const double speed = Clock::speed();
+    pollfd unread{fd, POLLIN, 0};
+    if (timer.speed == speed || ::poll(&unread, 1, 0) > 0) return;
+    TimerSpec left{};
+    if (::timerfd_gettime(fd, &left) == 0 && spanOf(left.it_value).count()) {
+        left = {scaled(timer.every, 1 / speed), scaled(left.it_value, timer.speed / speed)};
+        ::timerfd_settime(fd, 0, &left, nullptr);
+    }
+    timer.speed = speed;
 }
 #endif
 #ifdef __APPLE__
@@ -396,22 +430,22 @@ int32_t a_timerSet(Ctx& x, int fd, int flags, GuestPtr input, GuestPtr output) {
         return linuxFailure(x, 22);
 #ifdef __linux__
     int host = (flags & 1 ? TFD_TIMER_ABSTIME : 0) | (flags & 2 ? TFD_TIMER_CANCEL_ON_SET : 0);
-    const Entry entry = entryFor(x.proc, fd);
+    const auto timer = entryFor(x.proc, fd).timer;
+    std::unique_lock<std::mutex> lock;
+    if (timer) lock = std::unique_lock(timer->mu);
     const double speed = Clock::speed();
-    if (entry.timer && (speed != 1 || Clock::leadNs())) {
+    if (timer && (speed != 1 || Clock::leadNs())) {
         // The game's time runs apart from the phone's: how long until then, at the speed of this moment.
         // speedChanged() sets it again when that changes.
         if (flags & 1 && spanOf(spec.it_value).count()) {
-            timespec now{};
-            ::clock_gettime(CLOCK_MONOTONIC, &now);
-            const int64_t game = entry.dated ? guestWallNowNs() : spanOf(now).count() + Clock::leadNs();
+            const int64_t game = timer->dated ? guestWallNowNs() : Clock::monotonicNs();
             spec.it_value = timespecOf(std::chrono::nanoseconds(std::max<int64_t>(1, spanOf(spec.it_value).count() - game)));
         }
         host = 0;
         spec.it_value = scaled(spec.it_value, 1 / speed);
     } else
     if (const int64_t shift = guestWallShiftNs(); shift && flags & 1 && (spec.it_value.tv_sec || spec.it_value.tv_nsec) &&
-                                                  entry.dated) {
+                                                  timer && timer->dated) {
         // A point in the game's time, in the host's. One that is over by then fires at once; zero would switch it off.
         const int64_t due = std::max<int64_t>(1, int64_t(spec.it_value.tv_sec) * 1'000'000'000 + spec.it_value.tv_nsec - shift);
         spec.it_value = {time_t(due / 1'000'000'000), long(due % 1'000'000'000)};
@@ -419,11 +453,10 @@ int32_t a_timerSet(Ctx& x, int fd, int flags, GuestPtr input, GuestPtr output) {
     const timespec every = spec.it_interval;
     spec.it_interval = scaled(every, 1 / speed);
     if (::timerfd_settime(fd, host, &spec, &old) < 0) return failHost<int32_t>(x);
-    if (entry.timer) {
-        old = {entry.every, scaled(old.it_value, speed)};
-        auto& state = x.proc.service<Descriptors>();
-        std::lock_guard lock(state.mu);
-        if (const auto it = state.entries.find(fd); it != state.entries.end()) it->second.every = every;
+    if (timer) {
+        old = {timer->every, scaled(old.it_value, timer->speed)};
+        timer->every = every;
+        timer->speed = speed;
     }
 #else
     auto c = entryFor(x.proc, fd).counter;
@@ -439,9 +472,7 @@ int32_t a_timerSet(Ctx& x, int fd, int flags, GuestPtr input, GuestPtr output) {
     if (value.count()) {
         auto remaining = value;
         if (flags & 1) {
-            timespec now{};
-            ::clock_gettime(CLOCK_MONOTONIC, &now);
-            remaining = value - (c->clock == 0 ? std::chrono::nanoseconds(guestWallNowNs()) : spanOf(now) + std::chrono::nanoseconds(Clock::leadNs()));
+            remaining = value - std::chrono::nanoseconds(c->clock == 0 ? guestWallNowNs() : Clock::monotonicNs());
         }
         c->due = Clock::now() + remaining;
     }
@@ -454,8 +485,11 @@ int32_t a_timerGet(Ctx& x, int fd, GuestPtr output) {
     if (!guestSpan(x, output, 16, Memory::kProtWrite)) return linuxFailure(x, 14);
     TimerSpec spec{};
 #ifdef __linux__
+    const auto timer = entryFor(x.proc, fd).timer;
+    std::unique_lock<std::mutex> lock;
+    if (timer) lock = std::unique_lock(timer->mu);
     if (::timerfd_gettime(fd, &spec) < 0) return failHost<int32_t>(x);
-    if (const Entry entry = entryFor(x.proc, fd); entry.timer) spec = {entry.every, scaled(spec.it_value, Clock::speed())};
+    if (timer) spec = {timer->every, scaled(spec.it_value, timer->speed)};
 #else
     auto c = entryFor(x.proc, fd).counter;
     if (!c || c->clock < 0) return linuxFailure(x, ::fcntl(fd, F_GETFD) < 0 ? 9 : 22);
@@ -586,18 +620,17 @@ int32_t a_epollPwait(Ctx& x, int fd, GuestPtr output, int maximum, int timeout, 
 }
 } // namespace
 
-void speedChanged(Process& p, double before, double now) {
+void speedChanged(Process& p) {
 #ifdef __linux__
     auto& state = p.service<Descriptors>();
     std::lock_guard lock(state.mu);
     for (const auto& [fd, entry] : state.entries) {
-        TimerSpec left{};
-        if (!entry.timer || ::timerfd_gettime(fd, &left) < 0 || !spanOf(left.it_value).count()) continue;
-        left = {scaled(entry.every, 1 / now), scaled(left.it_value, before / now)};
-        ::timerfd_settime(fd, 0, &left, nullptr);
+        if (!entry.timer) continue;
+        std::lock_guard timerLock(entry.timer->mu);
+        follow(fd, *entry.timer);   // once: under its next descriptor it is set for this speed already
     }
 #else
-    (void)p; (void)before; (void)now;   // these timers wait for the game's clock itself
+    (void)p;   // these timers wait for the game's clock itself
 #endif
 }
 int trackAndroidFd(Process& p, int fd, bool socket) {

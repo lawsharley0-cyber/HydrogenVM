@@ -875,7 +875,7 @@ int32_t n_kevent(Ctx& x, int32_t kq, GuestPtr changes, int32_t nchanges, GuestPt
             auto q = k.queues.find(kq);
             if (q != k.queues.end()) for (auto& [key, r] : q->second.regs) anyClearReported |= r.reported;
         }
-        if (fds.empty() || anyClearReported) sleepFor(x, int64_t(slice) * 1000);
+        if (fds.empty() || anyClearReported) std::this_thread::sleep_for(std::chrono::milliseconds(slice));   // the phone's, as below
         else ::poll(fds.data(), nfds_t(fds.size()), slice);
     }
     const size_t n = std::min(out.size(), size_t(nevents));

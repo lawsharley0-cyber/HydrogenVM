@@ -33,9 +33,14 @@ std::string packageOf(Process& p) {
     return info ? info->getString("CFBundleIdentifier", "app") : std::string("app");
 }
 
-double uptimeSeconds() {
-    static const auto start = std::chrono::steady_clock::now();
-    return 3600.0 + std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() + double(GuestClock::leadNs()) / 1e9;
+// The phone was switched on an hour before the game first asked.
+struct Uptime {
+    explicit Uptime(Process&) {}
+    const GuestClock::time_point start = GuestClock::now();
+};
+double uptimeSeconds(Process& p) {
+    const auto start = p.service<Uptime>().start;
+    return 3600.0 + std::chrono::duration<double>(GuestClock::now() - start).count();
 }
 
 std::string cpuinfo() {
@@ -97,7 +102,7 @@ std::string maps(Process& p) {
 std::string selfStat(Process& p, const std::string& pkg) {
     uint32_t startStack = 0;
     if (GuestThread* main = p.findThreadById(0)) startStack = main->stackBase + main->stackSize - 16;
-    const auto ticks = uint64_t(uptimeSeconds() * 100);
+    const auto ticks = uint64_t(uptimeSeconds(p) * 100);
     std::ostringstream o;
     o << kPid << " (" << pkg.substr(0, 15) << ") R 1 " << kPid << " 0 0 -1 4194624 0 0 0 0 "
       << ticks / 2 << " " << ticks / 8 << " 0 0 20 0 " << p.liveThreadIds().size() << " 0 100 "
@@ -157,7 +162,8 @@ std::string resolve(Process& p, const std::string& guest) {
     else if (rest == "stat") write(pf.root / "stat", statAll());
     else if (rest == "uptime") {
         char text[64];
-        std::snprintf(text, sizeof text, "%.2f %.2f\n", uptimeSeconds(), uptimeSeconds() * 3);
+        const double up = uptimeSeconds(p);
+        std::snprintf(text, sizeof text, "%.2f %.2f\n", up, up * 3);
         write(pf.root / "uptime", text);
     }
     return rest.empty() ? pf.root.string() : (pf.root / rest).string();

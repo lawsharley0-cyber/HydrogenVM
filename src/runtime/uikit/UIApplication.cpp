@@ -235,8 +235,8 @@ void deliverPendingInput(Ctx& x) {
                 for (auto& at : u.activeTouches) if (at.view == view) { view = 0; break; }
             }
             td.view = view ? r.retain(x.cpu, view) : 0;
-            // Two taps make a double tap by how fast the finger is, at any speed of the game.
-            if (ht.time - lastTap.t < 0.35 * GuestClock::speed() && std::hypot(sp.x - lastTap.p.x, sp.y - lastTap.p.y) < 25) td.tapCount = lastTap.count + 1;
+            // Two taps make a double tap by how fast the finger is, whatever the speed of the game does meanwhile.
+            if (ht.phoneTime - lastTap.t < 0.35 && std::hypot(sp.x - lastTap.p.x, sp.y - lastTap.p.y) < 25) td.tapCount = lastTap.count + 1;
             u.activeTouches.push_back({touch, view, ht.id});
         } else {
             if (it == u.activeTouches.end()) continue;
@@ -247,7 +247,7 @@ void deliverPendingInput(Ctx& x) {
             td.phase = ht.phase == 1 ? 1 : ht.phase == 3 ? 3 : 4;
             td.timestamp = ht.time;
             if (ht.phase == 1 && td.prev.x == td.loc.x && td.prev.y == td.loc.y) continue;   // no movement: no event
-            if (ht.phase >= 3) { lastTap = {sp, ht.time, td.tapCount}; }
+            if (ht.phase >= 3) { lastTap = {sp, ht.phoneTime, td.tapCount}; }
         }
         // One touch changes per event; every other finger still down is UITouchPhaseStationary
         // and is not delivered again. Left in their last phase, they were re-sent with each
@@ -977,7 +977,7 @@ void registerUIApplication(Process& p, ObjC::Runtime& r) {
         if (st.fillCropped()) ty += st.shownY;   // the host maps touches onto the band it is shown
         {
             std::lock_guard<std::mutex> lk(st.inputMu);
-            st.pendingTouches.push_back({int(phase), tx, ty, fid, nowSeconds()});
+            st.pendingTouches.push_back({int(phase), tx, ty, fid, nowSeconds(), std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()});
         }
         Foundation::mainRunLoop(p).post([&p](CPU::Cpu& c) {
             Ctx cx{p, c, p.mem()};

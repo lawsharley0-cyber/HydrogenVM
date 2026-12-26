@@ -234,7 +234,7 @@ int32_t p_propertyGet(Ctx& x, GuestPtr name, GuestPtr value) {
 // realtime deadline pthread_cond_timedwait takes.
 int32_t p_condTimedwaitMonotonic(Ctx& x, GuestPtr cond, GuestPtr mutex, GuestPtr abstime) {
     const int64_t due = int64_t(x.mem.read<int32_t>(abstime)) * 1'000'000'000 + x.mem.read<int32_t>(abstime + 4);
-    const int64_t mono = GuestClock::nowNs();
+    const int64_t mono = GuestClock::monotonicNs();
     const int64_t real = x.proc.wallNowNs() + (due - mono);
     static const char key = 0;
     uint32_t& ts = x.proc.threadSlot(&key);

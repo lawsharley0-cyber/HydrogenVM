@@ -166,6 +166,7 @@ struct GameDetailView: View {
                                                                            : count == 1 ? current.name : "\(current.name) · \(count) saves"
         let id = app.info.bundleIdentifier
         let seconds = await Task.detached(priority: .userInitiated) { DiaryFile.usual.read().seconds(of: id) }.value
+        guard turn == reloads else { return }
         played = seconds > 0 ? "Played \(PlayDiary.text(seconds))" : nil
         await model.reload(sizes: false, of: current.save)
     }

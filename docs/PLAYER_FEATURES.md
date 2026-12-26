@@ -226,7 +226,8 @@ it off brings back the original, and the original save is byte-for-byte unchange
   day one, and compressed textures (ASTC) for big packs.
 - **Quick save.** `src/core/cpu/QuickSave.*` keeps a game's memory and registers. What is missing is everything that
   HydrogenVM keeps for the game: open files, threads that wait, sounds, and what the graphics chip holds. The one
-  clock of round 3 is a step towards it: a game can now stand still without noticing.
+  clock of round 3 is a step towards it: every time that a game can read comes from there, so there is one place that has
+  to stand still (a paused game's clock still goes on).
 - **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches (but not
   an Android game's memory card, which is kept in the same folder), recordings and Android game data, keeps the
   last five, and never removes a backup the player made or renamed. Restoring one leaves alone whatever it

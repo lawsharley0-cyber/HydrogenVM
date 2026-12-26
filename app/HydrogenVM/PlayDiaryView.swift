@@ -21,7 +21,7 @@ struct PlayDiaryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .alert("Clear the diary?", isPresented: $isClearing) {
-            Button("Clear It", role: .destructive) { change { $0 = PlayDiary() } }
+            Button("Clear It", role: .destructive) { change { try $0.clear() } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("All of it is deleted from this iPhone. Your games and saves stay as they are.") }
         .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -33,10 +33,10 @@ struct PlayDiaryView: View {
         diary = await Task.detached(priority: .userInitiated) { DiaryFile.usual.read() }.value
         isLoaded = true
     }
-    private func change(_ work: @escaping @Sendable (inout PlayDiary) -> Void) {
+    private func change(_ work: @escaping @Sendable (DiaryFile) throws -> Void) {
         Task {
             problem = await Task.detached(priority: .userInitiated) { () -> String? in
-                do { try DiaryFile.usual.change(work); return nil } catch { return error.localizedDescription }
+                do { try work(.usual); return nil } catch { return error.localizedDescription }
             }.value
             await load()
         }
@@ -99,7 +99,7 @@ struct PlayDiaryView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("diary-game-\(game.id)")
-                .swipeActions { Button("Forget", role: .destructive) { change { $0.forget(game.id) } } }
+                .swipeActions { Button("Forget", role: .destructive) { change { try $0.forget(game.id) } } }
             }
         }
         .listRowBackground(Gloss.card)

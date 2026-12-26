@@ -6,6 +6,7 @@
 #include "runtime/android/Jni.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/foundation/Foundation.hpp"
+#include "runtime/gl/HostGL.hpp"
 #include "runtime/uikit/UIKit.hpp"
 
 #include <atomic>
@@ -13,11 +14,14 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
+#include <unistd.h>
 
 using namespace Hydrogen;
 using namespace Hydrogen::Runtime;
@@ -32,7 +36,7 @@ void phoneSleeps(double seconds) { std::this_thread::sleep_for(std::chrono::dura
 
 struct Folder {
     fs::path path;
-    explicit Folder(const char* name) : path(fs::temp_directory_path() / (std::string("hvm-speed-") + name)) {
+    explicit Folder(const char* name) : path(fs::temp_directory_path() / ("hvm-speed-" + std::to_string(::getpid()) + "-" + name)) {   // two runs at once don't share it
         fs::remove_all(path);
         fs::create_directories(path);
     }
@@ -46,13 +50,14 @@ struct Game {
     Ctx x;
     ObjC::Runtime& r;
     GuestPtr out;
-    explicit Game(const char* name, bool android = false, const std::string& record = {}, const std::string& replay = {})
-        : home(name), p(config(home, android, record, replay)), cpu(p.mainThread().cpu), x{p, cpu, p.mem()}, r(ObjC::rt(p)), out(p.heap().allocZeroed(64)) {
+    explicit Game(const char* name, bool android = false, const std::string& record = {}, const std::string& replay = {}, std::shared_ptr<HostGL::Platform> gl = {})
+        : home(name), p(config(home, android, record, replay, std::move(gl))), cpu(p.mainThread().cpu), x{p, cpu, p.mem()}, r(ObjC::rt(p)), out(p.heap().allocZeroed(64)) {
         cpu.r[CPU::kSP] = p.heap().allocZeroed(65536) + 65536 - 256;
         p.mainThread().errnoAddr = p.heap().allocZeroed(4);   // this thread wasn't started the usual way
     }
-    static ProcessConfig config(const Folder& home, bool android, const std::string& record, const std::string& replay) {
+    static ProcessConfig config(const Folder& home, bool android, const std::string& record, const std::string& replay, std::shared_ptr<HostGL::Platform> gl) {
         ProcessConfig cfg;
+        cfg.hostGL = std::move(gl);
         cfg.homePath = home.path.string();
         cfg.recordPath = record;
         cfg.replayPath = replay;
@@ -112,6 +117,9 @@ void clockItself(const Check& check) {
     GuestClock::setSpeed(-1);
     GuestClock::setSpeed(std::numeric_limits<double>::quiet_NaN());
     check(fastest == GuestClock::kFastest && slowest == GuestClock::kSlowest && GuestClock::speed() == GuestClock::kSlowest, "speed: time never stands still, runs back or runs away");
+    bool typed = speedFrom("0.5") == 0.5 && speedFrom("2") == 2;
+    for (const char* wrong : {"", " ", "0", "-2", "fast", "2x", "2 ", "nan", "inf", "1e999"}) typed &= !speedFrom(wrong);
+    check(typed, "speed: only a number above 0 is one");
 
     // Several threads read while the speed changes all the time: no reading is before the one that came earlier.
     std::atomic<bool> stop{false}, back{false};
@@ -131,6 +139,41 @@ void clockItself(const Check& check) {
     stop = true;
     for (auto& t : readers) t.join();
     check(!back && newest.load() > 0, "speed: the clock never goes back, however often the speed changes");
+    GuestClock::reset();
+
+    // The date is another of the phone's clocks. Now and then a thread is held up between looking at the two.
+    static int looks = 0;
+    const auto phoneDate = [] { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
+    GuestClock::Beside date([] {
+        const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        if (++looks % 7 == 0) phoneSleeps(0.003);
+        return now;
+    });
+    bool forward = true, right = true;
+    int64_t last = date.nowNs();
+    for (const double speed : {0.25, 4.0, 0.1, 1.0, 0.5}) {
+        GuestClock::setSpeed(speed);
+        for (int i = 0; i < 40; ++i) {
+            const int64_t now = date.nowNs();
+            forward &= now >= last - 100'000;   // the phone's time service may move it a little
+            last = now;
+        }
+        double off = 1;
+        for (int i = 0; i < 5 && off > 0.0005; ++i) off = std::abs(double(date.nowNs() - phoneDate() - GuestClock::leadNs())) / 1e9;
+        right &= off <= 0.0005;
+    }
+    GuestClock::reset();
+    check(forward && right, "speed: the date goes along, and never goes back either");
+
+    // A frame in the slowest slow motion takes a sixth of a second, and somebody who closes the game doesn't wait for it.
+    GuestClock::setSpeed(0.1);
+    double start = phoneNow();
+    GuestClock::sleepUntil(GuestClock::now() + 16667us, [] { return false; });
+    const double frame = phoneNow() - start;
+    start = phoneNow();
+    GuestClock::sleepUntil(GuestClock::now() + 10s, [&] { return phoneNow() > start + 0.02; });
+    const double stopped = phoneNow() - start;
+    check(frame >= 0.1666 && stopped < 5, "speed: a sleep lasts to its end, and ends when it has to");
     GuestClock::reset();
 }
 
@@ -158,6 +201,25 @@ void governor(const Check& check) {
     check(freed == 4, "speed: it picks up again when the game gets easier");
     // A game with a loop of its own shows 30 pictures a second, and one with a film 24.
     check(run(own, 3, false, able(1000, 30), at) == 4 && run(film, 3, false, able(1000, 24), at) == 2, "speed: a game that shows 30 or 24 pictures a second isn't taken for a slow one");
+    // The main loop runs as it should, but the game draws on a thread of its own.
+    std::thread::id other;
+    std::thread([&] { other = std::this_thread::get_id(); }).join();
+    const auto drawsElsewhere = [&](double most, std::thread::id by) {
+        SpeedGovernor g;
+        g.want(4);
+        double speed = 4, shown = 0;
+        for (const double end = at + 3; at < end;) {
+            at += 1 / (60 * speed);
+            speed = g.tick(int64_t(at * 1e9));
+            if (at >= shown) { shown = at + 1 / std::min(most, 30 * speed); speed = g.shown(int64_t(at * 1e9), by); }
+        }
+        return speed;
+    };
+    check(drawsElsewhere(16, other) == 1 && drawsElsewhere(1000, other) == 4 && drawsElsewhere(16, std::this_thread::get_id()) == 4,
+          "speed: a game that draws on another thread gets no faster than that one can");
+    SpeedGovernor told;
+    told.want(4, true);
+    check(run(told, 2, true, able(25, 60), at) == 4, "speed: a replay takes the recording's word for it");
     SpeedGovernor calm;
     calm.want(0.5);
     check(run(calm, 2, true, able(5, 60), at) == 0.5, "speed: slow motion stays as it is on any phone");
@@ -195,9 +257,24 @@ std::vector<Dial> iosDials(Game& g) {
         {"clock_gettime, wall", [&g] { g.call("_clock_gettime", {0, g.out}); return g.time(0, 1e-9); }, 1e-6},
         {"clock_gettime, steady", [&g] { g.call("_clock_gettime", {6, g.out}); return g.time(0, 1e-9); }, 1e-6},
         {"std::chrono::steady_clock", [&g] { return double(g.call("__ZNSt3__16chrono12steady_clock3nowEv")) / 1e9; }, 1e-6},
+        {"clock_get_time", [&g] {
+             g.call("_host_get_clock_service", {0, 0, g.out + 8});
+             g.call("_clock_get_time", {g.p.mem().read<uint32_t>(g.out + 8), g.out});
+             return g.time(0, 1e-9);
+         }, 1e-6},
         {"NSProcessInfo", [&g] { return Game::asDouble(g.send(uint32_t(g.send(g.cls("NSProcessInfo"), "processInfo")), "systemUptime")); }, 1e-6},
         {"NSDate", [&g] { return Game::asDouble(g.send(uint32_t(g.send(g.cls("NSDate"), "date")), "timeIntervalSince1970")); }, 1e-6},
     };
+}
+double uptime(Game& g) {
+    const GuestPtr path = g.p.heap().allocZeroed(16);
+    for (uint32_t i = 0; const char c : std::string("/proc/uptime")) g.p.mem().write<uint8_t>(path + i++, uint8_t(c));
+    const uint32_t fd = uint32_t(g.call("android:open", {path, 0, 0}));
+    g.p.mem().write<uint64_t>(g.out + 32, 0);
+    g.call("android:read", {fd, g.out + 32, 20});
+    g.call("android:close", {fd});
+    g.p.heap().free(path);
+    return std::atof(g.p.readCString(g.out + 32).c_str());
 }
 std::vector<Dial> androidDials(Game& g) {
     return {
@@ -206,6 +283,7 @@ std::vector<Dial> androidDials(Game& g) {
         {"System.nanoTime", [&g] { return double(g.java("java/lang/System", "nanoTime")) / 1e9; }, 1e-6},
         {"System.currentTimeMillis", [&g] { return double(g.java("java/lang/System", "currentTimeMillis")) / 1e3; }, 1.001e-3},
         {"SystemClock.uptimeMillis", [&g] { return double(g.java("android/os/SystemClock", "uptimeMillis")) / 1e3; }, 1.001e-3},
+        {"/proc/uptime", [&g] { return uptime(g); }, 1.001e-2},
     };
 }
 
@@ -239,6 +317,39 @@ void clocksOfAGame(const Check& check) {
     g.p.setSpeed(0.25);
     const auto quarter = work();
     check(one[0] >= one[1] - 1e-5 && one[0] <= one[2] + 1e-5 && quarter[0] >= quarter[1] / 4 - 1e-5 && quarter[0] <= quarter[2] / 4 + 1e-5, "speed: clock() goes along");
+    // What was used before a change went by the old speed, whether the game looked in between or not.
+    g.p.setSpeed(1);
+    const double used = double(std::clock()) / CLOCKS_PER_SEC, told = double(uint32_t(g.call("_clock"))) / 1e6;
+    for (volatile int i = 0; i < 20'000'000; i = i + 1) {}
+    g.p.setSpeed(8);
+    const double now = double(uint32_t(g.call("_clock"))) / 1e6 - told, most = double(std::clock()) / CLOCKS_PER_SEC - used;
+    check(now > 0 && now <= most + 0.004, "speed: clock() counts each part at the speed of its time");
+
+    // The first look at the time since the phone was switched on, after a while in slow motion. An hour ago, for each game.
+    const double start = phoneNow();
+    Game slow("uptime", true);
+    slow.p.setSpeed(0.1);
+    phoneSleeps(0.2);
+    const double up = uptime(slow);
+    check(up >= 3600 && up <= 3600.01 + phoneNow() - start, "speed: slow motion doesn't switch the phone on later");
+}
+
+// While frames are counted on other threads, the player picks another speed.
+void choosing(const Check& check) {
+    Game g("choosing");
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> loops;
+    for (int i = 0; i < 3; ++i) loops.emplace_back([&, i] { while (!stop) i ? g.p.noteShown() : g.p.noteTick(); });
+    bool holds = true;
+    for (const double until = phoneNow() + 0.25; phoneNow() < until;) {
+        g.p.setSpeed(4);
+        std::this_thread::yield();
+        g.p.setSpeed(0.5);
+        for (int i = 0; i < 50; ++i) holds &= GuestClock::speed() == 0.5;
+    }
+    stop = true;
+    for (auto& t : loops) t.join();
+    check(holds && GuestClock::speed() == 0.5, "speed: the player's last word counts, whatever was measured before it");
 }
 
 // ----------------------------------------------------------------------- what a game waits for ---
@@ -271,6 +382,8 @@ std::vector<Wait> iosWaits(Game& g) {
     const uint32_t mach = g.p.mem().read<uint32_t>(g.out + 40);
     const uint32_t gcd = uint32_t(g.call("_dispatch_semaphore_create", {0}));
     const uint32_t condition = uint32_t(g.send(g.cls("NSCondition"), "new"));
+    g.call("_mach_port_allocate", {0x103, 1, g.out + 40});
+    const uint32_t port = g.p.mem().read<uint32_t>(g.out + 40), queue = uint32_t(g.call("_kqueue")), space = g.p.heap().allocZeroed(64);
     const auto split = [](double s) { return std::pair<uint32_t, uint32_t>(uint32_t(uint64_t(std::llround(s * 1e9))), uint32_t(uint64_t(std::llround(s * 1e9)) >> 32)); };
     const auto bits = [](double s) { uint64_t b; std::memcpy(&b, &s, 8); return std::pair<uint32_t, uint32_t>(uint32_t(b), uint32_t(b >> 32)); };
     return {
@@ -279,6 +392,8 @@ std::vector<Wait> iosWaits(Game& g) {
         {"select", [&g](double s) { g.p.mem().write<uint32_t>(g.out, 0); g.p.mem().write<uint32_t>(g.out + 4, uint32_t(std::lround(s * 1e6))); g.call("_select", {0, 0, 0, 0, g.out}); }},
         {"mach_wait_until", [&g, split](double s) { const auto [lo, hi] = split(double(g.call("_mach_absolute_time")) / 1e9 + s); g.call("_mach_wait_until", {lo, hi}); }},
         {"semaphore_timedwait", [&g, mach](double s) { g.call("_semaphore_timedwait", {mach, uint32_t(s), uint32_t(std::lround((s - std::floor(s)) * 1e9))}); }},
+        {"mach_msg", [&g, port, space](double s) { g.call("_mach_msg", {space, 0x102, 0, 28, port, uint32_t(std::lround(s * 1000)), 0}); }},
+        {"kevent", [&g, queue, space](double s) { g.put(0, s); g.call("_kevent", {queue, 0, 0, space, 1, g.out}); }},
         {"pthread_cond_timedwait", [&g, mutex, cond](double s) {
              g.put(0, double(guestWallNowNs()) / 1e9 + s);
              g.call("_pthread_mutex_lock", {mutex});
@@ -373,6 +488,72 @@ void waitsOfAGame(const Check& check) {
     check(first < 1.5 && std::abs(every - 0.1) < 1e-6 && left > 0 && left <= 0.1 + 1e-6, "speed: it reaches a timer that is running, and the game still sees its own numbers");
 }
 
+void timersOfAnAndroidGame(const Check& check) {
+    Game g("timers", true);
+    const auto timer = [&g](uint32_t flags = 0) { return uint32_t(g.call("android:timerfd_create", {1, flags})); };
+    const auto set = [&g](uint32_t fd, double every, double at) { g.put(16, every); g.put(24, at); g.call("android:timerfd_settime", {fd, 0, g.out + 16, 0}); };
+    const auto left = [&g](uint32_t fd) { g.call("android:timerfd_gettime", {fd, g.out}); return std::pair<double, double>(g.time(0, 1e-9), g.time(8, 1e-9)); };
+    const auto read = [&g](uint32_t fd) { return int32_t(g.call("android:read", {fd, g.out + 40, 8})) == 8 ? g.p.mem().read<uint64_t>(g.out + 40) : 0; };
+    constexpr uint32_t kNonblock = 0x800;
+
+    // One timer under two numbers: a change counts once, and both know how often it goes off.
+    const uint32_t one = timer(), two = uint32_t(g.call("android:dup", {one}));
+    set(one, 50, 100);
+    g.p.setSpeed(4);
+    const auto a = left(one), b = left(two);
+    g.call("android:close", {one});
+    g.p.setSpeed(2);
+    const auto c = left(two);
+    const auto near = [](std::pair<double, double> t) { return std::abs(t.first - 50) < 1e-6 && t.second > 90 && t.second <= 100; };
+    check(near(a) && near(b) && near(c), "speed: a timer with two descriptors is set to a new speed once");
+
+    // It went off three times and more before the speed changed, and the game hears of it afterwards.
+    g.p.setSpeed(1);
+    const uint32_t fd = timer(kNonblock);
+    set(fd, 0.02, 0.01);
+    phoneSleeps(0.06);
+    g.p.setSpeed(8);
+    const uint64_t missed = read(fd);
+    // From then on it runs at the new speed: ten times take 25 ms and not 200.
+    double fastest = 1;
+    for (int i = 0; i < 5 && fastest > 0.1; ++i) {
+        const double start = phoneNow();
+        for (uint64_t times = 0; times < 10 && phoneNow() < start + 1;) { times += read(fd); phoneSleeps(0.0005); }
+        fastest = std::min(fastest, phoneNow() - start);
+    }
+    check(missed >= 3 && fastest < 0.1, "speed: a new speed loses nothing that a timer has to tell");
+
+    g.p.setSpeed(0.1);
+    const uint32_t far = timer(kNonblock);
+    set(far, 0, 2147483647);
+    check(!read(far) && left(far).second > 1e8, "speed: the longest time in the slowest slow motion isn't over at once");
+
+    // Another thread changes the speed while the game sets a timer: each time a little later. Two milliseconds of the phone
+    // are then 16 of the timer.
+    std::atomic<int> round{0}, changed{0};
+    constexpr int kRounds = 300;
+    std::thread player([&] {
+        for (int i = 1; i <= kRounds; ++i) {
+            while (round < i) {}
+            for (volatile int wait = 0; wait < i * 8; wait = wait + 1) {}
+            g.p.setSpeed(8);
+            changed = i;
+        }
+    });
+    int wrong = 0;
+    for (int i = 1; i <= kRounds; ++i) {
+        g.p.setSpeed(0.1);
+        round = i;
+        set(far, 0, 1000);
+        while (changed < i) {}
+        const double before = left(far).second;
+        phoneSleeps(0.002);
+        wrong += before - left(far).second < 0.0159;
+    }
+    player.join();
+    check(!wrong, "speed: a timer that is set at that very moment gets the new speed too");
+}
+
 // ------------------------------------------------------------------------ frames, sound, touches ---
 
 void framesOfAGame(const Check& check) {
@@ -413,6 +594,44 @@ void framesOfAGame(const Check& check) {
         even = double(std::count_if(gaps.begin(), gaps.end(), [](double gap) { return gap > 0.6 / 240 && gap < 1.5 / 240; })) / double(std::max<size_t>(gaps.size(), 1));
     }
     check(even >= 0.6, "speed: fast forward is smooth");
+}
+
+// A game with two pictures on the screen, each with its own drawable.
+struct TwoLayers final : HostGL::Platform {
+    static int32_t& bound() { static int32_t rb = 1; return rb; }
+    static void getIntegerv(uint32_t pname, int32_t* out) { *out = pname == 0x8CA7 ? bound() : 0; }   // GL_RENDERBUFFER_BINDING
+    std::map<uint32_t, int> shown;
+    const char* name() const override { return "speed-test"; }
+    void* createContext(int, void*, bool& desktop) override { desktop = false; return new uint8_t(1); }
+    void destroyContext(void* p) override { delete static_cast<uint8_t*>(p); }
+    bool makeCurrent(void*) override { return true; }
+    void* proc(void*, const char* n) override { return std::string(n) == "glGetIntegerv" ? reinterpret_cast<void*>(&getIntegerv) : nullptr; }
+    bool drawableStorage(void*, uint32_t, int, int, bool& handled) override { handled = true; return true; }
+    bool presentDirect(void*, uint32_t layer) override { ++shown[layer]; return true; }
+};
+void picturesOfAGame(const Check& check) {
+    const auto screen = std::make_shared<TwoLayers>();
+    Game g("pictures", false, {}, {}, screen);
+    const uint32_t cls = g.cls("EAGLContext"), ctx = uint32_t(g.send(uint32_t(g.send(cls, "alloc")), "initWithAPI:", {2}));
+    g.send(cls, "setCurrentContext:", {ctx});
+    for (int32_t i : {1, 2}) { TwoLayers::bound() = i; HostGL::renderbufferStorageFromDrawable(g.p, ctx, 0x100 + uint32_t(i), 320, 480); }
+    g.p.setSpeed(4);
+    bool ok = true;
+    const double start = phoneNow();
+    for (int i = 0; i < 60; ++i) {
+        TwoLayers::bound() = 1 + i % 2;
+        uint32_t layer = 0; int w = 0, h = 0; std::vector<uint8_t> rgba; bool direct = false;
+        ok &= HostGL::presentRenderbuffer(g.p, ctx, layer, w, h, rgba, direct) && direct;
+    }
+    const int most = int((phoneNow() - start) / 0.015) + 1, a = screen->shown[0x101], b = screen->shown[0x102];
+    check(ok && a >= 4 && b >= 4 && a <= most && b <= most, "speed: fast forward leaves out pictures of each layer, and never all of one");
+    g.send(cls, "setCurrentContext:", {0});
+
+    // A swap that shows nothing says nothing about how fast the game is.
+    Game android("swaps", true);
+    android.p.setSpeed(4);
+    for (int i = 0; i < 7; ++i) { android.call("android:eglSwapBuffers", {1, 0xdead}); phoneSleeps(0.05); }
+    check(GuestClock::speed() == 4, "speed: only pictures that are shown count");
 }
 
 void soundOfAGame(const Check& check) {
@@ -460,13 +679,14 @@ void touchesOfAGame(const Check& check) {
     g.send(window, "makeKeyAndVisible");
     const uint32_t view = frame(cls.cls());
     g.send(window, "addSubview:", {view});
-    float at = 20;
-    const auto touch = [&](TouchPhase phase) { g.p.injectTouch(phase, at, 100, 1); UIKit::deliverPendingInput(g.x); };
-    const auto twoTaps = [&](double pause) {   // both at a place of their own
-        at += 60;
+    int spot = 0;
+    const auto touch = [&](TouchPhase phase) { g.p.injectTouch(phase, float(20 + spot % 5 * 60), float(100 + spot / 5 % 6 * 60), 1); UIKit::deliverPendingInput(g.x); };
+    const auto twoTaps = [&](double pause, double then = 0) {   // each time in another place, so that the last two don't count
+        ++spot;
         touch(TouchPhase::Began); touch(TouchPhase::Ended);
         const double lifted = phoneNow();
         phoneSleeps(pause);
+        if (then) g.p.setSpeed(then);
         touch(TouchPhase::Began); touch(TouchPhase::Ended);
         return std::pair<int, double>(taps, phoneNow() - lifted);
     };
@@ -475,29 +695,38 @@ void touchesOfAGame(const Check& check) {
     for (const double speed : {0.25, 1.0, 4.0}) {
         g.p.setSpeed(speed);
         std::pair<int, double> quick;
-        for (int i = 0; i < 4 && !(quick.second && quick.second < 0.33); ++i) { at = 20; quick = twoTaps(0.15); phoneSleeps(0.4); }
+        for (int i = 0; i < 4 && !(quick.second && quick.second < 0.33); ++i) quick = twoTaps(0.15);
         doubles &= quick.first == 2;
         singles &= twoTaps(0.4).first == 1;
-        phoneSleeps(0.4);
-        at = 20;
     }
     check(doubles && singles, "speed: a double tap is as quick for the finger as ever");
+    // The speed changes between the two, in either direction.
+    bool across = true;
+    for (const auto& [first, then, pause, count] : std::vector<std::tuple<double, double, double, int>>{{4, 0.25, 0.15, 2}, {0.25, 4, 0.4, 1}}) {
+        int got = 0;
+        for (int i = 0; i < 4 && got != count; ++i) { g.p.setSpeed(first); got = twoTaps(pause, then).first; }
+        across &= got == count;
+    }
+    check(across, "speed: also when the speed changes between the two taps");
 
     const uint32_t press = uint32_t(g.send(uint32_t(g.send(g.cls("UILongPressGestureRecognizer"), "alloc")), "initWithTarget:action:", {view, r.sel("held:")}));
     g.send(view, "addGestureRecognizer:", {press});
     auto& loop = Foundation::mainRunLoop(g.p);
     bool holds = true;
-    for (const double speed : {0.25, 4.0}) {
+    for (const auto& [speed, then] : std::vector<std::pair<double, double>>{{0.25, 0.25}, {4, 4}, {4, 0.25}, {0.25, 4}}) {
         g.p.setSpeed(speed);
         held = 0;
         const double start = phoneNow();
         touch(TouchPhase::Began);
-        while (!held && phoneNow() < start + 5) loop.runOnce(g.cpu, 0.01, "kCFRunLoopDefaultMode");
+        while (!held && phoneNow() < start + 3) {
+            if (phoneNow() > start + 0.1) g.p.setSpeed(then);
+            loop.runOnce(g.cpu, 0.01, "kCFRunLoopDefaultMode");
+        }
         const double took = phoneNow() - start;
         touch(TouchPhase::Ended);
-        if (took < 0.49 || took > 1.5) { holds = false; std::printf("    at %gx a finger had to stay down for %.2f s\n", speed, took); }
+        if (took < 0.49 || took > 1.5) { holds = false; std::printf("    at %gx and then %gx a finger had to stay down for %.2f s\n", speed, then, took); }
     }
-    check(holds, "speed: a long press takes the finger half a second at any speed");
+    check(holds, "speed: a long press takes the finger half a second at any speed, and when that changes");
 }
 
 void recordedSessions(const Check& check) {
@@ -505,14 +734,36 @@ void recordedSessions(const Check& check) {
     const std::string file = (place.path / "session.hvmrec").string();
     {   // As on the phone, where each session is recorded for a problem report.
         Game g("recorded", false, file);
-        check(g.p.setSpeed(0.25) && g.p.setSpeed(0.25) && GuestClock::speed() == 0.25 && g.p.setSpeed(4) && g.p.setSpeed(1), "speed: a session can be recorded at any speed");
+        const bool set = g.p.setSpeed(0.25) && g.p.setSpeed(0.25) && GuestClock::speed() == 0.25 && g.p.setSpeed(4);
+        for (const double until = phoneNow() + 2; GuestClock::speed() == 4 && phoneNow() < until; phoneSleeps(0.04)) g.p.noteTick();   // a phone that can't keep up
+        check(set && GuestClock::speed() == 1 && g.p.wantedSpeed() == 4 && g.p.setSpeed(0.5), "speed: a session can be recorded at any speed");
     }
     Game g("replayed", false, {}, file);
     std::vector<double> speeds;
     for (const auto& e : g.p.session().events())
         if (e.kind == SessionEvent::Kind::Speed) speeds.push_back(e.x);
-    check(speeds == std::vector<double>{0.25, 4, 1}, "speed: the recording says when the player changed it");
-    check(!g.p.setSpeed(2) && g.p.wantedSpeed() == 1 && g.p.setSpeed(0.5, true) && GuestClock::speed() == 0.5, "speed: a replay goes by the recording, and by nothing else");
+    check(speeds == std::vector<double>{0.25, 4, 1, 0.5}, "speed: the recording says how fast the game went, and when that changed");
+    bool goes = !g.p.setSpeed(2) && g.p.wantedSpeed() == 1 && g.p.setSpeed(4, true);
+    for (int i = 0; i < 9; ++i) { g.p.noteTick(); phoneSleeps(0.04); }
+    check(goes && GuestClock::speed() == 4, "speed: a replay goes by the recording, and by nothing else");
+}
+
+// A game that waits until a time, in the replay of a session whose phone had been on for a while longer.
+void replayedWaits(const Check& check) {
+    const Folder place("waits-again");
+    const std::string file = (place.path / "session.hvmrec").string();
+    const int64_t ahead = 2'000'000'000, then = GuestClock::nowNs() + ahead;
+    std::ofstream(file) << "HVMREC 2 seed=1 wall=0 app=test\n0 0/0 clock mach_absolute " << then << "\n";
+    Game g("waits-replayed", false, {}, file);
+    const auto waits = [&g] {
+        const uint64_t until = g.call("_mach_absolute_time") + 20'000'000;
+        const double start = phoneNow();
+        g.call("_mach_wait_until", {uint32_t(until), uint32_t(until >> 32)});
+        return std::pair<uint64_t, double>(until - 20'000'000, phoneNow() - start);
+    };
+    const auto [recorded, first] = waits();
+    const auto [own, second] = waits();   // the recording has no more
+    check(int64_t(recorded) == then && first > 0.015 && first < 1 && own < recorded && second > 0.015 && second < 1, "speed: a replayed game waits as long as it did, on any phone");
 }
 
 } // namespace
@@ -521,10 +772,14 @@ int runSpeedTests(const Check& check) {
     clockItself(check);
     governor(check);
     clocksOfAGame(check);
+    choosing(check);
     waitsOfAGame(check);
+    timersOfAnAndroidGame(check);
     framesOfAGame(check);
+    picturesOfAGame(check);
     soundOfAGame(check);
     touchesOfAGame(check);
     recordedSessions(check);
+    replayedWaits(check);
     return 0;
 }

@@ -1115,6 +1115,7 @@ struct Sdl12Driver final : Driver {
         const std::string rCls = pkg + "/DemoRenderer", aCls = pkg + "/AudioThread", vCls = pkg + "/DemoGLSurfaceView";
         for (const std::string& c : {rCls, aCls, vCls, pkg + "/MainActivity", pkg + "/Settings"}) j.quietClasses.insert(c);
         j.method(rCls, "swapBuffers", "()I", [](Jni&, Ctx& tx, jobject, const auto&) {
+            tx.proc.noteShown();   // the game's own loop: frame() never comes back
             if (GlSurface* g = currentSurface()) present(tx.proc, tx.cpu, *g, surfaceFor(tx.proc));
             return JValue(tx.proc.stopping() ? 0 : 1);
         });
@@ -1791,7 +1792,7 @@ int runActivity(Process& p, CPU::Cpu& c) {
                 pointers.erase(e.id);
             }
         }
-        if (!driver->ownsGl()) p.noteTick();
+        p.noteTick();
         driver->frame(x);
         if (!driver->ownsGl()) {
             p.perf().gameSwaps++;   // engines that swap themselves count in eglSwapBuffers
@@ -1802,9 +1803,8 @@ int runActivity(Process& p, CPU::Cpu& c) {
             break;
         }
         next += std::chrono::microseconds(16667);
-        const auto now = clock::now();
-        if (next > now) std::this_thread::sleep_for(clock::until(next, 100ms));
-        else if (now - next > 100ms) next = now;
+        if (const auto now = clock::now(); now - next > 100ms) next = now;
+        clock::sleepUntil(next, stopActivity, 20ms);
     }
     // Closing: onPause is where Android games save. Saying the request arrived gives a slow save
     // more time before the watchdog in requestGracefulStop() stops it.

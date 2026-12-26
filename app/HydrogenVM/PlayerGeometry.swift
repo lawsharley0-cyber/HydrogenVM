@@ -79,9 +79,10 @@ struct NormalizedTargetPoint: Codable, Equatable {
     var u: Double
     var v: Double
 
-    init(u: Double, v: Double) {
-        self.u = min(max(u, 0.04), 0.96)
-        self.v = min(max(v, 0.04), 0.96)
+    /// `margin`: how far it stays away from the edges. A stick or a button needs room around it.
+    init(u: Double, v: Double, margin: Double = 0.04) {
+        self.u = min(max(u, margin), 1 - margin)
+        self.v = min(max(v, margin), 1 - margin)
     }
 
     /// Converts upright normalized `(u, v)` into the portrait framebuffer guest points

@@ -187,7 +187,7 @@ struct UIState {
     struct TouchRec { id touch; id view; uint32_t hostId; };
     std::vector<TouchRec> activeTouches;
     std::mutex inputMu;
-    struct HostTouch { int phase; float x, y; uint32_t id; double time; };
+    struct HostTouch { int phase; float x, y; uint32_t id; double time, phoneTime; };   // time: as the game sees it
     std::deque<HostTouch> pendingTouches;
     // accelerometer
     float accel[3] = {0, 0, -1};

@@ -92,17 +92,34 @@ struct DiaryTests {
         let file = DiaryFile(url: folder.appending(path: "Support/play-diary.json"))
         check(file.read() == PlayDiary(), "no file is an empty diary")
         let start = Date()   // with all the digits that a clock has
-        try file.change { $0.note(Visit(game: "a", title: "A", start: start, seconds: 60)) }
-        try file.change { $0.note(Visit(game: "a", title: "A", start: start, seconds: 120)) }
+        try file.note(Visit(game: "a", title: "A", start: start, seconds: 60))
+        try file.note(Visit(game: "a", title: "A", start: start, seconds: 120))
         check(file.read().visits == [Visit(game: "a", title: "A", start: start, seconds: 120)], "a visit is found again in the file")
         DispatchQueue.concurrentPerform(iterations: 40) { n in
-            try? file.change { $0.note(Visit(game: "game \(n)", title: "", start: start, seconds: 60)) }
+            try? file.note(Visit(game: "game \(n)", title: "", start: start, seconds: 60))
         }
         check(file.read().visits.count == 41, "two at once don't lose each other's")
         try Data("not a diary".utf8).write(to: file.url)
         check(file.read() == PlayDiary(), "one that can't be read is empty")
-        try file.change { $0.note(Visit(game: "b", title: "B", start: start, seconds: 60)) }
+        try file.note(Visit(game: "b", title: "B", start: start, seconds: 60))
         let aside = try Data(contentsOf: file.url.appendingPathExtension("unreadable"))
         check(file.read().visits.count == 1 && aside == Data("not a diary".utf8), "but it isn't written over")
+
+        // The last note about a visit is written after the game has closed. The player may have been quicker.
+        try file.note(Visit(game: "c", title: "C", start: start, seconds: 60))
+        try file.forget("b")
+        try file.note(Visit(game: "b", title: "B", start: start, seconds: 90))
+        check(file.read().visits.map(\.game) == ["c"], "a deleted game's visit doesn't come back")
+        try file.note(Visit(game: "c", title: "C", start: start, seconds: 90))
+        try file.note(Visit(game: "b", title: "B", start: Date().addingTimeInterval(1), seconds: 60))
+        check(file.read().visits.map(\.game).sorted() == ["b", "c"] && file.read().seconds(of: "c") == 90, "the next one is noted, and so are other games")
+        try file.clear()
+        let left = try FileManager.default.contentsOfDirectory(atPath: file.url.deletingLastPathComponent().path)
+        check(left.isEmpty, "clearing leaves nothing, not even what couldn't be read")
+        try file.note(Visit(game: "c", title: "C", start: start, seconds: 120))
+        check(file.read() == PlayDiary(), "nor does a visit come back after that")
+        try file.clear()
+        try file.note(Visit(game: "c", title: "C", start: Date().addingTimeInterval(1), seconds: 60))
+        check(file.read().visits.count == 1, "and the diary goes on")
     }
 }

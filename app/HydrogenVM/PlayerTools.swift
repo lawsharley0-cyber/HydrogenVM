@@ -156,11 +156,14 @@ struct HelpingFinger: Equatable {
         return (isDown ? .lift : .press, Self.tapSeconds / (speed > 0 ? speed : 1))
     }
 
+    /// Whether a finger that is down has to let go first, to go down somewhere else.
+    func letsGo(for next: HelpingFinger) -> Bool { next.spot != spot }
+
     static func load(_ bundleID: String, defaults: UserDefaults = .standard) -> HelpingFinger {
         var finger = HelpingFinger()
         guard let kept = defaults.dictionary(forKey: key(bundleID)) else { return finger }
         finger.mode = (kept["mode"] as? String).flatMap(Mode.init) ?? .off
-        if let u = kept["u"] as? Double, let v = kept["v"] as? Double, u.isFinite, v.isFinite { finger.spot = NormalizedTargetPoint(u: u, v: v) }
+        if let u = kept["u"] as? Double, let v = kept["v"] as? Double, u.isFinite, v.isFinite { finger.spot = NormalizedTargetPoint(u: u, v: v, margin: 0) }
         return finger
     }
     func save(_ bundleID: String, defaults: UserDefaults = .standard) {

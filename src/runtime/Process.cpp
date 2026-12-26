@@ -24,6 +24,7 @@
 #include <strings.h>
 #include <fcntl.h>
 #include <climits>
+#include <ctime>
 #include <unistd.h>
 #include <iomanip>
 #if defined(__APPLE__)
@@ -411,19 +412,34 @@ void Process::requestGracefulStop(double timeout) {
 bool Process::setSpeed(double times, bool fromRecording) {
     if (!(times > 0) || (session_.mode() == Session::Mode::Replay && !fromRecording)) return false;
     times = std::clamp(times, GuestClock::kSlowest, GuestClock::kFastest);
-    if (times != governor_.wanted()) noteInput(SessionEvent::input(SessionEvent::Kind::Speed, 0, 0, float(times)));
-    governor_.want(times);
+    std::lock_guard<std::mutex> lk(speedMu_);
+    governor_.want(times, fromRecording);
     applySpeed(times);
     return true;
 }
-void Process::applySpeed(double times) {
+void Process::noteFrame(bool starts) {
     std::lock_guard<std::mutex> lk(speedMu_);
-    const double before = GuestClock::speed();
-    if (times == before) return;
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    applySpeed(starts ? governor_.tick(now) : governor_.shown(now));
+}
+void Process::applySpeed(double times) {
+    if (times == GuestClock::speed()) return;
+    noteInput(SessionEvent::input(SessionEvent::Kind::Speed, 0, 0, float(times)));
     speedUsed_ = true;
+    countProcessorTime();   // what was used until now went by the old speed
     GuestClock::setSpeed(times);
     mixer_->setSpeed(times);
-    if (isAndroid()) Android::speedChanged(*this, before, times);
+    if (isAndroid()) Android::speedChanged(*this);
+}
+void Process::countProcessorTime() {
+    const double seen = double(std::clock()) * (1e6 / CLOCKS_PER_SEC);
+    processorGame_ += (seen - processorSeen_) * GuestClock::speed();
+    processorSeen_ = seen;
+}
+uint64_t Process::processorMicros() {
+    std::lock_guard<std::mutex> lk(speedMu_);
+    countProcessorTime();
+    return uint64_t(processorGame_);
 }
 uint64_t Process::sessionMs() const {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(

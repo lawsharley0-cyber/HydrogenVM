@@ -131,6 +131,9 @@ public:
     // HVMREC 2 record/replay helpers (thread-safe).
     void recordClockRead(const char* clockKind, uint64_t valueNs, uint64_t ms = 0, uint64_t swaps = 0, uint64_t hooks = 0);
     std::optional<uint64_t> replayClockRead(const char* clockKind);
+    // A game that waits until a time of the recording's: how far that clock is ahead of the game's own here (System.cpp).
+    void setReplayClockAhead(int64_t ns) { replayClockAhead_.store(ns, std::memory_order_relaxed); }
+    int64_t replayClockAhead() const { return replayClockAhead_.load(std::memory_order_relaxed); }
 
     void recordFileRead(const std::string& path, uint64_t offset, const void* data, size_t len, bool inBundle,
                         uint64_t ms = 0, uint64_t swaps = 0, uint64_t hooks = 0);
@@ -173,6 +176,7 @@ private:
     // Replay cursors
     std::vector<SessionEvent> clockEvents_;
     size_t clockCursor_ = 0;
+    std::atomic<int64_t> replayClockAhead_{0};
     std::vector<SessionEvent> fileEvents_;
     size_t fileCursor_ = 0;
     std::vector<SessionEvent> rngEvents_;

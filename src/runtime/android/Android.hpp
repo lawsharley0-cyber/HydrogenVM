@@ -81,6 +81,6 @@ uint32_t jniEnv(Process& p);   // for the calling guest thread
 int runActivity(Process& p, CPU::Cpu& c);
 
 // Slow motion and fast forward: the system's own timers that the game has running (AndroidEvents.cpp) are set again.
-void speedChanged(Process& p, double before, double now);
+void speedChanged(Process& p);
 
 } // namespace Hydrogen::Runtime::Android

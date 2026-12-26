@@ -136,6 +136,14 @@ struct DiaryFile: Sendable {
     static var isOn: Bool { !UserDefaults.standard.bool(forKey: offKey) }
     let url: URL
     private static let changing = NSLock()
+    private let forgotten = Forgotten()
+    /// When the player had visits deleted: of one game, and of all. Guarded by `changing`.
+    private final class Forgotten: @unchecked Sendable {
+        var games: [String: Date] = [:]
+        var all = Date.distantPast
+    }
+
+    init(url: URL) { self.url = url }
 
     static let usual = DiaryFile(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "HydrogenVM/play-diary.json"))
 
@@ -143,12 +151,32 @@ struct DiaryFile: Sendable {
         guard let data = try? Data(contentsOf: url) else { return PlayDiary() }
         return (try? Self.decoder.decode(PlayDiary.self, from: data)) ?? PlayDiary()
     }
-    func change(_ change: (inout PlayDiary) -> Void) throws {
-        Self.changing.lock()
-        defer { Self.changing.unlock() }
+    /// The last note about a visit is written after the game has closed, maybe later than the player deleted that visit.
+    /// It doesn't come back then.
+    func note(_ visit: Visit) throws {
+        try Self.changing.withLock {
+            guard visit.start > max(forgotten.all, forgotten.games[visit.game] ?? .distantPast) else { return }
+            try change { $0.note(visit) }
+        }
+    }
+    func forget(_ game: String) throws {
+        try Self.changing.withLock {
+            forgotten.games[game] = Date()
+            try change { $0.forget(game) }
+        }
+    }
+    /// All of it, also what couldn't be read.
+    func clear() throws {
+        try Self.changing.withLock {
+            forgotten.all = Date()
+            for file in [url, aside] where FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        }
+    }
+    private var aside: URL { url.appendingPathExtension("unreadable") }
+
+    private func change(_ change: (inout PlayDiary) -> Void) throws {
         // One that can't be read is put aside, not written over.
         if let data = try? Data(contentsOf: url), (try? Self.decoder.decode(PlayDiary.self, from: data)) == nil {
-            let aside = url.appendingPathExtension("unreadable")
             try? FileManager.default.removeItem(at: aside)
             try FileManager.default.moveItem(at: url, to: aside)
         }

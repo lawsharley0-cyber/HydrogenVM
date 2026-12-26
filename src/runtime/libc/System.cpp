@@ -1373,7 +1373,8 @@ uint32_t sys_ftime(Ctx& x, GuestPtr tp) {
 int32_t k_mach_wait_until(Ctx& x, uint64_t deadline) {
     // In slices, so that a stop request isn't held up. The last moment is spent looking at the clock: games use this call
     // where a sleep isn't exact enough.
-    const int64_t due = int64_t(std::min<uint64_t>(deadline, INT64_MAX));
+    // In a replay the game counts from a time of the recording's, which may be another phone's.
+    const int64_t due = int64_t(std::min<uint64_t>(deadline, INT64_MAX)) - x.proc.session().replayClockAhead();
     for (;;) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         const auto wait = GuestClock::untilNs(due, std::chrono::milliseconds(20));

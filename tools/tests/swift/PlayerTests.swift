@@ -469,6 +469,13 @@ struct PlayerTests {
         let back = HelpingFinger.load("a.b", defaults: kept)
         check(back.mode == .tap && back.spot == finger.spot && !back.button.isOn, "the helping finger is there again next time, and waits to be asked")
         check(HelpingFinger.load("a.c", defaults: kept) == HelpingFinger(), "but not in another game")
+        finger.spot = NormalizedTargetPoint(u: 0, v: 1.2, margin: 0)
+        finger.save("a.b", defaults: kept)
+        let corner = HelpingFinger.load("a.b", defaults: kept).spot
+        check(corner?.u == 0 && corner?.v == 1 && NormalizedTargetPoint(u: 0, v: 1.2).v == 0.96, "it reaches the corners of the game; the controller's buttons keep their distance")
+        var elsewhere = finger
+        elsewhere.spot = NormalizedTargetPoint(u: 0.5, v: 0.5)
+        check(finger.letsGo(for: elsewhere) && !finger.letsGo(for: finger), "a finger that is down lets go before it goes somewhere else")
         PlayerTools.forget("a.b", defaults: kept)
         check(kept.dictionaryRepresentation().keys.allSatisfy { !$0.hasSuffix(".a.b") }, "nothing of a deleted game stays")
         kept.removePersistentDomain(forName: name)

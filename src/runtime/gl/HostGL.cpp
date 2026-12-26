@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string_view>
@@ -97,7 +98,7 @@ struct State {
     Pixels kept;                                                                   // and what came of it
     float keptUnit[6] = {};
     PresentPacer pacer;                                                            // keeps presents at the display rate, in the game's time
-    std::atomic<int64_t> shownNs{0};                                               // the phone's time of the last direct present, 0 = none works
+    std::map<uint32_t, int64_t> shownNs;                                           // layer -> the phone's time of its last direct present
 };
 
 State& S(Process& p) { return p.service<State>(); }
@@ -2115,7 +2116,7 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
         int64_t until = 0;
         { std::lock_guard<std::mutex> lk(st.mu); until = st.pacer.next(GuestClock::nowNs()); }   // two threads may present
         if (until) {
-            while (GuestClock::nowNs() < until && !p.stopping()) std::this_thread::sleep_for(GuestClock::untilNs(until, std::chrono::milliseconds(50)));
+            GuestClock::sleepUntil(GuestClock::time_point(GuestClock::duration(until)), [&] { return p.stopping(); }, std::chrono::milliseconds(50));
             p.perf().presentWaitNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - now).count());
         }
     }
@@ -2123,7 +2124,13 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
     const int64_t callStartNs = std::chrono::duration_cast<std::chrono::nanoseconds>(callStart.time_since_epoch()).count();
     // Fast forward: more pictures than the display shows. One that it has no time for isn't handed over, as the driver would
     // make the game wait for the display.
-    if (const int64_t last = st.shownNs.load(); last && GuestClock::speed() > 1 && callStartNs - last < 15'000'000) {
+    bool unseen = false;
+    if (GuestClock::speed() > 1) {
+        std::lock_guard<std::mutex> lk(st.mu);
+        const auto last = st.shownNs.find(layer);
+        unseen = last != st.shownNs.end() && callStartNs - last->second < 15'000'000;
+    }
+    if (unseen) {
         if (hc->fn.glFlush) hc->fn.glFlush();
         direct = true;
         return true;
@@ -2132,7 +2139,11 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
     const auto callEnd = std::chrono::steady_clock::now();
     p.perf().presentCalls += 1;   // every attempt, shown or not
     p.perf().presentCallNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(callEnd - callStart).count());
-    st.shownNs = shown ? callStartNs : 0;
+    {
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (shown) st.shownNs[layer] = callStartNs;
+        else st.shownNs.erase(layer);
+    }
     if (shown) {
         direct = true;
         ++st.presents;
@@ -2161,6 +2172,7 @@ void layerGone(Process& p, uint32_t layer) {
             else ++it;
         }
         st.placed.erase(layer);
+        st.shownNs.erase(layer);
     }
     if (st.platform) st.platform->releaseLayer(layer);
 }

@@ -98,7 +98,7 @@ struct HelpingFingerSpot: View {
                 .contentShape(.rect)
                 .gesture(SpatialTapGesture().onEnded { tap in
                     guard picture.width > 0, picture.height > 0, picture.contains(tap.location) else { return }
-                    choose(NormalizedTargetPoint(u: (tap.location.x - picture.minX) / picture.width, v: (tap.location.y - picture.minY) / picture.height))
+                    choose(NormalizedTargetPoint(u: (tap.location.x - picture.minX) / picture.width, v: (tap.location.y - picture.minY) / picture.height, margin: 0))
                 })
                 .accessibilityIdentifier("player-finger-spot")
             HStack(spacing: 12) {

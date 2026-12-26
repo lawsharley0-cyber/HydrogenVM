@@ -1,8 +1,12 @@
 // HydrogenVM — the clock a game lives by.
 #pragma once
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
 
 namespace Hydrogen::Runtime {
 
@@ -24,11 +28,28 @@ struct GuestClock {
     static double seconds() noexcept { return double(nowNs()) / 1e9; }
     static int64_t leadNs() noexcept;   // how far it is ahead of the phone's
 
+    // Another of the phone's clocks, as far ahead or behind as this one: the date, for one. Never read the two by themselves
+    // and add them up: a thread that is held up in between would see time go back.
+    class Beside {
+    public:
+        explicit Beside(int64_t (*phoneNs)()) : phoneNs_(phoneNs) {}
+        int64_t nowNs() noexcept;
+    private:
+        int64_t (*phoneNs_)();
+        std::atomic<int64_t> apart_{INT64_MIN};   // from the phone's steady clock
+    };
+    static int64_t monotonicNs() noexcept;   // CLOCK_MONOTONIC, which goes on while an iPhone sleeps
+
     // How long the phone has to wait until this clock shows `due`, and at most `slice`. A longer wait goes on in slices:
     // the speed can change in the middle of it, and a game that is closed must not be waited for.
     static duration until(time_point due, duration slice) noexcept;
     static duration untilNs(int64_t dueNs, duration slice) noexcept { return until(time_point(duration(dueNs)), slice); }
     static duration until(duration left, duration slice) noexcept;   // the same for `left` of this clock's time
+
+    // Sleeps until this clock shows `due`, or `stop()` says so.
+    template <class Stop> static void sleepUntil(time_point due, Stop stop, duration slice = std::chrono::milliseconds(5)) {
+        while (!stop() && now() < due) std::this_thread::sleep_for(until(due, slice));
+    }
 
     static constexpr double kSlowest = 0.1, kFastest = 8;
     static double speed() noexcept;
@@ -40,22 +61,30 @@ struct GuestClock {
 // would see a few long steps instead of many short ones: things jump through walls, and the music is over before its level.
 class SpeedGovernor {
 public:
-    void want(double times);
+    // `exactly`: whether this phone keeps up or not, as in the replay of a recording.
+    void want(double times, bool exactly = false);
     double wanted() const;
-    // A frame starts, or was shown. `ticks` come from a loop that HydrogenVM runs 60 times in each second of the game;
-    // shown frames only count for a game that runs its own loop. Returns the speed to go on with.
-    double tick(int64_t phoneNs) { return count(phoneNs, true); }
-    double shown(int64_t phoneNs) { return count(phoneNs, false); }
+    // A frame starts, or was shown. The first comes from a loop that HydrogenVM runs 60 times in each second of the game.
+    // Shown frames count for a game that has a loop of its own: when no others start, or when another thread shows them.
+    // Returns the speed to go on with.
+    using Thread = std::thread::id;
+    double tick(int64_t phoneNs, Thread by = std::this_thread::get_id()) { return count(phoneNs, by, true); }
+    double shown(int64_t phoneNs, Thread by = std::this_thread::get_id()) { return count(phoneNs, by, false); }
 
     static constexpr double kTicksNeeded = 48, kShownNeeded = 20;   // in each second of the game
     static constexpr int64_t kWindowNs = 250'000'000;
 
 private:
-    double count(int64_t phoneNs, bool tick);
+    double count(int64_t phoneNs, Thread by, bool tick);
     mutable std::mutex mu_;
     double wanted_ = 1, speed_ = 1;
     int64_t since_ = 0;
-    uint32_t ticks_ = 0, shown_ = 0;
+    bool exactly_ = false;
+    uint32_t ticks_ = 0, shown_ = 0, shownElsewhere_ = 0;
+    Thread ticker_;
 };
+
+// A speed that somebody typed, such as "0.5" or "2". Nothing if that is no number above 0.
+std::optional<double> speedFrom(const std::string& number);
 
 } // namespace Hydrogen::Runtime

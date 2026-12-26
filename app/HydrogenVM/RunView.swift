@@ -103,6 +103,7 @@ final class RunModel {
 
     func setFinger(_ next: HelpingFinger) {
         let changed = next.mode != finger.mode || next.spot != finger.spot
+        if finger.letsGo(for: next), let down = activeTouches[HelpingFinger.index] { touch(.ended, at: down, finger: HelpingFinger.index) }
         finger = next
         if changed { finger.save(app.info.bundleIdentifier) }
         guard fingerTask == nil, finger.works else { return }
@@ -313,7 +314,7 @@ final class RunModel {
     private func noteVisit() {
         guard DiaryFile.isOn, let visit else { return }
         Task.detached(priority: .utility) {
-            do { try DiaryFile.usual.change { $0.note(visit) } } catch { Self.console("[diary] \(error.localizedDescription)") }
+            do { try DiaryFile.usual.note(visit) } catch { Self.console("[diary] \(error.localizedDescription)") }
         }
     }
 
