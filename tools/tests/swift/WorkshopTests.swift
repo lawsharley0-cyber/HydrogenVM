@@ -263,12 +263,27 @@ struct WorkshopTests {
         // The game is updated: what was made with the old one is still for the old one.
         try Data(about("2.0").utf8).write(to: store.bundle.appendingPathComponent("Info.plist"))
         try store.rebuild()
+        // A page that was open all the while asks for something that is the game's already.
+        try store.setOn(false, store.mods[0])
+        let idle = store.mods[0]
+        try workshop.undo([red, sheet]) { _, _, _ in nil }
+        check(store.mods[0] == idle, "nothing to undo, nothing changed")
         let zip = try store.share(store.mods[0], as: "Old", into: top)
         let new = try game(top.appendingPathComponent("new"), files.merging(["Info.plist": about("2.0")]) { $1 }), old = try game(top.appendingPathComponent("old"), files)
         check(failure { _ = try new.add(zip) } as? ModError == .wrongVersion("1.0") && failure { _ = try old.add(zip) } == nil, "it says the version that it was made with")
         try workshop.change([sky], make: put("photo 2"))
         let later = try store.share(store.mods[0], as: "New", into: top)
         check(failure { _ = try new.add(later) } == nil && failure { _ = try old.add(later) } as? ModError == .wrongVersion("2.0"), "and changed with the new one, it is for that")
+
+        try workshop.change([red], make: put("me,blue"))
+        check(failure { try workshop.undo([blue]) { _, _, _ in nil } } == nil && workshop.changes.has(red), "a figure that is the game's already, on a sheet with another change")
+
+        // A game that doesn't say its version.
+        try Data(about("").utf8).write(to: store.bundle.appendingPathComponent("Info.plist"))
+        try store.rebuild()
+        try workshop.undo([sheet]) { _, _, _ in nil }
+        let unnamed = try store.share(store.mods[0], as: "Unnamed", into: top), same = try game(top.appendingPathComponent("same"), files.merging(["Info.plist": about("")]) { $1 })
+        check(failure { _ = try same.add(unnamed) } == nil && failure { _ = try old.add(unnamed) } as? ModError == .wrongVersion(""), "a mod for it isn't for one that does")
 
         // The page may still show a mod that is gone.
         let gone = store.mods[0], left = (try? fm.all.contentsOfDirectory(atPath: top.path).count) ?? 0

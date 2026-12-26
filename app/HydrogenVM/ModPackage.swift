@@ -41,6 +41,7 @@ enum ModError: LocalizedError, Equatable {
         case .tooLarge: "This is too large: more than 2 GB, more than 20,000 files, or one file over 500 MB."
         case .program(let name): "This mod replaces program code (\(name)). Mods can only change pictures, sounds and other data."
         case .wrongGame(let id): "This mod is for another game (\(id))."
+        case .wrongVersion(""): "This mod is for another version of the game."
         case .wrongVersion(let versions): "This mod is for version \(versions) of the game."
         case .nothingFits: "None of the files in this .zip belong to this game."
         case .tooNew: "This mod needs a newer version of HydrogenVM."

@@ -103,12 +103,16 @@ struct Workshop: Sendable {
     }
 
     /// Back to the game's own. A file with other changes on it stays; `restore` puts the old figures back on it: it gets the
-    /// player's file, the game's own, and the places.
+    /// player's file, the game's own, and the places. What is the game's already, because another page was faster, is left alone.
     func undo(_ places: [Exhibit.Place], restore: (URL, URL, [Exhibit.Place]) throws -> Data?) throws {
-        try edit { folder, changes, gamesOwn in
+        struct NothingToDo: Error {}
+        do { try edit { folder, changes, gamesOwn in
+            var done = 0
             for (path, places) in Self.byPath(places) {
-                guard let before = changes[path] else { continue }
-                let keys = places.map(Self.key), left = before.filter { !keys.contains($0) }, own = folder.appendingPathComponent(path)
+                let keys = places.map(Self.key)
+                guard let before = changes[path], before.contains(where: { $0.isEmpty || keys.contains($0) }) || keys.contains("") else { continue }
+                done += 1
+                let left = before.filter { !keys.contains($0) }, own = folder.appendingPathComponent(path)
                 if left.isEmpty || keys.contains("") {
                     changes[path] = nil
                     gamesOwn[path] = nil
@@ -120,7 +124,8 @@ struct Workshop: Sendable {
                     gamesOwn[path] = (gamesOwn[path] ?? []).filter { !keys.contains($0) } + keys
                 }
             }
-        }
+            guard done > 0 else { throw NothingToDo() }
+        } } catch is NothingToDo {}
     }
 
     private static func byPath(_ places: [Exhibit.Place]) -> [(String, [Exhibit.Place])] {

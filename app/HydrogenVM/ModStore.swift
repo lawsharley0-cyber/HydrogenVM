@@ -215,8 +215,9 @@ struct ModStore: Sendable {
         while safe.utf8.count > 200 { safe.removeLast() }   // a file's name has 255 bytes at the most
         let url = folder.appendingPathComponent((safe.isEmpty ? "Mod" : safe) + ".zip")
         let writer = try ZipWriter(url: url)
+        // A game may say nothing about its version. Then the mod is for those that say nothing either.
         let about = ModInfo.Manifest(format: "hydrogenvm-mod", schema: 1, name: name, author: mod.info.author, version: mod.info.version,
-                                     game: .init(id: gameID, versions: [mod.madeWith ?? GameFolder(bundle: bundle).version].filter { !$0.isEmpty }), files: "files/")
+                                     game: .init(id: gameID, versions: [mod.madeWith ?? GameFolder(bundle: bundle).version]), files: "files/")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try writer.add("mod.json", data: encoder.encode(about))
