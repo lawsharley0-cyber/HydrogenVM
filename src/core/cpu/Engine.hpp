@@ -87,6 +87,7 @@ public:
     void observeEntry(uint32_t address, EntryObserver observer);
     void notifyEntry(Cpu& cpu, uint32_t address) noexcept;
     const std::string& hleName(uint32_t index) const { return hle_[index].name; }
+    uint32_t hleCount() const { return hleCount_.load(std::memory_order_acquire); }
     const HleFn& hleFunction(uint32_t index) const { return hle_[index].fn; }
     bool isHleAddress(uint32_t addr) const {
         return addr >= Memory::GuestArena::kHleBase &&
@@ -127,6 +128,13 @@ public:
     // the target has stopped running guest code; it stays stopped until resume().
     void suspend(Cpu& target);
     void resume(Cpu& target);
+    // Standing still. Between beginRest() and endRest() a thread only waits, although it is inside a host function. While
+    // another one holds still, endRest() doesn't return. So who does that, and then finds every other Cpu `parked` or
+    // `resting`, may look at what no lock guards.
+    void beginRest(Cpu& c) { c.resting.store(true, std::memory_order_seq_cst); }
+    void endRest(Cpu& c);
+    void holdStill(Cpu& self);
+    void letGo(Cpu& self);
     // Marks `c` as running guest code, parking first while it is suspended.
     void enterGuest(Cpu& c) {
         c.in_guest.store(true, std::memory_order_seq_cst);
@@ -202,6 +210,7 @@ private:
     void park(Cpu& c);
     std::mutex suspendMu_;
     std::condition_variable suspendCv_;
+    std::atomic<uint32_t> still_{0};   // how many hold still
     Block* lookupOrDecode(uint32_t key);
     // Guest address of the instruction that faulted: the op of the current block whose handler holds
     // the faulting host instruction (narrowed by the ops the host registers point at), or the block

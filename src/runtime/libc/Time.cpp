@@ -1,6 +1,7 @@
 // HydrogenVM — time and sleeping.
 #include "runtime/Process.hpp"
 #include "core/cpu/Engine.hpp"
+#include "runtime/Rest.hpp"
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -36,7 +37,7 @@ void sleepFor(Ctx& x, std::chrono::nanoseconds d) {
     while (Clock::now() < end) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (x.cpu.async_pending.load(std::memory_order_acquire)) x.proc.engine().runSafepoint(x.cpu);   // signal handlers
-        std::this_thread::sleep_for(Clock::until(end, std::chrono::milliseconds(20)));
+        restFor(Clock::until(end, std::chrono::milliseconds(20)));
     }
 }
 

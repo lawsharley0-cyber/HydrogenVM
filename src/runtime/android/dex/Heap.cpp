@@ -1,6 +1,7 @@
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/DexFile.hpp"
 #include "runtime/GuestClock.hpp"
+#include "runtime/Rest.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -38,11 +39,10 @@ template<class Predicate>
 void waitForMonitor(std::condition_variable& condition, std::unique_lock<std::mutex>& lock,
                     Clock::time_point deadline, const std::function<void()>& checkStop,
                     Predicate ready) {
-    if (!checkStop && deadline == Clock::time_point::max()) return condition.wait(lock, ready);
     while (!ready()) {
         if (checkStop) checkStop();
         if (Clock::now() >= deadline) return;
-        condition.wait_for(lock, Clock::until(deadline, std::chrono::milliseconds(50)), ready);
+        restFor(condition, lock, Clock::until(deadline, std::chrono::milliseconds(50)));
     }
 }
 

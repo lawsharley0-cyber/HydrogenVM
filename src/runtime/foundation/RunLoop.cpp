@@ -1,4 +1,5 @@
 #include "runtime/compat/Profiles.hpp"
+#include "runtime/Rest.hpp"
 // HydrogenVM — run loops, timers, dates, delayed/cross-thread performs, NSThread.
 #include <exception>
 #include "Foundation.hpp"
@@ -170,7 +171,7 @@ bool RunLoop::runOnce(CPU::Cpu& c, double maxWait, const std::string& mode) {
             if (!frameHooks.empty()) nextDeadline = std::min(nextDeadline, nextFrameAt);
         }
         if (queue.empty() && due.empty() && ready.empty() && nextDeadline > t) {
-            cv.wait_for(lk, std::chrono::duration<double>(std::min((nextDeadline - t) / GuestClock::speed(), 0.05)));
+            restFor(cv, lk, std::chrono::nanoseconds(int64_t(std::min((nextDeadline - t) / GuestClock::speed(), 0.05) * 1e9)));
             if (!term) {
                 if (queue.empty()) {
                     t = now();
@@ -791,7 +792,7 @@ void o_performOnMain(Ctx& x, id self, SEL, SEL sel, id arg, bool wait) {
     });
     if (wait && !onMain) {
         BlockedScope blocked(x.proc, "performSelectorOnMainThread:waitUntilDone:YES (waiting for the main thread)");
-        while (fut.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+        while (!restUntilReady(fut, std::chrono::milliseconds(50)))
             if (x.proc.stopping()) throw ProcessExit(0, "stopping");
     }
 }
@@ -880,7 +881,7 @@ RunLoop& loopForThread(Ctx& x, GuestThread* t) {
 // performSelector:onThread:withObject:waitUntilDone:[modes:]
 void o_performOnThread(Ctx& x, id self, SEL, SEL sel, id thread, id arg, bool wait) {
     ThreadData* d = thread ? rt(x).hostIf<ThreadData>(thread) : nullptr;
-    for (int i = 0; d && !d->t && i < 100 && !x.proc.stopping(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    for (int i = 0; d && !d->t && i < 100 && !x.proc.stopping(); ++i) restFor(std::chrono::milliseconds(10));
     GuestThread* t = d && d->t ? d->t : &x.proc.mainThread();
     if (t == &x.proc.currentThread() && wait) { rt(x).send(x.cpu, self, sel, {arg}); return; }
     rt(x).retain(x.cpu, self);
@@ -897,7 +898,7 @@ void o_performOnThread(Ctx& x, id self, SEL, SEL sel, id thread, id arg, bool wa
     });
     if (wait && t != &x.proc.currentThread()) {
         BlockedScope blocked(x.proc, "performSelector:onThread:waitUntilDone:YES", t->id);
-        while (fut.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+        while (!restUntilReady(fut, std::chrono::milliseconds(50)))
             if (x.proc.stopping()) throw ProcessExit(0, "stopping");
     }
 }
@@ -948,7 +949,7 @@ void th_sleepFor(Ctx& x, id, SEL, double s) {
     const auto end = GuestClock::now() + std::chrono::duration_cast<GuestClock::duration>(std::chrono::duration<double>(std::max(0.0, s)));
     while (GuestClock::now() < end) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-        std::this_thread::sleep_for(GuestClock::until(end, std::chrono::milliseconds(50)));
+        restFor(GuestClock::until(end, std::chrono::milliseconds(50)));
     }
 }
 void th_sleepUntil(Ctx& x, id self, SEL s, id date) { th_sleepFor(x, self, s, dateValue(x, date) - now()); }

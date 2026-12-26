@@ -1,4 +1,7 @@
 // Shared allocator regressions, separate from the actively edited GLES suite.
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <vector>
 #include "runtime/Process.hpp"
 #include <cstdio>
@@ -54,7 +57,17 @@ int main() {
         check(one && two && one != two && start == a && other == big && heap.track(a, 48, start) == one && heap.tracks(a, one), "heap: a block has one number for as long as it lives");
         check(!heap.track(a + 44, 8, start) && !heap.track(0x10ff0000, 4, start), "heap: none for what sticks out of a block, or is in none");
         check(heap.realloc(a, 40) == a && heap.tracks(a, one) && heap.realloc(a, 4000) != a && !heap.tracks(a, one), "heap: a block that moves isn't the same any more");
-        heap.free(big);
+        // Nobody gives it back while someone works with it.
+        std::atomic<bool> gone{false};
+        bool early = true;
+        std::thread giver;
+        const bool did = heap.whileTracked(big, two, [&] {
+            giver = std::thread([&] { heap.free(big); gone = true; });
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            early = gone;
+        });
+        giver.join();
+        check(did && !early && gone && !heap.whileTracked(big, two, [] {}), "heap: a block stays while someone works with it");
         check(heap.alloc(512 * 1024) == big && !heap.tracks(big, two) && heap.track(big, 4, start) != two, "heap: nor is another one at the same address");
     }
 

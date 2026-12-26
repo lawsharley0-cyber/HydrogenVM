@@ -627,21 +627,30 @@ void NumberFinder::keep() {
         looked_ = now;
         others.emplace(p_);
         alone = others->atRest(0.004);
+        if (!alone) others.reset();
     }
     for (Found& f : found_) {
         if (!f.held) continue;
         size_t alive = 0;
         for (const Place& at : f.places) {
-            if (!alone && isTheirs(at)) { ++alive; continue; }
-            if (!isThere(at)) continue;
-            const auto v = read(x, at, f.scale);
-            if (!v) continue;
-            ++alive;
-            // A game adds to a number, or takes something off. What is a hundred times as much is no longer that number.
-            // And a place may keep fewer digits than the player typed.
-            const double off = std::abs(*v - f.value);
-            const bool same = off < 0.5 && off <= 1e-7 * std::max(1.0, std::abs(f.value));
-            if (!same && std::abs(*v) <= std::abs(f.value) * 100 + 1000) write(x, at, f.scale, f.value, false);
+            const auto look = [&] {
+                const auto v = read(x, at, f.scale);
+                if (!v) return;
+                ++alive;
+                // A game adds to a number, or takes something off. What is a hundred times as much is no longer that number.
+                // And a place may keep fewer digits than the player typed.
+                const double off = std::abs(*v - f.value);
+                const bool same = off < 0.5 && off <= 1e-7 * std::max(1.0, std::abs(f.value));
+                if (!same && std::abs(*v) <= std::abs(f.value) * 100 + 1000) write(x, at, f.scale, f.value, false);
+            };
+            if (isTheirs(at)) {
+                if (!alone) ++alive;
+                else if (isThere(at)) look();
+            } else if (!p_.heap().owns(at.addr)) {
+                look();
+            } else {   // the others go on: one of them could give the memory back between the look and the change
+                p_.heap().whileTracked(at.block, at.number, [&] { if (headOf(at.block, at.addr) == at.head) look(); });
+            }
         }
         if (alive) continue;
         f.held = false;

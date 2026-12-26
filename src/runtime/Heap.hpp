@@ -48,11 +48,15 @@ public:
     // lives, and that no other ever gets, also not at the same address: 0 unless all of `size` bytes at `addr` are in one
     // live block. `start` is where that begins.
     uint32_t track(uint32_t addr, uint32_t size, uint32_t& start);
-    bool tracks(uint32_t start, uint32_t number) const {
+    // Does `work` if that block is still alive, and nobody gives it back meanwhile. `work` must not come back to the heap.
+    template <class Work> bool whileTracked(uint32_t start, uint32_t number, Work&& work) const {
         std::lock_guard<std::mutex> lk(mu_);
         const auto at = tracked_.find(start);
-        return at != tracked_.end() && at->second == number;
+        if (at == tracked_.end() || at->second != number) return false;
+        work();
+        return true;
     }
+    bool tracks(uint32_t start, uint32_t number) const { return whileTracked(start, number, [] {}); }
 
     struct Stats { uint64_t liveBytes = 0, liveBlocks = 0, committed = 0, badFrees = 0; };
     Stats stats() const;

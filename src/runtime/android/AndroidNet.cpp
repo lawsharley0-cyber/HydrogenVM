@@ -3,6 +3,7 @@
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/libc/Network.hpp"
 #include "runtime/Support.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <chrono>
@@ -111,7 +112,7 @@ bool waitIo(Ctx& x, int fd, int events) {
         const auto ready = pollDescriptor(x.proc, fd, events);
         if (ready & 32) { setLinuxErrno(x, 9); return false; }
         if (ready) return true;
-        std::this_thread::sleep_for(5ms);
+        restFor(5ms);
     }
 }
 

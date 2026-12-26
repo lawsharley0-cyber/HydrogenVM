@@ -2,6 +2,7 @@
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/libc/Network.hpp"
 #include "runtime/Support.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <chrono>
 #include <climits>
@@ -230,7 +231,7 @@ int32_t a_read(Ctx& x, int fd, GuestPtr ptr, uint32_t count) {
             if (flags < 0) return failHost<int32_t>(x);
             if (flags & O_NONBLOCK) return linuxFailure(x, 11);
             if (x.proc.stopping() || x.cpu.async_pending.load()) return linuxFailure(x, 4);
-            c->cv.wait_for(lock, 40ms);
+            restFor(c->cv, lock, 40ms);
         }
         const uint64_t old = c->value, value = c->semaphore ? 1 : old;
         c->value -= value;
@@ -268,7 +269,7 @@ int32_t a_write(Ctx& x, int fd, GuestPtr ptr, uint32_t count) {
             if (flags < 0) return failHost<int32_t>(x);
             if (flags & O_NONBLOCK) return linuxFailure(x, 11);
             if (x.proc.stopping() || x.cpu.async_pending.load()) return linuxFailure(x, 4);
-            c->cv.wait_for(lock, 40ms);
+            restFor(c->cv, lock, 40ms);
         }
         const uint64_t old = c->value;
         c->value += value;
@@ -315,7 +316,7 @@ int32_t a_poll(Ctx& x, GuestPtr array, uint32_t count, int timeout) {
     BlockedScope blocked(x.proc, "Android poll");
     for (;;) {
         if (wait.interrupted()) return linuxFailure(x, 4);
-        const int ready = ::poll(fds.data(), fds.size(), wait.slice());
+        const int ready = resting([&] { return ::poll(fds.data(), nfds_t(fds.size()), wait.slice()); });
         if (ready < 0) return failHost<int32_t>(x);
         int total = 0;
         for (uint32_t i = 0; i < count; ++i) {
@@ -589,7 +590,7 @@ int32_t a_epollWait(Ctx& x, int fd, GuestPtr output, int maximum, int timeout) {
     std::vector<epoll_event> events(capacity);
     for (;;) {
         if (wait.interrupted()) return linuxFailure(x, 4);
-        const int count = ::epoll_wait(fd, events.data(), capacity, wait.slice());
+        const int count = resting([&] { return ::epoll_wait(fd, events.data(), capacity, wait.slice()); });
         if (count < 0) return failHost<int32_t>(x);
         for (int i = 0; i < count; ++i) put(i, events[i].events, events[i].data.u64);
         if (count || Clock::now() >= wait.due) return count;
@@ -601,7 +602,7 @@ int32_t a_epollWait(Ctx& x, int fd, GuestPtr output, int maximum, int timeout) {
     for (;;) {
         if (wait.interrupted()) return linuxFailure(x, 4);
         timespec timeoutSpec{0, wait.slice() * 1000000L};
-        const int count = ::kevent(fd, nullptr, 0, events.data(), capacity, &timeoutSpec);
+        const int count = resting([&] { return ::kevent(fd, nullptr, 0, events.data(), capacity, &timeoutSpec); });
         if (count < 0) return failHost<int32_t>(x);
         std::unordered_map<int, uint32_t> ready;
         for (int i = 0; i < count; ++i) {

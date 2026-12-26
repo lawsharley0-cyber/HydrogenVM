@@ -1,5 +1,6 @@
 #include "runtime/Process.hpp"
 #include "runtime/Support.hpp"
+#include "runtime/Rest.hpp"
 #include <chrono>
 #include <algorithm>
 #include <cerrno>
@@ -239,7 +240,7 @@ void sleep_for(Ctx& x, GuestPtr ns_ptr) {
     for (;;) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (GuestClock::now() >= deadline) break;
-        std::this_thread::sleep_for(GuestClock::until(deadline, std::chrono::milliseconds(10)));
+        restFor(GuestClock::until(deadline, std::chrono::milliseconds(10)));
     }
 }
 

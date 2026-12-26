@@ -6,6 +6,7 @@
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/Support.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -133,13 +134,13 @@ void pumpThread(Ctx& x, uint32_t streamPtr) {
     const uint32_t guestBuf = x.proc.heap().allocZeroed(bufBytes);
     while (!x.proc.stopping() && st->pumpActive.load()) {
         if (st->state != kStateStarted) {
-            std::this_thread::sleep_for(5ms);
+            restFor(5ms);
             continue;
         }
         auto& mixer = x.proc.mixer();
         if (mixer.queuedCount(st->voice) >= 6) {
             mixer.takeProcessed(st->voice);
-            std::this_thread::sleep_for(4ms);
+            restFor(4ms);
             continue;
         }
         std::memset(x.mem.host(guestBuf), 0, bufBytes);
@@ -341,7 +342,7 @@ int32_t st_write(Ctx& x, GuestPtr h, GuestPtr buffer, int32_t numFrames, int64_t
         for (;;) {
             const double played = std::chrono::duration<double>(GuestClock::now() - st->startTime).count();
             if (double(st->framesWritten) / st->sampleRate <= played + 0.1 || x.proc.stopping()) break;
-            std::this_thread::sleep_for(5ms);
+            restFor(5ms);
         }
     }
     return numFrames;

@@ -20,6 +20,7 @@
 #include "runtime/graphics/TextureCodecs.hpp"
 #include "runtime/libc/Network.hpp"
 #include "core/cpu/Engine.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -633,7 +634,7 @@ int32_t b_once(Ctx& x, GuestPtr once, GuestPtr fn) {
         std::unique_lock<std::mutex> lk(o.mu);
         if (x.mem.read<uint32_t>(once) != 0) return 0;
         while (o.running[once]) {
-            o.cv.wait_for(lk, 50ms);
+            restFor(o.cv, lk, 50ms);
             if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         }
         if (x.mem.read<uint32_t>(once) != 0) return 0;
@@ -691,7 +692,7 @@ int32_t semTake(Ctx& x, GuestPtr s, int64_t deadlineNs) {
                 if (now >= deadlineNs) break;
                 wait = GuestClock::until(std::chrono::nanoseconds(deadlineNs - now), wait);
             }
-            ss.cv.wait_for(lk, wait);
+            restFor(ss.cv, lk, wait);
             if (x.proc.stopping()) throw ProcessExit(0, "stopping");
             if (x.cpu.async_pending.load(std::memory_order_acquire)) {   // a signal: its handler runs here
                 lk.unlock();

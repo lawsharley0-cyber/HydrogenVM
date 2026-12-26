@@ -1,4 +1,5 @@
 #include "runtime/android/dex/Machine.hpp"
+#include "runtime/Rest.hpp"
 
 #include <condition_variable>
 #include <map>
@@ -218,9 +219,8 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         {
             std::unique_lock lock(cls.initMutex);
             const auto self = std::this_thread::get_id();
-            cls.initChanged.wait(lock, [&] {
-                return cls.status != LinkedClass::Initializing || cls.initializer == self;
-            });
+            while (cls.status == LinkedClass::Initializing && cls.initializer != self)
+                restFor(cls.initChanged, lock, std::chrono::milliseconds(50));
             if (cls.status == LinkedClass::Initialized || cls.status == LinkedClass::Initializing) return;
             if (cls.status == LinkedClass::Failed) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
             cls.status = LinkedClass::Initializing;
@@ -317,7 +317,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             }
             if (task) {
                 std::unique_lock lock(task->mutex);
-                task->done.wait(lock, [&] { return task->finished; });
+                while (!task->finished) restFor(task->done, lock, std::chrono::milliseconds(50));
                 if (task->fault) std::rethrow_exception(task->fault);
             }
             return {ValueKind::Void};

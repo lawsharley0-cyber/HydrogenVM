@@ -1,7 +1,7 @@
 #include "Process.hpp"
 #include "runtime/NumberFinder.hpp"
 #include <unordered_set>
-#include "HostThread.hpp"
+#include "Rest.hpp"
 #include "MemoryDiagnostics.hpp"
 #include "Support.hpp"
 #include "compat/Profiles.hpp"
@@ -54,6 +54,7 @@ std::atomic<uint64_t> nextProcessIdentity{1};
 struct LiveIdentities {
     std::mutex mu;
     std::unordered_set<uint64_t> ids;
+    std::unordered_set<uint64_t> withThreads;   // these have their GuestThreads too: a game that closes gives those up first
 };
 LiveIdentities& liveIdentities() {
     static auto* live = new LiveIdentities;
@@ -230,9 +231,16 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     mainThreadOwner_ = std::make_unique<GuestThread>(*this);
     mainThread_ = mainThreadOwner_.get();
     mainThread_->id = nextThreadId_++;
-    mainThread_->system = hostThreadId();
+    {
+        auto& live = liveIdentities();
+        std::lock_guard<std::mutex> lk(live.mu);
+        live.withThreads.insert(identity_);
+    }
+    static constexpr RestHooks kRestHooks{&Process::beginRest, &Process::endRest};
+    setRestHooks(kRestHooks);
     t_thread = mainThread_;
     t_processIdentity = identity_;
+    mainThread_->runsOn = std::this_thread::get_id();
 
     // An imported Android app (loader/Apk.hpp) says so in its generated Info.plist.
     if (cfg_.androidLib.empty() && !cfg_.bundlePath.empty()) {
@@ -310,6 +318,9 @@ Process::~Process() {
     if (cfg_.clockShiftSeconds) setGuestWallShiftNs(0);
     if (speedUsed_) GuestClock::reset();
     if (t_processIdentity == identity_) { t_thread = nullptr; t_processIdentity = 0; }
+    auto& live = liveIdentities();
+    std::lock_guard<std::mutex> lk(live.mu);
+    live.withThreads.erase(identity_);
 }
 
 void Process::joinHostThreads(bool includeRunning) {
@@ -586,7 +597,7 @@ void Process::enterForeground() {
     setBackgrounded(false);
     if (handler) handler(Lifecycle::Foreground);
 }
-Process::OtherThreadsPaused::OtherThreadsPaused(Process& p) : p_(p) { pauseOthers(); }
+Process::OtherThreadsPaused::OtherThreadsPaused(Process& p) : p_(p), self_(p.currentThread().cpu) { pauseOthers(); }
 void Process::OtherThreadsPaused::pauseOthers() {
     const uint32_t self = p_.currentThread().id;
     for (uint32_t id : p_.liveThreadIds()) {
@@ -599,30 +610,25 @@ void Process::OtherThreadsPaused::pauseOthers() {
 }
 bool Process::OtherThreadsPaused::atRest(double within) {
     using namespace std::chrono;
+    if (!holdsStill_) p_.engine().holdStill(self_);
+    holdsStill_ = true;
     const auto until = steady_clock::now() + duration_cast<steady_clock::duration>(duration<double>(within));
-    std::unordered_map<const GuestThread*, double> before;   // CPU time of those that slept at the last look
     for (;;) {
         pauseOthers();   // one of them may have been starting another
-        const GuestThread* busy = nullptr;
-        for (const GuestThread* t : paused_) {
-            if (t->finished || t->cpu.parked) continue;
-            // In a wait, a lock or a read. One that slept at the last look too, and did next to nothing in between, isn't in
-            // the middle of something: a wait wakes up now and then to see whether it is over.
-            const auto now = cpuTimeIfAsleep(t->system);
-            const auto then = before.find(t);
-            if (!now || then == before.end() || *now - then->second > 1e-4) busy = t;
-            if (now) before[t] = *now;
-            else before.erase(t);
-        }
-        if (!busy) return true;
+        const auto busy = std::find_if(paused_.begin(), paused_.end(), [](const GuestThread* t) { return !t->finished && !t->cpu.parked && !t->cpu.resting; });
+        if (busy == paused_.end()) return true;
         if (steady_clock::now() >= until) {
-            if (within >= 0.5) p_.logf(LogLevel::Warning, "Paused: thread %u doesn't come to rest", busy->id);
+            if (within >= 0.5) {
+                const uint32_t in = (*busy)->cpu.current_hle.load();
+                p_.logf(LogLevel::Warning, "Paused: thread %u doesn't come to rest (in %s)", (*busy)->id, in < p_.engine().hleCount() ? p_.engine().hleName(in).c_str() : "the game's code");
+            }
             return false;
         }
-        std::this_thread::sleep_for(milliseconds(1));
+        std::this_thread::sleep_for(microseconds(200));
     }
 }
 Process::OtherThreadsPaused::~OtherThreadsPaused() {
+    if (holdsStill_) p_.engine().letGo(self_);
     for (GuestThread* t : paused_) p_.engine().resume(t->cpu);
 }
 void Process::setBackgrounded(bool b) {
@@ -1698,6 +1704,22 @@ bool Process::isLiveIdentity(uint64_t identity) {
     return live.ids.count(identity) != 0;
 }
 
+// The game of a thread that once began one may be closed by now, or run on another thread. A game that closes takes the same
+// lock first. And one that runs on this very thread can't close meanwhile.
+GuestThread* Process::beginRest() noexcept {
+    GuestThread* t = t_thread;
+    if (!t) return nullptr;
+    {
+        auto& live = liveIdentities();
+        std::lock_guard<std::mutex> lk(live.mu);
+        if (!live.withThreads.count(t_processIdentity) || t->runsOn.load() != std::this_thread::get_id()) return nullptr;
+    }
+    if (t->cpu.resting.load(std::memory_order_relaxed)) return nullptr;
+    t->proc.engine().beginRest(t->cpu);
+    return t;
+}
+void Process::endRest(GuestThread& t) noexcept { t.proc.engine().endRest(t.cpu); }
+
 bool Process::isGuestBoundThread() const {
     return t_thread && t_processIdentity == identity_;
 }
@@ -1783,6 +1805,7 @@ uint32_t Process::startThread(uint32_t fn, uint32_t arg, uint32_t stackSize, boo
         raw->id = nextThreadId_++;
     }
     raw->detached = detached;
+    engine_->beginRest(raw->cpu);   // until it begins: see threadMain()
     {
         std::lock_guard<std::mutex> lk(threadsMu_);
         if (stopping()) { releaseStack(); throw ProcessExit(exitCode_, "stopping"); }
@@ -1804,7 +1827,8 @@ uint32_t Process::startThread(uint32_t fn, uint32_t arg, uint32_t stackSize, boo
 void Process::threadMain(GuestThread* t, uint32_t fn, uint32_t arg) {
     t_thread = t;
     t_processIdentity = identity_;
-    t->system = hostThreadId();
+    t->runsOn = std::this_thread::get_id();
+    engine_->endRest(t->cpu);   // nobody starts while the others stand still
     CPU::Engine::lastFault() = {};
     try {
         t->retval = uint32_t(engine_->callGuest(t->cpu, fn, {arg}));
@@ -1853,7 +1877,7 @@ bool Process::joinThread(uint32_t self, uint32_t* retval) {
     std::unique_lock<std::mutex> lk(t->m);
     while (!t->finished) {
         if (stopping()) throw ProcessExit(exitCode_, "stopping");
-        t->cv.wait_for(lk, std::chrono::milliseconds(50));
+        restFor(t->cv, lk, std::chrono::milliseconds(50));
     }
     if (retval) *retval = t->retval;
     lk.unlock();
@@ -2079,7 +2103,7 @@ int Process::run() {
     if (const char* prof = std::getenv("HVM_GUEST_PROFILE"); prof && *prof) sampler = std::make_unique<GuestSampler>(*this, prof);
     t_thread = mainThread_;
     t_processIdentity = identity_;
-    mainThread_->system = hostThreadId();
+    mainThread_->runsOn = std::this_thread::get_id();
     CPU::Cpu& c = mainThread_->cpu;
     CPU::Engine::lastFault() = {};
     try {

@@ -1,4 +1,5 @@
 #include "runtime/compat/Profiles.hpp"
+#include "runtime/Rest.hpp"
 // HydrogenVM — BSD sockets, name resolution and network interfaces.
 //
 // By default HydrogenVM runs apps offline (reachability reports no network), so
@@ -746,14 +747,14 @@ void n_freeifaddrs(Ctx& x, GuestPtr p) {
 void sleepFor(Ctx& x, int64_t us) {
     const auto end = GuestClock::now() + std::chrono::microseconds(us);
     while (!x.proc.stopping() && GuestClock::now() < end)
-        std::this_thread::sleep_for(GuestClock::until(end, std::chrono::milliseconds(50)));
+        restFor(GuestClock::until(end, std::chrono::milliseconds(50)));
 }
 int32_t pollHost(Ctx& x, std::vector<pollfd>& fds, int32_t timeoutMs) {
     std::optional<BlockedScope> blocked;
     if (timeoutMs != 0) blocked.emplace(x.proc, fds.size() == 1 ? "a socket wait (poll/recv/send/accept/connect)" : "poll/select/kevent on sockets",
                                         fds.empty() ? 0u : uint32_t(fds[0].fd));
     if (fds.empty()) {
-        if (timeoutMs < 0) { while (!x.proc.stopping()) std::this_thread::sleep_for(std::chrono::milliseconds(50)); return 0; }
+        if (timeoutMs < 0) { while (!x.proc.stopping()) restFor(std::chrono::milliseconds(50)); return 0; }
         sleepFor(x, int64_t(timeoutMs) * 1000);
         return 0;
     }
@@ -762,7 +763,7 @@ int32_t pollHost(Ctx& x, std::vector<pollfd>& fds, int32_t timeoutMs) {
     for (;;) {
         int slice = 50;
         if (timeoutMs >= 0) slice = int(std::chrono::duration_cast<std::chrono::milliseconds>(GuestClock::until(end, std::chrono::milliseconds(50))).count());
-        const int r = ::poll(fds.data(), fds.size(), slice);
+        const int r = resting([&] { return ::poll(fds.data(), nfds_t(fds.size()), slice); });
         if (r != 0) return r < 0 ? failWith(x, errno == EBADF ? kEBADF : kEINVAL) : r;
         if (x.proc.stopping() || (timeoutMs >= 0 && GuestClock::now() >= end)) return 0;
     }
@@ -875,8 +876,8 @@ int32_t n_kevent(Ctx& x, int32_t kq, GuestPtr changes, int32_t nchanges, GuestPt
             auto q = k.queues.find(kq);
             if (q != k.queues.end()) for (auto& [key, r] : q->second.regs) anyClearReported |= r.reported;
         }
-        if (fds.empty() || anyClearReported) std::this_thread::sleep_for(std::chrono::milliseconds(slice));   // the phone's, as below
-        else ::poll(fds.data(), nfds_t(fds.size()), slice);
+        if (fds.empty() || anyClearReported) restFor(std::chrono::milliseconds(slice));   // the phone's, as below
+        else resting([&] { return ::poll(fds.data(), nfds_t(fds.size()), slice); });
     }
     const size_t n = std::min(out.size(), size_t(nevents));
     for (size_t i = 0; i < n; ++i) {

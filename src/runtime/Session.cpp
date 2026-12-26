@@ -1,5 +1,6 @@
 #include "runtime/Session.hpp"
 #include "runtime/GuestClock.hpp"
+#include "runtime/Rest.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -424,9 +425,12 @@ void Session::waitSchedTurn(uint32_t tid, const char* op, uint64_t addr) {
     }
     // Only enforce ordering against the head event when it contends on the same lock address.
     if (schedEvents_[schedCursor_].aux == addr) {
-        schedCv_.wait_for(lk, std::chrono::milliseconds(2), [&] {
-            return schedCursor_ >= schedEvents_.size() || matches(schedEvents_[schedCursor_]);
-        });
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+        while (schedCursor_ < schedEvents_.size() && !matches(schedEvents_[schedCursor_])) {
+            const auto left = until - std::chrono::steady_clock::now();
+            if (left.count() <= 0) break;
+            restFor(schedCv_, lk, left);
+        }
         if (schedCursor_ < schedEvents_.size() && matches(schedEvents_[schedCursor_])) {
             ++schedCursor_;
             schedCv_.notify_all();

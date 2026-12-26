@@ -168,8 +168,8 @@ struct GuestThread {
     uint32_t errnoAddr = 0;
     std::thread::native_handle_type host{};
     bool hostJoinable = false; // guarded by Process::threadsMu_; independent of guest detach
+    std::atomic<std::thread::id> runsOn{};
     std::atomic<bool> finished{false};
-    std::atomic<uint32_t> system{0};   // hostThreadId()
     bool detached = false;
     bool pthreadExited = false;   // left via pthread_exit()
     uint32_t retval = 0;
@@ -275,12 +275,15 @@ public:
         OtherThreadsPaused(const OtherThreadsPaused&) = delete;
         OtherThreadsPaused& operator=(const OtherThreadsPaused&) = delete;
         // They run none of the game's code. But one that was inside a function of ours when it was told to stop goes on
-        // until that returns, and may be changing a list right now. True as soon as each of them stands still or sleeps,
-        // false if one doesn't in so many seconds: then nothing that belongs to them may be looked at.
+        // until that returns, and may be changing a list right now. True as soon as each of them stands still or only waits
+        // (Rest.hpp), and none can go on until this object is gone. False if one doesn't in so many seconds: then nothing
+        // that belongs to them may be looked at.
         bool atRest(double within);
     private:
         void pauseOthers();   // all that aren't yet
         Process& p_;
+        CPU::Cpu& self_;
+        bool holdsStill_ = false;
         std::vector<GuestThread*> paused_;
     };
     // Everything the app plays is mixed here; the platform renders it on its
@@ -504,6 +507,9 @@ public:
     // thread or one of its guest threads. currentThread() maps any other host
     // thread to main; per-thread runtime state must not follow that fallback.
     bool isGuestBoundThread() const;
+    // For RestScope, about the calling thread.
+    static GuestThread* beginRest() noexcept;
+    static void endRest(GuestThread& t) noexcept;
     uint64_t identity() const { return identity_; }
     // True while a Process with this identity exists. Identities come from a
     // monotonic counter and are never reused within one host process.

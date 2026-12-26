@@ -12,6 +12,7 @@
 #include "runtime/android/Surface.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "loader/Apk.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -188,7 +189,7 @@ void fmodThread(Ctx& x, uint32_t self) {
         return int32_t(r);
     };
     int32_t rate = 0;
-    while (running() && (rate = info(0)) <= 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    while (running() && (rate = info(0)) <= 0) restFor(std::chrono::milliseconds(10));
     if (!running()) return;
     int32_t len = info(1), num = info(2);
     x.proc.logf(LogLevel::Info, "FMOD: Java audio output, %d Hz, %d-frame buffers x %d", rate, len, num);

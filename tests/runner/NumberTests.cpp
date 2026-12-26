@@ -2,6 +2,7 @@
 // next to it stands what only looks like it. The player types what is on the screen, and never the address.
 #include "runtime/NumberFinder.hpp"
 #include "runtime/Process.hpp"
+#include "runtime/Rest.hpp"
 #include "runtime/Session.hpp"
 #include "runtime/android/Jni.hpp"
 #include "runtime/foundation/Foundation.hpp"
@@ -9,11 +10,14 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -667,7 +671,7 @@ void onlyWhilePaused(const Check& check) {
     uint32_t returned = 0;
     g.p.joinThread(thread, &returned);
     check(looked && !wasIn, "numbers: a search waits until every thread of the game stands still");
-    // One that never does, and one that sleeps in there.
+    // One that never does, one that sleeps in the middle of something, and one that only waits.
     const uint32_t restless = g.inside("numbers_never_rests", [](Ctx&) { isIn = true; while (!ends) {} });
     while (!isIn) std::this_thread::yield();
     const Result none = g.find(1234);
@@ -676,10 +680,64 @@ void onlyWhilePaused(const Check& check) {
     isIn = ends = false;
     const uint32_t asleep = g.inside("numbers_sleeps", [](Ctx&) { isIn = true; while (!ends) std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
     while (!isIn) std::this_thread::yield();
-    const Result some = g.find(1234);
+    const Result nor = g.find(1234);
     ends = true;
     g.p.joinThread(asleep, &returned);
-    check(none.answer == Answer::NotNow && some.answer == Answer::Done, "numbers: never next to one that goes on, but one that sleeps is no problem");
+    isIn = ends = false;
+    const uint32_t waiting = g.inside("numbers_waits", [](Ctx&) { isIn = true; while (!ends) restFor(std::chrono::milliseconds(20)); });
+    while (!isIn) std::this_thread::yield();
+    const Result some = g.find(1234);
+    ends = true;
+    g.p.joinThread(waiting, &returned);
+    check(none.answer == Answer::NotNow && nor.answer == Answer::NotNow && some.answer == Answer::Done,
+          "numbers: never next to one that is in the middle of something, but one that only waits is no problem");
+    // What it waited for comes while someone looks: it goes on afterwards, and nobody has to wait for its lock.
+    static std::atomic<bool> wentOn, began;
+    static std::mutex lock;
+    static std::condition_variable comes;
+    isIn = ends = wentOn = began = false;
+    const uint32_t woken = g.inside("numbers_wakes_up", [](Ctx&) {
+        std::unique_lock<std::mutex> lk(lock);
+        isIn = true;
+        while (!ends) restFor(comes, lk, std::chrono::seconds(5));
+        wentOn = true;
+    });
+    while (!isIn) std::this_thread::yield();
+    bool early = true, isFree = false;
+    uint32_t fresh = 0;
+    const bool looks = g.paused([&] {
+        return g.p.whilePaused([&] {
+            { std::lock_guard<std::mutex> lk(lock); ends = true; }
+            comes.notify_all();
+            fresh = g.inside("numbers_begins", [](Ctx&) { began = true; });
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            isFree = lock.try_lock();
+            if (isFree) lock.unlock();
+            early = wentOn || began;
+        });
+    });
+    g.p.joinThread(woken, &returned);
+    g.p.joinThread(fresh, &returned);
+    check(looks && !early && wentOn && began, "numbers: nobody wakes up or begins in the middle of a search");
+    check(isFree, "numbers: and whoever wants to holds no lock meanwhile");
+    // Only a wait of the game's own thread is the game's. And when the game is closed, that thread waits as any other does.
+    std::unique_ptr<Game> other;
+    std::atomic<int> turn{0};
+    bool its = false;
+    std::thread maker([&] {
+        other = std::make_unique<Game>("elsewhere");
+        { RestScope rest; its = other->cpu.resting; }
+        turn = 1;
+        while (turn != 2) std::this_thread::yield();
+        restFor(std::chrono::milliseconds(1));
+    });
+    while (turn != 1) std::this_thread::yield();
+    bool mine = true;
+    { RestScope rest; mine = other->cpu.resting; }
+    other.reset();
+    turn = 2;
+    maker.join();
+    check(its && !mine, "numbers: only the thread that a game runs on waits for it");
 
     Game n("internet", false, nullptr, {}, true);
     n.put<int32_t>(n.block(), 1234);

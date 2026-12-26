@@ -98,8 +98,9 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
   and settings of iOS, an Android game's preferences, and the fields and arrays of its Java classes.
 - **As the screen shows it.** "12.5K" may be 12,512, "2.50" may be 250 cents, and "1:30" is 90 seconds.
 - **While the game stands still.** The search runs on the game's own parked thread (`Process::whilePaused`), and only when
-  every other thread of the game has come to rest: none is in the middle of changing a list. If one doesn't within two
-  seconds, the page says "not ready yet". In Tiny Tower on the bench a search takes about 10 milliseconds.
+  every other thread of the game has come to rest: it stopped in the game's code, or it only waits (`src/runtime/Rest.hpp`).
+  None is in the middle of changing a list, and none wakes up before the search is over. If one doesn't come to rest within
+  two seconds, the page says "not ready yet". In Tiny Tower on the bench a search takes about 10 milliseconds.
 - **Careful with what it writes.** Until the number has moved once, unlikely places stay as they are. A number that doesn't
   fit is refused with the largest one that does. Memory that the game gave back is never written to, not even when the heap
   has given out the same address again (`Heap::track`). One thing nobody tells: some games share out parts of a large piece

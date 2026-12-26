@@ -13,6 +13,7 @@
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/Support.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -489,7 +490,7 @@ void pumpThread(Ctx& x, uint32_t) {
             }
         }
         for (size_t i = 0; i < calls.size(); ++i) x.proc.callGuest(x.cpu, calls[i].first, {calls[i].second, contexts[i]});
-        std::this_thread::sleep_for(std::chrono::milliseconds(calls.empty() ? 4 : 1));
+        restFor(std::chrono::milliseconds(calls.empty() ? 4 : 1));
     }
 }
 

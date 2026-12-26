@@ -9,6 +9,7 @@
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/Support.hpp"
 #include "core/cpu/Engine.hpp"
+#include "runtime/Rest.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -71,7 +72,7 @@ int32_t futex(Process& p, uint32_t addr, uint32_t op, uint32_t val, uint32_t tim
                 if (p.stopping()) throw ProcessExit(0, "stopping");
                 if (timed && clock::now() >= due) return -kETIMEDOUT;
                 if (p.currentThread().cpu.async_pending.load(std::memory_order_acquire)) return -4;   // EINTR: the handler runs on return
-                f.cv.wait_for(lk, clock::until(due, std::chrono::milliseconds(20)));
+                restFor(f.cv, lk, clock::until(due, std::chrono::milliseconds(20)));
             }
         }
         case 1: case 10: {            // FUTEX_WAKE, FUTEX_WAKE_BITSET

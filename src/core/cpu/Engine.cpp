@@ -997,6 +997,29 @@ void Engine::resume(Cpu& t) {
     suspendCv_.notify_all();
 }
 
+void Engine::endRest(Cpu& c) {
+    for (;;) {
+        // First this, then the question. holdStill() does it the other way round, so one of the two sees the other.
+        c.resting.store(false, std::memory_order_seq_cst);
+        if (still_.load(std::memory_order_seq_cst) == 0 || c.holds_still || stopRequested()) return;
+        c.resting.store(true, std::memory_order_seq_cst);
+        std::unique_lock<std::mutex> lk(suspendMu_);
+        suspendCv_.wait_for(lk, std::chrono::milliseconds(20), [&] { return still_.load() == 0 || stopRequested(); });
+    }
+}
+void Engine::holdStill(Cpu& self) {
+    ++self.holds_still;
+    still_.fetch_add(1, std::memory_order_seq_cst);
+}
+void Engine::letGo(Cpu& self) {
+    --self.holds_still;
+    {
+        std::lock_guard<std::mutex> lk(suspendMu_);
+        still_.fetch_sub(1, std::memory_order_seq_cst);
+    }
+    suspendCv_.notify_all();
+}
+
 // Debugging: HVM_TRACE_BLOCKS=lo-hi (hex) logs every block entered in that range
 // with r0-r3 (single-steps blocks, so it is slow).
 static bool traceRange(uint32_t& lo, uint32_t& hi) {

@@ -5,6 +5,7 @@
 #include "runtime/Process.hpp"
 #include "runtime/Support.hpp"
 #include "runtime/libc/Format.hpp"
+#include "runtime/Rest.hpp"
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -107,7 +108,7 @@ int32_t semWait(Ctx& x, uint32_t id, double timeout) {
         // filled the session's log and hid the real error.
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (clock::now() >= deadline) return KERN_OPERATION_TIMED_OUT;
-        sem->cv.wait_for(lk, clock::until(deadline, std::chrono::milliseconds(50)));
+        restFor(sem->cv, lk, clock::until(deadline, std::chrono::milliseconds(50)));
     }
     --sem->count;
     return KERN_SUCCESS;

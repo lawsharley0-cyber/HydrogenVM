@@ -1,4 +1,5 @@
 #include "ObjC.hpp"
+#include "runtime/Rest.hpp"
 #include <cstdlib>
 #include <algorithm>
 #include <thread>
@@ -328,7 +329,7 @@ void Runtime::initializeClass(CPU::Cpu& c, Class cls) {
         if (ci->initThread == me) return;     // messages sent during our own +initialize
         while (ci->initState.load() == 1) {
             if (proc_.stopping()) throw ProcessExit(0, "stopping");
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            restFor(std::chrono::milliseconds(1));
         }
         return;
     }
@@ -806,7 +807,7 @@ void Runtime::syncEnter(id obj) {
     }
     while (!m->try_lock()) {
         if (proc_.stopping()) throw ProcessExit(0, "stopping");
-        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        restFor(std::chrono::microseconds(100));
     }
 }
 
