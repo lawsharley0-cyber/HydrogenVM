@@ -23,7 +23,8 @@ struct DiaryTests {
         years()
         words()
         try file()
-        try await looks()
+        try await pages()
+        try await aPageThatGoes()
         print("Play diary: \(checks) checks passed")
     }
 
@@ -148,39 +149,72 @@ struct DiaryTests {
 }
 
 extension DiaryTests {
-    /// What a page shows while visits are written.
-    @MainActor static func looks() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "diary-looks-\(UUID().uuidString)")
+    typealias Page = @MainActor (DiaryFile, @escaping @Sendable (DiaryFile) -> Double, @escaping @MainActor (Double) -> Void) async -> Void
+
+    @MainActor static func pages() async throws {
+        let shown = try await Self.shown(patience: 0.3) { file, look, show in await file.follow(look, show: show) }
+        check(shown == [1, 3, 4], "an older look never comes after a newer one, and a late visit is seen: \(shown)")
+        // The same for a page that starts a look of its own at each change: that this test sees the difference.
+        let hasty = try await Self.shown(patience: 30) { file, look, show in
+            @Sendable func now() { Task.detached { await show(look(file)) } }
+            nonisolated(unsafe) let hearing = NotificationCenter.default.addObserver(forName: DiaryFile.changed, object: nil, queue: nil) { _ in now() }
+            now()
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            NotificationCenter.default.removeObserver(hearing)
+        }
+        check(hasty.firstIndex(of: 1)! > hasty.firstIndex(of: 3)!, "a hasty page would show the older one last: \(hasty)")
+    }
+
+    /// What a page shows. Its first look is slow: before it is done, the minutes go from 1 to 2 and 3. When the page has shown
+    /// that, the game that was just left writes its last note. Then the page goes, and there is one more.
+    @MainActor static func shown(patience: Double, by page: @escaping Page) async throws -> [Double] {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "diary-page-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = DiaryFile(url: folder.appending(path: "play-diary.json")), start = Date()
         @Sendable func note(minutes: Double) { try! file.note(Visit(game: "a", title: "A", start: start, seconds: minutes * 60), since: 0) }
         note(minutes: 1)
-        // The first look is slow: it has read the file, and two changes come before it is done.
-        let hasRead = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0), looked = Heard()
+        let hasRead = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0), looked = Heard(), shown = Heard(), gone = Heard()
         DispatchQueue.global().async {
             hasRead.wait()
             note(minutes: 2)
             note(minutes: 3)
-            Thread.sleep(forTimeInterval: 0.3)   // long enough for another look to overtake it, if it could
+            let limit = Date() + patience   // for another look to overtake it, if it can
+            while !shown.all.contains(3), Date() < limit { Thread.sleep(forTimeInterval: 0.01) }
             goOn.signal()
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + 60) { preconditionFailure("a page isn't told of a change") }
-        var seen: [Double] = []
-        for await minutes in file.looks({ file -> Double in
-            let minutes = file.read().seconds(of: "a") / 60
-            looked.add(minutes)
-            if looked.all.count == 1 { hasRead.signal(); goOn.wait() }
-            return minutes
-        }) {
-            seen.append(minutes)
-            // The page shows the newest, and then the game that was just left writes its last note.
-            if minutes == 3 { DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { note(minutes: 4) } }
-            if seen.count == 3 { break }
+        let task = Task {
+            await page(file, { file in
+                let minutes = file.read().seconds(of: "a") / 60
+                looked.add(minutes)
+                if minutes == 1 { hasRead.signal(); goOn.wait() }
+                return minutes
+            }) { minutes in
+                shown.add(minutes)
+                if minutes == 4 { gone.add(1) }
+                else if shown.all.contains(1), shown.all.contains(3) { DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { note(minutes: 4) } }
+            }
         }
-        check(seen == [1, 3, 4], "an older look never comes after a newer one, and a late visit is seen: \(seen)")
+        while gone.all.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        task.cancel()
+        await task.value
         note(minutes: 5)
         try await Task.sleep(for: .milliseconds(200))
-        check(looked.all == [1, 3, 4], "nothing is read for a page that has gone: \(looked.all)")
+        check(!looked.all.contains(5), "nothing is read for a page that has gone: \(looked.all)")
+        return shown.all
+    }
+
+    @MainActor static func aPageThatGoes() async throws {
+        let file = DiaryFile(url: FileManager.default.temporaryDirectory.appending(path: "no-diary-\(UUID().uuidString).json"))
+        let looks = Heard(), shown = Heard(), goOn = DispatchSemaphore(value: 0)
+        let page = Task {
+            await file.follow({ _ in looks.add(1); goOn.wait(); return 1.0 }) { shown.add($0) }
+        }
+        while looks.all.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        page.cancel()
+        goOn.signal()
+        await page.value
+        check(shown.all.isEmpty, "a look that ends after its page has gone shows nothing: \(shown.all)")
     }
 }
 

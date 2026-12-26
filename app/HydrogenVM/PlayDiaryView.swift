@@ -22,7 +22,7 @@ struct PlayDiaryView: View {
         .navigationTitle("Play diary")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            for await now in DiaryFile.usual.looks({ ($0.read(), $0.isThere) }) {
+            await DiaryFile.usual.follow({ ($0.read(), $0.isThere) }) { now in
                 (diary, isThere) = now
                 isLoaded = true
             }
@@ -31,7 +31,7 @@ struct PlayDiaryView: View {
             Button("Clear It", role: .destructive) {
                 change {
                     try $0.clear()
-                    OutgoingFile.deleteLeftovers()   // a year's picture that was shared
+                    OutgoingFile.deleteLeftovers(.ofTheDiary)   // a year's picture that was shared
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -199,7 +199,7 @@ private struct YearPage: View {
         let printer = ImageRenderer(content: card)
         printer.scale = 3
         guard let png = printer.uiImage?.pngData() else { return }
-        sent = try? OutgoingFile(png, named: "My \(year.year) in games.png")
+        sent = try? OutgoingFile(png, named: "My \(year.year) in games.png", .ofTheDiary)
     }
 }
 

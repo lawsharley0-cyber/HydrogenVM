@@ -604,6 +604,10 @@ struct PlayerTests {
         given?.handOn()
         given = nil
         check((try? Data(contentsOf: there!)) == Data("six".utf8), "one that another app has stays")
+        let year = try? OutgoingFile(Data("seven".utf8), named: "My year.png", .ofTheDiary, in: place)
+        year?.handOn()
+        OutgoingFile.deleteLeftovers(.ofTheDiary, in: place)
+        check(!fm.fileExists(atPath: year!.url.path) && fm.fileExists(atPath: there!.path), "a year's picture goes with the diary, and a photo stays")
         OutgoingFile.deleteLeftovers(in: place)
         check(folders() == 0, "until the next start")
 

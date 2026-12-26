@@ -169,7 +169,7 @@ struct GameDetailView: View {
     }
     private func followPlayed() async {
         let id = app.info.bundleIdentifier
-        for await seconds in DiaryFile.usual.looks({ $0.read().seconds(of: id) }) {
+        await DiaryFile.usual.follow({ $0.read().seconds(of: id) }) { seconds in
             played = seconds > 0 ? "Played \(PlayDiary.text(seconds))" : nil
         }
     }
