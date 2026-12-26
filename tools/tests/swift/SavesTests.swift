@@ -313,6 +313,11 @@ struct SavesTests {
         }
         check(half != nil && text(kim.save.home.appendingPathComponent(data)) == "newest data" && text(kim.save.home.appendingPathComponent("Library/Caches/sdcard/Android/obb/com.x/patch.obb")) == "a second", "a save that can't take an update doesn't keep its other files from the rest")
 
+        // The whole game is deleted while its update is shared out.
+        let gone = top.appendingPathComponent("gone/Saves/1/home")
+        try SaveSnapshotStore.shareGameData(["com.x/main.obb"], of: first.home) { [.init(home: gone, player: "Gone")] }
+        check(!isThere(top.appendingPathComponent("gone")), "a save that is gone doesn't come back with only the game's data")
+
         // Where the game keeps its card elsewhere, and with a link that leads out.
         let card = game("card")
         try put("card data", card.home.appendingPathComponent("Documents/card/Android/obb/com.x/main.obb"))
@@ -782,7 +787,32 @@ struct SavesTests {
             left = max(left, Set(files()).subtracting(ModStoreFiles(own)).count)
             check(Set(files()).subtracting(ModStoreFiles(own)).count <= max(0, limit - 6), "stopped after \(limit) questions, no more goes than was asked for")
         }
-        check(left == 3 && full == 7, "three make room in the end (\(left) of \(full))")
+        check(left == 3 && full == 6, "three make room in the end (\(left) of \(full))")
+
+        // The player deletes the newest two here, and the next ones get their numbers again.
+        let lia = try players.add("Lia")
+        func liaPlays(_ turns: Range<Int>, _ what: String) throws {
+            for turn in turns { try put(what + String(repeating: "x", count: turn), lia.save.home.appendingPathComponent("Documents/a.sav")); try SaveBackup.automatic(of: lia.save); try store.copy(games, to: folder, name: "three") }
+        }
+        try liaPlays(0..<5, "lia")
+        for one in SaveBackup.automaticOnes(of: lia.save).prefix(2) { try one.delete() }
+        try liaPlays(0..<3, "more")
+        let lias = files().filter { $0.contains("Lia/") }.count
+        check(lias == 5, "no more than five stay when numbers come again (\(lias))")
+        // One can't be looked at for a moment. A file in its place stands for that.
+        let old = SaveBackup.automaticOnes(of: lia.save)[3].url, aside = top.appendingPathComponent("aside")
+        try fm.moveItem(at: old, to: aside)
+        try put("x", old)
+        try store.copy(games, to: folder, name: "three")
+        check(files().contains { $0.contains("Lia/" + old.lastPathComponent) }, "the copy of a backup that is still here stays")
+        try fm.removeItem(at: old)
+        try fm.moveItem(at: aside, to: old)
+
+        // The app was closed while it packed one.
+        let packing = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-copies")
+        try put("half", packing.appendingPathComponent(".new-1"))
+        try store.copy(games, to: folder, name: "three")
+        check(!isThere(packing), "what an interrupted copy left behind goes with the next one")
 
         // The folder can be slow. A game that starts makes a backup on another thread, and doesn't wait for it. The second
         // question comes once the copy has been sent, right before it appears.

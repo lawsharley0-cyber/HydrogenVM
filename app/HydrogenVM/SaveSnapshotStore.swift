@@ -232,7 +232,10 @@ enum SaveSnapshotStore {
         if let trouble { throw trouble }
     }
     private static func share(_ path: String, of home: URL, with other: URL) throws {
-        let fm = FileManager.default, second = try place(for: gameData + "/" + path, in: other)
+        let fm = FileManager.default
+        // The whole game may have been deleted in the meantime. Its save would come back with nothing else in it.
+        guard fm.fileExists(atPath: other.path) else { return }
+        let second = try place(for: gameData + "/" + path, in: other)
         // Outside the game's folders, where any name can be the game's own. And always the same one, so what is left
         // when the app is closed halfway makes room for the next try.
         let stage = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-game-data")

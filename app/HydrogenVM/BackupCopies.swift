@@ -48,13 +48,17 @@ struct BackupCopies: Sendable {
         var record = read()
         if record.folder != name { record = Record(folder: name) }
         var here: Set<String> = [], count = 0, trouble: Error?
-        // Always the same place, so what is left when the app is closed halfway makes room for the next.
-        let packed = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-copy.zip")
-        defer { try? fm.removeItem(at: packed) }
+        // Always the same folder, so what is left when the app is closed halfway goes with the next one.
+        let packing = fm.temporaryDirectory.appendingPathComponent("HydrogenVM-copies"), packed = packing.appendingPathComponent("copy.zip")
+        defer { try? fm.removeItem(at: packing) }
+        try? fm.removeItem(at: packing)
+        try fm.createDirectory(at: packing, withIntermediateDirectories: true)
         for game in games {
             for (id, player, save) in game.saves {
                 // Both at the same moment, or a backup made in between would count as one the player made.
                 let (backups, automatic) = SaveSnapshotStore.working.withLock { (SaveBackup.all(of: save), SaveBackup.automaticOnes(of: save)) }
+                // Also what can't be looked at right now. It is still here, so its copy has to make no room.
+                here.formUnion((try? fm.contentsOfDirectory(atPath: save.automatic.path)) ?? [])
                 // By name and not by folder: iOS names the same folder with and without /private.
                 let places = Dictionary(automatic.map { ($0.url.lastPathComponent, $0.place) }) { a, _ in a }
                 for backup in backups {
@@ -92,11 +96,11 @@ struct BackupCopies: Sendable {
                 newest[copy.save] = max(number, newest[copy.save] ?? number)
             }
             for (key, copy) in record.copies where !here.contains(key) {
-                guard let number = copy.number else { continue }
-                if let newer = newest[copy.save], newer > number {
-                    guard goOn() else { return count }
-                    try? fm.removeItem(at: folder.appendingPathComponent(copy.file))
-                }
+                // Without a newer copy it is still known the next time: the player may have deleted the newest ones here, and
+                // then the next ones get their numbers again.
+                guard let number = copy.number, let newer = newest[copy.save], newer > number else { continue }
+                guard goOn() else { return count }
+                try? fm.removeItem(at: folder.appendingPathComponent(copy.file))
                 record.copies[key] = nil
             }
             guard goOn() else { return count }
