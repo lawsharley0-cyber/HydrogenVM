@@ -132,6 +132,17 @@ void kindsInMemory(const Check& check) {
     check(byte.places == 1 && byte.most == 255 && tooBig && big.get<uint8_t>(c + 33) == 199 && big.change(255).answer == Answer::Done && big.get<uint8_t>(c + 33) == 255 && big.get<uint8_t>(c + 34) == 0,
           "numbers: the player hears how much fits, and nothing spills over");
 
+    // A slip of the finger: 32 for 320.
+    Game slip("slip");
+    const uint32_t s = slip.block();
+    slip.put<int32_t>(s, 7350);
+    slip.find(7350);
+    slip.put<int32_t>(s, 7320);
+    const Result typo = slip.find(732), right = slip.find(7320);
+    check(typo.answer == Answer::None && right.answer == Answer::Done && right.places == 1, "numbers: a wrong number doesn't end the search");
+    slip.p.numbers().startOver();
+    check(slip.find(987654321).answer == Answer::None && slip.find(7320).places == 1, "numbers: nor is one that isn't there the beginning of one");
+
     // The coins, and two copies that the game made of them: one for the save, one for the best day.
     Game copies("copies");
     const uint32_t e = copies.block();

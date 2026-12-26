@@ -171,6 +171,153 @@ final class PlayerUITests: XCTestCase {
     }
 
     @MainActor
+    private func type(_ keys: String, in app: XCUIApplication) {
+        for key in keys { app.buttons["number-key-\(key)"].tap() }
+    }
+    @MainActor
+    private func openNumbers(in app: XCUIApplication) {
+        app.buttons["player-controls"].tap()
+        XCTAssertTrue(app.buttons["player-numbers"].waitForExistence(timeout: 5))
+        app.buttons["player-numbers"].tap()
+        XCTAssertTrue(app.staticTexts["number-title"].waitForExistence(timeout: 10))
+    }
+
+    /// 350 coins become 9,999, and stay that way.
+    @MainActor
+    func testChangeANumber() {
+        let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
+        let game = app.otherElements["player-viewport"], coins = app.staticTexts["probe-coins"], button = app.buttons["player-tool-number"]
+        let title = app.staticTexts["number-title"], entry = app.staticTexts["number-entry"], go = app.buttons["number-go"]
+        let note = app.descendants(matching: .any)["number-note"], state = app.staticTexts["probe-lifecycle"]
+        func spend() { game.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap() }
+        openNumbers(in: app)
+        wait(state, label: "paused")
+        XCTAssertFalse(go.isEnabled, "There is nothing to look for yet.")
+        type("350", in: app)
+        wait(entry, until: "value == %@", "350")
+        keepPicture(of: app, "Change a number, 1: which one")
+        go.tap()
+        wait(title, label: "1,240 places in the game say 350.")
+        XCTAssertFalse(app.buttons["number-try-now"].exists, "So many places aren't changed.")
+        keepPicture(of: app, "Change a number, 2: many places have it")
+        app.buttons["number-play"].tap()
+        wait(state, label: "active")
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        keepPicture(of: app, "Change a number, 3: back in the game")
+        spend()
+        wait(coins, label: "320")
+
+        // A slip of the finger, and then the right number.
+        button.tap()
+        wait(title, label: "What does it say now?")
+        wait(state, label: "paused")
+        app.buttons["number-key-back"].tap()   // away with what the app read by itself, if it did
+        type("32", in: app)
+        go.tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertTrue(note.label.hasPrefix("No place went from 350 to 32."), note.label)
+        type("0", in: app)
+        go.tap()
+        wait(title, label: "Got it! What should it be?")
+        keepPicture(of: app, "Change a number, 4: what should it be")
+        type("5M", in: app)
+        go.tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertTrue(note.label.contains("999,999"), note.label)
+        app.buttons["number-key-back"].tap()
+        app.buttons["number-key-back"].tap()
+        type("9999", in: app)
+        go.tap()
+        wait(title, label: "Done! It\u{2019}s 9,999 now.")
+        XCTAssertEqual(coins.label, "9999")
+        app.buttons["number-name-Coins"].tap()
+        let keep = app.buttons["number-keep-1"]
+        keep.tap()
+        wait(keep, until: "value == %@", "On")
+        keepPicture(of: app, "Change a number, 5: done")
+        app.buttons["number-play"].tap()
+        wait(state, label: "active")
+        spend()
+        XCTAssertEqual(coins.label, "9999", "The lock keeps it.")
+
+        // It is the right one. Then another number for it, from the list, and back to what it was.
+        button.tap()
+        wait(title, label: "Did it work?")
+        keepPicture(of: app, "Change a number, 6: did it work")
+        app.buttons["number-worked"].tap()
+        wait(title, label: "Which number do you want to change?")
+        app.buttons["number-edit-1"].tap()
+        wait(title, label: "What should Coins be?")
+        type("500", in: app)
+        go.tap()
+        wait(coins, label: "500")
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertEqual(note.label, "Coins: 500 from now on.")
+        keepPicture(of: app, "Change a number, 7: the list")
+        app.buttons["number-more-1"].tap()
+        let back = app.buttons["Put back 320"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        wait(coins, label: "320")
+        app.buttons["number-close"].tap()
+        wait(state, label: "active")
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5), "No search is under way.")
+    }
+
+    /// Numbers are read in the picture of the game: a tap is enough, and the next time not even that.
+    @MainActor
+    func testNumbersAreReadInThePicture() {
+        let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
+        let entry = app.staticTexts["number-entry"]
+        openNumbers(in: app)
+        let spot = app.buttons.matching(NSPredicate(format: "identifier == 'number-spot' AND label == '350'")).firstMatch
+        XCTAssertTrue(spot.waitForExistence(timeout: 60), "Vision didn't read the number.")
+        keepPicture(of: app, "Numbers in the picture")
+        spot.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        wait(entry, until: "value == %@", "350")
+        app.buttons["number-go"].tap()
+        app.buttons["number-play"].tap()
+        app.otherElements["player-viewport"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        wait(app.staticTexts["probe-coins"], label: "320")
+        app.buttons["player-tool-number"].tap()
+        expectation(for: NSPredicate(format: "value == '320'"), evaluatedWith: entry)
+        waitForExpectations(timeout: 60)
+        keepPicture(of: app, "The number was read again")
+    }
+
+    /// Everything that the player needs is on a phone that is held sideways too. What didn't work is put back.
+    @MainActor
+    func testChangeANumberSideways() {
+        let app = open(4, environment: ["PLAYER_NUMBERS_TEST": "1"])
+        let title = app.staticTexts["number-title"], go = app.buttons["number-go"]
+        openNumbers(in: app)
+        for key in ["1", "5", "9", "back"] { XCTAssertTrue(app.buttons["number-key-\(key)"].isHittable, key) }
+        type("350", in: app)
+        XCTAssertTrue(go.isHittable)
+        keepPicture(of: app, "Change a number, sideways")
+        go.tap()
+        app.buttons["number-play"].tap()
+        app.otherElements["player-viewport"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        wait(app.staticTexts["probe-coins"], label: "320")
+        app.buttons["player-tool-number"].tap()
+        wait(title, label: "What does it say now?")
+        app.buttons["number-key-back"].tap()
+        type("320", in: app)
+        go.tap()
+        wait(title, label: "Got it! What should it be?")
+        app.buttons.matching(NSPredicate(format: "identifier == 'number-suggestion'")).firstMatch.tap()
+        go.tap()
+        wait(app.staticTexts["probe-coins"], label: "999")
+        app.buttons["number-play"].tap()
+        app.buttons["player-tool-number"].tap()
+        wait(title, label: "Did it work?")
+        app.buttons["number-failed"].tap()
+        wait(app.staticTexts["probe-coins"], label: "320")
+        wait(title, label: "Which number do you want to change?")
+        XCTAssertFalse(app.buttons["number-edit-1"].exists, "It is off the list.")
+    }
+
+    @MainActor
     func testPhotoMode() {
         let app = open()
         app.buttons["player-controls"].tap()

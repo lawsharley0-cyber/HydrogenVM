@@ -414,8 +414,15 @@ NumberFinder::Result NumberFinder::find(Shown shown) {
             return {Answer::Everywhere};
         }
         const bool moved = !first && seen_ != shown.value;
+        auto hits = hits_;
+        auto spots = spots_;
         if (!first) narrow(x, range, moved);
         searchStores(x, range, first, moved);
+        if (!count()) {   // a slip of the finger, more often than not: what was found before stays
+            if (first) hits_ = {}, spots_.clear();
+            else hits_ = std::move(hits), spots_ = std::move(spots);
+            return {Answer::None, count()};
+        }
         moved_ = !first && (moved_ || moved);
         searching_ = true;
         seen_ = shown.value;

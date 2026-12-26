@@ -3,8 +3,8 @@ import Foundation
 import CoreGraphics   // Apple platforms; Foundation on Linux exports the same geometry types
 #endif
 
-// What stands over a running game because the player asked for it: a button for slow motion and fast forward, and one for
-// the helping finger. No UI here: tools/tests/swift/PlayerTests.swift tests it.
+// What stands over a running game because the player asked for it: a button for slow motion and fast forward, one for the
+// helping finger, and one that goes back to "Change a number". No UI here: tools/tests/swift/PlayerTests.swift tests it.
 
 /// A round button that floats over the game. A tap switches what it is for on or off, holding it does so only for as long
 /// as the finger stays, and dragging puts it somewhere else.
@@ -174,10 +174,16 @@ struct HelpingFinger: Equatable {
     static func key(_ bundleID: String) -> String { "player.helpingFinger.\(bundleID)" }
 }
 
+extension NumberHunt {
+    /// The round button that leads back to "Change a number" while a search is under way.
+    static let tool = "number", usualPlace = ToolPlace(x: 0, y: 0.4)
+}
+
 /// Nothing of a deleted game stays behind.
 enum PlayerTools {
     static func forget(_ bundleID: String, defaults: UserDefaults = .standard) {
-        for key in [ToolPlace.key(GameSpeed.tool, bundleID), ToolPlace.key(HelpingFinger.tool, bundleID), HelpingFinger.key(bundleID)] {
+        for key in [ToolPlace.key(GameSpeed.tool, bundleID), ToolPlace.key(HelpingFinger.tool, bundleID), HelpingFinger.key(bundleID),
+                    ToolPlace.key(NumberHunt.tool, bundleID)] {
             defaults.removeObject(forKey: key)
         }
     }

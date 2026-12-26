@@ -67,6 +67,7 @@ final class PlayerProbe {
     /// The helping finger is number 11: how often it came down, and where.
     var helps = 0
     var helpedAt = "none"
+    var coins = 350.0
     var stopCount = 0
     var lastOrientation = 1
     var maximumTouches = 0
@@ -94,6 +95,15 @@ struct HVMVibration {
     let classic: Bool
     let pattern: [NSNumber]
     let repeatFrom: Int
+}
+
+enum HVMNumberAnswerKind { case done, nothing, everywhere, tooBig, internet, notNow }
+struct HVMNumberAnswer {
+    let kind: HVMNumberAnswerKind
+    var places = 0, most = 0.0, identifier = 0
+}
+struct HVMFoundNumber {
+    let identifier: Int, value: Double, before: Double, held: Bool, lost: Bool
 }
 
 struct HVMMovieRequest {
@@ -164,6 +174,50 @@ final class HVMSession {
         if longSide > 1000, ProcessInfo.processInfo.environment["PLAYER_TURNS_IN_PHOTO"] == "1" { interfaceOrientation = 3 }
         return overlay
     }
+    /// PLAYER_NUMBERS_TEST=1: a game with 350 coins on its screen. Each tap on it costs 30.
+    static let hasCoins = ProcessInfo.processInfo.environment["PLAYER_NUMBERS_TEST"] == "1"
+    private var coins = 350.0 { didSet { PlayerProbe.shared.coins = coins } }
+    private var searches = 0, keeps = false, coinsBefore: Double?
+    /// One moment later, and only while the game is paused, as the engine does it.
+    private func answer(_ then: @escaping (HVMNumberAnswer) -> Void, _ work: @escaping (HVMSession) -> HVMNumberAnswer) {
+        Task { @MainActor in
+            for _ in 0..<50 where !isBackgrounded { try? await Task.sleep(for: .milliseconds(20)) }
+            then(isBackgrounded ? work(self) : HVMNumberAnswer(kind: .notNow))
+        }
+    }
+    func findNumber(_ value: Double, step: Double, then: @escaping (HVMNumberAnswer) -> Void) {
+        answer(then) { game in
+            guard abs(game.coins - value) < step else { return HVMNumberAnswer(kind: .nothing) }
+            game.searches += 1
+            return HVMNumberAnswer(kind: .done, places: game.searches == 1 ? 1240 : 2)
+        }
+    }
+    func startNumberSearchOver() { searches = 0 }
+    func changeNumber(to value: Double, then: @escaping (HVMNumberAnswer) -> Void) {
+        answer(then) { game in
+            guard value < 1_000_000 else { return HVMNumberAnswer(kind: .tooBig, most: 999_999) }
+            game.coinsBefore = game.coins
+            game.coins = value
+            return HVMNumberAnswer(kind: .done, places: 2, identifier: 1)
+        }
+    }
+    func listNumbers(then: @escaping ([HVMFoundNumber]) -> Void) {
+        then(coinsBefore.map { [HVMFoundNumber(identifier: 1, value: coins, before: $0, held: keeps, lost: false)] } ?? [])
+    }
+    func setNumber(_ identifier: Int, to value: Double, then: @escaping (HVMNumberAnswer) -> Void) {
+        answer(then) { game in game.coins = value; return HVMNumberAnswer(kind: .done, places: 2, identifier: 1) }
+    }
+    func putNumberBack(_ identifier: Int, then: @escaping (HVMNumberAnswer) -> Void) {
+        answer(then) { game in
+            game.keeps = false
+            game.coins = game.coinsBefore ?? game.coins
+            return HVMNumberAnswer(kind: .done, places: 2, identifier: 1)
+        }
+    }
+    func holdNumber(_ identifier: Int, on: Bool, then: @escaping (HVMNumberAnswer) -> Void) {
+        answer(then) { game in game.keeps = on; return HVMNumberAnswer(kind: .done, places: 2, identifier: 1) }
+    }
+    func forgetNumber(_ identifier: Int) { coinsBefore = nil }
     private(set) var submittedPhotos: [(id: UInt64, data: Data?)] = []
     var screenSize = CGSize(width: 320, height: 480)
     var interfaceOrientation = 1
@@ -197,6 +251,11 @@ final class HVMSession {
             UIColor.green.setFill(); context.fill(CGRect(x: 160, y: 0, width: 160, height: 240))
             UIColor.blue.setFill(); context.fill(CGRect(x: 0, y: 240, width: 160, height: 240))
             UIColor.yellow.setFill(); context.fill(CGRect(x: 160, y: 240, width: 160, height: 240))
+            guard Self.hasCoins else { return }
+            UIColor.black.setFill(); context.fill(CGRect(x: 0, y: 30, width: 320, height: 50))
+            let writing: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 24), .foregroundColor: UIColor.white]
+            NSString(string: "Coins \(Int(coins))").draw(at: CGPoint(x: 16, y: 40), withAttributes: writing)
+            NSString(string: "Level 3").draw(at: CGPoint(x: 210, y: 40), withAttributes: writing)
         }
         PlayerProbe.shared.lastOrientation = interfaceOrientation
         framesPresented += 1
@@ -231,6 +290,10 @@ final class HVMSession {
         if phase == .ended { PlayerProbe.shared.endedFingers.insert(finger) }
         if phase == .cancelled { PlayerProbe.shared.cancellations += 1 }
         if phase == .ended || phase == .cancelled { activeFingers.remove(finger) }
+        if phase == .ended, Self.hasCoins {
+            if !keeps { coins -= 30 }
+            deliverFrame()
+        }
         PlayerProbe.shared.touch = "\(phase.rawValue):\(Int(x.rounded())),\(Int(y.rounded())):\(finger)"
     }
     func setAccelerationX(_ x: Double, y: Double, z: Double) {}
@@ -269,7 +332,18 @@ struct PlayerHarness: View {
     @AppStorage(PlayerSettings.scaleModeKey) private var defaultScale = PlayerScaleMode.fit.rawValue
     var body: some View {
         RunView(app: app, keepGoing: false)
+            .overlay(alignment: .leading) {
+                // Not in the lower corner: the keys of "Change a number" are there.
+                if HVMSession.hasCoins {
+                    VStack(alignment: .leading) {
+                        Text(PlayerProbe.shared.lifecycle).accessibilityIdentifier("probe-lifecycle")
+                        Text(verbatim: String(format: "%g", PlayerProbe.shared.coins)).accessibilityIdentifier("probe-coins")
+                    }
+                    .font(.system(size: 9)).foregroundStyle(.white).allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .bottomLeading) {
+                if !HVMSession.hasCoins {
                 VStack {
                     if ProcessInfo.processInfo.environment["PLAYER_KEYINPUT_TEST"] == "1" {
                         Text(PlayerProbe.shared.keyText).accessibilityIdentifier("probe-key-text")
@@ -313,6 +387,7 @@ struct PlayerHarness: View {
                 .foregroundStyle(.white)
                 .padding(.bottom, 20)
                 .task { await PlayerProbe.shared.watchOutgoing() }
+                }
             }
     }
 }

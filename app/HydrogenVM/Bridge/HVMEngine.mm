@@ -12,6 +12,7 @@
 #include "loader/Apk.hpp"
 #include "loader/Languages.hpp"
 #include "runtime/Process.hpp"
+#include "runtime/NumberFinder.hpp"
 #include "runtime/compat/Profiles.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/audio/SoundFile.hpp"
@@ -175,6 +176,46 @@ static NSString *str(const std::string &s) {
         _classic = v.classic;
         _pattern = [pattern copy];
         _repeatFrom = v.repeatFrom;
+    }
+    return self;
+}
+@end
+
+// ------------------------------------------------------ change a number ---
+
+@interface HVMNumberAnswer ()
+- (instancetype)initWith:(const RT::NumberFinder::Result &)result;
+@end
+@implementation HVMNumberAnswer
+- (instancetype)initWith:(const RT::NumberFinder::Result &)result {
+    if ((self = [super init])) {
+        switch (result.answer) {
+        case RT::NumberFinder::Answer::Done: _kind = HVMNumberAnswerKindDone; break;
+        case RT::NumberFinder::Answer::None: _kind = HVMNumberAnswerKindNothing; break;
+        case RT::NumberFinder::Answer::Everywhere: _kind = HVMNumberAnswerKindEverywhere; break;
+        case RT::NumberFinder::Answer::TooBig: _kind = HVMNumberAnswerKindTooBig; break;
+        case RT::NumberFinder::Answer::Internet: _kind = HVMNumberAnswerKindInternet; break;
+        case RT::NumberFinder::Answer::NotNow: _kind = HVMNumberAnswerKindNotNow; break;
+        }
+        _places = NSInteger(result.places);
+        _most = result.most;
+        _identifier = result.id;
+    }
+    return self;
+}
+@end
+
+@interface HVMFoundNumber ()
+- (instancetype)initWith:(const RT::NumberFinder::Number &)number;
+@end
+@implementation HVMFoundNumber
+- (instancetype)initWith:(const RT::NumberFinder::Number &)number {
+    if ((self = [super init])) {
+        _identifier = number.id;
+        _value = number.value;
+        _before = number.before;
+        _held = number.held;
+        _lost = number.lost;
     }
     return self;
 }
@@ -526,6 +567,15 @@ bool installMicTap(const std::shared_ptr<SessionCore> &core, AVAudioEngine *engi
 // runs on the main thread (the phone log showed it). Everything that activates the session
 // after launch (resume, microphone) runs on this serial queue instead; start and stop already
 // run on the session's own thread. audioMu still guards the engine.
+dispatch_queue_t numberQueue() {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q = dispatch_queue_create("hvm.numbers", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    return q;
+}
+
 dispatch_queue_t audioSessionQueue() {
     static dispatch_queue_t q;
     static dispatch_once_t once;
@@ -1232,6 +1282,52 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     return _core->proc ? RT::GuestClock::speed() : 1;
 }
 - (BOOL)otherMusicPlays { return _core->otherMusic; }
+
+/// Before the game has started, and once it is gone, there is no finder.
+- (void)withNumbers:(void (^)(RT::NumberFinder *finder))work {
+    auto core = _core;
+    dispatch_async(numberQueue(), ^{
+        std::shared_ptr<RT::Process> p;
+        { std::lock_guard<std::mutex> lk(core->mu); p = core->proc; }
+        work(p && core->ready ? &p->numbers() : nullptr);
+    });
+}
+- (void)number:(RT::NumberFinder::Result (^)(RT::NumberFinder &finder))work then:(void (^)(HVMNumberAnswer *))then {
+    [self withNumbers:^(RT::NumberFinder *finder) {
+        HVMNumberAnswer *answer = [[HVMNumberAnswer alloc] initWith:finder ? work(*finder) : RT::NumberFinder::Result{}];
+        dispatch_async(dispatch_get_main_queue(), ^{ then(answer); });
+    }];
+}
+- (void)findNumber:(double)value step:(double)step then:(void (^)(HVMNumberAnswer *))then {
+    [self number:^(RT::NumberFinder &finder) { return finder.find({value, step}); } then:then];
+}
+- (void)startNumberSearchOver {
+    [self withNumbers:^(RT::NumberFinder *finder) { if (finder) finder->startOver(); }];
+}
+- (void)changeNumberTo:(double)value then:(void (^)(HVMNumberAnswer *))then {
+    [self number:^(RT::NumberFinder &finder) { return finder.change(value); } then:then];
+}
+- (void)listNumbers:(void (^)(NSArray<HVMFoundNumber *> *))then {
+    [self withNumbers:^(RT::NumberFinder *finder) {
+        NSMutableArray<HVMFoundNumber *> *all = [NSMutableArray array];
+        if (finder) {
+            for (const auto &number : finder->list()) [all addObject:[[HVMFoundNumber alloc] initWith:number]];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ then(all); });
+    }];
+}
+- (void)setNumber:(NSInteger)identifier to:(double)value then:(void (^)(HVMNumberAnswer *))then {
+    [self number:^(RT::NumberFinder &finder) { return finder.set(int(identifier), value); } then:then];
+}
+- (void)putNumberBack:(NSInteger)identifier then:(void (^)(HVMNumberAnswer *))then {
+    [self number:^(RT::NumberFinder &finder) { return finder.putBack(int(identifier)); } then:then];
+}
+- (void)holdNumber:(NSInteger)identifier on:(BOOL)on then:(void (^)(HVMNumberAnswer *))then {
+    [self number:^(RT::NumberFinder &finder) { return finder.hold(int(identifier), on); } then:then];
+}
+- (void)forgetNumber:(NSInteger)identifier {
+    [self withNumbers:^(RT::NumberFinder *finder) { if (finder) finder->forget(int(identifier)); }];
+}
 
 - (void)keepNextFrame {
     std::shared_ptr<RT::Process> p;

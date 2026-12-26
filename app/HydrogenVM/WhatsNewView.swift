@@ -11,6 +11,10 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2026-12-28", date: "Christmas 2026, part four", items: [
+            Item(icon: "textformat.123", title: "Change a number", text: "350 coins? Make it 9,999. While you play, open the controls and tap \u{201C}Change a number\u{201D}. Tap the number in the picture, spend a few coins, tell the app what it says then, and type what you want."),
+            Item(icon: "lock", title: "Keep it that way", text: "Lock a number, and the game can\u{2019}t take anything off it: lives that never run out. Or put it back as it was."),
+        ]),
         WhatsNew(id: "2026-12-27", date: "Christmas 2026, part three", items: [
             Item(icon: "gauge.with.needle", title: "Slow motion and fast forward", text: "Play a hard part at half the speed, or get through a long wait four times as fast. A round button over the game switches, or works for as long as you hold it."),
             Item(icon: "hand.tap", title: "A helping finger", text: "It holds one spot of the game for you, or taps it ten times a second. For games that want more fingers than you can spare."),

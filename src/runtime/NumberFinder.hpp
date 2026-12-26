@@ -55,7 +55,7 @@ public:
 
     enum class Answer {
         Done,
-        None,         // no place has that number, or no longer has it
+        None,         // no place has that number, or no longer has it. A search goes on with the places it had
         Everywhere,   // too many places: 0, for one. The player should come back with another number
         TooBig,       // for the place that the game has for it: see Result::most
         Internet,     // the game may talk to the internet: others play there too

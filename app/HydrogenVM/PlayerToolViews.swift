@@ -9,18 +9,22 @@ struct FloatingTool<Face: View>: View {
     let bundleID: String
     let screen: CGSize
     @Binding var button: ToolButton
+    /// It opens something, and is never on.
+    let opens: (() -> Void)?
     @ViewBuilder let face: Face
     @State private var place: ToolPlace
     @State private var offset = CGSize.zero
     /// Goes back by itself when the system takes the finger away, and then nothing else says so.
     @GestureState private var isTouched = false
 
-    init(_ name: String, value: String, tool: String, usual: ToolPlace, bundleID: String, screen: CGSize, button: Binding<ToolButton>, @ViewBuilder face: () -> Face) {
+    init(_ name: String, value: String, tool: String, usual: ToolPlace, bundleID: String, screen: CGSize, button: Binding<ToolButton>,
+         opens: (() -> Void)? = nil, @ViewBuilder face: () -> Face) {
         self.name = name
         self.value = value
         self.tool = tool
         self.bundleID = bundleID
         self.screen = screen
+        self.opens = opens
         self.face = face()
         _button = button
         _place = State(initialValue: ToolPlace.load(tool, bundleID, usual: usual))
@@ -45,22 +49,24 @@ struct FloatingTool<Face: View>: View {
                     button.move(by: drag.translation)
                     if button.isDragged { offset = drag.translation }
                 }
-                .onEnded { _ in lifted() })
+                .onEnded { _ in lifted(byPlayer: true) })
             .onChange(of: isTouched) { _, touched in
-                if !touched, button.isPressed { lifted() }
+                if !touched, button.isPressed { lifted(byPlayer: false) }
             }
             .animation(.easeOut(duration: 0.12), value: isTouched)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(name)
             .accessibilityValue(value)
-            .accessibilityHint("Tap to switch it on or off, hold it for a moment only, or drag it somewhere else.")
+            .accessibilityHint(opens == nil ? "Tap to switch it on or off, hold it for a moment only, or drag it somewhere else." : "Opens a page. Drag it to put it somewhere else.")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { button = ToolButton(isOn: !button.isOn) }
+            .accessibilityAction { if let opens { opens() } else { button = ToolButton(isOn: !button.isOn) } }
             .accessibilityIdentifier("player-tool-\(tool)")
             .position(x: center.x + offset.width, y: center.y + offset.height)   // last: from here on it is as large as the screen
     }
 
-    private func lifted() {
+    /// Not `byPlayer`: the system took the finger away.
+    private func lifted(byPlayer: Bool) {
+        let isTap = byPlayer && !button.isDragged
         if button.isDragged {
             let center = place.center(in: screen)
             place = ToolPlace(center: CGPoint(x: center.x + offset.width, y: center.y + offset.height), in: screen)
@@ -68,6 +74,9 @@ struct FloatingTool<Face: View>: View {
         }
         offset = .zero
         button.up(at: now)
+        guard let opens else { return }
+        button = ToolButton()
+        if isTap { opens() }
     }
 }
 
