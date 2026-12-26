@@ -33,7 +33,6 @@ jobs:
               tail -150 build/file-editor/simulator.log
               exit 1
             }
-      # Before the crash journal, which takes 25 minutes: what doesn't compile is said here.
       - name: Compile the walk's test app
         if: ${{ !cancelled() }}
         run: |
@@ -45,8 +44,79 @@ jobs:
               tail -40 build/file-editor/walk-build.log
               exit 1
             }
+      - name: Exercise save and close flows on an iPhone simulator
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices=json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices, reverse=True):
+              if "iOS" not in runtime: continue
+              for device in devices[runtime]:
+                  if device["name"].startswith("iPhone"):
+                      print(device["udid"]); sys.exit(0)
+          sys.exit("No iPhone simulator")')
+          # The software keyboard preference is read at boot, so set it before.
+          xcrun simctl shutdown "$UDID" || true
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          # LibraryUITests walks through the real app, with made-up games in its library.
+          xcrun simctl uninstall "$UDID" com.lfull.HydrogenVM || true
+          xcrun simctl install "$UDID" build/file-editor/xbuild/Release-iphonesimulator/HydrogenVM.app
+          python3 tools/tests/swiftui/make_library_fixture.py \
+            "$(xcrun simctl get_app_container "$UDID" com.lfull.HydrogenVM data)/Documents"
+          ui_tests() {   # name, then the xcodebuild arguments
+            local name=$1; shift
+            xcodebuild -project tools/tests/swiftui/SaveEditorHarness.xcodeproj \
+              -scheme SaveEditorHarness -destination "platform=iOS Simulator,id=$UDID" \
+              -parallel-testing-enabled NO -resultBundlePath "build/file-editor/$name.xcresult" \
+              "$@" >"build/file-editor/$name.log" 2>&1 || {
+                tail -150 "build/file-editor/$name.log"
+                bash tools/annotate_xctest_failures.sh "build/file-editor/$name.log" "$name"
+                return 1
+              }
+          }
+          # The dark screens need a simulator that is already dark, so that test runs by itself. Both
+          # runs always happen: one failing doesn't hide the other.
+          dark=SaveEditorUITests/LibraryUITests/testDarkAppearance
+          failed=0
+          ui_tests EditorUITests -skip-testing:"$dark" test || failed=1
+          xcrun simctl ui "$UDID" appearance dark
+          ui_tests DarkUITests -only-testing:"$dark" test-without-building || failed=1
+          grep -q "testDarkAppearance.*passed" build/file-editor/DarkUITests.log || failed=1
+          exit $failed
+      - name: Save the screenshots as pictures
+        if: ${{ !cancelled() }}
+        run: |
+          for name in EditorUITests DarkUITests; do
+            xcrun xcresulttool export attachments --path "build/file-editor/$name.xcresult" \
+              --output-path "build/file-editor/screens/$name" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: file-editor-validation
+          path: |
+            build/file-editor/*.log
+            build/file-editor/screens
+            build/file-editor/EditorUITests.xcresult
+            build/file-editor/DarkUITests.xcresult
+  # Beside the walk and not before it: each takes about half an hour, and neither needs the other.
+  crash-journal:
+    name: crash journal
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install xcodegen
+          mkdir -p build/file-editor
+          cd app && xcodegen
       - name: Crash journal recovery with the actual engine bridge
-        timeout-minutes: 35
+        timeout-minutes: 45
         run: |
           set -o pipefail
           UDID=$(xcrun simctl list devices available -j | python3 -c '
@@ -103,65 +173,11 @@ jobs:
             }
           echo "Candidate recovery tests passed at $GITHUB_SHA"
           tail -25 build/file-editor/crash-journal.log
-      - name: Exercise save and close flows on an iPhone simulator
-        timeout-minutes: 30
-        run: |
-          set -o pipefail
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices=json.load(sys.stdin)["devices"]
-          for runtime in sorted(devices, reverse=True):
-              if "iOS" not in runtime: continue
-              for device in devices[runtime]:
-                  if device["name"].startswith("iPhone"):
-                      print(device["udid"]); sys.exit(0)
-          sys.exit("No iPhone simulator")')
-          # The crash-journal step already booted this device; the software keyboard
-          # preference is read at boot, so restart it after setting the preference.
-          xcrun simctl shutdown "$UDID" || true
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-          # LibraryUITests walks through the real app, with made-up games in its library.
-          xcrun simctl uninstall "$UDID" com.lfull.HydrogenVM || true
-          xcrun simctl install "$UDID" build/file-editor/xbuild/Release-iphonesimulator/HydrogenVM.app
-          python3 tools/tests/swiftui/make_library_fixture.py \
-            "$(xcrun simctl get_app_container "$UDID" com.lfull.HydrogenVM data)/Documents"
-          ui_tests() {   # name, then the xcodebuild arguments
-            local name=$1; shift
-            xcodebuild -project tools/tests/swiftui/SaveEditorHarness.xcodeproj \
-              -scheme SaveEditorHarness -destination "platform=iOS Simulator,id=$UDID" \
-              -parallel-testing-enabled NO -resultBundlePath "build/file-editor/$name.xcresult" \
-              "$@" >"build/file-editor/$name.log" 2>&1 || {
-                tail -150 "build/file-editor/$name.log"
-                bash tools/annotate_xctest_failures.sh "build/file-editor/$name.log" "$name"
-                return 1
-              }
-          }
-          # The dark screens need a simulator that is already dark, so that test runs by itself. Both
-          # runs always happen: one failing doesn't hide the other.
-          dark=SaveEditorUITests/LibraryUITests/testDarkAppearance
-          failed=0
-          ui_tests EditorUITests -skip-testing:"$dark" test || failed=1
-          xcrun simctl ui "$UDID" appearance dark
-          ui_tests DarkUITests -only-testing:"$dark" test-without-building || failed=1
-          grep -q "testDarkAppearance.*passed" build/file-editor/DarkUITests.log || failed=1
-          exit $failed
-      - name: Save the screenshots as pictures
-        if: ${{ !cancelled() }}
-        run: |
-          for name in EditorUITests DarkUITests; do
-            xcrun xcresulttool export attachments --path "build/file-editor/$name.xcresult" \
-              --output-path "build/file-editor/screens/$name" || true
-          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: file-editor-validation
+          name: crash-journal
           path: |
             build/file-editor/*.log
-            build/file-editor/screens
-            build/file-editor/EditorUITests.xcresult
-            build/file-editor/DarkUITests.xcresult
             build/file-editor/CrashJournalTests.xcresult
             build/file-editor/CrashJournalBefore.xcresult
