@@ -26,6 +26,7 @@
 #include <tuple>
 #include <unistd.h>
 #include <unordered_map>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -314,9 +315,10 @@ void offerNumbers(Jni& j) {
                 if (isBack && !isSame && !fits) return std::nullopt;   // it can't be what it was
                 const std::string text = isSame ? first->second : value.first == 'F' ? floatText(float(to)) : NumberStore::text(to, whole);
                 if (!first) spot.first = std::make_shared<std::pair<char, std::string>>(value);
-                value.second = text;
-                if (!savePrefs(x.proc, *pr) && isBack) return std::nullopt;   // the player's is still in the file: once more, please
-                return to;
+                const std::string players = std::exchange(value.second, text);
+                if (savePrefs(x.proc, *pr) || !isBack) return to;
+                value.second = players;   // it's still in the file, too: once more, please
+                return std::nullopt;
             }
             return std::nullopt;
         }});

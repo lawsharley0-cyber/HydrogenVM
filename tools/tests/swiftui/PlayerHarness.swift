@@ -236,6 +236,18 @@ final class HVMSession {
             }
         }
         interfaceOrientation = Int(ProcessInfo.processInfo.environment["PLAYER_ORIENTATION"] ?? "1") ?? 1
+        // PLAYER_SIDEWAYS=1: the game asks until the phone is held sideways. iOS turns nothing while the player still opens,
+        // and only the real app has the delegate through which OrientationLock asks a second time.
+        if ProcessInfo.processInfo.environment["PLAYER_SIDEWAYS"] == "1" {
+            Task { @MainActor [weak self] in
+                for _ in 0..<20 {
+                    try? await Task.sleep(for: .seconds(1))
+                    let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                    guard let self, !windows.contains(where: { $0.bounds.width > $0.bounds.height }) else { return }
+                    self.turnAround()
+                }
+            }
+        }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
             self?.deliverFrame()
@@ -243,6 +255,11 @@ final class HVMSession {
                 self?.publishKeyInput()
             }
         }
+    }
+    /// The game wants the phone held on its other side.
+    func turnAround() {
+        interfaceOrientation = interfaceOrientation == 3 ? 4 : 3
+        deliverFrame()
     }
     func deliverFrame() {
         // Distinct framebuffer corners expose reversed orientation visually.
@@ -327,22 +344,8 @@ final class HVMSession {
     }
 }
 
-/// The game wants the phone held the other way.
-private struct RotateButton: View {
-    var then: () -> Void = {}
-    var body: some View {
-        Button("Change Guest Orientation") {
-            guard let session = PlayerProbe.shared.session else { return }
-            session.interfaceOrientation = session.interfaceOrientation == 3 ? 4 : 3
-            session.deliverFrame()
-            then()
-        }.accessibilityIdentifier("probe-rotate")
-    }
-}
-
 struct PlayerHarness: View {
     let app: InstalledApp
-    @State private var turns = ProcessInfo.processInfo.environment["PLAYER_NUMBERS_TURNS"] == "1"
     @AppStorage(PlayerSettings.scaleModeKey) private var defaultScale = PlayerScaleMode.fit.rawValue
     var body: some View {
         RunView(app: app, keepGoing: false)
@@ -350,13 +353,10 @@ struct PlayerHarness: View {
                 // Not in the lower corner: the keys of "Change a number" are there.
                 if HVMSession.hasCoins {
                     VStack(alignment: .leading) {
-                        if turns { RotateButton { turns = false } }   // out of the way of the keys afterwards
-                        Group {
-                            Text(PlayerProbe.shared.lifecycle).accessibilityIdentifier("probe-lifecycle")
-                            Text(verbatim: String(format: "%g", PlayerProbe.shared.coins)).accessibilityIdentifier("probe-coins")
-                        }.allowsHitTesting(false)
+                        Text(PlayerProbe.shared.lifecycle).accessibilityIdentifier("probe-lifecycle")
+                        Text(verbatim: String(format: "%g", PlayerProbe.shared.coins)).accessibilityIdentifier("probe-coins")
                     }
-                    .font(.system(size: 9)).foregroundStyle(.white)
+                    .font(.system(size: 9)).foregroundStyle(.white).allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottomLeading) {
@@ -386,13 +386,11 @@ struct PlayerHarness: View {
                     Button("Default Fill") {
                         UserDefaults.standard.set(PlayerScaleMode.fill.rawValue, forKey: PlayerSettings.scaleModeKey)
                     }.accessibilityIdentifier("probe-default-fill")
-                    RotateButton()
+                    Button("Change Guest Orientation") { PlayerProbe.shared.session?.turnAround() }.accessibilityIdentifier("probe-rotate")
                     Button("Rotate During Touch") {
                         Task { @MainActor in
                             try? await Task.sleep(for: .seconds(2))
-                            guard let session = PlayerProbe.shared.session else { return }
-                            session.interfaceOrientation = session.interfaceOrientation == 3 ? 4 : 3
-                            session.deliverFrame()
+                            PlayerProbe.shared.session?.turnAround()
                         }
                     }.accessibilityIdentifier("probe-delayed-rotate")
                 }

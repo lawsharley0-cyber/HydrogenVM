@@ -288,16 +288,15 @@ final class PlayerUITests: XCTestCase {
     /// Everything that the player needs is on a phone that is held sideways too. What didn't work is put back.
     @MainActor
     func testChangeANumberSideways() {
-        let app = open(4, environment: ["PLAYER_NUMBERS_TEST": "1", "PLAYER_NUMBERS_TURNS": "1"])
+        let app = open(4, environment: ["PLAYER_NUMBERS_TEST": "1", "PLAYER_SIDEWAYS": "1"])
         let title = app.staticTexts["number-title"], go = app.buttons["number-go"]
-        app.buttons["probe-rotate"].tap()
-        for _ in 0..<40 where app.frame.width < app.frame.height { Thread.sleep(forTimeInterval: 0.25) }
+        for _ in 0..<80 where app.frame.width < app.frame.height { Thread.sleep(forTimeInterval: 0.25) }
         XCTAssertGreaterThan(app.frame.width, app.frame.height, "The phone is held sideways.")
         openNumbers(in: app)
         for key in ["1", "5", "9", "back"] { XCTAssertTrue(app.buttons["number-key-\(key)"].isHittable, key) }
         type("350", in: app)
         XCTAssertTrue(go.isHittable)
-        keepPicture(of: app, "Change a number, sideways")
+        keepPicture(of: XCUIScreen.main, "Change a number, sideways")   // the app's own picture of a turned screen is cut off
         go.tap()
         app.buttons["number-play"].tap()
         app.otherElements["player-viewport"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
@@ -547,8 +546,8 @@ final class PlayerUITests: XCTestCase {
     }
 
     @MainActor
-    private func keepPicture(of app: XCUIApplication, _ name: String) {
-        let picture = XCTAttachment(screenshot: app.screenshot())
+    private func keepPicture(of what: any XCUIScreenshotProviding, _ name: String) {
+        let picture = XCTAttachment(screenshot: what.screenshot())
         picture.name = name
         picture.lifetime = .keepAlways
         add(picture)

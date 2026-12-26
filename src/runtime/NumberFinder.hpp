@@ -41,6 +41,7 @@ struct NumberStore {
     bool byKey = false;        // a new holder with the same key is the same place: games copy their lists when they save
     std::function<void(Ctx&, const Wanted&, std::vector<Spot>&)> find;                              // adds the wanted ones
     std::function<std::optional<double>(Ctx&, const Spot&, Do what, double to)> at;                 // what is there then. Nothing if that place is gone or can't have the number
+    std::function<size_t(Ctx&, const Spot&)> length;   // where a place is a position in a list: how long that is. Optional
 };
 
 // Number objects (NSNumber). The memory has their addresses, and a game puts another object there when the number changes.
@@ -115,6 +116,8 @@ private:
         uint32_t head = 0;                // what that begins with, if that says whose it is
         size_t store = 0;
         NumberStore::Spot spot;
+        mutable size_t length = 0;        // of the list that it's a position in, and what stood there at the last look
+        mutable std::optional<double> last;
         double before = 0;
         bool minus = false;               // the last number that the player put there is below zero
     };
@@ -152,8 +155,9 @@ private:
     std::vector<Place> places(Ctx& x) const;
     static uint32_t widthOf(Kind k);
     uint32_t headOf(uint32_t block, uint32_t addr) const;
-    bool settle(Place& place) const;              // finds out what it is in. false: in nothing that is in use
-    bool isThere(const Place& place) const;       // still in that
+    bool settle(Ctx& x, Place& place) const;      // finds out what it is in. false: in nothing that is in use
+    bool isThere(Ctx& x, const Place& place) const;   // still in that
+    bool isLocked(const Place& place) const;      // the game lets nobody read there for now
     static bool hasSign(const Place& place, double scale);
     std::optional<double> read(Ctx& x, const Place& place, double scale) const;
     bool write(Ctx& x, const Place& place, double scale, double value, bool back) const;

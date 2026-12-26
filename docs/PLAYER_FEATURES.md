@@ -105,17 +105,20 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
   fit is refused with the largest one that does. Memory that the game gave back is never written to, not even when the
   same address is in use again for something else (`Heap::track`, and `GuestArena::track` for whole pages). One thing nobody
   tells: some games share out parts of a large piece by themselves. There, only the beginning of an object shows that it
-  became something else.
+  became something else. And a place in a list is a position: once the list is longer or shorter and something else stands
+  there, the number counts as gone from it. Found again, it can be changed again.
 - **Put back means as it was.** A setting that the player's change made is gone again, and a number that a game keeps as
-  text gets its own text back, unless the game keeps it as a number by now. If a place doesn't take it, can't keep it as it
-  was, or can't be saved, the page says so, and the number stays on the list for another try. It is no longer locked then.
+  text gets its own text back, unless the game keeps it as a number by now. What is put back in a game's settings is saved
+  right away. If a place doesn't take it, can't be read for now, can't keep it as it was, or can't be saved, the page says
+  so, and the number stays on the list for another try. It is no longer locked then.
 - **What it can't do.** A Java game's boxed numbers and hash maps, and numbers that a game scrambles in a way of its own.
   Nor a total that a game adds up anew with every picture: the score in Angry Birds 1.0 is the sum of what the blocks, the
   pigs and the birds that are left gave (`updateScore` in its script). After "No, put it back" the page says so. The high
   score there is a number that lasts: it changes at once, brings three stars, and the game saves it.
   Many games draw a number only when it next changes, so the new one may show a little later; the page says so.
 - **Not in a game that may use the internet.** Other people play there too. The page says so, and nothing is searched.
-- **A report says it.** The log has a line for each change, and crash and problem reports say that numbers were changed, so
+- **A report says it.** The log has a line for each change (the player's number and what kind of place has it, but not what
+  the game had, nor what it calls its settings), and crash and problem reports say that numbers were changed, so
   that nobody hunts a bug that isn't one. A recording (`hvm run --record`) has them too. A replay can't repeat them: it
   says how many steps it left out. Benches from before this refuse such a recording; from now on, steps that a bench doesn't
   know are left out and counted.

@@ -375,17 +375,29 @@ PV withNumber(const PV& v, const std::string& name, const std::string& place, co
         if (PV in = withNumber(inside, name + "/" + placeOf(key), place, change)) { inside = in; return copy; }
     return nullptr;
 }
+// How long the lists on the way to `place` are.
+size_t listsAt(const PV& v, const std::string& name, const std::string& place) {
+    const auto leads = [&](const std::string& inside) { return place == inside || place.starts_with(inside + "/"); };
+    if (!v) return 0;
+    for (size_t i = 0; i < v->array.size(); ++i)
+        if (const std::string inside = name + "/" + std::to_string(i); leads(inside)) return v->array.size() + 4099 * listsAt(v->array[i], inside, place);
+    for (const auto& [key, in] : v->dict)
+        if (const std::string inside = name + "/" + placeOf(key); leads(inside)) return listsAt(in, inside, place);
+    return 0;
+}
+// The setting that has the place in it, with the lock held: the game's own, or else what it said is there without. Neither: no name.
+struct Setting { std::string key; PV value; bool isOwn = false; };
+Setting settingWith(Defaults& d, const std::string& place) {
+    for (const auto* all : {&d.app().values, &d.registered})
+        for (const auto& [key, value] : *all)
+            if (const std::string name = placeOf(key); place == name || place.starts_with(name + "/")) return {key, value, all != &d.registered};
+    return {};
+}
 std::optional<double> settingAt(Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) {
     auto& d = D(x);
     std::lock_guard<std::mutex> lk(d.mu);   // until it is done: the game may be saving something else of the same setting
-    auto& own = d.app().values;
-    const auto in = [&](const std::vector<std::pair<std::string, PV>>& all) {
-        return std::find_if(all.begin(), all.end(), [&](const auto& one) { const std::string name = placeOf(one.first); return spot.key == name || spot.key.starts_with(name + "/"); });
-    };
-    const auto mine = in(own), said = in(d.registered);
-    const bool isOwn = mine != own.end();
-    if (!isOwn && said == d.registered.end()) return std::nullopt;
-    const auto [key, value] = isOwn ? *mine : *said;
+    const auto [key, value, isOwn] = settingWith(d, spot.key);
+    if (!value) return std::nullopt;
     const auto made = d.byPlayer.find(key);
     const PV without = isOwn ? made == d.byPlayer.end() ? nullptr : made->second : value;   // none: the game's own
     std::optional<double> now;
@@ -412,7 +424,10 @@ std::optional<double> settingAt(Ctx& x, const NumberStore::Spot& spot, NumberSto
     // What the game was given for it may be changed, too: it isn't the right one again when the game sets the old number.
     if (const auto given = d.handedOut.find(key); given != d.handedOut.end()) given->second.first = nullptr;
     if (without && !isGone) d.byPlayer.emplace(key, without);
-    return now;
+    if (what != NumberStore::Do::PutBack || d.save(d.app())) return now;
+    d.put(key, isOwn ? value : nullptr);   // the player's is still in the file, too: once more, please
+    if (isOwn && without) d.byPlayer.emplace(key, without);
+    return std::nullopt;
 }
 } // namespace
 
@@ -430,7 +445,13 @@ void registerDefaults(Process& p, ObjC::Runtime& r) {
             for (const auto& [key, value] : settings(x))
                 eachNumber(value, placeOf(key), [&](const std::string& name, double v, bool whole) { if (wanted(v, whole)) out.push_back({0, name, v, whole, 0, 0, {}}); });
         },
-        &settingAt});
+        &settingAt,
+        [](Ctx& x, const NumberStore::Spot& spot) {
+            auto& d = D(x);
+            std::lock_guard<std::mutex> lk(d.mu);
+            const Setting in = settingWith(d, spot.key);
+            return listsAt(in.value, placeOf(in.key), spot.key);
+        }});
     ObjC::ClassBuilder ud = r.defineClass("NSUserDefaults", "NSObject");
     d.cls = ud.cls();
     ud.cm<&ud_standard>("standardUserDefaults").cm<&ud_reset>("resetStandardUserDefaults", "v@:");

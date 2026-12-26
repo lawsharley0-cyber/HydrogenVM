@@ -469,6 +469,49 @@ void objectsAndSettings(const Check& check) {
     const Result hasRoom = n.paused([&] { return n.p.numbers().putBack(fraction); });
     check(noRoom.answer == Answer::Partly && isLeft && hasRoom.answer == Answer::Done && Foundation::utf8(n.x, n.send(ud, "stringForKey:", {n.string("bank")})) == "61.75",
           "numbers: a setting that can't keep a fraction isn't put back to another number");
+    // The phone is full, say. It's saved right away, or it isn't back.
+    const fs::path place = n.home / "Library/Preferences/com.hydrogenvm.unknown.plist";
+    const auto inFile = [&](const char* text) { std::ifstream in(place); return std::string((std::istreambuf_iterator<char>(in)), {}).find(text) != std::string::npos; };
+    const uint32_t part = n.block();
+    n.put<int32_t>(part + 8, 6425);
+    n.send(ud, "setInteger:forKey:", {6575, n.string("bank")});
+    n.p.numbers().startOver();
+    n.find(6500, 100);
+    const int unsaved = n.change(98765).id;
+    n.send(ud, "synchronize");
+    const bool wasSaved = inFile("98765");
+    fs::remove(place);
+    fs::create_directories(place / "in the way");
+    const Result onlyThere = n.paused([&] { return n.p.numbers().putBack(unsaved); });
+    fs::remove_all(place);
+    const Result there = n.paused([&] { return n.p.numbers().putBack(unsaved); });
+    check(wasSaved && onlyThere.answer == Answer::Partly && there.answer == Answer::Done && n.get<int32_t>(part + 8) == 6425 && inFile("6575") && !inFile("98765") &&
+              n.send(ud, "integerForKey:", {n.string("bank")}) == 6575, "numbers: a setting is put back only when it's saved, too");
+    n.send(ud, "setInteger:forKey:", {76500, n.string("bank")});
+    n.p.numbers().startOver();
+    n.find(76500);
+    const int taken = n.change(98764).id;
+    n.send(ud, "removeObjectForKey:", {n.string("bank")});
+    n.send(ud, "registerDefaults:", {n.send(n.r.getClass("NSDictionary"), "dictionaryWithObject:forKey:", {n.number(98764), n.string("bank")})});
+    fs::remove(place);
+    fs::create_directories(place / "in the way");
+    n.paused([&] { return n.p.numbers().putBack(taken); });
+    fs::remove_all(place);
+    n.send(ud, "registerDefaults:", {n.send(n.r.getClass("NSDictionary"), "dictionaryWithObject:forKey:", {n.number(12), n.string("bank")})});
+    check(n.send(ud, "integerForKey:", {n.string("bank")}) == 12, "numbers: a setting that the game took away doesn't come about by that");
+    promise(83.5, 93);
+    n.send(ud, "removeObjectForKey:", {n.string("player")});
+    n.p.numbers().startOver();
+    n.find(83.5, 0.1);
+    const int madeUnsaved = n.change(303).id;
+    n.send(ud, "synchronize");
+    fs::remove(place);
+    fs::create_directories(place / "in the way");
+    const bool notYet = n.paused([&] { return n.p.numbers().putBack(madeUnsaved); }).answer == Answer::Partly && coins() == 303;
+    fs::remove_all(place);
+    n.paused([&] { return n.p.numbers().putBack(madeUnsaved); });
+    promise(84, 94);
+    check(notYet && coins() == 84 && !inFile("303"), "numbers: and one that the player's change made is gone from the file, too");
     const auto level = [&](const char* key, float v) { n.send(ud, "setFloat:forKey:", {std::bit_cast<uint32_t>(v), n.string(key)}); };
     level("fuel", 199.8f);
     level("size", 199.4f);   // could be shown as 200 and as 199, but never moves
@@ -645,6 +688,20 @@ void javaGames(const Check& check) {
     const Result there = g.paused([&] { return g.p.numbers().putBack(unsaved); });
     check(wasSaved && onlyThere.answer == Answer::Partly && there.answer == Answer::Done && bank() == "7654" && saved().find("7654") != std::string::npos && saved().find("5000") == std::string::npos,
           "numbers: put back only when it's saved, too");
+    // Together with one in the memory that was another number: what isn't saved yet is still part of it the next time.
+    const uint32_t part = g.block();
+    g.put<int32_t>(part + 8, 6425);
+    write("6575");
+    g.p.numbers().startOver();
+    g.find(6500, 100);
+    const int both = g.change(98765).id;
+    fs::remove(place);
+    fs::create_directories(place / "in the way");
+    const Result half = g.paused([&] { return g.p.numbers().putBack(both); });
+    fs::remove_all(place);
+    const Result all = g.paused([&] { return g.p.numbers().putBack(both); });
+    check(half.answer == Answer::Partly && all.answer == Answer::Done && g.get<int32_t>(part + 8) == 6425 && bank() == "6575" && saved().find("6575") != std::string::npos,
+          "numbers: another try saves what wasn't saved the first time");
 }
 
 // ---------------------------------------------------------------------------- the player ---
@@ -778,6 +835,81 @@ void keepsObjects(const Check& check) {
     };
     const int busy = show(true), atRest = show(false);
     check(busy == 6000 && atRest == 7000, "numbers: a held one in a list comes back only when no other thread is at it");
+}
+
+// A place in a list is a position. What stands there may be something else once the list is longer or shorter.
+void keepsPositions(const Check& check) {
+    std::vector<std::string> log;
+    Game g("positions", false, &log);
+    const auto listOf = [&](std::initializer_list<int> all) {
+        const uint32_t list = g.send(g.send(g.r.getClass("NSMutableArray"), "alloc"), "init");
+        for (const int v : all) g.send(list, "addObject:", {g.number(v)});
+        return list;
+    };
+    const auto at = [&](uint32_t list, uint32_t i) { return g.intOf(g.send(list, "objectAtIndex:", {i})); };
+    const auto insert = [&](uint32_t list, int v) { g.send(list, "insertObject:atIndex:", {g.number(v), 0}); };
+    const auto find = [&](double v) { g.p.numbers().startOver(); return g.find(v); };
+    const auto hold = [&](int id) { g.paused([&] { return g.p.numbers().hold(id, true); }); };
+
+    const uint32_t held = listOf({7, 6350, 9});
+    find(6350);
+    const int one = g.change(5000).id;
+    hold(one);
+    g.send(held, "addObject:", {g.number(11)});   // behind it: it stays where it was
+    g.picture();
+    g.send(held, "replaceObjectAtIndex:withObject:", {1, g.number(4990)});
+    g.picture();
+    const bool stays = at(held, 1) == 5000 && g.list().at(0).held;
+    insert(held, 3);
+    g.picture();
+    check(stays && at(held, 1) == 7 && at(held, 2) == 5000 && g.list().at(0).lost && !g.list().at(0).held, "numbers: a held one isn't written over what takes its position in a list");
+    g.p.numbers().forget(one);
+
+    const uint32_t list = listOf({4990, 6351});
+    find(6351);
+    const int two = g.change(5000).id;
+    insert(list, 3);
+    const Result back = g.paused([&] { return g.p.numbers().putBack(two); });
+    check(back.answer == Answer::None && at(list, 0) == 3 && at(list, 1) == 4990 && at(list, 2) == 5000, "numbers: nor is the old one");
+    g.p.numbers().forget(two);
+    // Something behind it, right after the change or once the game has used some: it's still that one.
+    const auto grows = [&](bool isUsed) {
+        const uint32_t grown = listOf({4990, 6354});
+        find(6354);
+        const int id = g.change(5000).id;
+        if (isUsed) g.send(grown, "replaceObjectAtIndex:withObject:", {1, g.number(4985)}), g.list();
+        g.send(grown, "addObject:", {g.number(3)});
+        const Result back = g.paused([&] { return g.p.numbers().putBack(id); });
+        g.p.numbers().forget(id);
+        const bool isBack = back.answer == Answer::Done && at(grown, 1) == 6354;
+        g.send(grown, "removeAllObjects");
+        return isBack;
+    };
+    const bool rightAfter = grows(false), later = grows(true);
+    check(rightAfter && later, "numbers: a list may grow behind it");
+    const uint32_t before = listOf({6355, 6352});
+    find(6352);
+    insert(before, 3);
+    check(g.change(5000).answer == Answer::None && at(before, 1) == 6355, "numbers: nor the new one, when the game goes on before the player types it");
+
+    // The game saves such a list with its settings, inside of another one.
+    const uint32_t defaults = g.send(g.r.getClass("NSUserDefaults"), "standardUserDefaults"), key = g.string("Runs of Someone");
+    const auto save = [&](std::initializer_list<int> all) {
+        g.send(defaults, "setObject:forKey:", {g.send(g.r.getClass("NSArray"), "arrayWithObject:", {listOf(all)}), key});
+    };
+    const auto saved = [&](uint32_t i) { return at(g.send(g.send(defaults, "arrayForKey:", {key}), "objectAtIndex:", {0}), i); };
+    save({7, 6353});
+    find(6353);
+    const int three = g.change(5000).id;
+    hold(three);
+    save({7, 4980});
+    g.picture();
+    const bool isKept = saved(1) == 5000;
+    save({3, 7, 5000});
+    g.picture();
+    check(three && isKept && saved(1) == 7 && saved(2) == 5000, "numbers: nor in a list of the settings");
+    // The log goes out with a report. A game may name its settings as it likes, by the player for one.
+    check(!log.empty() && std::none_of(log.begin(), log.end(), [](const std::string& line) { return line.find("Someone") != std::string::npos; }), "numbers: the log doesn't say what the game calls its places");
 }
 
 void onlyWhilePaused(const Check& check) {
@@ -1023,7 +1155,8 @@ void signsAndLimits(const Check& check) {
     Game l("locked");
     const uint32_t open = l.block(), page = 0x00200000;
     l.p.mem().map(page, 4096, Memory::kProtRW);
-    const auto lock = [&](bool on) { l.p.mem().protect(page, 4096, on ? Memory::kProtRead : Memory::kProtRW); };
+    uint8_t locked = Memory::kProtRead;
+    const auto lock = [&](bool on) { l.p.mem().protect(page, 4096, on ? locked : uint8_t(Memory::kProtRW)); };
     const auto back = [&](int id) { return l.paused([&] { return l.p.numbers().putBack(id); }).answer; };
     l.put<int32_t>(open + 8, 4567);
     l.put<int32_t>(page + 8, 4567);
@@ -1042,6 +1175,53 @@ void signsAndLimits(const Check& check) {
     const bool notGone = back(only) == Answer::Partly;
     lock(false);
     check(notGone && back(only) == Answer::Done && l.get<int32_t>(page + 8) == 4567, "numbers: also when it's the only one");
+    l.p.numbers().forget(only);
+
+    // Not even to be read.
+    locked = Memory::kProtNone;
+    l.put<int32_t>(open + 8, 4567);
+    l.p.numbers().startOver();
+    l.find(4567);
+    const int hidden = l.change(5000).id;
+    lock(true);
+    const bool hiddenPart = back(hidden) == Answer::Partly && !l.list().at(0).lost;
+    lock(false);
+    const bool openIsBack = l.get<int32_t>(open + 8) == 4567 && l.get<int32_t>(page + 8) == 5000;
+    check(hiddenPart && openIsBack && back(hidden) == Answer::Done && l.get<int32_t>(page + 8) == 4567, "numbers: one that can't even be read for a while isn't back yet");
+    l.put<int32_t>(open + 8, 1);
+    l.put<int32_t>(page + 8, 4567);
+    l.p.numbers().forget(hidden);
+    l.p.numbers().startOver();
+    l.find(4567);
+    const int alone = l.change(5001).id;
+    l.paused([&] { return l.p.numbers().hold(alone, true); });
+    lock(true);
+    l.picture();
+    const bool isKept = l.list().at(0).held && !l.list().at(0).lost && l.list().at(0).value == 5001, stillThere = back(alone) == Answer::Partly;
+    lock(false);
+    check(isKept && stillThere && back(alone) == Answer::Done && l.get<int32_t>(page + 8) == 4567, "numbers: and it isn't gone, when it's the only one");
+    l.p.numbers().forget(alone);
+    // Nor can what tells whose object it is: the address at its beginning.
+    const uint32_t object = l.block(512 * 1024), its = object & ~4095u;
+    l.put<uint32_t>(page + 0x100, page);
+    l.put<uint32_t>(object, page + 0x100);
+    l.put<int32_t>(object + 400, 4577);
+    l.p.numbers().startOver();
+    l.find(4577);
+    const int inObject = l.change(5002).id;
+    l.paused([&] { return l.p.numbers().hold(inObject, true); });
+    l.p.mem().protect(its, 8192, Memory::kProtNone);
+    l.picture();
+    const bool objectIsHeld = l.list().at(0).held && !l.list().at(0).lost, objectIsThere = back(inObject) == Answer::Partly;
+    l.p.mem().protect(its, 8192, Memory::kProtRW);
+    check(objectIsHeld && objectIsThere && back(inObject) == Answer::Done && l.get<int32_t>(object + 400) == 4577, "numbers: nor an object that nobody may read for a while");
+    l.p.numbers().forget(inObject);
+    l.put<int32_t>(page + 8, 4587);
+    l.p.numbers().startOver();
+    l.find(4587);
+    const int given = l.change(5003).id;
+    l.p.mem().unmap(page, 4096);
+    check(l.list().at(0).lost && back(given) == Answer::None, "numbers: what the game has given back is gone, not locked");
 
     // A place that takes no number for a moment.
     Game h("partly");
@@ -1080,6 +1260,7 @@ int runNumberTests(const Check& check) {
     javaGames(check);
     keepsOneThere(check);
     keepsObjects(check);
+    keepsPositions(check);
     onlyWhilePaused(check);
     inARecording(check);
     return 0;
