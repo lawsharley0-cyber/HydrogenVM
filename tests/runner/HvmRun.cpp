@@ -6,6 +6,7 @@
 // --replay plays a recording back (taps from the phone included) under the same seed and date.
 // --report writes a machine-readable summary: exit status, crash report, every
 // warning/error the runtime logged, missing functions, and performance counters.
+#include "runtime/gl/Finish.hpp"
 #include "runtime/gl/HostGL.hpp"
 #include "loader/AppBundle.hpp"
 #include "loader/Apk.hpp"
@@ -67,6 +68,7 @@ int hvmRunMain(int argc, char** argv) {
     bool phone = false;
     int phoneMemoryMB = 1536;
     Runtime::ProcessConfig cfg;
+    Runtime::Finish finish;
     bool quiet = false;
     double runFor = 0;
     bool timedStop = false;   // --run-for elapsed while the app was still running: not a failure
@@ -192,6 +194,12 @@ int hvmRunMain(int argc, char** argv) {
             std::fprintf(stderr, "[vibration] %s%s\n", what.c_str(), v.repeatFrom >= 0 ? (" repeating from " + std::to_string(v.repeatFrom)).c_str() : "");
         };
         else if (!std::strcmp(argv[i], "--resolution-scale") && i + 1 < argc) cfg.resolutionScale = std::atoi(argv[++i]);
+        // The player's "Sharper 2D" and look; with --gpu on the graphics chip, else the colours of the finished frame.
+        else if (!std::strcmp(argv[i], "--sharp")) finish.sharp = true;
+        else if (!std::strcmp(argv[i], "--look") && i + 1 < argc) {
+            finish.look = Runtime::lookNamed(argv[++i]);
+            if (finish.look == Runtime::Look::None) { std::fprintf(stderr, "--look: vivid, old-tv, comic, protan, deutan or tritan\n"); return 2; }
+        }
         else if (!std::strcmp(argv[i], "--display-pixels") && i + 1 < argc) cfg.displayShortSidePixels = uint32_t(std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--record") && i + 1 < argc) cfg.recordPath = argv[++i];
         else if (!std::strcmp(argv[i], "--replay") && i + 1 < argc) cfg.replayPath = argv[++i];
@@ -295,11 +303,17 @@ int hvmRunMain(int argc, char** argv) {
         std::fprintf(stderr, "--frame-shm: cannot create %s\n", frameShm.c_str());
         return 2;
     }
+    if (cfg.hostGL && finish.any())
+        cfg.hostGL = Runtime::finishingPlatform(cfg.hostGL, finish, int(cfg.displayShortSidePixels ? cfg.displayShortSidePixels : 1206), [&frameProcess] {
+            auto* active = frameProcess.load(std::memory_order_acquire);
+            return active ? Runtime::UIKit::ui(*active).statusBarOrientation : 1;
+        });
     if (!screenshot.empty() || !frameFile.empty() || !frameShm.empty()) {
         cfg.present = [&](const uint8_t* rgba, int w, int h) {
             std::lock_guard<std::mutex> lk(frameMu);
             lastFrame.width = w; lastFrame.height = h;
             lastFrame.rgba.assign(rgba, rgba + size_t(w) * size_t(h) * 4);
+            if (!cfg.hostGL) Runtime::finishColours(lastFrame.rgba.data(), size_t(w) * size_t(h), finish.look);
             if (liveFrame.isOpen()) {
                 auto* active = frameProcess.load(std::memory_order_acquire);
                 const float scale = active ? Runtime::UIKit::ui(*active).scale : cfg.screenScale;

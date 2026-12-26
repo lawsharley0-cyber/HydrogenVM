@@ -293,6 +293,8 @@ static bool updateFollowsTheGamesOwnFolders() {
 }
 int runPopoverTests(const std::function<void(bool, const char*)>& check);
 int runPictureTests(const std::function<void(bool, const char*)>& check);
+int runFinishTests(const std::function<void(bool, const char*)>& check);
+int runArtFileTests(const std::function<void(bool, const char*)>& check);
 int runPageProtectionTests(const std::function<void(bool, const char*)>& check);
 int runSuspendTests();
 void runLibcExtraTests(Hydrogen::Runtime::Process& p, Hydrogen::CPU::Cpu& cpu, const std::function<void(bool, const char*)>& check);
@@ -15583,6 +15585,8 @@ int runFullSubsystemTests() {
     check(updateFollowsTheGamesOwnFolders(), "an update leaves a folder that the game moved where it is, and follows no link out of the game's data");
     runPopoverTests([&](bool ok, const char* what) { check(ok, what); });
     runPictureTests([&](bool ok, const char* what) { check(ok, what); });
+    runFinishTests([&](bool ok, const char* what) { check(ok, what); });
+    runArtFileTests([&](bool ok, const char* what) { check(ok, what); });
     runPageProtectionTests([&](bool ok, const char* what) { check(ok, what); });
     check(runSuspendTests() == 0, "a suspended Cpu stays out of guest code, including across back-to-back suspensions");
     {

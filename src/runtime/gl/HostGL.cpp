@@ -272,10 +272,10 @@ std::unique_ptr<HostContext> makeContext(Process& p, int api, uint32_t guestCont
     hc->implicitWorker = worker;
     bool desktop = false;
     // ES 1.1 guests: a native ES 1.1 context when the driver has one; otherwise
-    // (or with HVM_GL1_EMULATE=1) an ES 2/3 context with the fixed-function
+    // (or with "gles1Emulate", or HVM_GL1_EMULATE=1) an ES 2/3 context with the fixed-function
     // pipeline emulated in shaders (Gles1Emu.cpp).
     const char* forceEmu = std::getenv("HVM_GL1_EMULATE");
-    bool emulate = api == 1 && forceEmu && *forceEmu && *forceEmu != '0';
+    bool emulate = api == 1 && (p.config().gles1Emulate || (forceEmu && *forceEmu && *forceEmu != '0'));
     if (!emulate) {
         hc->handle = st.platform->createContext(api, root ? root->handle : nullptr, desktop);
         if (!hc->handle && root) hc->handle = st.platform->createContext(api, nullptr, desktop);   // e.g. ES1 and ES2 can't share
@@ -1915,7 +1915,7 @@ bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t
         // its drawable again after launch (Minecraft PE, when its keyboard view is added) was
         // shown unrotated, squeezed into a portrait picture, for the rest of the run.
         auto pl = st.placed.find(layer);
-        if (ok && handled && layer && pl != st.placed.end() && oldW > 0 && oldH > 0 && width > 0 && height > 0) {
+        if (ok && layer && pl != st.placed.end() && oldW > 0 && oldH > 0 && width > 0 && height > 0) {
             const float fx = float(oldW) / float(width), fy = float(oldH) / float(height);
             pl->second.unit[0] *= fx; pl->second.unit[1] *= fx;
             pl->second.unit[2] *= fy; pl->second.unit[3] *= fy;
@@ -2135,8 +2135,10 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
     }
 
     // Read the drawable back for the software compositor.
-    if (!hasReadbackFns(hc)) return false;
-    readDrawable(hc, rbName, width, height, rgba);
+    if (!st.platform->finished(layer, width, height, rgba)) {
+        if (!hasReadbackFns(hc)) return false;
+        readDrawable(hc, rbName, width, height, rgba);
+    }
     ++st.presents;   // a fallback present counts too, so the diagnostic sampling above stays rate-limited
     return true;
 }
