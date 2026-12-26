@@ -149,6 +149,8 @@ public:
     // Whether another app is playing music, which some games ask before they start their own.
     void setOtherMusic(bool playing) { otherMusic_.store(playing, std::memory_order_relaxed); }
     bool otherMusic() const { return otherMusic_.load(std::memory_order_relaxed); }
+    // Slow motion and fast forward: everything plays that much slower or faster, and deeper or higher, as on a tape.
+    void setSpeed(double times) { speed_.store(float(times), std::memory_order_relaxed); }
     void setAllPaused(bool paused);   // app in the background: silence everything, keep positions
     void stopAll();
 
@@ -217,6 +219,7 @@ private:
     float master_ = 1.0f;
     float limiter_ = 1.0f;   // bus limiter gain, 1 = no reduction; guarded by mu_
     std::atomic<bool> allPaused_{false}, otherMusic_{false};
+    std::atomic<float> speed_{1};
     struct Level { float now = 1, wanted = 1; };
     Level musicLevel_, effectLevel_;   // the player's; guarded by mu_
     Stats stats_;   // guarded by mu_

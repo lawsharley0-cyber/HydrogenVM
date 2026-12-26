@@ -744,9 +744,9 @@ void n_freeifaddrs(Ctx& x, GuestPtr p) {
 
 // ---- select / poll over host fds (files, pipes); with nothing to watch they sleep.
 void sleepFor(Ctx& x, int64_t us) {
-    const auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
-    while (!x.proc.stopping() && std::chrono::steady_clock::now() < end)
-        std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(end - std::chrono::steady_clock::now(), std::chrono::milliseconds(50)));
+    const auto end = GuestClock::now() + std::chrono::microseconds(us);
+    while (!x.proc.stopping() && GuestClock::now() < end)
+        std::this_thread::sleep_for(GuestClock::until(end, std::chrono::milliseconds(50)));
 }
 int32_t pollHost(Ctx& x, std::vector<pollfd>& fds, int32_t timeoutMs) {
     std::optional<BlockedScope> blocked;
@@ -758,16 +758,13 @@ int32_t pollHost(Ctx& x, std::vector<pollfd>& fds, int32_t timeoutMs) {
         return 0;
     }
     // Poll in slices so a stopping app isn't stuck here.
-    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs < 0 ? 0 : timeoutMs);
+    const auto end = GuestClock::now() + std::chrono::milliseconds(timeoutMs < 0 ? 0 : timeoutMs);
     for (;;) {
         int slice = 50;
-        if (timeoutMs >= 0) {
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
-            slice = int(std::max<int64_t>(0, std::min<int64_t>(left, 50)));
-        }
+        if (timeoutMs >= 0) slice = int(std::chrono::duration_cast<std::chrono::milliseconds>(GuestClock::until(end, std::chrono::milliseconds(50))).count());
         const int r = ::poll(fds.data(), fds.size(), slice);
         if (r != 0) return r < 0 ? failWith(x, errno == EBADF ? kEBADF : kEINVAL) : r;
-        if (x.proc.stopping() || (timeoutMs >= 0 && std::chrono::steady_clock::now() >= end)) return 0;
+        if (x.proc.stopping() || (timeoutMs >= 0 && GuestClock::now() >= end)) return 0;
     }
 }
 constexpr int16_t kEvfiltRead = -1, kEvfiltWrite = -2, kEvfiltUser = -10;
@@ -820,7 +817,7 @@ int32_t n_kevent(Ctx& x, int32_t kq, GuestPtr changes, int32_t nchanges, GuestPt
     if (nevents <= 0) return 0;
     std::optional<BlockedScope> blocked;
     if (timeoutMs != 0) blocked.emplace(x.proc, "kevent (waiting for socket or user events)", uint32_t(kq));
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs < 0 ? 0 : timeoutMs);
+    const auto deadline = GuestClock::now() + std::chrono::milliseconds(timeoutMs < 0 ? 0 : timeoutMs);
     for (;;) {
         std::vector<pollfd> fds;
         std::vector<std::pair<uint32_t, int16_t>> keys;
@@ -866,19 +863,19 @@ int32_t n_kevent(Ctx& x, int32_t kq, GuestPtr changes, int32_t nchanges, GuestPt
                 if (r.flags & kEvOneshot) q->second.regs.erase(it);
             }
         }
-        if (!out.empty() || timeoutMs == 0 || (timeoutMs > 0 && std::chrono::steady_clock::now() >= deadline) || x.proc.stopping()) break;
+        if (!out.empty() || timeoutMs == 0 || (timeoutMs > 0 && GuestClock::now() >= deadline) || x.proc.stopping()) break;
         // Nothing to report yet: wait until a descriptor changes, in short slices so user
         // events from other threads and EV_CLEAR re-arms (after I/O) are seen promptly.
         int32_t slice = 10;
         if (timeoutMs > 0)
-            slice = int32_t(std::clamp<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count(), 0, slice));
+            slice = int32_t(std::chrono::duration_cast<std::chrono::milliseconds>(GuestClock::until(deadline, std::chrono::milliseconds(slice))).count());
         bool anyClearReported = false;
         {
             std::lock_guard lock(k.mu);
             auto q = k.queues.find(kq);
             if (q != k.queues.end()) for (auto& [key, r] : q->second.regs) anyClearReported |= r.reported;
         }
-        if (fds.empty() || anyClearReported) sleepFor(x, int64_t(slice) * 1000);
+        if (fds.empty() || anyClearReported) std::this_thread::sleep_for(std::chrono::milliseconds(slice));   // the phone's, as below
         else ::poll(fds.data(), nfds_t(fds.size()), slice);
     }
     const size_t n = std::min(out.size(), size_t(nevents));

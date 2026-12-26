@@ -21,9 +21,12 @@ namespace Hydrogen::Runtime::Foundation {
 namespace {
 
 using Job = std::function<void(Ctx&)>;
-using SteadyClock = std::chrono::steady_clock;
 
-uint64_t nowNs() { return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now().time_since_epoch()).count()); }
+uint64_t nowNs() { return uint64_t(GuestClock::nowNs()); }
+// How long the phone waits until the game's clock shows `at`, in slices of at most `slice`.
+std::chrono::nanoseconds waitUntil(uint64_t at, std::chrono::milliseconds slice) {
+    return GuestClock::untilNs(int64_t(std::min<uint64_t>(at, INT64_MAX)), slice);
+}
 uint64_t wallNs() { return uint64_t(guestWallNowNs()); }   // shifted on replay (runtime/Session.hpp)
 
 constexpr uint64_t kTimeNow = 0, kTimeForever = ~uint64_t(0);
@@ -160,14 +163,14 @@ void worker_main(Ctx& x, uint32_t) {
         Job job;
         {
             std::unique_lock<std::mutex> lk(d.mu);
-            auto idleSince = SteadyClock::now();
+            auto idleSince = std::chrono::steady_clock::now();
             while (d.jobs.empty()) {
                 if (x.proc.stopping()) return;
                 ++d.idle;
                 d.poolCv.wait_for(lk, std::chrono::milliseconds(100));
                 --d.idle;
                 // Shrink: extra workers leave after 30 s idle (keep a few around).
-                if (d.jobs.empty() && d.workers > 4 && SteadyClock::now() - idleSince > std::chrono::seconds(30)) return;
+                if (d.jobs.empty() && d.workers > 4 && std::chrono::steady_clock::now() - idleSince > std::chrono::seconds(30)) return;
             }
             job = std::move(d.jobs.front());
             d.jobs.pop_front();
@@ -320,7 +323,7 @@ void timerLoop(Process* p) {
     while (d.timerRunning && !p->stopping()) {
         if (d.timed.empty()) { d.timerCv.wait_for(lk, std::chrono::milliseconds(100)); continue; }
         const uint64_t at = d.timed.top().at, n = nowNs();
-        if (at > n) { d.timerCv.wait_for(lk, std::chrono::nanoseconds(std::min<uint64_t>(at - n, 100000000))); continue; }
+        if (at > n) { d.timerCv.wait_for(lk, waitUntil(at, std::chrono::milliseconds(100))); continue; }
         auto fn = d.timed.top().fn;
         d.timed.pop();
         lk.unlock();
@@ -585,8 +588,7 @@ int32_t g_wait(Ctx& x, id g, uint64_t timeout) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         const uint64_t n = nowNs();
         if (deadline != kTimeForever && n >= deadline) return 49;   // KERN_OPERATION_TIMED_OUT
-        const uint64_t step = deadline == kTimeForever ? 50000000 : std::min<uint64_t>(deadline - n, 50000000);
-        s->cv.wait_for(lk, std::chrono::nanoseconds(step));
+        s->cv.wait_for(lk, waitUntil(deadline, std::chrono::milliseconds(50)));
     }
     return 0;
 }
@@ -623,8 +625,7 @@ int32_t s_wait(Ctx& x, id sem, uint64_t timeout) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         const uint64_t n = nowNs();
         if (deadline != kTimeForever && n >= deadline) return 49;
-        const uint64_t step = deadline == kTimeForever ? 50000000 : std::min<uint64_t>(deadline - n, 50000000);
-        s->cv.wait_for(lk, std::chrono::nanoseconds(step));
+        s->cv.wait_for(lk, waitUntil(deadline, std::chrono::milliseconds(50)));
     }
     --s->value;
     return 0;

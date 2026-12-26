@@ -24,6 +24,7 @@
 #include <strings.h>
 #include <fcntl.h>
 #include <climits>
+#include <ctime>
 #include <unistd.h>
 #include <iomanip>
 #if defined(__APPLE__)
@@ -303,6 +304,7 @@ Process::~Process() {
     }
     unmapGuestDylibs();
     if (cfg_.clockShiftSeconds) setGuestWallShiftNs(0);
+    if (speedUsed_) GuestClock::reset();
     if (t_processIdentity == identity_) { t_thread = nullptr; t_processIdentity = 0; }
 }
 
@@ -407,6 +409,38 @@ void Process::requestGracefulStop(double timeout) {
         }
     }).detach();
 }
+bool Process::setSpeed(double times, bool fromRecording) {
+    if (!(times > 0) || (session_.mode() == Session::Mode::Replay && !fromRecording)) return false;
+    times = std::clamp(times, GuestClock::kSlowest, GuestClock::kFastest);
+    std::lock_guard<std::mutex> lk(speedMu_);
+    governor_.want(times, fromRecording);
+    applySpeed(times);
+    return true;
+}
+void Process::noteFrame(bool starts) {
+    std::lock_guard<std::mutex> lk(speedMu_);
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    applySpeed(starts ? governor_.tick(now) : governor_.shown(now));
+}
+void Process::applySpeed(double times) {
+    if (times == GuestClock::speed()) return;
+    noteInput(SessionEvent::input(SessionEvent::Kind::Speed, 0, 0, float(times)));
+    speedUsed_ = true;
+    countProcessorTime();   // what was used until now went by the old speed
+    GuestClock::setSpeed(times);
+    mixer_->setSpeed(times);
+    if (isAndroid()) Android::speedChanged(*this);
+}
+void Process::countProcessorTime() {
+    const double seen = double(std::clock()) * (1e6 / CLOCKS_PER_SEC);
+    processorGame_ += (seen - processorSeen_) * GuestClock::speed();
+    processorSeen_ = seen;
+}
+uint64_t Process::processorMicros() {
+    std::lock_guard<std::mutex> lk(speedMu_);
+    countProcessorTime();
+    return uint64_t(processorGame_);
+}
 uint64_t Process::sessionMs() const {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - perf_.origin).count());
@@ -488,6 +522,7 @@ private:
                 case SessionEvent::Kind::Accel: p_.setAcceleration(e.x, e.y, e.z); break;
                 case SessionEvent::Kind::Background: p_.enterBackground(); break;
                 case SessionEvent::Kind::Foreground: p_.enterForeground(); break;
+                case SessionEvent::Kind::Speed: p_.setSpeed(e.x, true); break;
                 default: break;
             }
             ++delivered;

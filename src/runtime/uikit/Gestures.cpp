@@ -37,6 +37,7 @@ struct GestureData : ObjC::HostObject {
 };
 GestureData& GD(Ctx& x, id g) { return rt(x).host<GestureData>(g); }
 
+// How fast a finger moves, and how long it stays, is the phone's time, at any speed of the game.
 double nowSec() { using namespace std::chrono; return duration<double>(steady_clock::now().time_since_epoch()).count(); }
 
 G::Point touchWindowPoint(Ctx& x, id touch) {
@@ -94,6 +95,22 @@ float angleOf(Ctx& x, const std::vector<id>& ts) {
     return std::atan2(b.y - a.y, b.x - a.x);
 }
 
+// A long press begins when the finger has been down long enough, by the phone's time. The run loop's timers go by the game's,
+// whose speed can change until then: so it looks again with each of the game's frames, and at the very moment.
+void waitForPress(Ctx& x, id g) {
+    GestureData& d = GD(x, g);
+    const double left = d.startTime + d.minPressDuration - nowSec();
+    Process* p = &x.proc;
+    d.timer = Foundation::mainRunLoop(x.proc).addTimer(std::clamp(left * GuestClock::speed(), 0.0, 1 / 60.0), 0, false, [p, g](CPU::Cpu& c) {
+        Ctx cx{*p, c, p->mem()};
+        GestureData& gd = GD(cx, g);
+        const bool waits = gd.state == Possible && !gd.touches.empty();
+        if (waits && nowSec() < gd.startTime + gd.minPressDuration) return waitForPress(cx, g);
+        if (waits) setState(cx, g, Began);
+        rt(cx).release(c, g);
+    });
+}
+
 // Feed one phase of touches to a recognizer.
 void feed(Ctx& x, id g, const std::vector<id>& touches, int phase) {
     GestureData& d = GD(x, g);
@@ -113,14 +130,8 @@ void feed(Ctx& x, id g, const std::vector<id>& touches, int phase) {
         d.translationOrigin = d.start;
         if (d.touches.size() >= 2) { d.startDist = distOf(x, d.touches); d.startAngle = angleOf(x, d.touches); }
         if (d.kind == KLongPress && int32_t(d.touches.size()) >= d.touchesRequired) {
-            Process* p = &x.proc;
             r.retain(x.cpu, g);
-            d.timer = Foundation::mainRunLoop(x.proc).addTimer(d.minPressDuration, 0, false, [p, g](CPU::Cpu& c) {
-                Ctx cx{*p, c, p->mem()};
-                GestureData& gd = GD(cx, g);
-                if (gd.state == Possible && !gd.touches.empty()) setState(cx, g, Began);
-                rt(cx).release(c, g);
-            });
+            waitForPress(x, g);
         }
         return;
     }

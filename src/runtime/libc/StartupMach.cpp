@@ -81,7 +81,7 @@ int32_t message(Ctx& x, GuestPtr buffer, uint32_t options, uint32_t sendSize, ui
         ipc.cv.notify_all();
     }
     if (!(options & 2)) return 0;
-    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
+    const auto end = GuestClock::now() + std::chrono::milliseconds(timeout);
     for (;;) {
         auto it = ipc.receive.find(receiveName);
         if (it == ipc.receive.end()) return 0x10004002;
@@ -101,8 +101,8 @@ int32_t message(Ctx& x, GuestPtr buffer, uint32_t options, uint32_t sendSize, ui
             it->second.pop_front(); return 0;
         }
         if (x.proc.stopping()) return 0x10004005;
-        if ((options & 0x100) && std::chrono::steady_clock::now() >= end) return 0x10004003;
-        ipc.cv.wait_for(lock, std::chrono::milliseconds(10));
+        if ((options & 0x100) && GuestClock::now() >= end) return 0x10004003;
+        ipc.cv.wait_for(lock, options & 0x100 ? GuestClock::until(end, std::chrono::milliseconds(10)) : std::chrono::milliseconds(10));
     }
 }
 // Exception handlers are stored per thread and for the task. A guest memory fault
@@ -303,7 +303,7 @@ int32_t clockGetTime(Ctx& x, uint32_t clock, GuestPtr out) {
     if (!range(x, out, 8, Memory::kProtWrite)) return 1;
     int64_t ns;
     if (clock == kClockPortBase + 1) ns = x.proc.wallNowNs();
-    else ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    else ns = GuestClock::nowNs();
     x.mem.write<uint32_t>(out, uint32_t(ns / 1000000000));
     x.mem.write<int32_t>(out + 4, int32_t(ns % 1000000000));
     return 0;

@@ -122,6 +122,32 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["date-today"].waitForNonExistence(timeout: 5))
     }
 
+    // MARK: The play diary
+
+    /// The made-up diary: 4 h 12 min on five visits, three days in a row up to yesterday.
+    func testThePlayDiary() {
+        XCTAssertTrue(app.buttons["library-diary"].waitForExistence(timeout: 15))
+        app.buttons["library-diary"].tap()
+        XCTAssertTrue(anything("4 h 12 min").waitForExistence(timeout: 5))
+        XCTAssertTrue(anything("in the last 7 days").exists)
+        let streak = anything("Days in a row")
+        XCTAssertTrue(streak.exists)
+        shot("Play diary")
+        let racer = app.descendants(matching: .any)["diary-game-test.hydrogenvm.skyracer"].firstMatch
+        scroll(to: racer)
+        XCTAssertTrue(racer.label.contains("3 h 21 min"), racer.label)
+        let year = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'diary-year-'")).firstMatch
+        scroll(to: year)
+        shot("Play diary, further down")
+        year.tap()
+        XCTAssertTrue(app.buttons["year-share"].waitForExistence(timeout: 5))
+        shot("The year in games")
+        back()
+        back()
+        openGame("Sky Racer")
+        XCTAssertTrue(anything("Played 3 h 21 min").waitForExistence(timeout: 5))
+    }
+
     // MARK: Looks, the museum, the workshop, remixes
 
     func testLooks() {
@@ -443,6 +469,28 @@ final class LibraryUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 5))
         shot("Dark Settings")
+        app.tabBars.buttons["Library"].tap()
+        for _ in 0..<3 where !app.buttons["library-diary"].exists { back() }
+        app.buttons["library-diary"].tap()
+        XCTAssertTrue(anything("in the last 7 days").waitForExistence(timeout: 5))
+        shot("Dark play diary")
+        // This test is the last one of all, so the diary can go: first each game, and then what couldn't be read.
+        for game in ["skyracer", "blockquest"] {
+            let row = app.descendants(matching: .any)["diary-game-test.hydrogenvm.\(game)"].firstMatch
+            scroll(to: row)
+            row.swipeLeft()
+            let forget = app.buttons["Forget"].firstMatch
+            if forget.waitForExistence(timeout: 3) { forget.tap() }   // a long swipe does it by itself
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(anything("Nothing here yet").waitForExistence(timeout: 5))
+        let clear = app.buttons["diary-clear"]
+        scroll(to: clear)
+        XCTAssertTrue(clear.exists, "There is still one that can't be read.")
+        clear.tap()
+        XCTAssertTrue(app.alerts["Clear the diary?"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Clear It"].tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5), "Nothing is left to clear.")
     }
 
     // MARK: Helpers

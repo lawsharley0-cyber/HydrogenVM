@@ -7,6 +7,7 @@ struct HarnessAppInfo {
     let version = "1"
     let isAndroid = false
     let hasTabletVersion = false
+    let iconPath: String? = nil
 }
 enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
 enum HVMTouchPhase: Int { case began = 0, moved = 1, ended = 3, cancelled = 4 }
@@ -30,6 +31,11 @@ enum HVMEngine {
                                gles1Emulate: Bool,
                                maxTextureSize: UInt32) -> String? { nil }
     static func fallbackLabel(forId fallbackId: String) -> String? { nil }
+    /// Strong colors take a while, as on a slow phone.
+    static func finishedPicture(_ picture: CGImage, look: String, sharp: Bool, forDisplay shortSide: Int) -> CGImage? {
+        if look == PictureLook.vivid.rawValue { Thread.sleep(forTimeInterval: 5) }
+        return picture
+    }
 }
 
 enum AppIcon {
@@ -41,9 +47,26 @@ enum AppIcon {
 @Observable @MainActor
 final class PlayerProbe {
     static let shared = PlayerProbe()
+    /// Photos on their way out of the app, which lie in the temporary folder for as long: how many now, and how many so far.
+    private(set) var outgoing = "0 of 0"
+    @ObservationIgnored private var outgoingSoFar = Set<String>()
+    func watchOutgoing() async {
+        while !Task.isCancelled {
+            let now = ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? []).filter { $0.hasPrefix("Outgoing-") }
+            outgoingSoFar.formUnion(now)
+            let text = "\(now.count) of \(outgoingSoFar.count)"
+            if text != outgoing { outgoing = text }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
     var touch = "none"
     var lifecycle = "active"
     var volume: Float = 1
+    /// One after the other.
+    var speeds = [1.0]
+    /// The helping finger is number 11: how often it came down, and where.
+    var helps = 0
+    var helpedAt = "none"
     var stopCount = 0
     var lastOrientation = 1
     var maximumTouches = 0
@@ -132,10 +155,15 @@ final class HVMSession {
     var musicLevel: Float = 1
     var effectLevel: Float = 1
     var otherMusicPlays = false
+    var speed = 1.0 { didSet { if speed != oldValue { PlayerProbe.shared.speeds.append(speed) } } }
+    var currentSpeed: Double { speed }
     let diagnostics: [String: NSNumber] = [:]
     func keepNextFrame() {}
-    /// Without a graphics chip the picture is what UIKit drew.
-    func newStillPicture(withOverlay overlay: CGImage?, longSide: Int) -> CGImage? { overlay }
+    /// Without a graphics chip the picture is what UIKit drew. PLAYER_TURNS_IN_PHOTO=1: the game turns on its side just then.
+    func newStillPicture(withOverlay overlay: CGImage?, orientation: Int, longSide: Int) -> CGImage? {
+        if longSide > 1000, ProcessInfo.processInfo.environment["PLAYER_TURNS_IN_PHOTO"] == "1" { interfaceOrientation = 3 }
+        return overlay
+    }
     private(set) var submittedPhotos: [(id: UInt64, data: Data?)] = []
     var screenSize = CGSize(width: 320, height: 480)
     var interfaceOrientation = 1
@@ -195,6 +223,10 @@ final class HVMSession {
     func touch(_ phase: HVMTouchPhase, x: Float, y: Float, finger: UInt) {
         if phase == .began { activeFingers.insert(finger) }
         PlayerProbe.shared.maximumTouches = max(PlayerProbe.shared.maximumTouches, activeFingers.count)
+        if finger == HelpingFinger.index {
+            if phase == .began { PlayerProbe.shared.helps += 1 }
+            PlayerProbe.shared.helpedAt = "\(phase.rawValue):\(Int(x.rounded())),\(Int(y.rounded()))"
+        }
         if phase == .moved { PlayerProbe.shared.movedFingers.insert(finger) }
         if phase == .ended { PlayerProbe.shared.endedFingers.insert(finger) }
         if phase == .cancelled { PlayerProbe.shared.cancellations += 1 }
@@ -246,9 +278,13 @@ struct PlayerHarness: View {
                     Text(PlayerProbe.shared.touch).accessibilityIdentifier("probe-touch")
                     Text(PlayerProbe.shared.lifecycle).accessibilityIdentifier("probe-lifecycle")
                     Text(verbatim: String(PlayerProbe.shared.volume)).accessibilityIdentifier("probe-volume")
+                    Text(verbatim: PlayerProbe.shared.speeds.map { String(format: "%g", $0) }.joined(separator: " ")).accessibilityIdentifier("probe-speeds")
+                    Text("\(PlayerProbe.shared.helps)").accessibilityIdentifier("probe-helps")
+                    Text(PlayerProbe.shared.helpedAt).accessibilityIdentifier("probe-helped-at")
                     Text("\(PlayerProbe.shared.maximumTouches)").accessibilityIdentifier("probe-max-touches")
                     Text("\(PlayerProbe.shared.cancellations)").accessibilityIdentifier("probe-cancellations")
                     Text(PlayerProbe.shared.frameDelivered ? "ready" : "waiting").accessibilityIdentifier("probe-frame")
+                    Text(PlayerProbe.shared.outgoing).accessibilityIdentifier("probe-outgoing")
                     Text("\(PlayerOverlay.gestureHoldSeconds)").accessibilityIdentifier("probe-hold-seconds")
                     Text("\(PlayerProbe.shared.movedFingers.count)").accessibilityIdentifier("probe-moved-fingers")
                     Text("\(PlayerProbe.shared.endedFingers.count)").accessibilityIdentifier("probe-ended-fingers")
@@ -276,6 +312,7 @@ struct PlayerHarness: View {
                 .font(.system(size: 9))
                 .foregroundStyle(.white)
                 .padding(.bottom, 20)
+                .task { await PlayerProbe.shared.watchOutgoing() }
             }
     }
 }

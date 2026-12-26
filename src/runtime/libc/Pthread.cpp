@@ -213,7 +213,8 @@ int condWait(Ctx& x, GuestPtr cv, GuestPtr mu, int64_t deadlineNs) {
         BlockedScope blocked(x.proc, deadlineNs ? "pthread_cond_timedwait" : "pthread_cond_wait", cv);
         while (!waiter->signaled) {
             if (x.proc.stopping() || cancelPending(x)) { result = -1; break; }
-            waiter->cv.wait_for(lk, 50ms);
+            // Not a moment longer than the game asked for: some pace a thread with a wait of a few milliseconds.
+            waiter->cv.wait_for(lk, deadlineNs ? GuestClock::until(std::chrono::nanoseconds(deadlineNs - x.proc.wallNowNs()), 50ms) : 50ms);
             if (x.proc.stopping() || cancelPending(x)) { result = -1; break; }
             if (waiter->signaled) break;
             if (x.cpu.async_pending.load(std::memory_order_acquire)) {   // signal handlers run while waiting

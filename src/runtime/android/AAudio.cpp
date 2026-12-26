@@ -80,7 +80,7 @@ struct Stream {
     int32_t framesPerCallback = 256;
     std::atomic<bool> pumpActive{false};
     bool pumpSpawned = false;
-    std::chrono::steady_clock::time_point startTime{};
+    GuestClock::time_point startTime{};
 };
 
 struct AAState {
@@ -276,7 +276,7 @@ int32_t st_requestStart(Ctx& x, GuestPtr h) {
     auto st = getStream(x, h);
     if (!st) return kErrIllegalArg;
     st->state = kStateStarted;
-    st->startTime = std::chrono::steady_clock::now();
+    st->startTime = GuestClock::now();
     x.proc.mixer().setPaused(st->voice, false);
     if (st->dataCallback && !st->pumpSpawned) {
         st->pumpActive.store(true);
@@ -339,7 +339,7 @@ int32_t st_write(Ctx& x, GuestPtr h, GuestPtr buffer, int32_t numFrames, int64_t
     st->framesWritten += numFrames;
     if (st->state == kStateStarted) {
         for (;;) {
-            const double played = std::chrono::duration<double>(std::chrono::steady_clock::now() - st->startTime).count();
+            const double played = std::chrono::duration<double>(GuestClock::now() - st->startTime).count();
             if (double(st->framesWritten) / st->sampleRate <= played + 0.1 || x.proc.stopping()) break;
             std::this_thread::sleep_for(5ms);
         }
@@ -377,9 +377,7 @@ int32_t st_getTimestamp(Ctx& x, GuestPtr h, int32_t, GuestPtr framePos, GuestPtr
     if (!st) return kErrIllegalArg;
     if (framePos) x.mem.write<int64_t>(framePos, st->framesWritten);
     if (timeNs) {
-        const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-        x.mem.write<int64_t>(timeNs, ns);
+        x.mem.write<int64_t>(timeNs, GuestClock::nowNs());
     }
     return kOk;
 }

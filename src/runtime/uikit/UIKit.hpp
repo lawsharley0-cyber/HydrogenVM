@@ -173,6 +173,7 @@ struct UIState {
     double lastFrame = 0;
     uint64_t frames = 0;
     bool needsComposite = true;
+    std::chrono::steady_clock::time_point lastComposite{};
     bool launched = false;
     // The main nib's "Visible at Launch" windows: iOS shows them after didFinishLaunching
     // returns, not while the nib loads (Osmos drew from layoutSubviews before its launch code ran).
@@ -186,7 +187,7 @@ struct UIState {
     struct TouchRec { id touch; id view; uint32_t hostId; };
     std::vector<TouchRec> activeTouches;
     std::mutex inputMu;
-    struct HostTouch { int phase; float x, y; uint32_t id; double time; };
+    struct HostTouch { int phase; float x, y; uint32_t id; double time, phoneTime; };   // time: as the game sees it
     std::deque<HostTouch> pendingTouches;
     // accelerometer
     float accel[3] = {0, 0, -1};

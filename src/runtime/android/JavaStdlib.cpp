@@ -323,7 +323,7 @@ void registerJavaStdlib(Jni& j) {
     });
     j.method(kLS, "parkNanos", "(Ljava/lang/Object;J)V", [](Jni&, Ctx&, jobject, const auto& a) {
         const int64_t ns = int64_t(a[1]);
-        if (ns > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(std::min<int64_t>(ns, 10000000LL)));
+        if (ns > 0) std::this_thread::sleep_for(GuestClock::until(std::chrono::nanoseconds(ns), std::chrono::milliseconds(10)));   // it may return early
         return JValue(0);
     });
     j.method(kLS, "unpark", "(Ljava/lang/Thread;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -440,7 +440,7 @@ void registerJavaStdlib(Jni& j) {
     // For native code that asks Java; interpreted Java has its own (dex/CoreLang.cpp).
     j.method("java/lang/System", "currentTimeMillis", "()J", [nowMs](Jni&, Ctx&, jobject, const auto&) { return JValue(nowMs()); });
     j.method("java/lang/System", "nanoTime", "()J", [](Jni&, Ctx&, jobject, const auto&) {
-        return JValue(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        return JValue(GuestClock::nowNs());
     });
     j.method(kDate, "<init>", "()V", [nowMs](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);

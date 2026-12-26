@@ -25,3 +25,10 @@ struct PlayerOverlay {
     /// Minimizing the controls puts the overlay away again when the setting is off.
     mutating func minimize() { summoned = false }
 }
+
+/// The pages of the in-game controls.
+enum PlayerPage: String, CaseIterable, Identifiable {
+    case play, picture, sound, more
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}

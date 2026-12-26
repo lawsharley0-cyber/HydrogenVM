@@ -71,6 +71,7 @@ int hvmRunMain(int argc, char** argv) {
     Runtime::Finish finish;
     bool quiet = false;
     double runFor = 0;
+    std::optional<double> speed;
     bool timedStop = false;   // --run-for elapsed while the app was still running: not a failure
     bool graceful = false;    // end --run-for with requestGracefulStop (save, then stop) instead of a hard stop
     int launches = 1;         // run the app this many times in one host process (like reopening it in the iOS app)
@@ -174,7 +175,7 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--phone-memory") && i + 1 < argc) { phone = true; phoneMemoryMB = std::max(64, std::atoi(argv[++i])); }
         else if (!std::strcmp(argv[i], "--unlock-fps")) cfg.unlockFrameRate = true;
         // The player's choices on a game's page: --date 2011-12-24[T18:00], --language de, --ipad, --vibration,
-        // --trophies <file>.
+        // --trophies <file>, --speed 0.5 or --speed 2.
         else if (!std::strcmp(argv[i], "--date") && i + 1 < argc) {
             const auto away = Runtime::secondsToDay(argv[++i], int64_t(std::time(nullptr)));
             if (!away) { std::fprintf(stderr, "--date requires a day such as 2011-12-24 or 2011-12-24T18:00, not \"%s\"\n", argv[i]); return 2; }
@@ -182,6 +183,12 @@ int hvmRunMain(int argc, char** argv) {
         }
         else if (!std::strcmp(argv[i], "--language") && i + 1 < argc) cfg.language = argv[++i];
         else if (!std::strcmp(argv[i], "--ipad")) cfg.tabletVersion = true;
+        else if (!std::strcmp(argv[i], "--speed")) {
+            const char* const number = i + 1 < argc ? argv[++i] : "";
+            const auto given = Runtime::speedFrom(number);
+            if (!given) { std::fprintf(stderr, "--speed requires a number above 0 such as 0.5 or 2, not \"%s\"\n", number); return 2; }
+            speed = given;
+        }
         else if (!std::strcmp(argv[i], "--trophies") && i + 1 < argc) {
             cfg.trophyFile = argv[++i];
             cfg.trophyNews = [](const Runtime::TrophyNews& n) {
@@ -210,6 +217,7 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--quiet")) quiet = true;
         else if (!std::strcmp(argv[i], "--")) { for (++i; i < argc; ++i) cfg.extraArgs.push_back(argv[i]); }
     }
+    if (speed && !cfg.replayPath.empty()) { std::fprintf(stderr, "--speed doesn't go with --replay, which has the speed of the recording\n"); return 2; }
     if (cfg.internetAccess) {
         // Old game TLS in, modern TLS out (TlsBridge.hpp). HVM_TLS_BRIDGE_NOVERIFY=1 accepts a
         // local test server's self-signed certificate.
@@ -235,7 +243,7 @@ int hvmRunMain(int argc, char** argv) {
         // iOS can move an app's data container to a new path (reinstalls, updates): reach the
         // home through a fresh alias each run and drop the old ones, so anything that stored an
         // absolute path from an earlier run points nowhere, as it would on the phone.
-        const fs::path real = fs::weakly_canonical(home.empty() ? fs::temp_directory_path() / "hvm-apps" : fs::path(home));
+        const fs::path real = fs::weakly_canonical(fs::absolute(home.empty() ? fs::temp_directory_path() / "hvm-apps" : fs::path(home)));   // a link to a relative path would lead nowhere
         std::error_code ec;
         fs::create_directories(real, ec);
         const fs::path aliases = fs::temp_directory_path() / "hvm-phone-containers";
@@ -348,6 +356,7 @@ int hvmRunMain(int argc, char** argv) {
         const auto wallStart = std::chrono::steady_clock::now();
         EntryTrace entryTrace;
         Runtime::Process proc(cfg);
+        if (speed) proc.setSpeed(*speed);
         struct FrameProcessScope {
             std::atomic<Runtime::Process*>& slot;
             ~FrameProcessScope() { slot.store(nullptr,std::memory_order_release); }

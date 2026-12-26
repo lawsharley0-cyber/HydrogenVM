@@ -377,6 +377,7 @@ uint32_t e_swapBuffers(Ctx& x, uint32_t, uint32_t surface) {
         if (!it->second.window || !it->second.hasDrawable) return ok();
         g = &it->second.g;
     }
+    x.proc.noteShown();
     present(x.proc, x.cpu, *g, surfaceFor(x.proc));
     return ok();
 }

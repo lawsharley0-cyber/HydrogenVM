@@ -1,6 +1,6 @@
 # Ideas for player features
 
-Written 2026-12-21, brought up to date 2026-12-25. What other emulators offer their players, what HydrogenVM has, and
+Written 2026-12-21, brought up to date 2026-12-26. What other emulators offer their players, what HydrogenVM has, and
 what comes next. Efforts are estimates. "Checked" means the code was read, not that the feature was tried. **Nothing
 that was built since 2026-12-22 has been tried on a phone yet.**
 
@@ -8,12 +8,13 @@ that was built since 2026-12-22 has been tried on a phone yet.**
 
 - **Picture:** Higher resolution (up to 3x), Sharper 2D, looks, Fill the screen, Unlock frame rate, Old phone look, and
   "Enhance for me", which finds the best of them.
-- **Playing:** game controllers and a placeable on-screen controller, vibration, music and effects apart, "Save that!".
+- **Playing:** slow motion and fast forward, a helping finger, game controllers and a placeable on-screen controller,
+  vibration, music and effects apart, "Save that!", photo mode.
 - **What the game sees:** its day (Time machine), its language, the iPad version it may bring.
 - **Saves:** a save for each player, backups by hand and automatic ones, with a picture; swapping saves; a folder that
   gets a copy of every backup; an editor with a value scanner.
 - **Making things:** the game museum, the mod workshop and Remix.
-- **More:** mods, trophies and scores, Home Screen icons, a per-game internet switch, stand-ins for some closed game
+- **More:** the play diary, mods, trophies and scores, Home Screen icons, a per-game internet switch, stand-ins for some closed game
   servers, and Test All Games. Quick save has engine code (E4) but no button.
 
 ## Built on 2026-12-25
@@ -56,6 +57,32 @@ game they were made with. A mod with anything of the game's in it can't: a new f
 and a swapped sound is the game's (`Mod.gamesOwn`). Next step: share only the changed figure, and put it on the friend's own
 sheet. The app hosts nothing.
 
+## Round 3: beside other emulators
+
+The owner asked on 2026-12-26 to keep going and to compare with other emulators. What they are liked for, and where
+HydrogenVM stood before this round:
+
+| What players like | Who has it | Here |
+|---|---|---|
+| Fast forward, slow motion, a speed for each game | Delta (up to 8x), PPSSPP, RetroArch, Dolphin | **built** (21) |
+| A button that stays down, or fires fast | Delta's Hold Button, "turbo" in most others | **built** (22) |
+| Pictures of the game | A screenshot in all of them; a photo mode only in the games of today | **built** (23) |
+| How long was it played | Steam and consoles; few emulators | **built** (24) |
+| Backups made by themselves, swapping saves | Delta | in the app since round 1 |
+| Shaders, texture packs, mods | Dolphin, PPSSPP, RetroArch | looks, Sharper 2D, mods and the workshop; packs for games with one big file are still open |
+| Save states, rewind | Nearly all | **open**, and the most asked for. See quick save below |
+| Playing together | Dolphin and RetroArch over the internet, PPSSPP and touchHLE nearby | **open**, idea 10 |
+| On the TV | Delta, over AirPlay | **open**, idea 9 |
+| Cheats | Nearly all | the value scanner in Files & Saves changes a save; a running game can't be changed yet |
+| Achievements by the community | RetroAchievements in Delta, Dolphin, PPSSPP, RetroArch | not for these systems; the trophy room keeps the games' own |
+
+| # | What | How it works, and its limits |
+|---|---|---|
+| 21 | **Slow motion and fast forward** | A quarter, half, twice and four times the speed. Everything in a game that reads the time or waits goes by one clock (`GuestClock.hpp`), so games, films, sounds and timers stay together; sounds get lower and higher with it. Fast forward goes no faster than the phone can run the game: it would skip instead (`SpeedGovernor`). A paused game, and one that starts, is at normal speed. A recording keeps every change of speed. A game that asks a server for the time notices |
+| 22 | **A helping finger** | Holds one spot, or taps it ten times a second; the spot and the button's place are kept for each game (`PlayerTools.swift`). The game sees a finger like any other, so it does nothing in games that take a single one while the player's own is down |
+| 23 | **Photo mode** | The picture is from the moment the controls were opened, as a paused game draws no new one. Looks, zoom, four shapes, two papers with a title (`PhotoPage.swift`); to Photos or to a friend. The camera can't be moved inside a 3D game: every game would need its own way |
+| 24 | **Play diary** | The week, days in a row, the time for each game, and the year as a picture (`PlayDiary.swift`). A file on this phone, which the app sends nowhere, with a switch. It starts empty: nothing kept the time before |
+
 ## Open ideas
 
 | # | Idea | What the player gets | Size |
@@ -80,7 +107,7 @@ sheet. The app hosts nothing.
 | 1 | **Automatic save backups** (built) | A session starts with a copy of the save if it changed; the last five are in Files & Saves | done | Delta makes backup save states by itself |
 | 2 | **Mod loader** (first version built) | Add a `.zip`, switch it on, play; the original game and save stay as they were | steps 4 and 5 below are left | Dolphin (Riivolution) |
 | 3 | **Mod maker's export** | "Copy this game's pictures and sounds to Files" to edit and re-import | 2 days, after 2 | PPSSPP saves textures while you play |
-| 4 | **Speed control** | Slow motion for hard parts, fast forward for grinding | about 1 week | Most emulators |
+| 4 | **Speed control** (built) | Slow motion for hard parts, fast forward for grinding | done, see 21 | Most emulators |
 | 5 | **Texture packs** | Sharper pictures even for games that pack their art into one big file | 1–2 weeks | Dolphin, PPSSPP |
 | 6 | **Sharing small files** | Send a friend your controller layout, a mod, or settings that make a game work | 2–3 days | Delta's controller skins |
 | 7 | **Quick save and resume** | Stop anywhere and continue exactly there | 2–3 weeks (card E4) | Nearly every emulator |
@@ -197,9 +224,10 @@ it off brings back the original, and the original save is byte-for-byte unchange
   warns about what goes wrong: a fast fingerprint can hit the wrong picture, sprite sheets and fonts drawn
   letter by letter keep changing theirs, and plain PNGs use a lot of memory. So: a strong fingerprint from
   day one, and compressed textures (ASTC) for big packs.
-- **Speed control.** The engine reads the time in about 25 files (checked). They have to go through one
-  clock first; that is most of the work, and it also helps record and replay. Sound is muted or pitched
-  while the speed is not 1x.
+- **Quick save.** `src/core/cpu/QuickSave.*` keeps a game's memory and registers. What is missing is everything that
+  HydrogenVM keeps for the game: open files, threads that wait, sounds, and what the graphics chip holds. The one
+  clock of round 3 is a step towards it: every time that a game can read comes from there, so there is one place that has
+  to stand still (a paused game's clock still goes on).
 - **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches (but not
   an Android game's memory card, which is kept in the same folder), recordings and Android game data, keeps the
   last five, and never removes a backup the player made or renamed. Restoring one leaves alone whatever it
@@ -210,6 +238,12 @@ it off brings back the original, and the original save is byte-for-byte unchange
   Bringing back the ones the games already have is number 3 of the ten more ideas.
 
 ## Sources
+
+For the comparison (read on 2026-12-26): [Delta](https://apps.apple.com/us/app/delta-game-emulator/id1048524688),
+[PPSSPP 1.20](https://www.ppsspp.org/blog/1-20-release-announcement/),
+[touchHLE's releases](https://github.com/touchHLE/touchHLE/releases),
+[RetroArch](https://en.wikipedia.org/wiki/RetroArch) and
+[Dolphin on Android](https://www.notebookcheck.net/Dolphin-Emulator-Android-update-adds-cross-platform-netplay-and-improved-rumble-amid-AI-attacks.1407268.0.html).
 
 - [Riivolution patch format](https://riivolution.github.io/wiki/Patch_Format): games, options, patches, save redirection
 - [Dolphin progress report, September and October 2021](https://dolphin-emu.org/blog/6B) and

@@ -39,7 +39,7 @@ int32_t futex(Process& p, uint32_t addr, uint32_t op, uint32_t val, uint32_t tim
         case 0: case 9: {             // FUTEX_WAIT, FUTEX_WAIT_BITSET
             std::unique_lock<std::mutex> lk(f.mu);
             if (p.mem().read<uint32_t>(addr) != val) return -kEAGAIN;
-            using clock = std::chrono::steady_clock;
+            using clock = GuestClock;
             const bool timed = timeout != 0;
             clock::time_point due = clock::time_point::max();
             if (timed) {
@@ -71,7 +71,7 @@ int32_t futex(Process& p, uint32_t addr, uint32_t op, uint32_t val, uint32_t tim
                 if (p.stopping()) throw ProcessExit(0, "stopping");
                 if (timed && clock::now() >= due) return -kETIMEDOUT;
                 if (p.currentThread().cpu.async_pending.load(std::memory_order_acquire)) return -4;   // EINTR: the handler runs on return
-                f.cv.wait_for(lk, std::chrono::milliseconds(20));
+                f.cv.wait_for(lk, clock::until(due, std::chrono::milliseconds(20)));
             }
         }
         case 1: case 10: {            // FUTEX_WAKE, FUTEX_WAKE_BITSET

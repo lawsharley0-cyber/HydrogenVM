@@ -685,11 +685,13 @@ int32_t semTake(Ctx& x, GuestPtr s, int64_t deadlineNs) {
     if (!ss.count[s] && deadlineNs >= 0) {
         BlockedScope blocked(x.proc, "sem_wait", s);
         while (!ss.count[s]) {
+            std::chrono::nanoseconds wait = 20ms;
             if (deadlineNs > 0) {
                 const int64_t now = x.proc.wallNowNs();
                 if (now >= deadlineNs) break;
+                wait = GuestClock::until(std::chrono::nanoseconds(deadlineNs - now), wait);
             }
-            ss.cv.wait_for(lk, 20ms);
+            ss.cv.wait_for(lk, wait);
             if (x.proc.stopping()) throw ProcessExit(0, "stopping");
             if (x.cpu.async_pending.load(std::memory_order_acquire)) {   // a signal: its handler runs here
                 lk.unlock();

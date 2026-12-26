@@ -89,7 +89,7 @@ final class ClipRecorder {
         state = .saving
         Task {
             var trouble: String?
-            do { try await Self.addToPhotos(clip) } catch { trouble = error.localizedDescription }
+            do { try await PhotosApp.add(clip, as: .video) } catch { trouble = error.localizedDescription }
             try? FileManager.default.removeItem(at: clip)
             if let trouble { RunModel.console("[clip] \(trouble)") }
             guard wanted == shown else { return }
@@ -97,16 +97,20 @@ final class ClipRecorder {
         }
     }
 
+}
+
+/// Adds to the Photos app, and can see nothing in it. iOS asks the player the first time.
+enum PhotosApp {
     private enum Trouble: LocalizedError {
         case notAllowed
         var errorDescription: String? { "HydrogenVM may not add to Photos. Allow it in the iPhone's Settings, under Apps." }
     }
 
-    private nonisolated static func addToPhotos(_ clip: URL) async throws {
+    static func add(_ file: URL, as kind: PHAssetResourceType) async throws {
         let answer = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard answer == .authorized || answer == .limited else { throw Trouble.notAllowed }
         try await PHPhotoLibrary.shared().performChanges {
-            PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: clip, options: nil)
+            PHAssetCreationRequest.forAsset().addResource(with: kind, fileURL: file, options: nil)
         }
     }
 }

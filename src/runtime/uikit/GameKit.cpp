@@ -102,7 +102,7 @@ void signIn(Ctx& x, uint32_t block, int before) {
     });
 }
 
-// The game's clock may show another date ("Time machine").
+// The game's clock may show another date ("Time machine"), or be ahead or behind (slow motion, fast forward).
 id gameDate(Ctx& x, double real) { return real ? Foundation::makeDate(x, real + double(guestWallShiftNs()) / 1e9) : 0; }
 std::string grouped(int64_t value) {   // 12,300, as the US phone that games see writes it
     std::string s = std::to_string(value);

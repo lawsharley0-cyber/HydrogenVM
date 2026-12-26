@@ -60,7 +60,7 @@ struct Track {
     uint32_t voice = 0;
     int rate = 44100, channels = 2;
     bool playing = false;
-    std::chrono::steady_clock::time_point start{};
+    GuestClock::time_point start{};
     uint64_t framesWritten = 0;
 };
 
@@ -335,7 +335,7 @@ void registerJavaClasses(Jni& j) {
     j.method(kAT, "play", "()V", [track](Jni& j, Ctx& x, jobject self, const auto&) {
         if (auto t = track(j, self)) {
             x.proc.mixer().setPaused(t->voice, false);
-            if (!t->playing) { t->playing = true; t->start = std::chrono::steady_clock::now(); t->framesWritten = 0; }
+            if (!t->playing) { t->playing = true; t->start = GuestClock::now(); t->framesWritten = 0; }
         }
         return JValue(0);
     });
@@ -380,7 +380,7 @@ void registerJavaClasses(Jni& j) {
         // ~100 ms ahead of the time it has been playing.
         if (t->playing) {
             for (;;) {
-                const double played = std::chrono::duration<double>(std::chrono::steady_clock::now() - t->start).count();
+                const double played = std::chrono::duration<double>(GuestClock::now() - t->start).count();
                 if (double(t->framesWritten) / t->rate <= played + 0.1 || x.proc.stopping()) break;
                 std::this_thread::sleep_for(5ms);
             }
@@ -1115,6 +1115,7 @@ struct Sdl12Driver final : Driver {
         const std::string rCls = pkg + "/DemoRenderer", aCls = pkg + "/AudioThread", vCls = pkg + "/DemoGLSurfaceView";
         for (const std::string& c : {rCls, aCls, vCls, pkg + "/MainActivity", pkg + "/Settings"}) j.quietClasses.insert(c);
         j.method(rCls, "swapBuffers", "()I", [](Jni&, Ctx& tx, jobject, const auto&) {
+            tx.proc.noteShown();   // the game's own loop: frame() never comes back
             if (GlSurface* g = currentSurface()) present(tx.proc, tx.cpu, *g, surfaceFor(tx.proc));
             return JValue(tx.proc.stopping() ? 0 : 1);
         });
@@ -1737,7 +1738,7 @@ int runActivity(Process& p, CPU::Cpu& c) {
     std::set<uint32_t> down;
     std::map<uint32_t, uint32_t> pointers;   // host finger id -> Android pointer id
 
-    using clock = std::chrono::steady_clock;
+    using clock = GuestClock;
     auto next = clock::now();
     bool paused = false;
     // A native engine can take pause, resume and close from here on; closed any earlier, it is
@@ -1791,6 +1792,7 @@ int runActivity(Process& p, CPU::Cpu& c) {
                 pointers.erase(e.id);
             }
         }
+        p.noteTick();
         driver->frame(x);
         if (!driver->ownsGl()) {
             p.perf().gameSwaps++;   // engines that swap themselves count in eglSwapBuffers
@@ -1801,9 +1803,8 @@ int runActivity(Process& p, CPU::Cpu& c) {
             break;
         }
         next += std::chrono::microseconds(16667);
-        const auto now = clock::now();
-        if (next > now) std::this_thread::sleep_until(next);
-        else if (now - next > 100ms) next = now;
+        if (const auto now = clock::now(); now - next > 100ms) next = now;
+        clock::sleepUntil(next, [&] { return stopActivity() || p.backgroundRequested(); }, 20ms);
     }
     // Closing: onPause is where Android games save. Saying the request arrived gives a slow save
     // more time before the watchdog in requestGracefulStop() stops it.

@@ -170,7 +170,7 @@ bool RunLoop::runOnce(CPU::Cpu& c, double maxWait, const std::string& mode) {
             if (!frameHooks.empty()) nextDeadline = std::min(nextDeadline, nextFrameAt);
         }
         if (queue.empty() && due.empty() && ready.empty() && nextDeadline > t) {
-            cv.wait_for(lk, std::chrono::duration<double>(std::min(nextDeadline - t, 0.05)));
+            cv.wait_for(lk, std::chrono::duration<double>(std::min((nextDeadline - t) / GuestClock::speed(), 0.05)));
             if (!term) {
                 if (queue.empty()) {
                     t = now();
@@ -945,10 +945,10 @@ id th_description(Ctx& x, id self, SEL) {
 bool th_isMain(Ctx& x, id self, SEL) { ThreadData* d = rt(x).hostIf<ThreadData>(self); return d && d->t == &x.proc.mainThread(); }
 bool th_isMultiThreaded(Ctx&, id, SEL) { return true; }
 void th_sleepFor(Ctx& x, id, SEL, double s) {
-    const auto end = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(std::max(0.0, s)));
-    while (std::chrono::steady_clock::now() < end) {
+    const auto end = GuestClock::now() + std::chrono::duration_cast<GuestClock::duration>(std::chrono::duration<double>(std::max(0.0, s)));
+    while (GuestClock::now() < end) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-        std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(end - std::chrono::steady_clock::now(), std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(50))));
+        std::this_thread::sleep_for(GuestClock::until(end, std::chrono::milliseconds(50)));
     }
 }
 void th_sleepUntil(Ctx& x, id self, SEL s, id date) { th_sleepFor(x, self, s, dateValue(x, date) - now()); }

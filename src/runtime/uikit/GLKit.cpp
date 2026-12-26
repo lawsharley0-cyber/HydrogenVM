@@ -50,7 +50,7 @@ struct ControllerGL : ObjC::HostObject {
 ControllerGL& CG_(Ctx& x, id self) { return rt(x).host<ControllerGL>(self); }
 
 double nowSeconds() {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    return GuestClock::seconds();
 }
 
 // The current context's API picks core (ES 2) or OES (ES 1) framebuffer entry points.

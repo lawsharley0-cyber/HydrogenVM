@@ -426,6 +426,7 @@ namespace {
 struct SessionCore {
     std::mutex mu;
     std::shared_ptr<RT::Process> proc;
+    double speed = 1;                     // slow motion and fast forward; guarded by mu
     std::atomic<bool> ready{false};       // load() finished: input handlers are installed
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> framePending{false};
@@ -982,6 +983,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             {
                 std::lock_guard<std::mutex> lk(core->mu);
                 core->proc = proc;
+                if (core->speed != 1) proc->setSpeed(core->speed);
             }
             RT::UIKit::setTextInputObserver(*proc, [weakSelf](const RT::UIKit::TextInputRequest &q) {
                 HVMTextInputRequest *req = [[HVMTextInputRequest alloc] initWithRequest:q];
@@ -1215,6 +1217,20 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     _effectLevel = _core->effectLevel = std::clamp(value, 0.0f, 1.0f);
     applyLevels(_core);
 }
+- (double)speed {
+    std::lock_guard<std::mutex> lk(_core->mu);
+    return _core->speed;
+}
+- (void)setSpeed:(double)value {
+    if (!(value > 0)) return;
+    std::lock_guard<std::mutex> lk(_core->mu);
+    _core->speed = value;
+    if (_core->proc) _core->proc->setSpeed(value);
+}
+- (double)currentSpeed {
+    std::lock_guard<std::mutex> lk(_core->mu);
+    return _core->proc ? RT::GuestClock::speed() : 1;
+}
 - (BOOL)otherMusicPlays { return _core->otherMusic; }
 
 - (void)keepNextFrame {
@@ -1223,7 +1239,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     if (p && _core->ready) RT::HostGL::keepNextFrame(*p);
 }
 
-- (CGImageRef)newStillPictureWithOverlay:(CGImageRef)overlay longSide:(NSInteger)longSide {
+- (CGImageRef)newStillPictureWithOverlay:(CGImageRef)overlay orientation:(NSInteger)orientation longSide:(NSInteger)longSide {
     std::shared_ptr<RT::Process> p;
     { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }
     if (!p || !_core->ready) return nil;
@@ -1240,7 +1256,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         else if (data.length == w * h * 4) over = {int(w), int(h), std::vector<uint8_t>(bytes, bytes + data.length), false};
     }
     const CGSize screen = self.screenSize;
-    RT::Pixels picture = RT::stillPicture(drawn, unit, over, float(screen.width), float(screen.height), int(self.interfaceOrientation), int(longSide));
+    RT::Pixels picture = RT::stillPicture(drawn, unit, over, float(screen.width), float(screen.height), int(orientation), int(longSide));
     if (picture.empty()) return nil;
     return newImage(picture);
 }

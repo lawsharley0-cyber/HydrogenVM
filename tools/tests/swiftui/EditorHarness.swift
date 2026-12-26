@@ -91,6 +91,7 @@ struct HarnessHome: View {
         }
         .onAppear {
             guard !prepared else { return }
+            PlayerTools.forget("com.hvm.player-harness")   // what an earlier walk chose for the made-up game
             prepared = true
             UserDefaults.standard.set("Aspect Fit", forKey: "player.scaleMode")
             PlayerSettings.clearScaleMode(bundleID: "com.hvm.player-harness")

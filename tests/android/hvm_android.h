@@ -77,6 +77,7 @@ int access(const char*, int);
 int open(const char*, int, ...);
 ssize_t read(int, void*, size_t);
 ssize_t write(int, const void*, size_t);
+int clock_gettime(int, timespec_t*);
 int close(int);
 int usleep(unsigned);
 void free(void*);

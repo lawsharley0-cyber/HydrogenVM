@@ -1,11 +1,6 @@
 import AVFoundation
 import SwiftUI
 
-/// A picture that can go from one thread to another: an image never changes.
-struct Still: @unchecked Sendable, Equatable {
-    let image: CGImage
-}
-
 extension Exhibit.Place {
     var art: HVMArtPlace {
         guard let figure else { return HVMArtPlace() }

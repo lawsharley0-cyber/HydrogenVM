@@ -1,4 +1,5 @@
 #include "runtime/Session.hpp"
+#include "runtime/GuestClock.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +31,7 @@ const char* kindName(SessionEvent::Kind k) {
         case SessionEvent::Kind::Accel: return "accel";
         case SessionEvent::Kind::Background: return "background";
         case SessionEvent::Kind::Foreground: return "foreground";
+        case SessionEvent::Kind::Speed: return "speed";
         case SessionEvent::Kind::ClockRead: return "clock";
         case SessionEvent::Kind::FileRead: return "fileread";
         case SessionEvent::Kind::RngSeed: return "rngseed";
@@ -110,8 +112,11 @@ uint64_t Session::fnv1a64(const void* data, size_t len) {
     return h;
 }
 
-int64_t guestWallNowNs() { return hostWallNs() + guestWallShiftNs(); }
-int64_t guestWallShiftNs() { return g_wallOffsetNs.load(std::memory_order_relaxed); }
+int64_t guestWallNowNs() {
+    static GuestClock::Beside date(&hostWallNs);
+    return date.nowNs() + g_wallOffsetNs.load(std::memory_order_relaxed);
+}
+int64_t guestWallShiftNs() { return g_wallOffsetNs.load(std::memory_order_relaxed) + GuestClock::leadNs(); }
 void setGuestWallShiftNs(int64_t shift) { g_wallOffsetNs = shift; }
 std::optional<int64_t> secondsToDay(const std::string& day, int64_t now) {
     const std::time_t at = std::time_t(now);
@@ -269,6 +274,19 @@ std::optional<uint64_t> Session::replayClockRead(const char* clockKind) {
         if (clockEvents_[i].label.empty() && i == clockCursor_) ++clockCursor_;
     }
     return std::nullopt;
+}
+
+uint64_t Session::replayedTime(int64_t ownNs) {
+    if (const auto then = replayClockRead("mach_absolute")) {
+        replayClockAhead_.store(int64_t(*then) - ownNs, std::memory_order_relaxed);
+        return *then;
+    }
+    return uint64_t(ownNs + replayClockAhead_.load(std::memory_order_relaxed));
+}
+int64_t Session::ownTime(uint64_t replayedNs) const {
+    if (replayedNs >= uint64_t(INT64_MAX)) return INT64_MAX;
+    int64_t own = 0;
+    return __builtin_sub_overflow(int64_t(replayedNs), replayClockAhead_.load(std::memory_order_relaxed), &own) ? INT64_MAX : own;
 }
 
 void Session::recordFileRead(const std::string& path, uint64_t offset, const void* data, size_t len, bool inBundle,
@@ -487,6 +505,9 @@ std::string Session::format(const SessionEvent& e) {
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " %s",
                           e.ms, e.swaps, e.hooks, kindName(e.kind));
             return b;
+        case SessionEvent::Kind::Speed:
+            std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " speed %.4f", e.ms, e.swaps, e.hooks, e.x);
+            return b;
         case SessionEvent::Kind::ClockRead:
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " clock %s %" PRIu64,
                           e.ms, e.swaps, e.hooks, escapeToken(e.label).c_str(), e.value);
@@ -539,6 +560,7 @@ bool Session::parse(const std::string& line, SessionEvent& e) {
     if (kind == "accel") { e.kind = SessionEvent::Kind::Accel; return bool(in >> e.x >> e.y >> e.z); }
     if (kind == "background") { e.kind = SessionEvent::Kind::Background; return true; }
     if (kind == "foreground") { e.kind = SessionEvent::Kind::Foreground; return true; }
+    if (kind == "speed") { e.kind = SessionEvent::Kind::Speed; return bool(in >> e.x) && e.x > 0; }
     if (kind == "clock") {
         e.kind = SessionEvent::Kind::ClockRead;
         std::string tok;

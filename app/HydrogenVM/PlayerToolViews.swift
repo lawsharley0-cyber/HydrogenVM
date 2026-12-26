@@ -1,0 +1,116 @@
+import SwiftUI
+
+/// A round button over the game (see ToolButton): tap, hold, or drag it to another place.
+struct FloatingTool<Face: View>: View {
+    let name: String
+    /// What VoiceOver says about it.
+    let value: String
+    let tool: String
+    let bundleID: String
+    let screen: CGSize
+    @Binding var button: ToolButton
+    @ViewBuilder let face: Face
+    @State private var place: ToolPlace
+    @State private var offset = CGSize.zero
+    /// Goes back by itself when the system takes the finger away, and then nothing else says so.
+    @GestureState private var isTouched = false
+
+    init(_ name: String, value: String, tool: String, usual: ToolPlace, bundleID: String, screen: CGSize, button: Binding<ToolButton>, @ViewBuilder face: () -> Face) {
+        self.name = name
+        self.value = value
+        self.tool = tool
+        self.bundleID = bundleID
+        self.screen = screen
+        self.face = face()
+        _button = button
+        _place = State(initialValue: ToolPlace.load(tool, bundleID, usual: usual))
+    }
+
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    var body: some View {
+        let center = place.center(in: screen)
+        face
+            .foregroundStyle(button.isOn ? .black : .white)
+            .frame(width: ToolPlace.size, height: ToolPlace.size)
+            .background(button.isOn ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(Color.black.opacity(0.45)), in: .circle)
+            .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
+            .opacity(button.isOn || isTouched ? 0.95 : 0.7)
+            .scaleEffect(isTouched ? 1.12 : 1)
+            .contentShape(.circle)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($isTouched) { _, touched, _ in touched = true }
+                .onChanged { drag in
+                    button.down(at: now)
+                    button.move(by: drag.translation)
+                    if button.isDragged { offset = drag.translation }
+                }
+                .onEnded { _ in lifted() })
+            .onChange(of: isTouched) { _, touched in
+                if !touched, button.isPressed { lifted() }
+            }
+            .animation(.easeOut(duration: 0.12), value: isTouched)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+            .accessibilityValue(value)
+            .accessibilityHint("Tap to switch it on or off, hold it for a moment only, or drag it somewhere else.")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { button = ToolButton(isOn: !button.isOn) }
+            .accessibilityIdentifier("player-tool-\(tool)")
+            .position(x: center.x + offset.width, y: center.y + offset.height)   // last: from here on it is as large as the screen
+    }
+
+    private func lifted() {
+        if button.isDragged {
+            let center = place.center(in: screen)
+            place = ToolPlace(center: CGPoint(x: center.x + offset.width, y: center.y + offset.height), in: screen)
+            place.save(tool, bundleID)
+        }
+        offset = .zero
+        button.up(at: now)
+    }
+}
+
+/// The spot that the helping finger touches, for as long as it does.
+struct HelpingFingerMark: View {
+    let spot: NormalizedTargetPoint
+    let picture: CGRect
+
+    var body: some View {
+        Circle()
+            .strokeBorder(.yellow.opacity(0.8), lineWidth: 2)
+            .frame(width: 34, height: 34)
+            .shadow(color: .black.opacity(0.5), radius: 1)
+            .position(x: picture.minX + picture.width * spot.u, y: picture.minY + picture.height * spot.v)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Asks for the spot: the next tap on the game is it, and the game gets nothing of that tap.
+struct HelpingFingerSpot: View {
+    let picture: CGRect
+    let choose: (NormalizedTargetPoint?) -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.35)
+                .contentShape(.rect)
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    guard picture.width > 0, picture.height > 0, picture.contains(tap.location) else { return }
+                    choose(NormalizedTargetPoint(u: (tap.location.x - picture.minX) / picture.width, v: (tap.location.y - picture.minY) / picture.height, margin: 0))
+                })
+                .accessibilityIdentifier("player-finger-spot")
+            HStack(spacing: 12) {
+                Image(systemName: "hand.tap.fill").foregroundStyle(.yellow)
+                Text("Tap the spot that the finger should touch.").font(.callout.weight(.semibold)).foregroundStyle(.white)
+                Button("Cancel") { choose(nil) }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .accessibilityIdentifier("player-finger-cancel")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: .capsule)
+            .padding(.top, 60).padding(.horizontal, 16)
+        }
+    }
+}

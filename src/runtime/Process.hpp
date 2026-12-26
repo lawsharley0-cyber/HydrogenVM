@@ -5,6 +5,7 @@
 #include <deque>
 #include "Abi.hpp"
 #include "FrameHistogram.hpp"
+#include "GuestClock.hpp"
 #include "Heap.hpp"
 #include "MissingApi.hpp"
 #include "loader/Languages.hpp"
@@ -623,6 +624,15 @@ public:
     const Session& session() const { return session_; }
     uint64_t entropy() { return session_.entropy(); }
     int64_t wallNowNs() const { return session_.wallNowNs(); }
+    // Slow motion (0.5) and fast forward (2): how fast time goes by for the game (GuestClock.hpp), and with it its music.
+    // From any thread. Fast forward takes back speed where the phone can't keep up. A recording notes how fast the game really
+    // went, and its replay goes by that and by nothing else: false then, unless it comes from there.
+    bool setSpeed(double times, bool fromRecording = false);
+    double wantedSpeed() const { return governor_.wanted(); }
+    void noteTick() { if (governor_.wanted() > 1) noteFrame(true); }     // a turn of a loop that runs at 60 Hz
+    void noteShown() { if (governor_.wanted() > 1) noteFrame(false); }   // the game showed a picture
+    // The processor time used so far, for clock(). Games measure their frames with it, so it goes by the speed too.
+    uint64_t processorMicros();
     uint64_t sessionMs() const;
     uint64_t sessionSwaps() const;
     uint64_t sessionHooks() const;
@@ -763,6 +773,14 @@ private:
     // received and the frames the app asked for that had not arrived yet.
     float micPeak_ = 0;
     uint64_t micReceived_ = 0, micStarved_ = 0;
+    void noteFrame(bool starts);
+    // With speedMu_ held, from choosing a speed until it is in force: an earlier choice never comes after a later one.
+    void applySpeed(double times);
+    void countProcessorTime();
+    SpeedGovernor governor_;
+    std::mutex speedMu_;
+    bool speedUsed_ = false;                        // these three are guarded by speedMu_
+    double processorSeen_ = 0, processorGame_ = 0;  // microseconds: at the last count, and what the game was told by then
     std::chrono::steady_clock::time_point micReported_{};
     mutable std::mutex fileRingMu_;
     mutable std::deque<FileRecord> fileRing_;
