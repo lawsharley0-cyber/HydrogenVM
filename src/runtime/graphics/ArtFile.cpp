@@ -42,6 +42,7 @@ struct Texture {
     std::optional<Plain> plain;      // else a compressed one, by its OpenGL ES number
     uint32_t compressed = 0;
     bool premultiplied = false, smaller = false;   // `smaller`: smaller versions of it follow
+    bool several = false;            // the sides of a cube, or a stack: only the first is read
 };
 
 std::optional<Plain> plainOfVersion3(uint32_t names, uint32_t bits) {
@@ -66,6 +67,7 @@ std::optional<Texture> texture(const uint8_t* d, size_t n) {
         t.smaller = le32(d + 12) > 0;
         const uint32_t kind = le32(d + 16) & 0xFF;
         const bool alpha = le32(d + 16) & 0x8000 || le32(d + 40);
+        t.several = le32(d + 16) & 0x5000 || le32(d + 48) > 1;
         switch (kind) {
             case 0x10: t.plain = k4444; break;
             case 0x11: t.plain = k5551; break;
@@ -85,6 +87,7 @@ std::optional<Texture> texture(const uint8_t* d, size_t n) {
         t.premultiplied = le32(d + 4) & 2;
         t.height = int(std::min(le32(d + 24), 1u << 20)); t.width = int(std::min(le32(d + 28), 1u << 20));
         t.smaller = le32(d + 44) > 1;
+        t.several = le32(d + 32) > 1 || le32(d + 36) > 1 || le32(d + 40) > 1;
         const uint32_t more = le32(d + 48);
         if (more > n - 52) return std::nullopt;
         t.start = 52 + size_t(more);
@@ -210,6 +213,7 @@ std::optional<Size> sizeSaid(const uint8_t* d, size_t n) {
         std::optional<Size> most;
         for (size_t at = 8; at + 20 <= n; at += 12 + size_t(be(at))) {
             if (size_t(be(at)) > n - at) break;
+            if (!std::memcmp(d + at + 4, "IEND", 4)) break;
             if (std::memcmp(d + at + 4, "IHDR", 4)) continue;
             const Size one = size(be(at + 8), be(at + 12));
             most = most ? Size{std::max(most->width, one.width), std::max(most->height, one.height)} : one;
@@ -340,7 +344,7 @@ std::vector<uint8_t> encodeLike(const uint8_t* original, size_t n, const Image& 
         return made.empty() ? made : wrapped(wrap, original, made);
     }
     if (const auto t = texture(original, n)) {
-        if (!t->plain || t->width != picture.width || t->height != picture.height) return {};
+        if (!t->plain || t->several || t->width != picture.width || t->height != picture.height) return {};
         std::vector<uint8_t> out(original, original + n);
         const auto write = [&](size_t at, const Image& image) {
             const Plain& p = *t->plain;

@@ -452,9 +452,10 @@ void shaders(const Check& check) {
         if (y < 60) return x < 40 ? Color{x * 6, y * 4, 255 - x * 6} : x * 2 + y < 150 ? Color{250, 210, 20} : Color{20, 60, 90};
         return x < 40 ? ((x / 2 + y / 3) % 2 ? Color{180, 40, 40} : Color{60, 160, 60}) : Color{128, 128, 128};
     }, true);
-    struct Case { Finish finish; int display, held; };
+    struct Case { Finish finish; int display, held; bool later = false; };   // `later`: the colours are put on by whoever fetches it
     const Case cases[] = {{{Look::None, true}, 240, 1}, {{Look::Vivid, false}, 80, 1}, {{Look::Vivid, true}, 160, 1}, {{Look::OldTv, false}, 320, 1}, {{Look::OldTv, true}, 320, 3},
-                          {{Look::Comic, false}, 80, 1}, {{Look::Comic, true}, 320, 4}, {{Look::Protan, false}, 160, 1}, {{Look::Deutan, false}, 80, 1}, {{Look::Tritan, true}, 160, 2}};
+                          {{Look::Comic, false}, 80, 1}, {{Look::Comic, true}, 320, 4}, {{Look::Protan, false}, 160, 1}, {{Look::Deutan, false}, 80, 1}, {{Look::Tritan, true}, 160, 2},
+                          {{Look::Vivid, true}, 240, 1, true}, {{Look::Protan, true}, 80, 1, true}};
     double worstMean = 0, worstOver = 0;
     bool sizes = true, errors = false, guest = true, small = true;
     int compared = 0;
@@ -467,7 +468,7 @@ void shaders(const Check& check) {
         check(compared == int(std::size(cases)), "every one of them");
     };
     for (const Case& c : cases) {
-        const auto p = finishingPlatform(egl, c.finish, c.display, [&] { return c.held; });
+        const auto p = finishingPlatform(egl, c.finish, c.display, [&] { return c.held; }, c.later);
         bool desktop = false, handled = true;
         void* context = p->createContext(2, nullptr, desktop);
         if (!context || !p->makeCurrent(context)) { std::printf("    no OpenGL context here: the shaders aren't compared\n"); return report(); }
@@ -520,13 +521,13 @@ void shaders(const Check& check) {
         errors = errors || reinterpret_cast<uint32_t (*)()>(p->proc(context, "glGetError"))();
 #undef FINISH_CALL
         ++compared;
-        const Pixels meant = finishPicture(game, c.finish, finishFactor(game.width, game.height, c.display), upFor(unit, c.held));
+        const Pixels meant = finishPicture(game, {c.later ? Look::None : c.finish.look, c.finish.sharp}, finishFactor(game.width, game.height, c.display), upFor(unit, c.held));
         sizes = sizes && meant.width == drawn.width && meant.height == drawn.height && !drawn.empty();
         if (sizes) {
             double sum = 0, over = 0;
             for (size_t i = 0; i < meant.rgba.size(); ++i) { const int d = std::abs(int(meant.rgba[i]) - int(drawn.rgba[i])); sum += d; over += d > 6; }
             sum /= double(meant.rgba.size()); over *= 100 / double(meant.rgba.size());
-            if (sum > 0.6 || over > 1.5) std::printf("    look %d%s at %d, held %d: %.2f off, %.2f%% by more than 6\n", int(c.finish.look), c.finish.sharp ? " sharp" : "", c.display, c.held, sum, over);
+            if (sum > 0.6 || over > 1.5) std::printf("    look %d%s%s at %d, held %d: %.2f off, %.2f%% by more than 6\n", int(c.finish.look), c.finish.sharp ? " sharp" : "", c.later ? ", colours later" : "", c.display, c.held, sum, over);
             worstMean = std::max(worstMean, sum); worstOver = std::max(worstOver, over);
         }
         p->makeCurrent(nullptr);

@@ -3,7 +3,9 @@
 // IPAs) and encoding (for screenshots), plus the image-decoder dispatcher.
 #include "Graphics.hpp"
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <new>
 #include <zlib.h>
 
 #if defined(__clang__)
@@ -24,20 +26,18 @@ namespace {
 
 uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 
-// As much as the picture needs. What a file has beyond that is no part of it, and could be any amount.
-bool inflateRows(const std::vector<uint8_t>& in, std::vector<uint8_t>& out, bool raw, size_t needed) {
+// Unpacks as much as the picture needs into `out`, and answers how much there was. What a file has beyond that is no part of
+// it, and could be any amount.
+size_t inflateRows(const std::vector<uint8_t>& in, uint8_t* out, bool raw, size_t needed) {
     z_stream zs{};
-    if (inflateInit2(&zs, raw ? -15 : 15) != Z_OK) return false;
-    out.resize(needed);
+    if (inflateInit2(&zs, raw ? -15 : 15) != Z_OK) return 0;
     zs.next_in = const_cast<Bytef*>(in.data());
     zs.avail_in = uInt(in.size());
-    zs.next_out = out.data();
+    zs.next_out = out;
     zs.avail_out = uInt(needed);
-    int rc = Z_OK;
-    while (rc == Z_OK && zs.avail_out) rc = inflate(&zs, Z_NO_FLUSH);   // a truncated stream: keep what we have
-    out.resize(needed - zs.avail_out);
+    for (int rc = Z_OK; rc == Z_OK && zs.avail_out;) rc = inflate(&zs, Z_NO_FLUSH);
     inflateEnd(&zs);
-    return !out.empty();
+    return needed - zs.avail_out;
 }
 
 uint8_t paeth(int a, int b, int c) {
@@ -114,10 +114,14 @@ ImagePtr decodePng(const uint8_t* d, size_t n, std::string* error) {
     else for (int i = 0; i < 7; ++i) if (passWidth(i)) needed += (rowBytesFor(passWidth(i)) + 1) * passHeight(i);
     // Deflate makes at most 1032 bytes of one, so this can't be all of it: no need to make room first.
     if (needed / 1032 > idat.size()) return fail("PNG data cut off");
-    std::vector<uint8_t> raw;
+    // Not touched before there is something to put into it, so a file that says a lot and holds nothing takes no memory.
+    const std::unique_ptr<uint8_t[]> raw(new (std::nothrow) uint8_t[needed]);
+    if (!raw) return fail("no room for the PNG");
     // CgBI streams are raw deflate (no zlib header); fall back to the other kind if needed.
-    if (!inflateRows(idat, raw, cgbi, needed) && !inflateRows(idat, raw, !cgbi, needed)) return fail("PNG inflate failed");
-    if (raw.size() < needed) return fail("PNG data cut off");
+    size_t got = inflateRows(idat, raw.get(), cgbi, needed);
+    if (!got) got = inflateRows(idat, raw.get(), !cgbi, needed);
+    if (!got) return fail("PNG inflate failed");
+    if (got < needed) return fail("PNG data cut off");
 
     auto img = std::make_shared<Image>();
     img->width = int(w);
@@ -177,17 +181,17 @@ ImagePtr decodePng(const uint8_t* d, size_t n, std::string* error) {
 
     if (!interlace) {
         const size_t rb = rowBytesFor(w);
-        if (!unfilter(raw.data(), rb, h, bpp, raw.size())) return fail("PNG data corrupt");
-        for (uint32_t y = 0; y < h; ++y) for (uint32_t x = 0; x < w; ++x) put(raw.data() + size_t(y) * rb, x, x, y);
+        if (!unfilter(raw.get(), rb, h, bpp, needed)) return fail("PNG data corrupt");
+        for (uint32_t y = 0; y < h; ++y) for (uint32_t x = 0; x < w; ++x) put(raw.get() + size_t(y) * rb, x, x, y);
     } else {
         size_t off = 0;
         for (int pass = 0; pass < 7; ++pass) {
             const uint32_t pw = passWidth(pass), ph = passHeight(pass);
             if (!pw || !ph) continue;
             const size_t rb = rowBytesFor(pw);
-            if (off >= raw.size() || !unfilter(raw.data() + off, rb, ph, bpp, raw.size() - off)) return fail("PNG interlaced data corrupt");
+            if (off >= needed || !unfilter(raw.get() + off, rb, ph, bpp, needed - off)) return fail("PNG interlaced data corrupt");
             for (uint32_t y = 0; y < ph; ++y)
-                for (uint32_t x = 0; x < pw; ++x) put(raw.data() + off + size_t(y) * rb, x, sx[pass] + x * dx[pass], sy[pass] + y * dy[pass]);
+                for (uint32_t x = 0; x < pw; ++x) put(raw.get() + off + size_t(y) * rb, x, sx[pass] + x * dx[pass], sy[pass] + y * dy[pass]);
             off += (rb + 1) * ph;
         }
     }

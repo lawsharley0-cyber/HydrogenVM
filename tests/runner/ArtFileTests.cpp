@@ -142,6 +142,19 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         const Bytes cut(file.begin(), file.end() - 4);
         check(encodeLike(cut.data(), cut.size(), filled(4, 4, [](int, int) { return Rgba{0, 0, 255, 255}; })).size() == cut.size(), "missing smaller versions are no harm");
     }
+    // ---- The sides of a cube, or a stack of pictures, in one file: only the first would be a new one.
+    {
+        const Image one = filled(1, 1, [](int, int) { return Rgba{1, 2, 3, 255}; });
+        bool seen = true, written = false;
+        const auto tried = [&](const Bytes& file) { seen = seen && read(file); written = written || !encodeLike(file.data(), file.size(), one).empty(); };
+        for (size_t field : {32u, 36u, 40u}) { Bytes file = pvr3(1, 1, "rgba", 0x08080808, Bytes(24, 255)); file[field] = 6; tried(file); }
+        tried(pvr2(1, 1, 0x1012, Bytes(24, 255)));
+        tried(pvr2(1, 1, 0x4012, Bytes(24, 255)));
+        Bytes six = pvr2(1, 1, 0x12, Bytes(24, 255));
+        six[48] = 6;
+        tried(six);
+        check(seen && !written, "a texture of several pictures can be looked at, and isn't half changed");
+    }
     // ---- What a file says about its size is believed before anything is unpacked.
     {
         int asked = 0;
@@ -181,6 +194,10 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         std::copy(head.begin(), head.end(), png.begin() + 8);
         asked = 0;
         check(!read(png) && !read(twice) && asked == 0, "a PNG that says it is 16384 x 16384 isn't unpacked");
+        // What comes after the end is no part of it, whatever it looks like.
+        Bytes longer = encodePng(filled(2, 2, [](int, int) { return Rgba{1, 2, 3, 255}; }));
+        longer.insert(longer.end(), head.begin(), head.end());
+        check(read(longer) != nullptr, "but a header after a PNG's end says nothing about it");
         setPlatformImageDecoder({});
     }
     // ---- And neither is more unpacked than the size asks for, nor room made for what the file can't hold. A PNG by hand,
@@ -246,6 +263,15 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         }
         const long kb = costs(made(3, 2, false, 0, 16384), p);
         check(!p && kb < 16 << 10, "nor does one that says it is 16384 x 16384 and has six pixels");
+        // Large enough to hold that much, and then it is nothing that can be unpacked.
+        for (const bool passes : {false, true}) {
+            Bytes empty = made(3, 2, passes, 0, 16384);
+            empty.resize(33);
+            empty.insert(empty.end(), {0, 0x20, 0, 0, 'I', 'D', 'A', 'T'});
+            empty.resize(empty.size() + (2 << 20) + 4);
+            const long none = costs(empty, p);
+            check(!p && none < 16 << 10, passes ? "nor an interlaced one" : "nor one with two megabytes of nothing");
+        }
     }
     // ---- Compressed textures are read, and never written.
     {

@@ -185,8 +185,8 @@ private:
         void* context = nullptr;
         Gl gl;
         bool ownNames = true;
-        uint32_t enlarge = 0, look = 0, corners = 0, readFbo = 0;
-        int32_t enlargeTexel = -1, enlargeRatio = -1, lookPixel = -1, lookPeriod = -1, lookReach = -1, lookUp = -1;
+        uint32_t enlarge = 0, look = 0, plain = 0, corners = 0, readFbo = 0;   // `plain`: as `look`, without the colours
+        int32_t enlargeTexel = -1, enlargeRatio = -1, lookPixel = -1, lookPeriod = -1, lookReach = -1, lookUp = -1, plainPixel = -1;
         std::unordered_map<uint32_t, Screen> screens;
         std::vector<Screen> unused;
     };
@@ -239,6 +239,10 @@ private:
         if (!s.gl.load(*inner_, s.context)) return false;
         if (finish_.sharp && !(s.enlarge = program(gl, enlargeShader()))) return false;
         if (!(s.look = program(gl, lookShader(finish_)))) return false;
+        if (coloursLater_ && finish_.sharp) {
+            if (!(s.plain = program(gl, lookShader({Look::None, true})))) return false;
+            s.plainPixel = gl.GetUniformLocation(s.plain, "pixel");
+        }
         if (s.enlarge) {
             s.enlargeTexel = gl.GetUniformLocation(s.enlarge, "texel");
             s.enlargeRatio = gl.GetUniformLocation(s.enlarge, "ratio");
@@ -403,11 +407,19 @@ private:
     }
 
     void read(Studio& studio, Screen& s) {
-        if (coloursLater_ && !s.largeFbo) return;   // the game's own picture will do. Else the enlarged one, which has no colours yet.
+        if (coloursLater_ && !studio.plain) return;   // the game's own picture will do
+        const Gl& gl = studio.gl;
         const int w = s.width * s.factor, h = s.height * s.factor;
+        gl.BindFramebuffer(kFramebuffer, s.screenFbo);
+        if (studio.plain) {   // the last step once more, without the colours
+            gl.Viewport(0, 0, w, h);
+            gl.BindTexture(kTexture2D, s.largeTexture ? s.largeTexture : s.gameTexture);
+            gl.UseProgram(studio.plain);
+            gl.Uniform2f(studio.plainPixel, 1 / float(w), 1 / float(h));
+            gl.DrawArrays(4, 0, 3);
+        }
         s.read.resize(size_t(w) * size_t(h) * 4);
-        studio.gl.BindFramebuffer(kFramebuffer, coloursLater_ ? s.largeFbo : s.screenFbo);
-        studio.gl.ReadPixels(0, 0, w, h, kRgba, kUnsignedByte, s.read.data());
+        gl.ReadPixels(0, 0, w, h, kRgba, kUnsignedByte, s.read.data());
     }
 
     const std::shared_ptr<HostGL::Platform> inner_;
