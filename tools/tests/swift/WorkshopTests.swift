@@ -193,6 +193,19 @@ struct WorkshopTests {
         var lonely = GameMuseum()
         lonely.exhibits = [.sound: [one(.sound, "only.caf")]]
         do { try workshop.remix(Remix(look: nil, mixedSounds: true), of: lonely, convert: convert) { _ in true }; check(false, "one sound") } catch { check(error as? WorkshopError == .nothingToRemix && store.mods == same, "a game with one sound") }
+        // The page only offers what this game has.
+        check(Remix.first(for: museum) == Remix(look: .night) && Remix(look: .comic, mixedSounds: true).fitting(museum) == Remix(look: .comic, mixedSounds: true), "a game with everything")
+        for (what, exhibits, mixes) in [("nothing", [:], false), ("one sound", [.sound: [one(.sound, "a.wav")]], false),
+                                        ("two sounds", [.sound: [one(.sound, "a.wav"), one(.sound, "b.WAV")]], true),
+                                        ("two sounds of two kinds", [.sound: [one(.sound, "a.wav"), one(.sound, "b.caf")]], false),
+                                        ("a sound and a song", [.sound: [one(.sound, "a.wav")], .song: [one(.song, "b.wav")]], false)] as [(String, [Exhibit.Kind: [Exhibit]], Bool)] {
+            var quiet = GameMuseum(), random = SystemRandomNumberGenerator()
+            quiet.exhibits = exhibits
+            check(Remix.first(for: quiet).isNothing && Remix(look: .night).fitting(quiet).isNothing, "\(what), no pictures: nothing is chosen in advance")
+            check(Remix(look: .night, mixedSounds: true).fitting(quiet) == Remix(mixedSounds: mixes) && Remix.mixed(quiet, using: &random).isEmpty != mixes, "\(what): sounds to mix up, or not")
+        }
+        check(Remix.first(for: nil).isNothing && Remix(look: .night, mixedSounds: true).fitting(nil).isNothing, "before the museum is open")
+
         try workshop.remix(Remix(), of: museum, convert: convert) { _ in true }
         check(store.mods.map(\.info.name) == ["My mod"] && played("b.png") == "b", "and off again")
 

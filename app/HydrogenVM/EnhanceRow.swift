@@ -6,8 +6,7 @@ extension Enhancement {
         current(bundleID, higherResolution: RunModel.higherResolution(for: bundleID), fills: GuestScreenSettings.virtualScreen(bundleID: bundleID))
     }
 
-    /// The one for this game, as long as nobody moved a switch by hand since: then the player knows better.
-    @MainActor static func valid(_ bundleID: String) -> Enhancement? { load(bundleID).flatMap { $0.setup == current(bundleID) ? $0 : nil } }
+    @MainActor static func valid(_ bundleID: String) -> Enhancement? { valid(bundleID, now: current(bundleID)) }
 
     @MainActor static func use(_ setup: Setup, _ bundleID: String) {
         let defaults = UserDefaults.standard
@@ -78,9 +77,8 @@ struct EnhanceRow: View {
     }
 
     private func answer(_ answer: Enhancement.Answer) {
-        // The question was about settings that may be others by now. Those the player chose stay.
-        guard var new = one, new == Enhancement.valid(bundleID) else { one = Enhancement.valid(bundleID); return }
-        new.answer(answer)
+        let now = Enhancement.valid(bundleID)
+        guard let new = one?.answered(answer, now: now) else { one = now; return }
         new.use(for: bundleID)
         one = new
         changed()

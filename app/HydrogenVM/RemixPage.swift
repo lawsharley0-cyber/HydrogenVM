@@ -11,25 +11,20 @@ struct RemixPage: View {
 
     init(model: MuseumModel) {
         self.model = model
-        _chosen = State(initialValue: model.remix ?? Remix(look: Self.hasPictures(model) ? .night : nil))
+        _chosen = State(initialValue: model.remix ?? .first(for: model.museum))
     }
 
-    private static func hasPictures(_ model: MuseumModel) -> Bool { [Exhibit.Kind.picture, .figure].contains { !(model.museum?.all($0).isEmpty ?? true) } }
-    private var hasPictures: Bool { Self.hasPictures(model) }
-    private var hasSounds: Bool { [Exhibit.Kind.sound, .song].contains { (model.museum?.all($0).count ?? 0) > 1 } }
-
-    /// Without what this game has nothing of.
-    private var wanted: Remix { Remix(look: hasPictures ? chosen.look : nil, mixedSounds: hasSounds && chosen.mixedSounds) }
+    private var wanted: Remix { chosen.fitting(model.museum) }
 
     var body: some View {
         NavigationStack {
             List {
-                if hasPictures {
+                if model.museum?.hasPictures == true {
                     Section { Samples(model: model, look: chosen.look) }
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     looks
                 }
-                if hasSounds { sounds }
+                if model.museum?.canMixSounds == true { sounds }
                 make
             }
             .glossList()

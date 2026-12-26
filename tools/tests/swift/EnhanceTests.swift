@@ -21,6 +21,7 @@ struct EnhanceTests {
         meters()
         ways()
         every()
+        meanwhile()
         kept()
         print("enhance: \(checks) checks passed")
     }
@@ -149,6 +150,38 @@ struct EnhanceTests {
         }
         for gpu in [true, false] { for fill in [true, false] { walk(new(gpu: gpu, fill: fill), 0) } }
         check(ends > 100 && longest <= 6, "after \(longest) visits at the most")
+    }
+
+    /// The player moved a switch while the game ran, or while the question was on the page.
+    static func meanwhile() {
+        let defaults = UserDefaults(suiteName: "meanwhile-\(UUID().uuidString)")!
+        func now() -> Enhancement? {
+            Enhancement.valid("g", now: Enhancement.current("g", higherResolution: defaults.bool(forKey: "higher"), fills: defaults.bool(forKey: "fills"), defaults: defaults), defaults: defaults)
+        }
+        let one = new()
+        Enhancement.save(one, "g", defaults: defaults)
+        check(now() == nil, "what doesn't fit the settings doesn't count")
+        defaults.set(true, forKey: "higher"); defaults.set(true, forKey: "fills"); defaults.set(true, forKey: PlaySettings.key(.sharp2D, "g"))
+        check(now() == one, "it does when it fits")
+
+        let short = PictureMeter()
+        check(one.ended(short, crashed: false, now: now()) == one, "a short visit leaves it as it was")
+        let visited = one.ended(steady(40), crashed: false, now: now())!
+        check(visited.asks && visited.setup == one.setup, "a visit brings the question")
+        check(one.ended(steady(40), crashed: true, now: now())?.setup.fills == false, "a crash brings the next try")
+        Enhancement.save(visited, "g", defaults: defaults)
+        check(visited.answered(.right, now: now())?.setup.scale == 2, "an answer too")
+
+        defaults.set(false, forKey: "higher")   // by hand
+        for meter in [short, steady(40)] { for crashed in [false, true] {
+            check(one.ended(meter, crashed: crashed, now: now()) == nil, "a visit that began before that changes nothing")
+        } }
+        check(visited.answered(.right, now: now()) == nil && visited.answered(.wrong, now: now()) == nil, "nor does an answer")
+        defaults.set(true, forKey: "higher")
+        Enhancement.save(nil, "g", defaults: defaults)
+        check(one.ended(steady(40), crashed: false, now: now()) == nil && visited.answered(.right, now: now()) == nil, "nor after Undo")
+        var done = new(); after(&done, 60, .right)
+        check(done.ended(steady(20), crashed: true, now: done) == nil, "what is found stays")
     }
 
     static func kept() {

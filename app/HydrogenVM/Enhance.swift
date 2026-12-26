@@ -121,6 +121,23 @@ struct Enhancement: Codable, Equatable, Sendable {
         step(answer, speed)
     }
 
+    /// What the visit that began with this has shown. `now`: the one that fits the settings as they are when it ends. nil: it
+    /// is another one or none, as the player changed something meanwhile, and that stays.
+    func ended(_ meter: PictureMeter, crashed: Bool, now: Enhancement?) -> Enhancement? {
+        guard isTrying, self == now else { return nil }
+        var new = self
+        if crashed { new.crashed() } else { new.played(meter) }
+        return new
+    }
+
+    /// The same for the question, which may have been on the page for a while.
+    func answered(_ answer: Answer, now: Enhancement?) -> Enhancement? {
+        guard self == now else { return nil }
+        var new = self
+        new.answer(answer)
+        return new
+    }
+
     private mutating func step(_ answer: Answer, _ speed: PictureMeter.Speed) {
         if answer == .wrong {
             // What can go wrong, the most likely first. How fast it was with that doesn't count any more.
@@ -152,6 +169,11 @@ extension Enhancement {
     }
     static func save(_ one: Enhancement?, _ bundleID: String, defaults: UserDefaults = .standard) {
         if let one, let data = try? JSONEncoder().encode(one) { defaults.set(data, forKey: key(bundleID)) } else { defaults.removeObject(forKey: key(bundleID)) }
+    }
+
+    /// The one for this game, as long as nobody moved a switch by hand since: then the player knows better.
+    static func valid(_ bundleID: String, now: Setup, defaults: UserDefaults = .standard) -> Enhancement? {
+        load(bundleID, defaults: defaults).flatMap { $0.setup == now ? $0 : nil }
     }
 
     /// The settings as they are now.

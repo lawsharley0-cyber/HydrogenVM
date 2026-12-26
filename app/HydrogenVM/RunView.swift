@@ -525,12 +525,9 @@ final class RunModel {
 
     /// "Enhance for me" learns from this visit.
     private func enhance(crashed: Bool) {
-        guard var one = enhancement, one.isTrying else { return }
+        let id = app.info.bundleIdentifier
+        enhancement?.ended(meter, crashed: crashed, now: Enhancement.valid(id))?.use(for: id)
         enhancement = nil
-        // Settings that the player changed meanwhile stay: this visit says nothing about them.
-        guard Enhancement.valid(app.info.bundleIdentifier) == one else { return }
-        if crashed { one.crashed() } else { one.played(meter) }
-        one.use(for: app.info.bundleIdentifier)
     }
 
     nonisolated static func compatFallbackKey(_ bundleID: String) -> String { "compatFallback.\(bundleID)" }

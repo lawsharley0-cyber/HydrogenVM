@@ -28,6 +28,13 @@ struct Remix: Codable, Equatable, Sendable {
     var mixedSounds = false
 
     var isNothing: Bool { look == nil && !mixedSounds }
+
+    /// Where the page begins. Moonlight says best what a remix is, but not to a game that only has sounds.
+    static func first(for museum: GameMuseum?) -> Remix { Remix(look: museum?.hasPictures == true ? .night : nil) }
+    /// Without what this game has nothing of.
+    func fitting(_ museum: GameMuseum?) -> Remix {
+        Remix(look: museum?.hasPictures == true ? look : nil, mixedSounds: mixedSounds && museum?.canMixSounds == true)
+    }
     var name: String { [look?.title, mixedSounds ? "Mixed-up sounds" : nil].compactMap { $0 }.joined(separator: ", ") }
 
     /// Which sound is heard in the place of which: every sound that has another of its kind gets one, and never its own.
@@ -35,7 +42,7 @@ struct Remix: Codable, Equatable, Sendable {
     static func mixed<R: RandomNumberGenerator>(_ museum: GameMuseum, using random: inout R) -> [String: String] {
         var result: [String: String] = [:]
         for kind in [Exhibit.Kind.sound, .song] {
-            let groups = Dictionary(grouping: museum.all(kind)) { ($0.best.path as NSString).pathExtension.lowercased() }
+            let groups = Dictionary(grouping: museum.all(kind), by: \.best.fileKind)
             for (_, sounds) in groups.sorted(by: { $0.key < $1.key }) where sounds.count > 1 {
                 let order = sounds.shuffled(using: &random)
                 for (index, sound) in order.enumerated() {

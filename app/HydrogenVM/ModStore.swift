@@ -106,6 +106,9 @@ struct ModStore: Sendable {
         return Launch(bundle: game(copy), save: save, mods: list.mods.filter(\.isOn).map(\.info.name))
     }
 
+    /// What the game looked like last. With mods on it goes on in a save of its own, so that one's picture comes first.
+    func lastPictures(of own: GameSave) -> [URL] { [launch?.save.picture, own.picture].compactMap { $0 } }
+
     /// The game starts now, from this. Until `ended`, its folders stay as they are.
     func start() -> Launch? {
         Self.runningLock.withLock {

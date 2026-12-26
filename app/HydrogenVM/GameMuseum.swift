@@ -8,6 +8,7 @@ struct Exhibit: Identifiable, Hashable, Sendable {
         var path: String
         var figure: Figure?
         var bytes: Int
+        var fileKind: String { (path as NSString).pathExtension.lowercased() }
     }
 
     let kind: Kind
@@ -30,6 +31,14 @@ struct GameMuseum: Sendable {
 
     func all(_ kind: Exhibit.Kind) -> [Exhibit] { exhibits[kind] ?? [] }
     var isEmpty: Bool { exhibits.values.allSatisfy(\.isEmpty) }
+    var hasPictures: Bool { !all(.picture).isEmpty || !all(.figure).isEmpty }
+    /// Whether two can change places: songs only do with songs, and all only with their own kind of file.
+    var canMixSounds: Bool {
+        [all(.sound), all(.song)].contains { sounds in
+            var kinds = Set<String>()
+            return sounds.contains { !kinds.insert($0.best.fileKind).inserted }
+        }
+    }
 
     /// A few to show what a remix does: large ones, each from another file as long as there are enough, figures first.
     func samples(_ count: Int) -> [Exhibit] {

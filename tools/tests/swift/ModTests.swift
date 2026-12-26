@@ -414,6 +414,14 @@ struct ModTests {
         store.removeOldCopies()
         check(homes() == 1 && copies() == 1 && progress() == "level 7", "half-made copies go, the ones in use stay")
 
+        // The picture on the look page: of the save that the game would start with, then the player's own.
+        let own = GameSave(home: home, backups: top.appendingPathComponent("own/backups"), automatic: top.appendingPathComponent("own/automatic"))
+        check(store.lastPictures(of: own) == [store.moddedSave!.picture, own.picture] && store.moddedSave!.picture != own.picture, "with mods on their save's picture comes first")
+        let on = store.mods.filter(\.isOn)
+        for mod in on { try store.setOn(false, mod) }
+        check(store.moddedSave != nil && store.lastPictures(of: own) == [own.picture], "with all of them off it isn't shown, though the save is still there")
+        for mod in on { try store.setOn(true, mod) }
+
         try store.remove(first.mod)
         store.removeOldCopies()
         check(store.launch == nil && copies() == 0, "with no mod on, the copy is gone")

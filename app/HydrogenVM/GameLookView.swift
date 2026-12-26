@@ -96,10 +96,8 @@ struct GameLookView: View {
     private func draw() async {
         let app = app, sharp = sharp, look = look, native = UIScreen.main.nativeBounds.size
         let made = await Task.detached(priority: .userInitiated) { () -> Pictures? in
-            // With mods on, the game goes on in a save of its own.
-            let modded = app.modStore.launch?.save.picture, own = app.save.picture, launch = PictureLook.launchPicture(in: app.bundleDir)
-            let source = [modded, own, launch].compactMap { $0 }.lazy
-                .compactMap { HVMEngine.decodeImage(atPath: $0.path(percentEncoded: false)) }.first
+            let pictures = app.modStore.lastPictures(of: app.save) + [PictureLook.launchPicture(in: app.bundleDir)].compactMap { $0 }
+            let source = pictures.lazy.compactMap { HVMEngine.decodeImage(atPath: $0.path(percentEncoded: false)) }.first
             let display = Int(min(native.width, native.height))
             guard let source, let before = HVMEngine.finishedPicture(source, look: "", sharp: false, forDisplay: display),
                   let after = HVMEngine.finishedPicture(source, look: look, sharp: sharp, forDisplay: display) else { return nil }
