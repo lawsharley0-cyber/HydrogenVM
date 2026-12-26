@@ -28,8 +28,7 @@ namespace {
 const std::string kP = "{CGPoint=ff}";
 
 double nowSeconds() {
-    using namespace std::chrono;
-    return duration<double>(steady_clock::now().time_since_epoch()).count();
+    return GuestClock::seconds();
 }
 
 // ================================================================= UITouch ===
@@ -236,7 +235,8 @@ void deliverPendingInput(Ctx& x) {
                 for (auto& at : u.activeTouches) if (at.view == view) { view = 0; break; }
             }
             td.view = view ? r.retain(x.cpu, view) : 0;
-            if (ht.time - lastTap.t < 0.35 && std::hypot(sp.x - lastTap.p.x, sp.y - lastTap.p.y) < 25) td.tapCount = lastTap.count + 1;
+            // Two taps make a double tap by how fast the finger is, at any speed of the game.
+            if (ht.time - lastTap.t < 0.35 * GuestClock::speed() && std::hypot(sp.x - lastTap.p.x, sp.y - lastTap.p.y) < 25) td.tapCount = lastTap.count + 1;
             u.activeTouches.push_back({touch, view, ht.id});
         } else {
             if (it == u.activeTouches.end()) continue;

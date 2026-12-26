@@ -52,7 +52,7 @@ jobject makeMotionEvent(Jni& j, TouchPhase phase, float x, float y, uint32_t id,
     // Event times are SystemClock.uptimeMillis(): the same CLOCK_MONOTONIC the game reads.
     timespec ts{};
     ::clock_gettime(CLOCK_MONOTONIC, &ts);
-    const uint64_t now = uint64_t(ts.tv_sec) * 1000 + uint64_t(ts.tv_nsec) / 1000000;
+    const uint64_t now = uint64_t(int64_t(ts.tv_sec) * 1000 + (ts.tv_nsec + GuestClock::leadNs()) / 1000000);
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     if (JObject* o = j.get(ev)) {
         o->fields["action"] = action;

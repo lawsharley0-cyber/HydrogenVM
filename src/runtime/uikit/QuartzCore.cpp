@@ -431,8 +431,7 @@ void t3_makeAffine(Ctx& x, GuestPtr ret, CGAffineTransform a) { CG::writeStruct(
 void t3_getAffine(Ctx& x, GuestPtr ret, CATransform3D t) { CG::writeStruct(x, ret, CG::fromG(affineOf(t))); }
 bool t3_isAffine(Ctx&, CATransform3D t) { return t.m13 == 0 && t.m14 == 0 && t.m23 == 0 && t.m24 == 0 && t.m31 == 0 && t.m32 == 0 && t.m33 == 1 && t.m34 == 0 && t.m43 == 0 && t.m44 == 1; }
 double ca_mediaTime(Ctx&) {
-    using namespace std::chrono;
-    return duration<double>(steady_clock::now().time_since_epoch()).count();
+    return GuestClock::seconds();
 }
 
 // ------------------------------------------------------------ CADisplayLink ---
@@ -924,6 +923,7 @@ void runFrame(Ctx& x, double now) {
     using Clock = std::chrono::steady_clock;
     const auto t0 = Clock::now();
     auto& perf = x.proc.perf();
+    x.proc.noteTick();
     struct Sections { Clock::time_point input, links, display; size_t touches = 0; uint64_t presentNs0 = 0, presentCalls0 = 0; };
     Sections sec{t0, t0, t0, 0, perf.presentCallNs.load(), perf.presentCalls.load()};
     struct FrameTimer {
@@ -993,8 +993,11 @@ void runFrame(Ctx& x, double now) {
     sec.display = Clock::now();
     bool external = false;
     (void)now;
-    if (u.needsComposite || external) {
+    // Fast forward runs more frames than a screen shows: the ones in between are never put together.
+    const bool unseen = GuestClock::speed() > 1 && t0 - u.lastComposite < std::chrono::milliseconds(15);
+    if ((u.needsComposite || external) && !unseen) {
         const auto c0 = Clock::now();
+        u.lastComposite = c0;
         compositeFrame(x);
         perf.compositeNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - c0).count());
         perf.notePresented();

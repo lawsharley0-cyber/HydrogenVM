@@ -1,5 +1,6 @@
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/DexFile.hpp"
+#include "runtime/GuestClock.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -13,7 +14,7 @@
 namespace Hydrogen::Runtime::Android::Dex {
 namespace {
 
-using Clock = std::chrono::steady_clock;
+using Clock = GuestClock;
 
 struct MonitorWaiter {
     std::condition_variable condition;
@@ -37,16 +38,11 @@ template<class Predicate>
 void waitForMonitor(std::condition_variable& condition, std::unique_lock<std::mutex>& lock,
                     Clock::time_point deadline, const std::function<void()>& checkStop,
                     Predicate ready) {
-    if (!checkStop) {
-        if (deadline == Clock::time_point::max()) condition.wait(lock, ready);
-        else condition.wait_until(lock, deadline, ready);
-        return;
-    }
+    if (!checkStop && deadline == Clock::time_point::max()) return condition.wait(lock, ready);
     while (!ready()) {
-        checkStop();
-        const auto now = Clock::now();
-        if (now >= deadline) return;
-        condition.wait_until(lock, std::min(deadline, now + std::chrono::milliseconds(50)), ready);
+        if (checkStop) checkStop();
+        if (Clock::now() >= deadline) return;
+        condition.wait_for(lock, Clock::until(deadline, std::chrono::milliseconds(50)), ready);
     }
 }
 

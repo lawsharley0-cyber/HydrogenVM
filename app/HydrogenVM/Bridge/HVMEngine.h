@@ -225,6 +225,10 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 /// How loud the game's music and its effects are, 0...1; 1 is how the game has them. May change while it plays.
 @property (nonatomic) float musicLevel;
 @property (nonatomic) float effectLevel;
+/// Slow motion (0.25) and fast forward (4): how fast time goes by for the game. 1 is its own speed. May change while it plays.
+@property (nonatomic) double speed;
+/// How fast that is right now: fast forward goes no faster than the phone can run the game.
+@property (nonatomic, readonly) double currentSpeed;
 /// The player listens to something else, so the game's own music is silent.
 @property (nonatomic, readonly) BOOL otherMusicPlays;
 /// Has the next frame that the graphics chip draws copied, for `stillPicture`. That frame takes a little longer.

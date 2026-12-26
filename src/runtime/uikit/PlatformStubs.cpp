@@ -1927,7 +1927,7 @@ void au_thread(Ctx& x, uint32_t uid) {
     // RemoteIO has real-time deadlines independent of the app's main run loop.
     // A guest thread gives its callback a real CPU context without letting a
     // slow Unity/CADisplayLink frame starve music and sound effects.
-    auto next = std::chrono::steady_clock::now();
+    auto next = GuestClock::now();
     while (!x.proc.stopping()) {
         std::chrono::microseconds period(10000);   // one render's worth of the output unit's time
         {
@@ -1954,9 +1954,8 @@ void au_thread(Ctx& x, uint32_t uid) {
             if (st.units.find(uid) == st.units.end()) return;
         }
         next += period;
-        const auto now = std::chrono::steady_clock::now();
-        if (next + std::chrono::milliseconds(50) < now) next = now;
-        std::this_thread::sleep_until(next);
+        if (const auto now = GuestClock::now(); next + std::chrono::milliseconds(50) < now) next = now;
+        std::this_thread::sleep_for(GuestClock::until(next, std::chrono::seconds(1)));
     }
 }
 int32_t au_start(Ctx& x, uint32_t uid) {

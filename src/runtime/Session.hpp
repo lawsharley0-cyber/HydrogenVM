@@ -2,7 +2,7 @@
 //
 // A recording captures what made one play session differ from another: the seed every random source
 // in the runtime draws from, the wall-clock time the session started, the player's input
-// (touches, tilt, leaving and returning to the app), plus (HVMREC 2) timer/clock reads, file reads
+// (touches, tilt, leaving and returning to the app, slow motion and fast forward), plus (HVMREC 2) timer/clock reads, file reads
 // (path, offset, length, hash; bytes only for files outside the bundle), non-session RNG seeds,
 // network answers when "Allow internet" is on, thread scheduling points at locks/waits, and
 // frame/call-ring checkpoints for divergence detection.
@@ -16,6 +16,7 @@
 //   <ms> <swaps>/<hooks> touch <phase> <x> <y> <finger>
 //   <ms> <swaps>/<hooks> accel <x> <y> <z>
 //   <ms> <swaps>/<hooks> background | foreground
+//   <ms> <swaps>/<hooks> speed <times>
 //   <ms> <swaps>/<hooks> clock <kind> <valueNs>
 //   <ms> <swaps>/<hooks> fileread <seq> <offset> <length> <hashHex64> <inBundle> <escapedPath> [hexBytes]
 //   <ms> <swaps>/<hooks> rngseed <fn> <seedHex64>
@@ -44,6 +45,7 @@ struct SessionEvent {
         Accel,
         Background,
         Foreground,
+        Speed,          // slow motion or fast forward, in x
         ClockRead,
         FileRead,
         RngSeed,
@@ -73,7 +75,7 @@ struct SessionEvent {
     }
 
     static bool isInputKind(Kind k) {
-        return k == Kind::Touch || k == Kind::Accel || k == Kind::Background || k == Kind::Foreground;
+        return k == Kind::Touch || k == Kind::Accel || k == Kind::Background || k == Kind::Foreground || k == Kind::Speed;
     }
 };
 
@@ -88,7 +90,8 @@ struct DivergenceInfo {
 };
 
 // The wall-clock time the guest sees, ns since 1970: the host's, shifted while a replay runs so the game sees the
-// recorded date, or to the date the player chose. For code with no Process at hand; one process has its own date at a time.
+// recorded date, or to the date the player chose, and as far ahead or behind as slow motion and fast forward got it
+// (GuestClock.hpp). For code with no Process at hand; one process has its own date at a time.
 int64_t guestWallNowNs();
 // How far the guest's date is from the host's, and setting it ("Time machine", ProcessConfig::clockShiftSeconds).
 int64_t guestWallShiftNs();

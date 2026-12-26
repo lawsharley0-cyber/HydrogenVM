@@ -5,6 +5,7 @@
 #include <deque>
 #include "Abi.hpp"
 #include "FrameHistogram.hpp"
+#include "GuestClock.hpp"
 #include "Heap.hpp"
 #include "MissingApi.hpp"
 #include "loader/Languages.hpp"
@@ -623,6 +624,13 @@ public:
     const Session& session() const { return session_; }
     uint64_t entropy() { return session_.entropy(); }
     int64_t wallNowNs() const { return session_.wallNowNs(); }
+    // Slow motion (0.5) and fast forward (2): how fast time goes by for the game (GuestClock.hpp), and with it its music.
+    // From any thread. Fast forward takes back speed where the phone can't keep up. A recording notes it, and its replay goes
+    // by that: false then, unless it comes from there.
+    bool setSpeed(double times, bool fromRecording = false);
+    double wantedSpeed() const { return governor_.wanted(); }
+    void noteTick() { if (governor_.wanted() > 1) applySpeed(governor_.tick(phoneNs())); }     // a turn of a loop that runs at 60 Hz
+    void noteShown() { if (governor_.wanted() > 1) applySpeed(governor_.shown(phoneNs())); }   // the game showed a picture
     uint64_t sessionMs() const;
     uint64_t sessionSwaps() const;
     uint64_t sessionHooks() const;
@@ -763,6 +771,11 @@ private:
     // received and the frames the app asked for that had not arrived yet.
     float micPeak_ = 0;
     uint64_t micReceived_ = 0, micStarved_ = 0;
+    static int64_t phoneNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    void applySpeed(double times);
+    SpeedGovernor governor_;
+    std::mutex speedMu_;
+    bool speedUsed_ = false;   // guarded by speedMu_
     std::chrono::steady_clock::time_point micReported_{};
     mutable std::mutex fileRingMu_;
     mutable std::deque<FileRecord> fileRing_;

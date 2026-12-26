@@ -96,7 +96,7 @@ int32_t m_semSignalAll(Ctx& x, uint32_t id) {
 int32_t semWait(Ctx& x, uint32_t id, double timeout) {
     auto sem = x.proc.service<Semaphores>().get(id);
     if (!sem) return KERN_INVALID_ARGUMENT;
-    using clock = std::chrono::steady_clock;
+    using clock = GuestClock;
     const auto deadline = timeout < 0 ? clock::time_point::max() : clock::now() + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(timeout));
     std::unique_lock<std::mutex> lk(sem->mu);
     std::optional<BlockedScope> blocked;
@@ -107,7 +107,7 @@ int32_t semWait(Ctx& x, uint32_t id, double timeout) {
         // filled the session's log and hid the real error.
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (clock::now() >= deadline) return KERN_OPERATION_TIMED_OUT;
-        sem->cv.wait_until(lk, std::min(deadline, clock::now() + std::chrono::milliseconds(50)));
+        sem->cv.wait_for(lk, clock::until(deadline, std::chrono::milliseconds(50)));
     }
     --sem->count;
     return KERN_SUCCESS;

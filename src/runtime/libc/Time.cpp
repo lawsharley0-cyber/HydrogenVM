@@ -4,13 +4,14 @@
 #include <chrono>
 #include <cstring>
 #include <ctime>
+#include <mutex>
 #include <sys/time.h>
 #include <thread>
 
 namespace Hydrogen::Runtime {
 namespace {
 
-using Clock = std::chrono::steady_clock;
+using Clock = GuestClock;
 
 // Guest struct tm: nine ints, long tm_gmtoff, char *tm_zone (44 bytes).
 void storeTm(Ctx& x, GuestPtr out, const std::tm& t) {
@@ -36,7 +37,7 @@ void sleepFor(Ctx& x, std::chrono::nanoseconds d) {
     while (Clock::now() < end) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (x.cpu.async_pending.load(std::memory_order_acquire)) x.proc.engine().runSafepoint(x.cpu);   // signal handlers
-        std::this_thread::sleep_for(std::min<std::chrono::nanoseconds>(end - Clock::now(), std::chrono::milliseconds(20)));
+        std::this_thread::sleep_for(Clock::until(end, std::chrono::milliseconds(20)));
     }
 }
 
@@ -51,13 +52,26 @@ int32_t t_gettimeofday(Ctx& x, GuestPtr tv, GuestPtr tz) {
     if (tz) { x.mem.write<int32_t>(tz, 0); x.mem.write<int32_t>(tz + 4, 0); }
     return 0;
 }
-uint32_t t_clock(Ctx&) { return uint32_t(std::clock() * (1000000.0 / CLOCKS_PER_SEC)); }
+// The processor time used so far. Games measure their frames with it, so it follows the speed too.
+struct ProcessorTime {
+    explicit ProcessorTime(Process&) {}
+    std::mutex mu;
+    double last = 0, game = 0;   // microseconds
+};
+uint32_t t_clock(Ctx& x) {
+    auto& t = x.proc.service<ProcessorTime>();
+    std::lock_guard<std::mutex> lk(t.mu);
+    const double now = double(std::clock()) * (1000000.0 / CLOCKS_PER_SEC);
+    t.game += (now - t.last) * (t.last > 0 ? Clock::speed() : 1);
+    t.last = now;
+    return uint32_t(uint64_t(t.game));
+}
 uint64_t t_mach_absolute_time(Ctx& x) {
     auto& session = x.proc.session();
     if (session.replayingDetails()) {
         if (auto v = session.replayClockRead("mach_absolute")) return *v;
     }
-    const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count());
+    const uint64_t now = uint64_t(Clock::nowNs());
     if (session.recordingDetails())
         session.recordClockRead("mach_absolute", now, x.proc.sessionMs(), x.proc.sessionSwaps(), x.proc.sessionHooks());
     return now;
@@ -89,6 +103,11 @@ int32_t t_clock_gettime(Ctx& x, uint32_t clk, GuestPtr ts) {
         v.tv_nsec = long(*rec % 1000000000ULL);
     } else {
         ::clock_gettime(CLOCK_MONOTONIC, &v);
+        if (const int64_t lead = Clock::leadNs()) {
+            const int64_t ns = int64_t(v.tv_sec) * 1000000000LL + v.tv_nsec + lead;
+            v.tv_sec = time_t(ns / 1000000000);
+            v.tv_nsec = long(ns % 1000000000);
+        }
         if (x.proc.session().recordingDetails()) {
             const uint64_t ns = uint64_t(v.tv_sec) * 1000000000ULL + uint64_t(v.tv_nsec);
             x.proc.session().recordClockRead("monotonic", ns, x.proc.sessionMs(), x.proc.sessionSwaps(), x.proc.sessionHooks());

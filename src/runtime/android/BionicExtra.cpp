@@ -233,9 +233,8 @@ int32_t p_propertyGet(Ctx& x, GuestPtr name, GuestPtr value) {
 // pthread_cond_timedwait_monotonic_np: the deadline is on CLOCK_MONOTONIC; turned into the
 // realtime deadline pthread_cond_timedwait takes.
 int32_t p_condTimedwaitMonotonic(Ctx& x, GuestPtr cond, GuestPtr mutex, GuestPtr abstime) {
-    using namespace std::chrono;
     const int64_t due = int64_t(x.mem.read<int32_t>(abstime)) * 1'000'000'000 + x.mem.read<int32_t>(abstime + 4);
-    const int64_t mono = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+    const int64_t mono = GuestClock::nowNs();
     const int64_t real = x.proc.wallNowNs() + (due - mono);
     static const char key = 0;
     uint32_t& ts = x.proc.threadSlot(&key);

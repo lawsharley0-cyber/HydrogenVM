@@ -1010,7 +1010,7 @@ void registerJavaUi(Jni& j) {
     j.method("android/os/SystemClock", "uptimeMillis", "()J", [](Jni&, Ctx&, jobject, const auto&) {
         timespec ts{};
         ::clock_gettime(CLOCK_MONOTONIC, &ts);
-        return JValue(uint64_t(ts.tv_sec) * 1000u + uint64_t(ts.tv_nsec) / 1000000u);
+        return JValue(uint64_t(int64_t(ts.tv_sec) * 1000 + (ts.tv_nsec + GuestClock::leadNs()) / 1000000));
     });
     j.method("android/os/Trace", "isEnabled", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Trace", "beginSection", "(Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });

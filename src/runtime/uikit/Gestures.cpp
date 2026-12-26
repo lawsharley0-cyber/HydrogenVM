@@ -37,6 +37,7 @@ struct GestureData : ObjC::HostObject {
 };
 GestureData& GD(Ctx& x, id g) { return rt(x).host<GestureData>(g); }
 
+// How fast a finger moves is the phone's time, at any speed of the game.
 double nowSec() { using namespace std::chrono; return duration<double>(steady_clock::now().time_since_epoch()).count(); }
 
 G::Point touchWindowPoint(Ctx& x, id touch) {
@@ -115,7 +116,7 @@ void feed(Ctx& x, id g, const std::vector<id>& touches, int phase) {
         if (d.kind == KLongPress && int32_t(d.touches.size()) >= d.touchesRequired) {
             Process* p = &x.proc;
             r.retain(x.cpu, g);
-            d.timer = Foundation::mainRunLoop(x.proc).addTimer(d.minPressDuration, 0, false, [p, g](CPU::Cpu& c) {
+            d.timer = Foundation::mainRunLoop(x.proc).addTimer(d.minPressDuration * GuestClock::speed(), 0, false, [p, g](CPU::Cpu& c) {
                 Ctx cx{*p, c, p->mem()};
                 GestureData& gd = GD(cx, g);
                 if (gd.state == Possible && !gd.touches.empty()) setState(cx, g, Began);

@@ -96,7 +96,8 @@ struct State {
     std::atomic<bool> keepFrame{false};                                            // keepNextFrame
     Pixels kept;                                                                   // and what came of it
     float keptUnit[6] = {};
-    PresentPacer pacer;                                                            // keeps presents at the display rate
+    PresentPacer pacer;                                                            // keeps presents at the display rate, in the game's time
+    std::atomic<int64_t> shownNs{0};                                               // the phone's time of the last direct present, 0 = none works
 };
 
 State& S(Process& p) { return p.service<State>(); }
@@ -2111,19 +2112,27 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
     {
         using Clock = std::chrono::steady_clock;
         const auto now = Clock::now();
-        const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
         int64_t until = 0;
-        { std::lock_guard<std::mutex> lk(st.mu); until = st.pacer.next(nowNs); }   // two threads may present
+        { std::lock_guard<std::mutex> lk(st.mu); until = st.pacer.next(GuestClock::nowNs()); }   // two threads may present
         if (until) {
-            std::this_thread::sleep_until(Clock::time_point(std::chrono::duration_cast<Clock::duration>(std::chrono::nanoseconds(until))));
+            while (GuestClock::nowNs() < until && !p.stopping()) std::this_thread::sleep_for(GuestClock::untilNs(until, std::chrono::milliseconds(50)));
             p.perf().presentWaitNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - now).count());
         }
     }
     const auto callStart = std::chrono::steady_clock::now();
+    const int64_t callStartNs = std::chrono::duration_cast<std::chrono::nanoseconds>(callStart.time_since_epoch()).count();
+    // Fast forward: more pictures than the display shows. One that it has no time for isn't handed over, as the driver would
+    // make the game wait for the display.
+    if (const int64_t last = st.shownNs.load(); last && GuestClock::speed() > 1 && callStartNs - last < 15'000'000) {
+        if (hc->fn.glFlush) hc->fn.glFlush();
+        direct = true;
+        return true;
+    }
     const bool shown = st.platform->presentDirect(hc->handle, d.layer);
     const auto callEnd = std::chrono::steady_clock::now();
     p.perf().presentCalls += 1;   // every attempt, shown or not
     p.perf().presentCallNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(callEnd - callStart).count());
+    st.shownNs = shown ? callStartNs : 0;
     if (shown) {
         direct = true;
         ++st.presents;

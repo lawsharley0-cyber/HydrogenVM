@@ -1371,21 +1371,16 @@ uint32_t sys_ftime(Ctx& x, GuestPtr tp) {
 }
 
 int32_t k_mach_wait_until(Ctx& x, uint64_t deadline) {
-    if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-    const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
-    if (deadline > now) {
-        const uint64_t diffNs = deadline - now;
-        if (diffNs >= 1000000ULL) {
-            const uint64_t sleepNs = std::min<uint64_t>(diffNs, 50000000ULL);
-            std::this_thread::sleep_for(std::chrono::nanoseconds(sleepNs));
-        } else {
-            std::this_thread::yield();
-        }
-    } else {
-        std::this_thread::yield();
+    // In slices, so that a stop request isn't held up. The last moment is spent looking at the clock: games use this call
+    // where a sleep isn't exact enough.
+    const int64_t due = int64_t(std::min<uint64_t>(deadline, INT64_MAX));
+    for (;;) {
+        if (x.proc.stopping()) throw ProcessExit(0, "stopping");
+        const auto wait = GuestClock::untilNs(due, std::chrono::milliseconds(20));
+        if (wait >= std::chrono::milliseconds(1)) std::this_thread::sleep_for(wait);
+        else std::this_thread::yield();
+        if (wait.count() == 0) return 0;
     }
-    return 0;
 }
 
 

@@ -35,7 +35,7 @@ std::string packageOf(Process& p) {
 
 double uptimeSeconds() {
     static const auto start = std::chrono::steady_clock::now();
-    return 3600.0 + std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return 3600.0 + std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() + double(GuestClock::leadNs()) / 1e9;
 }
 
 std::string cpuinfo() {

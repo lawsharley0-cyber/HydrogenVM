@@ -227,8 +227,7 @@ void sys_clock_now(Ctx& x) {
 }
 
 void steady_clock_now(Ctx& x) {
-    auto t = std::chrono::steady_clock::now();
-    int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+    const int64_t ns = GuestClock::nowNs();
     x.cpu.r[0] = uint32_t(ns);
     x.cpu.r[1] = uint32_t(ns >> 32);
 }
@@ -236,12 +235,11 @@ void steady_clock_now(Ctx& x) {
 void sleep_for(Ctx& x, GuestPtr ns_ptr) {
     int64_t ns = x.mem.read<int64_t>(ns_ptr);
     // Sleep in short slices so a stop request (app exit, kill) interrupts long sleeps.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(ns > 0 ? ns : 0);
+    const auto deadline = GuestClock::now() + std::chrono::nanoseconds(ns > 0 ? ns : 0);
     for (;;) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline) break;
-        std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(deadline - now, std::chrono::milliseconds(10)));
+        if (GuestClock::now() >= deadline) break;
+        std::this_thread::sleep_for(GuestClock::until(deadline, std::chrono::milliseconds(10)));
     }
 }
 

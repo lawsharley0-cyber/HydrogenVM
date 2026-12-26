@@ -252,6 +252,7 @@ void Mixer::render(float* left, float* right, size_t frames) {
         l.now = to;
         return r;
     };
+    const float speed = speed_.load(std::memory_order_relaxed);
     const Ramp musicRamp = ramp(musicLevel_), effectRamp = ramp(effectLevel_);
     for (auto it = voices_.begin(); it != voices_.end();) {
         Voice& v = it->second;
@@ -272,7 +273,7 @@ void Mixer::render(float* left, float* right, size_t frames) {
         const float pan = std::clamp(v.p.pan, -1.0f, 1.0f);
         const float gl = g * (pan > 0 ? 1.0f - pan : 1.0f) * kScale;
         const float gr = g * (pan < 0 ? 1.0f + pan : 1.0f) * kScale;
-        const float pitch = std::clamp(v.p.pitch, 0.05f, 8.0f);
+        const float pitch = std::clamp(v.p.pitch, 0.05f, 8.0f) * speed;
         size_t i = 0;
         while (i < frames && (source ? !v.done : !v.queue.empty())) {
             const Buffer* b = source ? nullptr : &v.queue.front();

@@ -1,5 +1,6 @@
 #include "runtime/android/dex/CoreLang.hpp"
 #include "runtime/android/dex/DexFile.hpp"
+#include "runtime/GuestClock.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -1321,9 +1322,7 @@ std::optional<Value> CoreLang::systemMethod(Heap& heap, std::u16string_view name
         return wide(uint64_t(ns / 1'000'000));
     }
     if (name == u"nanoTime" && sig == u"()J") {
-        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-        return wide(uint64_t(ns));
+        return wide(uint64_t(GuestClock::nowNs()));
     }
     if (name == u"identityHashCode" && sig == u"(Ljava/lang/Object;)I" && args.size() == 1)
         return word(asRef(args[0]));

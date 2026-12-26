@@ -426,6 +426,7 @@ namespace {
 struct SessionCore {
     std::mutex mu;
     std::shared_ptr<RT::Process> proc;
+    double speed = 1;                     // slow motion and fast forward; guarded by mu
     std::atomic<bool> ready{false};       // load() finished: input handlers are installed
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> framePending{false};
@@ -982,6 +983,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             {
                 std::lock_guard<std::mutex> lk(core->mu);
                 core->proc = proc;
+                if (core->speed != 1) proc->setSpeed(core->speed);
             }
             RT::UIKit::setTextInputObserver(*proc, [weakSelf](const RT::UIKit::TextInputRequest &q) {
                 HVMTextInputRequest *req = [[HVMTextInputRequest alloc] initWithRequest:q];
@@ -1214,6 +1216,20 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     std::lock_guard<std::mutex> lk(_core->audioMu);
     _effectLevel = _core->effectLevel = std::clamp(value, 0.0f, 1.0f);
     applyLevels(_core);
+}
+- (double)speed {
+    std::lock_guard<std::mutex> lk(_core->mu);
+    return _core->speed;
+}
+- (void)setSpeed:(double)value {
+    if (!(value > 0)) return;
+    std::lock_guard<std::mutex> lk(_core->mu);
+    _core->speed = value;
+    if (_core->proc) _core->proc->setSpeed(value);
+}
+- (double)currentSpeed {
+    std::lock_guard<std::mutex> lk(_core->mu);
+    return _core->proc ? RT::GuestClock::speed() : 1;
 }
 - (BOOL)otherMusicPlays { return _core->otherMusic; }
 

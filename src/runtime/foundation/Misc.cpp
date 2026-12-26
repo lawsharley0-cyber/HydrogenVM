@@ -677,8 +677,7 @@ int32_t pi_pid(Ctx&, id, SEL) { return int32_t(getpid() & 0x7FFF); }
 uint64_t pi_physicalMemory(Ctx&, id, SEL) { return 1024ull << 20; }
 uint32_t pi_processorCount(Ctx&, id, SEL) { return 2; }
 double pi_systemUptime(Ctx&, id, SEL) {
-    using namespace std::chrono;
-    return duration<double>(steady_clock::now().time_since_epoch()).count();
+    return GuestClock::seconds();
 }
 void parseVersion(const std::string& v, int32_t out[3]) {
     out[0] = out[1] = out[2] = 0;
@@ -720,12 +719,12 @@ bool acquire(Ctx& x, LockData& d, double timeout = -1, std::function<bool()> ext
     GuestThread* me = &x.proc.currentThread();
     std::unique_lock<std::mutex> lk(d.m);
     if (d.owner == me && d.recursive) { ++d.depth; return true; }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeout < 0 ? 1e7 : timeout));
+    const auto deadline = timeout < 0 ? GuestClock::time_point::max() : GuestClock::now() + std::chrono::duration_cast<GuestClock::duration>(std::chrono::duration<double>(std::min(timeout, 1e9)));
     while (d.owner || (extra && !extra())) {
         if (d.owner == me && !d.recursive) x.proc.logf(LogLevel::Warning, "*** -[NSLock lock]: deadlock (lock already held by this thread)");
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-        if (std::chrono::steady_clock::now() >= deadline) return false;
-        d.cv.wait_for(lk, std::chrono::milliseconds(50));
+        if (GuestClock::now() >= deadline) return false;
+        d.cv.wait_for(lk, GuestClock::until(deadline, std::chrono::milliseconds(50)));
     }
     d.owner = me;
     d.depth = 1;
@@ -766,7 +765,7 @@ bool condWait(Ctx& x, LockData& d, double timeout, id self) {
     d.owner = nullptr;
     d.depth = 0;
     d.cv.notify_all();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeout < 0 ? 1e7 : timeout));
+    const auto deadline = timeout < 0 ? GuestClock::time_point::max() : GuestClock::now() + std::chrono::duration_cast<GuestClock::duration>(std::chrono::duration<double>(std::min(timeout, 1e9)));
     bool signalled = false;
     if (x.proc.stopping()) throw ProcessExit(0, "stopping");
     const auto step = std::chrono::milliseconds(50);
@@ -774,10 +773,8 @@ bool condWait(Ctx& x, LockData& d, double timeout, id self) {
     struct Leave { LockData& d; ~Leave() { --d.condWaiters; } } leave{d};
     while (!signalled) {
         if (d.condSignals) { --d.condSignals; signalled = true; break; }
-        const auto now2 = std::chrono::steady_clock::now();
-        if (now2 >= deadline) break;
-        const std::chrono::steady_clock::time_point until = std::min<std::chrono::steady_clock::time_point>(deadline, now2 + step);
-        d.cv.wait_until(lk, until);
+        if (GuestClock::now() >= deadline) break;
+        d.cv.wait_for(lk, GuestClock::until(deadline, step));
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
     }
     while (d.owner) {

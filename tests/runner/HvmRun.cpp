@@ -70,7 +70,7 @@ int hvmRunMain(int argc, char** argv) {
     Runtime::ProcessConfig cfg;
     Runtime::Finish finish;
     bool quiet = false;
-    double runFor = 0;
+    double runFor = 0, speed = 1;
     bool timedStop = false;   // --run-for elapsed while the app was still running: not a failure
     bool graceful = false;    // end --run-for with requestGracefulStop (save, then stop) instead of a hard stop
     int launches = 1;         // run the app this many times in one host process (like reopening it in the iOS app)
@@ -174,7 +174,7 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--phone-memory") && i + 1 < argc) { phone = true; phoneMemoryMB = std::max(64, std::atoi(argv[++i])); }
         else if (!std::strcmp(argv[i], "--unlock-fps")) cfg.unlockFrameRate = true;
         // The player's choices on a game's page: --date 2011-12-24[T18:00], --language de, --ipad, --vibration,
-        // --trophies <file>.
+        // --trophies <file>, --speed 0.5 or --speed 2.
         else if (!std::strcmp(argv[i], "--date") && i + 1 < argc) {
             const auto away = Runtime::secondsToDay(argv[++i], int64_t(std::time(nullptr)));
             if (!away) { std::fprintf(stderr, "--date requires a day such as 2011-12-24 or 2011-12-24T18:00, not \"%s\"\n", argv[i]); return 2; }
@@ -182,6 +182,7 @@ int hvmRunMain(int argc, char** argv) {
         }
         else if (!std::strcmp(argv[i], "--language") && i + 1 < argc) cfg.language = argv[++i];
         else if (!std::strcmp(argv[i], "--ipad")) cfg.tabletVersion = true;
+        else if (!std::strcmp(argv[i], "--speed") && i + 1 < argc) speed = std::atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--trophies") && i + 1 < argc) {
             cfg.trophyFile = argv[++i];
             cfg.trophyNews = [](const Runtime::TrophyNews& n) {
@@ -348,6 +349,7 @@ int hvmRunMain(int argc, char** argv) {
         const auto wallStart = std::chrono::steady_clock::now();
         EntryTrace entryTrace;
         Runtime::Process proc(cfg);
+        if (speed != 1 && !proc.setSpeed(speed)) std::fprintf(stderr, "--speed needs a number above 0, and doesn't go with --replay, which has the speed of the recording\n");
         struct FrameProcessScope {
             std::atomic<Runtime::Process*>& slot;
             ~FrameProcessScope() { slot.store(nullptr,std::memory_order_release); }

@@ -27,7 +27,7 @@
 namespace Hydrogen::Runtime::Android {
 namespace {
 
-using clock = std::chrono::steady_clock;
+using clock = GuestClock;
 constexpr int32_t kPollWake = -1, kPollCallback = -2, kPollTimeout = -3;
 
 struct Source { int32_t fd = -1, ident = 0; uint32_t callback = 0, data = 0; uint32_t object = 0; };
@@ -63,7 +63,7 @@ struct Plumbing {
     float accelX = 0.0f, accelY = 0.0f, accelZ = 9.80665f;
 };
 Plumbing& P(Process& p) { return p.service<Plumbing>(); }
-int64_t nowNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now().time_since_epoch()).count(); }
+int64_t nowNs() { return clock::nowNs(); }
 
 // Whether a source has something now. Caller holds mu.
 bool ready(Plumbing& s, const Source& src) {
@@ -164,9 +164,7 @@ int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents,
             x.proc.engine().runSafepoint(x.cpu);
             lk.lock();
         }
-        auto wait = std::chrono::milliseconds(5);
-        if (due != clock::time_point::max()) wait = std::min(wait, std::chrono::duration_cast<std::chrono::milliseconds>(due - clock::now()) + std::chrono::milliseconds(1));
-        s.cv.wait_for(lk, wait);
+        s.cv.wait_for(lk, clock::until(due, std::chrono::milliseconds(5)));
     }
 }
 int32_t l_pollOnce(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents, GuestPtr outData) {
