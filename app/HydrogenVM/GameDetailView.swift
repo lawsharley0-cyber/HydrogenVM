@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -32,6 +33,8 @@ struct GameDetailView: View {
     @State private var playerDetail = "One save. Add one for someone else"
     @State private var modsDetail = "Change pictures, sounds and levels"
     @State private var played: String?
+    /// Counts the diary's changes: the last visit is written down a moment after the game was left.
+    @State private var diaryChanges = 0
     @State private var reloads = 0
     @State private var makingShortcut = false
     @State private var configuringController = false
@@ -86,6 +89,8 @@ struct GameDetailView: View {
         .modifier(FilesMessages(model: model))
         // Another player's turn, or a game that was just left.
         .task(id: LibraryStore.shared.savesChanged) { await reload() }
+        .task(id: diaryChanges) { await loadPlayed() }
+        .onReceive(NotificationCenter.default.publisher(for: DiaryFile.changed).receive(on: RunLoop.main)) { _ in diaryChanges += 1 }
         .task { await findLanguages() }
         .onAppear { modsDetail = Self.modsDetail(app.modStore) }
         .sheet(isPresented: $makingShortcut) { AddToHomeScreenSheet(app: app) }
@@ -164,11 +169,13 @@ struct GameDetailView: View {
         playerCount = count
         playerDetail = count == 1 && current.name == PlayerSaves.firstName ? "One save. Add one for someone else"
                                                                            : count == 1 ? current.name : "\(current.name) · \(count) saves"
+        await model.reload(sizes: false, of: current.save)
+    }
+    private func loadPlayed() async {
         let id = app.info.bundleIdentifier
         let seconds = await Task.detached(priority: .userInitiated) { DiaryFile.usual.read().seconds(of: id) }.value
-        guard turn == reloads else { return }
+        guard !Task.isCancelled else { return }   // the next one knows better
         played = seconds > 0 ? "Played \(PlayDiary.text(seconds))" : nil
-        await model.reload(sizes: false, of: current.save)
     }
 
     private func findLanguages() async {

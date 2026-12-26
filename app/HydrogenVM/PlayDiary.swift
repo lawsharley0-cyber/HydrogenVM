@@ -1,6 +1,6 @@
 import Foundation
 
-// The play diary: when which game was played, and for how long. It is a file on this phone, and nothing sends it anywhere.
+// The play diary: when which game was played, and for how long. It is a file on this phone, and the app sends it nowhere.
 // No UI here: tools/tests/swift/DiaryTests.swift tests it.
 
 /// From opening a game to leaving it.
@@ -134,13 +134,16 @@ struct PlayDiary: Codable, Equatable, Sendable {
 struct DiaryFile: Sendable {
     static let offKey = "diary.off"
     static var isOn: Bool { !UserDefaults.standard.bool(forKey: offKey) }
+    /// Posted when the file has changed, on the thread that did it.
+    static let changed = Notification.Name("HydrogenVM.diary.changed")
     let url: URL
     private static let changing = NSLock()
     private let forgotten = Forgotten()
-    /// When the player had visits deleted: of one game, and of all. Guarded by `changing`.
+    /// How often the player had visits deleted: of one game, and of all. Guarded by `changing`.
     private final class Forgotten: @unchecked Sendable {
-        var games: [String: Date] = [:]
-        var all = Date.distantPast
+        var games: [String: Int] = [:]
+        var all = 0
+        func times(_ game: String) -> Int { all + games[game, default: 0] }
     }
 
     init(url: URL) { self.url = url }
@@ -151,29 +154,37 @@ struct DiaryFile: Sendable {
         guard let data = try? Data(contentsOf: url) else { return PlayDiary() }
         return (try? Self.decoder.decode(PlayDiary.self, from: data)) ?? PlayDiary()
     }
-    /// The last note about a visit is written after the game has closed, maybe later than the player deleted that visit.
-    /// It doesn't come back then.
-    func note(_ visit: Visit) throws {
-        try Self.changing.withLock {
-            guard visit.start > max(forgotten.all, forgotten.games[visit.game] ?? .distantPast) else { return }
+    /// There is something to clear, even if it can't be read.
+    var isThere: Bool { [url, aside].contains { FileManager.default.fileExists(atPath: $0.path) } }
+
+    /// For a visit that begins, and then for each note about it. The last one is written after the game has closed, maybe
+    /// later than the player deleted that visit: it doesn't come back then. Counted, as the phone's clock can be set.
+    func begin(_ game: String) -> Int { Self.changing.withLock { forgotten.times(game) } }
+    func note(_ visit: Visit, since begun: Int) throws {
+        try work {
+            guard forgotten.times(visit.game) == begun else { return }
             try change { $0.note(visit) }
         }
     }
     func forget(_ game: String) throws {
-        try Self.changing.withLock {
-            forgotten.games[game] = Date()
+        try work {
+            forgotten.games[game, default: 0] += 1
             try change { $0.forget(game) }
         }
     }
     /// All of it, also what couldn't be read.
     func clear() throws {
-        try Self.changing.withLock {
-            forgotten.all = Date()
+        try work {
+            forgotten.all += 1
             for file in [url, aside] where FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
         }
     }
     private var aside: URL { url.appendingPathExtension("unreadable") }
 
+    private func work(_ work: () throws -> Void) throws {
+        try Self.changing.withLock(work)
+        NotificationCenter.default.post(name: Self.changed, object: nil)
+    }
     private func change(_ change: (inout PlayDiary) -> Void) throws {
         // One that can't be read is put aside, not written over.
         if let data = try? Data(contentsOf: url), (try? Self.decoder.decode(PlayDiary.self, from: data)) == nil {

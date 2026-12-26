@@ -54,11 +54,7 @@ int32_t t_gettimeofday(Ctx& x, GuestPtr tv, GuestPtr tz) {
 uint32_t t_clock(Ctx& x) { return uint32_t(x.proc.processorMicros()); }
 uint64_t t_mach_absolute_time(Ctx& x) {
     auto& session = x.proc.session();
-    if (session.replayingDetails()) {
-        const auto then = session.replayClockRead("mach_absolute");
-        session.setReplayClockAhead(then ? int64_t(*then) - Clock::nowNs() : 0);
-        if (then) return *then;
-    }
+    if (session.replayingDetails()) return session.replayedTime(Clock::nowNs());
     const uint64_t now = uint64_t(Clock::nowNs());
     if (session.recordingDetails())
         session.recordClockRead("mach_absolute", now, x.proc.sessionMs(), x.proc.sessionSwaps(), x.proc.sessionHooks());

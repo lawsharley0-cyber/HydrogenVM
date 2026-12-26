@@ -26,6 +26,7 @@ targets:
       - ../../../app/HydrogenVM/PhotoFrame.swift
       - ../../../app/HydrogenVM/PhotoPage.swift
       - ../../../app/HydrogenVM/PlayDiary.swift
+      - ../../../app/HydrogenVM/OutgoingFile.swift
       - ../../../app/HydrogenVM/ShareSheet.swift
       - ../../../app/HydrogenVM/Still.swift
       - ../../../app/HydrogenVM/PlayerOrientation.swift

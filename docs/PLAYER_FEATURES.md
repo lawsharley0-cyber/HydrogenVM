@@ -81,7 +81,7 @@ HydrogenVM stood before this round:
 | 21 | **Slow motion and fast forward** | A quarter, half, twice and four times the speed. Everything in a game that reads the time or waits goes by one clock (`GuestClock.hpp`), so games, films, sounds and timers stay together; sounds get lower and higher with it. Fast forward goes no faster than the phone can run the game: it would skip instead (`SpeedGovernor`). A paused game, and one that starts, is at normal speed. A recording keeps every change of speed. A game that asks a server for the time notices |
 | 22 | **A helping finger** | Holds one spot, or taps it ten times a second; the spot and the button's place are kept for each game (`PlayerTools.swift`). The game sees a finger like any other, so it does nothing in games that take a single one while the player's own is down |
 | 23 | **Photo mode** | The picture is from the moment the controls were opened, as a paused game draws no new one. Looks, zoom, four shapes, two papers with a title (`PhotoPage.swift`); to Photos or to a friend. The camera can't be moved inside a 3D game: every game would need its own way |
-| 24 | **Play diary** | The week, days in a row, the time for each game, and the year as a picture (`PlayDiary.swift`). A file on this phone, sent nowhere, with a switch. It starts empty: nothing kept the time before |
+| 24 | **Play diary** | The week, days in a row, the time for each game, and the year as a picture (`PlayDiary.swift`). A file on this phone, which the app sends nowhere, with a switch. It starts empty: nothing kept the time before |
 
 ## Open ideas
 

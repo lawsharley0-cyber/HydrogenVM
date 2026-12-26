@@ -142,10 +142,13 @@ final class PlayerUITests: XCTestCase {
         app.buttons["player-finger-again"].tap()
         XCTAssertTrue(app.buttons["player-finger-cancel"].waitForExistence(timeout: 5))
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
-        wait(at, label: "0:160,288")
+        // How far down that is in the game depends on the phone: the game doesn't fill the screen.
+        wait(at, until: "label BEGINSWITH %@ AND NOT label ENDSWITH ',240'", "0:160,")
+        let second = at.label.dropFirst(2)
+        XCTAssertGreaterThan(Int(second.split(separator: ",").last ?? "") ?? 0, 240)
         XCTAssertEqual(helps.label, "2")
         button.tap()
-        wait(at, label: "3:160,288")
+        wait(at, label: "3:\(second)")
 
         choose("Taps fast")
         app.buttons["hud-minimize"].tap()
@@ -153,7 +156,7 @@ final class PlayerUITests: XCTestCase {
         expectation(for: NSPredicate { helps, _ in Int((helps as? XCUIElement)?.label ?? "") ?? 0 > 5 }, evaluatedWith: helps)
         waitForExpectations(timeout: 10)
         button.tap()
-        wait(at, label: "3:160,288")
+        wait(at, label: "3:\(second)")
         choose("Off")
         app.buttons["hud-minimize"].tap()
         XCTAssertTrue(button.waitForNonExistence(timeout: 5))
@@ -204,6 +207,8 @@ final class PlayerUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(NSPredicate(format: "NOT label BEGINSWITH 'Don'")).firstMatch
         if allow.waitForExistence(timeout: 5) { allow.tap() }
         wait(app.buttons["photo-save"], label: "Saved")
+        app.buttons["photo-look-vivid"].tap()
+        wait(app.buttons["photo-save"], label: "Save")   // this one isn't saved yet
         app.buttons["photo-share"].tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 15))
         keepPicture(of: app, "Sharing a photo")

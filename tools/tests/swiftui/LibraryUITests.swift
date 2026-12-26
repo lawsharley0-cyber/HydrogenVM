@@ -474,6 +474,14 @@ final class LibraryUITests: XCTestCase {
         app.buttons["library-diary"].tap()
         XCTAssertTrue(anything("in the last 7 days").waitForExistence(timeout: 5))
         shot("Dark play diary")
+        // This test is the last one of all, so the diary can go.
+        let clear = app.buttons["diary-clear"]
+        scroll(to: clear)
+        clear.tap()
+        XCTAssertTrue(app.alerts["Clear the diary?"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Clear It"].tap()
+        XCTAssertTrue(anything("Nothing here yet").waitForExistence(timeout: 5))
+        XCTAssertFalse(clear.exists, "Nothing is left to clear.")
     }
 
     // MARK: Helpers

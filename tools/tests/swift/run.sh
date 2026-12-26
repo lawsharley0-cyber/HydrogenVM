@@ -30,7 +30,7 @@ sources() {   # what each test needs beside itself
     mods) echo ModTests ModPackage ModStore SaveSnapshotStore ZipWriter Workshop GameMuseum SpriteSheet ;;
     workshop) echo WorkshopTests Workshop Recording GameMuseum SpriteSheet ModPackage ModStore SaveSnapshotStore ZipWriter ;;
     settings) echo PlaySettingsTests PlaySettings ;;
-    player) echo PlayerTests PlayerGeometry PlayerActivity PlayerOverlay PlayerTools PhotoFrame HomeScreenLink ;;
+    player) echo PlayerTests PlayerGeometry PlayerActivity PlayerOverlay PlayerTools PhotoFrame OutgoingFile HomeScreenLink ;;
     diary) echo DiaryTests PlayDiary ;;
     enhance) echo EnhanceTests Enhance PlaySettings ;;
     museum) echo MuseumTests SpriteSheet GameMuseum SaveSnapshotStore ;;

@@ -237,8 +237,15 @@ int32_t a_read(Ctx& x, int fd, GuestPtr ptr, uint32_t count) {
     const auto result = int32_t(callIos(x, "_read", {uint32_t(fd), ptr, count}));
 #ifdef __linux__
     if (entry.timer) {
-        std::lock_guard lock(entry.timer->mu);
-        follow(fd, *entry.timer);   // to a new speed, now that nothing waits to be read
+        // To a new speed, now that nothing waits to be read. Another thread may have closed the timer meanwhile, and its number
+        // may be another one's by now.
+        auto& state = x.proc.service<Descriptors>();
+        std::lock_guard lock(state.mu);
+        const auto now = state.entries.find(fd);
+        if (now != state.entries.end() && now->second.timer == entry.timer) {
+            std::lock_guard timerLock(entry.timer->mu);
+            follow(fd, *entry.timer);
+        }
     }
 #endif
     return result;

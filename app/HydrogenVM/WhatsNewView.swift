@@ -15,7 +15,7 @@ struct WhatsNew: Identifiable, Equatable {
             Item(icon: "gauge.with.needle", title: "Slow motion and fast forward", text: "Play a hard part at half the speed, or get through a long wait four times as fast. A round button over the game switches, or works for as long as you hold it."),
             Item(icon: "hand.tap", title: "A helping finger", text: "It holds one spot of the game for you, or taps it ten times a second. For games that want more fingers than you can spare."),
             Item(icon: "camera", title: "Photo mode", text: "Open the controls at the right moment, and tap the camera. Pick a look, choose a part, print it as an instant photo or a postcard."),
-            Item(icon: "chart.bar", title: "Play diary", text: "What you played this week, how many days in a row, and your year in games as a picture to share. It stays on this iPhone."),
+            Item(icon: "chart.bar", title: "Play diary", text: "What you played this week, how many days in a row, and your year in games as a picture to share. The app sends it nowhere."),
             Item(icon: "slider.horizontal.3", title: "Tidier controls", text: "While you play, the controls are on four pages: Play, Picture, Sound and More."),
         ]),
         WhatsNew(id: "2026-12-26", date: "Christmas 2026, part two", items: [

@@ -406,6 +406,7 @@ struct PlayerTests {
         slowAndFast()
         helpingFinger()
         photos()
+        outgoingFiles()
         print("Player geometry/activity: \(checks) checks passed")
     }
 
@@ -553,8 +554,46 @@ struct PlayerTests {
                 let degrees = held.displayAngle - told.displayAngle   // as the game on the screen, clockwise
                 let turns = Double(held.turns(after: told)) * .pi / 2
                 check(abs(sin(degrees) - sin(turns)) < 1e-9 && abs(cos(degrees) - cos(turns)) < 1e-9, "a photo is held as the game is")
+                check(told.photoTurns(chosen: held) == held.turns(after: told), "also when the player has turned it")
             }
+            check(told.photoTurns(chosen: nil) == 0, "and upright when nobody did, whatever the game was told since")
         }
+
+        var work = PhotoWork()
+        check(!work.isReady(for: "") && !work.isReady(for: "vivid"), "no photo before there is a picture")
+        work.drawn = ""
+        check(work.isReady(for: "") && !work.isReady(for: "vivid"), "nor with a look that isn't on it yet")
+        let first = work.save()
+        check(work.saving == .going, "on its way to Photos")
+        work.changed()
+        check(work.saving == .no, "the next one can be saved while the first is on its way")
+        work.ended(first, well: true)
+        check(work.saving == .no, "and isn't taken for saved when the first is")
+        let second = work.save()
+        work.ended(first, well: false)
+        check(work.saving == .going, "nor for failed")
+        work.ended(second, well: true)
+        check(work.saving == .done, "until it is saved itself")
+        work.changed()
+        let third = work.save()
+        work.ended(third, well: false)
+        check(work.saving == .no, "one that didn't work can be tried again")
+    }
+
+    static func outgoingFiles() {
+        let fm = FileManager.default, place = fm.temporaryDirectory.appending(path: "outgoing-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: place) }
+        func folders() -> Int { ((try? fm.contentsOfDirectory(atPath: place.path)) ?? []).count }
+        var sheet = try? OutgoingFile(Data("one".utf8), named: "My game.png", in: place)
+        var other = try? OutgoingFile(Data("two".utf8), named: "My game.png", in: place)
+        let one = sheet?.url, two = other?.url
+        check(one?.lastPathComponent == "My game.png" && two?.lastPathComponent == "My game.png" && folders() == 2, "two of the same name don't get in each other's way")
+        check((try? Data(contentsOf: one!)) == Data("one".utf8) && (try? Data(contentsOf: two!)) == Data("two".utf8), "each has its own")
+        sheet = nil   // the share sheet has closed
+        check(!fm.fileExists(atPath: one!.path) && fm.fileExists(atPath: two!.path) && folders() == 1, "one that was sent is deleted, and only that one")
+        other = nil
+        check(folders() == 0, "nothing is left behind")
+        check((try? OutgoingFile(Data(), named: "a/b.png", in: place)) == nil && folders() == 0, "not even by one that couldn't be written")
     }
 
     static func helpingFinger() {

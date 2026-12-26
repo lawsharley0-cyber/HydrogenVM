@@ -9,9 +9,9 @@ struct PhotoPage: View {
     let game: Still
     let close: () -> Void
     @State private var look: PictureLook
-    /// With a look on it, as large as the display shows it. `drawn`: which look that is.
+    /// With a look on it, as large as the display shows it.
     @State private var picture: Still?
-    @State private var drawn: PictureLook?
+    @State private var work = PhotoWork()
     @State private var frame = PhotoFrame(CGSize(width: 1, height: 1))
     @State private var paper = PhotoPaper.none
     @State private var words: String
@@ -19,17 +19,9 @@ struct PhotoPage: View {
     @State private var isWriting = false
     @State private var dragged: PhotoFrame?
     @State private var pinched: CGFloat?
-    @State private var saving = Saving.no
-    /// Counts the photos: "Saved" is said of the one on the screen, not of one before it.
-    @State private var photo = 0
     @State private var isPacking = false
-    @State private var sent: Sent?
-    /// What the share sheet shows; it goes when the sheet does.
-    @State private var packed: URL?
+    @State private var sent: OutgoingFile?
     @State private var problem: String?
-
-    private enum Saving { case no, going, done }
-    private struct Sent: Identifiable { let url: URL; var id: URL { url } }
 
     init(app: InstalledApp, game: Still, close: @escaping () -> Void) {
         self.app = app
@@ -57,10 +49,7 @@ struct PhotoPage: View {
         .background(Color.black.ignoresSafeArea())
         .foregroundStyle(.white)
         .task(id: look) { await draw() }
-        .onChange(of: What(look: look, frame: frame, paper: paper, words: words)) {
-            photo += 1
-            saving = .no
-        }
+        .onChange(of: What(look: look, frame: frame, paper: paper, words: words)) { work.changed() }
         .alert("Write on it", isPresented: $isWriting) {
             TextField("A few words", text: $draft)
             Button("OK") { words = draft }
@@ -69,13 +58,12 @@ struct PhotoPage: View {
         .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(problem ?? "") }
-        .sheet(item: $sent, onDismiss: unpack) { ShareSheet(items: [$0.url]) }
+        .sheet(item: $sent) { ShareSheet(items: [$0.url]) }
         .accessibilityAddTraits(.isModal)
     }
 
     private struct What: Equatable { let look: PictureLook, frame: PhotoFrame, paper: PhotoPaper, words: String }
-    /// The picture has the look that is chosen.
-    private var isReady: Bool { picture != nil && drawn == look }
+    private var isReady: Bool { work.isReady(for: look.rawValue) }
 
     // MARK: Parts
 
@@ -89,15 +77,15 @@ struct PhotoPage: View {
                 .disabled(!isReady || isPacking)
                 .accessibilityIdentifier("photo-share")
             Button { Task { await save() } } label: {
-                switch saving {
+                switch work.saving {
                 case .no: Text("Save")
                 case .going: ProgressView().controlSize(.small)
                 case .done: Label("Saved", systemImage: "checkmark")
                 }
             }
             .buttonStyle(.borderedProminent)
-            .tint(saving == .done ? Color.green : Color.accentColor)
-            .disabled(!isReady || saving != .no)
+            .tint(work.saving == .done ? Color.green : Color.accentColor)
+            .disabled(!isReady || work.saving != .no)
             .accessibilityIdentifier("photo-save")
         }
         .font(.body.weight(.semibold))
@@ -202,11 +190,11 @@ struct PhotoPage: View {
             frame.shape = shape
         }
         picture = made
-        drawn = PictureLook(rawValue: look)
+        work.drawn = look
     }
 
     /// The photo as a file. Small ones are printed larger, as other apps would blur them.
-    private func file() async throws -> URL {
+    private func file() async throws -> OutgoingFile {
         guard let cut else { throw CocoaError(.fileNoSuchFile) }
         let whole = paper.layout(CGSize(width: cut.width, height: cut.height)).paper, long = max(whole.width, whole.height)
         let print = PhotoPrint(picture: cut, paper: paper, words: words, icon: icon, width: (whole.width * min(max(long, 1600), 4096) / long).rounded())
@@ -217,26 +205,20 @@ struct PhotoPage: View {
         let name = BackupCopies.fileName(words.isEmpty ? app.title : words)
         return try await Task.detached(priority: .userInitiated) {
             guard let png = UIImage(cgImage: photo.image).pngData() else { throw CocoaError(.fileWriteUnknown) }
-            // In a folder of its own: an earlier one of that name may still be on its way.
-            let folder = FileManager.default.temporaryDirectory.appending(path: "Photo-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let file = folder.appending(path: name + ".png")
-            try png.write(to: file)
-            return file
+            return try OutgoingFile(png, named: name + ".png")
         }.value
     }
 
     private func save() async {
-        let this = photo
-        saving = .going
+        let this = work.save()
         do {
             let file = try await file()
-            defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-            try await PhotosApp.add(file, as: .photo)
-            if photo == this { saving = .done }
+            defer { withExtendedLifetime(file) {} }   // Photos reads it until then
+            try await PhotosApp.add(file.url, as: .photo)
+            work.ended(this, well: true)
         } catch {
             problem = error.localizedDescription
-            if photo == this { saving = .no }
+            work.ended(this, well: false)
         }
     }
 
@@ -244,15 +226,7 @@ struct PhotoPage: View {
         guard !isPacking else { return }
         isPacking = true
         defer { isPacking = false }
-        do {
-            let file = try await file()
-            packed = file
-            sent = Sent(url: file)
-        } catch { problem = error.localizedDescription }
-    }
-    private func unpack() {
-        if let packed { try? FileManager.default.removeItem(at: packed.deletingLastPathComponent()) }
-        packed = nil
+        do { sent = try await file() } catch { problem = error.localizedDescription }
     }
 }
 

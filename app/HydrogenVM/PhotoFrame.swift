@@ -102,7 +102,33 @@ struct PhotoFrame: Equatable {
     }
 }
 
+/// What was done with the photo that is on the screen: "Saved" is said of that one, not of one before it.
+struct PhotoWork: Equatable {
+    enum Saving { case no, going, done }
+    private(set) var saving = Saving.no
+    /// The look that the picture has by now. nil: there is no picture yet.
+    var drawn: String?
+    private var photo = 0
+
+    /// The picture has the look that is chosen: only then it may go anywhere.
+    func isReady(for look: String) -> Bool { drawn == look }
+    /// Another look, another part, other words: another photo.
+    mutating func changed() {
+        photo += 1
+        saving = .no
+    }
+    mutating func save() -> Int {
+        saving = .going
+        return photo
+    }
+    mutating func ended(_ saved: Int, well: Bool) {
+        if saved == photo { saving = well ? .done : .no }
+    }
+}
+
 extension GuestOrientation {
     /// Clockwise quarter turns for a picture that is upright for `told`, when the player holds the game like this.
     func turns(after told: GuestOrientation) -> Int { (told.quarterTurns - quarterTurns + 4) % 4 }
+    /// The same for a photo: `self` is what the game was told when the picture was taken, `chosen` how the player has it turned.
+    func photoTurns(chosen: GuestOrientation?) -> Int { chosen?.turns(after: self) ?? 0 }
 }

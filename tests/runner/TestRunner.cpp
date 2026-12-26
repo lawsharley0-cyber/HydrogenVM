@@ -2667,6 +2667,23 @@ int runFullSubsystemTests() {
             bool up = ::bind(srv, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0 && ::listen(srv, 1) == 0 &&
                       ::getsockname(srv, reinterpret_cast<sockaddr*>(&sa), &sl) == 0;
             std::string serverGot, serverVersion;
+            // A TLS 1.3 server sends tickets by itself, before the game has asked anything. The game asks when the bridge has read
+            // them (nothing waits at its end any more, says Linux): the bridge must not wait for more of them.
+            std::atomic<bool> ticketsRead{false};
+            const auto waitForTickets = [&ticketsRead](int served) {
+                sockaddr_in peer{}; socklen_t size = sizeof peer;
+                if (::getpeername(served, reinterpret_cast<sockaddr*>(&peer), &size) != 0) return;
+                for (int i = 0; i < 2000 && !ticketsRead; ++i) {
+                    std::ifstream sockets("/proc/thread-self/net/tcp");
+                    std::string line;
+                    while (std::getline(sockets, line)) {
+                        unsigned from = 0, state = 0, toWrite = 0, toRead = 0;
+                        if (std::sscanf(line.c_str(), " %*d: %*x:%x %*x:%*x %x %x:%x", &from, &state, &toWrite, &toRead) == 4 &&
+                            from == ntohs(peer.sin_port) && state == 1 && !toRead) ticketsRead = true;
+                    }
+                    if (!ticketsRead) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            };
             std::thread server([&] {
                 pollfd p{srv, POLLIN, 0};
                 const int c = up && ::poll(&p, 1, 10000) == 1 ? ::accept(srv, nullptr, nullptr) : -1;
@@ -2676,6 +2693,7 @@ int runFullSubsystemTests() {
                 SSL* ss = SSL_new(sctx); SSL_set_fd(ss, c);
                 if (SSL_accept(ss) == 1) {
                     serverVersion = SSL_get_version(ss);
+                    waitForTickets(c);
                     char b[64] = {}; const int n = SSL_read(ss, b, 31);
                     if (n > 0) serverGot.assign(b, size_t(n));
                     SSL_write(ss, "HTTP/1.1 200 OK\r\n\r\n", 19);
@@ -2698,8 +2716,7 @@ int runFullSubsystemTests() {
                 SSL* cs = SSL_new(cctx); SSL_set_fd(cs, cfd);
                 if (SSL_connect(cs) == 1) {
                     clientVersion = SSL_get_version(cs);
-                    // Later than the tickets that a TLS 1.3 server sends by itself: the bridge must not wait for more of those.
-                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    for (int i = 0; i < 5000 && !ticketsRead; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
                     SSL_write(cs, "GET /locate?service=auth HTTP/1.1\r\n", 35);
                     char b[64] = {}; const int n = SSL_read(cs, b, 19);
                     if (n > 0) clientGot.assign(b, size_t(n));
@@ -2745,7 +2762,7 @@ int runFullSubsystemTests() {
             }
             ::close(srv);
             SSL_CTX_free(cctx); SSL_CTX_free(sctx); X509_free(cert); EVP_PKEY_free(key);
-            check(clientVersion == "TLSv1" && serverVersion.rfind("TLSv1.", 0) == 0 && serverVersion != "TLSv1" &&
+            check(ticketsRead && clientVersion == "TLSv1" && serverVersion.rfind("TLSv1.", 0) == 0 && serverVersion != "TLSv1" &&
                   serverVersion != "TLSv1.1" && serverGot.rfind("GET /locate?service=auth", 0) == 0 && clientGot.rfind("HTTP/1.1 200 OK", 0) == 0 &&
                   logged.find("bridged") != std::string::npos && logged.find("<- GET /locate HTTP/1.1") != std::string::npos &&
                   logged.find("-> HTTP/1.1 200 OK") != std::string::npos,

@@ -4,6 +4,8 @@ import SwiftUI
 struct PlayDiaryView: View {
     @State private var diary = PlayDiary()
     @State private var isLoaded = false
+    /// There is a file: maybe one that can't be read.
+    @State private var isThere = false
     /// The day whose time is written over its bar. nil: the one with most.
     @State private var day: Date?
     @AppStorage(DiaryFile.offKey) private var isOff = false
@@ -30,7 +32,7 @@ struct PlayDiaryView: View {
     }
 
     private func load() async {
-        diary = await Task.detached(priority: .userInitiated) { DiaryFile.usual.read() }.value
+        (diary, isThere) = await Task.detached(priority: .userInitiated) { (DiaryFile.usual.read(), DiaryFile.usual.isThere) }.value
         isLoaded = true
     }
     private func change(_ work: @escaping @Sendable (DiaryFile) throws -> Void) {
@@ -120,9 +122,9 @@ struct PlayDiaryView: View {
     private var settings: some View {
         Section {
             Toggle("Keep a diary", isOn: Binding { !isOff } set: { isOff = !$0 }).accessibilityIdentifier("diary-keep")
-            if !diary.visits.isEmpty { Button("Clear the diary…", role: .destructive) { isClearing = true }.accessibilityIdentifier("diary-clear") }
+            if isThere { Button("Clear the diary…", role: .destructive) { isClearing = true }.accessibilityIdentifier("diary-clear") }
         } footer: {
-            Text("The diary stays on this iPhone, and nothing in it is sent anywhere. The time that a game is paused doesn't count.")
+            Text("HydrogenVM keeps the diary on this iPhone and sends it nowhere. If you back up your iPhone, it is in there like the rest of the app. The time that a game is paused doesn't count.")
         }
         .listRowBackground(Gloss.card)
     }
@@ -165,8 +167,7 @@ private struct DayBar: View {
 /// A year as one picture.
 private struct YearPage: View {
     let year: PlayDiary.Year
-    @State private var sent: Sent?
-    private struct Sent: Identifiable { let url: URL; var id: URL { url } }
+    @State private var sent: OutgoingFile?
 
     private var card: YearCard {
         YearCard(year: year, icons: year.games.prefix(YearCard.most).map { PlayDiaryView.icon($0.id).flatMap { AppIcon.cached($0) ?? AppIcon.load($0) } })
@@ -192,8 +193,7 @@ private struct YearPage: View {
         let printer = ImageRenderer(content: card)
         printer.scale = 3
         guard let png = printer.uiImage?.pngData() else { return }
-        let file = FileManager.default.temporaryDirectory.appending(path: "My \(year.year) in games.png")
-        if (try? png.write(to: file)) != nil { sent = Sent(url: file) }
+        sent = try? OutgoingFile(png, named: "My \(year.year) in games.png")
     }
 }
 

@@ -272,7 +272,7 @@ final class RunModel {
     // MARK: Photo mode
 
     /// The game as it was when the controls opened. A paused game draws nothing, so this is the picture that there is.
-    @ObservationIgnored private var moment: Still?
+    @ObservationIgnored private var moment: (picture: Still, told: GuestOrientation)?
     @ObservationIgnored private var hasControls = false
     /// What is on photo mode's page. The game waits meanwhile.
     private(set) var photo: Still?
@@ -281,7 +281,8 @@ final class RunModel {
     /// False: nothing was drawn yet since the controls opened.
     func openPhoto() -> Bool {
         guard let moment, photo == nil else { return photo != nil }
-        photo = (turned ?? orientation).turns(after: orientation) == 0 ? moment : moment.turned((turned ?? orientation).turns(after: orientation))
+        let turns = moment.told.photoTurns(chosen: turned)
+        photo = turns == 0 ? moment.picture : moment.picture.turned(turns)
         pausedForPhoto = running && !closing && !activity.userPaused
         if pausedForPhoto { togglePause() }
         return true
@@ -306,6 +307,7 @@ final class RunModel {
 
     /// Written down every minute, and at the end.
     @ObservationIgnored private var visit: Visit?
+    @ObservationIgnored private var visitBegun = 0
     private func played(_ seconds: Double) {
         guard visit != nil else { return }
         visit!.seconds += seconds
@@ -313,8 +315,9 @@ final class RunModel {
     }
     private func noteVisit() {
         guard DiaryFile.isOn, let visit else { return }
+        let begun = visitBegun
         Task.detached(priority: .utility) {
-            do { try DiaryFile.usual.note(visit) } catch { Self.console("[diary] \(error.localizedDescription)") }
+            do { try DiaryFile.usual.note(visit, since: begun) } catch { Self.console("[diary] \(error.localizedDescription)") }
         }
     }
 
@@ -331,7 +334,7 @@ final class RunModel {
             for _ in 0..<(asPhoto ? 50 : 12) {   // a game that was paused takes a moment to draw again
                 try? await Task.sleep(for: .milliseconds(20))
                 guard let picture = session.newStillPicture(withOverlay: overlay, longSide: asPhoto ? 4096 : Self.pictureSide) else { continue }
-                if asPhoto, hasControls { moment = Still(image: picture) }
+                if asPhoto, hasControls { moment = (Still(image: picture), GuestOrientation(rawValue: session.interfaceOrientation) ?? orientation) }
                 // A save that is being deleted would come back as a folder with only this in it.
                 guard PlayerSaves.started(save) else { break }
                 // Waited for: the page behind the game looks at the picture as soon as the game has ended.
@@ -373,6 +376,7 @@ final class RunModel {
         lastKeepGoing = keepGoing
         sessionStartTime = Date()
         visit = Visit(game: app.info.bundleIdentifier, title: app.title, start: Date(), seconds: 0)
+        visitBegun = DiaryFile.usual.begin(app.info.bundleIdentifier)
         speed = GameSpeed()
         finger.button = ToolButton()
         moment = nil
@@ -893,7 +897,9 @@ final class RunModel {
         lifecycleObservers.append(nc.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.running else { return }
-                // HydrogenVM is being quit: save what we can in the little time iOS allows.
+                // HydrogenVM is being quit: save what we can in the little time iOS allows, and in slow motion that is less.
+                self.closing = true
+                self.applySpeed()
                 self.session?.stopGracefully()
                 let deadline = Date().addingTimeInterval(1.5)
                 while self.running && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }

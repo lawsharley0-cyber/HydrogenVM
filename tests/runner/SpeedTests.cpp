@@ -544,6 +544,23 @@ void timersOfAnAndroidGame(const Check& check) {
     }
     check(missed >= 3 && fastest < 0.1, "speed: a new speed loses nothing that a timer has to tell");
 
+    // While one thread reads a timer, another closes it, and the next timer gets its number.
+    g.p.setSpeed(1);
+    const uint32_t closed = timer();
+    set(closed, 0, 0.001);
+    uint32_t next = 0;
+    const uint32_t reads = g.symbol("_read");
+    g.p.defineFunction("_read", [&](Ctx& x) {
+        g.call("android:close", {closed});
+        g.p.setSpeed(2);
+        next = timer();
+        set(next, 50, 100);
+        x.cpu.r[0] = 8;
+    });
+    g.call("android:read", {closed, g.out + 40, 8});
+    g.p.defineData("_read", reads);
+    check(next == closed && near(left(next)), "speed: a timer has nothing to do with the one that had its number before");
+
     // The first time out of many, at about the moment when the speed changes, each time a little earlier or later. What gets
     // lost there would come back 1000 seconds later.
     int lost = 0;
@@ -799,7 +816,24 @@ void replayedWaits(const Check& check) {
     };
     const auto [recorded, first] = waits();
     const auto [own, second] = waits();   // the recording has no more
-    check(int64_t(recorded) == then && first > 0.015 && first < 1 && own < recorded && second > 0.015 && second < 1, "speed: a replayed game waits as long as it did, on any phone");
+    check(int64_t(recorded) == then && first > 0.015 && first < 1 && own > recorded && own < recorded + 1'000'000'000 && second > 0.015 && second < 1,
+          "speed: a replayed game waits as long as it did, on any phone");
+    // The game holds a time, and looks at the clock once more before it waits for it: that is where the recording ends.
+    std::ofstream(file) << "HVMREC 2 seed=1 wall=0 app=test\n0 0/0 clock mach_absolute " << then << "\n";
+    Game last("waits-replayed-once-more", false, {}, file);
+    const uint64_t until = last.call("_mach_absolute_time") + 20'000'000;
+    last.call("_mach_absolute_time");
+    const double start = phoneNow();
+    last.call("_mach_wait_until", {uint32_t(until), uint32_t(until >> 32)});
+    const double took = phoneNow() - start;
+    check(took > 0.01 && took < 1, "speed: also for a time from before the recording's end");
+    // A recording whose phone had just been switched on, and a time that never comes.
+    std::ofstream(file) << "HVMREC 2 seed=1 wall=0 app=test\n0 0/0 clock mach_absolute 1000\n";
+    Session young;
+    young.startReplay(file);
+    const uint64_t first1000 = young.replayedTime(5'000);
+    check(first1000 == 1000 && young.replayedTime(6'000) == 2000 && young.ownTime(3000) == 7000 && young.ownTime(UINT64_MAX) == INT64_MAX && young.ownTime(INT64_MAX - 1) == INT64_MAX,
+          "speed: a time that never comes doesn't come in a replay either");
 }
 
 } // namespace

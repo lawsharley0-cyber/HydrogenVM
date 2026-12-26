@@ -90,36 +90,60 @@ struct DiaryTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "diary-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = DiaryFile(url: folder.appending(path: "Support/play-diary.json"))
-        check(file.read() == PlayDiary(), "no file is an empty diary")
+        check(file.read() == PlayDiary() && !file.isThere, "no file is an empty diary")
         let start = Date()   // with all the digits that a clock has
-        try file.note(Visit(game: "a", title: "A", start: start, seconds: 60))
-        try file.note(Visit(game: "a", title: "A", start: start, seconds: 120))
+        func note(_ game: String, _ start: Date, _ seconds: Double, since begun: Int? = nil) throws {
+            try file.note(Visit(game: game, title: game.uppercased(), start: start, seconds: seconds), since: begun ?? file.begin(game))
+        }
+        // Whoever hears that it has changed finds the change in it, as a game's page does with the visit that just ended.
+        let heard = Heard()
+        let hearing = NotificationCenter.default.addObserver(forName: DiaryFile.changed, object: nil, queue: nil) { _ in heard.add(file.read().seconds(of: "a")) }
+        try note("a", start, 60)
+        try note("a", start, 120)
+        try file.forget("a")
+        try note("a", start, 120)
+        check(heard.all == [60, 120, 0, 120], "a change is told when it is in the file: \(heard.all)")
+        NotificationCenter.default.removeObserver(hearing)
         check(file.read().visits == [Visit(game: "a", title: "A", start: start, seconds: 120)], "a visit is found again in the file")
         DispatchQueue.concurrentPerform(iterations: 40) { n in
-            try? file.note(Visit(game: "game \(n)", title: "", start: start, seconds: 60))
+            try? file.note(Visit(game: "game \(n)", title: "", start: start, seconds: 60), since: 0)
         }
         check(file.read().visits.count == 41, "two at once don't lose each other's")
         try Data("not a diary".utf8).write(to: file.url)
-        check(file.read() == PlayDiary(), "one that can't be read is empty")
-        try file.note(Visit(game: "b", title: "B", start: start, seconds: 60))
+        check(file.read() == PlayDiary() && file.isThere, "one that can't be read is empty, and there to be cleared")
+        try note("b", start, 60)
         let aside = try Data(contentsOf: file.url.appendingPathExtension("unreadable"))
         check(file.read().visits.count == 1 && aside == Data("not a diary".utf8), "but it isn't written over")
+        try FileManager.default.removeItem(at: file.url)
+        check(file.isThere, "and what was put aside can be cleared as well")
 
-        // The last note about a visit is written after the game has closed. The player may have been quicker.
-        try file.note(Visit(game: "c", title: "C", start: start, seconds: 60))
-        try file.forget("b")
-        try file.note(Visit(game: "b", title: "B", start: start, seconds: 90))
-        check(file.read().visits.map(\.game) == ["c"], "a deleted game's visit doesn't come back")
-        try file.note(Visit(game: "c", title: "C", start: start, seconds: 90))
-        try file.note(Visit(game: "b", title: "B", start: Date().addingTimeInterval(1), seconds: 60))
-        check(file.read().visits.map(\.game).sorted() == ["b", "c"] && file.read().seconds(of: "c") == 90, "the next one is noted, and so are other games")
-        try file.clear()
-        let left = try FileManager.default.contentsOfDirectory(atPath: file.url.deletingLastPathComponent().path)
-        check(left.isEmpty, "clearing leaves nothing, not even what couldn't be read")
-        try file.note(Visit(game: "c", title: "C", start: start, seconds: 120))
-        check(file.read() == PlayDiary(), "nor does a visit come back after that")
-        try file.clear()
-        try file.note(Visit(game: "c", title: "C", start: Date().addingTimeInterval(1), seconds: 60))
-        check(file.read().visits.count == 1, "and the diary goes on")
+        // The last note about a visit is written after the game has closed. The player may have been quicker. The phone's clock
+        // can be set in between, forward or back: `later` begins after the player deleted, by a clock that says otherwise.
+        for (first, later) in [(start, start + 1), (start + 7200, start - 7200)] {
+            try file.clear()
+            let b = file.begin("b"), c = file.begin("c")
+            try note("b", first, 60, since: b)
+            try note("c", first, 60, since: c)
+            try file.forget("b")
+            try note("b", first, 90, since: b)
+            check(file.read().visits.map(\.game) == ["c"], "a deleted game's visit doesn't come back")
+            try note("c", first, 90, since: c)
+            try note("b", later, 60)
+            check(file.read().visits.map(\.game).sorted() == ["b", "c"] && file.read().seconds(of: "c") == 90, "the next one is noted, and so are other games")
+            try file.clear()
+            let left = try FileManager.default.contentsOfDirectory(atPath: file.url.deletingLastPathComponent().path)
+            check(left.isEmpty && !file.isThere, "clearing leaves nothing, not even what couldn't be read")
+            try note("c", first, 120, since: c)
+            check(file.read() == PlayDiary(), "nor does a visit come back after that")
+            try note("c", later, 60)
+            check(file.read().visits.count == 1, "and the diary goes on")
+        }
     }
+}
+
+final class Heard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var heard: [Double] = []
+    func add(_ seconds: Double) { lock.withLock { heard.append(seconds) } }
+    var all: [Double] { lock.withLock { heard } }
 }

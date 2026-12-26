@@ -2207,7 +2207,7 @@
       "registration": "_mach_wait_until",
       "function": "k_mach_wait_until",
       "reason": "only constant success/boolean returns",
-      "body_sha256": "3163aac9f1df43e5b7ad92abe53f89e8ddd024dbfa686c280a3bb1ca27d22e48"
+      "body_sha256": "ca8e0e4788132e5f23072a888601d22997e3c09f76450694311b6d6a3c61a9bb"
     },
     {
       "path": "src/runtime/libc/Time.cpp",

@@ -276,6 +276,19 @@ std::optional<uint64_t> Session::replayClockRead(const char* clockKind) {
     return std::nullopt;
 }
 
+uint64_t Session::replayedTime(int64_t ownNs) {
+    if (const auto then = replayClockRead("mach_absolute")) {
+        replayClockAhead_.store(int64_t(*then) - ownNs, std::memory_order_relaxed);
+        return *then;
+    }
+    return uint64_t(ownNs + replayClockAhead_.load(std::memory_order_relaxed));
+}
+int64_t Session::ownTime(uint64_t replayedNs) const {
+    if (replayedNs >= uint64_t(INT64_MAX)) return INT64_MAX;
+    int64_t own = 0;
+    return __builtin_sub_overflow(int64_t(replayedNs), replayClockAhead_.load(std::memory_order_relaxed), &own) ? INT64_MAX : own;
+}
+
 void Session::recordFileRead(const std::string& path, uint64_t offset, const void* data, size_t len, bool inBundle,
                              uint64_t ms, uint64_t swaps, uint64_t hooks) {
     if (mode_ != Mode::Record) return;
