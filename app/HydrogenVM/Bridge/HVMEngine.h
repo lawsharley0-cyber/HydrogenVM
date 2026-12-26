@@ -33,6 +33,46 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy) NSString *problem;
 /// Android: the names of the .obb files that were imported with the game (importAPK).
 @property (nonatomic, readonly, copy) NSArray<NSString *> *expansionFiles;
+/// Made for iPhone and iPad: it can start as on either (HVMSession.tabletVersion).
+@property (nonatomic, readonly) BOOL hasTabletVersion;
+@end
+
+/// The achievements and scores that a game has handed over, from the file of one save (HVMSession.trophyFile).
+@interface HVMAchievement : NSObject
+@property (nonatomic, readonly, copy) NSString *identifier;
+/// The game's short name for it in words: "Level 10 done".
+@property (nonatomic, readonly, copy) NSString *name;
+@property (nonatomic, readonly) double percent;
+/// When it was complete for the first time; nil: not yet.
+@property (nonatomic, readonly, nullable) NSDate *earned;
+@end
+@interface HVMHighScore : NSObject
+@property (nonatomic, readonly, copy) NSString *identifier;
+@property (nonatomic, readonly, copy) NSString *name;
+/// Whether the most or the least is best only the game knows (points, or seconds for a lap).
+@property (nonatomic, readonly) int64_t highest;
+@property (nonatomic, readonly) int64_t lowest;
+@property (nonatomic, readonly) int64_t latest;
+@property (nonatomic, readonly) NSDate *latestDate;
+@property (nonatomic, readonly) int64_t count;
+@end
+@interface HVMTrophies : NSObject
+/// Reads the file; empty lists when there is none yet.
+- (instancetype)initWithFile:(NSString *)path bundleIdentifier:(NSString *)bundleIdentifier;
+- (instancetype)init NS_UNAVAILABLE;
+@property (nonatomic, readonly, copy) NSArray<HVMAchievement *> *achievements;
+/// The one that was played last comes first.
+@property (nonatomic, readonly, copy) NSArray<HVMHighScore *> *scores;
+@end
+
+/// The game asks the phone to vibrate, or to stop.
+@interface HVMVibration : NSObject
+/// iOS games: the iPhone's one fixed buzz.
+@property (nonatomic, readonly) BOOL classic;
+/// Android games: wait, buzz, wait, buzz ... in milliseconds. Empty, and not classic: stop.
+@property (nonatomic, readonly, copy) NSArray<NSNumber *> *pattern;
+/// The pattern starts over here until it is stopped; -1: it plays once.
+@property (nonatomic, readonly) NSInteger repeatFrom;
 @end
 
 /// Set on the GPU drawable layer (an NSValue holding a CGAffineTransform): maps a
@@ -136,6 +176,32 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 @property (nonatomic) uint32_t maxTextureSize;
 /// Safe-mode fallback: override guest memory budget in bytes (0 = default).
 @property (nonatomic) uint64_t memoryBudgetBytes;
+/// The player's choices on the game's page. Left alone, a game sees what it always saw. Set before start.
+///
+/// How far the game's date is from today, in seconds. Its clock runs on from there.
+@property (nonatomic) int64_t clockShiftSeconds;
+/// "de", "pt-BR", "zh-Hans" (+[HVMEngine languagesOfAppAtPath:]). nil: English.
+@property (nonatomic, copy, nullable) NSString *language;
+/// A game made for iPhone and iPad starts as on an iPad.
+@property (nonatomic) BOOL tabletVersion;
+/// Where this save's achievements and scores are kept. nil: the game finds nobody signed in to Game Center.
+@property (nonatomic, copy, nullable) NSString *trophyFile;
+/// What the game calls the player who is signed in.
+@property (nonatomic, copy, nullable) NSString *playerName;
+/// The game wants the phone to vibrate (main queue). nil: the phone has no motor.
+@property (nonatomic, copy, nullable) void (^onVibrate)(HVMVibration *vibration);
+/// An achievement was completed, or the game shows a notice (then `achievement` is NO). Main queue.
+@property (nonatomic, copy, nullable) void (^onTrophy)(NSString *title, NSString *message, BOOL achievement);
+/// How loud the game's music and its effects are, 0...1; 1 is how the game has them. May change while it plays.
+@property (nonatomic) float musicLevel;
+@property (nonatomic) float effectLevel;
+/// The player listens to something else, so the game's own music is silent.
+@property (nonatomic, readonly) BOOL otherMusicPlays;
+/// Has the next frame that the graphics chip draws copied, for `stillPicture`. That frame takes a little longer.
+- (void)keepNextFrame;
+/// The game as it was then, upright, with `overlay` (the last onFrame image) over it; `longSide` pixels at most. nil: no
+/// frame was copied since the last time, or there is nothing to see on it.
+- (nullable CGImageRef)newStillPictureWithOverlay:(nullable CGImageRef)overlay longSide:(NSInteger)longSide CF_RETURNS_RETAINED;
 @property (nonatomic, copy, nullable) void (^onLog)(NSString *line, HVMLogLevel level);
 /// exitCode is the guest's exit status; crashReport is non-nil when it crashed (or failed to load).
 @property (nonatomic, copy, nullable) void (^onExit)(NSInteger exitCode, NSString *_Nullable crashReport);
@@ -154,7 +220,7 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 @property (nonatomic, readonly) uint64_t framesPresented;
 /// Test counters while the game runs (empty before it starts and after it ends):
 /// audioFramesRendered, audibleFrames, musicFrames, effectFrames, musicVoices,
-/// effectVoices, audioPeak (0...1, the game's own volume, before outputVolume),
+/// effectVoices, finishedMixVoices (the game mixes its sound itself, so music and effects can't be told apart), audioPeak (0...1, the game's own volume, before outputVolume),
 /// offscreenPresents (GL frames drawn to a layer the screen doesn't show),
 /// faultsToApp (bad accesses handed to the game's signal handler),
 /// missingCount (distinct missing functions/APIs called), timeToFirstFrameMs.
@@ -235,6 +301,8 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 + (nullable HVMAppInfo *)importAPK:(NSString *)apkPath intoDirectory:(NSString *)appsRoot error:(NSError **)error;
 /// Inspect an already extracted .app.
 + (nullable HVMAppInfo *)appInfoAtPath:(NSString *)appPath;
+/// The languages a game brings along, as "de" or "pt-BR", English first. Empty when it doesn't say. Reads its folder.
++ (NSArray<NSString *> *)languagesOfAppAtPath:(NSString *)appPath;
 /// Decode an image file with the engine's decoder (handles Xcode-crushed CgBI PNGs).
 + (nullable CGImageRef)decodeImageAtPath:(NSString *)path CF_RETURNS_RETAINED;
 /// Install the CoreText text renderer and ImageIO decoder (call once at launch).

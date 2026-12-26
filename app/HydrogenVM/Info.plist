@@ -30,7 +30,7 @@
 		<string>metal</string>
 	</array>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Saves a game's icon to Photos so you can use it as its Home Screen shortcut picture.</string>
+	<string>Saves videos of your games to Photos when you tap Save the last 15 seconds, and a game's icon for its Home Screen shortcut.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Games that listen to you (like Talking Larry or Talking John) use the microphone while they record.</string>
 	<key>UISupportedInterfaceOrientations</key>

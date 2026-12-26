@@ -32,10 +32,10 @@ enum SaveCatalog {
     static func group(path: String, kind: FileKind) -> SaveGroup? {
         let parts = path.split(separator: "/").map(String.init)
         guard let top = parts.first, let name = parts.last, parts.count > 1 else { return nil }
-        if parts.contains(where: { $0.hasPrefix(".") }) { return nil }
+        if kind == .folder || parts.contains(where: { $0.hasPrefix(".") }) { return nil }
         if parts.contains("Keychains") || name == "hvm-keychain.plist" { return .secure }
         switch kind {
-        case .folder, .image, .sound, .video: return nil
+        case .image, .sound, .video: return nil
         default: break
         }
         if ["log", "obb"].contains((name as NSString).pathExtension.lowercased()) { return nil }
@@ -44,6 +44,8 @@ enum SaveCatalog {
         switch parts[1] {
         case "Preferences", "shared_prefs":
             return .preferences
+        case "HydrogenVM":
+            return nil   // the emulator's own recording of the last session
         case "Caches":
             // Android's shared storage lives in here. Only its obb folder is game data.
             guard parts.count > 3, parts[2] == "sdcard" else { return nil }
@@ -56,20 +58,47 @@ enum SaveCatalog {
     /// The game's saves, newest first within each group.
     static func scan(home: URL) -> [SaveEntry] {
         var found: [SaveEntry] = []
-        for top in ["Documents", "Library"] {
-            let root = home.appendingPathComponent(top, isDirectory: true)
-            guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(FileItem.keys),
-                                                            options: [.skipsHiddenFiles]) else { continue }
-            for case let url as URL in walk {
-                let item = FileItem(url: url)
-                let path = FilePlace.relativePath(of: url, below: home)
-                guard let group = group(path: path, kind: item.kind) else { continue }
-                found.append(SaveEntry(item: item, group: group, folder: (path as NSString).deletingLastPathComponent))
-            }
+        func add(_ url: URL, _ path: String) {
+            // A link is shown as what it leads to, once: that is in one of the folders below too.
+            guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else { return }
+            let item = FileItem(url: url)
+            guard let group = group(path: path, kind: item.kind) else { return }
+            found.append(SaveEntry(item: item, group: group, folder: (path as NSString).deletingLastPathComponent))
+        }
+        // What the game moved elsewhere is shown where its link is.
+        for place in ["Documents", "Library"].map({ SaveSnapshotStore.Moved(link: $0, real: $0) }) + SaveSnapshotStore.movedPlaces(in: home) {
+            let root = home.appendingPathComponent(place.real)
+            add(root, place.link)
+            guard (try? FileManager.default.attributesOfItem(atPath: root.path))?[.type] as? FileAttributeType == .typeDirectory,
+                  let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(FileItem.keys), options: [.skipsHiddenFiles]) else { continue }
+            for case let url as URL in walk { add(url, place.link + "/" + FilePlace.relativePath(of: url, below: root)) }
         }
         return found.sorted {
             let (a, b) = ($0.item.modified ?? .distantPast, $1.item.modified ?? .distantPast)
             return a == b ? $0.item.url.path < $1.item.url.path : a > b
+        }
+    }
+}
+
+extension SaveCatalog {
+    /// When the game last wrote one of its saves or settings. That says "it wrote a file", not that all progress is in it.
+    static func lastSaved(in entries: [SaveEntry], now: Date = Date()) -> Date? {
+        // A file can be from another day than the player's: a game may date it, and it can come from a .zip.
+        entries.filter { $0.group != .secure }.compactMap(\.item.modified).filter { $0 <= now.addingTimeInterval(60) }.max()
+    }
+
+    /// "Saved 2 minutes ago", for a game's page and the library.
+    static func savedText(_ date: Date?, now: Date = Date()) -> String? {
+        guard let date else { return nil }
+        let seconds = max(0, now.timeIntervalSince(date))
+        func ago(_ count: Double, _ unit: String) -> String { "Saved \(Int(count)) \(unit)\(Int(count) == 1 ? "" : "s") ago" }
+        switch seconds {
+        case ..<60: return "Saved just now"
+        case ..<3600: return ago(seconds / 60, "minute")
+        case ..<86_400: return ago(seconds / 3600, "hour")
+        case ..<(30 * 86_400): return ago(seconds / 86_400, "day")
+        case ..<(365 * 86_400): return ago(seconds / (30 * 86_400), "month")
+        default: return ago(seconds / (365 * 86_400), "year")
         }
     }
 }
@@ -135,6 +164,8 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     let created: Date
     var id: URL { url }
     var name: String { Self.displayName(url.lastPathComponent) }
+    /// What the game looked like then, if there is a picture.
+    var picture: URL { SaveSnapshotStore.picture(in: url) }
 
     /// The player's backups and the automatic ones, newest first.
     static func all(of save: GameSave) -> [SaveBackup] {
@@ -153,7 +184,8 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
 
     /// A new folder name: the label, the time and a few random characters, so names never clash.
     static func folderName(label: String, date: Date = Date()) -> String {
-        let label = label.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        var label = label.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        while label.utf8.count > 200 { label.removeLast() }   // a name can have 255 bytes, and what follows needs its share
         let stamp = ISO8601DateFormatter().string(from: date).replacingOccurrences(of: ":", with: "-")
         return "\(label.isEmpty ? "Backup" : label) (\(stamp))-\(UUID().uuidString.prefix(8))"
     }
@@ -170,7 +202,7 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     @discardableResult
     static func create(of save: GameSave, label: String = "Backup") throws -> SaveBackup {
         let target = save.backups.appendingPathComponent(folderName(label: label), isDirectory: true)
-        try SaveSnapshotStore.create(home: save.home, destination: target)
+        try SaveSnapshotStore.create(home: save.home, destination: target, picture: save.picture)
         return SaveBackup(url: target, created: Date())
     }
 
@@ -182,9 +214,12 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     static let automaticCount = 5
 
     /// The note in an automatic backup: its number, and what `saveStamps` says of the save it is a copy of. The numbers
-    /// go up. A date can't tell which backup is the newest, as some players set the clock back and forth.
-    private struct Note: Codable { var number = 0; var files: [String: String] = [:] }
+    /// go up. A date can't tell which backup is the newest, as some players set the clock back and forth. They start from
+    /// one again when there is none to go on from, as in a game that was deleted and installed again: `series` tells those
+    /// apart. Backups from before there was one have none, and the next goes on without.
+    private struct Note: Codable { var number = 0; var files: [String: String] = [:]; var series: String? }
     private var note: Note { (SaveSnapshotStore.note(in: url).flatMap { try? JSONDecoder().decode(Note.self, from: $0) }) ?? Note() }
+    var place: (series: String, number: Int) { let note = note; return (note.series ?? "", note.number) }
 
     /// The backups the app made by itself, newest first: the only ones it may delete. What makes one automatic is the
     /// folder it is in, which is not one of the game's, and never its name, which the player can give to any backup.
@@ -209,8 +244,8 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
             func makeRoom() { for old in automaticOnes(of: save).dropFirst(automaticCount) { try? old.delete() } }
             guard !now.isEmpty, last?.files != now else { makeRoom(); return nil }
             let made = SaveBackup(url: save.automatic.appendingPathComponent(folderName(label: "Automatic"), isDirectory: true), created: Date())
-            let note = try JSONEncoder().encode(Note(number: (last?.number ?? 0) + 1, files: now))
-            try SaveSnapshotStore.create(home: save.home, destination: made.url, .saveOnly, note: note)
+            let note = try JSONEncoder().encode(Note(number: (last?.number ?? 0) + 1, files: now, series: last.map { $0.series ?? "" } ?? UUID().uuidString))
+            try SaveSnapshotStore.create(home: save.home, destination: made.url, .saveOnly, note: note, picture: save.picture)
             makeRoom()
             return made
         }
@@ -219,26 +254,36 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
     /// By path, size and time of every file that can be part of a save, and where every link in it leads.
     private static func saveStamps(_ home: URL, leavingOut: Set<String>) -> [String: String] {
         var stamps: [String: String] = [:]
-        for root in ["Documents", "Library"] {
-            let folder = home.appendingPathComponent(root)
-            FolderWalk.files(below: folder, of: [.typeRegular, .typeSymbolicLink], skipping: { leavingOut.contains(root + "/" + $0) }) { inside, attributes in
-                if attributes[.type] as? FileAttributeType == .typeSymbolicLink {
-                    stamps[root + "/" + inside] = "-> " + ((try? FileManager.default.destinationOfSymbolicLink(atPath: folder.appendingPathComponent(inside).path)) ?? "")
-                    return
-                }
-                let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-                stamps[root + "/" + inside] = "\(size)/\((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        func stamp(_ path: String, _ facts: [FileAttributeKey: Any]) {
+            if facts[.type] as? FileAttributeType == .typeSymbolicLink {
+                stamps[path] = "-> " + ((try? FileManager.default.destinationOfSymbolicLink(atPath: home.appendingPathComponent(path).path)) ?? "")
+                return
             }
+            let size = (facts[.size] as? NSNumber)?.int64Value ?? 0
+            stamps[path] = "\(size)/\((facts[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        }
+        for root in ["Documents", "Library"] + SaveSnapshotStore.movedPlaces(in: home, leavingOut: leavingOut).map(\.real) {
+            let folder = home.appendingPathComponent(root)
+            // The game can have a link in a folder's place, or a single file elsewhere.
+            if let own = try? FileManager.default.attributesOfItem(atPath: folder.path), own[.type] as? FileAttributeType != .typeDirectory { stamp(root, own); continue }
+            FolderWalk.files(below: folder, of: [.typeRegular, .typeSymbolicLink], skipping: { leavingOut.contains(root + "/" + $0) }) { stamp(root + "/" + $0, $1) }
         }
         return stamps
     }
 
-    /// Puts this backup back. What it replaces is kept as a backup of its own first.
-    func restore(to save: GameSave) throws {
+    /// Puts this backup back. What it replaces is kept as a backup of its own first, unless there is nothing to lose.
+    func restore(to save: GameSave, keepingCurrent: Bool = true) throws {
         SaveSnapshotStore.working.lock()
         defer { SaveSnapshotStore.working.unlock() }
-        try Self.create(of: save, label: "Before restore")
+        if keepingCurrent { try Self.create(of: save, label: "Before restore") }
         try SaveSnapshotStore.restore(snapshot: url, home: save.home)
+        // The picture goes with the save it shows.
+        let fm = FileManager.default
+        try? fm.removeItem(at: save.picture)
+        if fm.fileExists(atPath: picture.path) {
+            try? fm.createDirectory(at: save.picture.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.copyItem(at: picture, to: save.picture)
+        }
     }
 
     /// An automatic backup that gets a name is one of the player's from then on.

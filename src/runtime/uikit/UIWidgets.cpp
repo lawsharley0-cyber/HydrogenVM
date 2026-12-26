@@ -311,6 +311,7 @@ id tc_detailLabel(Ctx& x, id self, SEL) {
         rt(x).send(x.cpu, d.detailTextLabel, "setOpaque:", {0});
         rt(x).send(x.cpu, d.detailTextLabel, "setFont:", {systemFont(x, 14, false)});
         rt(x).send(x.cpu, d.detailTextLabel, "setTextColor:", {makeUIColor(x, {0.5f, 0.5f, 0.55f, 1})});
+        if (d.style == 1 /* Value1 */) rt(x).send(x.cpu, d.detailTextLabel, "setTextAlignment:", {2 /* right */});
         rt(x).send(x.cpu, d.contentView, "addSubview:", {d.detailTextLabel});
     }
     return d.detailTextLabel;
@@ -1140,6 +1141,7 @@ void nc_push(Ctx& x, id self, SEL, id vc, bool animated) {
     }
     if (d.delegate && r.respondsTo(d.delegate, r.sel("navigationController:didShowViewController:animated:")))
         r.send(x.cpu, d.delegate, "navigationController:didShowViewController:animated:", {self, vc, animated ? 1u : 0u});
+    popoverSizeChanged(x, vc);
 }
 id nc_pop(Ctx& x, id self, SEL, bool animated) {
     VCData& vd = rt(x).host<VCData>(self);
@@ -1149,6 +1151,7 @@ id nc_pop(Ctx& x, id self, SEL, bool animated) {
     rt(x).send(x.cpu, popped, "removeFromParentViewController");
     syncNavControllerView(x, self);
     rt(x).send(x.cpu, popped, "viewDidDisappear:", {animated ? 1u : 0u});
+    if (!vd.children.empty()) popoverSizeChanged(x, vd.children.back());
     return autoreleased(x, popped);
 }
 id nc_popToRoot(Ctx& x, id self, SEL, bool animated) {
@@ -2168,6 +2171,23 @@ std::string storyboardNibDir(Ctx& x, id storyboard) {
     if (!storyboard || !rt(x).hostIf<StoryboardData>(storyboard)) return std::string();
     const StoryboardData& d = SBD(x, storyboard);
     return d.dirPath.empty() ? std::string() : d.name + ".storyboardc/";
+}
+
+id barItemView(Ctx& x, id item, G::Rect& place) {
+    if (const id own = BID(x, item).customView; own && viewWindow(x, own)) { place = boundsOf(x, own); return own; }
+    const Class bar = rt(x).getClass("UINavigationBar");
+    std::function<id(id)> search = [&](id view) -> id {
+        if (rt(x).isKindOf(view, bar) && !NBD(x, view).items.empty()) {
+            const NavItemData& top = NID(x, NBD(x, view).items.back());
+            const G::Rect b = boundsOf(x, view);
+            if (top.leftItem == item) { place = {8, 7, 72, 30}; return view; }   // as nb_drawRect writes them
+            if (top.rightItem == item) { place = {b.w - 80, 7, 72, 30}; return view; }
+        }
+        for (const id child : viewData(x, view).subviews) if (const id found = search(child)) return found;
+        return 0;
+    };
+    for (const id window : ui(x).windows) if (viewData(x, window).visible) if (const id found = search(window)) return found;
+    return 0;
 }
 
 void registerUIWidgets(Process& p, ObjC::Runtime& r) {

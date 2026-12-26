@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage(PlayerSettings.scaleModeKey) private var scaleMode = PlayerScaleMode.fit.rawValue
     @AppStorage(PlayerOverlay.settingKey) private var showOverlay = PlayerOverlay.settingDefault
     @AppStorage("player.safeModeAlwaysRetry") private var safeModeAlwaysRetry = false
+    @AppStorage(ClipRecorder.settingKey) private var savesClips = false
     @AppStorage(SaveBackup.automaticKey) private var autoBackup = true
 
     var body: some View {
@@ -53,20 +54,23 @@ struct SettingsView: View {
             }
             Toggle("Retry crashed games in Safe Mode", isOn: $safeModeAlwaysRetry)
             Toggle("Show speed and log over games", isOn: $showOverlay)
+            Toggle("Save that!", isOn: $savesClips)
+                .accessibilityIdentifier("settings-save-that")
         } header: {
             Text("Playing")
         } footer: {
-            Text("In a game, hold three fingers on the screen for a moment to pause, change the volume or quit.")
+            Text("In a game, hold three fingers on the screen for a moment to pause, change the volume or quit. With \u{201C}Save that!\u{201D} you can also save a video of the last \(Int(ClipRecorder.seconds)) seconds there. iOS asks if it may record the screen, and it uses a little more battery.")
         }
     }
 
     private var savesSection: some View {
         Section {
             Toggle("Back up saves automatically", isOn: $autoBackup)
+            BackupFolderRows()
         } header: {
             Text("Saves")
         } footer: {
-            Text("When a game starts and its save has changed, HydrogenVM keeps a copy first. The last \(SaveBackup.automaticCount) stay on the game's Files & Saves page. Backups you make yourself are never removed.")
+            Text("When a game starts and its save has changed, HydrogenVM keeps a copy first. The last \(SaveBackup.automaticCount) stay on the game's Files & Saves page. Backups you make yourself are never removed. With a folder, such as one in iCloud Drive, all backups are copied there too. Once a backup has been copied, it is still there if you delete the game or lose this iPhone. Of the automatic ones, the last \(SaveBackup.automaticCount) of each save stay there. Copies leave out a game's cache, as iPhone backups do. The memory card of an Android game is copied.")
         }
     }
 

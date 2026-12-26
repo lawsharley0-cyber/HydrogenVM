@@ -10,6 +10,7 @@
 // The function is called with LR pointing at a "halt" HLE stub, SP at a fresh
 // stack, and every other register zero unless INITed.
 #include "core/cpu/Engine.hpp"
+#include "loader/AppBundle.hpp"
 #include "loader/ElfLoader.hpp"
 #include "runtime/Abi.hpp"
 #include "runtime/libc/Format.hpp"
@@ -265,6 +266,33 @@ int runMsgSendTests(const std::function<void(bool, const char*)>& check);
 int runGuestSortTests(const std::function<void(bool, const char*)>& check);
 int runBlockCacheTests(const std::function<void(bool, const char*)>& check);
 int runQuickSaveTests(const std::function<void(bool, const char*)>& check);
+int runPlayerSettingsTests(const std::function<void(bool, const char*)>& check);
+int runTrophyTests(const std::function<void(bool, const char*)>& check);
+// An update's files go where the game keeps that folder: in another one of its own, when it has moved it there and made a link.
+static bool updateFollowsTheGamesOwnFolders() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("hvm-update-" + std::to_string(::getpid()));
+    const auto put = [](const fs::path& file, const char* text) { fs::create_directories(file.parent_path()); std::ofstream(file) << text; };
+    const auto lands = [&](const char* to) {   // whether the card is still that link, and what the update brought is behind it
+        const fs::path home = root / "home", card = home / "Library/card", staging = root / "staging";
+        fs::remove_all(root);
+        put(root / "other/their.sav", "x");
+        for (const char* folder : {"Data/card", "SaveBackups", "Game.app", ".hidden"}) put(home / folder / "here", "x");
+        fs::create_directories(card.parent_path());
+        fs::create_symlink(to, card);
+        put(staging / "Game.app/Game", "new");
+        put(staging / "Library/card/main.obb", "new");
+        Loader::installApp(staging.string(), home.string(), "Game.app", true);
+        if (!fs::is_regular_file(card / "main.obb")) return false;
+        return fs::is_symlink(card);
+    };
+    bool ok = lands("../Data/card") && lands("../Data");
+    for (const char* to : {"../SaveBackups", "../savebackups", "../Game.app", "../.hidden", "../../other", ".."}) ok = ok && !lands(to) && std::distance(fs::directory_iterator(root / "other"), {}) == 1;
+    fs::remove_all(root);
+    return ok;
+}
+int runPopoverTests(const std::function<void(bool, const char*)>& check);
+int runPictureTests(const std::function<void(bool, const char*)>& check);
 int runPageProtectionTests(const std::function<void(bool, const char*)>& check);
 int runSuspendTests();
 void runLibcExtraTests(Hydrogen::Runtime::Process& p, Hydrogen::CPU::Cpu& cpu, const std::function<void(bool, const char*)>& check);
@@ -15550,6 +15578,11 @@ int runFullSubsystemTests() {
     runGuestSortTests([&](bool ok, const char* what) { check(ok, what); });
     runBlockCacheTests([&](bool ok, const char* what) { check(ok, what); });
     runQuickSaveTests([&](bool ok, const char* what) { check(ok, what); });
+    runPlayerSettingsTests([&](bool ok, const char* what) { check(ok, what); });
+    runTrophyTests([&](bool ok, const char* what) { check(ok, what); });
+    check(updateFollowsTheGamesOwnFolders(), "an update leaves a folder that the game moved where it is, and follows no link out of the game's data");
+    runPopoverTests([&](bool ok, const char* what) { check(ok, what); });
+    runPictureTests([&](bool ok, const char* what) { check(ok, what); });
     runPageProtectionTests([&](bool ok, const char* what) { check(ok, what); });
     check(runSuspendTests() == 0, "a suspended Cpu stays out of guest code, including across back-to-back suspensions");
     {

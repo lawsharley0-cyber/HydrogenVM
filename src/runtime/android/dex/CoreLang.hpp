@@ -26,6 +26,8 @@ public:
     std::optional<Value> staticField(Heap& heap, std::u16string_view owner,
                                      std::u16string_view name, std::u16string_view sig);
     void setBuilderText(uint32_t reference, std::u16string text);
+    // Where System.currentTimeMillis() finds the date, ns since 1970. Left alone: the phone's own.
+    void setClock(int64_t (*nowNs)()) { nowNs_ = nowNs; }
 
 private:
     struct EnumData {
@@ -62,6 +64,7 @@ private:
     std::unordered_map<uint32_t, std::u16string> builders_;
     std::unordered_map<uint32_t, EnumData> enums_;
     std::unordered_map<uint32_t, ThrowableData> throwables_;
+    int64_t (*nowNs_)() = nullptr;
     uint32_t runtimeSingleton_ = 0;
     uint32_t boolTrue_ = 0;
     uint32_t boolFalse_ = 0;

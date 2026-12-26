@@ -64,8 +64,11 @@ struct Track {
     uint64_t framesWritten = 0;
 };
 
+// "de_DE": the player's language, as Java's Locale prints it.
+std::string androidLocale(const Process& p) { return p.phoneLanguage().androidLanguage() + "_" + p.phoneLanguage().region; }
+
 // The game's view of the device.
-std::string deviceString(const std::string& name) {
+std::string deviceString(const Process& p, const std::string& name) {
     if (name == "GetApiLevel") return "10";
     if (name == "GetPlatformVersion") return "2.3.4";
     if (name == "GetDeviceModel") return "HydrogenVM";
@@ -74,8 +77,8 @@ std::string deviceString(const std::string& name) {
     if (name == "GetChipset") return "armv7";
     if (name == "GetProcessorArchitecture") return "armeabi-v7a";
     if (name == "GetPlatformRawName" || name == "GetPlatformStdName") return "Android";
-    if (name == "GetLanguage") return "en";
-    if (name == "GetLocale") return "en_US";
+    if (name == "GetLanguage") return p.phoneLanguage().androidLanguage();
+    if (name == "GetLocale") return androidLocale(p);
     if (name == "GetTotalRAM") return "1073741824";
     if (name == "GetTouchScreenCount" || name == "GetDisplayCount" || name == "GetAccelerometerCount") return "1";
     if (name == "GetDeviceUniqueId") return "0000000000000000";
@@ -278,7 +281,7 @@ void registerJavaClasses(Jni& j) {
                           "GetTouchPadCount", "GetTouchScreenCount", "GetTrackBallCount", "GetVibratorCount",
                           "GetVirtualKeyboardCount", "IsBatteryStateAvailable"}) {
         const std::string name = n;
-        j.method(kSys, name, "()Ljava/lang/String;", [name](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString(deviceString(name))); });
+        j.method(kSys, name, "()Ljava/lang/String;", [name](Jni& j, Ctx& x, jobject, const auto&) { return JValue(j.newString(deviceString(x.proc, name))); });
     }
     j.method(kSys, "IntentView", "(Ljava/lang/String;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     const std::string kDisp = "com/ea/blast/DisplayAndroidDelegate";
@@ -325,7 +328,7 @@ void registerJavaClasses(Jni& j) {
         auto t = std::make_shared<Track>();
         t->rate = int(a[1]);
         t->channels = (a[2] == 2 || a[2] == 4) ? 1 : 2;   // CHANNEL_CONFIGURATION_MONO (2) / CHANNEL_OUT_MONO (4)
-        t->voice = x.proc.mixer().createStream({});
+        t->voice = x.proc.mixer().createStream({}, true);
         if (JObject* o = j.get(self)) { o->host = t; o->permanent = true; }
         return JValue(0);
     });
@@ -461,8 +464,8 @@ void registerJavaClasses(Jni& j) {
              {"setCustomCursor", "(I)Z"},
              {"setSystemCursor", "(I)Z"}})
         j.method(kSdlAct, name, sig, [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
-    j.method(kSdlAct, "getPreferredLocales", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) {
-        return JValue(j.newString("en_US"));
+    j.method(kSdlAct, "getPreferredLocales", "()Ljava/lang/String;", [](Jni& j, Ctx& x, jobject, const auto&) {
+        return JValue(j.newString(androidLocale(x.proc)));
     });
     j.method(kSdlAct, "requestPermission", "(Ljava/lang/String;I)V", [](Jni& j, Ctx& x, jobject cls, const auto& a) {
         j.callNative(x, "org/libsdl/app/SDLActivity", "nativePermissionResult", cls, {a.size() > 1 ? uint32_t(a[1]) : 0u, 1u});
@@ -762,7 +765,7 @@ struct UbisoftUafDriver final : Driver {
         generic(x, "setDeviceModel", "hydrogenvm");
         generic(x, "setDeviceCodeName", "hydrogenvm");
         generic(x, "setOSVersion", "Android 19");
-        call(x, "setupDeviceInfo", {j.newString("hydrogenvm"), j.newString("hydrogenvm"), j.newString("19"), j.newString("en"), assets});
+        call(x, "setupDeviceInfo", {j.newString("hydrogenvm"), j.newString("hydrogenvm"), j.newString("19"), j.newString(x.proc.phoneLanguage().androidLanguage()), assets});
     }
     // Paths as GL2JNIView.init makes them: the app's external files folder, and the main OBB
     // (Android/obb/<package>/<main file>) — here the .obb shipped inside the APK's assets.
@@ -802,8 +805,8 @@ struct UbisoftUafDriver final : Driver {
         const jobject assets = jobject(j.staticFields["hvm.assets"]);
         paths(x);
         generic(x, "setAppRootPath", externalFiles);
-        call(x, "initNativeEngine", {j.newString("en_US"), j.newString(externalFiles), j.newString(obbFile), assets});
-        call(x, "init", {uint32_t(s.width), uint32_t(s.height), j.newString("en_US"), 0});
+        call(x, "initNativeEngine", {j.newString(androidLocale(x.proc)), j.newString(externalFiles), j.newString(obbFile), assets});
+        call(x, "init", {uint32_t(s.width), uint32_t(s.height), j.newString(androidLocale(x.proc)), 0});
         call(x, "setNativeScreenResolution", {uint32_t(s.width), uint32_t(s.height)});
         call(x, "setDeviceOrientation", {uint32_t(s.width), uint32_t(s.height)});
         call(x, "setDeviceTouchOrientation", {uint32_t(s.width), uint32_t(s.height)});

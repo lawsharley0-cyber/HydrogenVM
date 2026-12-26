@@ -263,8 +263,14 @@ int32_t s_getrusage(Ctx& x, int32_t, GuestPtr ru) { std::memset(x.mem.host(ru), 
 
 // ------------------------------------------------------------ sysctl ---
 
-struct SysInfo { std::string machine, osrelease = "13.0.0", osversion = "10B329", hostname = "iPhone"; };
-SysInfo sysInfo(Ctx& x) { SysInfo s; s.machine = x.proc.config().deviceModel; return s; }
+struct SysInfo { std::string machine, model = "N41AP", osrelease = "13.0.0", osversion = "10B329", hostname = "iPhone"; };
+SysInfo sysInfo(Ctx& x) {
+    SysInfo s;
+    s.machine = x.proc.config().deviceModel;
+    // The iPad with the same screen (768x1024 points, one pixel each): the iPad 2.
+    if (x.proc.tablet() && s.machine.rfind("iPad", 0) != 0) { s.machine = "iPad2,1"; s.model = "K93AP"; s.hostname = "iPad"; }
+    return s;
+}
 
 int32_t writeSysctl(Ctx& x, GuestPtr oldp, GuestPtr oldlenp, const void* data, uint32_t len) {
     if (!oldlenp) return 0;
@@ -281,7 +287,7 @@ int32_t sysctlValue(Ctx& x, const std::string& name, GuestPtr oldp, GuestPtr old
     auto u32 = [&](uint32_t v) { return writeSysctl(x, oldp, oldlenp, &v, 4); };
     auto u64 = [&](uint64_t v) { return writeSysctl(x, oldp, oldlenp, &v, 8); };
     if (name == "hw.machine") return str(si.machine);
-    if (name == "hw.model") return str("N41AP");
+    if (name == "hw.model") return str(si.model);
     if (name == "hw.ncpu" || name == "hw.activecpu" || name == "hw.physicalcpu" || name == "hw.logicalcpu") return u32(2);
     if (name == "hw.physmem" || name == "hw.usermem") return u32(1u << 30);
     if (name == "hw.memsize") return u64(1ull << 30);

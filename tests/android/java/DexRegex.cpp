@@ -114,6 +114,19 @@ int main(int argc, char** argv) {
                         u"floor # room #");
     check("String.split drops trailing empties for limit 0 and String.replaceAll replaces matches", splitOk);
 
+    // The phone's language, or the one the player chose.
+    {
+        const auto defaultLocale = [&](CoreRegex& of) {
+            const auto locale = of.invoke(heap, lang, u"Ljava/util/Locale;", u"getDefault", u"()Ljava/util/Locale;", true, {});
+            if (!locale) return std::u16string();
+            const auto text = of.invoke(heap, lang, u"Ljava/util/Locale;", u"toString", u"()Ljava/lang/String;", false, std::array{*locale});
+            return text ? heap.string(uint32_t(text->bits)) : std::u16string();
+        };
+        CoreRegex german;
+        german.setDefaultLocale(u"de", u"DE");
+        check("Locale.getDefault is English unless the game was given a language", defaultLocale(regex) == u"en_US" && defaultLocale(german) == u"de_DE");
+    }
+
     // Locale normalization and toString.
     bool localeOk = isString(heap, vm.callStatic(cls, u"makeLocale", u"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
                                                  std::array{ref(heap.newString(u"EN")), ref(heap.newString(u"us"))}),

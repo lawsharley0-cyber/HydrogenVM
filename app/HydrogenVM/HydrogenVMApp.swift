@@ -25,6 +25,7 @@ struct HydrogenVMApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     @State private var recoveredCrash: CrashReport?
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -36,6 +37,8 @@ struct HydrogenVMApp: App {
                 recoveredCrash = CrashReport.recover()
                 await ProblemReporter.flushQueue()   // reports that couldn't be sent earlier
             }
+            // At the start and each time the app comes to the front: backups that couldn't be copied before.
+            .onChange(of: phase, initial: true) { _, phase in if phase == .active { BackupFolder.shared.run() } }
             .sheet(item: $recoveredCrash) { CrashReportView(report: $0) }
             // A `hydrogenvm://run/<id>` link from a Home Screen icon arrives here, both when the
             // app is already running and when the link is what launched it: a scene-based app

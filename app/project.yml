@@ -54,6 +54,9 @@ targetTemplates:
       - sdk: ImageIO.framework
       - sdk: PhotosUI.framework                     # selection-only system photo picker
       - sdk: CoreMotion.framework
+      - sdk: CoreHaptics.framework                  # a game's vibration (GameHaptics.swift)
+      - sdk: ReplayKit.framework                    # "Save that!" (ClipRecorder.swift)
+      - sdk: Photos.framework
       - sdk: Intents.framework                      # Add to Home Screen via Shortcuts (AddToHomeScreen.swift)
       - sdk: IntentsUI.framework
       - sdk: AudioToolbox.framework

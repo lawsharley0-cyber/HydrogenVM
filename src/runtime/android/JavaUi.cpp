@@ -1,4 +1,5 @@
 // HydrogenVM — Android UI, OS, and java.nio Buffer platform classes for JNI and DEX activities.
+#include "runtime/audio/Audio.hpp"
 #include "runtime/android/Jni.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
@@ -1021,9 +1022,47 @@ void registerJavaUi(Jni& j) {
         return JValue(0);
     });
     j.method("android/os/Process", "sendSignal", "(II)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/os/Vibrator", "hasVibrator", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    // Whether the player listens to music of another app.
+    j.method("android/media/AudioManager", "isMusicActive", "()Z", [](Jni&, Ctx& x, jobject, const auto&) { return JValue(x.proc.mixer().otherMusic() ? 1 : 0); });
+    // The phone's motor, when the player has vibration on (Process::vibrate).
+    static constexpr int64_t kLongestBuzz = 60'000;   // a game that means "until I say stop" asks for more than that
+    j.method("android/os/Vibrator", "hasVibrator", "()Z", [](Jni&, Ctx& x, jobject, const auto&) { return JValue(x.proc.config().vibrate ? 1 : 0); });
     j.method("android/os/Vibrator", "hasAmplitudeControl", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/os/Vibrator", "vibrate", "(J)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/os/Vibrator", "vibrate", "(J)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        const int64_t ms = std::min(int64_t(a[0]), kLongestBuzz);
+        if (ms > 0) x.proc.vibrate({.pattern = {0, uint32_t(ms)}});
+        return JValue(0);
+    });
+    j.method("android/os/Vibrator", "vibrate", "([JI)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        Vibration v;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            const JObject* times = j.get(jobject(a[0]));
+            if (!times || times->elem != 'J') return JValue(0);
+            v.pattern.resize(std::min<size_t>(times->data.size() / 8, 1000));
+            for (size_t i = 0; i < v.pattern.size(); ++i) {
+                int64_t ms;
+                std::memcpy(&ms, times->data.data() + i * 8, 8);
+                v.pattern[i] = uint32_t(std::clamp<int64_t>(ms, 0, kLongestBuzz));
+            }
+        }
+        if (const int from = int(int32_t(a[1])); from >= 0 && size_t(from) < v.pattern.size()) v.repeatFrom = from;
+        // Android plays a pattern of pauses too, as silence in place of whatever buzzed before. One without any length,
+        // it doesn't play at all.
+        bool buzzes = false, lasts = false;
+        for (size_t i = 0; i < v.pattern.size(); ++i) {
+            lasts = lasts || v.pattern[i];
+            buzzes = buzzes || (i % 2 && v.pattern[i]);
+        }
+        if (lasts) x.proc.vibrate(buzzes ? v : Vibration{});
+        return JValue(0);
+    });
+    j.method("android/os/Vibrator", "cancel", "()V", [](Jni&, Ctx& x, jobject, const auto&) { x.proc.vibrate({}); return JValue(0); });
+    for (const char* sig : {"(I)Z", "(II)Z"})   // a key's short tick
+        j.method("android/view/View", "performHapticFeedback", sig, [](Jni&, Ctx& x, jobject, const auto&) {
+            x.proc.vibrate({.pattern = {0, 20}});
+            return JValue(x.proc.config().vibrate ? 1 : 0);
+        });
     j.method("android/os/BaseBundle", "getString", "(Ljava/lang/String;)Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/BaseBundle", "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto& a) { return a[1]; });
     j.method("android/content/Intent", "getExtras", "()Landroid/os/Bundle;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });

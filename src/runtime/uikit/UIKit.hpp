@@ -122,6 +122,8 @@ struct VCData : ObjC::HostObject {
     int32_t legacyOrientation = 1;   // what rotateLegacyControllers last laid this controller out for
     bool legacyAsked = false;        // rotateLegacyControllers asked whether it accepts the launch orientation
     int32_t modalStyle = 0;
+    CGSize popoverSize{320, 1100};   // contentSizeForViewInPopover / preferredContentSize; UIKit cuts it to the screen
+    bool modalInPopover = false;     // a tap beside the popover doesn't close it
 };
 
 struct TextInputRequest;
@@ -287,6 +289,7 @@ void runFrame(Ctx& x, double now);                              // display links
 // ---- views (UIView.cpp)
 ViewData& viewData(Ctx& x, id view);
 id viewLayer(Ctx& x, id view);
+void setViewFrame(Ctx& x, id view, const G::Rect& f);   // -[UIView setFrame:], which resizes what is in the view too
 bool layerOnScreen(Ctx& x, id layer);   // in a visible window, not hidden or transparent
 id viewWindow(Ctx& x, id view);
 G::Affine viewToWindow(Ctx& x, id view);                         // view bounds space → window space
@@ -356,6 +359,12 @@ void registerPlatformStubs(Process& p, ObjC::Runtime& r);
 void registerAVWriter(Process& p, ObjC::Runtime& r);
 void registerOpenGLES(Process& p, ObjC::Runtime& r);
 void registerUIWidgets(Process& p, ObjC::Runtime& r);
+void registerPopover(Process& p, ObjC::Runtime& r);
+void popoverSizeChanged(Ctx& x, id controller);   // what is shown in a popover asks for another size now, or another page took its place
+uint32_t popoverWithPicker(Ctx& x, id picker);    // the popover that a photo picker is in now, by the time it was opened; 0: none
+void popoverPhotoChosen(Ctx& x, uint32_t showing);   // the player is done with that one, unless the game has closed it already
+// The view that shows a bar button item (0: it is in no bar) and the item's place in it.
+id barItemView(Ctx& x, id item, G::Rect& place);
 void registerGameKit(Process& p, ObjC::Runtime& r);
 void registerMiscFrameworks(Process& p, ObjC::Runtime& r);
 void registerGLKit(Process& p, ObjC::Runtime& r);

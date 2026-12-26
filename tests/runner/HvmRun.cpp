@@ -171,6 +171,26 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--phone")) phone = true;
         else if (!std::strcmp(argv[i], "--phone-memory") && i + 1 < argc) { phone = true; phoneMemoryMB = std::max(64, std::atoi(argv[++i])); }
         else if (!std::strcmp(argv[i], "--unlock-fps")) cfg.unlockFrameRate = true;
+        // The player's choices on a game's page: --date 2011-12-24[T18:00], --language de, --ipad, --vibration,
+        // --trophies <file>.
+        else if (!std::strcmp(argv[i], "--date") && i + 1 < argc) {
+            const auto away = Runtime::secondsToDay(argv[++i], int64_t(std::time(nullptr)));
+            if (!away) { std::fprintf(stderr, "--date requires a day such as 2011-12-24 or 2011-12-24T18:00, not \"%s\"\n", argv[i]); return 2; }
+            cfg.clockShiftSeconds = *away;
+        }
+        else if (!std::strcmp(argv[i], "--language") && i + 1 < argc) cfg.language = argv[++i];
+        else if (!std::strcmp(argv[i], "--ipad")) cfg.tabletVersion = true;
+        else if (!std::strcmp(argv[i], "--trophies") && i + 1 < argc) {
+            cfg.trophyFile = argv[++i];
+            cfg.trophyNews = [](const Runtime::TrophyNews& n) {
+                std::fprintf(stderr, "[trophy] %s%s%s\n", n.achievement ? "completed: " : "", n.title.c_str(), n.message.empty() ? "" : (": " + n.message).c_str());
+            };
+        }
+        else if (!std::strcmp(argv[i], "--vibration")) cfg.vibrate = [](const Runtime::Vibration& v) {
+            std::string what = v.classic ? "the iPhone's buzz" : v.pattern.empty() ? "stop" : "pattern";
+            for (uint32_t ms : v.pattern) what += " " + std::to_string(ms);
+            std::fprintf(stderr, "[vibration] %s%s\n", what.c_str(), v.repeatFrom >= 0 ? (" repeating from " + std::to_string(v.repeatFrom)).c_str() : "");
+        };
         else if (!std::strcmp(argv[i], "--resolution-scale") && i + 1 < argc) cfg.resolutionScale = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--display-pixels") && i + 1 < argc) cfg.displayShortSidePixels = uint32_t(std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--record") && i + 1 < argc) cfg.recordPath = argv[++i];

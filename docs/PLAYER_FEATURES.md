@@ -1,16 +1,93 @@
 # Ideas for player features
 
-Written 2026-12-21. What other emulators offer their players, what HydrogenVM already has, and what to
-add next, with the mod loader worked out first. Built since then: automatic save backups and the first
-version of the mod loader (2026-12-22, not yet tried on a phone). Nothing else here is built. Efforts are
-estimates. "Checked" means the code was read, not that the feature was tried.
+Written 2026-12-21, brought up to date 2026-12-25. What other emulators offer their players, what HydrogenVM has, and
+what comes next. Efforts are estimates. "Checked" means the code was read, not that the feature was tried. **Nothing
+that was built since 2026-12-22 has been tried on a phone yet.**
 
 ## Already in the app
 
-Higher resolution (up to 3x), Fill the screen, Unlock frame rate, game controllers and a placeable
-on-screen controller, a save editor with a value scanner, hand-made save snapshots with restore and
-export, Home Screen icons, per-game internet switch, stand-ins for some closed game servers, and Test
-All Games. Quick save has engine code (E4) but no button.
+- **Picture:** Higher resolution (up to 3x), Fill the screen, Unlock frame rate, Old phone look.
+- **Playing:** game controllers and a placeable on-screen controller, vibration, music and effects apart, "Save that!".
+- **What the game sees:** its day (Time machine), its language, the iPad version it may bring.
+- **Saves:** a save for each player, backups by hand and automatic ones, with a picture; swapping saves; a folder that
+  gets a copy of every backup; an editor with a value scanner.
+- **More:** mods, trophies and scores, Home Screen icons, a per-game internet switch, stand-ins for some closed game
+  servers, and Test All Games. Quick save has engine code (E4) but no button.
+
+## Built on 2026-12-25
+
+The owner agreed to ideas 1 to 8 and to "Saved 2 minutes ago" and the quick check, and left the choice among 11 to 20
+to the head engineer. All are taken, in two rounds, so that there is something to play sooner and a fault is easier to
+trace. This is **round 1**; [round 2](#round-2) follows in an app of its own.
+
+| # | What | How it works, and its limits |
+|---|---|---|
+| | **"Saved 2 minutes ago"** on the game's page and in the Library | The time of the newest save file (`SaveCatalog`). It means "the game wrote a file", not "all your progress is in it" |
+| | **A quick check of backups and mods** | `tools/tests/swift/run.sh` runs all tests that need no screen, in under a minute: first thing in the Linux check and in `editor`, and by hand on any computer with Swift 6 |
+| | **Saves that a game moved** | A game can move its `Library` elsewhere in its folder and leave a link. Backups, Reset and players' saves follow the link, and never out of the game's folder or into `SaveBackups` or the program |
+| 1 | **Feel the game** | `ss_play` and Android's `Vibrator` reach the phone, or the controller if it can (`GameHaptics.swift`). iOS games of that time have one fixed buzz. On by default, a switch per game |
+| 2 | **A save for each player** | `PlayerSaves.swift`: each has a home, backups and trophies of its own. Android's big data files are shared. While mods are on, the game keeps the one save it has with mods |
+| 3 | **Trophy room** | `GameKit.cpp` finds a player who exists only on this phone, and `Trophies.cpp` keeps what the game sends. Off by default, a switch per game, as it can change how a game behaves. The games know only short names such as `level10_done`, so the app makes readable ones out of them. iOS games only |
+| 4 | **Save that!** | ReplayKit keeps the last 15 seconds, which is Apple's limit, and the button writes them to Photos (`ClipRecorder.swift`). Off by default: it costs speed and battery, which is still to be measured on a phone |
+| 5 | **Time machine** | Every clock that a game can read moves by whole days, on iOS and Android (`ProcessConfig::clockShiftSeconds`). A game that asks its own server for the day still gets the real one |
+| 6 | **Old phone look** | `OldPhoneView.swift` draws the phone, without anyone's name or logo; the round button pauses. The picture gets smaller, so it is a choice per game |
+| 7 | **Games in your language** | The list offers what the game brings along (`Languages.cpp`). Games that keep their languages elsewhere show no list. Translating a paused screen is left for later |
+| 8 | **The iPad version inside** | For games made for both. The panels that iPad apps open beside a button work too (`Popover.cpp`). More pixels cost speed, and the two versions may not understand each other's saves |
+| 11 | **Swap saves** | A shared backup is a `.zip` with a label that says which game it is from (`SavePackage.swift`). What comes in gets the checks that mods get, and what was there is backed up first. A save holds the game's settings too, so share it with people you know |
+| 12 | **Backups that outlive the phone** | `BackupFolder.swift` copies every backup to a folder of the player's choice, and catches up with those still on the iPhone if it was out of reach. "Add a save" reads them back. A copy is safe once it is there, so deleting a game or one of its saves says so if some of the backups still wait. Of the automatic ones, the last five of each save stay there, and an older one only goes when a newer one is really there. Like an iPhone's own backup, a copy has no caches. The memory card of an Android game, which is kept in that folder too, is copied without the game's own data (`obb`), unless the game keeps that with its save |
+| 13 | **Backups with a picture** | Taken when the player leaves the game or opens the controls, and kept with the save |
+| 18 | **Your music, the game's sounds** | Two sliders in the player, and a game hears whether the player's own music is on. A game that mixes everything into one stream can't be taken apart |
+
+## Round 2
+
+| # | Idea | What the player gets | Size |
+|---|---|---|---|
+| 14 | **Game museum** | All pictures, sounds and songs of a game on one page, as a gallery and a playlist | medium |
+| 15 | **Enhance for me** | One tap tries the picture settings and keeps the best ones that this iPhone runs smoothly | medium |
+| 16 | **Sharper 2D games** | Pictures drawn for the small screens of 2009 get clean edges on a big one | medium |
+| 17 | **Looks** | Vivid colours, old TV, comic, help for colour-blind players, and a line to drag between before and after | small, after 16 |
+| 19 | **Mod workshop** | Tap a picture or sound and put in your own photo, drawing or recording. The app makes the mod | medium |
+| 20 | **Remix** | The app makes mods by itself: night, black and white, comic, big pixels, all sounds mixed up | medium |
+
+What is there already, and the catch:
+
+14. **Game museum.** Checked: in Files every picture is a line with the same symbol. The app may already use the
+    engine's decoder, which also reads the squeezed pictures in iPhone apps. Android's `.ogg` sounds can't be played
+    in Files yet, and games that pack their art into a few big files (Unity) have little to show. Later it could
+    fill up while you play, as one function sees every file that a game asks for (`Process::hostPath`).
+15. **Enhance for me.** Checked: Fill the screen, Higher resolution and Unlock frame rate are off in every game, each
+    with a warning that the player has to judge. The engine already counts slow frames. It can measure speed, but
+    not see whether a game looks right or runs too fast, so it ends with one question. It has to measure while
+    playing, not in the menu.
+16. **Sharper 2D games.** Checked: Higher resolution makes the edges of 3D shapes sharper, while pictures are only
+    stretched, softly or in blocks. AMD's FSR 1 is free to use (MIT license), Apple has MetalFX. Both need the
+    finished picture before it is shown, and today it goes straight to the screen. Edges get cleaner; detail that was
+    never drawn doesn't appear.
+17. **Looks.** Uses the same last step before the screen as number 16. PPSSPP has a few such effects, scanlines for
+    example. Off by default, and one choice per game.
+19. **Mod workshop.** Checked: the photo picker, the mod list and the safe copy of the game are there. iOS can cut a
+    person or a pet out of a photo. The new picture is brought to the size of the old one. Many games keep all
+    figures in one big picture, so the workshop has to show which part is replaced. It starts from the museum (14).
+20. **Remix.** Checked: a mod is only a folder with the changed files, so the app can write one, and iOS brings the
+    filters. Text and buttons have to stay readable. It takes time and storage for each picture that changes, and
+    like every mod it can't change Unity games on Android yet.
+
+## Open ideas
+
+| # | Idea | What the player gets | Size |
+|---|---|---|---|
+| 9 | **On the TV** | The game on the big screen, the phone as the controller | medium |
+| 10 | **Two phones, one game** | Play against a friend in the same room, as in 2010 | big |
+
+9. **On the TV.** Checked: the game's picture is a view of its own (`EmulatorScreen`), so it can move to a second
+   screen. The finger is then no longer on the picture, so the phone has to show where it is; a real controller is
+   better. AirPlay adds a delay. From iOS 27 an app has to ask for the second screen in a new way.
+10. **Two phones, one game.** Checked: games that look for a nearby player are told that nobody is there
+    (`NSNetServiceBrowser`, `GKSession`), and offline their messages never leave the phone. Apple's Network framework
+    could carry them (Multipeer Connectivity, the older one for nearby devices, is being retired). Plain broadcasts
+    need a special permission from Apple, so both ways in which games find each other have to be rebuilt. It takes
+    two iPhones to test. It gets a switch of its own, off by default, that reaches only the other phone; "Allow
+    internet" stays off.
 
 ## What to add, in order
 
@@ -139,12 +216,14 @@ it off brings back the original, and the original save is byte-for-byte unchange
 - **Speed control.** The engine reads the time in about 25 files (checked). They have to go through one
   clock first; that is most of the work, and it also helps record and replay. Sound is muted or pitched
   while the speed is not 1x.
-- **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches, recordings
-  and Android game data, keeps the last five, and never removes a backup the player made or renamed. Restoring
-  one leaves alone whatever it left out; a backup the player made has the game's caches, and brings those
-  back. A modded copy's own save gets them too, and has a Files & Saves page of its own, opened from the Mods page.
-- **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution. Not researched yet.
-- **Achievements** need a list per game that someone has to write. Not worth it until the library is steady.
+- **Automatic backups** (built). `SaveBackup.automatic` runs before a session. It leaves out caches (but not
+  an Android game's memory card, which is kept in the same folder), recordings and Android game data, keeps the
+  last five, and never removes a backup the player made or renamed. Restoring one leaves alone whatever it
+  left out; a backup the player made has the game's caches, and brings those back. A modded copy's own
+  save gets them too, and has a Files & Saves page of its own, opened from the Mods page.
+- **Upscaling with MetalFX** would suit 320x480 games that ignore Higher resolution: now part of idea 16.
+- **New achievements** need a list per game that someone has to write. Not worth it until the library is steady.
+  Bringing back the ones the games already have is number 3 of the ten more ideas.
 
 ## Sources
 
@@ -156,3 +235,26 @@ it off brings back the original, and the original save is byte-for-byte unchange
   [making them](https://www.ppsspp.org/docs/reference/texture-replacement)
 - [Delta on the App Store](https://apps.apple.com/us/app/delta-game-emulator/id1048524688)
 - [Other emulators compared](research/COMPARABLE_PROJECTS.md), the project's own earlier study
+
+For the ten more ideas (read on 2026-12-25):
+
+- Apple: [keeping the last seconds](https://developer.apple.com/documentation/screencapturekit/scclipbufferingoutput)
+  and [its older version](https://developer.apple.com/documentation/replaykit/rpscreenrecorder),
+  [translating on the phone](https://developer.apple.com/documentation/translation/translationsession),
+  [a second screen](https://developer.apple.com/documentation/uikit/presenting-content-on-a-connected-display),
+  [who may send broadcasts](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.multicast),
+  [nearby devices](https://developer.apple.com/documentation/technotes/tn3213-moving-from-multipeer-connectivity-to-network-framework)
+- [Angry Birds Seasons](https://en.wikipedia.org/wiki/Angry_Birds_Seasons) had 25 Christmas levels, one for each day
+- Local play over Wi-Fi or Bluetooth:
+  [Flight Control](https://www.pocketgamer.com/features/top-10-best-multiplayer-iphone-games-2011) and
+  [Real Racing](https://www.iphonelife.com/blog/87/iphoneipod-touch-multiplayer-gaming-bible)
+
+For the ten ideas for files, enhancements and mods (read on 2026-12-25):
+
+- Apple: [using a folder that the player picked](https://developer.apple.com/documentation/uikit/providing-access-to-directories),
+  [cutting out a person or pet](https://developer.apple.com/documentation/vision/vngenerateforegroundinstancemaskrequest),
+  [the comic filter](https://developer.apple.com/documentation/coreimage/cifilter-swift.class/comiceffect()),
+  [the upscaler](https://developer.apple.com/documentation/metalfx/mtlfxspatialscaler),
+  [muting a game's music while other music plays](https://developer.apple.com/documentation/avfaudio/avaudiosession/secondaryaudioshouldbesilencedhint)
+- [The license of AMD's FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR/blob/master/license.txt)
+- [PPSSPP's picture settings](https://www.ppsspp.org/docs/settings/graphics/)

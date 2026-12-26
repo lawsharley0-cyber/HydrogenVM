@@ -18,7 +18,18 @@ struct GameDetailView: View {
     @AppStorage private var fastLaunchCache: Bool
     @AppStorage private var softwareRenderer: Bool
     @AppStorage private var virtualControllerEnabled: Bool
+    @AppStorage private var vibration: Bool
+    @AppStorage private var dateDays: Int
+    @AppStorage private var language: String
+    @AppStorage private var tabletVersion: Bool
+    @AppStorage private var trophies: Bool
+    @AppStorage private var oldPhone: Bool
+    /// The languages that the game brings along; empty until they were looked up.
+    @State private var languages: [String] = []
+    @State private var playerCount = 1
+    @State private var playerDetail = "One save. Add one for someone else"
     @State private var modsDetail = "Change pictures, sounds and levels"
+    @State private var reloads = 0
     @State private var makingShortcut = false
     @State private var configuringController = false
     @State private var confirmingReset = false
@@ -39,6 +50,12 @@ struct GameDetailView: View {
         _fillScreen = State(initialValue: GuestScreenSettings.virtualScreen(bundleID: id))
         _fastLaunchCache = AppStorage(wrappedValue: true, RunModel.fastLaunchCacheKey(id))
         _softwareRenderer = AppStorage(wrappedValue: RunModel.softwareRendering(for: id), RunModel.softwareRenderingKey(id))
+        _vibration = AppStorage(wrappedValue: true, PlaySettings.key(.vibration, id))
+        _dateDays = AppStorage(wrappedValue: 0, PlaySettings.key(.dateDays, id))
+        _language = AppStorage(wrappedValue: "", PlaySettings.key(.language, id))
+        _tabletVersion = AppStorage(wrappedValue: false, PlaySettings.key(.tabletVersion, id))
+        _trophies = AppStorage(wrappedValue: false, PlaySettings.key(.trophies, id))
+        _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: id))
         _virtualControllerEnabled = AppStorage(wrappedValue: false, VirtualControllerLayout.enabledKey(id))
     }
 
@@ -50,6 +67,7 @@ struct GameDetailView: View {
                 playButton
                 filesCard
                 pictureCard
+                worldCard
                 controlsCard
                 GameFixCard(app: app, fastLaunchCache: $fastLaunchCache, softwareRenderer: $softwareRenderer,
                             record: record, reinstall: reinstall)
@@ -61,7 +79,9 @@ struct GameDetailView: View {
         .navigationTitle(app.title)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(FilesMessages(model: model))
-        .task { await model.reload(sizes: false) }
+        // Another player's turn, or a game that was just left.
+        .task(id: LibraryStore.shared.savesChanged) { await reload() }
+        .task { await findLanguages() }
         .onAppear { modsDetail = Self.modsDetail(app.modStore) }
         .sheet(isPresented: $makingShortcut) { AddToHomeScreenSheet(app: app) }
         .sheet(isPresented: $configuringController) {
@@ -74,7 +94,7 @@ struct GameDetailView: View {
             Button("Back Up, Then Reset") { reset(backingUp: true) }
             Button("Reset Without Backup", role: .destructive) { reset(backingUp: false) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("The game starts over: its saves and preferences are removed. The game itself and your backups stay.") }
+        } message: { Text("\(playerCount > 1 ? "The save of whoever plays now starts" : "The game starts") over: its progress and preferences are removed. The game itself, your backups and trophies stay.") }
         .modifier(DeleteGameQuestion(app: app, isPresented: $confirmingDelete, delete: delete))
     }
 
@@ -122,13 +142,30 @@ struct GameDetailView: View {
         }
     }
 
-    /// "12 saves · backed up 2 days ago"
+    /// "Saved 2 minutes ago · backed up yesterday"
     private var filesDetail: String {
         guard model.loaded else { return "Back up, restore and edit" }
-        let count = model.saves.count
-        let saves = count == 0 ? "No saves yet" : "\(count) save file\(count == 1 ? "" : "s")"
-        guard let last = model.backups.first else { return count == 0 ? saves : "\(saves) · no backup yet" }
-        return "\(saves) · backed up \(last.created.formatted(.relative(presentation: .named)))"
+        guard let saved = SaveCatalog.savedText(SaveCatalog.lastSaved(in: model.saves)) else { return "No saves yet" }
+        guard let last = model.backups.first else { return "\(saved) · no backup yet" }
+        return "\(saved) · backed up \(last.created.formatted(.relative(presentation: .named)))"
+    }
+
+    private func reload() async {
+        let saves = app.saves
+        reloads += 1
+        let turn = reloads
+        let (count, current) = await Task.detached(priority: .userInitiated) { (saves.all.count, saves.current) }.value
+        guard turn == reloads else { return }   // a later one knows better, whichever is done first
+        playerCount = count
+        playerDetail = count == 1 && current.name == PlayerSaves.firstName ? "One save. Add one for someone else"
+                                                                           : count == 1 ? current.name : "\(current.name) · \(count) saves"
+        await model.reload(sizes: false, of: current.save)
+    }
+
+    private func findLanguages() async {
+        guard languages.isEmpty else { return }
+        let bundle = app.bundleDir.path(percentEncoded: false)
+        languages = await Task.detached(priority: .utility) { HVMEngine.languagesOfApp(atPath: bundle) }.value
     }
 
     private static func modsDetail(_ store: ModStore) -> String {
@@ -140,7 +177,13 @@ struct GameDetailView: View {
 
     private var filesCard: some View {
         GlossCard {
-            NavigationLink(value: LibraryRoute.files(app, app.save)) {
+            NavigationLink(value: LibraryRoute.players(app)) {
+                GlossLinkLabel(title: "Who plays?", systemImage: "person.2", detail: playerDetail)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-players")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.files(app, model.save)) {
                 GlossLinkLabel(title: "Files & Saves", systemImage: "folder", detail: filesDetail)
             }
             .buttonStyle(.plain)
@@ -151,6 +194,12 @@ struct GameDetailView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-mods")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.trophies(app)) {
+                GlossLinkLabel(title: "Trophies", systemImage: "trophy", detail: trophies ? "Achievements and high scores" : "Off. Keep achievements and high scores")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-trophies")
         }
         .padding(.top, 14)
     }
@@ -167,6 +216,10 @@ struct GameDetailView: View {
                     if isOn { GuestScreenSettings.setRecord(.unknown, bundleID: app.info.bundleIdentifier) }
                 }
             GlossRule()
+            GlossToggleRow(title: "Old phone look",
+                           hint: "Plays the game inside the picture of an early phone, with its fine pixels and a round button that pauses. The game then keeps its own screen shape.",
+                           isOn: $oldPhone)
+            GlossRule()
             GlossToggleRow(title: "Higher resolution",
                            hint: "Draws 3D games as sharp as this screen. Uses more battery.",
                            isOn: $higherResolution)
@@ -177,9 +230,57 @@ struct GameDetailView: View {
         }
     }
 
+    /// "German" for "de", in the phone's own language.
+    private static func languageName(_ tag: String) -> String { Locale.current.localizedString(forIdentifier: tag) ?? tag }
+
+    /// What the game is told about the phone it runs on.
+    @ViewBuilder private var worldCard: some View {
+        GlossSectionLabel("What the game sees")
+        GlossCard {
+            NavigationLink(value: LibraryRoute.date(app)) {
+                GlossLinkLabel(title: "Time machine", systemImage: "calendar",
+                               detail: dateDays == 0 ? "Today. Go to Christmas, or back to 2012" : GameDateView.text(dateDays))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-date")
+            if languages.count > 1 {
+                GlossRule()
+                languageRow
+            }
+            if app.info.hasTabletVersion {
+                GlossRule()
+                GlossToggleRow(title: "iPad version",
+                               hint: "This game was made for iPad too. It starts as on one, with a larger picture and often another layout.",
+                               isOn: $tabletVersion)
+            }
+        }
+    }
+
+    private var languageRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "globe").font(.system(size: 16, weight: .semibold)).foregroundStyle(Gloss.link).frame(width: 24)
+            Text("Language").font(.system(size: 15, weight: .medium)).foregroundStyle(Gloss.ink)
+            Spacer()
+            Picker("Language", selection: $language) {
+                // What the game gets when nothing was chosen.
+                Text(languages.contains("en") ? Self.languageName("en") : "As before").tag("")
+                ForEach(languages.filter { $0 != "en" }, id: \.self) { Text(Self.languageName($0)).tag($0) }
+            }
+            .labelsHidden()
+            .tint(Gloss.link)
+            .accessibilityIdentifier("game-language")
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 48)
+    }
+
     @ViewBuilder private var controlsCard: some View {
         GlossSectionLabel("Controls and online")
         GlossCard {
+            GlossToggleRow(title: "Vibration",
+                           hint: "The phone buzzes when the game wants it to, or the controller, if yours can.",
+                           isOn: $vibration)
+            GlossRule()
             GlossToggleRow(title: "On-screen controller",
                            hint: "A thumbstick and buttons that press the game's own controls for you.",
                            isOn: $virtualControllerEnabled)
@@ -211,10 +312,10 @@ struct GameDetailView: View {
     }
 
     private func reset(backingUp: Bool) {
-        let save = app.save
+        let save = model.save
         model.perform("Resetting…", done: backingUp ? "Backed up and reset" : "Game reset") {
             if backingUp { try SaveBackup.create(of: save, label: "Before reset") }
-            try SaveSnapshotStore.reset(home: save.home)
+            try save.startOver()
         }
     }
 }

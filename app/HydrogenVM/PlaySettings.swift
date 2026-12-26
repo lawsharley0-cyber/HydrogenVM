@@ -1,0 +1,148 @@
+import Foundation
+
+/// What the player chose for one game besides its picture: what the game is told about the phone, how it feels and how it
+/// sounds. No UI here: tools/tests/swift/PlaySettingsTests.swift tests it.
+enum PlaySettings {
+    enum Name: String, CaseIterable { case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel }
+
+    static func key(_ name: Name, _ bundleID: String) -> String { "play.\(name.rawValue).\(bundleID)" }
+
+    /// What one start of a game goes by. A game that nobody changed anything for gets what it always got.
+    struct Choice: Equatable, Sendable {
+        var vibration = true
+        /// Whole days between today and the game's day.
+        var dateDays = 0
+        /// As the game names it, such as "pt-BR". "" is English.
+        var language = ""
+        var tabletVersion = false
+        var trophies = false
+        var musicLevel = 1.0
+        var effectLevel = 1.0
+    }
+
+    static func choice(_ bundleID: String, defaults: UserDefaults = .standard) -> Choice {
+        func value<Value>(_ name: Name, _ usual: Value) -> Value { defaults.object(forKey: key(name, bundleID)) as? Value ?? usual }
+        func level(_ name: Name) -> Double {
+            let level: Double = value(name, 1)
+            return level.isFinite ? min(max(level, 0), 1) : 1
+        }
+        let usual = Choice()
+        return Choice(vibration: value(.vibration, usual.vibration), dateDays: value(.dateDays, 0), language: value(.language, ""),
+                      tabletVersion: value(.tabletVersion, false), trophies: value(.trophies, false),
+                      musicLevel: level(.musicLevel), effectLevel: level(.effectLevel))
+    }
+
+    /// Nothing of a deleted game stays behind.
+    static func forget(_ bundleID: String, defaults: UserDefaults = .standard) {
+        for name in Name.allCases { defaults.removeObject(forKey: key(name, bundleID)) }
+    }
+}
+
+/// The day that a game thinks it is. Only the day moves: the time of day stays the player's, and the game's clock runs on,
+/// so tomorrow is the game's next day too.
+enum GameDate {
+    /// Whatever calendar the phone shows, a game's years are these.
+    private static func gregorian(_ zone: TimeZone) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar
+    }
+
+    /// From the first games to the last day that a game with a 32-bit clock can tell.
+    static func range(calendar: Calendar = .current) -> ClosedRange<Date> {
+        let calendar = gregorian(calendar.timeZone)
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)) ?? Date(timeIntervalSince1970: 0) }
+        return day(2008, 1, 1)...day(2037, 12, 31)
+    }
+
+    static func days(to date: Date, from now: Date = Date(), calendar: Calendar = .current) -> Int {
+        let range = range(calendar: calendar), date = min(max(date, range.lowerBound), range.upperBound)
+        return calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+    }
+
+    static func date(_ days: Int, from now: Date = Date(), calendar: Calendar = .current) -> Date {
+        calendar.date(byAdding: .day, value: days, to: now) ?? now
+    }
+
+    /// The same in seconds. Not simply 86,400 for each day: the clocks may change in between. A day that has passed out of
+    /// the range since it was chosen is its last one.
+    static func seconds(_ days: Int, from now: Date = Date(), calendar: Calendar = .current) -> Int64 {
+        guard days != 0 else { return 0 }
+        let days = Self.days(to: date(days, from: now, calendar: calendar), from: now, calendar: calendar)
+        return Int64(date(days, from: now, calendar: calendar).timeIntervalSince(now).rounded())
+    }
+
+    /// The days that games like to celebrate.
+    enum Occasion: String, CaseIterable, Identifiable {
+        case newYear = "New Year", valentine = "Valentine's Day", patrick = "St. Patrick's Day", easter = "Easter",
+             summer = "Summer", halloween = "Halloween", thanksgiving = "Thanksgiving", christmas = "Christmas"
+        var id: String { rawValue }
+
+        /// In a year of the Gregorian calendar.
+        func day(in year: Int) -> (month: Int, day: Int) {
+            switch self {
+            case .newYear: return (1, 1)
+            case .valentine: return (2, 14)
+            case .patrick: return (3, 17)
+            case .easter:
+                // The usual rule in whole numbers (Meeus, Jones and Butcher).
+                let a = year % 19, b = year / 100, c = year % 100
+                let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30
+                let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
+                let m = (a + 11 * h + 22 * l) / 451, n = h + l - 7 * m + 114
+                return (n / 31, n % 31 + 1)
+            case .summer: return (7, 15)
+            case .halloween: return (10, 31)
+            case .thanksgiving:
+                // The fourth Thursday of November.
+                let calendar = GameDate.gregorian(.gmt)
+                let first = calendar.date(from: DateComponents(year: year, month: 11, day: 1)).map { calendar.component(.weekday, from: $0) } ?? 1
+                return (11, 22 + (5 - first + 7) % 7)
+            case .christmas: return (12, 24)   // many games celebrate until the 25th
+            }
+        }
+
+        /// The next one from today; today counts.
+        func next(from now: Date = Date(), calendar: Calendar = .current) -> Date {
+            let gregorian = GameDate.gregorian(calendar.timeZone)
+            let today = gregorian.startOfDay(for: now), year = gregorian.component(.year, from: now)
+            for year in [year, year + 1] {
+                let (month, day) = day(in: year)
+                if let date = gregorian.date(from: DateComponents(year: year, month: month, day: day, hour: 12)), gregorian.startOfDay(for: date) >= today { return date }
+            }
+            return now
+        }
+    }
+}
+
+/// An Android vibration as single buzzes. The game gives it as wait, buzz, wait, buzz... in milliseconds.
+struct BuzzPattern: Equatable, Sendable {
+    /// In seconds, from the start of its part.
+    struct Buzz: Equatable, Sendable { let start: Double; let length: Double }
+    /// Played first, and `onceLength` long.
+    let once: [Buzz]
+    let onceLength: Double
+    /// Then this over and over, until the game says stop. Empty: that was all.
+    let again: [Buzz]
+    let againLength: Double
+
+    /// The phone can't hold a single buzz any longer than this.
+    static let longest = 30.0
+
+    init(milliseconds: [Int], repeatFrom: Int) {
+        func part(_ range: Range<Int>) -> (buzzes: [Buzz], length: Double) {
+            var at = 0, buzzes: [Buzz] = []
+            for index in range {
+                let length = min(max(0, milliseconds[index]), 1_000_000_000)
+                if index % 2 == 1 && length > 0 { buzzes.append(Buzz(start: Double(at) / 1000, length: min(Double(length) / 1000, Self.longest))) }
+                at += length
+            }
+            return (buzzes, Double(at) / 1000)
+        }
+        let turn = milliseconds.indices.contains(repeatFrom) ? repeatFrom : milliseconds.count
+        (once, onceLength) = part(0..<turn)
+        let rest = part(turn..<milliseconds.count)
+        // Without a buzz in it, or with no length at all, there is nothing to go on with.
+        (again, againLength) = rest.buzzes.isEmpty || rest.length < 0.01 ? ([], 0) : rest
+    }
+}

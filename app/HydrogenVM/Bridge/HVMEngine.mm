@@ -10,10 +10,13 @@
 #include "core/memory/GuestArena.hpp"
 #include "loader/AppBundle.hpp"
 #include "loader/Apk.hpp"
+#include "loader/Languages.hpp"
 #include "runtime/Process.hpp"
 #include "runtime/compat/Profiles.hpp"
 #include "runtime/audio/Audio.hpp"
+#include "runtime/gl/HostGL.hpp"
 #include "runtime/graphics/Graphics.hpp"
+#include "runtime/Trophies.hpp"
 #include "runtime/uikit/UIKit.hpp"
 #include "selftest/SelfTest.hpp"
 #include <pthread.h>
@@ -76,6 +79,72 @@ static NSString *str(const std::string &s) {
         NSMutableArray<NSString *> *files = [NSMutableArray array];
         for (const auto &file : a.expansionFiles) [files addObject:str(file)];
         _expansionFiles = [files copy];
+        const auto &family = a.deviceFamily;
+        _hasTabletVersion = std::find(family.begin(), family.end(), 1) != family.end() && std::find(family.begin(), family.end(), 2) != family.end();
+    }
+    return self;
+}
+@end
+
+// ------------------------------------------------------------- trophies ---
+
+@interface HVMAchievement ()
+- (instancetype)initWith:(const RT::Trophies::Achievement &)a name:(NSString *)name;
+@end
+@implementation HVMAchievement
+- (instancetype)initWith:(const RT::Trophies::Achievement &)a name:(NSString *)name {
+    if ((self = [super init])) {
+        _identifier = str(a.id);
+        _name = [name copy];
+        _percent = a.percent;
+        _earned = a.earned ? [NSDate dateWithTimeIntervalSinceReferenceDate:a.earned] : nil;
+    }
+    return self;
+}
+@end
+
+@interface HVMHighScore ()
+- (instancetype)initWith:(const RT::Trophies::Board &)b name:(NSString *)name;
+@end
+@implementation HVMHighScore
+- (instancetype)initWith:(const RT::Trophies::Board &)b name:(NSString *)name {
+    if ((self = [super init])) {
+        _identifier = str(b.id);
+        _name = [name copy];
+        _highest = b.highest.value; _lowest = b.lowest; _latest = b.latest; _count = b.count;
+        _latestDate = [NSDate dateWithTimeIntervalSinceReferenceDate:b.latestAt];
+    }
+    return self;
+}
+@end
+
+@implementation HVMTrophies
+- (instancetype)initWithFile:(NSString *)path bundleIdentifier:(NSString *)bundleIdentifier {
+    if ((self = [super init])) {
+        const RT::Trophies all(path.fileSystemRepresentation, bundleIdentifier.UTF8String ?: "");
+        NSMutableArray *achievements = [NSMutableArray array], *scores = [NSMutableArray array];
+        for (const auto &a : all.achievements()) [achievements addObject:[[HVMAchievement alloc] initWith:a name:str(all.achievementName(a.id))]];
+        for (const auto &b : all.boards()) [scores addObject:[[HVMHighScore alloc] initWith:b name:str(all.boardName(b.id))]];
+        _achievements = [achievements copy];
+        _scores = [scores copy];
+    }
+    return self;
+}
+@end
+
+// ------------------------------------------------------------ vibration ---
+
+@interface HVMVibration ()
+- (instancetype)initWith:(const RT::Vibration &)v;
+@end
+@implementation HVMVibration
+- (instancetype)initWith:(const RT::Vibration &)v {
+    if ((self = [super init])) {
+        NSMutableArray<NSNumber *> *pattern = [NSMutableArray array];
+        for (const uint32_t ms : v.pattern) [pattern addObject:@(ms)];
+        _classic = v.classic;
+        _pattern = [pattern copy];
+        _repeatFrom = v.repeatFrom;
     }
     return self;
 }
@@ -304,6 +373,10 @@ struct SessionCore {
     std::atomic<bool> micWanted{false};  // the guest is recording right now: the tap's sound reaches it
     id audioConfigObserver = nil;        // restarts the engine after the system reconfigures or interrupts it
     id audioInterruptObserver = nil;
+    id audioOthersObserver = nil;        // another app starts or stops playing
+    std::weak_ptr<Hydrogen::Runtime::Audio::Mixer> mixer;   // of the running game; guarded by audioMu
+    float musicLevel = 1, effectLevel = 1;                  // the player's; guarded by audioMu
+    std::atomic<bool> otherMusic{false};
     // Per-run log file in Documents/Logs (visible in the Files app). Written and
     // flushed line by line on the engine thread, so it survives a hard crash.
     FILE *logFile = nullptr;
@@ -403,9 +476,19 @@ NSOperationQueue *audioSessionOperationQueue() {
     });
     return q;
 }
+// The player's levels. A game's own music is silent while the player listens to something else. Caller holds audioMu.
+void applyLevels(const std::shared_ptr<SessionCore> &core) {
+    if (auto mixer = core->mixer.lock()) {
+        mixer->setOtherMusic(core->otherMusic);
+        mixer->setPlayerLevels(core->otherMusic ? 0 : core->musicLevel, core->effectLevel);
+    }
+}
 // Starts the engine again if the system stopped it. Audio-session queue.
 void resumeAudio(const std::shared_ptr<SessionCore> &core) {
     std::lock_guard<std::mutex> lk(core->audioMu);
+    // While HydrogenVM was away the player may have started or stopped their own music; nobody tells an app about that later.
+    core->otherMusic = AVAudioSession.sharedInstance.secondaryAudioShouldBeSilencedHint;
+    applyLevels(core);
     AVAudioEngine *engine = core->audioEngine;
     if (!engine || engine.isRunning) return;
     [AVAudioSession.sharedInstance setActive:YES error:nil];
@@ -423,6 +506,9 @@ void startAudio(const std::shared_ptr<SessionCore> &core, std::shared_ptr<Hydrog
     AVAudioSession *session = AVAudioSession.sharedInstance;
     [session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
     [session setActive:YES error:nil];
+    core->mixer = mixer;
+    core->otherMusic = session.secondaryAudioShouldBeSilencedHint;
+    applyLevels(core);
     std::weak_ptr<Hydrogen::Runtime::Audio::Mixer> weak = mixer;
     AVAudioFormat *fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:Hydrogen::Runtime::Audio::Mixer::kRate channels:2];
     AVAudioSourceNode *src = [[AVAudioSourceNode alloc] initWithFormat:fmt renderBlock:^OSStatus(BOOL *isSilence, const AudioTimeStamp *, AVAudioFrameCount frames, AudioBufferList *abl) {
@@ -465,9 +551,20 @@ void startAudio(const std::shared_ptr<SessionCore> &core, std::shared_ptr<Hydrog
         if ([note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] != AVAudioSessionInterruptionTypeEnded) return;
         if (auto c = weakCore.lock()) resumeAudio(c);
     }];
+    core->audioOthersObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionSilenceSecondaryAudioHintNotification
+                                                                               object:nil queue:audioSessionOperationQueue()
+                                                                           usingBlock:^(NSNotification *note) {
+        auto c = weakCore.lock();
+        if (!c) return;
+        std::lock_guard<std::mutex> guard(c->audioMu);
+        c->otherMusic = [note.userInfo[AVAudioSessionSilenceSecondaryAudioHintTypeKey] unsignedIntegerValue] == AVAudioSessionSilenceSecondaryAudioHintTypeBegin;
+        applyLevels(c);
+    }];
 }
 void stopAudio(const std::shared_ptr<SessionCore> &core) {
     std::lock_guard<std::mutex> lk(core->audioMu);
+    if (core->audioOthersObserver) [NSNotificationCenter.defaultCenter removeObserver:core->audioOthersObserver];
+    core->audioOthersObserver = nil;
     if (core->audioConfigObserver) [NSNotificationCenter.defaultCenter removeObserver:core->audioConfigObserver];
     if (core->audioInterruptObserver) [NSNotificationCenter.defaultCenter removeObserver:core->audioInterruptObserver];
     core->audioConfigObserver = nil;
@@ -557,6 +654,8 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
         _useGPU = YES;
         _useBlockCache = YES;
         _resolutionScale = 1;
+        _musicLevel = 1;
+        _effectLevel = 1;
     }
     return self;
 }
@@ -585,6 +684,9 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
     const uint32_t maxTextureSize = _maxTextureSize;
     const uint64_t memoryBudgetBytes = _memoryBudgetBytes;
     const std::string safeModeFallback = _safeModeFallback.length > 0 ? _safeModeFallback.UTF8String : "";
+    const int64_t clockShiftSeconds = _clockShiftSeconds;
+    const std::string language = _language.UTF8String ?: "", trophyFile = _trophyFile.fileSystemRepresentation ?: "", playerName = _playerName.UTF8String ?: "";
+    const bool tabletVersion = _tabletVersion, vibrates = _onVibrate != nil;
 
     auto flushLogs = [core, weakSelf]() {
         std::vector<std::pair<std::string, RT::LogLevel>> batch;
@@ -653,6 +755,21 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
         cfg.glTrace = glTrace;
         cfg.internetAccess = allowInternet;
         cfg.unlockFrameRate = unlockFrameRate;
+        cfg.clockShiftSeconds = clockShiftSeconds;
+        cfg.language = language;
+        cfg.tabletVersion = tabletVersion;
+        cfg.trophyFile = trophyFile;
+        cfg.playerName = playerName;
+        if (vibrates)
+            cfg.vibrate = [weakSelf](const RT::Vibration &v) {
+                HVMVibration *vibration = [[HVMVibration alloc] initWith:v];
+                dispatch_async(dispatch_get_main_queue(), ^{ if (HVMSession *s = weakSelf; s && s.onVibrate) s.onVibrate(vibration); });
+            };
+        cfg.trophyNews = [weakSelf](const RT::TrophyNews &news) {
+            NSString *title = str(news.title), *message = str(news.message);
+            const BOOL achievement = news.achievement;
+            dispatch_async(dispatch_get_main_queue(), ^{ if (HVMSession *s = weakSelf; s && s.onTrophy) s.onTrophy(title, message, achievement); });
+        };
         // Secure connections: the game's old TLS in, the system's modern TLS out (TlsBridgeApple.mm).
         if (allowInternet) cfg.tlsBridge = Hydrogen::App::makeAppleTlsBridge();
         // Foundation downloads (NSURLConnection / NSURLSession) on the system's own HTTP stack.
@@ -687,6 +804,10 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
             Hydrogen::CPU::Engine::recordLogLineAsyncSafe(msg.data(), msg.size());
             sessionLog(lvl, msg);
         };
+        // A problem report has to say when a game saw something else than usual.
+        if (clockShiftSeconds || !language.empty() || tabletVersion || !trophyFile.empty())
+            hostLog(RT::LogLevel::Info, "[choices]" + (clockShiftSeconds ? " date moved by " + std::to_string(clockShiftSeconds / 86400) + " days" : std::string()) +
+                                            (language.empty() ? "" : " language " + language) + (tabletVersion ? " iPad version" : "") + (trophyFile.empty() ? "" : " trophies"));
         cfg.microphone = [core](bool on) { setMicrophone(core, on); };
         cfg.present = [core, weakSelf](const uint8_t *rgba, int w, int h) {
             if (core->framePending.exchange(true)) return;   // the UI hasn't taken the last one: drop
@@ -914,7 +1035,7 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
     return @{
         @"audioFramesRendered": @(ms.framesRendered), @"audibleFrames": @(ms.audibleFrames),
         @"musicFrames": @(ms.musicFrames), @"effectFrames": @(ms.effectFrames),
-        @"musicVoices": @(ms.musicVoices), @"effectVoices": @(ms.effectVoices), @"audioPeak": @(ms.peak),
+        @"musicVoices": @(ms.musicVoices), @"effectVoices": @(ms.effectVoices), @"finishedMixVoices": @(ms.finishedMixVoices), @"audioPeak": @(ms.peak),
         @"offscreenPresents": @(pf.offscreenPresents.load()), @"faultsToApp": @(pf.faultsToApp.load()),
         @"missingCount": @(p->missingCount()), @"framesPresented": @(pf.framesPresented.load()),
         @"timeToFirstFrameMs": @(ttff == ~uint64_t{0} ? -1.0 : double(ttff) / 1e6),
@@ -945,6 +1066,52 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
     std::lock_guard<std::mutex> lk(_core->audioMu);
     _core->outputVolume = value;
     _core->audioEngine.mainMixerNode.outputVolume = value;
+}
+
+- (void)setMusicLevel:(float)value {
+    if (!std::isfinite(value)) return;
+    std::lock_guard<std::mutex> lk(_core->audioMu);
+    _musicLevel = _core->musicLevel = std::clamp(value, 0.0f, 1.0f);
+    applyLevels(_core);
+}
+- (void)setEffectLevel:(float)value {
+    if (!std::isfinite(value)) return;
+    std::lock_guard<std::mutex> lk(_core->audioMu);
+    _effectLevel = _core->effectLevel = std::clamp(value, 0.0f, 1.0f);
+    applyLevels(_core);
+}
+- (BOOL)otherMusicPlays { return _core->otherMusic; }
+
+- (void)keepNextFrame {
+    std::shared_ptr<RT::Process> p;
+    { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }
+    if (p && _core->ready) RT::HostGL::keepNextFrame(*p);
+}
+
+- (CGImageRef)newStillPictureWithOverlay:(CGImageRef)overlay longSide:(NSInteger)longSide {
+    std::shared_ptr<RT::Process> p;
+    { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }
+    if (!p || !_core->ready) return nil;
+    RT::Pixels drawn, over;
+    float unit[6] = {};
+    if (_glLayer && !RT::HostGL::takeKeptFrame(*p, drawn, unit)) return nil;
+    if (overlay) {   // made in cfg.present: rows of RGBA without padding
+        NSData *data = (__bridge_transfer NSData *)CGDataProviderCopyData(CGImageGetDataProvider(overlay));
+        const size_t w = CGImageGetWidth(overlay), h = CGImageGetHeight(overlay);
+        const auto *bytes = static_cast<const uint8_t *>(data.bytes);
+        if (data.length == w * h * 4) over = {int(w), int(h), std::vector<uint8_t>(bytes, bytes + data.length), false};
+    }
+    const CGSize screen = self.screenSize;
+    RT::Pixels picture = RT::stillPicture(drawn, unit, over, float(screen.width), float(screen.height), int(self.interfaceOrientation), int(longSide));
+    if (picture.empty()) return nil;
+    NSData *data = [NSData dataWithBytes:picture.rgba.data() length:picture.rgba.size()];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(size_t(picture.width), size_t(picture.height), 8, 32, size_t(picture.width) * 4, colors,
+                                     kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big, provider, nullptr, true, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colors);
+    CGDataProviderRelease(provider);
+    return image;
 }
 
 - (void)enterForeground {
@@ -1148,6 +1315,16 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
             *error = [NSError errorWithDomain:@"HydrogenVM" code:1 userInfo:@{NSLocalizedDescriptionKey: str(e.what())}];
         return nil;
     }
+}
+
++ (NSArray<NSString *> *)languagesOfAppAtPath:(NSString *)appPath {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    try {
+        const std::string bundle = appPath.fileSystemRepresentation;
+        const auto info = Hydrogen::Plist::parseFile(bundle + "/Info.plist");
+        for (const auto &tag : Hydrogen::Loader::gameLanguages(bundle, info.get())) [out addObject:str(tag)];
+    } catch (const std::exception &) {}   // no list to choose from
+    return out;
 }
 
 + (HVMAppInfo *)appInfoAtPath:(NSString *)appPath {

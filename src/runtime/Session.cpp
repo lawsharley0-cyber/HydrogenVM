@@ -110,7 +110,35 @@ uint64_t Session::fnv1a64(const void* data, size_t len) {
     return h;
 }
 
-int64_t guestWallNowNs() { return hostWallNs() + g_wallOffsetNs.load(std::memory_order_relaxed); }
+int64_t guestWallNowNs() { return hostWallNs() + guestWallShiftNs(); }
+int64_t guestWallShiftNs() { return g_wallOffsetNs.load(std::memory_order_relaxed); }
+void setGuestWallShiftNs(int64_t shift) { g_wallOffsetNs = shift; }
+std::optional<int64_t> secondsToDay(const std::string& day, int64_t now) {
+    const std::time_t at = std::time_t(now);
+    std::tm asked{};
+    ::localtime_r(&at, &asked);
+    int year = 0, month = 0, dayOfMonth = 0, readAll = -1;
+    if (std::sscanf(day.c_str(), "%4d-%2d-%2d%n", &year, &month, &dayOfMonth, &readAll) != 3) return {};
+    if (size_t(readAll) != day.size()) {
+        const size_t date = size_t(readAll);
+        readAll = -1;
+        if (std::sscanf(day.c_str() + date, "T%2d:%2d%n", &asked.tm_hour, &asked.tm_min, &readAll) != 2 || date + size_t(readAll) != day.size()) return {};
+        asked.tm_sec = 0;
+    }
+    if (asked.tm_hour < 0 || asked.tm_hour > 23 || asked.tm_min < 0 || asked.tm_min > 59) return {};
+    asked.tm_year = year - 1900;
+    asked.tm_mon = month - 1;
+    asked.tm_mday = dayOfMonth;
+    asked.tm_isdst = -1;
+    std::tm real = asked;
+    const std::time_t then = std::mktime(&real);
+    if (real.tm_year != asked.tm_year || real.tm_mon != asked.tm_mon || real.tm_mday != asked.tm_mday) return {};   // it made something else of February 30
+    const int64_t away = int64_t(then) - now;
+    // The game's time in nanoseconds has to fit, too.
+    constexpr int64_t kMost = INT64_MAX / 1'000'000'000 - 86400;
+    if (away > kMost || away < -kMost || int64_t(then) > kMost || int64_t(then) < -kMost) return {};
+    return away;
+}
 
 Session::~Session() {
     if (inputsOut_) std::fclose(inputsOut_);
@@ -132,7 +160,7 @@ void Session::startRecording(const std::string& path, const std::string& app, bo
     app_ = app;
     version_ = detailed ? 2 : 1;
     mode_ = Mode::Record;
-    const auto wall = hostWallNs();
+    const auto wall = guestWallNowNs();   // the date the game saw, also when it wasn't today's
     auto writeHeader = [&](std::FILE* stream, int version) {
         std::fprintf(stream, "HVMREC %d seed=%016" PRIx64 " wall=%" PRId64 " app=%s\n", version, seed_, wall, app.c_str());
         std::fflush(stream);

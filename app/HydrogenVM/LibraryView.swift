@@ -8,6 +8,9 @@ enum LibraryRoute: Hashable {
     case files(InstalledApp, GameSave)
     case moddedFiles(InstalledApp)
     case mods(InstalledApp)
+    case players(InstalledApp)
+    case date(InstalledApp)
+    case trophies(InstalledApp)
 }
 
 /// Which games the library shows. Offered only when both kinds are installed.
@@ -43,6 +46,7 @@ struct LibraryView: View {
     @AppStorage(RecentlyPlayed.key) private var recentRaw = ""
     @AppStorage(WhatsNew.seenKey) private var whatsNewSeen = ""
     @State private var showingWhatsNew = false
+    @State private var dates = SaveDates()
 
     // One property per part: a single long body is too much for the Swift type checker.
     var body: some View {
@@ -72,7 +76,7 @@ struct LibraryView: View {
         .alert("Can't open that game", isPresented: Binding(get: { router.message != nil && running == nil }, set: { if !$0 { router.message = nil } })) {
             Button("OK") { router.message = nil }
         } message: { Text(router.message ?? "") }
-        .fullScreenCover(item: $running, onDismiss: { detailedRecording = false }) { app in
+        .fullScreenCover(item: $running, onDismiss: gameLeft) { app in
             RunView(app: app, keepGoing: keepGoing, detailedRecording: detailedRecording)
                 .alert("Can't open that game", isPresented: Binding(get: { router.message != nil }, set: { if !$0 { router.message = nil } })) {
                     Button("OK") { router.message = nil }
@@ -88,6 +92,15 @@ struct LibraryView: View {
             await offerWhatsNew()
         }
         .task { await runAutomation() }
+        .task(id: store.savesChanged) { await dates.look(at: store.apps) }
+        .onChange(of: store.apps) { _, apps in Task { await dates.look(at: apps) } }
+    }
+
+    /// What it saved shows on every page, and the backup that was made when it started can go to the folder.
+    private func gameLeft() {
+        detailedRecording = false
+        store.savesChanged += 1
+        BackupFolder.shared.run()
     }
 
     /// Once after an update, unless a game is about to open: then it waits for the next start.
@@ -138,6 +151,12 @@ struct LibraryView: View {
             ModdedFilesView(app: app)
         case .mods(let app):
             ModsView(app: app)
+        case .players(let app):
+            WhoPlaysView(app: app)
+        case .date(let app):
+            GameDateView(app: app)
+        case .trophies(let app):
+            TrophiesView(app: app)
         }
     }
 
@@ -175,7 +194,7 @@ struct LibraryView: View {
     }
 
     private func row(_ app: InstalledApp, tile: Bool) -> some View {
-        LibraryAppRow(app: app, tile: tile) {
+        LibraryAppRow(app: app, tile: tile, saved: SaveCatalog.savedText(dates.last[app.id])) {
             play(app)
         } open: {
             path.append(LibraryRoute.game(app))
@@ -361,12 +380,33 @@ struct LibraryView: View {
     }
 }
 
+/// When each game was last saved, looked up in the background.
+@MainActor
+@Observable
+final class SaveDates {
+    private(set) var last: [InstalledApp.ID: Date] = [:]
+
+    func look(at apps: [InstalledApp]) async {
+        for app in apps {
+            let date = await Task.detached(priority: .utility) { () -> Date? in
+                // With mods on, the game has another save.
+                let homes = [app.save.home] + (app.modStore.moddedSave.map { [$0.home] } ?? [])
+                return homes.compactMap { SaveCatalog.lastSaved(in: SaveCatalog.scan(home: $0)) }.max()
+            }.value
+            guard !Task.isCancelled else { return }
+            if last[app.id] != date { last[app.id] = date }
+        }
+    }
+}
+
 /// One game in the library, as a Home-screen icon or a list row, with the same menu either way.
 /// Everything rarer (reset, reinstall, checks) is on the game's page.
 private struct LibraryAppRow: View {
     let app: InstalledApp
     /// Drawn as a Home-screen icon (the icon layout) instead of a list row.
     let tile: Bool
+    /// "Saved 2 minutes ago"
+    let saved: String?
     let play: () -> Void
     let open: () -> Void
     let files: () -> Void
@@ -380,7 +420,7 @@ private struct LibraryAppRow: View {
             if tile {
                 LibraryTile(app: app)
             } else {
-                AppRow(app: app, play: app.info.runnable ? play : nil)
+                AppRow(app: app, play: app.info.runnable ? play : nil, saved: saved)
             }
         }
         .buttonStyle(.plain)
@@ -410,11 +450,18 @@ struct DeleteGameQuestion: ViewModifier {
     @Binding var isPresented: Bool
     let delete: () -> Void
 
+    @MainActor private var whatGoes: String {
+        guard isPresented else { return "" }
+        let count = app.saves.all.count
+        let what = count == 1 ? "The game, its save and its backups are removed." : "The game, all \(count) saves and their backups are removed."
+        return what + BackupFolder.shared.notCopied(of: app)
+    }
+
     func body(content: Content) -> some View {
         content.alert("Delete \(app.title)?", isPresented: $isPresented) {
             Button("Delete Game", role: .destructive, action: delete)
             Button("Cancel", role: .cancel) {}
-        } message: { Text("The game, its saves and its backups are removed. This can't be undone.") }
+        } message: { Text("\(whatGoes) This can't be undone.") }
     }
 }
 
@@ -422,6 +469,15 @@ struct AppRow: View {
     let app: InstalledApp
     /// Runs the game straight from the row; nil for games that cannot run here.
     var play: (() -> Void)? = nil
+    var saved: String? = nil
+
+    /// What kind of game it is, and when it was saved last. The version is on the game's page; it shows here until there is a save.
+    private var facts: String {
+        let kind = app.info.isAndroid ? (app.info.engine.isEmpty ? "Android" : "Android · \(app.info.engine)") : nil
+        if let saved { return [kind, saved].compactMap { $0 }.joined(separator: " · ") }
+        return [app.info.version.isEmpty ? nil : app.info.version,
+                kind ?? (app.info.minimumOSVersion.isEmpty ? nil : "iOS \(app.info.minimumOSVersion)+")].compactMap { $0 }.joined(separator: " · ")
+    }
 
     /// One short status, in words a player reads at a glance.
     static func status(_ info: HVMAppInfo) -> (text: String, color: Color) {
@@ -436,10 +492,7 @@ struct AppRow: View {
             GlossIcon(path: app.info.iconPath, title: app.title, size: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Gloss.ink).lineLimit(1)
-                Text([app.info.version.isEmpty ? nil : app.info.version,
-                      app.info.isAndroid ? (app.info.engine.isEmpty ? "Android" : "Android · \(app.info.engine)")
-                                         : (app.info.minimumOSVersion.isEmpty ? nil : "iOS \(app.info.minimumOSVersion)+")]
-                        .compactMap { $0 }.joined(separator: " · "))
+                Text(facts)
                     .font(.system(size: 13)).foregroundStyle(Gloss.inkSoft).lineLimit(1)
                 if app.info.isAndroid && !app.info.engine.isEmpty && !app.info.engineSupported {
                     Label("\(app.info.engine) isn't supported yet", systemImage: "exclamationmark.triangle")
@@ -533,7 +586,7 @@ private struct ModdedFilesView: View {
     let app: InstalledApp
 
     var body: some View {
-        let _ = LibraryStore.shared.startedOver
+        let _ = LibraryStore.shared.savesChanged
         let save = app.modStore.moddedSave ?? app.save
         GameFilesView(app: app, save: save).id(save)
     }

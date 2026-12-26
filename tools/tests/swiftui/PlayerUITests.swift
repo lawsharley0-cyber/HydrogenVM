@@ -42,8 +42,10 @@ final class PlayerUITests: XCTestCase {
     }
 
     @MainActor
-    private func open(_ orientation: Int = 1, overlay: Bool = true) -> XCUIApplication {
+    private func open(_ orientation: Int = 1, overlay: Bool = true, arguments: [String] = [], environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchArguments += arguments
+        app.launchEnvironment.merge(environment) { $1 }
         // The debug overlay is off by default (#280); tests that drive the controls turn it on.
         if overlay { app.launchArguments += ["-player.showDebugOverlay", "YES"] }
         app.launchEnvironment["PLAYER_ORIENTATION"] = String(orientation)
@@ -174,6 +176,56 @@ final class PlayerUITests: XCTestCase {
             waitForExpectations(timeout: 5)
             XCTAssertTrue(app.staticTexts["The bars show a blurred, dimmed copy of the frame."].waitForExistence(timeout: 5))
         }
+    }
+
+    @MainActor
+    private func keepPicture(of app: XCUIApplication, _ name: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    /// Touches still reach the right place of the game, and the round button pauses it.
+    @MainActor
+    func testOldPhoneLook() {
+        for orientation in [1, 3] {
+            let app = open(orientation, overlay: false, arguments: ["-player.oldPhone.com.hvm.player-harness", "YES"])
+            let screen = app.otherElements["player-viewport"], button = app.buttons["old-phone-button"]
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            wait(app.staticTexts["probe-frame"], label: "ready")
+            keepPicture(of: app, orientation == 1 ? "Old phone" : "Old phone on its side")
+            let window = app.windows.firstMatch.frame
+            XCTAssertTrue(window.contains(screen.frame) && window.contains(button.frame))
+            XCTAssertFalse(screen.frame.intersects(button.frame), "The button is beside the game.")
+            screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            wait(app.staticTexts["probe-touch"], label: "3:160,240:0")
+            button.tap()
+            wait(app.staticTexts["probe-lifecycle"], label: "paused")
+            XCTAssertEqual(button.label, "Resume")
+            button.tap()
+            wait(app.staticTexts["probe-lifecycle"], label: "active")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testAnAchievementShowsForAMoment() {
+        let app = open(environment: ["PLAYER_TROPHY_TEST": "1"])
+        XCTAssertTrue(app.staticTexts["Level 10 done"].waitForExistence(timeout: 5))
+        keepPicture(of: app, "An achievement")
+        XCTAssertTrue(app.staticTexts["Level 10 done"].waitForNonExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testMusicAndEffectsHaveTheirOwnLevels() {
+        let app = open()
+        app.buttons["player-controls"].tap()
+        XCTAssertTrue(app.sliders["player-level-music"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.sliders["player-level-effects"].exists)
+        app.sliders["player-level-music"].adjust(toNormalizedSliderPosition: 0)
+        XCTAssertTrue(app.buttons["player-quit"].isHittable, "The way out is still on the screen.")
+        keepPicture(of: app, "Music and effects")
     }
 
     @MainActor

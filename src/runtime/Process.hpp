@@ -7,6 +7,7 @@
 #include "FrameHistogram.hpp"
 #include "Heap.hpp"
 #include "MissingApi.hpp"
+#include "loader/Languages.hpp"
 #include "loader/MachO.hpp"
 #include "loader/Plist.hpp"
 #include <atomic>
@@ -39,6 +40,19 @@ namespace HostGL { class Platform; }
 struct TlsBridge;
 struct HttpClient;
 
+// A game asks the phone to vibrate (or, Android, to stop).
+struct Vibration {
+    bool classic = false;            // iOS: the iPhone's one fixed buzz, kSystemSoundID_Vibrate
+    std::vector<uint32_t> pattern;   // Android: wait, buzz, wait, buzz ... in milliseconds. Neither: stop
+    int repeatFrom = -1;             // the pattern starts over here until it is stopped; -1: it plays once
+};
+
+// Something to show the player for a moment: a completed achievement, or a notice the game has Game Center show.
+struct TrophyNews {
+    std::string title, message;
+    bool achievement = false;
+};
+
 struct ProcessConfig {
     std::string bundlePath;            // …/Foo.app
     std::string homePath;              // sandbox home (Documents/, Library/, tmp/ live here); default: bundle's parent
@@ -63,6 +77,21 @@ struct ProcessConfig {
     // NSTimers of 1/50 s to 1/20 s (a timer-driven 30 fps game loop) every 1/60 s. A game that
     // ties its game speed to the frame count, rather than to elapsed time, runs faster with it.
     bool unlockFrameRate = false;
+    // The player's choices on the game's page. Left alone, a game sees what it always saw: today's date, a phone in
+    // English, an iPhone, no vibration motor and no Game Center.
+    //
+    // "Time machine": how far the game's date is from today, in seconds. Its clock runs on from there.
+    int64_t clockShiftSeconds = 0;
+    // "Language" (loader/Languages.hpp): "de", "pt-BR", "zh-Hans". Empty: English.
+    std::string language;
+    // "iPad version": a game made for iPhone and iPad starts as on an iPad.
+    bool tabletVersion = false;
+    // "Vibration": called from a guest thread. Null: the phone has no motor.
+    std::function<void(const Vibration&)> vibrate;
+    // "Trophies": where the achievements and scores that an iOS game hands over are kept (runtime/Trophies.hpp), for a
+    // player who is signed in to Game Center under this name. Empty: nobody is signed in, and nothing is kept.
+    std::string trophyFile, playerName;
+    std::function<void(const TrophyNews&)> trophyNews;   // from a guest thread
     std::string blockCachePath; // optional Phase E1 persistent decoded-block cache file
     // Per-game "Higher resolution" (GPU only): the game's drawable is stored at up to this many times
     // the size it asks for (1 = off, 2, 3); runtime/gl/HostGL.cpp keeps the game unaware of it.
@@ -396,6 +425,13 @@ public:
     bool isAndroid() const { return !cfg_.androidLib.empty(); }
     // Replaces the app's Info.plist (tests use it to stand in for an installed app).
     void setInfoPlist(Plist::ValuePtr info) { infoPlist_ = std::move(info); }
+    // An iPad: for a game made for nothing else, or when the player wants the iPad version of one made for both.
+    bool tablet() const;
+    // What the names of files and Info.plist keys for this device end in.
+    const char* deviceSuffix() const { return tablet() ? "~ipad" : "~iphone"; }
+    // The language and region the game's phone is set to.
+    const Loader::PhoneLanguage& phoneLanguage() const { return phoneLanguage_; }
+    void vibrate(const Vibration& v);
     // The major version of the iOS SDK the app was built with: DTSDKName "iphoneos3.1" -> 3.
     // 0 when Info.plist does not say. Old SDKs get some of the behaviour iOS kept for them.
     int linkedSdkMajor() const;
@@ -627,6 +663,7 @@ private:
     void finishCrash(const CPU::Cpu& c, CPU::Exit e);
 
     ProcessConfig cfg_;
+    Loader::PhoneLanguage phoneLanguage_;
     const uint64_t identity_; // distinguishes stale host TLS from a different/reused Process
     // Registers identity_ as live for exactly the lifetime of this Process,
     // including a constructor that throws after this member is built.

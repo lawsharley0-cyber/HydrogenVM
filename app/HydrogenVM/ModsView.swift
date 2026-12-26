@@ -165,9 +165,10 @@ private struct ModsWorking: View {
 }
 
 extension InstalledApp {
-    var modStore: ModStore { Self.modStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier) }
-    static func modStore(home: URL, bundle: URL, gameID: String) -> ModStore {
-        ModStore(home: home, bundle: bundle, gameID: gameID, folder: keptDir(home.lastPathComponent).appending(path: "Mods", directoryHint: .isDirectory))
+    /// `save`: whose progress a game with mods begins with. That is the save of whoever plays now.
+    var modStore: ModStore { Self.modStore(home: homeURL, bundle: bundleDir, gameID: info.bundleIdentifier, save: save.home) }
+    static func modStore(home: URL, bundle: URL, gameID: String, save: URL? = nil) -> ModStore {
+        ModStore(home: save ?? home, bundle: bundle, gameID: gameID, folder: keptDir(home.lastPathComponent).appending(path: "Mods", directoryHint: .isDirectory))
     }
 }
 
@@ -248,6 +249,6 @@ final class ModsModel {
     func resetSave() {
         let store = store
         // Its files may be on the screen by then.
-        perform("Copying your save…", failure: "That didn't work", onSave: true, finished: { LibraryStore.shared.startedOver += 1 }) { try store.resetSave(); return nil }
+        perform("Copying your save…", failure: "That didn't work", onSave: true, finished: { LibraryStore.shared.savesChanged += 1 }) { try store.resetSave(); return nil }
     }
 }

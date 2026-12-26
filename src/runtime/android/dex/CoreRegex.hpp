@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Hydrogen::Runtime::Android::Dex {
@@ -36,6 +37,10 @@ std::shared_ptr<const HostRegexPattern> compileHostRegex(std::u16string_view pat
 class CoreRegex {
 public:
     static bool hasClass(std::u16string_view descriptor);
+    // What Locale.getDefault() answers. Set before the first class runs.
+    void setDefaultLocale(std::u16string language, std::u16string country) {
+        phoneLocale_ = {std::move(language), std::move(country), u""};
+    }
 
     std::optional<Value> invoke(Heap& heap, CoreLang& lang, std::u16string_view owner,
                                 std::u16string_view name, std::u16string_view signature,
@@ -70,6 +75,7 @@ private:
     std::unordered_map<uint32_t, MatcherState> matchers_;
     std::unordered_map<uint32_t, LocaleData> locales_;
     uint32_t defaultLocale_ = 0;
+    LocaleData phoneLocale_{u"en", u"US", u""};
 };
 
 } // namespace Hydrogen::Runtime::Android::Dex

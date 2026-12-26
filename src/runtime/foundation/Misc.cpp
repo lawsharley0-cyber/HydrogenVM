@@ -26,7 +26,7 @@ struct MiscState {
     Class nsException = 0, nsError = 0, nsNull = 0, pool = 0, charSet = 0, mutableCharSet = 0, processInfo = 0,
           nsLock = 0, nsRecursiveLock = 0, nsCondition = 0, nsConditionLock = 0, indexPath = 0, indexSet = 0,
           mutableIndexSet = 0, uuid = 0, locale = 0, timeZone = 0, assertionHandler = 0;
-    id nullObj = 0, processInfoObj = 0, assertionHandlerObj = 0, currentLocale = 0, localTZ = 0;
+    id nullObj = 0, processInfoObj = 0, assertionHandlerObj = 0, currentLocale = 0, systemLocale = 0, localTZ = 0;
     std::mutex mu;
     std::unordered_map<int, id> standardSets;
     uint32_t uncaughtHandler = 0;
@@ -990,8 +990,30 @@ id singleton(Ctx& x, id& slot, Class cls) {
     return slot;
 }
 id loc_current(Ctx& x, id, SEL) { return singleton(x, M(x).currentLocale, M(x).locale); }
-id loc_identifier(Ctx& x, id, SEL) { return makeString(x, "en_US"); }
-id locc_preferredLanguages(Ctx& x, id, SEL) { return makeArray(x, {makeString(x, "en")}); }
+// A locale made from an identifier keeps it. The current one is the phone's: the player's language, or en_US.
+struct LocaleObj : ObjC::HostObject { std::string identifier; };
+std::string localeOf(Ctx& x, id self) {
+    const auto* own = rt(x).hostIf<LocaleObj>(self);
+    return own ? own->identifier : x.proc.phoneLanguage().identifier();
+}
+id loc_initWithIdentifier(Ctx& x, id self, SEL, id identifier) {
+    auto own = std::make_unique<LocaleObj>();
+    own->identifier = identifier ? utf8(x, identifier) : "";
+    rt(x).setHost(self, std::move(own));
+    return self;
+}
+id loc_system(Ctx& x, id, SEL) {   // the same on every phone
+    auto& m = M(x);
+    if (!m.systemLocale) loc_initWithIdentifier(x, singleton(x, m.systemLocale, m.locale), 0, makeString(x, "en_US"));
+    return m.systemLocale;
+}
+id loc_identifier(Ctx& x, id self, SEL) { return makeString(x, localeOf(x, self)); }
+// The player's language comes first, and English after it, as on a phone.
+id locc_preferredLanguages(Ctx& x, id, SEL) {
+    std::vector<id> all;
+    for (const std::string& tag : preferredLanguages(x.proc)) all.push_back(makeString(x, tag));
+    return makeArray(x, all);
+}
 id locc_available(Ctx& x, id, SEL) { return makeArray(x, {makeString(x, "en_US")}); }
 // +canonicalLocaleIdentifierFromString: / +canonicalLanguageIdentifierFromString:: the identifier's
 // parts with their standard case (language lower, a four-letter script title case, a region upper,
@@ -1036,23 +1058,8 @@ uint32_t locc_characterDirection(Ctx& x,id,SEL,id language) {
     return uint32_t(direction)+1;
 #endif
 }
-id loc_objectForKey(Ctx& x, id, SEL, id key) {
-    const std::string k = utf8(x, key);
-    if (k == "kCFLocaleCountryCodeKey" || k == "NSLocaleCountryCode") return makeString(x, "US");
-    if (k == "kCFLocaleLanguageCodeKey" || k == "NSLocaleLanguageCode") return makeString(x, "en");
-    if (k == "kCFLocaleCurrencyCodeKey" || k == "NSLocaleCurrencyCode") return makeString(x, "USD");
-    if (k == "kCFLocaleCurrencySymbolKey" || k == "NSLocaleCurrencySymbol") return makeString(x, "$");
-    if (k == "kCFLocaleDecimalSeparatorKey" || k == "NSLocaleDecimalSeparator") return makeString(x, ".");
-    if (k == "kCFLocaleGroupingSeparatorKey" || k == "NSLocaleGroupingSeparator") return makeString(x, ",");
-    if (k == "kCFLocaleUsesMetricSystemKey" || k == "NSLocaleUsesMetricSystem") return makeBool(x, false);
-    if (k == "kCFLocaleIdentifierKey" || k == "NSLocaleIdentifier") return makeString(x, "en_US");
-    return 0;
-}
-id loc_initWithIdentifier(Ctx&, id self, SEL, id) { return self; }
-// +componentsFromLocaleIdentifier: "zh_Hant_TW" or "en-US" -> {language, script, country},
-// keyed by the NSLocale*Code constants (whose values here are their own names).
-id locc_components(Ctx& x, id, SEL, id ident) {
-    std::string s = utf8(x, ident);
+struct LocaleParts { std::string language, script, country; };
+LocaleParts localeParts(std::string s) {   // "zh_Hant_TW@..." or "en-US"
     s = s.substr(0, s.find('@'));
     std::vector<std::string> parts;
     for (size_t i = 0; i <= s.size();) {
@@ -1061,16 +1068,43 @@ id locc_components(Ctx& x, id, SEL, id ident) {
         if (e > i) parts.push_back(s.substr(i, e - i));
         i = e + 1;
     }
-    std::vector<std::pair<id, id>> entries;
-    auto add = [&](const char* k, const std::string& v) { entries.emplace_back(makeString(x, k), makeString(x, v)); };
-    if (!parts.empty()) add("NSLocaleLanguageCode", parts[0]);
+    LocaleParts out;
+    if (!parts.empty()) out.language = parts[0];
     for (size_t i = 1; i < parts.size(); ++i) {
-        if (parts[i].size() == 4) add("NSLocaleScriptCode", parts[i]);
-        else if (parts[i].size() == 2 || parts[i].size() == 3) { add("NSLocaleCountryCode", parts[i]); break; }
+        if (parts[i].size() == 4) out.script = parts[i];
+        else if (parts[i].size() == 2 || parts[i].size() == 3) { out.country = parts[i]; break; }
     }
+    return out;
+}
+// Numbers and money stay as in the US: that is how the formatters write and read them.
+id loc_objectForKey(Ctx& x, id self, SEL, id key) {
+    const std::string k = utf8(x, key), identifier = localeOf(x, self);
+    const LocaleParts parts = localeParts(identifier);
+    if (k == "kCFLocaleCountryCodeKey" || k == "NSLocaleCountryCode") return parts.country.empty() ? 0 : makeString(x, parts.country);
+    if (k == "kCFLocaleLanguageCodeKey" || k == "NSLocaleLanguageCode") return makeString(x, parts.language);
+    if (k == "kCFLocaleScriptCodeKey" || k == "NSLocaleScriptCode") return parts.script.empty() ? 0 : makeString(x, parts.script);
+    if (k == "kCFLocaleCurrencyCodeKey" || k == "NSLocaleCurrencyCode") return makeString(x, "USD");
+    if (k == "kCFLocaleCurrencySymbolKey" || k == "NSLocaleCurrencySymbol") return makeString(x, "$");
+    if (k == "kCFLocaleDecimalSeparatorKey" || k == "NSLocaleDecimalSeparator") return makeString(x, ".");
+    if (k == "kCFLocaleGroupingSeparatorKey" || k == "NSLocaleGroupingSeparator") return makeString(x, ",");
+    if (k == "kCFLocaleUsesMetricSystemKey" || k == "NSLocaleUsesMetricSystem") return makeBool(x, !parts.country.empty() && parts.country != "US");
+    if (k == "kCFLocaleIdentifierKey" || k == "NSLocaleIdentifier") return makeString(x, identifier);
+    return 0;
+}
+// +componentsFromLocaleIdentifier: "zh_Hant_TW" or "en-US" -> {language, script, country},
+// keyed by the NSLocale*Code constants (whose values here are their own names).
+id locc_components(Ctx& x, id, SEL, id ident) {
+    const LocaleParts parts = localeParts(utf8(x, ident));
+    std::vector<std::pair<id, id>> entries;
+    auto add = [&](const char* k, const std::string& v) { if (!v.empty()) entries.emplace_back(makeString(x, k), makeString(x, v)); };
+    add("NSLocaleLanguageCode", parts.language);
+    add("NSLocaleScriptCode", parts.script);
+    add("NSLocaleCountryCode", parts.country);
     return makeDict(x, entries);
 }
-id locc_withIdentifier(Ctx& x, id, SEL, id) { return loc_current(x, 0, 0); }
+id locc_withIdentifier(Ctx& x, id, SEL, id identifier) {
+    return autoreleased(x, loc_initWithIdentifier(x, rt(x).createInstance(M(x).locale), 0, identifier));
+}
 id loc_displayName(Ctx& x, id, SEL, id, id value) { return value; }
 
 struct FixedTimeZone : ObjC::HostObject { int32_t seconds = 0; };
@@ -1083,14 +1117,18 @@ id tzc_fixed(Ctx& x, id, SEL, int32_t seconds) {
     rt(x).setHost(result, std::move(data));
     return autoreleased(x, result);
 }
-int32_t tz_secondsFromGMT(Ctx& x, id self, SEL) {
-    if (auto* fixed = rt(x).hostIf<FixedTimeZone>(self)) return fixed->seconds;
-    const time_t t = time(nullptr);
-    std::tm lt;
+// What the phone's own zone says at `date`, or now (the date the game sees) without one: winter and summer time differ.
+std::tm zoneAt(Ctx& x, id date) {
+    const time_t t = date ? time_t(std::floor(dateInterval(x, date) + 978307200.0)) : time_t(guestWallNowNs() / 1'000'000'000);
+    std::tm lt{};
     localtime_r(&t, &lt);
-    return int32_t(lt.tm_gmtoff);
+    return lt;
 }
-int32_t tz_secondsFromGMTForDate(Ctx& x, id self, SEL s, id) { return tz_secondsFromGMT(x, self, s); }
+int32_t tz_secondsFromGMTForDate(Ctx& x, id self, SEL, id date) {
+    if (auto* fixed = rt(x).hostIf<FixedTimeZone>(self)) return fixed->seconds;
+    return int32_t(zoneAt(x, date).tm_gmtoff);
+}
+int32_t tz_secondsFromGMT(Ctx& x, id self, SEL s) { return tz_secondsFromGMTForDate(x, self, s, 0); }
 id tz_name(Ctx& x, id self, SEL) {
     if (auto* fixed = rt(x).hostIf<FixedTimeZone>(self)) {
         if (!fixed->seconds) return makeString(x, "GMT");
@@ -1103,25 +1141,20 @@ id tz_name(Ctx& x, id self, SEL) {
     const char* tz = std::getenv("TZ");
     return makeString(x, std::string(tz && *tz ? tz : "GMT"));
 }
-id tz_abbreviation(Ctx& x, id self, SEL s) {
+id tz_abbreviationForDate(Ctx& x, id self, SEL s, id date) {
     if (rt(x).hostIf<FixedTimeZone>(self)) return tz_name(x, self, s);
-    const time_t t = time(nullptr);
-    std::tm lt;
-    localtime_r(&t, &lt);
+    const std::tm lt = zoneAt(x, date);
     return makeString(x, std::string(lt.tm_zone ? lt.tm_zone : "GMT"));
 }
-id tz_abbreviationForDate(Ctx& x, id self, SEL s, id) { return tz_abbreviation(x, self, s); }
+id tz_abbreviation(Ctx& x, id self, SEL s) { return tz_abbreviationForDate(x, self, s, 0); }
 id tzc_withName(Ctx& x, id, SEL, id name) {
     const std::string value = utf8(x, name);
     if (value == "GMT" || value == "UTC" || value == "Etc/UTC" || value == "Etc/GMT")
         return tzc_fixed(x, 0, 0, 0);
     return tz_local(x, 0, 0);
 }
-bool tz_isDST(Ctx& x, id self, SEL) {
-    if (rt(x).hostIf<FixedTimeZone>(self)) return false;
-    const time_t t = time(nullptr); std::tm lt; localtime_r(&t, &lt); return lt.tm_isdst > 0;
-}
-bool tz_isDSTForDate(Ctx& x, id self, SEL s, id) { return tz_isDST(x, self, s); }
+bool tz_isDSTForDate(Ctx& x, id self, SEL, id date) { return !rt(x).hostIf<FixedTimeZone>(self) && zoneAt(x, date).tm_isdst > 0; }
+bool tz_isDST(Ctx& x, id self, SEL s) { return tz_isDSTForDate(x, self, s, 0); }
 
 // ---------------------------------------------- conversion functions ---
 
@@ -1491,7 +1524,7 @@ void registerMisc(Process& p, ObjC::Runtime& r) {
 
     ObjC::ClassBuilder loc = r.defineClass("NSLocale", "NSObject");
     m.locale = loc.cls();
-    loc.cm<&loc_current>("currentLocale").cm<&loc_current>("systemLocale").cm<&loc_current>("autoupdatingCurrentLocale")
+    loc.cm<&loc_current>("currentLocale").cm<&loc_system>("systemLocale").cm<&loc_current>("autoupdatingCurrentLocale")
        .cm<&locc_preferredLanguages>("preferredLanguages").cm<&locc_available>("availableLocaleIdentifiers")
        .cm<&locc_characterDirection>("characterDirectionForLanguage:")
        .cm<&locc_withIdentifier>("localeWithLocaleIdentifier:").cm<&locc_components>("componentsFromLocaleIdentifier:")

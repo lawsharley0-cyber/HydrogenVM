@@ -166,6 +166,61 @@ struct PlayerGeometry: Equatable {
     }
 }
 
+/// An old phone around the game's picture: where its body, screen, round button and earpiece are, in the container's points.
+/// It lies the way the game wants to be held, and is as large as the display allows.
+struct OldPhoneLook: Equatable {
+    let body: CGRect
+    let screen: CGRect
+    /// The round button is where it was: below the screen of a game that is held upright.
+    let button: CGRect
+    let earpiece: CGRect
+    let corner: CGFloat
+    /// The display's pixels for each of the game's points, for the grid that early screens had; 0 if they don't come out even.
+    let pixelsPerPoint: Int
+
+    init?(container: CGSize, guest: CGSize, orientation: GuestOrientation, displayScale: CGFloat) {
+        let width = min(guest.width, guest.height), height = max(guest.width, guest.height)
+        guard [container.width, container.height, width, height, displayScale].allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        let room = orientation.landscape ? CGSize(width: container.height, height: container.width) : container
+        // Of the screen's width: the edge beside it, and the part above and below. A taller screen left less of that.
+        var side = 0.094, end = height / width > 1.6 ? 0.36 : 0.418
+        var scale = min(room.width / (width * (1 + 2 * side)), room.height / (height + width * 2 * end))
+        // Every point of the game the same number of pixels, so that the grid is even: a little larger inside a slimmer
+        // phone, or a little smaller. Not if that phone had no edge left, or were much smaller than the display.
+        var even = 0
+        let exact = scale * displayScale
+        for pixels in [exact.rounded(.up), exact.rounded(.down)] where pixels >= 2 && pixels >= exact * 0.8 {
+            let wide = width * pixels / displayScale, high = height * pixels / displayScale
+            let sideLeft = (room.width - wide) / 2 / wide, endLeft = (room.height - high) / 2 / wide
+            guard sideLeft >= 0.05, endLeft >= 0.27 else { continue }
+            (even, scale, side, end) = (Int(pixels), pixels / displayScale, min(side, sideLeft), min(end, endLeft))
+            break
+        }
+        pixelsPerPoint = even
+
+        let picture = CGSize(width: width * scale, height: height * scale), ends = picture.width * end
+        let whole = CGSize(width: picture.width * (1 + 2 * side), height: picture.height + 2 * ends)
+        func pixel(_ value: CGFloat) -> CGFloat { (value * displayScale).rounded() / displayScale }
+        let origin = CGPoint(x: pixel((room.width - picture.width) / 2), y: pixel((room.height - picture.height) / 2))
+        let upright = CGRect(origin: origin, size: picture)
+        // Held another way, the whole phone is turned with it.
+        func place(_ r: CGRect) -> CGRect {
+            switch orientation {
+            case .portrait: r
+            case .upsideDown: CGRect(x: room.width - r.maxX, y: room.height - r.maxY, width: r.width, height: r.height)
+            case .landscapeRight: CGRect(x: r.minY, y: room.width - r.maxX, width: r.height, height: r.width)
+            case .landscapeLeft: CGRect(x: room.height - r.maxY, y: r.minX, width: r.height, height: r.width)
+            }
+        }
+        let round = ends * 0.56, slot = CGSize(width: picture.width * 0.19, height: max(3, picture.width * 0.017))
+        screen = place(upright)
+        body = place(CGRect(x: upright.midX - whole.width / 2, y: upright.midY - whole.height / 2, width: whole.width, height: whole.height))
+        button = place(CGRect(x: upright.midX - round / 2, y: upright.maxY + (ends - round) / 2, width: round, height: round))
+        earpiece = place(CGRect(x: upright.midX - slot.width / 2, y: upright.minY - ends * 0.55 - slot.height / 2, width: slot.width, height: slot.height))
+        corner = whole.width * 0.15
+    }
+}
+
 /// Per-game player settings with a global default. The game's bundle identifier
 /// selects the override; no title checks and no per-game code paths.
 enum PlayerSettings {
@@ -225,6 +280,7 @@ enum GuestScreenSettings {
     static let virtualKey = "player.virtualScreen"
     static let safeAreaKey = "player.safeArea"
     static let recordKey = "player.virtualScreenRecord"
+    static let oldPhoneKey = "player.oldPhone"
     static let heightVariable = "HVM_VIRTUAL_SCREEN_HEIGHT"
     static let safeAreaVariable = "HVM_SAFE_AREA"
 
@@ -255,9 +311,15 @@ enum GuestScreenSettings {
         defaults.set(record.rawValue, forKey: PlayerSettings.perGameKey(recordKey, bundleID: bundleID))
     }
 
-    /// A game recorded as broken goes back to the previous screen even if the switch is still on.
+    /// The game plays inside the picture of an old phone (OldPhoneLook).
+    static func oldPhone(bundleID: String, defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: PlayerSettings.perGameKey(oldPhoneKey, bundleID: bundleID))
+    }
+
+    /// A game recorded as broken goes back to the previous screen even if the switch is still on. An old phone has the
+    /// screen that the game was made for.
     static func effectiveVirtualScreen(bundleID: String, defaults: UserDefaults = .standard) -> Bool {
-        virtualScreen(bundleID: bundleID, defaults: defaults) && record(bundleID: bundleID, defaults: defaults) != .broken
+        virtualScreen(bundleID: bundleID, defaults: defaults) && !oldPhone(bundleID: bundleID, defaults: defaults) && record(bundleID: bundleID, defaults: defaults) != .broken
     }
 
     /// Portrait guest points (width 320) that match the display's aspect, or nil when the

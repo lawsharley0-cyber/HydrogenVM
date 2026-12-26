@@ -33,10 +33,13 @@ void setPhotoPickerObserver(Process& p,std::function<void(const PhotoPickerReque
 bool presentPhotoPicker(Ctx& x,id controller){
     if(!rt(x).isKindOf(controller,rt(x).getClass("UIImagePickerController")))return false;
     auto& u=ui(x);auto& d=picker(x,controller);
+    // One that has given its answer is done, even if the game never closes it.
+    if(u.activePhotoPicker && u.photoResultDelivered)dismissPhotoPicker(x,u.activePhotoPicker);
     if(u.activePhotoPicker){
-        Process* p=&x.proc;rt(x).retain(x.cpu,controller);
-        Foundation::mainRunLoop(x.proc).post([p,controller](CPU::Cpu& c){Ctx cx{*p,c,p->mem()};const id d=picker(cx,controller).delegate;
+        Process* p=&x.proc;rt(x).retain(x.cpu,controller);const uint32_t popover=popoverWithPicker(x,controller);
+        Foundation::mainRunLoop(x.proc).post([p,controller,popover](CPU::Cpu& c){Ctx cx{*p,c,p->mem()};const id d=picker(cx,controller).delegate;
             if(d && rt(cx).respondsTo(d,rt(cx).sel("imagePickerControllerDidCancel:")))rt(cx).send(c,d,"imagePickerControllerDidCancel:",{controller});
+            popoverPhotoChosen(cx,popover);
             rt(cx).release(c,controller);
         });return true;
     }
@@ -58,7 +61,9 @@ void submitPhotoPickerResult(Process& p,uint64_t requestId,std::vector<uint8_t> 
     Foundation::mainRunLoop(p).post([process,requestId,data=std::move(data)](CPU::Cpu& cpu){
         Ctx x{*process,cpu,process->mem()};auto& u=ui(x);
         if(!u.activePhotoPicker || u.photoRequestId!=requestId || u.photoResultDelivered)return;
-        u.photoResultDelivered=true;const id controller=u.activePhotoPicker,d=picker(x,controller).delegate;
+        u.photoResultDelivered=true;const id controller=Foundation::autoreleased(x,rt(x).retain(cpu,u.activePhotoPicker)),d=picker(x,controller).delegate;
+        // The game may close the popover in its answer, and open the same picker again: that one stays.
+        const uint32_t popover=popoverWithPicker(x,controller);
         auto image=data.empty()?G::ImagePtr{}:G::decodeImage(data.data(),data.size());
         if(image && (image->width>4096 || image->height>4096))image.reset();
         if(image){
@@ -70,6 +75,7 @@ void submitPhotoPickerResult(Process& p,uint64_t requestId,std::vector<uint8_t> 
             else if(d && rt(x).respondsTo(d,rt(x).sel("imagePickerController:didFinishPickingImage:editingInfo:")))
                 rt(x).send(cpu,d,"imagePickerController:didFinishPickingImage:editingInfo:",{controller,original,0});
         }else if(d && rt(x).respondsTo(d,rt(x).sel("imagePickerControllerDidCancel:")))rt(x).send(cpu,d,"imagePickerControllerDidCancel:",{controller});
+        popoverPhotoChosen(x,popover);
     });
 }
 void registerPhotoPicker(Process& p,ObjC::Runtime& r){

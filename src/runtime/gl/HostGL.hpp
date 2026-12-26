@@ -17,6 +17,7 @@
 //
 // Nothing here compiles shaders or rasterizes: the driver does.
 #pragma once
+#include "runtime/gl/Picture.hpp"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -123,6 +124,10 @@ bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t
 bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int& width, int& height,
                          std::vector<uint8_t>& rgbaBottomLeft, bool& direct);
 void layerGone(Process& p, uint32_t layer);
+// A frame that is presented directly never comes back from the graphics chip. `keepNextFrame` asks for a copy of the next
+// one, and `takeKeptFrame` gives it away once it is there, with its place on the screen (see layerGeometry).
+void keepNextFrame(Process& p);
+bool takeKeptFrame(Process& p, Pixels& frame, float unit[6]);
 // From the compositor, for a layer presented by the host: `toDevice` (a, b, c, d,
 // tx, ty) maps the layer's bounds coordinates (points) to the composited surface
 // of surfaceW x surfaceH pixels.
