@@ -126,8 +126,10 @@ struct ModsView: View {
     private var helpSection: some View {
         Section {
             NavigationLink(value: LibraryRoute.museum(app)) {
-                Text("Open the game museum").foregroundStyle(Gloss.ink)
-                Text("Tap a picture or a sound, and put in your own. Or let Remix change them all.").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Open the game museum").foregroundStyle(Gloss.ink)
+                    Text("Tap a picture or a sound, and put in your own. Or let Remix change them all.").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                }
             }
             .accessibilityIdentifier("mods-museum")
             Text("A mod is a .zip with pictures, sounds or other files that have the same names as the game's own. To see those names, open Files & Saves, then Game contents.")

@@ -140,7 +140,7 @@ final class LibraryUITests: XCTestCase {
         drag(compare, from: 0.8, to: 0.3)
         XCTAssertTrue((65...75).contains(after()), "\(after())")
         let list = app.collectionViews.firstMatch
-        for look in ["comic", "old-tv"] {
+        for look in ["old-tv", "comic"] {   // from the top down
             let row = app.buttons["look-\(look)"]
             scroll(to: row, in: list)
             row.tap()
@@ -150,7 +150,7 @@ final class LibraryUITests: XCTestCase {
         }
         back()
         XCTAssertTrue(app.buttons["game-look"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["game-look"].label.contains("Old TV"), app.buttons["game-look"].label)
+        XCTAssertTrue(app.buttons["game-look"].label.contains("Comic"), app.buttons["game-look"].label)
         app.buttons["game-look"].tap()
         XCTAssertTrue(compare.waitForExistence(timeout: 10))
         scroll(to: app.buttons["look-none"], in: app.collectionViews.firstMatch)
@@ -170,7 +170,9 @@ final class LibraryUITests: XCTestCase {
         // Whoever moves a switch by hand knows better. Moved back, it goes on.
         let fill = anything("Gives the game a taller screen")
         scroll(to: fill)
-        XCTAssertEqual(fill.value as? String, "On")
+        // Clear of the tab bar, with the row above it still on the screen.
+        if fill.frame.maxY > app.tabBars.firstMatch.frame.minY { drag(app, from: CGVector(dx: 0.5, dy: 0.7), to: CGVector(dx: 0.5, dy: 0.5)) }
+        XCTAssertEqual(fill.value as? String, "1")
         fill.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
         let dropped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'while you play'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [dropped], timeout: 5), .completed, row.label)
@@ -476,13 +478,20 @@ final class LibraryUITests: XCTestCase {
 
     /// Down the page until it can be tapped: a list only has the rows that show, and the bar at the bottom covers some.
     private func scroll(to element: XCUIElement, in list: XCUIElement? = nil) {
-        for _ in 0..<5 where !(element.exists && element.isHittable) { (list ?? app).swipeUp() }
+        for _ in 0..<(list == nil ? 5 : 12) where !(element.exists && element.isHittable) {
+            // A swipe through a short list would go past it.
+            if let list { drag(list, from: CGVector(dx: 0.5, dy: 0.6), to: CGVector(dx: 0.5, dy: 0.35)) } else { app.swipeUp() }
+        }
     }
 
     /// From one place of it to another, from left to right in 0...1, slowly and to a stop.
     private func drag(_ element: XCUIElement, from: Double, to: Double) {
-        element.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.6))
-            .press(forDuration: 0.05, thenDragTo: element.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.6)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        drag(element, from: CGVector(dx: from, dy: 0.6), to: CGVector(dx: to, dy: 0.6))
+    }
+
+    private func drag(_ element: XCUIElement, from: CGVector, to: CGVector) {
+        element.coordinate(withNormalizedOffset: from)
+            .press(forDuration: 0.05, thenDragTo: element.coordinate(withNormalizedOffset: to), withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
     private func openGame(_ name: String) {
