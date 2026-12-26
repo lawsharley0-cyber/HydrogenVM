@@ -33,6 +33,18 @@ jobs:
               tail -150 build/file-editor/simulator.log
               exit 1
             }
+      # Before the crash journal, which takes 25 minutes: what doesn't compile is said here.
+      - name: Compile the walk's test app
+        if: ${{ !cancelled() }}
+        run: |
+          xcodegen --spec tools/tests/swiftui/project.yml --project tools/tests/swiftui
+          xcodebuild -project tools/tests/swiftui/SaveEditorHarness.xcodeproj \
+            -scheme SaveEditorHarness -destination "generic/platform=iOS Simulator" ARCHS=arm64 \
+            build-for-testing >build/file-editor/walk-build.log 2>&1 || {
+              grep "error:" build/file-editor/walk-build.log | sort -u | head -40
+              tail -40 build/file-editor/walk-build.log
+              exit 1
+            }
       - name: Crash journal recovery with the actual engine bridge
         timeout-minutes: 35
         run: |
@@ -95,7 +107,6 @@ jobs:
         timeout-minutes: 30
         run: |
           set -o pipefail
-          xcodegen --spec tools/tests/swiftui/project.yml --project tools/tests/swiftui
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices=json.load(sys.stdin)["devices"]

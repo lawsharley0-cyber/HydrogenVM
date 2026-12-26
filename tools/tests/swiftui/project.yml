@@ -44,11 +44,16 @@ targets:
       - ../../../app/HydrogenVM/SaveSnapshotStore.swift
       - ../../../app/HydrogenVM/ModPackage.swift
       - ../../../app/HydrogenVM/ModStore.swift
+      - ../../../app/HydrogenVM/Workshop.swift
+      - ../../../app/HydrogenVM/GameMuseum.swift
+      - ../../../app/HydrogenVM/SpriteSheet.swift
       - ../../../app/HydrogenVM/ZipWriter.swift
       - ../../../app/HydrogenVM/SavePackage.swift
       - ../../../app/HydrogenVM/PlayerSaves.swift
       - ../../../app/HydrogenVM/BackupCopies.swift
       - ../../../app/HydrogenVM/PlaySettings.swift
+      - ../../../app/HydrogenVM/Enhance.swift
+      - ../../../app/HydrogenVM/EnhanceRow.swift
       - ../../../app/HydrogenVM/WhoPlaysView.swift
       - ../../../app/HydrogenVM/GameHaptics.swift
       - ../../../app/HydrogenVM/ClipRecorder.swift
