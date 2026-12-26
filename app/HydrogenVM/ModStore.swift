@@ -9,15 +9,16 @@ struct Mod: Codable, Identifiable, Equatable, Sendable {
     var files: Int
     /// A mod made in the museum (Workshop.swift): what the player changed in each file.
     var changes: [String: [String]]?
-    /// Files among them that still hold something of the game's own.
-    var gamesOwn: [String]?
-    /// The version of the game that they were made with.
+    /// Files among them that still hold something of the game's own: the figures that were put back on them, or "" for all
+    /// that wasn't changed.
+    var gamesOwn: [String: [String]]?
+    /// The version of the game that it was last changed with.
     var madeWith: String?
     /// A mod that "Remix" made: how.
     var remix: Remix?
 
     /// Everything in it is the player's own. What came as a .zip has a source of its own.
-    var isOwnWork: Bool { changes != nil && (gamesOwn ?? []).isEmpty }
+    var isOwnWork: Bool { changes != nil && (gamesOwn ?? [:]).isEmpty }
 }
 
 /// A game's mods, kept in a folder of the app's own. Not in the game's home, where a game can change what it likes: the

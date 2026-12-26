@@ -93,7 +93,8 @@ struct Workshop: Sendable {
                 try data.write(to: own)
                 let keys = places.map(Self.key)
                 // A new figure on the game's sheet leaves all the others there. A whole new file leaves nothing.
-                if isGames || (!keys.contains("") && !has) { gamesOwn.insert(path) } else if keys.contains("") { gamesOwn.remove(path) }
+                let left = keys.contains("") ? [] : has ? gamesOwn[path] ?? [] : [""], games = left.filter { !keys.contains($0) } + (isGames ? keys : [])
+                gamesOwn[path] = games.isEmpty ? nil : games
                 changes[path] = keys.contains("") ? [""] : (changes[path] ?? []).filter { !keys.contains($0) } + keys
                 done += 1
             }
@@ -110,13 +111,13 @@ struct Workshop: Sendable {
                 let keys = places.map(Self.key), left = before.filter { !keys.contains($0) }, own = folder.appendingPathComponent(path)
                 if left.isEmpty || keys.contains("") {
                     changes[path] = nil
-                    gamesOwn.remove(path)
+                    gamesOwn[path] = nil
                     try FileManager.default.removeItem(at: own)
                 } else {
                     guard let data = try restore(own, store.bundle.appendingPathComponent(path), places) else { throw WorkshopError.cannotChange }
                     try data.write(to: own)
                     changes[path] = left
-                    gamesOwn.insert(path)
+                    gamesOwn[path] = (gamesOwn[path] ?? []).filter { !keys.contains($0) } + keys
                 }
             }
         }
@@ -126,15 +127,15 @@ struct Workshop: Sendable {
         Dictionary(grouping: places, by: \.path).sorted { $0.key < $1.key }
     }
 
-    private func edit(_ work: (URL, inout [String: [String]], inout Set<String>) throws -> Void) throws {
+    private func edit(_ work: (URL, inout [String: [String]], inout [String: [String]]) throws -> Void) throws {
         try store.make(replacing: { $0.changes != nil }, atTop: false) { folder, old in
-            var changes = old?.changes ?? [:], gamesOwn = Set(old?.gamesOwn ?? [])
+            var changes = old?.changes ?? [:], gamesOwn = old?.gamesOwn ?? [:]
             try work(folder, &changes, &gamesOwn)
             guard !changes.isEmpty else { return nil }
             var mod = old ?? Mod(id: "", info: ModInfo(name: "My mod"), versions: nil, isOn: true, files: 0)
             mod.changes = changes
-            mod.gamesOwn = gamesOwn.isEmpty ? nil : gamesOwn.sorted()
-            mod.madeWith = mod.madeWith ?? GameFolder(bundle: store.bundle).version
+            mod.gamesOwn = gamesOwn.isEmpty ? nil : gamesOwn
+            mod.madeWith = GameFolder(bundle: store.bundle).version
             return mod
         }
     }
