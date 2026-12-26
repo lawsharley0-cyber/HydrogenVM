@@ -129,8 +129,8 @@ public:
     void suspend(Cpu& target);
     void resume(Cpu& target);
     // Standing still. Between beginRest() and endRest() a thread only waits, although it is inside a host function. While
-    // another one holds still, endRest() doesn't return. So who does that, and then finds every other Cpu `parked` or
-    // `resting`, may look at what no lock guards.
+    // another one holds still, endRest() doesn't return, and neither does park(), not even when the game is closed. So who
+    // does that, and then finds every other Cpu `parked` or `resting`, may look at what no lock guards. Not for long.
     void beginRest(Cpu& c) { c.resting.store(true, std::memory_order_seq_cst); }
     void endRest(Cpu& c);
     void holdStill(Cpu& self);

@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <unordered_map>
 #include <vector>
 #include <mutex>
 #include <atomic>
@@ -109,6 +110,21 @@ public:
     // Shows `look` the next pages that the guest may write to, at or after `from` and at most `limit` bytes, under the
     // mapping lock: (address, bytes, size, how many more of up to 7 bytes follow). Returns where to go on; kArenaSize: the end.
     uint64_t nextWritable(uint64_t from, uint32_t limit, const std::function<void(uint32_t, const uint8_t*, uint32_t, uint32_t)>& look) const;
+    // For someone who writes there now and then without owning it. From here on these pages are followed, and what this
+    // returns stands for what is mapped there now: see tracks().
+    uint32_t track(uint32_t addr, uint32_t size);
+    // Does `work` if nothing else was mapped there since then, and nobody does that meanwhile. What is unmapped can't be
+    // read any more, so it's the next mapping that counts.
+    template <class Work> bool whileTracked(uint32_t addr, uint32_t size, uint32_t since, Work&& work) const {
+        std::lock_guard<std::mutex> lk(trackMu_);
+        for (uint32_t page = addr >> kGuestPageShift; page <= (addr + size - 1) >> kGuestPageShift; ++page) {
+            const auto at = tracked_.find(page);
+            if (at == tracked_.end() || at->second > since) return false;
+        }
+        work();
+        return true;
+    }
+    bool tracks(uint32_t addr, uint32_t size, uint32_t since) const { return whileTracked(addr, size, since, [] {}); }
     // Same lock as copyCStringWritable, for a wchar_t image: `count` guest
     // bytes expanded to 4-byte code units, plus a 4-byte NUL. Nothing is
     // stored unless every byte of that span is writable.
@@ -159,6 +175,11 @@ private:
     uint64_t budget_ = 0;
     uint64_t committed_bytes_ = 0;
     mutable std::mutex   mu_;
+    // By page: when it was mapped last. Only those that track() was asked about.
+    std::unordered_map<uint32_t, uint32_t> tracked_;
+    uint32_t             mappings_ = 0;
+    mutable std::mutex   trackMu_;        // both of them. Before mu_
+    void noteMapping(uint64_t first, uint64_t end);   // guest pages. Caller holds trackMu_
 };
 
 } // namespace Hydrogen::Memory

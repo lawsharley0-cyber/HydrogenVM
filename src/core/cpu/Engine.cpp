@@ -944,7 +944,15 @@ Exit Engine::run(Cpu& cpu, int64_t budget) {
         }
         if (cpu.exit != Exit::Svc || !svcHandler_) break;
         cpu.exit = Exit::None;
-        if (svcHandler_(cpu, cpu.exit_info)) continue;
+        // A function of ours, like any other: whoever wants this thread to pause meanwhile doesn't wait until it returns.
+        cpu.recordFaultRegisters(cpu.r[kPC]);
+        if (cpu.fault_state) cpu.fault_state->inGuest.store(false, std::memory_order_relaxed);
+        cpu.in_guest.store(false, std::memory_order_release);
+        cpu.publishProgress(false);
+        const bool goesOn = svcHandler_(cpu, cpu.exit_info);
+        enterGuest(cpu);
+        if (cpu.async_pending.load(std::memory_order_acquire)) cpu.budget = 0;   // a signal came: to the next safepoint
+        if (goesOn) continue;
         cpu.exit = Exit::Svc;
         break;
     }
@@ -968,7 +976,8 @@ void Engine::park(Cpu& c) {
     std::unique_lock<std::mutex> lk(suspendMu_);
     c.parked = true;
     suspendCv_.notify_all();
-    suspendCv_.wait(lk, [&] { return c.suspend_count.load() == 0 || stopRequested(); });
+    // A stop doesn't end this either while someone relies on it that nothing moves.
+    suspendCv_.wait(lk, [&] { return (c.suspend_count.load() == 0 || stopRequested()) && (still_.load() == 0 || c.holds_still); });
     c.parked = false;
     // Published while still holding suspendMu_: a suspend() that starts after this either sees in_guest and waits for
     // it to clear, or has already raised suspend_count, which enterGuest re-checks.
@@ -1001,20 +1010,21 @@ void Engine::endRest(Cpu& c) {
     for (;;) {
         // First this, then the question. holdStill() does it the other way round, so one of the two sees the other.
         c.resting.store(false, std::memory_order_seq_cst);
-        if (still_.load(std::memory_order_seq_cst) == 0 || c.holds_still || stopRequested()) return;
+        if (still_.load(std::memory_order_seq_cst) == 0 || c.holds_still) return;
         c.resting.store(true, std::memory_order_seq_cst);
         std::unique_lock<std::mutex> lk(suspendMu_);
-        suspendCv_.wait_for(lk, std::chrono::milliseconds(20), [&] { return still_.load() == 0 || stopRequested(); });
+        suspendCv_.wait(lk, [&] { return still_.load() == 0; });
     }
 }
 void Engine::holdStill(Cpu& self) {
+    std::lock_guard<std::mutex> lk(suspendMu_);   // so nobody is halfway out of park()
     ++self.holds_still;
     still_.fetch_add(1, std::memory_order_seq_cst);
 }
 void Engine::letGo(Cpu& self) {
-    --self.holds_still;
     {
         std::lock_guard<std::mutex> lk(suspendMu_);
+        --self.holds_still;
         still_.fetch_sub(1, std::memory_order_seq_cst);
     }
     suspendCv_.notify_all();

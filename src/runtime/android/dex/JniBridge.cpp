@@ -432,11 +432,12 @@ public:
     void offerNumbers() {
         const auto fraction = [](char16_t type) { return type == u'F' || type == u'D'; };
         const auto most = [](char16_t type) -> double { return type == u'B' ? INT8_MAX : type == u'S' ? INT16_MAX : type == u'C' ? UINT16_MAX : 0; };
+        const auto least = [](char16_t type) -> double { return type == u'B' ? INT8_MIN : type == u'S' ? INT16_MIN : 0; };
         process.numbers().add({"Java", false,
-            [this, fraction, most](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+            [this, fraction, most, least](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
                 machine->numbers([&](uint32_t object, const std::u16string& name, char16_t type, Value& value) {
                     const double v = numberFrom(type, value.bits);
-                    if (wanted(v, !fraction(type))) out.push_back({object, toMutf8(name), v, !fraction(type), most(type), {}});
+                    if (wanted(v, !fraction(type))) out.push_back({object, toMutf8(name), v, !fraction(type), most(type), least(type), {}});
                 });
             },
             [this, fraction](Ctx&, const NumberStore::Spot& spot, NumberStore::Do what, double to) {

@@ -266,11 +266,29 @@ void GuestArena::releaseHostPage(uint64_t idx) {
     committed_bytes_ -= host_page_;
 }
 
+uint32_t GuestArena::track(uint32_t addr, uint32_t size) {
+    std::lock_guard<std::mutex> lk(trackMu_);
+    for (uint32_t page = addr >> kGuestPageShift; page <= (addr + size - 1) >> kGuestPageShift; ++page) tracked_.try_emplace(page, 0);
+    return mappings_;
+}
+void GuestArena::noteMapping(uint64_t first, uint64_t end) {
+    if (tracked_.empty()) return;
+    ++mappings_;
+    if (end - first < tracked_.size()) {
+        for (uint64_t page = first; page < end; ++page)
+            if (const auto at = tracked_.find(uint32_t(page)); at != tracked_.end()) at->second = mappings_;
+    } else {
+        for (auto& [page, when] : tracked_) if (page >= first && page < end) when = mappings_;
+    }
+}
+
 void GuestArena::map(uint32_t addr, uint32_t size, uint8_t prot) {
     if (!size) return;
+    std::lock_guard<std::mutex> track(trackMu_);
     std::lock_guard<std::mutex> lk(mu_);
     uint64_t start = addr & ~uint64_t(kGuestPageSize - 1);
     uint64_t end   = (uint64_t(addr) + size + kGuestPageSize - 1) & ~uint64_t(kGuestPageSize - 1);
+    noteMapping(start >> kGuestPageShift, end >> kGuestPageShift);
     if (end > kArenaSize) throw std::runtime_error("HydrogenVM: map beyond 4 GB");
     commitHostPages(start / host_page_, (end - 1) / host_page_);
     for (uint64_t g = start >> kGuestPageShift; g < (end >> kGuestPageShift); ++g)

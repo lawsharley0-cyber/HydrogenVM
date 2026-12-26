@@ -739,6 +739,13 @@ private:
 
     // threads
     std::unique_ptr<GuestThread> mainThreadOwner_;
+    // Until this goes, waits may ask the GuestThreads (beginRest). It goes before them, also when the constructor throws.
+    struct WithThreads {
+        uint64_t id = 0;
+        void begin(uint64_t identity);
+        void end();
+        ~WithThreads() { end(); }
+    } withThreads_;
     GuestThread* mainThread_ = nullptr;
     std::unordered_map<uint32_t, std::unique_ptr<GuestThread>> threads_;
     std::vector<std::string> unimplementedImports_;

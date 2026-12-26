@@ -102,11 +102,13 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
   None is in the middle of changing a list, and none wakes up before the search is over. If one doesn't come to rest within
   two seconds, the page says "not ready yet". In Tiny Tower on the bench a search takes about 10 milliseconds.
 - **Careful with what it writes.** Until the number has moved once, unlikely places stay as they are. A number that doesn't
-  fit is refused with the largest one that does. Memory that the game gave back is never written to, not even when the heap
-  has given out the same address again (`Heap::track`). One thing nobody tells: some games share out parts of a large piece
-  by themselves. There, only the beginning of an object shows that it became something else.
+  fit is refused with the largest one that does. Memory that the game gave back is never written to, not even when the
+  same address is in use again for something else (`Heap::track`, and `GuestArena::track` for whole pages). One thing nobody
+  tells: some games share out parts of a large piece by themselves. There, only the beginning of an object shows that it
+  became something else.
 - **Put back means as it was.** A setting that the player's change made is gone again, and a number that a game keeps as
-  text gets its own text back. If a place doesn't take it, the page says so, and the number stays on the list.
+  text gets its own text back, unless the game keeps it as a number by now. If a place doesn't take it, the page says so,
+  and the number stays on the list for another try. It is no longer locked then.
 - **What it can't do.** A Java game's boxed numbers and hash maps, and numbers that a game scrambles in a way of its own.
   Nor a total that a game adds up anew with every picture: the score in Angry Birds 1.0 is the sum of what the blocks, the
   pigs and the birds that are left gave (`updateScore` in its script). After "No, put it back" the page says so. The high

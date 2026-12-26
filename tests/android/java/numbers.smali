@@ -8,6 +8,7 @@
 .field twin:I 9
 .field twin:J 9
 .field tiny:B 9
+.field small:S 9
 
 .method <init>()V 0x10001
 .registers 1
@@ -63,6 +64,18 @@ return-wide v0
 .method tiny()I 9
 .registers 1
 sget-byte v0, Ltest/Purse;->tiny:B
+return v0
+.end method
+
+.method setSmall(S)V 9
+.registers 1
+sput-short v0, Ltest/Purse;->small:S
+return-void
+.end method
+
+.method small()I 9
+.registers 1
+sget-short v0, Ltest/Purse;->small:S
 return v0
 .end method
 

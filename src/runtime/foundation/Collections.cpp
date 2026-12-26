@@ -1311,7 +1311,7 @@ void offerNumbers(Process& p) {
                 bool whole = false;
                 const auto v = plainNumber(x, value, whole);
                 if (!v || !wanted(*v, whole)) continue;
-                if (std::string name = nameOfKey(x, key); !name.empty()) out.push_back({dict, std::move(name), *v, whole, 0, {}});
+                if (std::string name = nameOfKey(x, key); !name.empty()) out.push_back({dict, std::move(name), *v, whole, 0, 0, {}});
             }
         },
         [](Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {
@@ -1324,7 +1324,7 @@ void offerNumbers(Process& p) {
             for (const auto& [list, d] : rt(x).allHosts<ArrayData>()) for (size_t i = 0; i < d->items.size(); ++i) {
                 bool whole = false;
                 const auto v = plainNumber(x, d->items[i], whole);
-                if (v && wanted(*v, whole)) out.push_back({list, std::to_string(i), *v, whole, 0, {}});
+                if (v && wanted(*v, whole)) out.push_back({list, std::to_string(i), *v, whole, 0, 0, {}});
             }
         },
         [](Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {

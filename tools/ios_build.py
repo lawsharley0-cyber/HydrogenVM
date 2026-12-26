@@ -145,6 +145,11 @@ def undefined_symbols(objs):
             syms.add(l)
     return syms
 
+def linker(min_ios):
+    # Without -sdk_version, ld64 takes the last digits in the path of the SDK for its version: in the temporary folder
+    # "hvm-watchdog-959316nv" that is 959316, which it refuses.
+    return [LD, "-arch", "armv7", "-ios_version_min", min_ios, "-sdk_version", min_ios]
+
 def build_stub_sdk(sdk, syms, min_ios):
     """Create stub dylibs exporting `syms` (each as a small data object)."""
     by_lib = {}
@@ -168,7 +173,7 @@ def build_stub_sdk(sdk, syms, min_ios):
         run([CLANG, f"--target=armv7-apple-ios{min_ios}", "-c", asm, "-o", obj])
         out = os.path.join(sdk, install.lstrip("/"))
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        run([LD, "-arch", "armv7", "-ios_version_min", min_ios, "-dylib", "-install_name", install,
+        run(linker(min_ios) + ["-dylib", "-install_name", install,
              "-syslibroot", sdk, obj, "-o", out] + list(extra_args))
         return out
 
@@ -185,7 +190,7 @@ def build_stub_sdk(sdk, syms, min_ios):
     return libs
 
 def link(objs, out, sdk, libs, min_ios, pie, legacy):
-    args = [LD, "-arch", "armv7", "-ios_version_min", min_ios, "-syslibroot", sdk, "-o", out]
+    args = linker(min_ios) + ["-syslibroot", sdk, "-o", out]
     if legacy:
         crt = os.path.join(sdk, "_src", "crt1.o")
         run([CLANG, "--target=armv7-apple-ios3.0", "-c", os.path.join(SDK_SRC, "crt1.s"), "-o", crt])

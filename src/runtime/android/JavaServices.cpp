@@ -294,7 +294,7 @@ void offerNumbers(Jni& j) {
             for (const auto& pr : files()) for (const auto& [key, value] : pr->values) {
                 bool whole = false;
                 const auto v = number(value, whole);
-                if (v && wanted(*v, whole)) out.push_back({0, pr->file + "/" + key, *v, whole, 0, {}});
+                if (v && wanted(*v, whole)) out.push_back({0, pr->file + "/" + key, *v, whole, 0, 0, {}});
             }
         },
         [=](Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {
@@ -303,9 +303,11 @@ void offerNumbers(Jni& j) {
                 bool whole = false;
                 const auto v = number(value, whole);
                 if (!v || what == NumberStore::Do::Read) return v;
-                const auto* first = static_cast<const std::string*>(spot.first.get());
-                const std::string text = what == NumberStore::Do::PutBack && first ? *first : value.first == 'F' ? floatText(float(to)) : NumberStore::text(to, whole);
-                if (!first) spot.first = std::make_shared<std::string>(value.second);
+                // Just as it was, unless the game keeps it in another way by now: 1e12 in words is no good as a long.
+                const auto* first = static_cast<const std::pair<char, std::string>*>(spot.first.get());
+                const bool isSame = what == NumberStore::Do::PutBack && first && first->first == value.first;
+                const std::string text = isSame ? first->second : value.first == 'F' ? floatText(float(to)) : NumberStore::text(to, whole);
+                if (!first) spot.first = std::make_shared<std::pair<char, std::string>>(value);
                 value.second = text;
                 savePrefs(x.proc, *pr);
                 return to;

@@ -231,11 +231,7 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     mainThreadOwner_ = std::make_unique<GuestThread>(*this);
     mainThread_ = mainThreadOwner_.get();
     mainThread_->id = nextThreadId_++;
-    {
-        auto& live = liveIdentities();
-        std::lock_guard<std::mutex> lk(live.mu);
-        live.withThreads.insert(identity_);
-    }
+    withThreads_.begin(identity_);
     static constexpr RestHooks kRestHooks{&Process::beginRest, &Process::endRest};
     setRestHooks(kRestHooks);
     t_thread = mainThread_;
@@ -317,10 +313,20 @@ Process::~Process() {
     unmapGuestDylibs();
     if (cfg_.clockShiftSeconds) setGuestWallShiftNs(0);
     if (speedUsed_) GuestClock::reset();
-    if (t_processIdentity == identity_) { t_thread = nullptr; t_processIdentity = 0; }
+    withThreads_.end();
+}
+void Process::WithThreads::begin(uint64_t identity) {
     auto& live = liveIdentities();
     std::lock_guard<std::mutex> lk(live.mu);
-    live.withThreads.erase(identity_);
+    live.withThreads.insert(id = identity);
+}
+void Process::WithThreads::end() {
+    if (!id) return;
+    if (t_processIdentity == id) { t_thread = nullptr; t_processIdentity = 0; }
+    auto& live = liveIdentities();
+    std::lock_guard<std::mutex> lk(live.mu);
+    live.withThreads.erase(id);
+    id = 0;
 }
 
 void Process::joinHostThreads(bool includeRunning) {
@@ -617,6 +623,7 @@ bool Process::OtherThreadsPaused::atRest(double within) {
         pauseOthers();   // one of them may have been starting another
         const auto busy = std::find_if(paused_.begin(), paused_.end(), [](const GuestThread* t) { return !t->finished && !t->cpu.parked && !t->cpu.resting; });
         if (busy == paused_.end()) return true;
+        if (p_.stopping()) return false;
         if (steady_clock::now() >= until) {
             if (within >= 0.5) {
                 const uint32_t in = (*busy)->cpu.current_hle.load();

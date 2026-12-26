@@ -24,6 +24,19 @@ class TestRun(unittest.TestCase):
         self.assertIn("not found", stderr.getvalue())
 
 
+class TestLinker(unittest.TestCase):
+    def test_folder_names_are_no_sdk_versions(self):
+        """ld64 takes the last digits of the SDK's path for its version unless it is told one."""
+        commands = []
+        with tempfile.TemporaryDirectory(prefix="sdk-959316") as sdk, patch.object(ios_build, "run", commands.append):
+            libs = ios_build.build_stub_sdk(sdk, {"_objc_msgSend"}, "6.0")
+            ios_build.link(["main.o"], str(Path(sdk) / "app"), sdk, libs, "6.0", True, False)
+        links = [command for command in commands if command[0] == ios_build.LD]
+        self.assertGreaterEqual(len(links), 4)
+        for command in links:
+            self.assertEqual(command[command.index("-sdk_version") + 1], "6.0", command)
+
+
 class TestPrerequisites(unittest.TestCase):
     def test_non_executable_override_fails_before_build(self):
         with tempfile.TemporaryDirectory() as tmp:

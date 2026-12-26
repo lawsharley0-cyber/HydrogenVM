@@ -31,6 +31,7 @@ struct NumberStore {
         double value = 0;
         bool whole = false;    // no fraction, ever
         double most = 0;       // the largest one that the game has room for there, or 0 for no idea
+        double least = 0;      // and the smallest
         mutable std::shared_ptr<const void> first;   // for the store: what it needs to put the first one back just as it was
     };
     using Wanted = std::function<bool(double value, bool whole)>;
@@ -63,7 +64,7 @@ public:
         Done,
         None,         // no place has that number, or no longer has it. A search goes on with the places it had
         Everywhere,   // too many places: 0, for one. The player should come back with another number
-        TooBig,       // for the place that the game has for it: see Result::most
+        TooBig,       // for the place that the game has for it: see Result::most. Below zero: too small, and `most` is the least
         Internet,     // the game may talk to the internet: others play there too
         NotNow,       // only while the game is paused, and all of it has come to rest
         Partly,       // put back, but not everywhere: it can be tried again
@@ -109,6 +110,7 @@ private:
     struct Place {
         Kind kind = kInt32;
         uint32_t addr = 0;
+        uint32_t since = 0;               // what is mapped there, see GuestArena::track()
         uint32_t block = 0, number = 0;   // the piece of the heap that it is in, see Heap::track(). 0: not in the heap
         uint32_t head = 0;                // what that begins with, if that says whose it is
         size_t store = 0;
@@ -155,8 +157,9 @@ private:
     static bool hasSign(const Place& place, double scale);
     std::optional<double> read(Ctx& x, const Place& place, double scale) const;
     bool write(Ctx& x, const Place& place, double scale, double value, bool back) const;
-    static double most(const Place& place, double scale);
-    static double most(const std::vector<Place>& places, double scale);
+    struct Room { double least = 0, most = 0; };
+    static Room room(const Place& place, double scale);
+    static Room room(const std::vector<Place>& places, double scale);
     double valueOf(Ctx& x, const Found& f, bool& lost) const;
     enum class Put { First, Again, Back };
     Result put(Ctx& x, Found& f, double to, Put how);
@@ -165,6 +168,8 @@ private:
     Found* byId(int id);
 
     Process& p_;
+    std::mutex addMu_;                            // add() may come with other locks in hand that a search needs, too
+    std::vector<NumberStore> added_;              // guarded by that, until the next search takes them over
     std::vector<NumberStore> stores_;
     NumberObjects objects_;
     std::mutex mu_;                               // all of the following

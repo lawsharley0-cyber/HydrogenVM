@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <set>
 #include "Foundation.hpp"
 #include "runtime/NumberFinder.hpp"
 #include <filesystem>
@@ -28,6 +29,7 @@ struct Defaults {
     std::mutex mu;
     std::unordered_map<std::string, Domain> domains;     // by name (app id, or other persistent domains)
     std::vector<std::pair<std::string, PV>> registered;  // registration domain (not persisted)
+    std::set<std::string> byPlayer;                      // of the app's own: the game had only registered these
     std::string appDomain;
     Class cls = 0;
     id standard = 0;
@@ -81,10 +83,18 @@ struct Defaults {
     }
     void put(const std::string& k, PV v) {   // with the lock held
         Domain& d = app();
+        byPlayer.erase(k);   // it's the game's from now on, unless settingAt() says otherwise
         for (auto it = d.values.begin(); it != d.values.end(); ++it) {
             if (it->first == k) { if (v) it->second = std::move(v); else d.values.erase(it); d.dirty = true; return; }
         }
         if (v) { d.values.emplace_back(k, std::move(v)); d.dirty = true; }
+    }
+    void replace(const std::string& name, std::vector<std::pair<std::string, PV>> values) {
+        std::lock_guard<std::mutex> lk(mu);
+        Domain& d = domain(name);
+        d.values = std::move(values);
+        d.dirty = true;
+        if (&d == &app()) byPlayer.clear();
     }
     bool save(Domain& d) {
         if (!d.dirty) return true;
@@ -273,21 +283,11 @@ id ud_persistentDomain(Ctx& x, id, SEL, id name) {
     return plistToObject(x, root);
 }
 void ud_setPersistentDomain(Ctx& x, id, SEL, id dict, id name) {
-    auto& d = D(x);
     std::vector<std::pair<std::string, PV>> vals;
     for (auto& [k, v] : dictEntries(x, dict)) if (PV pv = objectToPlist(x, v)) vals.emplace_back(utf8(x, k), pv);
-    std::lock_guard<std::mutex> lk(d.mu);
-    Domain& dom = d.domain(K(x, name));
-    dom.values = std::move(vals);
-    dom.dirty = true;
+    D(x).replace(K(x, name), std::move(vals));
 }
-void ud_removePersistentDomain(Ctx& x, id, SEL, id name) {
-    auto& d = D(x);
-    std::lock_guard<std::mutex> lk(d.mu);
-    Domain& dom = d.domain(K(x, name));
-    dom.values.clear();
-    dom.dirty = true;
-}
+void ud_removePersistentDomain(Ctx& x, id, SEL, id name) { D(x).replace(K(x, name), {}); }
 bool ud_objectIsForced(Ctx&, id, SEL, id) { return false; }
 void ud_addSuite(Ctx&, id, SEL, id) {}
 
@@ -376,10 +376,6 @@ PV withNumber(const PV& v, const std::string& name, const std::string& place, co
         if (PV in = withNumber(inside, name + "/" + placeOf(key), place, change)) { inside = in; return copy; }
     return nullptr;
 }
-struct FirstSetting {
-    PV value;
-    bool isMade = false;   // by the player: the game had only said what counts without a setting
-};
 std::optional<double> settingAt(Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) {
     auto& d = D(x);
     std::lock_guard<std::mutex> lk(d.mu);   // until it is done: the game may be saving something else of the same setting
@@ -391,23 +387,26 @@ std::optional<double> settingAt(Ctx& x, const NumberStore::Spot& spot, NumberSto
     const bool isOwn = mine != own.end();
     if (!isOwn && said == d.registered.end()) return std::nullopt;
     const auto [key, value] = isOwn ? *mine : *said;
+    const bool isPlayers = !isOwn || d.byPlayer.count(key);
     std::optional<double> now;
     const PV changed = withNumber(value, placeOf(key), spot.key, [&](const PV& old) -> PV {
         bool whole = false;
         now = settingsNumber(*old, whole);
         if (!now || what == NumberStore::Do::Read) return nullptr;
         now = to;
-        const auto* first = static_cast<const FirstSetting*>(spot.first.get());
-        if (what == NumberStore::Do::PutBack && first) return first->value;
-        if (!first) spot.first = std::make_shared<FirstSetting>(FirstSetting{old, !isOwn});
+        const auto* first = static_cast<const Plist::Value*>(spot.first.get());
+        if (!first) spot.first = old;
+        // Just as it was, unless the game keeps it in another way by now: 1e12 in words is no good where it wants a number.
+        if (what == NumberStore::Do::PutBack && first && first->type == old->type) return std::make_shared<Plist::Value>(*first);
         if (old->type == T::Integer) return Plist::Value::makeInt(std::llround(to));
         if (old->type == T::Real) return Plist::Value::makeReal(to);
         return Plist::Value::makeString(NumberStore::text(to, whole));
     });
     if (!changed) return now;
-    const auto* first = static_cast<const FirstSetting*>(spot.first.get());
-    const bool isAsSaid = what == NumberStore::Do::PutBack && first && first->isMade && said != d.registered.end() && sameValue(changed, said->second);
+    // Without the player's changes there would be no setting of this name. With the last of them put back, there is none.
+    const bool isAsSaid = what == NumberStore::Do::PutBack && isPlayers && said != d.registered.end() && sameValue(changed, said->second);
     d.put(key, isAsSaid ? nullptr : changed);
+    if (isPlayers && !isAsSaid) d.byPlayer.insert(key);
     return now;
 }
 } // namespace
@@ -424,7 +423,7 @@ void registerDefaults(Process& p, ObjC::Runtime& r) {
     p.numbers().add({"settings", false,
         [settings](Ctx& x, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
             for (const auto& [key, value] : settings(x))
-                eachNumber(value, placeOf(key), [&](const std::string& name, double v, bool whole) { if (wanted(v, whole)) out.push_back({0, name, v, whole, 0, {}}); });
+                eachNumber(value, placeOf(key), [&](const std::string& name, double v, bool whole) { if (wanted(v, whole)) out.push_back({0, name, v, whole, 0, 0, {}}); });
         },
         &settingAt});
     ObjC::ClassBuilder ud = r.defineClass("NSUserDefaults", "NSObject");

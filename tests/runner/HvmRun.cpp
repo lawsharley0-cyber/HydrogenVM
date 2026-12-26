@@ -241,6 +241,9 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--quiet")) quiet = true;
         else if (!std::strcmp(argv[i], "--")) { for (++i; i < argc; ++i) cfg.extraArgs.push_back(argv[i]); }
     }
+    if (!numberSteps.empty() && !cfg.replayPath.empty()) {   // each step pauses the game, and so may the recording
+        std::fprintf(stderr, "--numbers doesn't go with --replay, which does what the player did then\n"); return 2;
+    }
     if (speed && !cfg.replayPath.empty()) { std::fprintf(stderr, "--speed doesn't go with --replay, which has the speed of the recording\n"); return 2; }
     if (cfg.internetAccess) {
         // Old game TLS in, modern TLS out (TlsBridge.hpp). HVM_TLS_BRIDGE_NOVERIFY=1 accepts a

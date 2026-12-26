@@ -307,9 +307,9 @@ uint32_t NumberFinder::widthOf(Kind k) {
         default: return 4;
     }
 }
-// Memory that a game gives back gets another use, and the heap knows when that happened (Heap::track). A game that hands out
-// parts of its own large pieces doesn't tell anyone. But an object begins with the address of its class or of its functions,
-// and that never changes.
+// Memory that a game gives back gets another use. The heap knows when that happened (Heap::track), and so does the memory of
+// whole pages (GuestArena::track). A game that hands out parts of its own large pieces doesn't tell anyone. But an object
+// begins with the address of its class or of its functions, and that never changes.
 uint32_t NumberFinder::headOf(uint32_t block, uint32_t addr) const {
     uint32_t head = 0, first = 0;
     if (block / 4 == addr / 4 || !p_.mem().copyOut(block, &head, 4, Memory::kProtRead)) return 0;
@@ -318,15 +318,18 @@ uint32_t NumberFinder::headOf(uint32_t block, uint32_t addr) const {
     return points ? head : 0;
 }
 bool NumberFinder::settle(Place& place) const {
-    if (place.kind == kStore || !p_.heap().owns(place.addr)) return true;   // the game's variables and stacks stay
+    if (place.kind == kStore) return true;
+    place.since = p_.mem().track(place.addr, widthOf(place.kind));
+    if (!p_.heap().owns(place.addr)) return true;   // one of the game's variables, or on a stack
     place.number = p_.heap().track(place.addr, widthOf(place.kind), place.block);
     if (!place.number) return false;
     place.head = headOf(place.block, place.addr);
     return true;
 }
 bool NumberFinder::isThere(const Place& place) const {
-    if (place.kind == kStore || !p_.heap().owns(place.addr)) return true;
-    return p_.heap().tracks(place.block, place.number) && headOf(place.block, place.addr) == place.head;
+    if (place.kind == kStore) return true;
+    if (!p_.mem().tracks(place.addr, widthOf(place.kind), place.since)) return false;
+    return !p_.heap().owns(place.addr) || (p_.heap().tracks(place.block, place.number) && headOf(place.block, place.addr) == place.head);
 }
 
 // 200 in a byte could also be -56. Where the player saw more than half of what has room, there is no sign. Below zero there is
@@ -368,36 +371,44 @@ std::optional<double> NumberFinder::read(Ctx& x, const Place& place, double scal
     }
 }
 
-double NumberFinder::most(const std::vector<Place>& places, double scale) {
-    double largest = 0;   // the least of the wide ones: the small ones are rarely what the player looks for
+NumberFinder::Room NumberFinder::room(const std::vector<Place>& places, double scale) {
+    Room all;   // what fits in all of the wide ones: the small ones are rarely what the player looks for
     bool wide = false;
     for (const Place& at : places) {
-        const double here = most(at, scale);
-        if (at.kind == kInt16 || at.kind == kInt8) { if (!wide) largest = std::max(largest, here); }
-        else { largest = wide ? std::min(largest, here) : here; wide = true; }
+        const Room here = room(at, scale);
+        const bool small = at.kind == kInt16 || at.kind == kInt8;
+        if (small && !wide) all = {std::min(all.least, here.least), std::max(all.most, here.most)};
+        if (small) continue;
+        all = wide ? Room{std::max(all.least, here.least), std::min(all.most, here.most)} : here;
+        wide = true;
     }
-    return largest;
+    return all;
 }
-double NumberFinder::most(const Place& place, double scale) {
+NumberFinder::Room NumberFinder::room(const Place& place, double scale) {
     // More digits than a fraction keeps exactly, and room for all of them.
     const double huge = std::min(1e15, std::floor(9e18 / scale));
+    const auto whole = [&](double least, double most) { return Room{std::ceil(least / scale), std::floor(most / scale)}; };
+    const double before = place.before * scale;
     switch (place.kind) {
         case kStore: case kObject:
-            if (place.kind == kStore && place.spot.most > 0) return std::floor(place.spot.most / (place.spot.whole ? scale : 1));
-            if (place.kind == kStore && !place.spot.whole) return 1e15;
-            if (std::abs(place.before) * scale > INT32_MAX) return huge;
+            if (place.kind == kStore && place.spot.most > 0) return place.spot.whole ? whole(place.spot.least, place.spot.most) : Room{place.spot.least, place.spot.most};
+            if (place.kind == kStore && !place.spot.whole) return {-1e15, 1e15};
+            if (before > INT32_MAX || before < INT32_MIN) return {-huge, huge};
             [[fallthrough]];   // most of what a 32-bit game does with a whole number has 32 bits
-        case kInt32: case kHiddenInt: return std::floor(INT32_MAX / scale);
+        case kInt32: case kHiddenInt: return whole(INT32_MIN, INT32_MAX);
         // A place that had more than half already has no sign.
-        case kInt16: return std::floor((place.before * scale > INT16_MAX ? UINT16_MAX : INT16_MAX) / scale);
-        case kInt8: return std::floor((place.before * scale > INT8_MAX ? UINT8_MAX : INT8_MAX) / scale);
-        case kInt64: return huge;
-        default: return 1e15;
+        case kInt16: return whole(INT16_MIN, before > INT16_MAX ? UINT16_MAX : INT16_MAX);
+        case kInt8: return whole(INT8_MIN, before > INT8_MAX ? UINT8_MAX : INT8_MAX);
+        case kInt64: return {-huge, huge};
+        default: return {-1e15, 1e15};
     }
 }
 
 bool NumberFinder::write(Ctx& x, const Place& place, double scale, double value, bool back) const {
-    if (!back) value = std::clamp(value, -most(place, scale), most(place, scale));
+    if (!back) {
+        const Room fits = room(place, scale);
+        value = std::clamp(value, fits.least, fits.most);
+    }
     const int64_t whole = std::llround(value * scale);
     uint32_t fault = 0;
     const auto put = [&](auto v) { return p_.mem().copyInWritable(place.addr, &v, sizeof v, fault); };
@@ -438,6 +449,11 @@ NumberFinder::Result NumberFinder::paused(const std::function<Result(Ctx&)>& wor
     const bool done = p_.whilePaused([&] {
         Ctx x{p_, p_.currentThread().cpu, p_.mem()};
         std::lock_guard lk(mu_);
+        {
+            std::lock_guard add(addMu_);
+            for (auto& store : added_) stores_.push_back(std::move(store));
+            added_.clear();
+        }
         result = work(x);
     });
     return done ? result : Result{};
@@ -477,13 +493,13 @@ NumberFinder::Result NumberFinder::find(Shown shown) {
         searching_ = true;
         few_ = std::move(few);
         if (few_.empty()) return {Answer::Done, n};
-        return {Answer::Done, few_.size(), most(few_, scale_)};
+        return {Answer::Done, few_.size(), room(few_, scale_).most};
     });
 }
 
 void NumberFinder::add(NumberStore store) {
-    std::lock_guard lk(mu_);
-    stores_.push_back(std::move(store));
+    std::lock_guard lk(addMu_);
+    added_.push_back(std::move(store));
 }
 
 void NumberFinder::startOver() {
@@ -501,7 +517,7 @@ NumberFinder::Found* NumberFinder::byId(int id) {
 
 // What most of its places say. Where they differ, the ones that moved since the last change are the ones that the game uses.
 double NumberFinder::valueOf(Ctx& x, const Found& f, bool& lost) const {
-    std::map<double, size_t> votes, small;   // the small kinds are rarely what the player looks for, as in most()
+    std::map<double, size_t> votes, small;   // the small kinds are rarely what the player looks for, as in room()
     for (const Place& at : f.places) {
         if (!isThere(at)) continue;
         if (const auto v = read(x, at, f.scale); v && !std::isnan(*v)) ++(at.kind == kInt16 || at.kind == kInt8 ? small : votes)[*v];
@@ -517,8 +533,8 @@ NumberFinder::Result NumberFinder::put(Ctx& x, Found& f, double to, Put how) {
     bool lost = false;
     const double now = valueOf(x, f, lost);
     if (lost) return {Answer::None, 0, 0, f.id};
-    const double largest = most(f.places, f.scale);
-    if (!std::isfinite(to) || std::abs(to) > largest) return {Answer::TooBig, f.places.size(), largest, f.id};
+    const auto [smallest, largest] = room(f.places, f.scale);
+    if (how != Put::Back && (!std::isfinite(to) || to > largest || to < smallest)) return {Answer::TooBig, f.places.size(), to < 0 ? smallest : largest, f.id};
     size_t written = 0, refused = 0;
     std::string where;
     for (Place& at : f.places) {
@@ -586,7 +602,7 @@ NumberFinder::Result NumberFinder::putBack(int id) {
         Found* f = byId(id);
         if (!f) return {Answer::None};
         const Result result = put(x, *f, f->before, Put::Back);
-        if (result.answer != Answer::Partly) f->held = false;
+        f->held = false;   // also when it's only a part of them so far: keep() would undo that
         countHeld();
         return result;
     });
@@ -646,11 +662,12 @@ void NumberFinder::keep() {
             if (isTheirs(at)) {
                 if (!alone) ++alive;
                 else if (isThere(at)) look();
-            } else if (!p_.heap().owns(at.addr)) {
-                look();
-            } else {   // the others go on: one of them could give the memory back between the look and the change
-                p_.heap().whileTracked(at.block, at.number, [&] { if (headOf(at.block, at.addr) == at.head) look(); });
+                continue;
             }
+            // The others go on: one of them could give the memory back between the look and the change.
+            const auto lookThere = [&] { p_.mem().whileTracked(at.addr, widthOf(at.kind), at.since, look); };
+            if (!p_.heap().owns(at.addr)) lookThere();
+            else p_.heap().whileTracked(at.block, at.number, [&] { if (headOf(at.block, at.addr) == at.head) lookThere(); });
         }
         if (alive) continue;
         f.held = false;

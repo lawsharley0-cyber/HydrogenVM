@@ -288,7 +288,7 @@ final class PlayerUITests: XCTestCase {
     /// Everything that the player needs is on a phone that is held sideways too. What didn't work is put back.
     @MainActor
     func testChangeANumberSideways() {
-        let app = open(4, environment: ["PLAYER_NUMBERS_TEST": "1"])
+        let app = open(4, environment: ["PLAYER_NUMBERS_TEST": "1", "PLAYER_NUMBERS_TURNS": "1"])
         let title = app.staticTexts["number-title"], go = app.buttons["number-go"]
         app.buttons["probe-rotate"].tap()
         for _ in 0..<40 where app.frame.width < app.frame.height { Thread.sleep(forTimeInterval: 0.25) }
