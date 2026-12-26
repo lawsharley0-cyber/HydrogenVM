@@ -152,10 +152,12 @@ extension DiaryTests {
     typealias Page = @MainActor (DiaryFile, @escaping @Sendable (DiaryFile) -> Double, @escaping @MainActor (Double) -> Void) async -> Void
 
     @MainActor static func pages() async throws {
-        let shown = try await Self.shown(patience: 0.3) { file, look, show in await file.follow(look, show: show) }
+        let (shown, looked) = try await Self.shown(patience: 0.3) { file, look, show in await file.follow(look, show: show) }
         check(shown == [1, 3, 4], "an older look never comes after a newer one, and a late visit is seen: \(shown)")
+        check(!looked.contains(5), "nothing is read for a page that has gone: \(looked)")
         // The same for a page that starts a look of its own at each change: that this test sees the difference.
-        let hasty = try await Self.shown(patience: 30) { file, look, show in
+        // One of its looks may come as late as after the last note, on a busy machine; that says nothing about the app.
+        let (hasty, _) = try await Self.shown(patience: 30) { file, look, show in
             @Sendable func now() { Task.detached { await show(look(file)) } }
             nonisolated(unsafe) let hearing = NotificationCenter.default.addObserver(forName: DiaryFile.changed, object: nil, queue: nil) { _ in now() }
             now()
@@ -167,7 +169,7 @@ extension DiaryTests {
 
     /// What a page shows. Its first look is slow: before it is done, the minutes go from 1 to 2 and 3. When the page has shown
     /// that, the game that was just left writes its last note. Then the page goes, and there is one more.
-    @MainActor static func shown(patience: Double, by page: @escaping Page) async throws -> [Double] {
+    @MainActor static func shown(patience: Double, by page: @escaping Page) async throws -> (shown: [Double], looked: [Double]) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "diary-page-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = DiaryFile(url: folder.appending(path: "play-diary.json")), start = Date()
@@ -200,8 +202,7 @@ extension DiaryTests {
         await task.value
         note(minutes: 5)
         try await Task.sleep(for: .milliseconds(200))
-        check(!looked.all.contains(5), "nothing is read for a page that has gone: \(looked.all)")
-        return shown.all
+        return (shown.all, looked.all)
     }
 
     @MainActor static func aPageThatGoes() async throws {
