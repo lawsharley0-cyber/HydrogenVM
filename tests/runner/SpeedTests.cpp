@@ -21,6 +21,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef __linux__
+#include <sys/timerfd.h>
+#endif
 #include <unistd.h>
 
 using namespace Hydrogen;
@@ -544,6 +547,7 @@ void timersOfAnAndroidGame(const Check& check) {
     }
     check(missed >= 3 && fastest < 0.1, "speed: a new speed loses nothing that a timer has to tell");
 
+#ifdef __linux__   // where a timer is the system's, and is set again when the speed changes
     // While one thread reads a timer, another closes it, and the next timer gets its number.
     g.p.setSpeed(1);
     const uint32_t closed = timer();
@@ -594,6 +598,36 @@ void timersOfAnAndroidGame(const Check& check) {
     g.p.defineData("_read", reads);
     g.p.defineData("_dup2", dups);
     check(uint32_t(got) == 8 && replaced && now == old && near(left(keeps)) && near(left(old)), "speed: nor with the one that dup2 has replaced");
+
+    // One thread sets the timer behind a number while another gives that number to another timer, each time a little later.
+    // Whichever is set: what the game sees of each has to be what the system does.
+    g.p.setSpeed(1);
+    const uint32_t first = timer(), second = timer(), number = timer(), dup2At = g.symbol("android:dup2");
+    std::atomic<int> turn{0}, given{0};
+    constexpr int kTurns = 2000;
+    std::thread giver([&] {
+        for (int i = 1; i <= kTurns; ++i) {
+            while (turn < i) {}
+            for (volatile int wait = 0; wait < i % 400; wait = wait + 1) {}
+            g.p.callGuest(reader, dup2At, {second, number});
+            given = i;
+        }
+    });
+    int mixedUp = 0;
+    for (int i = 1; i <= kTurns; ++i) {
+        g.call("android:dup2", {first, number});
+        turn = i;
+        set(number, i, 5000);
+        while (given < i) {}
+        for (const uint32_t one : {first, second}) {
+            itimerspec real{};
+            ::timerfd_gettime(int(one), &real);
+            mixedUp += left(one).first != double(real.it_interval.tv_sec);
+        }
+    }
+    giver.join();
+    check(!mixedUp, "speed: a timer is set as a whole, also while its number changes hands");
+#endif
 
     // The first time out of many, at about the moment when the speed changes, each time a little earlier or later. What gets
     // lost there would come back 1000 seconds later.

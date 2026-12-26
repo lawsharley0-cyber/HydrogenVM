@@ -159,8 +159,11 @@ final class HVMSession {
     var currentSpeed: Double { speed }
     let diagnostics: [String: NSNumber] = [:]
     func keepNextFrame() {}
-    /// Without a graphics chip the picture is what UIKit drew.
-    func newStillPicture(withOverlay overlay: CGImage?, orientation: Int, longSide: Int) -> CGImage? { overlay }
+    /// Without a graphics chip the picture is what UIKit drew. PLAYER_TURNS_IN_PHOTO=1: the game turns on its side just then.
+    func newStillPicture(withOverlay overlay: CGImage?, orientation: Int, longSide: Int) -> CGImage? {
+        if longSide > 1000, ProcessInfo.processInfo.environment["PLAYER_TURNS_IN_PHOTO"] == "1" { interfaceOrientation = 3 }
+        return overlay
+    }
     private(set) var submittedPhotos: [(id: UInt64, data: Data?)] = []
     var screenSize = CGSize(width: 320, height: 480)
     var interfaceOrientation = 1

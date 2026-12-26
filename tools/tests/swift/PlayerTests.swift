@@ -594,6 +594,14 @@ struct PlayerTests {
         other = nil
         check(folders() == 0, "nothing is left behind")
         check((try? OutgoingFile(Data(), named: "a/b.png", in: place)) == nil && folders() == 0, "not even by one that couldn't be written")
+
+        // The app was ended while one was on its way: nobody lets go of it.
+        let lost = place.appending(path: "Outgoing-\(UUID().uuidString)"), another = place.appending(path: "Another file")
+        try? fm.createDirectory(at: lost, withIntermediateDirectories: true)
+        try? Data("three".utf8).write(to: lost.appending(path: "My year.png"))
+        try? Data("four".utf8).write(to: another)
+        OutgoingFile.deleteLeftovers(in: place)
+        check(!fm.fileExists(atPath: lost.path) && fm.fileExists(atPath: another.path), "the next start deletes what was left of it, and nothing else")
     }
 
     static func helpingFinger() {

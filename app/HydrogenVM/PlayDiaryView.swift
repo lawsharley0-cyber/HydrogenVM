@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The play diary: this week, the streak, every game's time, and the year as a picture to share. PlayDiary.swift counts.
@@ -6,6 +7,8 @@ struct PlayDiaryView: View {
     @State private var isLoaded = false
     /// There is a file: maybe one that can't be read.
     @State private var isThere = false
+    /// Counted up each time the file changes: also by the visit that has just ended, which is written a moment later.
+    @State private var changes = 0
     /// The day whose time is written over its bar. nil: the one with most.
     @State private var day: Date?
     @AppStorage(DiaryFile.offKey) private var isOff = false
@@ -21,7 +24,8 @@ struct PlayDiaryView: View {
         .glossList()
         .navigationTitle("Play diary")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .task(id: changes) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: DiaryFile.changed).receive(on: RunLoop.main)) { _ in changes += 1 }
         .alert("Clear the diary?", isPresented: $isClearing) {
             Button("Clear It", role: .destructive) { change { try $0.clear() } }
             Button("Cancel", role: .cancel) {}
@@ -32,7 +36,9 @@ struct PlayDiaryView: View {
     }
 
     private func load() async {
-        (diary, isThere) = await Task.detached(priority: .userInitiated) { (DiaryFile.usual.read(), DiaryFile.usual.isThere) }.value
+        let now = await Task.detached(priority: .userInitiated) { (DiaryFile.usual.read(), DiaryFile.usual.isThere) }.value
+        guard !Task.isCancelled else { return }   // the next one knows better
+        (diary, isThere) = now
         isLoaded = true
     }
     private func change(_ work: @escaping @Sendable (DiaryFile) throws -> Void) {
@@ -40,7 +46,6 @@ struct PlayDiaryView: View {
             problem = await Task.detached(priority: .userInitiated) { () -> String? in
                 do { try work(.usual); return nil } catch { return error.localizedDescription }
             }.value
-            await load()
         }
     }
 

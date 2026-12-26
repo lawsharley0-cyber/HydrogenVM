@@ -154,11 +154,14 @@ struct Descriptors {
     std::mutex mu;
     std::unordered_map<int, Entry> entries;
 };
+Entry entryIn(const Descriptors& state, int fd) {   // caller holds state.mu
+    const auto it = state.entries.find(fd);
+    return it == state.entries.end() ? Entry{} : it->second;
+}
 Entry entryFor(Process& p, int fd) {
     auto& state = p.service<Descriptors>();
     std::lock_guard lock(state.mu);
-    const auto it = state.entries.find(fd);
-    return it == state.entries.end() ? Entry{} : it->second;
+    return entryIn(state, fd);
 }
 void duplicate(Descriptors& state, int from, int to) {   // caller holds state.mu
     if (from == to) return;
@@ -244,8 +247,7 @@ int32_t a_read(Ctx& x, int fd, GuestPtr ptr, uint32_t count) {
         // may be another one's by now.
         auto& state = x.proc.service<Descriptors>();
         std::lock_guard lock(state.mu);
-        const auto now = state.entries.find(fd);
-        if (now != state.entries.end() && now->second.timer == entry.timer) {
+        if (entryIn(state, fd).timer == entry.timer) {
             std::lock_guard timerLock(entry.timer->mu);
             follow(fd, *entry.timer);
         }
@@ -441,9 +443,12 @@ int32_t a_timerSet(Ctx& x, int fd, int flags, GuestPtr input, GuestPtr output) {
     TimerSpec old{}, spec{};
     if (!loadTime(x, input, spec.it_interval) || !loadTime(x, input + 8, spec.it_value) || flags & ~3)
         return linuxFailure(x, 22);
+    // To the end, as another thread may give the number to another timer.
+    auto& state = x.proc.service<Descriptors>();
+    std::lock_guard table(state.mu);
 #ifdef __linux__
     int host = (flags & 1 ? TFD_TIMER_ABSTIME : 0) | (flags & 2 ? TFD_TIMER_CANCEL_ON_SET : 0);
-    const auto timer = entryFor(x.proc, fd).timer;
+    const auto timer = entryIn(state, fd).timer;
     std::unique_lock<std::mutex> lock;
     if (timer) lock = std::unique_lock(timer->mu);
     const double speed = Clock::speed();
@@ -472,7 +477,7 @@ int32_t a_timerSet(Ctx& x, int fd, int flags, GuestPtr input, GuestPtr output) {
         timer->speed = speed;
     }
 #else
-    auto c = entryFor(x.proc, fd).counter;
+    auto c = entryIn(state, fd).counter;
     if (!c || c->clock < 0) return linuxFailure(x, ::fcntl(fd, F_GETFD) < 0 ? 9 : 22);
     if (flags & 2) return linuxFailure(x, 95);  // cancel on wall-clock adjustment needs a host notification
     std::lock_guard lock(c->mu);
@@ -497,14 +502,16 @@ int32_t a_timerSet(Ctx& x, int fd, int flags, GuestPtr input, GuestPtr output) {
 int32_t a_timerGet(Ctx& x, int fd, GuestPtr output) {
     if (!guestSpan(x, output, 16, Memory::kProtWrite)) return linuxFailure(x, 14);
     TimerSpec spec{};
+    auto& state = x.proc.service<Descriptors>();
+    std::lock_guard table(state.mu);
 #ifdef __linux__
-    const auto timer = entryFor(x.proc, fd).timer;
+    const auto timer = entryIn(state, fd).timer;
     std::unique_lock<std::mutex> lock;
     if (timer) lock = std::unique_lock(timer->mu);
     if (::timerfd_gettime(fd, &spec) < 0) return failHost<int32_t>(x);
     if (timer) spec = {timer->every, scaled(spec.it_value, timer->speed)};
 #else
-    auto c = entryFor(x.proc, fd).counter;
+    auto c = entryIn(state, fd).counter;
     if (!c || c->clock < 0) return linuxFailure(x, ::fcntl(fd, F_GETFD) < 0 ? 9 : 22);
     std::lock_guard lock(c->mu);
     spec = counterTimes(*c);

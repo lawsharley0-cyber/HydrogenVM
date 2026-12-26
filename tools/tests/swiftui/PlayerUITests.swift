@@ -142,10 +142,13 @@ final class PlayerUITests: XCTestCase {
         app.buttons["player-finger-again"].tap()
         XCTAssertTrue(app.buttons["player-finger-cancel"].waitForExistence(timeout: 5))
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
-        // How far down that is in the game depends on the phone: the game doesn't fill the screen.
+        // A tenth of the screen under the middle. How far that is in the game of 320 by 480 depends on the phone: the game is as
+        // large as fits, in the middle.
+        let shown = min(screen.frame.width / 320, screen.frame.height / 480)
+        let expected = 240 + screen.frame.height * 0.1 / shown
         wait(at, until: "label BEGINSWITH %@ AND NOT label ENDSWITH ',240'", "0:160,")
         let second = at.label.dropFirst(2)
-        XCTAssertGreaterThan(Int(second.split(separator: ",").last ?? "") ?? 0, 240)
+        XCTAssertEqual(Double(second.split(separator: ",").last ?? "") ?? 0, expected, accuracy: 1)
         XCTAssertEqual(helps.label, "2")
         button.tap()
         wait(at, label: "3:\(second)")
@@ -175,10 +178,7 @@ final class PlayerUITests: XCTestCase {
         let photo = app.descendants(matching: .any)["photo-preview"]
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
         wait(app.staticTexts["probe-lifecycle"], label: "paused")
-        func size() -> CGSize {
-            let numbers = (photo.value as? String ?? "").split(separator: " ").compactMap { Double($0.filter(\.isNumber)) }   // "960 by 1,440 pixels"
-            return numbers.count == 2 ? CGSize(width: numbers[0], height: numbers[1]) : .zero
-        }
+        func size() -> CGSize { self.size(of: photo) }
         func comes(to wanted: CGSize) -> Bool {
             for _ in 0..<20 where size() != wanted { Thread.sleep(forTimeInterval: 0.25) }
             return size() == wanted
@@ -228,6 +228,30 @@ final class PlayerUITests: XCTestCase {
         XCTAssertFalse(sheet.exists)
         wait(outgoing, until: "label BEGINSWITH %@", "0 of ")
         XCTAssertNotEqual(outgoing.label, before, "There was one more.")
+        app.terminate()
+    }
+
+    /// "960 by 1,440 pixels"
+    @MainActor
+    private func size(of photo: XCUIElement) -> CGSize {
+        let numbers = (photo.value as? String ?? "").split(separator: " ").compactMap { Double($0.filter(\.isNumber)) }
+        return numbers.count == 2 ? CGSize(width: numbers[0], height: numbers[1]) : .zero
+    }
+
+    /// The game turns while its picture is made, and then the player turns it back: the photo stands upright, as it was made.
+    @MainActor
+    func testAPhotoOfAGameThatTurns() {
+        let app = open(environment: ["PLAYER_TURNS_IN_PHOTO": "1"])
+        app.buttons["player-controls"].tap()
+        let turn = app.buttons["player-turn"]
+        wait(turn, until: "value == %@", "Landscape")   // the player follows the game
+        turn.tap()
+        wait(turn, until: "value == %@", "Portrait")
+        app.buttons["player-photo"].tap()
+        let photo = app.descendants(matching: .any)["photo-preview"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(size(of: photo).width, 0)
+        XCTAssertLessThan(size(of: photo).width, size(of: photo).height)
         app.terminate()
     }
 
