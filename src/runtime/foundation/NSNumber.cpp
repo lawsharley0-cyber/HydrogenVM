@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <limits>
 #include "Foundation.hpp"
+#include "runtime/NumberFinder.hpp"
 #include <cmath>
 
 namespace Hydrogen::Runtime::Foundation {
@@ -239,8 +240,32 @@ std::string numberToString(Ctx& x, id n) { NumberData* d = nd(x, n); return d ? 
 char numberType(Ctx& x, id n) { NumberData* d = nd(x, n); return d ? d->type : 'i'; }
 bool isBoolean(Ctx& x, id n) { return n && (n == N(x).yes || n == N(x).no); }
 
+std::optional<double> plainNumber(Ctx& x, id n, bool& whole) {
+    const NumberData* d = n && !isBoolean(x, n) ? nd(x, n) : nullptr;
+    if (!d) return std::nullopt;
+    whole = !d->isFloat();
+    return d->asDouble();
+}
+id anotherNumber(Ctx& x, id like, double v) {
+    const NumberData* d = nd(x, like);
+    const id n = newNumber(x, d ? d->type : 'd', std::llround(v), v, true);
+    rt(x).makeImmortal(n);
+    return n;
+}
+
 void registerNumbers(Process& p, ObjC::Runtime& r) {
     auto& st = p.service<Numbers>();
+    p.numbers().setObjects({
+        [](Ctx& x, const NumberStore::Wanted& wanted) {
+            std::vector<uint32_t> found;
+            for (const auto& [obj, d] : rt(x).allHosts<NumberData>())
+                if (wanted(d->asDouble(), !d->isFloat()) && !isBoolean(x, obj)) found.push_back(obj);
+            std::sort(found.begin(), found.end());
+            return found;
+        },
+        [](Ctx& x, uint32_t obj, bool& whole) { return plainNumber(x, obj, whole); },
+        [](Ctx& x, uint32_t like, double v) { return anotherNumber(x, like, v); },
+    });
     ObjC::ClassBuilder val = r.defineClass("NSValue", "NSObject");
     ObjC::ClassBuilder num = r.defineClass("NSNumber", "NSValue");
     ObjC::ClassBuilder cfn = r.defineClass("__NSCFNumber", "NSNumber");

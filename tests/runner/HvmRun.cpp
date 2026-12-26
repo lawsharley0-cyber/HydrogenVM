@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <random>
 #include <filesystem>
+#include "runtime/NumberFinder.hpp"
 #include "runtime/libc/TlsBridge.hpp"
 #include "runtime/libc/HttpClient.hpp"
 #include <fstream>
@@ -77,6 +78,8 @@ int hvmRunMain(int argc, char** argv) {
     int launches = 1;         // run the app this many times in one host process (like reopening it in the iOS app)
     struct LifeEvent { bool background; double at; };
     std::vector<LifeEvent> lifeEvents;
+    struct NumberStep { double at = 0; std::string what; double value = 0, off = 1; };
+    std::vector<NumberStep> numberSteps;
     bool safeModeRetry = false;
     std::string forceCrashWithout;
     std::string screenshot, reportPath, frameFile, frameShm, inputFile;
@@ -157,6 +160,27 @@ int hvmRunMain(int argc, char** argv) {
                 const std::string item = spec.substr(a, b - a);
                 const size_t at = item.find('@');
                 if (at != std::string::npos) lifeEvents.push_back({item.substr(0, at) == "bg", std::atof(item.c_str() + at + 1)});
+                a = b + 1;
+            }
+        }
+        else if (!std::strcmp(argv[i], "--numbers") && i + 1 < argc) {
+            // "Change a number", as a player would: "3:find=350;9:find=320;9:change=9999;15:hold;20:back". Each at its second,
+            // with the game paused for as long as it takes. A shown 12.5K is "find=12500~100", 2.50 is "find=2.5~0.01".
+            std::string spec = argv[++i];
+            for (size_t a = 0; a < spec.size();) {
+                const size_t b = std::min(spec.find(';', a), spec.size());
+                const std::string item = spec.substr(a, b - a);
+                const size_t colon = item.find(':'), equal = item.find('=');
+                NumberStep step{std::atof(item.c_str()), colon == std::string::npos ? "" : item.substr(colon + 1, equal == std::string::npos ? equal : equal - colon - 1)};
+                if (equal != std::string::npos) {
+                    char* end = nullptr;
+                    step.value = std::strtod(item.c_str() + equal + 1, &end);
+                    if (*end == '~') step.off = std::atof(end + 1);
+                }
+                if (step.what != "find" && step.what != "change" && step.what != "hold" && step.what != "back" && step.what != "again") {
+                    std::fprintf(stderr, "--numbers doesn't know \"%s\"\n", item.c_str()); return 2;
+                }
+                numberSteps.push_back(step);
                 a = b + 1;
             }
         }
@@ -565,14 +589,16 @@ int hvmRunMain(int argc, char** argv) {
             };
             struct TimelineEvent {
                 double at;
-                enum Type { Tap, Drag, Life } type;
+                enum Type { Tap, Drag, Life, Number } type;
                 Gesture g;
                 LifeEvent l;
+                NumberStep n{};
             };
             std::vector<TimelineEvent> timeline;
             for (const auto& g : gestures) timeline.push_back({g.at, g.drag ? TimelineEvent::Drag : TimelineEvent::Tap, g, {}});
             for (const auto& e : lifeEvents) timeline.push_back({e.at, TimelineEvent::Life, {}, e});
-            std::sort(timeline.begin(), timeline.end(), [](const TimelineEvent& a, const TimelineEvent& b) { return a.at < b.at; });
+            for (const auto& n : numberSteps) timeline.push_back({n.at, TimelineEvent::Number, {}, {}, n});
+            std::stable_sort(timeline.begin(), timeline.end(), [](const TimelineEvent& a, const TimelineEvent& b) { return a.at < b.at; });
             for (const auto& ev : timeline) {
                 waitUntil(ev.at);
                 if (done) return;
@@ -590,6 +616,23 @@ int hvmRunMain(int argc, char** argv) {
                 } else if (ev.type == TimelineEvent::Life) {
                     if (!quiet) std::fprintf(stderr, "[hvm] lifecycle: %s at %.1f s\n", ev.l.background ? "background" : "foreground", ev.l.at);
                     if (ev.l.background) proc.enterBackground(); else proc.enterForeground();
+                } else if (ev.type == TimelineEvent::Number) {
+                    auto& numbers = proc.numbers();
+                    proc.enterBackground();
+                    if (ev.n.what == "again") numbers.startOver();
+                    const auto from = steady_clock::now();
+                    const auto known = numbers.list();   // waits until the game has come to rest
+                    const auto rested = steady_clock::now();
+                    const int last = known.empty() ? 0 : known.back().id;
+                    const auto r = ev.n.what == "find" ? numbers.find({ev.n.value, ev.n.off}) : ev.n.what == "change" ? numbers.change(ev.n.value)
+                                 : ev.n.what == "hold" ? numbers.hold(last, true) : ev.n.what == "back" ? numbers.putBack(last) : Runtime::NumberFinder::Result{Runtime::NumberFinder::Answer::Done};
+                    static const char* const answers[] = {"done", "none", "everywhere", "too big", "not with the internet", "not now"};
+                    std::fprintf(stderr, "[numbers] %.1f s: %s %.10g: %s, %zu places (%.0f ms after a pause of %.0f ms)\n", ev.n.at, ev.n.what.c_str(), ev.n.value,
+                                 answers[int(r.answer)], r.places, duration<double, std::milli>(steady_clock::now() - rested).count(), duration<double, std::milli>(rested - from).count());
+                    for (const auto& k : numbers.list()) {
+                        std::fprintf(stderr, "[numbers]   number %d is %.10g%s, was %.10g, in %zu places%s\n", k.id, k.value, k.lost ? " (gone)" : "", k.before, k.places, k.held ? ", held" : "");
+                    }
+                    proc.enterForeground();
                 }
             }
             if (runFor > 0) {

@@ -1,9 +1,11 @@
 // HydrogenVM — NSUserDefaults and CFPreferences. Values are kept as
 // property-list trees on the host and persisted as XML to
 // <home>/Library/Preferences/<bundle id>.plist, like the real thing.
+#include <cmath>
 #include <functional>
 #include <map>
 #include "Foundation.hpp"
+#include "runtime/NumberFinder.hpp"
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -333,8 +335,70 @@ bool cfp_syncFull(Ctx& x, id, id, id) { return D(x).synchronize(); }
 
 } // namespace
 
+namespace {
+// "Change a number": the game's settings, and what is inside of them. A place is named like "player/coins".
+std::optional<double> settingsNumber(const Plist::Value& v, bool& whole) {
+    whole = v.type != T::Real;
+    if (v.type == T::Integer) return double(v.i);
+    if (v.type == T::Real) return v.r;
+    if (v.type != T::String || v.s.empty() || v.s.size() > 24 || !(std::isdigit(uint8_t(v.s.back())))) return std::nullopt;
+    char* end = nullptr;
+    const double number = std::strtod(v.s.c_str(), &end);
+    whole = v.s.find_first_not_of("-0123456789") == std::string::npos;
+    return *end || std::isspace(uint8_t(v.s[0])) ? std::nullopt : std::optional(number);
+}
+void eachNumber(const PV& v, const std::string& name, const std::function<void(const std::string&, double, bool)>& visit) {
+    if (!v) return;
+    bool whole = false;
+    if (const auto number = settingsNumber(*v, whole)) visit(name, *number, whole);
+    for (size_t i = 0; i < v->array.size(); ++i) eachNumber(v->array[i], name + "/" + std::to_string(i), visit);
+    for (const auto& [key, inside] : v->dict) eachNumber(inside, name + "/" + key, visit);
+}
+// A copy with another number at `place`. The old one stays as it is: what the game was given for it is compared with that.
+PV withNumber(const PV& v, const std::string& name, const std::string& place, double to) {
+    if (!v || !place.starts_with(name)) return nullptr;
+    bool whole = false;
+    if (name == place && settingsNumber(*v, whole)) {
+        if (v->type == T::Integer) return Plist::Value::makeInt(std::llround(to));
+        if (v->type == T::Real) return Plist::Value::makeReal(to);
+        char text[40];
+        std::snprintf(text, sizeof text, whole ? "%.0f" : "%.10g", to);
+        return Plist::Value::makeString(text);
+    }
+    auto copy = std::make_shared<Plist::Value>(*v);
+    for (size_t i = 0; i < copy->array.size(); ++i)
+        if (PV in = withNumber(copy->array[i], name + "/" + std::to_string(i), place, to)) { copy->array[i] = in; return copy; }
+    for (auto& [key, inside] : copy->dict)
+        if (PV in = withNumber(inside, name + "/" + key, place, to)) { inside = in; return copy; }
+    return nullptr;
+}
+} // namespace
+
 void registerDefaults(Process& p, ObjC::Runtime& r) {
     auto& d = D(p);
+    const auto settings = [](Ctx& x) {   // what the game reads: its own, and what it said is there without
+        auto& d = D(x);
+        std::lock_guard<std::mutex> lk(d.mu);
+        auto all = d.app().values;
+        for (const auto& [key, value] : d.registered) if (!Defaults::find(all, key)) all.emplace_back(key, value);
+        return all;
+    };
+    p.numbers().add({"settings", false,
+        [settings](Ctx& x, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+            for (const auto& [key, value] : settings(x))
+                eachNumber(value, key, [&](const std::string& name, double v, bool whole) { if (wanted(v, whole)) out.push_back({0, name, v, whole}); });
+        },
+        [settings](Ctx& x, const NumberStore::Spot& spot, std::optional<double> to) -> std::optional<double> {
+            for (const auto& [key, value] : settings(x)) {
+                if (!spot.key.starts_with(key)) continue;
+                std::optional<double> now;
+                eachNumber(value, key, [&](const std::string& name, double v, bool) { if (name == spot.key) now = v; });
+                if (!now) continue;
+                if (to) D(x).set(key, withNumber(value, key, spot.key, *to));
+                return to ? to : now;
+            }
+            return std::nullopt;
+        }});
     ObjC::ClassBuilder ud = r.defineClass("NSUserDefaults", "NSObject");
     d.cls = ud.cls();
     ud.cm<&ud_standard>("standardUserDefaults").cm<&ud_reset>("resetStandardUserDefaults", "v@:");

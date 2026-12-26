@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <vector>
 #include <mutex>
 #include <atomic>
@@ -103,6 +104,11 @@ public:
     // Validate the whole guest range and copy under the mapping lock. No partial
     // write on failure; fault is the first non-writable byte in the range.
     bool copyInWritable(uint32_t addr, const void* src, size_t bytes, uint32_t& fault) noexcept;
+    // The same for reading, from any thread: every page has to allow `prot`.
+    bool copyOut(uint32_t addr, void* dst, size_t bytes, uint8_t prot) const noexcept;
+    // Shows `look` the next pages that the guest may write to, at or after `from` and at most `limit` bytes, under the
+    // mapping lock: (address, bytes, size, how many more of up to 7 bytes follow). Returns where to go on; kArenaSize: the end.
+    uint64_t nextWritable(uint64_t from, uint32_t limit, const std::function<void(uint32_t, const uint8_t*, uint32_t, uint32_t)>& look) const;
     // Same lock as copyCStringWritable, for a wchar_t image: `count` guest
     // bytes expanded to 4-byte code units, plus a 4-byte NUL. Nothing is
     // stored unless every byte of that span is writable.

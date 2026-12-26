@@ -1,4 +1,5 @@
 #include "Process.hpp"
+#include "runtime/NumberFinder.hpp"
 #include <unordered_set>
 #include "MemoryDiagnostics.hpp"
 #include "Support.hpp"
@@ -153,6 +154,7 @@ uint8_t* hostSpan(Ctx& x, uint32_t p, uint64_t n) {
 // ----------------------------------------------------------- lifecycle ---
 
 Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProcessIdentity.fetch_add(1)), mixer_(std::make_shared<Audio::Mixer>()) {
+    numbers_ = std::make_unique<NumberFinder>(*this);
     if (const char* enabled = std::getenv("HVM_THREAD_LIVENESS"); enabled && std::strcmp(enabled, "1") == 0)
         cfg_.threadLiveness = true;
     if (const char* gl = std::getenv("HVM_GUEST_LIBS"); gl && std::strcmp(gl, "1") == 0)
@@ -431,6 +433,7 @@ void Process::applySpeed(double times) {
     mixer_->setSpeed(times);
     if (isAndroid()) Android::speedChanged(*this);
 }
+void Process::keepNumbers() { numbers_->keep(); }
 void Process::countProcessorTime() {
     const double seen = double(std::clock()) * (1e6 / CLOCKS_PER_SEC);
     processorGame_ += (seen - processorSeen_) * GuestClock::speed();
@@ -523,6 +526,9 @@ private:
                 case SessionEvent::Kind::Background: p_.enterBackground(); break;
                 case SessionEvent::Kind::Foreground: p_.enterForeground(); break;
                 case SessionEvent::Kind::Speed: p_.setSpeed(e.x, true); break;
+                case SessionEvent::Kind::Number:
+                    p_.logf(LogLevel::Warning, "Replay: the player changed a number in the game to %g here. The replay goes on without that.", double(e.x));
+                    break;
                 default: break;
             }
             ++delivered;
@@ -599,7 +605,38 @@ void Process::setBackgrounded(bool b) {
 }
 void Process::waitWhileBackgrounded() {
     std::unique_lock<std::mutex> lk(lifeMu_);
-    lifeCv_.wait(lk, [&] { return !backgrounded_.load() || !backgroundRequested_.load() || stopping() || gracefulStop_.load(); });
+    const auto over = [&] { return !backgrounded_.load() || !backgroundRequested_.load() || stopping() || gracefulStop_.load(); };
+    for (;;) {
+        lifeCv_.wait(lk, [&] { return over() || (pausedWork_ && pausedWork_->state == PausedWork::Waiting); });
+        if (over()) return;
+        const auto job = pausedWork_;
+        job->state = PausedWork::Running;
+        lk.unlock();
+        bool done = true;
+        try { job->work(); }
+        catch (const std::exception& e) { done = false; logf(LogLevel::Warning, "Paused: %s", e.what()); }
+        lk.lock();
+        job->state = done ? PausedWork::Done : PausedWork::Dropped;
+        lifeCv_.notify_all();
+    }
+}
+bool Process::whilePaused(std::function<void()> work, double timeout) {
+    std::lock_guard<std::mutex> one(pausedWorkMu_);
+    std::unique_lock<std::mutex> lk(lifeMu_);
+    const auto job = std::make_shared<PausedWork>();
+    job->work = std::move(work);
+    pausedWork_ = job;
+    lifeCv_.notify_all();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeout));
+    // What has begun is waited for: it uses what belongs to the caller.
+    while (job->state == PausedWork::Waiting) {
+        const bool leaving = !backgroundRequested_.load() || stopping() || gracefulStop_.load();
+        if (leaving || std::chrono::steady_clock::now() >= until) { job->state = PausedWork::Dropped; break; }
+        lifeCv_.wait_for(lk, std::chrono::milliseconds(50));
+    }
+    lifeCv_.wait(lk, [&] { return job->state != PausedWork::Running; });
+    pausedWork_ = nullptr;
+    return job->state == PausedWork::Done;
 }
 
 void Process::load() {

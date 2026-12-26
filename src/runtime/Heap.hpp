@@ -44,6 +44,12 @@ public:
     bool unmapRegion(uint32_t addr, uint32_t size);
     static constexpr uint32_t kMapZoneSize = 256u << 20;
 
+    // The live block that has `addr` in it.
+    bool block(uint32_t addr, uint32_t& start, uint32_t& size) const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return liveSpan(addr, start, size);
+    }
+
     struct Stats { uint64_t liveBytes = 0, liveBlocks = 0, committed = 0, badFrees = 0; };
     Stats stats() const;
 

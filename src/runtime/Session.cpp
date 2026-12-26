@@ -32,6 +32,7 @@ const char* kindName(SessionEvent::Kind k) {
         case SessionEvent::Kind::Background: return "background";
         case SessionEvent::Kind::Foreground: return "foreground";
         case SessionEvent::Kind::Speed: return "speed";
+        case SessionEvent::Kind::Number: return "number";
         case SessionEvent::Kind::ClockRead: return "clock";
         case SessionEvent::Kind::FileRead: return "fileread";
         case SessionEvent::Kind::RngSeed: return "rngseed";
@@ -508,6 +509,9 @@ std::string Session::format(const SessionEvent& e) {
         case SessionEvent::Kind::Speed:
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " speed %.4f", e.ms, e.swaps, e.hooks, e.x);
             return b;
+        case SessionEvent::Kind::Number:
+            std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " number %.9g", e.ms, e.swaps, e.hooks, double(e.x));
+            return b;
         case SessionEvent::Kind::ClockRead:
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " clock %s %" PRIu64,
                           e.ms, e.swaps, e.hooks, escapeToken(e.label).c_str(), e.value);
@@ -561,6 +565,7 @@ bool Session::parse(const std::string& line, SessionEvent& e) {
     if (kind == "background") { e.kind = SessionEvent::Kind::Background; return true; }
     if (kind == "foreground") { e.kind = SessionEvent::Kind::Foreground; return true; }
     if (kind == "speed") { e.kind = SessionEvent::Kind::Speed; return bool(in >> e.x) && e.x > 0; }
+    if (kind == "number") { e.kind = SessionEvent::Kind::Number; return bool(in >> e.x); }
     if (kind == "clock") {
         e.kind = SessionEvent::Kind::ClockRead;
         std::string tok;

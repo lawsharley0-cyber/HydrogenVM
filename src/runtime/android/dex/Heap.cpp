@@ -105,6 +105,21 @@ Arena::Arena(size_t byteLimit, ClassAssignable classAssignable, std::function<vo
       checkMonitorStop_(std::move(checkMonitorStop)), waitPump_(std::move(waitPump)) {}
 Arena::~Arena() = default;
 
+void Arena::eachNumber(const NumberVisit& visit) {
+    std::lock_guard lock(storage_->mutex);
+    for (size_t i = 0; i < storage_->objects.size(); ++i) {
+        Object& object = *storage_->objects[i];
+        if (object.type.size() != 2 || object.backing) continue;   // backed: it's in the game's memory
+        for (size_t at = 0; at < object.elements.size(); ++at) visit(uint32_t(i + 1), object.type[1], uint32_t(at), object.elements[at]);
+    }
+}
+void Arena::number(uint32_t reference, uint32_t index, const NumberVisit& visit) {
+    std::lock_guard lock(storage_->mutex);
+    if (!reference || reference > storage_->objects.size()) return;
+    Object& object = *storage_->objects[reference - 1];
+    if (object.type.size() == 2 && !object.backing && index < object.elements.size()) visit(reference, object.type[1], index, object.elements[index]);
+}
+
 uint32_t Arena::object(std::u16string type) {
     std::lock_guard lock(storage_->mutex);
     const auto charge = sizeof(Object) + type.size() * sizeof(char16_t);

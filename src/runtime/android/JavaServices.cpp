@@ -7,6 +7,7 @@
 // The answers describe an offline phone: no network, no SIM, one display the size of the
 // game's surface.
 #include "runtime/android/Jni.hpp"
+#include "runtime/NumberFinder.hpp"
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/audio/Audio.hpp"
@@ -262,6 +263,49 @@ JValue invokeProxy(Jni& j, Ctx& x, jobject self, const std::string& name, const 
     return rt == 'V' ? 0 : r;
 }
 
+// "Change a number": what the game keeps in its preferences. A place is named like "Library/shared_prefs/game.prefs/coins".
+void offerNumbers(Jni& j) {
+    const auto number = [](const std::pair<char, std::string>& v, bool& whole) -> std::optional<double> {
+        const std::string& s = v.second;
+        whole = s.find_first_not_of("-0123456789") == std::string::npos;
+        if (v.first == 'Z' || s.empty() || s.size() > 24 || std::isspace(uint8_t(s[0]))) return std::nullopt;
+        char* end = nullptr;
+        const double n = std::strtod(s.c_str(), &end);
+        if (*end) return std::nullopt;
+        if (v.first == 'F') whole = false;
+        return n;
+    };
+    const auto files = [&j] {
+        std::vector<std::shared_ptr<Prefs>> all;
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        for (const auto& [name, handle] : j.staticFields)
+            if (name.starts_with("hvm.prefs.")) if (auto pr = prefsOf(j, jobject(handle))) all.push_back(pr);
+        return all;
+    };
+    j.proc.numbers().add({"preferences", false,
+        [=](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+            for (const auto& pr : files()) for (const auto& [key, value] : pr->values) {
+                bool whole = false;
+                const auto v = number(value, whole);
+                if (v && wanted(*v, whole)) out.push_back({0, pr->file + "/" + key, *v, whole});
+            }
+        },
+        [=](Ctx& x, const NumberStore::Spot& spot, std::optional<double> to) -> std::optional<double> {
+            for (const auto& pr : files()) for (auto& [key, value] : pr->values) {
+                if (pr->file + "/" + key != spot.key) continue;
+                bool whole = false;
+                const auto v = number(value, whole);
+                if (!v || !to) return v;
+                char text[40];
+                std::snprintf(text, sizeof text, whole ? "%.0f" : "%.9g", *to);
+                value.second = text;
+                savePrefs(x.proc, *pr);
+                return to;
+            }
+            return std::nullopt;
+        }});
+}
+
 void registerJavaServices(Jni& j) {
     Process& p = j.proc;
     const Surface surf = surfaceFor(p);
@@ -274,6 +318,7 @@ void registerJavaServices(Jni& j) {
         {"TYPE", "user"}, {"HOST", "hydrogenvm"}, {"USER", "hvm"}, {"BOOTLOADER", "unknown"}, {"RADIO", "unknown"},
         {"FINGERPRINT", "hydrogen/hvm/hvm:4.4.4/KTU84P/1:user/release-keys"}};
     for (const auto& [k, v] : build) j.staticFields["android/os/Build." + k] = permanentString(j, v);
+    offerNumbers(j);
     int sdkInt = 19;
     {
         std::ifstream minIn(p.config().bundlePath + "/AndroidManifest.xml", std::ios::binary);

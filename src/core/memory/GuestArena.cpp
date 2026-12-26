@@ -384,6 +384,30 @@ void GuestArena::unmap(uint32_t addr, uint32_t size) {
     }
 }
 
+bool GuestArena::copyOut(uint32_t addr, void* dst, size_t bytes, uint8_t prot) const noexcept {
+    if (!bytes) return true;
+    const uint64_t end = uint64_t(addr) + bytes;
+    if (end > kArenaSize) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    for (uint64_t page = uint64_t(addr) >> kGuestPageShift; page <= (end - 1) >> kGuestPageShift; ++page) {
+        if ((prot_[page] & prot) != prot) return false;
+    }
+    std::memcpy(dst, base_ + uint64_t(addr), bytes);
+    return true;
+}
+uint64_t GuestArena::nextWritable(uint64_t from, uint32_t limit, const std::function<void(uint32_t, const uint8_t*, uint32_t, uint32_t)>& look) const {
+    constexpr uint8_t kBoth = kProtRead | kProtWrite;
+    const auto open = [&](uint64_t page) { return (prot_[page] & kBoth) == kBoth; };
+    std::lock_guard<std::mutex> lk(mu_);
+    uint64_t page = from >> kGuestPageShift;
+    while (page < kGuestPageCount && !open(page)) ++page;
+    if (page == kGuestPageCount) return kArenaSize;
+    const uint64_t first = page, most = std::max<uint64_t>(1, limit >> kGuestPageShift);
+    while (page < kGuestPageCount && page - first < most && open(page)) ++page;
+    const uint32_t addr = uint32_t(first << kGuestPageShift);
+    look(addr, base_ + addr, uint32_t((page - first) << kGuestPageShift), page < kGuestPageCount && open(page) ? 7 : 0);
+    return page << kGuestPageShift;
+}
 bool GuestArena::copyInWritable(uint32_t addr, const void* src, size_t bytes, uint32_t& fault) noexcept {
     fault = addr;
     if (bytes > kArenaSize || uint64_t(addr) + bytes > kArenaSize) return false;

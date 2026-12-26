@@ -154,6 +154,14 @@ public:
         for (auto& p : it->second) if (T* t = dynamic_cast<T*>(p.get())) return t;
         return nullptr;
     }
+    // Every object that has such a piece. Nothing keeps them alive: only while the game's threads stand still.
+    template <typename T> std::vector<std::pair<id, T*>> allHosts() {
+        std::vector<std::pair<id, T*>> all;
+        std::lock_guard<std::mutex> lk(hostMu_);
+        for (auto& [obj, pieces] : hostData_)
+            for (auto& p : pieces) if (T* t = dynamic_cast<T*>(p.get())) { all.emplace_back(obj, t); break; }
+        return all;
+    }
     // Attach `h`, replacing any existing piece of the same dynamic type.
     void setHost(id obj, std::unique_ptr<HostObject> h) {
         std::lock_guard<std::mutex> lk(hostMu_);

@@ -46,6 +46,7 @@ struct SessionEvent {
         Background,
         Foreground,
         Speed,          // slow motion or fast forward, in x
+        Number,         // the player changed one of the game's numbers to x. Where it was isn't recorded
         ClockRead,
         FileRead,
         RngSeed,
@@ -75,7 +76,7 @@ struct SessionEvent {
     }
 
     static bool isInputKind(Kind k) {
-        return k == Kind::Touch || k == Kind::Accel || k == Kind::Background || k == Kind::Foreground || k == Kind::Speed;
+        return k == Kind::Touch || k == Kind::Accel || k == Kind::Background || k == Kind::Foreground || k == Kind::Speed || k == Kind::Number;
     }
 };
 

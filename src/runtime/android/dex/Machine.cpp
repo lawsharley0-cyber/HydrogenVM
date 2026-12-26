@@ -470,6 +470,56 @@ Machine::Machine(std::shared_ptr<ClassPath> classPath, Scheduler scheduler, Host
 Machine::~Machine() = default;
 Heap& Machine::heap() { return state_->arena; }
 
+namespace {
+bool isNumberType(const std::u16string& type) { return type.size() == 1 && std::u16string_view(u"BCSIJFD").find(type[0]) != std::u16string_view::npos; }
+std::u16string digits(uint32_t v) {
+    const std::string s = std::to_string(v);
+    return {s.begin(), s.end()};
+}
+}
+
+// A field is named like "Lgame/Player;.coins", what is in an array like "[12]".
+void Machine::numbers(const NumberVisit& visit) {
+    State& s = *state_;
+    std::map<const BoundField*, std::pair<std::u16string, char16_t>> names;
+    {
+        std::lock_guard linking(s.linkMutex);
+        std::lock_guard data(s.dataMutex);
+        for (auto& [className, cls] : s.classes) for (auto& [symbol, field] : cls->fields) {
+            if (!isNumberType(symbol.second)) continue;
+            auto name = className + u"." + symbol.first;
+            if (field.isStatic) visit(0, name, symbol.second[0], field.initial);
+            else names.emplace(&field, std::pair{std::move(name), symbol.second[0]});
+        }
+        for (auto& [at, value] : s.instanceFields)
+            if (const auto n = names.find(at.second); n != names.end()) visit(at.first, n->second.first, n->second.second, value);
+    }
+    s.arena.eachNumber([&](uint32_t array, char16_t type, uint32_t index, Value& value) {
+        if (isNumberType({type})) visit(array, u"[" + digits(index) + u"]", type, value);
+    });
+}
+void Machine::number(uint32_t object, const std::u16string& name, const NumberVisit& visit) {
+    State& s = *state_;
+    if (name.starts_with(u"[")) {
+        uint32_t index = 0;
+        for (const char16_t c : name) if (c >= u'0' && c <= u'9') index = index * 10 + (c - u'0');
+        s.arena.number(object, index, [&](uint32_t, char16_t type, uint32_t, Value& value) { visit(object, name, type, value); });
+        return;
+    }
+    const size_t dot = name.rfind(u'.');
+    std::lock_guard linking(s.linkMutex);
+    std::lock_guard data(s.dataMutex);
+    const auto cls = dot == name.npos ? s.classes.end() : s.classes.find(std::u16string_view(name).substr(0, dot));
+    if (cls == s.classes.end()) return;
+    for (auto& [symbol, field] : cls->second->fields) {
+        if (symbol.first != std::u16string_view(name).substr(dot + 1) || !isNumberType(symbol.second) || field.isStatic != !object) continue;
+        if (field.isStatic) return visit(0, name, symbol.second[0], field.initial);
+        const auto value = s.instanceFields.find({object, &field});
+        if (value != s.instanceFields.end()) visit(object, name, symbol.second[0], value->second);
+        return;
+    }
+}
+
 bool Machine::hasMethod(std::u16string_view type, std::u16string_view name,
                         std::u16string_view signature, bool isStatic) {
     const auto* method = localMethod(state_->link(type), {std::u16string(name), std::u16string(signature)});
