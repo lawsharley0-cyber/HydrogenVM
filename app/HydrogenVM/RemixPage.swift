@@ -12,7 +12,7 @@ struct RemixPage: View {
 
     init(model: MuseumModel) {
         self.model = model
-        _chosen = State(initialValue: model.remix ?? .first(for: model.museum))
+        _chosen = State(initialValue: (model.remix ?? .first(for: model.museum)).from(MuseumModel.others(than: model.app).map(\.info.bundleIdentifier)))
     }
 
     private var wanted: Remix { chosen.fitting(model.museum) }

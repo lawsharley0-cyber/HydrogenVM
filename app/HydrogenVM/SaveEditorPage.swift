@@ -85,36 +85,40 @@ final class SaveEditorModel {
 
     func set(_ one: SaveValues.Found, to new: ValueFile.Value) {
         guard !isBusy, new != one.value.value else { return }
-        let id = one.value.id, url = one.file.url, type = url.pathExtension, key = one.id, old = one.value.value
+        let id = one.value.id, url = one.file.url, type = url.pathExtension, key = one.id
         write { backUp in
             let store = SaveFileStore(url: url), changed = try SaveValues.changed(store.load(), type: type, id: id, to: new)
             try backUp()
-            try store.save(changed)
-        } then: { [self] in
-            let first = before[key] ?? old
+            try store.save(changed.data)
+            return changed
+        } then: { [self] changed in
+            let first = before[key] ?? changed.was
             before[key] = first == new ? nil : first
+            // With another name, everything that belongs to it is found under that.
+            let keys = Dictionary(uniqueKeysWithValues: changed.renamed.map { (SaveValues.Found.id(url, $0.key), SaveValues.Found.id(url, $0.value)) })
+            if !keys.isEmpty { before = Dictionary(before.map { (keys[$0.key] ?? $0.key, $0.value) }) { one, _ in one } }
         }
     }
 
     /// `work` gets what makes a backup of the save as it was, before the first change on this page.
-    private func write(_ work: @escaping @Sendable (_ backUp: () throws -> Void) throws -> Void, then done: @escaping @MainActor () -> Void) {
+    private func write<Made: Sendable>(_ work: @escaping @Sendable (_ backUp: () throws -> Void) throws -> Made, then done: @escaping @MainActor (Made) -> Void) {
         guard !isBusy else { return }
         isBusy = true
         let save = save, isFirst = !backedUp
-        SaveSnapshotStore.inTurn({ () -> (failure: String?, backedUp: Bool) in
-            var made = false
+        SaveSnapshotStore.inTurn({ () -> (made: Made?, failure: String, backedUp: Bool) in
+            var isKept = false
             do {
-                try work {
+                let made = try work {
                     guard isFirst else { return }
                     try SaveBackup.create(of: save, label: "Before editing")
-                    made = true
+                    isKept = true
                 }
-                return (nil, made)
-            } catch { return (error.localizedDescription, made) }
+                return (made, "", isKept)
+            } catch { return (nil, error.localizedDescription, isKept) }
         }, then: { [self] answer in
             isBusy = false
             if answer.backedUp { backedUp = true }
-            if let failure = answer.failure { problem = Problem(title: "That didn't work", text: failure) } else { done() }
+            if let made = answer.made { done(made) } else { problem = Problem(title: "That didn't work", text: answer.failure) }
             LibraryStore.shared.savesChanged += 1
             BackupFolder.shared.run()
             Task { await load() }
@@ -156,7 +160,7 @@ final class SaveEditorModel {
         write { backUp in
             let files = try hunt.changing(to: number, home: home)
             try backUp()
-            for (url, old, new) in files {
+            try SaveHunt.write(files) { url, old, new in
                 let store = SaveFileStore(url: url)
                 guard try store.load() == old else { throw SaveValues.Failure.gone }
                 try store.save(new)

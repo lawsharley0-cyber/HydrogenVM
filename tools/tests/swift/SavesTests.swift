@@ -198,15 +198,18 @@ struct SavesTests {
     static func lastSaved() throws {
         let now = Date(), home = game("times").home
         func shown() -> String? { SaveCatalog.savedText(SaveCatalog.lastSaved(in: SaveCatalog.scan(home: home), now: now), now: now) }
+        func hasSave() -> Bool { SaveCatalog.hasSave(in: SaveCatalog.scan(home: home)) }
         check(shown() == nil, "a game that never saved says nothing")
         try put("x", home.appendingPathComponent("Library/hvm-keychain.plist"), age: 1)
-        check(shown() == nil, "nor one that only has the emulator's own files")
+        check(shown() == nil && !hasSave(), "nor one that only has the emulator's own files")
+        // From a phone whose clock was ahead: nothing to say about when, but a save.
+        try put("x", home.appendingPathComponent("Documents/future.sav"), age: -86_400)
+        check(shown() == nil && hasSave(), "a save of tomorrow is one")
         try put("x", home.appendingPathComponent("Documents/a.sav"), age: 3 * 86_400 + 5)
         check(shown() == "Saved 3 days ago", "the time of a save")
         try put("x", home.appendingPathComponent("Library/Preferences/p.plist"), age: 125)
         check(shown() == "Saved 2 minutes ago", "the newest counts, also if it is a setting")
         try put("x", home.appendingPathComponent("Library/Caches/c.dat"), age: 1)
-        try put("x", home.appendingPathComponent("Documents/future.sav"), age: -86_400)
         check(shown() == "Saved 2 minutes ago", "caches don't count, and a date in the future says nothing")
         let words: [(TimeInterval, String)] = [(-30, "just now"), (59, "just now"), (60, "1 minute ago"), (3599, "59 minutes ago"), (3600, "1 hour ago"), (86_399, "23 hours ago"),
             (86_400, "1 day ago"), (29 * 86_400, "29 days ago"), (30 * 86_400, "1 month ago"), (364 * 86_400, "12 months ago"), (366 * 86_400, "1 year ago"), (800 * 86_400, "2 years ago")]

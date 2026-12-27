@@ -91,20 +91,31 @@ struct GlassBar<Leading: View, Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        ZStack {
+        BarLayout {
+            HStack(spacing: 8) { leading }
             Text(title).font(.old(20, .bold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.6), radius: 0, x: 0, y: -1)
                 .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 8) {
-                leading
-                Spacer(minLength: 0)
-                trailing
-            }
+            HStack(spacing: 8) { trailing }
         }
         .padding(.horizontal, 8).frame(height: 44)
         .background { Gloss.shine(GlossBars.nightShades) }
         .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.75)).frame(height: 1) }
         .background(GlossBars.nightShades[0], ignoresSafeAreaEdges: .top)
+    }
+}
+
+/// The name of a page is in the middle where it fits there, and else as near to it as the buttons let it be.
+private struct BarLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { CGSize(width: proposal.width ?? 320, height: 44) }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let start = subviews[0].sizeThatFits(.unspecified).width, end = subviews[2].sizeThatFits(.unspecified).width
+        let from = bounds.minX + (start > 0 ? start + 8 : 0), to = bounds.maxX - (end > 0 ? end + 8 : 0), room = ProposedViewSize(width: max(to - from, 0), height: 44)
+        let width = min(subviews[1].sizeThatFits(room).width, max(to - from, 0))
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: max(min(bounds.midX - width / 2, to - width), from), y: bounds.midY), anchor: .leading, proposal: room)
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
     }
 }
 

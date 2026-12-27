@@ -31,6 +31,8 @@ import Foundation
         try lists()
         try archives()
         try inside()
+        odd()
+        empty()
         damaged()
         print("values: \(checks) checks passed")
     }
@@ -66,6 +68,8 @@ import Foundation
             check(new.flatMap { SaveCompressionFormat.decompress($0) }.map { text($0.0) == save.replacing("350", with: "1") && $0.1 == format } == true, "packed, and packed again")
         }
         check(SaveCompressionFormat.decompress(SaveCompressionFormat.compress(Data(count: 1 << 20), format: .gzip)!, most: 1000) == nil, "nothing that never ends")
+        let thousand = SaveCompressionFormat.compress(Data(count: 1000), format: .zlib)!
+        check(SaveCompressionFormat.decompress(thousand, most: 999) == nil && SaveCompressionFormat.decompress(thousand, most: 1000)?.0.count == 1000, "not one byte more than asked for")
     }
 
     static func xml() {
@@ -205,6 +209,41 @@ import Foundation
         var again = data
         for coins in 1...300 { again = changed(ValueFile(again), "coins", .whole(Int64(coins * 1000))) ?? Data() }
         check(try read(again)?["coins"] as? Int == 300_000 && read(again)?["lives"] as? Int == 7, "three hundred times")
+        // The sword in the chest is the one in the hand, for the game too.
+        let sword: NSDictionary = ["damage": 5], both = ValueFile(try NSKeyedArchiver.archivedData(withRootObject: ["chest": sword, "hand": sword] as NSDictionary, requiringSecureCoding: false))
+        let sharper = try read(changed(both, "hand/damage", .whole(9)))
+        check((sharper?["chest"] as? NSDictionary)?["damage"] as? Int == 9 && (sharper?["hand"] as? NSDictionary)?["damage"] as? Int == 9, "one thing under two names stays one: \(said(both))")
+    }
+
+    /// Binary property lists that Apple's writer doesn't make. `more`: so many objects that lie where the last one does.
+    static func odd() {
+        func list(_ objects: [[UInt8]], more: Int = 0) -> Data {
+            var out = Array("bplist00".utf8), places: [Int] = []
+            for one in objects { places.append(out.count); out += one }
+            let table = out.count
+            for place in places + Array(repeating: places.last!, count: more) { out += [UInt8(place >> 8), UInt8(place & 255)] }
+            func eight(_ number: Int) -> [UInt8] { (0..<8).reversed().map { UInt8(number >> ($0 * 8) & 255) } }
+            return Data(out + [0, 0, 0, 0, 0, 0, 2, 1] + eight(places.count + more) + eight(0) + eight(table))
+        }
+        func text(_ text: String) -> [UInt8] { [0x50 | UInt8(text.utf8.count)] + Array(text.utf8) }
+        // Two players who both begin with the same five coins: some tools write equal dictionaries once.
+        let two = ValueFile(list([[0xD3, 1, 2, 6, 3, 3, 5], text("ann"), text("bo"), [0xD1, 4, 5], text("coins"), [0x10, 5], text("x")]))
+        check(said(two) == ["ann/coins=5", "bo/coins=5", "x=5"], "one dictionary under two names: \(said(two))")
+        check(changed(two, "ann/coins", .whole(7)) == nil, "what would change the other one as well is left alone")
+        check(said(changed(two, "x", .whole(7)).flatMap { ValueFile($0) }) == ["ann/coins=5", "bo/coins=5", "x=7"], "everything else can change")
+        // Damaged: two hundred lists that all lie in the same place, so that reading takes far more room than the file has.
+        let long: [UInt8] = [0xAF, 0x11, 0x10, 0] + [UInt8](repeating: 2, count: 4096)
+        check(said(ValueFile(list([[0xD1, 1, 2], text("a"), [0x10, 5], long]))) == ["a=5"], "a long list")
+        check(ValueFile(list([[0xD1, 1, 2], text("a"), [0x10, 5], long], more: 200)) == nil, "the same place over and over")
+        check(ValueFile(list([[0xD1, 1, 2], text("a"), [0x10, 5], [0x4F, 0x11, 0x10, 0] + [UInt8](repeating: 2, count: 4096)], more: 200)) == nil, "bytes, too")
+    }
+
+    /// Words that are no values, behind a lot of nothing.
+    static func empty() {
+        check(said(open("\u{FEFF}  (X=1,Y=2)")) == ["X=1", "Y=2"], "round brackets around all of it, behind a mark: \(said(open("\u{FEFF}  (X=1,Y=2)")))")
+        let start = Date()
+        check(said(open(String(repeating: " ", count: 400_000) + String(repeating: "a\n", count: 4000) + "x=5")) == ["x=5"], "a long way to the first value")
+        check(Date().timeIntervalSince(start) < 5, "and it is no walk back to the start for every word: \(Date().timeIntervalSince(start)) s")
     }
 
     /// One file in another.
@@ -249,9 +288,13 @@ import Foundation
                     }
                     bad = Data(bad)
                 }
-                guard let file = ValueFile(bad, type: type), let entry = file.entries.randomElement(using: &random) else { continue }
+                guard let file = ValueFile(bad, type: type), let index = file.entries.indices.randomElement(using: &random) else { continue }
+                let entry = file.entries[index]
                 let value: Value = switch entry.value { case .whole: .whole(9); case .broken: .broken(9.5); case .flag(let isOn): .flag(!isOn); case .text: .text("new") }
-                if let made = try? file.changing([(entry, value)]) { check(ValueFile(made, type: type)?.entries.contains { $0.value == value || $0.value.number == value.number } == true, "what is written can be read: \(type) \(bad.base64EncodedString())") }
+                if let made = try? file.changing([(entry, value)]) {
+                    let now = ValueFile(made, type: type)?.entries[index].value
+                    check(now == value || (now?.number != nil && now?.number == value.number), "what is written can be read: \(type) \(now?.text ?? "nothing") \(bad.base64EncodedString())")
+                }
             }
         }
     }

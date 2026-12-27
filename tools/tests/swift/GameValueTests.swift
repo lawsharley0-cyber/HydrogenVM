@@ -29,6 +29,7 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         names()
         try save()
         try hunt()
+        together()
         try rules()
         try mod()
         print("rules: \(checks) checks passed")
@@ -60,6 +61,10 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(noise.filter { !$0.isNoise }.map(\.entry.name) == ["unity.player_session_count", "Fbar", "coins", "Night"], "what no player looks for: \(noise.filter { !$0.isNoise }.map(\.id))")
         let twice = GameValue.all(in: ValueFile(Data(#"{"a":{"coins":1},"a":{"coins":2}}"#.utf8))!, kinds: ValueKind.saved)
         check(Set(twice.map(\.id)).count == 2, "each has a name of its own: \(twice.map(\.id))")
+        // Names with the signs in them that the ids are made with.
+        let signs = Data(#"{"a/b":1,"a":{"b":2},"a/b#2":3,"a\\":{"b":4},"a\\/b":5,"c":6,"c":7,"c, 2":8,"c, 2#2":9}"#.utf8), all = ValueFile(signs).map { GameValue.all(in: $0, kinds: ValueKind.saved) } ?? []
+        check(all.count == 9 && Set(all.map(\.id)).count == 9, "also those with a / or a # in them: \(all.map(\.id))")
+        for one in all { check((try? SaveValues.changed(signs, type: "json", id: one.id, to: .whole(77)))?.was == one.value, "and it is that one which changes: \(one.id)") }
         check(ValueFile.Value.whole(1_234_567).shown == "1,234,567" && ValueFile.Value.broken(2.5).shown == "2.5" && ValueFile.Value.flag(true).shown == "On", "as a person writes it")
         check(ValueFile.Value.whole(1).typed("1,000 ") == .whole(1000) && ValueFile.Value.whole(1).typed("2.5") == nil && ValueFile.Value.broken(1).typed("2.5") == .broken(2.5) && ValueFile.Value.broken(1).typed("x") == nil && ValueFile.Value.text("a").typed("1, 2") == .text("1, 2"), "what is typed")
     }
@@ -70,14 +75,23 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         try put(#"{"level": 4, "name": "Ann", "coins": 77}"#, "Documents/slot1.json", in: home)
         try put(Data([1, 0, 0, 0, 0x5E, 1, 0, 0, 7]), "Documents/world.dat", in: home)
         try put("coins=1", "Library/Cookies/x.txt", in: home)
+        try put("- c: 5", "Documents/localytics/u_1.yml", in: home)
+        try put("a=1", "Library/Caches/sdcard/.FlurryAgent.1", in: home)
+        try put("a=1", "Documents/FlurrySession.txt", in: home)
         try put(list(["coins": 1]), "Library/Preferences/com.apple.x.plist", in: home)
         let all = SaveValues.read(home: home)
         check(Set(all.files.map(\.name)) == ["com.example.game.plist", "slot1.json"] && all.unread.map(\.lastPathComponent) == ["world.dat"], "the files: \(all.files.map(\.name)) \(all.unread)")
         check(all.likely.map { $0.value.title + "=" + $0.value.value.shown } == ["Coins=350", "Coins=77", "Gems=12", "Lives=3", "Level=4", "Score=9,000"], "what a player came for: \(all.likely.map { $0.value.title + "=" + $0.value.value.shown })")
         let file = all.files.first { $0.name == "slot1.json" }!, coins = file.values.first { $0.title == "Coins" }!
-        check(try SaveValues.changed(Data(contentsOf: file.url), type: "json", id: coins.id, to: .whole(9999)) == Data(#"{"level": 4, "name": "Ann", "coins": 9999}"#.utf8), "changed")
+        check(try SaveValues.changed(Data(contentsOf: file.url), type: "json", id: coins.id, to: .whole(9999)).data == Data(#"{"level": 4, "name": "Ann", "coins": 9999}"#.utf8), "changed")
         // The game wrote it again since.
-        check(try SaveValues.changed(Data(#"{"new":1,"coins": 80}"#.utf8), type: "json", id: coins.id, to: .whole(9999)) == Data(#"{"new":1,"coins": 9999}"#.utf8), "what the file has now counts")
+        let since = try SaveValues.changed(Data(#"{"new":1,"coins": 80}"#.utf8), type: "json", id: coins.id, to: .whole(9999))
+        check(since.data == Data(#"{"new":1,"coins": 9999}"#.utf8) && since.was == .whole(80) && coins.value == .whole(77), "what the file has now counts, also for the way back")
+        // Everything that is Ann's is called otherwise with her name, and the second Ann is the first one then.
+        let players = Data(#"{"players":[{"name":"Ann","coins":5},{"name":"Ann","coins":7}],"coins":1}"#.utf8)
+        let renamed = try SaveValues.changed(players, type: "json", id: "players/Ann/name", to: .text("Bo")).renamed
+        check(renamed == ["players/Ann/name": "players/Bo/name", "players/Ann/coins": "players/Bo/coins", "players/Ann, 2/name": "players/Ann/name", "players/Ann, 2/coins": "players/Ann/coins"], "who is called otherwise: \(renamed)")
+        check(try SaveValues.changed(players, type: "json", id: "players/Ann/coins", to: .whole(9)).renamed.isEmpty, "a number renames nobody")
         check(problem { _ = try SaveValues.changed(Data(#"{"new":1}"#.utf8), type: "json", id: coins.id, to: .whole(1)) }.contains("written this file again"), "and if it is gone, the player hears it")
         check(problem { _ = try SaveValues.changed(Data(contentsOf: file.url), type: "json", id: coins.id, to: .text("x")) }.contains("can't take"), "not anything goes")
         check(SaveValues.read(home: place.appendingPathComponent("none")).files.isEmpty, "no save yet")
@@ -113,6 +127,32 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         _ = try write(packed(80_000))
         let new = try there.narrowed(80_000, home: home).changing(to: 90_001, home: home)
         check(SaveCompressionFormat.decompress(new[0].new)?.0 == bytes(90_001, 0, 1), "in a packed file")
+        // One that says it is packed, and can't be unpacked.
+        check(problem { _ = try SaveHunt.start(420, in: write(Data([0x1F, 0x8B, 8, 0]) + bytes(420, 0, 1)), home: home) }.contains("isn't in this save"), "what looks like a number in packed bytes is none")
+        // "420" in "4200" is another number, whenever it is looked for.
+        func coins(_ text: String) throws -> [URL] { try write(Data("SAVE coins=\(text);".utf8)) }
+        let words = try SaveHunt.start(350, in: coins("350"), home: home)
+        _ = try coins("4200")
+        check(problem { _ = try words.narrowed(420, home: home) }.contains("isn't in this save"), "a part of a longer number isn't it")
+        _ = try coins("420")
+        let sure = try words.narrowed(420, home: home)
+        check(try sure.changing(to: 999, home: home).map(\.new) == [Data("SAVE coins=999;".utf8)], "a number in a text")
+        _ = try coins("4200")
+        check(problem { _ = try sure.changing(to: 999, home: home) }.contains("written this file again"), "nor when it is written")
+    }
+
+    /// A number that is in several files changes in all of them, or in none.
+    static func together() {
+        let names = ["a", "b", "c"], files = names.map { (file: URL(fileURLWithPath: "/" + $0), old: Data([1]), new: Data([2])) }
+        var disk = Dictionary(uniqueKeysWithValues: files.map { ($0.file, $0.old) })
+        func save(_ file: URL, _ old: Data, _ new: Data) throws {
+            guard disk[file] == old else { throw SaveValues.Failure.gone }
+            disk[file] = new
+        }
+        check(problem { try SaveHunt.write(files, with: save) } == "none" && disk.values.allSatisfy { $0 == Data([2]) }, "all of them")
+        for file in files { disk[file.file] = file.old }
+        disk[files[2].file] = Data([9])
+        check(problem { try SaveHunt.write(files, with: save) }.contains("written this file again") && files.map { disk[$0.file]! } == [Data([1]), Data([1]), Data([9])], "or none")
     }
 
     static let weapons = "name,damage,price,reload\nstring,int,int,float\nSword,5,100,0.5\nAxe,1,20,1.5\nStick,0,0,0\n"
@@ -146,6 +186,13 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(new(double, "res/weapons.csv/Damage") == ["15", "3", "-"], "three times, and nothing stays nothing: \(new(double, "res/weapons.csv/Damage"))")
         check(new(double, "res/weapons.csv/Reload") == ["0.25", "0.75", "-"] && new(double, "res/weapons.csv/Price") == ["1", "1", "-"], "a little is still something: \(new(double, "res/weapons.csv/Price"))")
         check(new(double, "enemies.json/Drop chance") == ["1.0"] && new(double, "enemies.json/Crit percent") == ["100"] && new(double, "enemies.json/Hp") == ["100", "-2"], "never more than certain")
+        func luck(_ name: String, _ values: String, _ factor: Double) -> [String] {
+            let items = values.split(separator: ",").map { "{\"\(name)\":\($0)}" }.joined(separator: ",")
+            let family = GameRules.families(in: ValueFile(Data("[\(items)]".utf8))!, path: "x.json")[0]
+            return family.values.map { Tweaks(kinds: ["chance": .times(factor)]).new($0, in: family)?.text ?? "-" }
+        }
+        check(luck("critPercent", "1", 2) == ["2"] && luck("critPercent", "1", 500) == ["100"] && luck("dropChance", "0.5,1.0", 4) == ["1.0", "-"] && luck("dropChance", "1", 4) == ["-"], "one percent isn't certain, but a chance of 1 is: \(luck("critPercent", "1", 2))")
+        check(luck("dropChance", "1,5,80", 4) == ["4", "20", "100"] && luck("dropChance", "50,1000", 4) == ["200", "4000"], "what the others are says what it is counted in: \(luck("dropChance", "1,5,80", 4)) \(luck("dropChance", "50,1000", 4))")
         check(new(Tweaks(kinds: ["damage": .times(1e12)]), "res/weapons.csv/Damage") == ["2147483647", "2147483647", "-"], "what a game can count")
         let mixed = Tweaks(kinds: ["health": .random, "price": .random], seed: 7)
         check(new(mixed, "res/weapons.csv/Price") == new(mixed, "res/weapons.csv/Price") && new(mixed, "res/weapons.csv/Price") != new(Tweaks(kinds: mixed.kinds, seed: 8), "res/weapons.csv/Price"), "mixed up: the same again, or anew")
@@ -162,7 +209,7 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
 
     static func mod() throws {
         let (bundle, store) = try game(), rules = GameRules.read(bundle), maker = TweakMaker(store: store)
-        check(maker.tweaks == nil, "none at first")
+        check(maker.tweaks == nil && !maker.isOutdated, "none at first")
         let wanted = Tweaks(kinds: ["damage": .times(3)], single: ["enemies.json": [rules.families.first { $0.title == "Hp" }!.values[0].id: .whole(1)]])
         try maker.make(wanted, rules: rules)
         check(maker.tweaks == wanted && store.mods.count == 1 && store.mods[0].isOn && store.mods[0].files == 2 && store.mods[0].info.name == "Tweaks: Damage ×3, 1 more change", "a mod, and on: \(store.mods)")
@@ -176,10 +223,10 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(problem { try maker.make(wanted, rules: rules, goOn: { false }) } != "none" && maker.tweaks?.kinds == ["damage": .times(2)], "stopped: the old one stays")
         // An update of the game
         try put(list(["CFBundleShortVersionString": "2.0", "CFBundleExecutable": "Game"]), "Info.plist", in: bundle)
-        check(problem { try store.rebuild() }.contains("earlier version"), "after an update it has to be made again: \(problem { try store.rebuild() })")
+        check(maker.isOutdated && problem { try store.rebuild() }.contains("earlier version"), "after an update it has to be made again: \(problem { try store.rebuild() })")
         try put(weapons.replacing("Sword,5", with: "Sword,8"), "res/weapons.csv", in: bundle)
         try maker.make(Tweaks(kinds: ["damage": .times(2)]), rules: GameRules.read(bundle))
-        check(text(store.package(store.mods[0]).appendingPathComponent("res/weapons.csv")).contains("Sword,16"), "from what the game has now")
+        check(!maker.isOutdated && text(store.package(store.mods[0]).appendingPathComponent("res/weapons.csv")).contains("Sword,16"), "from what the game has now")
         try maker.make(Tweaks(), rules: rules)
         check(store.mods.isEmpty, "and off again")
     }

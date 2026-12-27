@@ -48,7 +48,17 @@ struct GameRules: Sendable {
         let title: String
         let kind: ValueKind
         let values: [GameValue]
+        /// What means "always" for a chance: 1 where all of them are fractions, 100 for percent, and nil for one in thousands.
+        let certain: Double?
         var id: String { file + "/" + title }
+
+        init(file: String, title: String, kind: ValueKind, values: [GameValue]) {
+            (self.file, self.title, self.kind, self.values) = (file, title, kind, values)
+            // A 1 among larger ones is one percent, and so is a whole one that says so: "critPercent": 1.
+            var most = values.reduce(0) { max($0, abs($1.value.number ?? 0)) }
+            if most == 1, !Set(ValueName.words(title)).isDisjoint(with: ["percent", "percentage", "pct"]), values.allSatisfy({ if case .whole = $0.value { true } else { false } }) { most = 100 }
+            certain = most <= 1 ? 1 : most <= 100 ? 100 : nil
+        }
     }
     /// The families that changes of a kind reach, by kind.
     var families: [Family] = []
@@ -134,7 +144,7 @@ extension Tweaks {
         }
         var new = old * factor
         // More than certain is nothing a game is ready for.
-        if family.kind == .chance { new = abs(old) <= 1 ? min(max(new, -1), 1) : abs(old) <= 100 ? min(max(new, -100), 100) : new }
+        if family.kind == .chance, let certain = family.certain { new = min(max(new, -certain), certain) }
         guard new.isFinite else { return nil }
         if case .whole = value.value {
             // Half of 1 is still something. And many games count with 32 bits.
@@ -155,7 +165,10 @@ private func autoreleasepool(_ work: () -> Void) { work() }   // the tests also 
 struct TweakMaker: Sendable {
     let store: ModStore
 
-    var tweaks: Tweaks? { store.mods.first { $0.tweaks != nil }?.tweaks }
+    private var mod: Mod? { store.mods.first { $0.tweaks != nil } }
+    var tweaks: Tweaks? { mod?.tweaks }
+    /// The game was updated since: the same wish has to be made again.
+    var isOutdated: Bool { mod.map { $0.madeWith != GameFolder.version(of: store.bundle) } ?? false }
 
     enum Failure: LocalizedError {
         case nothing

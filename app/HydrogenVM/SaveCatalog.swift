@@ -87,6 +87,9 @@ extension SaveCatalog {
         entries.filter { $0.group != .secure }.compactMap(\.item.modified).filter { $0 <= now.addingTimeInterval(60) }.max()
     }
 
+    /// Whether the game has saved anything, whatever day that is from.
+    static func hasSave(in entries: [SaveEntry]) -> Bool { entries.contains { $0.group != .secure } }
+
     /// "Saved 2 minutes ago", for a game's page and the library.
     static func savedText(_ date: Date?, now: Date = Date()) -> String? {
         guard let date else { return nil }

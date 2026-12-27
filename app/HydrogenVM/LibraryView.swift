@@ -401,24 +401,25 @@ struct LibraryView: View {
 @Observable
 final class SaveDates {
     private(set) var last: [InstalledApp.ID: Date] = [:]
-    /// Those that were looked at, and those in the play diary.
-    private var known: Set<InstalledApp.ID> = []
+    /// Those that were looked at and have no save, and those in the play diary.
+    private var unsaved: Set<InstalledApp.ID> = []
     private var played: Set<String> = []
 
     /// No save, and never played.
-    func isNew(_ app: InstalledApp) -> Bool { known.contains(app.id) && last[app.id] == nil && !played.contains(app.info.bundleIdentifier) }
+    func isNew(_ app: InstalledApp) -> Bool { unsaved.contains(app.id) && !played.contains(app.info.bundleIdentifier) }
 
     func look(at apps: [InstalledApp]) async {
         played = await Task.detached(priority: .utility) { Set(DiaryFile.usual.read().visits.map(\.game)) }.value
         for app in apps {
-            let date = await Task.detached(priority: .utility) { () -> Date? in
+            let (date, hasSave) = await Task.detached(priority: .utility) { () -> (Date?, Bool) in
                 // With mods on, the game has another save.
                 let homes = [app.save.home] + (app.modStore.moddedSave.map { [$0.home] } ?? [])
-                return homes.compactMap { SaveCatalog.lastSaved(in: SaveCatalog.scan(home: $0)) }.max()
+                let all = homes.flatMap { SaveCatalog.scan(home: $0) }
+                return (SaveCatalog.lastSaved(in: all), SaveCatalog.hasSave(in: all))
             }.value
             guard !Task.isCancelled else { return }
             if last[app.id] != date { last[app.id] = date }
-            if !known.contains(app.id) { known.insert(app.id) }
+            if unsaved.contains(app.id) == hasSave { if hasSave { unsaved.remove(app.id) } else { unsaved.insert(app.id) } }
         }
     }
 }

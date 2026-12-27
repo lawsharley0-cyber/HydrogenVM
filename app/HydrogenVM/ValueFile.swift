@@ -742,6 +742,7 @@ private struct Pairs {
             while open.count > max(depth, 1) { _ = ends.popLast(); let last = open.removeLast(); if !last.kids.isEmpty { open[open.count - 1].kids.append(last) } }
         }
         var isLineStart = true, sections = 0
+        let first = b[at...].firstIndex { !$0.isSpace }
         while at < b.count, found < Node.most {
             let c = b[at]
             if c == 10 || c == 13 { isLineStart = true; at += 1; continue }
@@ -758,7 +759,7 @@ private struct Pairs {
             }
             isLineStart = false
             // Round ones only behind a name, or in others: "Gravity=(X=0,Z=-520)". Anywhere else they are a call, or an aside.
-            let isRound = c == UInt8(ascii: "("), isFirst = found == 0 && open.count == 1 && !b[..<at].contains { !$0.isSpace }
+            let isRound = c == UInt8(ascii: "("), isFirst = at == first
             if c == UInt8(ascii: "{") || (isRound && (isFirst || ends.last == UInt8(ascii: ")"))) { open.append(Node()); ends.append(isRound ? UInt8(ascii: ")") : UInt8(ascii: "}")); at += 1; guard open.count < 60 else { return nil }; continue }
             if c == UInt8(ascii: "}") || (c == UInt8(ascii: ")") && ends.last == c) { if open.count > 1 + sections { close(to: open.count - 1, &open) }; at += 1; continue }
             guard let key = key() else { continue }
@@ -835,6 +836,9 @@ fileprivate struct BinaryList: Sendable {
     var top = 0
     /// Of an archive, the list that everything else counts in.
     private var archived: Int?
+    /// What two names lead to, as some tools write equal lists only once: a change under one name would change the other too.
+    /// Not in an archive: there it is one thing for the game as well, the sword in the chest and in the hand.
+    private var shared: Set<Int> = []
 
     init?(_ b: [UInt8]) {
         func number(_ at: Int, _ size: Int) -> Int? {
@@ -844,6 +848,9 @@ fileprivate struct BinaryList: Sendable {
         guard b.count >= 40, let count = number(b.count - 24, 8), let top = number(b.count - 16, 8), let table = number(b.count - 8, 8) else { return nil }
         let offsetSize = Int(b[b.count - 26]), refSize = Int(b[b.count - 25])
         guard count > 0, count <= b.count, top < count, offsetSize > 0, refSize > 0, table <= b.count - 32, count <= (b.count - 32 - table) / offsetSize else { return nil }
+        // Each object has its own bytes in the file, so that all of them together are never more than it has. Damaged ones can
+        // name the same place over and over.
+        var room = table
         objects.reserveCapacity(count)
         for index in 0..<count {
             guard let at = number(table + index * offsetSize, offsetSize), at < table else { return nil }
@@ -863,17 +870,33 @@ fileprivate struct BinaryList: Sendable {
             case 6: bytes = size * 2
             case 8: bytes = size + 1
             case 10, 11, 12, 13:
-                let refs = (0..<(kind == 13 ? size * 2 : size)).map { number(body + $0 * refSize, refSize) ?? count }
+                let slots = kind == 13 ? size * 2 : size
+                room -= slots * refSize + 1
+                guard room >= 0 else { return nil }
+                let refs = (0..<slots).map { number(body + $0 * refSize, refSize) ?? count }
                 guard refs.allSatisfy({ $0 < count }) else { return nil }
                 objects.append(.holder(kind: kind, refs: refs))
                 continue
             default: return nil
             }
-            guard body + bytes <= table else { return nil }
+            room -= body - at + bytes
+            guard body + bytes <= table, room >= 0 else { return nil }
             objects.append(.leaf(Array(b[at..<(body + bytes)])))
         }
         self.top = top
         if case .holder(13, _) = objects[top], self["$archiver", in: top] != nil, let list = self["$objects", in: top], case .holder(10, _) = objects[list] { archived = list }
+        if archived == nil { shared = sharedHolders() }
+    }
+    private func sharedHolders() -> Set<Int> {
+        func holders(in index: Int) -> [Int] {
+            guard case .holder(let kind, let refs) = objects[index] else { return [] }
+            return refs.dropFirst(kind == 13 ? refs.count / 2 : 0).filter { if case .holder = objects[$0] { true } else { false } }
+        }
+        var seen: Set = [top], open = [top], shared: Set<Int> = []
+        while let next = open.popLast() { for one in holders(in: next) { if seen.insert(one).inserted { open.append(one) } else { shared.insert(one) } } }
+        open = Array(shared)
+        while let next = open.popLast() { for one in holders(in: next) where shared.insert(one).inserted { open.append(one) } }
+        return shared
     }
 
     func written() -> [UInt8] {
@@ -993,7 +1016,7 @@ fileprivate struct BinaryList: Sendable {
     // MARK: Change
 
     mutating func put(_ new: New, at place: Place) throws {
-        guard case .object(let holder, let slot) = place, let old = object(holder, slot), case .leaf(let was) = objects[led(old)] else { throw ValueFile.Failure.cannotChange }
+        guard case .object(let holder, let slot) = place, !shared.contains(holder), let old = object(holder, slot), case .leaf(let was) = objects[led(old)] else { throw ValueFile.Failure.cannotChange }
         let leaf: [UInt8]
         switch new {
         case .data(let data, .data): leaf = Self.head(4, data.count) + data

@@ -51,7 +51,7 @@ enum SaveCompressionFormat: String {
         }
         // Unsupported concatenated members or custom trailing metadata must not
         // disappear when the editor recompresses only the first stream.
-        guard status == Z_STREAM_END, stream.avail_in == 0 else { return nil }
+        guard status == Z_STREAM_END, stream.avail_in == 0, out.count <= most else { return nil }
         return (out, fmt)
     }
 

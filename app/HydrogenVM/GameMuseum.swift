@@ -170,12 +170,14 @@ struct GameMuseum: Sendable {
             if min(find.width, find.height) >= 8 {
                 pictures.add(place, name, width: find.width, height: find.height, isWriting: isWriting(logical ?? find.name))
             }
-            for figure in find.figures { figures.add(place, figure, name) }
+            let isLetters = isWriting(logical ?? find.name)
+            for figure in find.figures { figures.add(place, figure, name, isWriting: isLetters || isWriting(figure.name)) }
         }
         for list in texts {
             for sheet in SpriteSheet.read(list.data, kind: list.kind) {
                 guard let picture = Self.picture(of: sheet, list: list.path, among: sheets) else { continue }
-                for figure in sheet.figures { figures.add(picture.place, figure, .file(picture.path), isWriting: letters.contains(stem(picture.path))) }
+                let isLetters = isWriting(picture.path)
+                for figure in sheet.figures { figures.add(picture.place, figure, .file(picture.path), isWriting: isLetters || isWriting(figure.name)) }
             }
         }
         museum.exhibits = [.picture: pictures.exhibits(.picture), .figure: figures.exhibits(.figure), .sound: sounds.exhibits(.sound), .song: songs.exhibits(.song)]

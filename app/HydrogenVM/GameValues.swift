@@ -88,7 +88,10 @@ enum ValueName {
 
 /// One value of a game, ready to be shown.
 struct GameValue: Identifiable, Hashable, Sendable {
+    /// The names on the way to it. What a player renames has another one afterwards: `SaveValues.Change.renamed`.
     let id: String
+    /// Among all of the file's entries.
+    let index: Int
     let entry: ValueFile.Entry
     /// "Player coins"
     let title: String
@@ -103,10 +106,10 @@ struct GameValue: Identifiable, Hashable, Sendable {
     /// Everything in a file that a player may change, among `kinds`. What says whether something was bought is left out.
     static func all(in file: ValueFile, kinds: [ValueKind]) -> [GameValue] {
         var seen: [String: Int] = [:]
-        return file.entries.compactMap { entry in
+        return file.entries.enumerated().compactMap { index, entry in
             let path = entry.path + [entry.name], names = path.map(ValueName.words)
-            // The same way twice: the second one counts as that.
-            let way = path.joined(separator: "/"), times = seen[way, default: 0] + 1
+            // The same way twice: the second one counts as that. A "/" or a "#" in a name isn't one of those between them.
+            let way = path.map { $0.replacing("\\", with: "\\\\").replacing("/", with: "\\/").replacing("#", with: "\\#") }.joined(separator: "/"), times = seen[way, default: 0] + 1
             seen[way] = times
             guard !isPurchase(names) else { return nil }
             let own = names.last ?? [], around = names.dropLast().last, isPlace = own.allSatisfy { $0.allSatisfy(\.isNumber) }, isNoise = isNoise(path, names, entry.value)
@@ -115,7 +118,7 @@ struct GameValue: Identifiable, Hashable, Sendable {
             let kind = isNoise || entry.value.isWords ? nil : ValueKind.about(own, among: kinds) ?? (isPlace || isValue ? around.flatMap { ValueKind.about($0, among: kinds) } : nil)
             let title = isValue ? ValueName.title(entry.path.last!) : isPlace ? [entry.path.last.map(ValueName.title), entry.name].compactMap { $0 }.joined(separator: " ") : ValueName.title(entry.name)
             let place = (isPlace || isValue ? entry.path.dropLast() : entry.path[...]).map(ValueName.title)
-            return GameValue(id: times > 1 ? "\(way)#\(times)" : way, entry: entry, title: title, place: place.joined(separator: ", "), kind: kind, isNoise: isNoise)
+            return GameValue(id: times > 1 ? "\(way)#\(times)" : way, index: index, entry: entry, title: title, place: place.joined(separator: ", "), kind: kind, isNoise: isNoise)
         }
     }
 

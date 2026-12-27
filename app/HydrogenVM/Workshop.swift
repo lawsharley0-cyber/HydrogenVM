@@ -54,6 +54,13 @@ struct Remix: Codable, Equatable, Sendable {
 
     /// Where the page begins. Moonlight says best what a remix is, but not to a game that only has sounds.
     static func first(for museum: GameMuseum?) -> Remix { Remix(look: museum?.hasPictures == true ? .night : nil) }
+    /// With what the library has now: a game that others gave something to can be the only one left.
+    func from(_ others: [String]) -> Remix {
+        var new = self
+        if case .games(let ids) = source { new.source = .games(ids.filter(others.contains)) }
+        if others.isEmpty { new.source = .thisGame }
+        return new
+    }
     /// Without what this game has nothing of.
     func fitting(_ museum: GameMuseum?) -> Remix {
         let isOwn = source == .thisGame

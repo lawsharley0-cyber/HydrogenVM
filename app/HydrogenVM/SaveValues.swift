@@ -21,7 +21,8 @@ struct SaveValues: Sendable {
 
     struct Found: Identifiable, Sendable {
         let file: File, value: GameValue
-        var id: String { file.url.path + "\u{1F}" + value.id }
+        var id: String { Self.id(file.url, value.id) }
+        static func id(_ file: URL, _ value: String) -> String { file.path + "\u{1F}" + value }
     }
     /// What a player most likely came for: the money first, and large numbers before small ones.
     var likely: [Found] {
@@ -42,6 +43,7 @@ struct SaveValues: Sendable {
             let url = entry.item.url, places = entry.folder.split(separator: "/")
             // Of Safari's part in the game, of its last screen, and of advertising.
             if places.contains(where: { ["Cookies", "WebKit", "Saved Application State", "SplashBoard", "HTTPStorages"].contains(String($0)) }) || url.lastPathComponent.hasPrefix("com.apple") { continue }
+            if (places.map(String.init) + [url.lastPathComponent]).contains(where: { name in ["localytics", "flurry", "crashlytics", "chartboost", "tapjoy", "mixpanel", "burstly"].contains { name.localizedCaseInsensitiveContains($0) } }) { continue }
             let size = entry.item.size
             guard size > 1, size <= Self.largest, let data = try? Data(contentsOf: url) else { continue }
             guard let values = values(data, type: url.pathExtension) else {
@@ -67,10 +69,25 @@ struct SaveValues: Sendable {
         }
     }
 
+    struct Change: Sendable {
+        let data: Data
+        /// What stood there, which can be something else than the page showed.
+        let was: ValueFile.Value
+        /// Who is called otherwise now: with "Ann" for "Bo", everything that is Ann's. By the id before.
+        let renamed: [String: String]
+    }
     /// The file's bytes with another value for `id`: what the file has now counts, not what was read when the page opened.
-    static func changed(_ data: Data, type: String, id: String, to value: ValueFile.Value) throws -> Data {
-        guard let file = ValueFile(data, type: type), let now = GameValue.all(in: file, kinds: ValueKind.saved).first(where: { $0.id == id }) else { throw Failure.gone }
-        do { return try file.changing([(now.entry, value)]) } catch { throw Failure.cannotChange }
+    static func changed(_ data: Data, type: String, id: String, to value: ValueFile.Value) throws -> Change {
+        guard let file = ValueFile(data, type: type) else { throw Failure.gone }
+        let all = GameValue.all(in: file, kinds: ValueKind.saved)
+        guard let now = all.first(where: { $0.id == id }) else { throw Failure.gone }
+        guard let new = try? file.changing([(now.entry, value)]) else { throw Failure.cannotChange }
+        var renamed: [String: String] = [:]
+        if let file = ValueFile(new, type: type) {
+            let after = Dictionary(uniqueKeysWithValues: GameValue.all(in: file, kinds: ValueKind.saved).map { ($0.index, $0.id) })
+            for one in all { if let id = after[one.index], id != one.id { renamed[one.id] = id } }
+        }
+        return Change(data: new, was: now.value, renamed: renamed)
     }
 }
 
@@ -94,6 +111,15 @@ struct SaveHunt: Codable, Equatable, Sendable {
             case .int16: return UInt16(exactly: number).map { raw($0.littleEndian) }
             case .text: return Array(String(number).utf8)
             }
+        }
+        /// Whether that is all of the number there: "350" in "13500" is another one.
+        func isWhole(at place: Int, count: Int, in all: UnsafeBufferPointer<UInt8>) -> Bool {
+            func isDigit(_ at: Int) -> Bool { all.indices.contains(at) && (48...57).contains(all[at]) }
+            return self != .text || (!isDigit(place - 1) && !isDigit(place + count))
+        }
+        /// Whether `bytes` stand there, and are all of the number.
+        func stands(_ bytes: [UInt8], at place: Int, in all: [UInt8]) -> Bool {
+            place >= 0 && place + bytes.count <= all.count && all[place..<(place + bytes.count)].elementsEqual(bytes) && all.withUnsafeBufferPointer { isWhole(at: place, count: bytes.count, in: $0) }
         }
     }
     struct Spot: Codable, Hashable, Sendable {
@@ -120,11 +146,12 @@ struct SaveHunt: Codable, Equatable, Sendable {
         }
     }
 
-    /// A packed file is searched as what is in it.
+    /// A packed file is searched as what is in it. nil also for one that can't be unpacked: whatever looks like a number in
+    /// there is chance, and a change to it would cost the save.
     private static func open(_ url: URL) -> (bytes: [UInt8], format: SaveCompressionFormat?)? {
         guard let data = try? Data(contentsOf: url), data.count <= SaveValues.largest else { return nil }
-        if let (inside, format) = SaveCompressionFormat.decompress(data, most: 32 << 20) { return ([UInt8](inside), format) }
-        return ([UInt8](data), nil)
+        guard SaveCompressionFormat.detect(data) != .none else { return ([UInt8](data), nil) }
+        return SaveCompressionFormat.decompress(data, most: 32 << 20).map { ([UInt8]($0.0), $0.1) }
     }
 
     /// The first number: every place that has it.
@@ -142,9 +169,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
                     let first = wanted[0], end = all.count - wanted.count
                     while at <= end {
                         guard all[at] == first, (1..<wanted.count).allSatisfy({ all[at + $0] == wanted[$0] }) else { at += 1; continue }
-                        // "350" in "13500" is another number.
-                        let isWhole = form != .text || ((at == 0 || !(48...57).contains(all[at - 1])) && (at == end || !(48...57).contains(all[at + wanted.count])))
-                        if isWhole {
+                        if form.isWhole(at: at, count: wanted.count, in: all) {
                             hunt.spots.append(Spot(file: path, at: at, fromEnd: false, form: form))
                             hunt.spots.append(Spot(file: path, at: all.count - at, fromEnd: true, form: form))
                             if hunt.spots.count > most * 2 { throw Trouble.tooCommon }
@@ -164,8 +189,8 @@ struct SaveHunt: Codable, Equatable, Sendable {
         var hunt = self
         let files = Dictionary(uniqueKeysWithValues: Set(spots.map(\.file)).map { ($0, Self.open(home.appendingPathComponent($0))?.bytes) })
         hunt.spots = spots.filter { spot in
-            guard let all = files[spot.file] ?? nil, let wanted = spot.form.bytes(number), let at = spot.place(in: all.count), at + wanted.count <= all.count else { return false }
-            return all[at..<(at + wanted.count)].elementsEqual(wanted)
+            guard let all = files[spot.file] ?? nil, let wanted = spot.form.bytes(number), let at = spot.place(in: all.count) else { return false }
+            return spot.form.stands(wanted, at: at, in: all)
         }
         guard !hunt.spots.isEmpty else { throw Trouble.nowhere }
         hunt.numbers.append(number)
@@ -193,12 +218,22 @@ struct SaveHunt: Codable, Equatable, Sendable {
             let places = spots.compactMap { spot in spot.place(in: bytes.count).map { ($0, spot.form) } }.sorted { $0.0 > $1.0 }
             for (at, form) in places {
                 guard let was = form.bytes(last), let new = form.bytes(number) else { throw SaveValues.Failure.cannotChange }
-                guard at + was.count <= bytes.count, bytes[at..<(at + was.count)].elementsEqual(was) else { throw SaveValues.Failure.gone }
+                guard form.stands(was, at: at, in: bytes) else { throw SaveValues.Failure.gone }
                 // As a text it has to stay as long as it was, or everything after it moves.
                 guard new.count == was.count else { throw SaveValues.Failure.digits(was.count) }
                 bytes.replaceSubrange(at..<(at + was.count), with: new)
             }
             return (url, old, try format.map { try SaveCompressionFormat.encode(Data(bytes), format: $0) } ?? Data(bytes))
+        }
+    }
+
+    /// All of the files, or none: if one can't be written, those before it get back what they had.
+    static func write(_ files: [(file: URL, old: Data, new: Data)], with save: (_ file: URL, _ old: Data, _ new: Data) throws -> Void) throws {
+        for (index, one) in files.enumerated() {
+            do { try save(one.file, one.old, one.new) } catch {
+                for done in files[..<index].reversed() { try? save(done.file, done.new, done.old) }
+                throw error
+            }
         }
     }
 }

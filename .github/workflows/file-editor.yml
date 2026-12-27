@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'For a quick look at some screens: "LibraryUITests/testRemix LibraryUITests/testTrophies". Empty: everything, as for a pull request'
+        description: 'For a quick look at some screens: "LibraryUITests/testRemix LibraryUITests/testTimeMachineAndTrophies". Empty: everything, as for a pull request'
         default: ''
 permissions:
   contents: read

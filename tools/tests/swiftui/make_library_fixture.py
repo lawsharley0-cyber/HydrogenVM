@@ -105,7 +105,8 @@ def main(documents):
     home = game(apps, "test.hydrogenvm.skyracer", "Sky Racer", False, sky, devices=(1, 2), languages=("en", "de", "ja"))
     art(home / "SkyRacer.app")
     pack(game(apps, "test.hydrogenvm.blockquest", "Block Quest", True, blocks) / "BlockQuest.app")
-    game(apps, "test.hydrogenvm.cavediver", "Cave Diver", False, cave)   # the one a test deletes
+    diver = game(apps, "test.hydrogenvm.cavediver", "Cave Diver", False, cave)   # the one a test deletes
+    (diver / "CaveDiver.app" / "animals.csv").write_text("name,damage\nBat,2\nBear,8\n")
     saves = home / "Documents" / "slots"
     saves.mkdir(parents=True)
     (saves / "slot1.json").write_text('{"level": 7, "coins": 1250}')
@@ -122,6 +123,13 @@ def main(documents):
     package.mkdir(parents=True)
     (package / "Icon.png").write_bytes(png(114, cave))
     mod = {"id": "NIGHT", "info": {"name": "Night sky", "author": "HydrogenVM", "version": "1.0"}, "isOn": False, "files": 1}
+    (mods / "list.json").write_text(json.dumps({"mods": [mod]}))
+    # Game tweaks for the version before this one.
+    tweaks = {"kinds": {"damage": {"times": {"_0": 2}}}, "families": {}, "single": {}, "seed": 1}
+    mod = {"id": "OLD", "info": {"name": "Tweaks: Damage ×2"}, "isOn": True, "files": 1, "madeWith": "1.3", "tweaks": tweaks}
+    mods = kept.parent / diver.name / "Mods"
+    (mods / "packages" / "OLD").mkdir(parents=True)
+    (mods / "packages" / "OLD" / "animals.csv").write_text("name,damage\nBat,4\nBear,16\n")
     (mods / "list.json").write_text(json.dumps({"mods": [mod]}))
     # What it told the emulator about achievements and scores, as Trophies.cpp keeps it.
     day = datetime(2026, 12, 1, 18, 30)

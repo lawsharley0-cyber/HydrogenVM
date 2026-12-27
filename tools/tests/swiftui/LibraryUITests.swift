@@ -338,7 +338,7 @@ final class LibraryUITests: XCTestCase {
     func testTheSaveEditor() {
         openGame("Sky Racer")
         app.buttons["game-save-editor"].tap()
-        let coins = anything("value-Coins")
+        let coins = value("Coins")
         XCTAssertTrue(coins.waitForExistence(timeout: 10))
         shot("Save editor")
         coins.tap()
@@ -355,7 +355,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1,250"].exists)
         // A switch in the preferences
         app.buttons["save-file-test.hydrogenvm.skyracer.plist"].tap()
-        XCTAssertTrue(anything("value-Music").waitForExistence(timeout: 5))
+        XCTAssertTrue(value("Music").waitForExistence(timeout: 5))
         shot("Save editor, one file")
         back()
         back()
@@ -368,7 +368,7 @@ final class LibraryUITests: XCTestCase {
         openGame("Sky Racer")
         app.buttons["game-save-editor"].tap()
         let hunt = app.buttons["save-hunt"]
-        XCTAssertTrue(anything("value-Coins").waitForExistence(timeout: 10))
+        XCTAssertTrue(value("Coins").waitForExistence(timeout: 10))
         scroll(to: hunt)
         hunt.tap()
         let field = app.textFields["hunt-number"]
@@ -417,6 +417,25 @@ final class LibraryUITests: XCTestCase {
         scroll(to: remove, in: list)
         remove.tap()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
+    }
+
+    /// The game was updated since its tweaks were made: the same ones can be made again. It is the game that
+    /// `testDeletingAGameAsksFirst` deletes later on.
+    func testAnUpdateAsksForTheTweaksAgain() {
+        openGame("Cave Diver")
+        let row = app.buttons["game-tweaks"], make = app.buttons["tweaks-make"]
+        scroll(to: row)
+        row.tap()
+        XCTAssertTrue(app.buttons["tweak-damage"].waitForExistence(timeout: 10))
+        scroll(to: make, in: app.collectionViews.firstMatch)
+        XCTAssertEqual(make.label, "Make them again")
+        XCTAssertTrue(make.isEnabled)
+        shot("Game tweaks after an update of the game")
+        make.tap()
+        XCTAssertTrue(app.alerts["The tweaks are on"].waitForExistence(timeout: 30))
+        app.alerts.buttons["OK"].tap()
+        let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == false"), object: make)
+        XCTAssertEqual(XCTWaiter().wait(for: [isOff], timeout: 5), .completed, "They fit the game now.")
     }
 
     // MARK: Library and game page
@@ -661,6 +680,9 @@ final class LibraryUITests: XCTestCase {
     private func anything(_ text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
+
+    /// A row of the save editor, by its own mark: what it says are several texts.
+    private func value(_ name: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: "value-" + name).firstMatch }
 
     /// A row on this page or further down: a list only has the rows that show.
     private func isListed(_ name: String) -> Bool {

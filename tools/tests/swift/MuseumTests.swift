@@ -222,6 +222,9 @@ struct MuseumTests {
         try put("letters.png", png(64, 64)); try put("letters.fnt", large); try put("big.TGA", { var d = Data(count: 100); (d[2], d[12], d[14], d[16]) = (10, 40, 30, 32); return d }())
         try put("a.ktx", { var d = Data([0xAB]) + Data("KTX 11".utf8) + Data(count: 90); (d[36], d[40]) = (16, 8); return d }()); try put("a.dds", { var d = Data("DDS ".utf8) + Data(count: 90); (d[12], d[16]) = (12, 24); return d }())
         try put("tiny.bin", Data(count: 10))
+        // Letters that are cut out by a list, and not by a .fnt: on a sheet of their own, and among other figures.
+        try put("menu_font.png", png(64, 64)); try put("menu_font.json", Data(#"{"frames": {"A.png": {"frame": {"x":0,"y":0,"w":30,"h":30}}}}"#.utf8))
+        try put("panel.png", png(64, 64)); try put("panel.json", Data(#"{"frames": {"digits_7.png": {"frame": {"x":0,"y":0,"w":30,"h":30}}, "shield.png": {"frame": {"x":32,"y":0,"w":30,"h":30}}}}"#.utf8))
         func find(_ kind: Finder.Find.Kind, _ file: String, _ part: String, _ name: String = "", _ type: String = "png", side: Int = 50, seconds: Double = 0, isFixed: Bool = false, figures: [Figure] = []) -> Finder.Find {
             Finder.Find(kind: kind, file: file, part: part, name: name, type: type, bytes: 9, width: side, height: side, seconds: seconds, isFixed: isFixed, figures: figures)
         }
@@ -229,7 +232,8 @@ struct MuseumTests {
         let finds = [find(.picture, "Data/mainData", "-p1@1+2", "player_walk", "texture", figures: [coin, other, dot]), find(.picture, "Data/mainData", "-p1@9+2", "player_walk", "texture", isFixed: true),
                      find(.picture, "art.bin", "-f@0+5"), find(.picture, "art.bin", "-f@5+5"), find(.sound, "art.bin", "-f@10+5", "", "mp3", seconds: 3), find(.picture, "odd.PNG", "", "", "png"), find(.picture, "small.bin", "-f@0+1", side: 5),
                      find(.sound, "music.bank", "-w@0+1", "boss", "wav", seconds: 90), find(.picture, "pack.zip", "-z8@1+1", "gfx/Bird.png"), find(.picture, "pack.zip", "-z8@2+1", "gfx/bird@2x.png", side: 100),
-                     find(.list, "pack.zip", "-z8@3+1", "gfx/bird.json", "json"), find(.picture, "pack.zip", "-z8@4+1", "gfx/my_font.png")]
+                     find(.list, "pack.zip", "-z8@3+1", "gfx/bird.json", "json"), find(.picture, "pack.zip", "-z8@4+1", "gfx/my_font.png"),
+                     find(.picture, "Data/mainData", "-p1@20+2", "glyphs", "texture", figures: [Figure(name: "letter_b", x: 1, y: 2, width: 30, height: 30)])]
         let finder = Finder(look: { folder, files in asked.files = files; return (folder == game ? finds : [], 7) }, file: { file, part in
             file.lastPathComponent == "pack.zip" && part == "-z8@3+1" ? Data(#"{"frames": {"wing.png": {"frame": {"x":5,"y":6,"w":7,"h":8}}}}"#.utf8) : nil
         })
@@ -248,6 +252,7 @@ struct MuseumTests {
         let wing = one(.figure, "Wing")
         check(wing.count == 1 && wing[0].best.path == "pack.zip" && wing[0].best.part == "-z8@1+1" && wing[0].best.figure?.x == 5, "a list in an archive belongs to the picture beside it there")
         check(one(.picture, "My font").first?.isWriting == true && one(.picture, "Letters").first?.isWriting == true && !bird[0].isWriting, "letters are known by their name, or by the list beside them")
+        check(["A", "Digits 7", "Letter b"].map { one(.figure, $0).first?.isWriting } == [true, true, true] && one(.figure, "Shield").first?.isWriting == false, "and so are those that a list cuts out")
         check(one(.picture, "Big").first.map { [$0.width, $0.height] } == [40, 30] && pictures.contains { $0.best.path == "a.ktx" && $0.width == 16 && $0.height == 8 } && pictures.contains { $0.best.path == "a.dds" && $0.width == 24 && $0.height == 12 }, "TGA, KTX and DDS files")
         let mix = museum.picturesToMix
         check(!mix.contains(where: \.isWriting) && !mix.contains { $0.kind == .picture && ["Player walk", "Bird", "Units"].contains($0.title) && $0.canChange && $0.best.part != "-z8@2+1" } && mix.contains { $0.title == "Coin" }, "what can be mixed up: no letters, and no sheets that have figures on them")

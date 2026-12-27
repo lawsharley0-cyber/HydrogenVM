@@ -325,6 +325,9 @@ struct WorkshopTests {
         var lonely = GameMuseum()
         lonely.exhibits = [.picture: [one(.picture, whole("a.png"))], .sound: [one(.sound, whole("a.wav"))]]
         check(Remix(mixedSounds: true, mixedPictures: true).fitting(lonely).isNothing && Remix(mixedSounds: true, mixedPictures: true, source: .library).fitting(lonely) == Remix(mixedSounds: true, mixedPictures: true, source: .library), "a single picture can't change places, but can be another game's")
+        let taken = Remix(look: .comic, mixedPictures: true, source: .games(["a", "b"]))
+        check(taken.from(["b", "c"]) == Remix(look: .comic, mixedPictures: true, source: .games(["b"])) && taken.from(["c"]).source == .games([]) && Remix(source: .library).from(["c"]).source == .library, "games that are gone since")
+        check(taken.from([]) == Remix(look: .comic, mixedPictures: true) && Remix(source: .library).from([]).source == .thisGame, "the only game left has itself to take from")
         let list = try JSONEncoder().encode([Remix(look: .comic, mixedPictures: true, source: .games(["a", "b"])), Remix(source: .library)])
         check(try JSONDecoder().decode([Remix].self, from: list) == [Remix(look: .comic, mixedPictures: true, source: .games(["a", "b"])), Remix(source: .library)], "it is written down and read again")
         check(try JSONDecoder().decode(Remix.self, from: Data(#"{"look":"night","mixedSounds":true}"#.utf8)) == Remix(look: .night, mixedSounds: true), "also one from an older version")

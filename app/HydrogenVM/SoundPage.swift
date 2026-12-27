@@ -308,7 +308,7 @@ final class SoundRecorder {
 enum SoundFiles {
     /// Plain sounds are written by the engine, and AAC by iOS. Nothing here writes the others (`Exhibit.Place.takesAnySound`).
     static func make(_ made: Data, for place: Exhibit.Place, in file: URL) throws -> Workshop.Made {
-        guard let part = place.part else { return .file(try make(made, like: file)) }
+        guard let part = place.part else { return .file(try make(made, like: file, kind: place.fileKind)) }
         let path = file.path(percentEncoded: false)
         func put(_ sound: Data?) -> Workshop.Made? { sound.flatMap { HVMFinder.patches(for: $0, of: part, in: path) }.map(Workshop.Made.init) }
         if let made = put(made) { return made }
@@ -320,8 +320,8 @@ enum SoundFiles {
         throw SoundHead.kind(made) == place.fileKind ? WorkshopError.tooLong : .needs(kind: place.fileKind)
     }
 
-    private static func make(_ made: Data, like original: URL) throws -> Data {
-        let path = original.path(percentEncoded: false), kind = original.pathExtension.lowercased()
+    private static func make(_ made: Data, like original: URL, kind: String) throws -> Data {
+        let path = original.path(percentEncoded: false)
         if let file = HVMEngine.sound(likeFileAt: path, from: made) { return file }
         // iOS reads more kinds than the engine does.
         guard let wave = wave(made) else { throw WorkshopError.noSound }

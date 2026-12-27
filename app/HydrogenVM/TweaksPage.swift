@@ -49,14 +49,18 @@ final class TweaksModel {
     /// What the mod does now, and what the page shows.
     private(set) var made = Tweaks()
     var wanted = Tweaks()
+    /// The mod is from an earlier version of the game.
+    private(set) var isOutdated = false
     private(set) var isWorking = false
     var problem: String?
     var isDone = false
 
     init(app: InstalledApp) {
         self.app = app
-        made = TweakMaker(store: app.modStore).tweaks ?? Tweaks()
+        let maker = TweakMaker(store: app.modStore)
+        made = maker.tweaks ?? Tweaks()
         wanted = made
+        isOutdated = maker.isOutdated
     }
 
     func load() async {
@@ -82,7 +86,7 @@ final class TweaksModel {
             UIApplication.shared.isIdleTimerDisabled = false
             isWorking = false
             if let failure { problem = failure; return }
-            (made, wanted) = (tweaks, tweaks)
+            (made, wanted, isOutdated) = (tweaks, tweaks, false)
             isDone = !tweaks.isNothing
         }
     }
@@ -181,11 +185,11 @@ struct TweaksPage: View {
                 }
             }
             .fontWeight(.semibold)
-            .disabled(model.wanted == model.made || model.wanted.isNothing)
+            .disabled((model.wanted == model.made && !model.isOutdated) || model.wanted.isNothing)
             .accessibilityIdentifier("tweaks-make")
             if !model.made.isNothing { Button("Back to normal", role: .destructive) { model.make(Tweaks()) }.accessibilityIdentifier("tweaks-remove") }
         } footer: {
-            Text("The game itself is never changed: the tweaks are a mod. Some games keep a rule in their program too, and don't listen to all of them.")
+            Text((model.isOutdated ? "The game was updated since. Make the tweaks again, and they fit the new version.\n\n" : "") + "The game itself is never changed: the tweaks are a mod. Some games keep a rule in their program too, and don't listen to all of them.")
         }
         .listRowBackground(Gloss.card)
     }
