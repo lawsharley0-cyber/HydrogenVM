@@ -238,6 +238,14 @@ struct Folder {
     }
     std::string at(const Found& f) const { return path + "/" + f.file; }
 };
+// The most memory this program has had since `forget`, in megabytes. 0 where the system doesn't tell.
+size_t mostMemory() {
+    std::ifstream f("/proc/self/status");
+    for (std::string line; std::getline(f, line);) if (line.starts_with("VmHWM:")) return size_t(std::strtoull(line.c_str() + 6, nullptr, 10)) >> 10;
+    return 0;
+}
+bool forget() { std::ofstream f("/proc/self/clear_refs"); return bool(f << 5 << std::flush); }
+
 const Found* named(const Museum::Look& look, const std::string& name) { for (const Found& f : look.found) if (f.name == name) return &f; return nullptr; }
 
 } // namespace
@@ -375,6 +383,23 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const auto on = [&](const std::string& name) { std::string all; if (const Found* f = named(look, name)) for (const auto& one : f->figures) all += one.name + " "; return all; };
         check(on("apples") == "apple " && on("berrys") == "berry ", "bundles whose files have the same names keep their figures apart");
         check(on("leafs") == "leaf twig ", "and a figure finds its texture in another bundle, when only one can be meant");
+    }
+    // ---- A damaged bundle: a block of a thousand bytes, and 96 MB in the file for it. Nothing of it is copied.
+    {
+        const uint32_t much = 96u << 20;
+        Bytes list(16), d;
+        put(list, 1, 4, true); put(list, 1000, 4, true); put(list, much, 4, true); put(list, 0, 2, true);
+        put(list, 1, 4, true); put(list, 0, 8, true); put(list, 1000, 8, true); put(list, 4, 4, true); text(list, "CAB-1", true);
+        text(d, "UnityFS", true); put(d, 6, 4, true); text(d, "5.x.x", true); text(d, "5.6.4p1", true);
+        put(d, 0, 8, true); put(d, list.size(), 4, true); put(d, list.size(), 4, true); put(d, 0x40, 4, true);
+        add(d, list);
+        folder.write("damaged.unity3d", d);
+        fs::resize_file(folder.path + "/damaged.unity3d", d.size() + much);
+        const bool isMeasured = forget();
+        const size_t before = mostMemory();
+        const bool isEmpty = Museum::look(folder.path, {"damaged.unity3d"}).found.empty();
+        check(isEmpty && (!isMeasured || mostMemory() < before + 48), "a block that is longer than it says isn't taken into memory");
+        fs::remove(folder.path + "/damaged.unity3d");
     }
     // ---- A large Unity file that was cut into parts.
     {

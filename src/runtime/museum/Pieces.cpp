@@ -144,7 +144,7 @@ private:
 
     static bool unpack(std::span<const uint8_t> in, uint64_t size, int how, bool sizeFollows, std::vector<uint8_t>& out) {
         if (size > kMostUnpacked) return false;
-        if (how == 0) { out.assign(in.begin(), in.end()); return out.size() == size; }
+        if (how == 0) { if (in.size() != size) return false; out.assign(in.begin(), in.end()); return true; }
         const size_t head = sizeFollows ? 13 : 5;
         if (how == 1) return in.size() > head && unpackLzma(in.first(5), in.subspan(head), size_t(size), out);
         return (how == 2 || how == 3) && unpackLz4(in, size_t(size), out);

@@ -424,8 +424,19 @@ final class LibraryUITests: XCTestCase {
     /// `testDeletingAGameAsksFirst` deletes later on.
     func testAnUpdateAsksForTheTweaksAgain() {
         openGame("Cave Diver")
-        let row = app.buttons["game-tweaks"], make = app.buttons["tweaks-make"]
-        scroll(to: row)
+        let mods = app.buttons["game-mods"]
+        XCTAssertTrue(mods.waitForExistence(timeout: 5))
+        XCTAssertTrue(mods.label.contains("the game changed"), mods.label)
+        mods.tap()
+        let again = app.buttons["Switch the mods on again"]
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        again.tap()
+        let notice = app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Make it again under Game tweaks")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 30), "It says what to do.")
+        shot("Mods after an update of the game")
+        app.alerts.buttons["OK"].tap()
+        let row = app.buttons["mods-tweaks"], make = app.buttons["tweaks-make"]
+        scroll(to: row, in: app.collectionViews.firstMatch)
         row.tap()
         XCTAssertTrue(app.buttons["tweak-damage"].waitForExistence(timeout: 10))
         scroll(to: make, in: app.collectionViews.firstMatch)
