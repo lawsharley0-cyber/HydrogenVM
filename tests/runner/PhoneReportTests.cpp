@@ -240,6 +240,34 @@ void crashThenSlow(const Check& check) {
     check(p.crashed() && !p.closedLate() && p.crashReport().find("the real reason") != std::string::npos, "phone reports: a crash stays a crash when the game is closed while it ends");
 }
 
+// Writing down what the game said last can take long, and the player may close it meanwhile. That it crashed is known before.
+void crashIsKnown(const Check& check) {
+    for (const bool error : {false, true}) {
+        Process* running = nullptr;
+        std::string logged;
+        bool known = false, early = false;
+        ProcessConfig c = Game::config("known");
+        c.log = [&](LogLevel level, const std::string& m) {
+            if (level == LogLevel::GuestStdout && m.find("last words") != std::string::npos) known = running->crashed();
+            logged += m + "\n";
+        };
+        Process p(std::move(c));
+        running = &p;
+        p.onBeforeInitializers([&](CPU::Cpu& cpu) {
+            const uint32_t words = p.heap().allocZeroed(16);
+            p.mem().copyIn(words, "last words", 11);
+            p.callGuest(cpu, *p.lookupSymbol("_printf"), {words});
+            early = p.crashed() || logged.find("last words") != std::string::npos;
+            if (error) throw std::runtime_error("the reason");
+            p.callGuest(cpu, 0x10, {});
+        });
+        p.run();
+        const size_t words = logged.find("last words"), report = logged.find(error ? "HydrogenVM error: the reason" : "Crash: ");
+        check(!early && known && words < report && report != std::string::npos && p.crashReport().find(error ? "the reason" : "0x000000") != std::string::npos,
+              error ? "phone reports: the same with an error of the runtime" : "phone reports: that a game crashed is known before its last words are written down, and the report comes after them");
+    }
+}
+
 // The other way round: its time to close was over, and an error comes after that. The player closed it, so it isn't shown to
 // them as a crash; the log has it.
 void slowThenError(const Check& check) {
@@ -300,6 +328,7 @@ int runPhoneReportTests(const Check& check) {
     withoutMemory(check);
     withoutMemoryForTheLog(check);
     crashThenSlow(check);
+    crashIsKnown(check);
     slowThenError(check);
     twoErrors(check);
     missingPictures(check);

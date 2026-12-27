@@ -117,6 +117,10 @@ struct Enhancement: Codable, Equatable, Sendable {
     /// What was taken back for speed, and how smooth it was with it.
     private var slower: Slower?
     private struct Slower: Codable, Equatable, Sendable { let setup: Setup; let speed: PictureMeter.Speed }
+    /// Set while the settings are being written.
+    private var move: Move?
+    /// What becomes of the record when they are.
+    private enum Move: String, Codable, Sendable { case stays, goes }
 
     static let smooth = 0.9, better = 0.05
     /// 42 pictures a second are still more than 30.
@@ -320,11 +324,30 @@ extension Enhancement {
     static func load(_ bundleID: String, defaults: UserDefaults = .standard) -> Enhancement? { read(key(bundleID), defaults) }
     static func save(_ one: Enhancement?, _ bundleID: String, defaults: UserDefaults = .standard) { write(one, key(bundleID), defaults) }
 
-    /// Keeps the record and the settings that belong to it. If the phone goes dark between the two, the player has the lesser
-    /// picture of both, and a record that doesn't fit counts for nothing.
-    static func keep(_ new: Setup, after now: Setup, record: () -> Void, settings: () -> Void) {
-        let takesAway = new.scale <= now.scale && (now.fills || !new.fills) && (now.sharp || !new.sharp) && (now.unlocked || !new.unlocked)
-        if takesAway { settings(); record() } else { record(); settings() }
+    /// Keeps the record and the settings that belong to it. What is about to be written is in the record before, so if the
+    /// phone goes dark in the middle, `finishMoves` does the rest: a try is never on without its question, and one that was
+    /// taken back never stays on.
+    func keep(_ bundleID: String, defaults: UserDefaults = .standard, settings: (Setup) -> Void) { moves(.stays, bundleID, defaults, settings) }
+
+    /// "Undo": what the player had before, and no record.
+    func undo(_ bundleID: String, defaults: UserDefaults = .standard, settings: (Setup) -> Void) { moves(.goes, bundleID, defaults, settings) }
+
+    private func moves(_ move: Move, _ bundleID: String, _ defaults: UserDefaults, _ settings: (Setup) -> Void) {
+        var done = self
+        done.move = move
+        Self.save(done, bundleID, defaults: defaults)
+        settings(move == .goes ? before : setup)
+        done.move = nil
+        Self.save(move == .goes ? nil : done, bundleID, defaults: defaults)
+    }
+
+    /// Call once, when the app starts.
+    static func finishMoves(defaults: UserDefaults = .standard, settings: (Setup, _ bundleID: String) -> Void) {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            guard let one: Enhancement = read(key, defaults), let move = one.move else { continue }
+            let id = String(key.dropFirst(prefix.count))
+            one.moves(move, id, defaults) { settings($0, id) }
+        }
     }
 
     /// How the game ran on a visit without a search, for one that begins later.

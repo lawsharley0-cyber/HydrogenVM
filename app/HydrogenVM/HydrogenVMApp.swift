@@ -35,7 +35,7 @@ struct HydrogenVMApp: App {
                 Tab("Settings", systemImage: "gearshape") { SettingsView() }
             }
             .task {
-                Enhancement.takeBackFirstVersion()
+                Enhancement.start()
                 recoveredCrash = CrashReport.recover()
                 await ProblemReporter.flushQueue()   // reports that couldn't be sent earlier
             }

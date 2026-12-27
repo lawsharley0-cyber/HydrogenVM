@@ -19,12 +19,13 @@ extension Enhancement {
     }
 
     /// Call once, when the app starts.
-    @MainActor static func takeBackFirstVersion() { takeBackFirstVersion(now: { current($0) }, restore: { use($0, $1) }) }
+    @MainActor static func start() {
+        finishMoves { use($0, $1) }
+        takeBackFirstVersion(now: { current($0) }, restore: { use($0, $1) })
+    }
 
     /// Keeps it, and the next start goes by it.
-    @MainActor func use(for bundleID: String) {
-        Self.keep(setup, after: Self.current(bundleID)) { Self.save(self, bundleID) } settings: { Self.use(setup, bundleID) }
-    }
+    @MainActor func use(for bundleID: String) { keep(bundleID) { Self.use($0, bundleID) } }
 }
 
 /// "Enhance for me" on a game's page, with the question after a visit.
@@ -98,9 +99,8 @@ struct EnhanceRow: View {
     }
 
     private func undo() {
-        guard let old = one?.before else { return }
-        Enhancement.use(old, bundleID)
-        Enhancement.save(nil, bundleID)
+        guard let old = one else { return }
+        old.undo(bundleID) { Enhancement.use($0, bundleID) }
         one = nil
         changed()
     }

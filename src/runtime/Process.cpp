@@ -1835,6 +1835,9 @@ uint32_t Process::startThread(uint32_t fn, uint32_t arg, uint32_t stackSize, boo
     return raw->self;
 }
 
+// Between a crash and its report. So short that it needs no memory, as there may be none left.
+static constexpr char kNoReportYet[] = "The app crashed";
+
 // What is told about a crash needs memory, and that may be what the game ran out of. So each part is for itself: one that fails
 // takes nothing else with it, nor the app.
 template <class Part> static void attempt(Part&& part) {
@@ -2170,13 +2173,18 @@ int Process::run() {
         // exit() called directly from host code
     } catch (const std::exception& e) {
         if (!exiting_) {
-            try { flushGuestStdio(*this); } catch (...) {}
-            std::lock_guard<std::mutex> lk(exitMu_);   // the watchdog of closing the game may be about to write its own report
-            crashed_ = true;
-            // The game's settings are still to be written after this, and its memory given back.
             // Another thread's report may have come first, or the watchdog's: the player closed the game, which is no crash
             // to them. That one stays as it is, with all that belongs to it, and this error is only in the log.
-            const bool first = crashReport_.empty();
+            bool first = false;
+            {
+                std::lock_guard<std::mutex> lk(exitMu_);   // the watchdog of closing the game may be about to write its own report
+                crashed_ = true;   // before the game's last words are written down: see finishCrash()
+                first = crashReport_.empty();
+                if (first) crashReport_ = kNoReportYet;
+            }
+            try { flushGuestStdio(*this); } catch (...) {}
+            std::lock_guard<std::mutex> lk(exitMu_);
+            // The game's settings are still to be written after this, and its memory given back.
             const auto report = [&] { return std::string("HydrogenVM error: ") + e.what(); };
             if (first) {
                 attempt([&] { crashReport_ = report(); });
@@ -2284,15 +2292,22 @@ std::string Process::crashClues(CPU::Exit why, uint32_t insn, bool thumb) const 
 }
 
 void Process::finishCrash(const CPU::Cpu& c, CPU::Exit e) {
+    bool closes = false;
+    {
+        std::lock_guard<std::mutex> lk(exitMu_);
+        if (crashed_ || exiting_) return;
+        closes = terminating_.load();
+        // Known from here on, as the next line can take long and the player may close the game meanwhile. The report belongs
+        // to this one from now on, and nobody else writes one.
+        if (!closes) { crashed_ = true; crashReport_ = kNoReportYet; }
+    }
     try { flushGuestStdio(*this); } catch (...) {}   // what the app printed before dying is the most useful clue
-    std::lock_guard<std::mutex> lk(exitMu_);
-    if (crashed_ || exiting_) return;
-    if (terminating_.load()) {
+    if (closes) {
         log(LogLevel::Info, "The app saved and closed");
         requestStop();
         return;
     }
-    crashed_ = true;
+    std::lock_guard<std::mutex> lk(exitMu_);
     const CPU::FaultSnapshot& f = CPU::Engine::lastFault();
     CPU::Cpu at;
     std::memcpy(at.r, f.valid ? f.r : c.r, sizeof at.r);

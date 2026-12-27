@@ -37,6 +37,8 @@ struct Chip {
     uint32_t made = 100;               // the last name that was given out
     bool cuts = false;                 // glScissor counts
     int refused = 0, cut = 0;          // copies that a chip can't do, and ones that lost a part
+    bool fails = false;                // nothing works: the runtime's own calls say 0x0505, and the game's copy 0x0506
+    uint32_t error = 0;                // the first one that nobody has asked for yet
     Area between{};                    // what went into a picture of the runtime's own
     Area copied{};                     // the last copy inside of the chip: from, and how large
     Size copiedTo{-1, -1};
@@ -73,7 +75,8 @@ void attachment(uint32_t target, uint32_t where, uint32_t what, int32_t* out) {
 void bufferParameter(uint32_t, uint32_t what, int32_t* out) {
     *out = what == 0x8D42 ? chip.buffers[chip.rb].first : what == 0x8D43 ? chip.buffers[chip.rb].second : what == 0x8CAB ? chip.samples[chip.rb] : what == 0x8D44 ? 0x8058 : 0;
 }
-void renderbufferStorage(uint32_t, uint32_t, int32_t w, int32_t h) { chip.buffers[chip.rb] = {w, h}; chip.samples[chip.rb] = 0; }
+void wrong(uint32_t what) { if (chip.fails && !chip.error) chip.error = what; }
+void renderbufferStorage(uint32_t, uint32_t, int32_t w, int32_t h) { if (chip.rb > 100) wrong(0x0505); chip.buffers[chip.rb] = {w, h}; chip.samples[chip.rb] = 0; }
 void renderbufferStorageMultisample(uint32_t, int32_t samples, uint32_t, int32_t w, int32_t h) { chip.buffers[chip.rb] = {w, h}; chip.samples[chip.rb] = samples; }
 void makeNames(int32_t n, uint32_t* out) { while (n-- > 0) *out++ = ++chip.made; }
 void deleteRenderbuffers(int32_t n, const uint32_t* names) { while (n-- > 0) chip.buffers.erase(int32_t(names[n])); }
@@ -85,7 +88,7 @@ void clear(uint32_t) {}
 void colorMask(uint8_t r, uint8_t, uint8_t, uint8_t) { chip.colours = r; }
 void viewport(int32_t x, int32_t y, int32_t w, int32_t h) { chip.viewport = {x, y, w, h}; }
 void pixelStorei(uint32_t, int32_t) {}
-uint32_t getError() { return 0; }
+uint32_t getError() { return std::exchange(chip.error, 0u); }
 int channels(uint32_t format) { return format == 0x1908 ? 4 : format == 0x1907 ? 3 : format == 0x190A ? 2 : 1; }
 void hand(int32_t w, int32_t h, uint32_t format, const void* p) {
     chip.handedSize = p ? Size{w, h} : Size{-1, -1};
@@ -97,12 +100,13 @@ void copyTexImage2D(uint32_t, int32_t, uint32_t, int32_t x, int32_t y, int32_t w
 void copyTexSubImage2D(uint32_t, int32_t, int32_t toX, int32_t toY, int32_t x, int32_t y, int32_t w, int32_t h) { chip.copied = {x, y, w, h}; chip.copiedTo = {toX, toY}; }
 void blitFramebuffer(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t tx0, int32_t ty0, int32_t tx1, int32_t ty1, uint32_t, uint32_t) {
     const Chip::Fbo read = chip.fbos[chip.readFbo], drawn = chip.fbos[chip.fbo];
-    if (read.type == 0x8D41 && chip.samples[int32_t(read.name)] > 0 && (std::abs(x1 - x0) != std::abs(tx1 - tx0) || std::abs(y1 - y0) != std::abs(ty1 - ty0))) { ++chip.refused; return; }
+    if (read.type == 0x8D41 && chip.samples[int32_t(read.name)] > 0 && Area{x0, y0, x1, y1} != Area{tx0, ty0, tx1, ty1}) { ++chip.refused; return; }
     if (drawn.type == 0x8D41 && drawn.name > 100) {   // one that the runtime made for itself: all of it is needed
-        if (chip.cuts || chip.buffers[int32_t(drawn.name)] != Size{tx1, ty1}) ++chip.cut;
+        if (chip.cuts || chip.buffers[int32_t(drawn.name)] != chip.buffers[int32_t(read.name)]) ++chip.cut;
         chip.between = {x0, y0, x1 - x0, y1 - y0};
         return;
     }
+    wrong(0x0506);
     chip.copied = {x0, y0, x1 - x0, y1 - y0};
     chip.viewportOfCopy = {tx0, ty0, tx1 - tx0, ty1 - ty0};
 }
@@ -276,10 +280,17 @@ void afterCopies(const Check& check) {
     g.gl("_glBindFramebuffer", {0x8CA9, 8});
     g.gl("_glEnable", {0x0C11});
     g.gl("_glBlitFramebuffer", {1, 2, 5, 7, 5, 7, 1, 2, 0x4000, 0x2600});
-    check(smooth && chip.refused == 0 && chip.cut == 0 && chip.between == Area{3, 6, 12, 15} && chip.copied == Area{0, 0, 12, 15} && chip.viewportOfCopy == Area{5, 7, -4, -5},
+    check(smooth && chip.refused == 0 && chip.cut == 0 && chip.between == Area{3, 6, 12, 15} && chip.copied == Area{3, 6, 12, 15} && chip.viewportOfCopy == Area{5, 7, -4, -5},
           "larger picture: one with smooth edges gets the size it needs on its way, as no chip copies that at another size");
     check(chip.readFbo == 15 && chip.fbo == 8 && chip.rb == 3 && chip.cuts && chip.buffers.count(int32_t(chip.made)) + chip.buffers.count(int32_t(chip.made) - 1) == 0,
           "larger picture: and all that the game had set is as before");
+    const auto error = [&] { return uint32_t(g.p.callGuest(g.cpu, *g.p.lookupSymbol("_glGetError"), {})); };
+    const uint32_t none = error();
+    chip.fails = true;
+    g.gl("_glBlitFramebuffer", {1, 2, 5, 7, 5, 7, 1, 2, 0x4000, 0x2600});
+    chip.fails = false;
+    const uint32_t its = error();
+    check(none == 0 && its == 0x0506 && error() == 0, "larger picture: a game hears what went wrong with its own copy, and nothing of what is done for it");
     g.gl("_glDisable", {0x0C11});
     // The screen is made anew at its own size. The copy from before is still as large as it was.
     g.gl("_glBindFramebuffer", {0x8D40, 14});

@@ -1900,23 +1900,24 @@ void hg_glResolveMultisampleFramebufferAPPLE(Ctx& x) {
     hc->fn.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, kColorBufferBit, kNearest);
 }
 
-// A picture with several samples for each pixel can only be copied at the size it has (OpenGL ES 3.0, 4.3.3). When the two
-// sides have different factors, it first becomes a plain picture of that size, and that one is copied. False: it has one
-// sample, or is a texture, and the driver can do it at once.
+// A picture with several samples for each pixel can only be copied to the same place at the same size (OpenGL ES 3.0, 4.3.3).
+// When the two sides have different factors, the part first goes into a plain picture as large as the whole one, and from
+// there to where the game wants it. False: it has one sample, or is a texture, and the driver can do it at once.
 bool blitsInTwoSteps(HostContext* hc, const std::array<int32_t, 4>& from, const std::array<int32_t, 4>& to, uint32_t filter) {
     const auto& f = hc->fn;
     if (!f.glGetFramebufferAttachmentParameteriv || !f.glGetRenderbufferParameteriv || !f.glBindRenderbuffer || !f.glBindFramebuffer || !f.glRenderbufferStorage ||
         !f.glFramebufferRenderbuffer || !f.glGenFramebuffers || !f.glGenRenderbuffers || !f.glDeleteFramebuffers || !f.glDeleteRenderbuffers || !f.glBlitFramebuffer) return false;
     GuestErrorScope quiet(hc);
     const uint32_t read = uint32_t(hgGetInt(hc, kReadFramebufferBinding)), draw = uint32_t(hgGetInt(hc, kDrawFramebufferBinding)), bound = uint32_t(hgGetInt(hc, kRenderbufferBinding));
-    int32_t type = 0, name = 0, samples = 0, format = 0;
+    int32_t type = 0, name = 0, samples = 0, format = 0, w = 0, h = 0;
     if (read) f.glGetFramebufferAttachmentParameteriv(kReadFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &type);
     if (uint32_t(type) != kRenderbuffer) return false;
     f.glGetFramebufferAttachmentParameteriv(kReadFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &name);
     f.glBindRenderbuffer(kRenderbuffer, uint32_t(name));
     f.glGetRenderbufferParameteriv(kRenderbuffer, 0x8CAB /*RENDERBUFFER_SAMPLES*/, &samples);
     f.glGetRenderbufferParameteriv(kRenderbuffer, kRenderbufferInternalFormat, &format);
-    const int32_t w = std::abs(from[2] - from[0]), h = std::abs(from[3] - from[1]);
+    f.glGetRenderbufferParameteriv(kRenderbuffer, kRenderbufferWidth, &w);
+    f.glGetRenderbufferParameteriv(kRenderbuffer, kRenderbufferHeight, &h);
     const bool needed = samples > 0 && w > 0 && h > 0;
     if (needed) {
         uint32_t plain = 0, between = 0;
@@ -1928,13 +1929,18 @@ bool blitsInTwoSteps(HostContext* hc, const std::array<int32_t, 4>& from, const 
         f.glFramebufferRenderbuffer(kDrawFramebuffer, kColorAttachment0, kRenderbuffer, plain);
         // The game's scissor box is about where its own copy goes, not about this one.
         const bool cuts = f.glIsEnabled && f.glDisable && f.glEnable && f.glIsEnabled(0x0C11 /*SCISSOR_TEST*/);
-        const int32_t left = std::min(from[0], from[2]), low = std::min(from[1], from[3]);
+        const int32_t left = std::min(from[0], from[2]), low = std::min(from[1], from[3]), right = std::max(from[0], from[2]), high = std::max(from[1], from[3]);
         if (cuts) f.glDisable(0x0C11);
-        f.glBlitFramebuffer(left, low, left + w, low + h, 0, 0, w, h, kColorBufferBit, kNearest);
+        f.glBlitFramebuffer(left, low, right, high, left, low, right, high, kColorBufferBit, kNearest);
         if (cuts) f.glEnable(0x0C11);
         f.glBindFramebuffer(kReadFramebuffer, between);
         f.glBindFramebuffer(kDrawFramebuffer, draw);
-        f.glBlitFramebuffer(from[0] - left, from[1] - low, from[2] - left, from[3] - low, to[0], to[1], to[2], to[3], kColorBufferBit, filter);
+        // This is the game's own copy: what goes wrong with it is for the game to know, and nothing from before it is.
+        const auto error = [&] { return f.glGetError ? f.glGetError() : 0u; };
+        for (int i = 0; i < 16 && error(); ++i) {}
+        f.glBlitFramebuffer(from[0], from[1], from[2], from[3], to[0], to[1], to[2], to[3], kColorBufferBit, filter);
+        const uint32_t its = error();
+        if (its && !hc->guestError) hc->guestError = its;
         f.glBindFramebuffer(kReadFramebuffer, read);
         f.glDeleteFramebuffers(1, &between);
         f.glDeleteRenderbuffers(1, &plain);

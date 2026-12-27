@@ -25,7 +25,7 @@ struct EnhanceTests {
         every()
         meanwhile()
         kept()
-        order()
+        interrupted()
         firstVersion()
         print("enhance: \(checks) checks passed")
     }
@@ -352,16 +352,60 @@ struct EnhanceTests {
         }
     }
 
-    /// Which of the two is written first.
-    static func order() {
-        func order(_ new: Setup, after now: Setup) -> String {
-            var out = ""
-            Enhancement.keep(new, after: now) { out += "r" } settings: { out += "s" }
-            return out
+    /// The phone goes dark while the settings are being written. At the next start they and the record belong together again,
+    /// however far it came.
+    static func interrupted() {
+        let defaults = UserDefaults(suiteName: "interrupted-\(UUID().uuidString)")!, key = PlaySettings.key(.enhance, "g")
+        var phone = Setup()
+        /// Writes one thing after the other, and stops after so many. Returns whether that was before the end.
+        func write(_ one: Enhancement, undoes: Bool = false, stopsAfter: Int) -> Bool {
+            var written = 0
+            var kept: (Data?, Setup)?
+            func step(_ change: () -> Void) {
+                if written == stopsAfter, kept == nil { kept = (defaults.data(forKey: key), phone) }
+                change()
+                written += 1
+            }
+            let settings: (Setup) -> Void = { new in
+                step { phone.scale = new.scale }; step { phone.sharp = new.sharp }; step { phone.unlocked = new.unlocked }; step { phone.fills = new.fills }
+                step {}   // and here only the record's last line is missing
+            }
+            if undoes { one.undo("g", defaults: defaults, settings: settings) } else { one.keep("g", defaults: defaults, settings: settings) }
+            guard let kept else { return false }
+            defaults.set(kept.0, forKey: key)
+            phone = kept.1
+            return true
         }
-        check(order(Setup(scale: 3, unlocked: true), after: Setup(scale: 3)) == "rs", "a try is written down before it begins")
-        check(order(Setup(scale: 3), after: Setup(scale: 3, unlocked: true)) == "sr", "one that is taken back is gone first")
-        check(order(Setup(scale: 2, sharp: true), after: Setup(scale: 3, sharp: true)) == "sr" && order(Setup(scale: 1, fills: true), after: Setup(scale: 3)) == "rs", "so is a picture that is too much")
+        func start() { Enhancement.finishMoves(defaults: defaults) { new, id in check(id == "g", "its own game"); phone = new } }
+
+        // One that runs well at 30, and is tried with 60: too slow with the sharpest picture, then too slow with its own.
+        var fine = new(unlock: true); after(&fine, 30, .right)
+        var tries = fine; tries.answer(.right)
+        var smaller = tries; smaller.played(steady(40))
+        var back = smaller; back.played(steady(40))
+        check(tries.setup.unlocked && tries.setup.scale == 3 && smaller.setup.unlocked && smaller.setup.scale == 1 && !back.setup.unlocked && back.setup.scale == 3, "what is tried here")
+        for (was, new) in [(fine, tries), (tries, smaller), (smaller, back), (back, smaller)] {
+            var stops = 0
+            while true {
+                check(!write(was, stopsAfter: .max) && phone == was.setup, "as before")
+                guard write(new, stopsAfter: stops) else { break }
+                start()
+                check(phone == new.setup && Enhancement.valid("g", now: phone, defaults: defaults) == new, "after \(stops) of the settings: \(phone)")
+                stops += 1
+            }
+            check(stops == 5 && phone == new.setup && Enhancement.load("g", defaults: defaults) == new, "and when nothing comes in between")
+        }
+        for stops in 0..<5 {
+            _ = write(smaller, stopsAfter: .max)
+            check(write(smaller, undoes: true, stopsAfter: stops), "in the middle of Undo")
+            start()
+            check(phone == Setup() && defaults.data(forKey: key) == nil, "Undo is done after \(stops) of the settings")
+        }
+        // Without an interruption a start changes nothing, also what the player has set by hand.
+        _ = write(tries, stopsAfter: .max)
+        phone = Setup(scale: 2)
+        start()
+        check(phone == Setup(scale: 2) && Enhancement.load("g", defaults: defaults) == tries, "a start leaves the rest alone")
     }
 
     /// What the version of December 2026 kept: it had turned the full screen on by itself.
