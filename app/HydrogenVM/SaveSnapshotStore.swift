@@ -274,8 +274,8 @@ enum SaveSnapshotStore {
     }
 
     /// Prepare every replacement first. Old folders remain available until all
-    /// replacements succeed, and are moved back if installation fails.
-    static func restore(snapshot: URL, home: URL) throws {
+    /// replacements succeed, and are moved back if installation fails. `each`: after every move, for the tests.
+    static func restore(snapshot: URL, home: URL, each: () -> Void = {}) throws {
         working.lock()
         defer { working.unlock() }
         let fm = FileManager.default
@@ -320,6 +320,14 @@ enum SaveSnapshotStore {
         // moved stay where they are, too, when the backup left them out.
         var all: [String] = roots
         for name in Set(places(in: home, leavingOut: Set(saveOnly ? Array(notSaved(home: home)) : gameDataPlaces(in: home))) + moved.map(\.real)).sorted() where !all.contains(where: { name == $0 || name.hasPrefix($0 + "/") }) { all.append(name) }
+        // The app can end between any two of them. So what says that there is half a change (see `changeSign`) goes when
+        // everything else is from the backup, and comes before everything else when the backup is of such a save.
+        func signed(_ home: URL) -> [String]? {
+            guard let sign = changeSign(in: home), fm.fileExists(atPath: home.appendingPathComponent(sign).path) else { return nil }
+            return ["Library"] + all.filter { $0 != "Library" && sign.hasPrefix($0 + "/") }   // that can lead there
+        }
+        if let first = signed(fresh) { all = first + all.filter { !first.contains($0) } }
+        else if let last = signed(home) { all = all.filter { !last.contains($0) } + last.reversed() }
         var movedOld: [String] = []
         var installed: [String] = []
         do {
@@ -330,11 +338,13 @@ enum SaveSnapshotStore {
                     try fm.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try fm.moveItem(at: target, to: kept)
                     movedOld.append(name)
+                    each()
                 }
                 let new = fresh.appendingPathComponent(name)
                 guard fm.fileExists(atPath: new.path) || isLink(new) else { continue }   // the backup is from before the game moved it
                 try fm.moveItem(at: new, to: target)
                 installed.append(name)
+                each()
             }
         } catch {
             let installError = error

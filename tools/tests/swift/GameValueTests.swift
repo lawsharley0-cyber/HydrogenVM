@@ -532,11 +532,54 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         try save.startOver()
         check(!isThere(sign) && SaveHunt.kept(in: record, home: home) == nil, "a game that starts over has nothing of it")
 
+        // The app can end anywhere while a backup comes back. What of it is there and what isn't yet, together, is half a
+        // change too, and whatever is looked at says so: when half a change goes, and when it comes.
+        for isLink in [false, true] {
+            for first in ["a.dat", "b.dat", "c.dat"] {
+                let far = own.appendingPathComponent("far", isDirectory: true)
+                try? fm.removeItem(at: far)
+                let library = isLink ? "Elsewhere/lib" : "Library", files = ["Documents/a.dat", "Apart/b.dat", library + "/c.dat"]
+                let game = GameSave(home: far, backups: own.appendingPathComponent("Backups 3"), automatic: own.appendingPathComponent("kept 3/Automatic"))
+                func coins(_ number: Int) throws -> [URL] { try files.map { try put("SAVE coins=\(number);", $0, in: far); return far.appendingPathComponent($0) } }
+                func numbers() -> [String] { files.compactMap { (try? String(contentsOf: far.appendingPathComponent($0), encoding: .utf8)).map { String($0.dropFirst(11).dropLast()) } } }
+                try put("x", library + "/x", in: far)
+                if isLink { try fm.createSymbolicLink(atPath: far.appendingPathComponent("Library").path, withDestinationPath: library) }
+                try fm.createSymbolicLink(atPath: far.appendingPathComponent(library + "/more").path, withDestinationPath: isLink ? "../../Apart" : "../Apart")
+                _ = try SaveHunt.look(for: 350, in: coins(350), home: far, record: game.numberSearch)
+                let hunt = try SaveHunt.look(for: 420, in: coins(420), home: far, record: game.numberSearch), whole = try SaveBackup.create(of: game, label: "Whole")
+                _ = try? hunt.change(to: 999, home: far, record: game.numberSearch, backUp: {}, save: { let one = $0.first { $0.path.hasSuffix(first) }!; try one.new.write(to: one.file); throw CocoaError(.fileWriteUnknown) })
+                let part = try SaveBackup.create(of: game, label: "Part"), name = "\(first) first, \(library)"
+                check(Set(numbers()) == ["420", "999"] && isHalf(far, game.numberSearch) && fm.fileExists(atPath: far.appendingPathComponent(library + "/.number-change.json").path), "half a change in three places: \(name)")
+                func isKnown() -> Bool { Set(numbers()).count < 2 || SaveHunt.kept(in: game.numberSearch, home: far)?.isCutShort == true }
+                try game.forgetNumberSearch()
+                var steps = 0, unknown: [Int] = []
+                func each() { steps += 1; if !isKnown() { unknown.append(steps) } }
+                try SaveSnapshotStore.restore(snapshot: whole.url, home: far, each: each)
+                check(unknown == [] && numbers() == ["420", "420", "420"] && SaveHunt.kept(in: game.numberSearch, home: far) == nil, "it goes last: \(name), step \(unknown) of \(steps)")
+                try SaveSnapshotStore.restore(snapshot: part.url, home: far, each: each)
+                check(unknown == [] && steps >= 12 && Set(numbers()) == ["420", "999"] && isHalf(far, game.numberSearch), "and comes first: \(name), step \(unknown) of \(steps)")
+            }
+        }
+        // A backup that can't come back changes nothing: the search goes on, too.
+        let search = try found()
+        check(problem { try broken.restore(to: save, keepingCurrent: false) } != "none" && now() == ["420", "420"] && SaveHunt.kept(in: record, home: home) == search, "a search goes on when its save stays")
+
         // The player goes on with the save as it is.
         try half()
-        try SaveHunt.unmark(home)
-        try SaveHunt.unmark(home)
-        check(!isHalf() && SaveHunt.kept(in: record, home: home) == hunt, "or the player says that it may stay so")
+        try SaveHunt.forget(of: save)
+        try SaveHunt.forget(of: save)
+        check(!isHalf() && !isThere(sign) && SaveHunt.kept(in: record, home: home) == nil, "or the player says that it may stay so")
+        // Not when a part of that fails. What can't be read goes too.
+        if geteuid() != 0 {
+            try half()
+            let holding = record.deletingLastPathComponent().path
+            try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: holding)
+            check(problem { try SaveHunt.forget(of: save) } != "none" && isHalf(), "a search that can't be deleted")
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: holding)
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: sign.path)
+            try SaveHunt.forget(of: save)
+            check(!isThere(sign), "one that can't be read")
+        }
 
         // A change that didn't happen is over, and one that did too. Whatever the game writes later, it has nothing to do with it.
         check(try problem { _ = try found().change(to: 999, home: home, record: record, backUp: {}, save: { _ in throw CocoaError(.fileWriteOutOfSpace) }) } != "none" && !isThere(sign), "a change that failed leaves nothing behind")
@@ -578,7 +621,7 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
             _ = try SaveHunt.look(for: 420, in: ones, home: home, record: record).change(to: 999, home: home, record: record, backUp: {}, save: save)
         }
         check(problem { try inDocuments { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) } } != "none" && isThere(moved.appendingPathComponent(sign.lastPathComponent)) && isHalf(), "a Library that the game moved")
-        try SaveHunt.unmark(home)
+        try SaveHunt.forget(of: save)
         try fm.removeItem(at: library)
         try fm.createDirectory(at: apart, withIntermediateDirectories: true)
         try fm.createSymbolicLink(at: library, withDestinationURL: apart)

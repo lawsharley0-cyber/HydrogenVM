@@ -123,15 +123,20 @@ std::optional<uint64_t> saysBehind(const Loader::ZipEntry& e, std::span<const ui
     return std::nullopt;
 }
 
-// By their place in the list: the entries that lie where another one lies too, or where the list does, each with what it says
-// behind it. Who changes one of those changes the other as well, which is damaged then.
-std::vector<bool> shared(const std::vector<Loader::ZipEntry>& entries, std::span<const uint8_t> d) {
+// By their place in the list: the entries that can't be changed alone. A change is written where the entry lies, with what it
+// says behind it, and to its line in the list. Where one of these is a part of another entry, or an entry reaches into the
+// list or what comes with it, the other one is damaged by that.
+std::vector<bool> shared(const Loader::ZipReader& zip, std::span<const uint8_t> d) {
     struct Room { uint64_t from, to; size_t entry; };
+    const auto& entries = zip.entries();
     std::vector<Room> rooms;
     std::vector<bool> are(entries.size());
-    uint64_t list = UINT64_MAX;
+    uint64_t list = zip.endsAt();
     for (const auto& e : entries) list = std::min(list, e.listedAt);
     for (size_t i = 0; i < entries.size(); ++i) {
+        if (d.size() < 46 || entries[i].listedAt > d.size() - 46) { are[i] = true; continue; }   // the file has got shorter since it was read
+        const uint8_t* line = &d[size_t(entries[i].listedAt)];
+        rooms.push_back({entries[i].listedAt, entries[i].listedAt + 46 + le16(line + 28) + le16(line + 30) + le16(line + 32), i});
         const auto at = startOf(entries[i], d);
         if (!at) continue;
         rooms.push_back({entries[i].localHeaderOffset, *at + entries[i].compressedSize + saysBehind(entries[i], d, *at).value_or(0), i});
@@ -153,7 +158,7 @@ bool archive(const std::string& path, std::span<const uint8_t> d, const std::str
     try {
         const Loader::ZipReader zip(path, kMostListed);
         Steps steps(uint64_t(d.size()) * 16 + (64u << 20));   // bytes to unpack, and to: a few entries can say they are very much, or all be the same one
-        const std::vector<bool> isShared = shared(zip.entries(), d);
+        const std::vector<bool> isShared = shared(zip, d);
         for (size_t i = 0; i < zip.entries().size(); ++i) {
             const auto& e = zip.entries()[i];
             if (look.found.size() >= kMost) break;
@@ -302,7 +307,7 @@ std::optional<Says> entrySays(const std::string& path, const Piece& piece) {
         for (size_t i = 0; i < zip.entries().size(); ++i) {
             const auto& e = zip.entries()[i];
             if (startOf(e, d) != piece.at || e.listedAt < piece.at) continue;
-            if (shared(zip.entries(), d)[i]) return std::nullopt;
+            if (shared(zip, d)[i]) return std::nullopt;
             const auto behind = saysBehind(e, d, piece.at);
             const uint64_t room = e.listedAt - piece.at;
             if (!behind || piece.size > room || *behind > room - piece.size) return std::nullopt;

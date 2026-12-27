@@ -331,10 +331,16 @@ struct SaveHunt: Codable, Equatable, Sendable {
     private static func marked(_ home: URL) -> SaveHunt? {
         SaveSnapshotStore.changeSign(in: home).flatMap { FileSwap.read($0, below: home, most: 1 << 20) }.flatMap { try? JSONDecoder().decode(SaveHunt.self, from: $0) }
     }
-    /// The change is whole, or the player goes on with the save as it is.
-    static func unmark(_ home: URL) throws {
-        guard let place = SaveSnapshotStore.changeSign(in: home), FileSwap.read(place, below: home, most: 1 << 20) != nil else { return }
+    /// The change is whole, or over.
+    private static func unmark(_ home: URL) throws {
+        guard let place = SaveSnapshotStore.changeSign(in: home), !isGone(home.appendingPathComponent(place)) else { return }
         try FileSwap.remove(place, below: home)
+    }
+    /// The player goes on with the save as it is. What says that it has half a change goes last: it is still true when the
+    /// search can't be deleted.
+    static func forget(of save: GameSave) throws {
+        try save.forgetNumberSearch()
+        try unmark(save.home)
     }
 
     func keep(in record: URL) throws {

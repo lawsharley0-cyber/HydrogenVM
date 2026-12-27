@@ -107,7 +107,7 @@ final class SaveEditorModel {
         guard !isBusy else { return }
         isBusy = true
         let save = save
-        SaveSnapshotStore.inTurn({ Result { try SaveSnapshotStore.working.withLock { try SaveHunt.unmark(save.home); try save.forgetNumberSearch() } } }, then: { [self] done in
+        SaveSnapshotStore.inTurn({ Result { try SaveSnapshotStore.working.withLock { try SaveHunt.forget(of: save) } } }, then: { [self] done in
             isBusy = false
             switch done {
             case .success: show(nil)

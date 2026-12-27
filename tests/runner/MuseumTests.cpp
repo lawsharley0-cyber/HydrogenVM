@@ -496,14 +496,35 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const Found *aPng = named(close, "one.png"), *bPng = named(close, "two.png"), *cPng = named(close, "three.png");
         check(withEnd(end) == 0x04034B50 && aPng && bPng && cPng && aPng->isFixed && bPng->isFixed && !cPng->isFixed, "an entry that starts in what another one says behind it");
         check(aPng && Museum::put(folder.at(*aPng), aPng->piece, flat).empty() && cPng && swaps(cPng, one, flat), "isn't damaged through that one either");
-        // The last one reaches into the list, where the first one's line is.
-        Bytes long1 = zip({{"one.png", png, false}, {"two.png", png, false}});
-        const size_t lines = size_t(std::search(long1.begin(), long1.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1) - long1.begin());
-        for (const size_t field : {20u, 24u}) long1[lines + 46 + 7 + field] = uint8_t(long1[lines + 46 + 7 + field] + 10);
-        keep("long.zip", long1);
+        // The last one reaches into the list, over what the first one's line there says. All that it has, its check covers.
+        const auto reaches = [](Bytes in, size_t line, size_t start, uint32_t length) {
+            Bytes says;
+            put(says, uint32_t(::crc32(0, &in[start], uInt(length))));
+            put(says, length);
+            put(says, length);
+            std::copy(says.begin(), says.end(), in.begin() + std::ptrdiff_t(line + 16));
+            return in;
+        };
+        const Bytes three3 = zip({{"one.png", png, false}, {"two.png", png, false}, {"six.png", png, false}});
+        const size_t lines = size_t(std::search(three3.begin(), three3.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1) - three3.begin()), each = 46 + 7;
+        keep("long.zip", reaches(three3, lines + 2 * each, lines - png.size(), uint32_t(png.size()) + 40));
         const auto far1 = Museum::look(folder.path, {"long.zip"});
-        const Found *aLong = named(far1, "one.png"), *bLong = named(far1, "two.png");
-        check(aLong && bLong && !aLong->isFixed && bLong->isFixed && Museum::put(folder.at(*bLong), bLong->piece, flat).empty(), "nor is the archive's list");
+        const Found *aLong = named(far1, "one.png"), *bLong = named(far1, "two.png"), *cLong = named(far1, "six.png");
+        check(aLong && bLong && cLong && aLong->isFixed && !bLong->isFixed && cLong->isFixed, "an entry that reaches into the archive's list");
+        check(aLong && cLong && Museum::put(folder.at(*aLong), aLong->piece, flat).empty() && Museum::asItIs(folder.at(*aLong), aLong->piece).empty() && Museum::put(folder.at(*cLong), cLong->piece, flat).empty() && swaps(bLong, one, flat), "isn't damaged by the one whose line that is, nor the list by it");
+        // An archive's end can stand before its list, which is in the comment then, and be a part of an entry.
+        const size_t over = three3.size() - 22;
+        Bytes turned(three3.begin(), three3.begin() + std::ptrdiff_t(lines)), behindIt;
+        turned.insert(turned.end(), three3.begin() + std::ptrdiff_t(over), three3.end());
+        put(behindIt, uint32_t(lines + 22));
+        std::copy(behindIt.begin(), behindIt.end(), turned.end() - 6);
+        turned[turned.size() - 2] = uint8_t(3 * each);
+        turned.insert(turned.end(), three3.begin() + std::ptrdiff_t(lines), three3.begin() + std::ptrdiff_t(over));
+        keep("turned.zip", turned);
+        keep("over.zip", reaches(turned, lines + 22 + 2 * each, lines - png.size(), uint32_t(png.size()) + 22));
+        const auto asUsual = Museum::look(folder.path, {"turned.zip"}), overIt = Museum::look(folder.path, {"over.zip"});
+        const Found *aOver = named(overIt, "one.png"), *cOver = named(overIt, "six.png");
+        check(swaps(named(asUsual, "six.png"), one, flat) && swaps(aOver, one, flat) && cOver && cOver->isFixed && Museum::put(folder.at(*cOver), cOver->piece, flat).empty(), "nor is the archive's end");
     }
     // ---- Archives as others write them, and such as nobody should.
     {

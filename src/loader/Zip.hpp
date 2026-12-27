@@ -30,6 +30,8 @@ public:
     ZipReader& operator=(const ZipReader&) = delete;
 
     const std::vector<ZipEntry>& entries() const { return entries_; }
+    // Where the first of the records starts that say where the list of the entries is.
+    uint64_t endsAt() const { return endsAt_; }
     const ZipEntry* find(const std::string& name) const;
     std::vector<uint8_t> read(const ZipEntry& e) const;
 
@@ -43,7 +45,7 @@ public:
 private:
     void readRaw(uint64_t off, void* dst, size_t n) const;
     std::FILE* f_ = nullptr;
-    uint64_t size_ = 0;
+    uint64_t size_ = 0, endsAt_ = 0;
     std::vector<ZipEntry> entries_;
 };
 

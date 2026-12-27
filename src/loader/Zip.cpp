@@ -50,6 +50,7 @@ ZipReader::ZipReader(const std::string& path, uint64_t mostListed) {
     uint64_t count = le<uint16_t>(&buf[eocd + 10]);
     uint64_t cdSize = le<uint32_t>(&buf[eocd + 12]);
     uint64_t cdOff = le<uint32_t>(&buf[eocd + 16]);
+    endsAt_ = size_ - tail + eocd;
 
     // Zip64 locator immediately precedes the EOCD.
     if ((count == 0xFFFF || cdOff == 0xFFFFFFFFu) && eocd >= 20 && le<uint32_t>(&buf[eocd - 20]) == 0x07064B50u) {
@@ -60,6 +61,7 @@ ZipReader::ZipReader(const std::string& path, uint64_t mostListed) {
         count = le<uint64_t>(rec + 32);
         cdSize = le<uint64_t>(rec + 40);
         cdOff = le<uint64_t>(rec + 48);
+        endsAt_ = std::min(endsAt_ - 20, z64);
     }
     if (cdOff > size_ || cdSize > size_ - cdOff) throw ZipError("central directory out of range");
     if (cdSize > mostListed) throw ZipError("central directory too long");
