@@ -123,14 +123,21 @@ std::optional<uint64_t> saysBehind(const Loader::ZipEntry& e, std::span<const ui
     return std::nullopt;
 }
 
-// By their place in the list: the entries that lie where another one lies too. Who changes one of those changes the other
-// as well, whose check then says that it is damaged.
+// By their place in the list: the entries that lie where another one lies too, or where the list does, each with what it says
+// behind it. Who changes one of those changes the other as well, which is damaged then.
 std::vector<bool> shared(const std::vector<Loader::ZipEntry>& entries, std::span<const uint8_t> d) {
     struct Room { uint64_t from, to; size_t entry; };
     std::vector<Room> rooms;
-    for (size_t i = 0; i < entries.size(); ++i) if (const auto at = startOf(entries[i], d)) rooms.push_back({entries[i].localHeaderOffset, *at + entries[i].compressedSize, i});
-    std::sort(rooms.begin(), rooms.end(), [](const Room& a, const Room& b) { return a.from < b.from; });
     std::vector<bool> are(entries.size());
+    uint64_t list = UINT64_MAX;
+    for (const auto& e : entries) list = std::min(list, e.listedAt);
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto at = startOf(entries[i], d);
+        if (!at) continue;
+        rooms.push_back({entries[i].localHeaderOffset, *at + entries[i].compressedSize + saysBehind(entries[i], d, *at).value_or(0), i});
+        are[i] = rooms.back().to > list;
+    }
+    std::sort(rooms.begin(), rooms.end(), [](const Room& a, const Room& b) { return a.from < b.from; });
     size_t last = 0;   // of those so far, the one that reaches the furthest
     for (size_t i = 1; i < rooms.size(); ++i) {
         if (rooms[i].from < rooms[last].to) are[rooms[i].entry] = are[rooms[last].entry] = true;

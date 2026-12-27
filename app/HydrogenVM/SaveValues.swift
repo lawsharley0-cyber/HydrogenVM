@@ -179,6 +179,21 @@ struct SaveHunt: Codable, Equatable, Sendable {
         return SaveCompressionFormat.decompress(data, most: 32 << 20).map { ([UInt8]($0.0), $0.1, data) }
     }
 
+    /// What the player types or pastes: "1,250" and "1 250" are 1250. "-350" and "1.5" are no number that is looked for here,
+    /// and not another one either.
+    static func number(_ typed: String) -> Int? {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Some keyboards have digits of their own.
+        func digits(_ part: Substring) -> String? {
+            let all = part.unicodeScalars.map { $0.properties.numericType == .decimal ? $0.properties.numericValue : nil }
+            return all.isEmpty || all.contains(nil) ? nil : all.map { String(Int($0!)) }.joined()
+        }
+        guard let mark = typed.first(where: { ",.'\u{2019}\u{66C} \u{A0}\u{202F}".contains($0) }) else { return digits(typed[...]).flatMap { Int($0) } }
+        let parts = typed.split(separator: mark, omittingEmptySubsequences: false).map(digits)
+        guard (1...3).contains(parts[0]?.count ?? 0), parts.dropFirst().allSatisfy({ $0?.count == 3 }) else { return nil }
+        return Int(parts.compactMap { $0 }.joined())
+    }
+
     /// The first number: every place that has it.
     static func start(_ number: Int, in files: [URL], home: URL) throws -> SaveHunt {
         var hunt = SaveHunt()
@@ -208,24 +223,24 @@ struct SaveHunt: Codable, Equatable, Sendable {
         return hunt
     }
 
-    /// What is in its files now, without those that can't be read.
-    private func opened(_ home: URL) -> [String: [UInt8]] {
-        Dictionary(uniqueKeysWithValues: Set(spots.map(\.file)).compactMap { file in Self.open(file, home).map { (file, $0.bytes) } })
-    }
     /// A later number: only the places that have it now.
     func narrowed(_ number: Int, home: URL) throws -> SaveHunt {
         // The places with the old number would drop out, and the next change would leave them behind.
         guard !isCutShort else { throw Trouble.cutShort }
-        let own = SaveValues.paths(home: home)
-        return try narrowed(number, in: opened(home).filter { own.contains($0.key) })
+        return try narrowed(number, home: home, only: SaveValues.paths(home: home))
     }
-    private func narrowed(_ number: Int, in files: [String: [UInt8]]) throws -> SaveHunt {
+    /// One file after the other: all of a save can be too much to have in memory at once.
+    private func narrowed(_ number: Int, home: URL, only own: Set<String>? = nil) throws -> SaveHunt {
         guard number != numbers.last else { throw Trouble.same }
-        var hunt = self
-        hunt.spots = spots.filter { spot in
-            guard let all = files[spot.file], let wanted = spot.form.bytes(number), let at = spot.place(in: all.count) else { return false }
-            return spot.form.stands(wanted, at: at, in: all)
+        var hunt = self, fits: Set<Spot> = []
+        for (file, spots) in Dictionary(grouping: spots, by: \.file) where own?.contains(file) ?? true {
+            guard let all = Self.open(file, home)?.bytes else { continue }
+            for spot in spots {
+                guard let wanted = spot.form.bytes(number), let at = spot.place(in: all.count), spot.form.stands(wanted, at: at, in: all) else { continue }
+                fits.insert(spot)
+            }
         }
+        hunt.spots = spots.filter(fits.contains)
         guard !hunt.spots.isEmpty else { throw Trouble.nowhere }
         hunt.numbers.append(number)
         return hunt
@@ -236,6 +251,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
     static func look(for number: Int, in files: [URL], home: URL, record: URL) throws -> SaveHunt {
         let new = try kept(in: record, home: home)?.narrowed(number, home: home) ?? start(number, in: files, home: home)
         try new.keep(in: record)
+        try? unmark(home)   // that of a change the game has written over since
         return new
     }
 
@@ -290,26 +306,57 @@ struct SaveHunt: Codable, Equatable, Sendable {
         }
     }
 
-    /// Another number in all of its places, and the search that goes on from it. `record`, where the search is kept, says
-    /// first what is about to be done: whenever the app ends, `kept` knows the number that is there, or that it is in a part
-    /// of the places only.
+    /// Another number in all of its places, and the search that goes on from it. The save itself says first what is about to
+    /// be done to it: whenever the app ends, `kept` knows the number that is there, or that it is in a part of the places only.
     func change(to number: Int, home: URL, record: URL, backUp: () throws -> Void, save: ([FileSwap.Change]) throws -> Void) throws -> SaveHunt {
         guard Self.kept(in: record, home: home) == self else { throw Trouble.replaced }
         let files = try changing(to: number, home: home)
         try backUp()
+        try keep(in: record)   // the new number has to go in there too
         var going = self
         going.next = number
-        try going.keep(in: record)
-        try save(files)
-        return going.settled(home: home)
+        try going.mark(home)
+        let saved = Result { try save(files) }, now = going.settled(home: home)
+        if !now.isCutShort, (try? now.keep(in: record)) != nil { try? Self.unmark(home) }
+        try saved.get()
+        return now
     }
+
+    /// What a change is about to do, among the save's own files. It is there until the change is whole. A save that has only a
+    /// part of it takes that along, into every copy and back from there, and it ends with the save, not before. A name with a
+    /// dot is in no list of a save's files.
+    private static let sign = ".number-change.json"
+    /// In Library, or in the folder of the game's that this leads to.
+    private static func signPlace(_ home: URL) -> String? {
+        FolderWalk.path(of: home.appendingPathComponent("Library").resolvingSymlinksInPath(), below: home).map { $0 + "/" + sign }
+    }
+    private func mark(_ home: URL) throws {
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("Library"), withIntermediateDirectories: true)
+        guard let place = Self.signPlace(home) else { throw SaveValues.Failure.cannotChange }
+        try FileSwap.put(JSONEncoder().encode(self), at: place, below: home)
+        guard Self.marked(home) == self else { throw SaveValues.Failure.cannotChange }
+    }
+    private static func marked(_ home: URL) -> SaveHunt? {
+        signPlace(home).flatMap { FileSwap.read($0, below: home, most: 1 << 20) }.flatMap { try? JSONDecoder().decode(SaveHunt.self, from: $0) }
+    }
+    /// The change is whole, or the player goes on with the save as it is.
+    static func unmark(_ home: URL) throws {
+        guard let place = signPlace(home), FileSwap.read(place, below: home, most: 1 << 20) != nil else { return }
+        try FileSwap.remove(place, below: home)
+    }
+
     func keep(in record: URL) throws {
         try FileManager.default.createDirectory(at: record.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(self).write(to: record, options: .atomic)
     }
     static func kept(in record: URL, home: URL) -> SaveHunt? {
-        guard let hunt = (try? Data(contentsOf: record)).flatMap({ try? JSONDecoder().decode(SaveHunt.self, from: $0) }), hunt.folder == home.lastPathComponent else { return nil }
-        return hunt.settled(home: home)
+        let own = (try? Data(contentsOf: record)).flatMap { try? JSONDecoder().decode(SaveHunt.self, from: $0) }.flatMap { $0.folder == home.lastPathComponent ? $0 : nil }
+        guard let mark = marked(home) else { return own }
+        let now = mark.settled(home: home)
+        var before = mark
+        before.next = nil
+        // The app ended after the last file, and the search doesn't know yet which number is there now.
+        return now.isCutShort || own == before ? now : own
     }
     /// Which of the two it is when a change was under way. If it is one here and the other there, `next` stays, and nothing
     /// is built on such a save. That ends with the save, or when the game has written its own over all that was changed.
@@ -319,16 +366,18 @@ struct SaveHunt: Codable, Equatable, Sendable {
         last.next = nil
         // Each place has to have it, just as `changing` writes it there. Where the game has written 66,535 since, the first
         // half of that is a 999. And a place that can't be looked at, because its file is gone or can't be read, hasn't.
-        let files = opened(home), all = Dictionary(grouping: spots, by: \.file), isDone = all.allSatisfy { file, spots in
-            guard let bytes = files[file], let places = Self.places(spots, in: bytes.count) else { return false }
-            return Self.has(next, places, in: bytes)
+        var isDone = true, isLeft = false
+        for (file, spots) in Dictionary(grouping: spots, by: \.file) {
+            guard let bytes = Self.open(file, home)?.bytes else {
+                // Nobody knows what is in a file that is there and can't be read.
+                (isDone, isLeft) = (false, isLeft || !Self.isGone(home.appendingPathComponent(file)))
+                continue
+            }
+            isDone = isDone && Self.places(spots, in: bytes.count).map { Self.has(next, $0, in: bytes) } ?? false
+            // One place that still has it is enough.
+            isLeft = isLeft || Self.placesInside(spots, in: bytes.count).contains { at, form in Self.has(next, [at: form], in: bytes) }
         }
-        if isDone { return (try? last.narrowed(next, in: files)) ?? last }
-        // One place that still has it is enough. And nobody knows what is in a file that is there and can't be read.
-        let isLeft = all.contains { file, spots in
-            guard let bytes = files[file] else { return !Self.isGone(home.appendingPathComponent(file)) }
-            return Self.placesInside(spots, in: bytes.count).contains { at, form in Self.has(next, [at: form], in: bytes) }
-        }
+        if isDone { return (try? last.narrowed(next, home: home)) ?? last }
         return isLeft ? self : last
     }
     /// Not there for sure. FileManager says that of a file in a folder that nobody is let into as well.
@@ -342,7 +391,8 @@ struct SaveHunt: Codable, Equatable, Sendable {
 }
 private extension SaveHunt.Spot {
     func place(in size: Int) -> Int? {
+        guard (0...size).contains(at) else { return nil }
         let place = fromEnd ? size - at : at
-        return place >= 0 && place < size ? place : nil
+        return place < size ? place : nil
     }
 }

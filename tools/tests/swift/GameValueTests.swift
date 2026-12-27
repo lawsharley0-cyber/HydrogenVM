@@ -31,6 +31,8 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         try hunt()
         try together()
         try backedUp()
+        try followed()
+        typed()
         try rules()
         try mod()
         print("rules: \(checks) checks passed")
@@ -438,6 +440,126 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         try fm.createDirectory(at: card.appendingPathComponent("Android"), withIntermediateDirectories: true)
         try fm.createSymbolicLink(atPath: card.appendingPathComponent("Android/obb").path, withDestinationPath: "../../../../Documents/card/Android/obb")
         check(try isBackedUp() && offered().count == 3, "data that is saved with the rest: \(offered())")
+    }
+
+    /// Only a part of a change is in a save: that is known wherever the save goes, until another one takes its place.
+    static func followed() throws {
+        let own = place.appendingPathComponent("half", isDirectory: true), home = own.appendingPathComponent("home", isDirectory: true)
+        let save = GameSave(home: home, backups: own.appendingPathComponent("Backups"), automatic: own.appendingPathComponent("kept/Automatic")), record = save.numberSearch
+        let paths = ["Documents/one.dat", "Library/two.dat"], sign = home.appendingPathComponent("Library/.number-change.json")
+        @discardableResult func write(_ one: Int, _ two: Int) throws -> [URL] {
+            for (path, coins) in zip(paths, [one, two]) { try put("SAVE coins=\(coins);", path, in: home) }
+            return paths.map(home.appendingPathComponent)
+        }
+        func now() -> [String] { paths.map { text(home.appendingPathComponent($0)).filter(\.isNumber) } }
+        func isThere(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
+        func found() throws -> SaveHunt {
+            try? fm.removeItem(at: record)
+            _ = try SaveHunt.look(for: 350, in: write(350, 350), home: home, record: record)
+            return try SaveHunt.look(for: 420, in: write(420, 420), home: home, record: record)
+        }
+        /// The app ends after the first of the two files.
+        func half() throws {
+            check(try problem { _ = try found().change(to: 999, home: home, record: record, backUp: {}, save: { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) }) } != "none" && now() == ["999", "420"], "half a change")
+        }
+        func isHalf(_ home: URL = home, _ record: URL = record) -> Bool {
+            SaveHunt.kept(in: record, home: home)?.isCutShort == true && problem { _ = try SaveHunt.look(for: 777, in: [], home: home, record: record) }.contains("was cut short")
+        }
+        let hunt = try found(), good = try SaveBackup.create(of: save, label: "Before editing")
+        try half()
+        check(isHalf() && isThere(sign) && SaveValues.paths(home: home) == Set(paths) && !SaveCatalog.scan(home: home).contains { $0.item.url.lastPathComponent == sign.lastPathComponent }, "what says so is in no list of the save's files")
+
+        // A backup that can't be put back leaves the save as it is, so it is still half a change.
+        let broken = try SaveBackup.create(of: save, label: "Broken")
+        try fm.removeItem(at: broken.url.appendingPathComponent("Library"))
+        check((try? broken.restore(to: save, keepingCurrent: false)) == nil && now() == ["999", "420"] && isHalf(), "after a backup that couldn't be put back")
+        if geteuid() != 0 {   // nothing is closed to root
+            let documents = home.appendingPathComponent("Documents").path
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: documents)
+            check((try? save.startOver()) == nil, "a folder that can't be cleared")
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: documents)
+            check(now() == ["999", "420"] && isHalf(), "after a save that couldn't start over")
+        }
+        // The good one ends it. And the backup of what was there before that is one of half a change.
+        let automatic = try SaveBackup.automatic(of: save)!
+        try good.restore(to: save)
+        check(now() == ["420", "420"] && !isThere(sign) && SaveHunt.kept(in: record, home: home) == nil, "the backup from before ends it")
+        try SaveBackup.all(of: save).first { $0.name == "Before a restore" }!.restore(to: save, keepingCurrent: false)
+        check(now() == ["999", "420"] && isHalf(), "whoever goes back to it gets that along")
+        try good.restore(to: save, keepingCurrent: false)
+        try automatic.restore(to: save, keepingCurrent: false)
+        check(now() == ["999", "420"] && isHalf(), "and so does the app's own backup")
+        let modded = own.appendingPathComponent("modded", isDirectory: true)
+        try SaveSnapshotStore.create(home: home, destination: modded, .everything)
+        check(isHalf(modded, own.appendingPathComponent("kept/modded.json")), "or the save that a game with mods starts with")
+        try save.startOver()
+        check(!isThere(sign) && SaveHunt.kept(in: record, home: home) == nil, "a game that starts over has nothing of it")
+
+        // The player goes on with the save as it is.
+        try half()
+        try SaveHunt.unmark(home)
+        try SaveHunt.unmark(home)
+        check(!isHalf() && SaveHunt.kept(in: record, home: home) == hunt, "or the player says that it may stay so")
+
+        // A change that didn't happen is over, and one that did too. Whatever the game writes later, it has nothing to do with it.
+        check(try problem { _ = try found().change(to: 999, home: home, record: record, backUp: {}, save: { _ in throw CocoaError(.fileWriteOutOfSpace) }) } != "none" && !isThere(sign), "a change that failed leaves nothing behind")
+        try write(999, 1005)
+        check(SaveHunt.kept(in: record, home: home) == hunt, "and the game can write that number itself")
+        try half()
+        try write(1005, 1005)
+        check(try SaveHunt.look(for: 1005, in: [], home: home, record: record).numbers == [350, 420, 1005] && !isThere(sign), "nor does one that the game has written over")
+
+        // The app ends after the last file, before the search knows about it.
+        let last = own.appendingPathComponent("last"), changed = try found().change(to: 999, home: home, record: record, backUp: {}, save: { files in
+            for one in files { try one.new.write(to: one.file) }
+            try fm.copyItem(at: sign, to: last)
+        })
+        check(changed.numbers == [350, 420, 999] && !isThere(sign) && SaveHunt.kept(in: record, home: home) == changed, "a whole change")
+        try hunt.keep(in: record)
+        try fm.moveItem(at: last, to: sign)
+        check(SaveHunt.kept(in: record, home: home) == changed, "the search goes on from the new number")
+        try fm.removeItem(at: record)
+        check(SaveHunt.kept(in: record, home: home) == nil, "if there still is one")
+
+        // Nobody could know of half a change: then there is none.
+        try fm.removeItem(at: sign)
+        try fm.createDirectory(at: sign.appendingPathComponent("in its way"), withIntermediateDirectories: true)
+        check(try problem { _ = try found().change(to: 999, home: home, record: record, backUp: {}, save: { _ in check(false, "nothing would say so") }) } != "none" && now() == ["420", "420"], "it is written down first")
+        try fm.removeItem(at: sign)
+        // The game keeps its Library in its Documents, or leaves a link that leads out of the save.
+        let library = home.appendingPathComponent("Library"), moved = home.appendingPathComponent("Documents/lib"), apart = own.appendingPathComponent("apart")
+        try fm.moveItem(at: library, to: moved)
+        try fm.createSymbolicLink(atPath: library.path, withDestinationPath: "Documents/lib")
+        try put("SAVE coins=350;", "Documents/three.dat", in: home)
+        let ones = [home.appendingPathComponent(paths[0]), home.appendingPathComponent("Documents/three.dat")]
+        func again(_ coins: Int) throws { for one in ones { try Data("SAVE coins=\(coins);".utf8).write(to: one) } }
+        func inDocuments(_ save: ([FileSwap.Change]) throws -> Void) throws {
+            try? fm.removeItem(at: record)
+            try again(350)
+            _ = try SaveHunt.look(for: 350, in: ones, home: home, record: record)
+            try again(420)
+            _ = try SaveHunt.look(for: 420, in: ones, home: home, record: record).change(to: 999, home: home, record: record, backUp: {}, save: save)
+        }
+        check(problem { try inDocuments { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) } } != "none" && isThere(moved.appendingPathComponent(sign.lastPathComponent)) && isHalf(), "a Library that the game moved")
+        try SaveHunt.unmark(home)
+        try fm.removeItem(at: library)
+        try fm.createDirectory(at: apart, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: library, withDestinationURL: apart)
+        check(try problem { try inDocuments { _ in check(false, "it can't be written down") } }.contains("can't take") && fm.contentsOfDirectory(atPath: apart.path).isEmpty, "and one that isn't the game's own")
+        // It can come with a save from anyone.
+        try fm.removeItem(at: library)
+        for spot in [#""file":"Documents/one.dat","at":-9223372036854775808,"fromEnd":true"#, #""file":"Documents/one.dat","at":9223372036854775807,"fromEnd":false"#, #""file":"../../../../etc/passwd","at":1,"fromEnd":false"#] {
+            try put(#"{"spots":[{\#(spot),"form":"int32"}],"numbers":[],"next":5,"folder":""}"#, "Library/.number-change.json", in: home)
+            _ = SaveHunt.kept(in: record, home: home)
+        }
+        check(true, "whatever stands in there")
+    }
+
+    /// The number that the player types, or pastes.
+    static func typed() {
+        let right = ["350": 350, " 350\n": 350, "0": 0, "1,250": 1250, "1.250": 1250, "1 250 000": 1_250_000, "12\u{A0}345": 12345, "1\u{202F}250": 1250, "1'250": 1250, "1\u{2019}250": 1250, "٣٥٠": 350, "٣٬٥٠٠": 3500]
+        for (text, number) in right { check(SaveHunt.number(text) == number, "\(text) is \(SaveHunt.number(text) ?? -1)") }
+        for text in ["", " ", "-999", "\u{2212}999", "+5", "1.5", "1,25", "12,34,567", "1,250.5", "1,,250", ",250", "1250,000", "1,250,", "350 coins", "3e5", "5²", "½", "99999999999999999999"] { check(SaveHunt.number(text) == nil, "\(text) is no number: \(SaveHunt.number(text) ?? -1)") }
     }
 
     static let weapons = "name,damage,price,reload\nstring,int,int,float\nSword,5,100,0.5\nAxe,1,20,1.5\nStick,0,0,0\n"

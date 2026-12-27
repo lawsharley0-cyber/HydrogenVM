@@ -6,6 +6,7 @@
 #include "runtime/museum/Unpack.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -470,6 +471,39 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const Found *onePng = named(both, "one.png"), *twoPng = named(both, "two.png"), *three = named(both, "three.png");
         check(onePng && twoPng && three && onePng->piece == twoPng->piece && onePng->isFixed && twoPng->isFixed && !three->isFixed && alike(Museum::picture(folder.at(*twoPng), twoPng->piece), one), "two names for one picture are shown, and can't be changed");
         check(onePng && Museum::put(folder.at(*onePng), onePng->piece, flat).empty() && three && swaps(three, one, flat), "not even by who tries, and the third one can");
+        // What the first one says behind it is the start of the second one's head: its check is the mark of a head.
+        Bytes large = png;
+        large.resize(65536 - 4);
+        const uint32_t so = uint32_t(::crc32(0, large.data(), uInt(large.size())));
+        const auto withEnd = [&](uint32_t v) { Bytes four; put(four, v); return uint32_t(::crc32(so, four.data(), 4)); };
+        uint32_t end = 0, missing = withEnd(0) ^ 0x04034B50;
+        std::array<uint32_t, 32> does{}, is{};   // each last bit of the check, and what makes only that one
+        for (int bit = 0; bit < 32; ++bit) {
+            uint32_t v = uint32_t(1) << bit, made = withEnd(v) ^ withEnd(0);
+            for (int i = 31; i >= 0; --i) if (made >> i & 1) { if (!does[size_t(i)]) { does[size_t(i)] = made; is[size_t(i)] = v; break; } made ^= does[size_t(i)]; v ^= is[size_t(i)]; }
+        }
+        for (int i = 31; i >= 0; --i) if (missing >> i & 1) { missing ^= does[size_t(i)]; end ^= is[size_t(i)]; }
+        put(large, end);
+        const Bytes apart = zip({{"one.png", large, false}, {"two.png", png, false}, {"three.png", png, false}});
+        const size_t behind = 30 + 7 + large.size();
+        Bytes into(apart.begin(), apart.begin() + std::ptrdiff_t(behind));
+        into[6] |= 8;
+        for (const uint32_t v : {0x04034B50u, 65536u, 65536u}) put(into, v);
+        into.insert(into.end(), apart.begin() + std::ptrdiff_t(behind + 12), apart.end());   // as long as before: the second one starts where it did
+        into[size_t(std::search(into.begin() + std::ptrdiff_t(behind), into.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1) - into.begin()) + 8] |= 8;
+        keep("into.zip", into);
+        const auto close = Museum::look(folder.path, {"into.zip"});
+        const Found *aPng = named(close, "one.png"), *bPng = named(close, "two.png"), *cPng = named(close, "three.png");
+        check(withEnd(end) == 0x04034B50 && aPng && bPng && cPng && aPng->isFixed && bPng->isFixed && !cPng->isFixed, "an entry that starts in what another one says behind it");
+        check(aPng && Museum::put(folder.at(*aPng), aPng->piece, flat).empty() && cPng && swaps(cPng, one, flat), "isn't damaged through that one either");
+        // The last one reaches into the list, where the first one's line is.
+        Bytes long1 = zip({{"one.png", png, false}, {"two.png", png, false}});
+        const size_t lines = size_t(std::search(long1.begin(), long1.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1) - long1.begin());
+        for (const size_t field : {20u, 24u}) long1[lines + 46 + 7 + field] = uint8_t(long1[lines + 46 + 7 + field] + 10);
+        keep("long.zip", long1);
+        const auto far1 = Museum::look(folder.path, {"long.zip"});
+        const Found *aLong = named(far1, "one.png"), *bLong = named(far1, "two.png");
+        check(aLong && bLong && !aLong->isFixed && bLong->isFixed && Museum::put(folder.at(*bLong), bLong->piece, flat).empty(), "nor is the archive's list");
     }
     // ---- Archives as others write them, and such as nobody should.
     {

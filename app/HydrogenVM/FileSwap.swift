@@ -69,6 +69,20 @@ enum FileSwap {
         return try? Place(path, below: home, &folders).bytes(most: most)
     }
 
+    /// A file of the app's own among those of the save, whole or not at all.
+    static func put(_ data: Data, at path: String, below home: URL) throws {
+        var folders: [String: Folder] = [:]
+        let place = try Place(path, below: home, &folders), made = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: made) }
+        try data.write(to: made)
+        try place.take(made)
+    }
+    static func remove(_ path: String, below home: URL) throws {
+        var folders: [String: Folder] = [:]
+        let place = try Place(path, below: home, &folders)
+        guard unlinkat(place.folder.opened, place.name, 0) == 0 || errno == ENOENT else { throw trouble(place.name) }
+    }
+
     /// A file by its name in a folder that is kept open. Neither it nor a folder on the way from the home is a link, and
     /// whatever the game moves around later, this stays the place that was looked at.
     struct Place {

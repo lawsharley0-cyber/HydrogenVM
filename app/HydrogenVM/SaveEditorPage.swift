@@ -104,8 +104,17 @@ final class SaveEditorModel {
         (hunt, places) = (new, new?.found(home: save.home)?.count)
     }
     func forgetHunt() {
-        do { try save.forgetNumberSearch(); show(nil) } catch { problem = Problem(title: "That didn't work", text: error.localizedDescription) }
-        Task { await load() }
+        guard !isBusy else { return }
+        isBusy = true
+        let save = save
+        SaveSnapshotStore.inTurn({ Result { try SaveSnapshotStore.working.withLock { try SaveHunt.unmark(save.home); try save.forgetNumberSearch() } } }, then: { [self] done in
+            isBusy = false
+            switch done {
+            case .success: show(nil)
+            case .failure(let error): problem = Problem(title: "That didn't work", text: error.localizedDescription)
+            }
+            Task { await load() }
+        })
     }
 
     func look(for number: Int) {
@@ -458,8 +467,8 @@ private struct SaveHuntSheet: View {
     @State private var wanted = ""
     @FocusState private var isTyping: Bool
 
-    private var number: Int? { Int(text.filter(\.isNumber)) }
-    private var goal: Int? { Int(wanted.filter(\.isNumber)) }
+    private var number: Int? { SaveHunt.number(text) }
+    private var goal: Int? { SaveHunt.number(wanted) }
     private var places: Int? { model.places }
     private func stillFit(_ hunt: SaveHunt) -> String {
         if let places { return "\(places) places still fit." }
@@ -476,7 +485,7 @@ private struct SaveHuntSheet: View {
                     ask
                 }
                 if model.hunt != nil {
-                    GlossSection { Button("Start over", role: .destructive) { model.forgetHunt(); text = "" }.accessibilityIdentifier("hunt-over") }.listRowBackground(Gloss.card)
+                    GlossSection { Button(model.hunt?.isCutShort ?? false ? "Keep the save as it is" : "Start over", role: .destructive) { model.forgetHunt(); text = "" }.accessibilityIdentifier("hunt-over") }.listRowBackground(Gloss.card)
                 }
             }
             .glossList()
@@ -492,7 +501,7 @@ private struct SaveHuntSheet: View {
 
     private var cutShort: some View {
         GlossSection("The last change was cut short") {
-            Text("Only a part of the save has the new number. Go back to the backup \u{201C}Before editing\u{201D} under Files & Saves, and look for the number again after that.")
+            Text("Only a part of the save has the new number. Go back to the backup \u{201C}Before editing\u{201D} under Files & Saves, and look for the number again after that. If you don't have it any more, you can keep the save as it is, but the game may not get along with it.")
                 .font(.old(15)).foregroundStyle(Gloss.ink).accessibilityIdentifier("hunt-cut-short")
         }
         .listRowBackground(Gloss.card)
