@@ -62,7 +62,7 @@ enum GlossBars {
         back.configureWithDefault(for: .plain)
         for (state, pressed) in [(back.normal, false), (back.highlighted, true), (back.focused, false), (back.disabled, false)] {
             state.backgroundImage = backButton(pressed: pressed)
-            state.titlePositionAdjustment = UIOffset(horizontal: 4, vertical: 0)
+            state.titlePositionAdjustment = UIOffset(horizontal: 1, vertical: -1)
             state.titleTextAttributes = [.foregroundColor: UIColor.white, .shadow: shadow, .font: UIFont.old(13, bold: true)]
         }
         let item = UIBarButtonItemAppearance()
@@ -268,7 +268,7 @@ extension UINavigationController {
 }
 
 extension View {
-    /// The way back to this page says its name. iOS 26 leaves only an arrow of it, except for a page that names it itself.
+    /// The way back to this page says its name, and so does the one from it. iOS 26 leaves only an arrow, except for pages that name it themselves.
     func backName() -> some View { background { BackName().frame(width: 0, height: 0).accessibilityHidden(true) } }
 }
 
@@ -277,18 +277,23 @@ private struct BackName: UIViewControllerRepresentable {
     func updateUIViewController(_ finder: Finder, context: Context) { finder.name() }
 
     final class Finder: UIViewController {
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            name()
+        }
+
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             name()
         }
 
         func name() {
-            var page: UIViewController = self
-            while let next = page.parent, !(next is UINavigationController) { page = next }
-            guard page.parent is UINavigationController, let title = page.navigationItem.title, !title.isEmpty, page.navigationItem.backBarButtonItem?.title != title else { return }
-            let back = UIBarButtonItem(title: title, style: .plain, target: nil, action: nil)
-            back.accessibilityIdentifier = "BackButton"
-            page.navigationItem.backBarButtonItem = back
+            for page in navigationController?.viewControllers ?? [] {
+                guard let title = page.navigationItem.title, !title.isEmpty, page.navigationItem.backBarButtonItem?.title != title else { continue }
+                let back = UIBarButtonItem(title: title, style: .plain, target: nil, action: nil)
+                back.accessibilityIdentifier = "BackButton"
+                page.navigationItem.backBarButtonItem = back
+            }
         }
     }
 }

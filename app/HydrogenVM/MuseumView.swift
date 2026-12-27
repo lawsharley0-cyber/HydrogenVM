@@ -25,6 +25,7 @@ struct MuseumView: View {
             }
         }
         .background { GroundView(.wood) }
+        .backName()
         .environment(\.ground, .wood)
         .navigationTitle("Game museum")
         .navigationBarTitleDisplayMode(.inline)

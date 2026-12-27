@@ -81,6 +81,7 @@ struct GameDetailView: View {
             .padding(.bottom, 24)
         }
         .background { GroundView() }
+        .backName()
         .navigationTitle(app.title)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(FilesMessages(model: model))

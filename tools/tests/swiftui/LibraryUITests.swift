@@ -468,6 +468,7 @@ final class LibraryUITests: XCTestCase {
         app.swipeDown()
         openFiles()
         shot("Files")
+        XCTAssertGreaterThan(app.buttons["BackButton"].firstMatch.frame.width, 60, "It says where it leads.")
         XCTAssertTrue(isListed("slot1.json"))
         XCTAssertTrue(isListed("test.hydrogenvm.skyracer.plist"))
         back()
