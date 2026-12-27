@@ -9,11 +9,12 @@ owner has played with rounds 1 to 4 on a phone; what came of it is under [round 
 - **Picture:** Higher resolution (up to 3x), Sharper 2D, looks, Fill the screen, Unlock frame rate, Old phone look, and
   "Enhance for me", which finds the best of them.
 - **Playing:** slow motion and fast forward, a helping finger, game controllers and a placeable on-screen controller,
-  vibration, music and effects apart, "Save that!", photo mode.
+  vibration, music and effects apart, "Save that!", photo mode, chaos mode.
 - **What the game sees:** its day (Time machine), its language, the iPad version it may bring.
 - **Saves:** a save for each player, backups by hand and automatic ones, with a picture; swapping saves; a folder that
   gets a copy of every backup; an easy save editor, and one for every file with a value scanner.
-- **Making things:** the game museum, the mod workshop, Remix and game tweaks.
+- **Making things:** the **Mod creator** on a game's page: the game museum with its workshop, Remix and its codes, game
+  tweaks, the player's own rules, and worlds that connect. While playing: catch pictures, and the rule hunter.
 - **More:** the play diary, mods, trophies and scores, Home Screen icons, a per-game internet switch, stand-ins for some closed game
   servers, and Test All Games. Quick save has engine code (E4) but no button.
 
@@ -140,6 +141,7 @@ The owner played on 2026-12-26 and sent nine logs. What was behind them:
 | iPad games in a quarter of the screen with a higher resolution | The game sets its viewport before its framebuffer has the screen's buffer, or copies its screen, and the factor wasn't applied | `LargerPictureTests.cpp` |
 | Goat Simulator at 20 pictures a second with "Enhance for me", and its controls off the screen | It drew nine times as many pixels as the game asks for, and "Fill the screen" cut off the edge | "Enhance for me" was made again, see 15. A picture grows only as far as the display has a use for: 1136x640 to twice its size, not to three times |
 | Fast forward did nothing in slow games | The governor held every game that comes to fewer than 48 steps a second at normal speed | Up to twice the speed longer steps are fine, and unseen pictures aren't drawn |
+| Four times the speed became 1.85x by itself, in every game that runs well | The governor wanted 48 steps in each second of the game: with 89 steps in a second of the phone that is 1.85x | 24 are enough for up to four times the speed, as on a phone of that time that ran the game at 24 pictures a second. The same phone gets 3.7x. A game that moves by the same distance in every step, whatever the clock says, gains less |
 | A crash page after closing a game that was still busy | Its time to save was over | It is closed quietly. "Close now" appears after three seconds |
 | A story game waits forever at the same place | Not proven without the game. Two threads pass a frame to and fro, and a signal could go to the wrong one | Semaphores wake in order, as iOS does; a freeze report has what the busy threads are doing |
 | A game stops at "error loading the texture" | Not known: the log didn't say which file | Pictures that can't be opened are in the report by name |
@@ -156,6 +158,31 @@ What the owner wished for on top of that, all of it on this iPhone and without t
 | **The look of iOS 6** | Glossy bars (`GlossBars.swift`), and grounds of cloth, wood and leather that the app works out by itself (`Surfaces.swift`): no picture of Apple's is in it. The controls over a running game are the blue glass of that time's messages (`GlossGlass.swift`), without the blur of the new system: that is work in every picture for the chip that the game draws with. The Home screen has wallpapers, or a photo of the player's. `UIDesignRequiresCompatibility` in `Info.plist` keeps iOS 26 from laying its glass over the bars. Apple says that iOS 27's SDK ignores that key, so before the app is built with it, the bars need a look |
 
 Next steps: textures in packed bundles, Unreal 3, recipes for single games, and sharing tweaks as a small file.
+
+## Round 6: change the game while it runs
+
+The museum and the tweaks read a game's files. These look at the running game instead, so they also work where its files can't
+be read. All of it stays on this iPhone.
+
+| What | How it works, and its limits |
+|---|---|
+| **Catch pictures** | From the first look on, the engine remembers each picture that the game hands to the graphics chip, by a fingerprint of its pixels (`PictureCatcher.cpp`). The player's own one goes to the chip in its place, now and at every start. Pictures that a game changes all the time, or draws with its own program, can't be caught |
+| **Chaos mode** | 22 effects (`PlayEffect.swift`) in five kinds: picture (a shader over the finished one, `ScreenEffect.cpp`), sound (`SoundEffect.hpp`), time, place and darkness. Never the same kind twice in a row. The game knows nothing of it, so its save is safe |
+| **Remix codes** | Ten letters: the look, what is mixed, the number that chance starts from, a mark of the game and its version, and a check (`RemixCode.swift`). The friend's app makes the remix from the friend's own copy, so nothing of the game is shared. A remix with other games' art has no code |
+| **Rule hunter** | It starts from a number that "Change a number" has. While the game goes on, the engine sees which line of the program writes there (`NumberRules.cpp`), and the player says which change was meant. The rule is the emulator's: whenever that line writes, the change is halved, doubled, turned round or left out. No byte of the program is touched, a rule knows its line by a check of the code around it, and it is off in a game that may use the internet |
+| **When this, then that** | Moments (below, reaches, goes down, goes up, a trophy, minutes played) and deeds (an effect, a buzz, words on the screen, a sound of the player's, a gift to another rule), in `PlayRules.swift` |
+| **Worlds that connect** | The same moments. The gift waits in a parcel until the other game is played, and is handed over at the first number that its rule writes |
+
+What the rule hunter can't do:
+
+- **Enemies may share a line with the player.** Then a rule for "damage" holds for both. The page says so when it sees it.
+- **Games that run scripts** (Lua, Flash) write every number with the same few lines, and some games hide theirs. There is no
+  rule for those, and the page says that too.
+- **A rule fits one version of one game.** After an update it is off, and says why.
+- **The game is slower while the hunt goes on.** Afterwards it isn't.
+- **It isn't for purchases.** Nothing here looks at a price or a licence.
+
+Next steps: rewards that go into a save, and sharing a rule as a few letters.
 
 ## Open ideas
 

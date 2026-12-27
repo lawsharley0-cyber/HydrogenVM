@@ -11,12 +11,22 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2026-12-31", date: "Christmas 2026, part seven", items: [
+            Item(icon: "photo.on.rectangle.angled", title: "Catch pictures", text: "Play until you see something you want to change, open the controls and tap \u{201C}Catch pictures\u{201D}. Everything the game has drawn is there: tap one, and put in a photo or another picture of the game. It works in games that the museum can\u{2019}t open, too."),
+            Item(icon: "dice", title: "Chaos mode", text: "Something else every 30 seconds: upside down, giant pixels, slow motion, squeaky voices, lights out. In almost any game. It is in the controls while you play."),
+            Item(icon: "keyboard", title: "Remix codes", text: "Ten letters say how your remix was made. A friend with the same version of the game types them in, and plays the very same one."),
+            Item(icon: "scope", title: "Rule hunter", text: "Got a number with \u{201C}Change a number\u{201D}? Tap \u{201C}Change its rule\u{201D} and play on. The app finds what takes it away or adds to it: half the damage, five times the coins, or none at all. It stays that way next time."),
+            Item(icon: "arrow.triangle.branch", title: "When this, then that", text: "When my health drops below 20: slow motion, and my own scream. Put it together from blocks, under \u{201C}My rules\u{201D}."),
+            Item(icon: "gift", title: "Worlds that connect", text: "A deed in one game is rewarded in another: finish a level here, and find coins there."),
+        ]),
         WhatsNew(id: "2026-12-30", date: "Christmas 2026, part six", items: [
             Item(icon: "square.grid.3x3.fill", title: "The look of 2012", text: "Glossy bars, linen, wood and felt, as on the phones that these games were made for, and blue glass for the controls over a game. Rain or a night sky behind your games? Choose a wallpaper in Settings, or take a photo of yours."),
             Item(icon: "building.columns", title: "A bigger museum", text: "It now looks inside the large files that many games pack their pictures and sounds into, and into Unity games too."),
             Item(icon: "shuffle", title: "Remix with everything", text: "Mix up the pictures as well as the sounds, or bring in those of your other games: one you choose, or a surprise."),
             Item(icon: "pencil.and.list.clipboard", title: "Save editor", text: "Coins, lives and levels by name: tap one, and choose what it should be. Can\u{2019}t find it? Tell the app the number you see, play on a little, and tell it again. Your save is backed up first."),
             Item(icon: "slider.horizontal.below.rectangle", title: "Game tweaks", text: "Stronger weapons, longer shields, or all of it mixed up, in games that keep these numbers in files that can be read. It is a mod, so you can switch it off."),
+            Item(icon: "hammer.fill", title: "The mod creator", text: "The museum, Remix and the tweaks are together now, on the page of each game. What you make there is a mod: switch it on and off as you like."),
+            Item(icon: "forward.fill", title: "Closer to four times", text: "Fast forward no longer gives up so early. Games that run well get much nearer to 4\u{D7} now."),
             Item(icon: "flag.fill", title: "Clash of Clans is back", text: "Version 1.70 needed a server that is long gone. Now the app keeps your village: build, train, beat the goblins, and look for a match. You fight the villages that came with the game, since nobody else is there."),
         ]),
         WhatsNew(id: "2026-12-29", date: "Christmas 2026, part five", items: [

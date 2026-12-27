@@ -19,6 +19,57 @@ private extension Workshop {
 struct WorkshopTests {
     nonisolated(unsafe) static var checks = 0
 
+    /// The ten letters that give a friend the same remix.
+    static func codes() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "hvm-codes-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func game(_ name: String, _ id: String, _ version: String) throws -> URL {
+            let bundle = folder.appending(path: name, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id, "CFBundleShortVersionString": version], format: .xml, options: 0).write(to: bundle.appending(path: "Info.plist"))
+            return bundle
+        }
+        let mine = try game("a", "com.a", "1.0"), friends = try game("b", "com.a", "1.0"), newer = try game("c", "com.a", "1.1"), other = try game("d", "com.d", "1.0")
+        var good = true, texts: Set<String> = []
+        for look in [nil] + Remix.Look.allCases.map(Optional.some) {
+            for (pictures, sounds) in [(false, false), (true, false), (false, true), (true, true)] {
+                for seed: UInt32 in [1, 0xABCDEF, 0xFFFFFF] {
+                    let remix = Remix(look: look, mixedSounds: sounds, mixedPictures: pictures, seed: seed)
+                    guard let code = RemixCode(remix, for: mine) else { good = good && remix.isNothing; continue }
+                    texts.insert(code.text)
+                    let read = RemixCode(text: " " + code.text.lowercased().replacingOccurrences(of: "0", with: "o").replacingOccurrences(of: "1", with: "l") + "\n")
+                    good = good && read?.remix == remix && read?.fits(friends) == true && read?.fits(newer) == false && read?.fits(other) == false && code.text.count == 11
+                }
+            }
+        }
+        check(good && texts.count == 23 * 3, "a code says all of a remix, and whom it fits: \(texts.count)")
+        let code = RemixCode(Remix(look: .comic, mixedPictures: true, seed: 5), for: mine)!.text
+        let letters = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+        var wrong = 0, taken = 0
+        for (index, letter) in code.enumerated() where letter != "-" {
+            for new in letters where new != letter {
+                var all = Array(code); all[index] = new
+                wrong += 1; if RemixCode(text: String(all)) != nil { taken += 1 }
+            }
+        }
+        check(taken * 20 < wrong, "a wrong letter is noticed: \(taken) of \(wrong) are not")
+        check(RemixCode(text: "") == nil && RemixCode(text: code + "7") == nil && RemixCode(text: String(code.dropLast())) == nil && RemixCode(text: "hello, world") == nil, "and whatever is no code")
+        check(RemixCode(Remix(mixedSounds: true, source: .library, seed: 5), for: mine) == nil && RemixCode(Remix(mixedSounds: true), for: mine) == nil, "none for a remix with things of other games, or an old one")
+
+        // The same code mixes the same way, however the lists are sorted and whatever language the phone has.
+        let pictures = (0..<300).map { Exhibit(kind: .picture, title: "Picture \($0)", places: [Exhibit.Place(path: "art/\($0 % 7)/\($0).png", bytes: 100 + $0)], width: 20 + $0 % 90, height: 20 + $0 % 60) }
+        let sounds = (0..<60).map { Exhibit(kind: .sound, title: "Sound \($0)", places: [Exhibit.Place(path: "\($0).wav", bytes: 100 + $0)], seconds: Double($0 % 9) / 3) }
+        func made(_ seed: UInt64, _ mixed: Bool) -> ([Remix.Repaint], [Exhibit.Place: Exhibit.Place]) {
+            var museum = GameMuseum()
+            museum.exhibits = [.picture: mixed ? pictures.shuffled() : pictures, .sound: mixed ? sounds.shuffled() : sounds]
+            var random = SeededRandom(seed)
+            return (Remix.shuffled((mine, museum.inOneOrder), using: &random), Remix.mixed(museum.inOneOrder, using: &random))
+        }
+        let first = made(5, false)
+        check((0..<5).allSatisfy { _ in let again = made(5, true); return again.0 == first.0 && again.1 == first.1 }, "the same seed gives the same remix")
+        check(made(6, false).0 != first.0 && first.0.count > 200 && first.1.count > 40, "another seed another one")
+    }
+
     static func check(_ condition: Bool, _ message: String) {
         checks += 1
         if !condition { print("FAILED: \(message)"); exit(1) }
@@ -40,6 +91,7 @@ struct WorkshopTests {
         try leftovers(top.appendingPathComponent("e"))
         try parts(top.appendingPathComponent("f"))
         try others(top.appendingPathComponent("g"))
+        try codes()
         recordings()
         samples()
         print("workshop: \(checks) checks passed")

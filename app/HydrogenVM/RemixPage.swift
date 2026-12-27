@@ -9,6 +9,8 @@ struct RemixPage: View {
     @State private var progress: RemixProgress?
     @State private var problem: String?
     @State private var isDone = false
+    @State private var typed = ""
+    @State private var asksCode = false
 
     init(model: MuseumModel) {
         self.model = model
@@ -30,6 +32,7 @@ struct RemixPage: View {
                 mixing
                 if chosen.isMixed, !others.isEmpty { sources }
                 make
+                codes
             }
             .glossList()
             .navigationTitle("Remix")
@@ -164,7 +167,42 @@ struct RemixPage: View {
         .listRowBackground(Gloss.card)
     }
 
+    /// A friend types it and gets the same remix.
+    private var codes: some View {
+        GlossSection {
+            if let code = model.remix.flatMap({ RemixCode($0, for: model.app.bundleDir) })?.text {
+                HStack {
+                    Text(code).font(.old(20, .bold).monospaced()).foregroundStyle(Gloss.ink).textSelection(.enabled).accessibilityIdentifier("remix-code")
+                    Spacer()
+                    ShareLink(item: "My remix of \(model.app.title) in HydrogenVM: \(code)") { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Share the code")
+                }
+            }
+            Button("Type a friend's code\u{2026}", systemImage: "keyboard") { asksCode = true }.accessibilityIdentifier("remix-type-code")
+        } header: { Text("Remix code") } footer: {
+            Text(model.remix == nil || model.remix.flatMap { RemixCode($0, for: model.app.bundleDir) } != nil ? "Ten letters say how the game was mixed. A friend with the same version of this game types them and plays the same remix. Nothing of the game is in them."
+                 : "This remix has no code: it was mixed with other games, or by an older version of the app.")
+        }
+        .disabled(progress != nil)
+        .listRowBackground(Gloss.card)
+        .alert("Remix code", isPresented: $asksCode) {
+            TextField("7KQ2F-9XMAB", text: $typed).textInputAutocapitalization(.characters).autocorrectionDisabled()
+            Button("Make it") { use(typed) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("From a friend with the same version of \(model.app.title).") }
+    }
+    private func use(_ text: String) {
+        guard let code = RemixCode(text: text) else { problem = "This isn\u{2019}t a remix code. Is every letter right?"; return }
+        guard code.fits(model.app.bundleDir) else { problem = "This code is for another game, or for another version of \(model.app.title)."; return }
+        chosen = code.remix
+        make(code.remix)
+    }
+
     private func start(_ remix: Remix) {
+        var remix = remix
+        remix.seed = remix.isMixed ? Remix.newSeed : nil
+        make(remix)
+    }
+    private func make(_ remix: Remix) {
         let progress = RemixProgress()
         self.progress = progress
         Task {

@@ -128,10 +128,17 @@ struct ModsView: View {
             NavigationLink(value: LibraryRoute.museum(app)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Open the game museum").foregroundStyle(Gloss.ink)
-                    Text("Tap a picture or a sound, and put in your own. Or let Remix change them all.").font(.old(13)).foregroundStyle(Gloss.inkSoft)
+                    Text("Tap a picture or a sound, and put in your own.").font(.old(13)).foregroundStyle(Gloss.inkSoft)
                 }
             }
             .accessibilityIdentifier("mods-museum")
+            NavigationLink(value: LibraryRoute.remix(app)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Remix the whole game").foregroundStyle(Gloss.ink)
+                    Text("A new look for every picture, or pictures and sounds that trade places.").font(.old(13)).foregroundStyle(Gloss.inkSoft)
+                }
+            }
+            .accessibilityIdentifier("mods-remix")
             NavigationLink(value: LibraryRoute.tweaks(app)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tweak the rules").foregroundStyle(Gloss.ink)
@@ -143,7 +150,7 @@ struct ModsView: View {
                 .font(.old(13))
                 .foregroundStyle(Gloss.inkSoft)
         } header: {
-            Text("Make your own")
+            Text("Mod creator")
         } footer: {
             Text("Mods can't change a game's program. Only add mods from people you trust, and share only your own work.")
         }

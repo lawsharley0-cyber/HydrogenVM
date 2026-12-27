@@ -29,6 +29,14 @@ targets:
       - ../../../app/HydrogenVM/NumberReader.swift
       - ../../../app/HydrogenVM/NumberHunter.swift
       - ../../../app/HydrogenVM/NumberPage.swift
+      - ../../../app/HydrogenVM/PlayEffect.swift
+      - ../../../app/HydrogenVM/PlayRules.swift
+      - ../../../app/HydrogenVM/PlayDirector.swift
+      - ../../../app/HydrogenVM/RulesPage.swift
+      - ../../../app/HydrogenVM/CatchPage.swift
+      - ../../../app/HydrogenVM/PhotoCutter.swift
+      - ../../../app/HydrogenVM/SoundRecorder.swift
+      - ../../../app/HydrogenVM/RemixCode.swift
       - ../../../app/HydrogenVM/PlayDiary.swift
       - ../../../app/HydrogenVM/OutgoingFile.swift
       - ../../../app/HydrogenVM/ShareSheet.swift

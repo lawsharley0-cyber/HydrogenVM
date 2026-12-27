@@ -266,6 +266,90 @@ final class PlayerUITests: XCTestCase {
 
     /// Numbers are read in the picture of the game: a tap is enough, and the next time not even that.
     @MainActor
+    /// The rule hunter finds what takes the coins, a rule of the player's answers with slow motion, chaos mode surprises, and a
+    /// picture of the running game changes.
+    func testRulesChaosAndCaughtPictures() {
+        let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
+        let game = app.otherElements["player-viewport"], state = app.staticTexts["probe-lifecycle"], title = app.staticTexts["number-title"]
+        func spend() { game.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap() }
+        openNumbers(in: app)
+        type("350", in: app)
+        app.buttons["number-go"].tap()
+        app.buttons["number-play"].tap()
+        wait(state, label: "active")
+        spend()
+        app.buttons["player-tool-number"].tap()
+        wait(title, label: "What does it say now?")
+        app.buttons["number-key-back"].tap()
+        type("320", in: app)
+        app.buttons["number-go"].tap()
+        wait(title, label: "Got it! What should it be?")
+        let rule = app.buttons["number-rule"]
+        for _ in 0..<4 where !rule.isHittable { app.swipeUp() }
+        rule.tap()
+        wait(state, label: "active")
+        let hunter = app.buttons["player-tool-rules"]
+        XCTAssertTrue(hunter.waitForExistence(timeout: 5))
+        spend()
+        wait(app.staticTexts["probe-coins"], label: "290")
+        keepPicture(of: app, "Rule hunter, 1: back in the game")
+        hunter.tap()
+        let clue = app.buttons["rules-clue-0"]
+        XCTAssertTrue(clue.waitForExistence(timeout: 5))
+        wait(state, label: "paused")
+        keepPicture(of: app, "Rule hunter, 2: what changes it")
+        clue.tap()
+        XCTAssertTrue(app.buttons["rule-save"].waitForExistence(timeout: 5))
+        keepPicture(of: app, "Rule hunter, 3: what it should do")
+        app.buttons["rule-save"].tap()
+        let made = app.switches["rules-rule-1"]
+        XCTAssertTrue(made.waitForExistence(timeout: 5))
+
+        // When it goes down: slow motion. That is what the page suggests.
+        let add = app.buttons["rules-add-happening"]
+        for _ in 0..<4 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        XCTAssertTrue(app.buttons["happening-save"].waitForExistence(timeout: 5))
+        keepPicture(of: app, "When this, then that")
+        app.buttons["happening-save"].tap()
+        XCTAssertTrue(app.switches["rules-happening"].waitForExistence(timeout: 5))
+        keepPicture(of: app, "My rules")
+        app.buttons["rules-close"].tap()
+        wait(state, label: "active")
+        spend()
+        wait(app.staticTexts["probe-speeds"], until: "label CONTAINS %@", "0.5")
+
+        // Chaos.
+        app.buttons["player-controls"].tap()
+        let chaos = app.switches["player-chaos"]
+        for _ in 0..<4 where !chaos.isHittable { app.swipeUp() }
+        chaos.switches.firstMatch.exists ? chaos.switches.firstMatch.tap() : chaos.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["player-banner"].waitForExistence(timeout: 12), "Something happens after three seconds.")
+        keepPicture(of: app, "Chaos mode")
+
+        // Pictures.
+        let pictures = app.buttons["player-catch"]
+        for _ in 0..<4 where !pictures.isHittable { app.swipeDown() }
+        pictures.tap()
+        let caught = app.buttons.matching(identifier: "caught")
+        XCTAssertTrue(caught.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(caught.count, 6)
+        keepPicture(of: app, "Catch pictures")
+        caught.firstMatch.tap()
+        let other = app.buttons["caught-other"]
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        other.tap()
+        keepPicture(of: app, "Catch pictures: another one")
+        let all = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Picture, 64 by 64'"))
+        XCTAssertTrue(all.element(boundBy: all.count - 1).waitForExistence(timeout: 5))
+        all.element(boundBy: all.count - 1).tap()
+        XCTAssertTrue(app.buttons["catch-back-all"].waitForExistence(timeout: 8), "One of them is the player's now.")
+        app.buttons["catch-back-all"].tap()
+        XCTAssertTrue(app.buttons["catch-back-all"].waitForNonExistence(timeout: 8))
+        app.buttons["catch-close"].tap()
+        wait(state, label: "active")
+    }
+
     func testNumbersAreReadInThePicture() {
         let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
         let entry = app.staticTexts["number-entry"]
