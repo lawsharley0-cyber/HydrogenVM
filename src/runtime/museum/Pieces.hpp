@@ -79,8 +79,9 @@ public:
     Look finish();
     bool hasAny() const { return hasAny_; }
 private:
-    struct Texture { std::string file; int64_t id = 0; size_t index = 0; };
-    struct Sprite { std::string file; int64_t id = 0; std::string name; float x = 0, y = 0, w = 0, h = 0; };
+    // `bundle`: the one that `file` lies in, or nothing. `isElsewhere`: its texture is in another file.
+    struct Texture { std::string file, bundle; int64_t id = 0; size_t index = 0; };
+    struct Sprite { std::string file, bundle; int64_t id = 0; bool isElsewhere = false; std::string name; float x = 0, y = 0, w = 0, h = 0; };
     bool assets(Contents& in, uint64_t from, uint64_t size, const std::string& file, const std::string& name, Wrap wrap);
     std::string folder_;
     bool hasAny_ = false;

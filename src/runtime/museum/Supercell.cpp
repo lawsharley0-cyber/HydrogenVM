@@ -138,18 +138,23 @@ std::vector<std::vector<Figure>> figures(const Sheets& all, const std::vector<Si
     }
     // Each shape's name: what all named clips that show it have in common.
     std::unordered_map<int, std::string> named;
-    size_t steps = 0;
+    size_t steps = 0;   // what a file may ask for in all: it is over in a moment
     for (const auto& [clip, names] : std::map(all.names.begin(), all.names.end())) {
+        std::string own = names.front();
+        for (const auto& name : names) own = common(own, name);
         std::set<int> seen{clip};
         std::vector<int> open{clip};
-        while (!open.empty() && ++steps < 2'000'000) {
+        while (!open.empty() && ++steps < 8'000'000) {
             const int one = open.back();
             open.pop_back();
-            if (shapes.contains(one)) for (const auto& name : names) {
-                const auto [it, isNew] = named.try_emplace(one, name);
-                if (!isNew) it->second = common(it->second, name);
+            if (shapes.contains(one)) {
+                const auto [it, isNew] = named.try_emplace(one, own);
+                if (!isNew) it->second = common(it->second, own);
             }
-            if (const auto it = clips.find(one); it != clips.end()) for (const int child : it->second) if (seen.insert(child).second) open.push_back(child);
+            if (const auto it = clips.find(one); it != clips.end()) {
+                steps += it->second.size();
+                for (const int child : it->second) if (seen.insert(child).second) open.push_back(child);
+            }
         }
     }
     std::vector<std::vector<Figure>> out(sizes.size());

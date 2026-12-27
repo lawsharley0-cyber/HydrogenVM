@@ -61,7 +61,7 @@ ZipReader::ZipReader(const std::string& path) {
         cdSize = le<uint64_t>(rec + 40);
         cdOff = le<uint64_t>(rec + 48);
     }
-    if (cdOff + cdSize > size_) throw ZipError("central directory out of range");
+    if (cdOff > size_ || cdSize > size_ - cdOff) throw ZipError("central directory out of range");
     std::vector<uint8_t> cd(static_cast<size_t>(cdSize));
     readRaw(cdOff, cd.data(), cd.size());
     size_t p = 0;
@@ -69,6 +69,8 @@ ZipReader::ZipReader(const std::string& path) {
         if (p + 46 > cd.size() || le<uint32_t>(&cd[p]) != 0x02014B50u) throw ZipError("corrupt central directory");
         ZipEntry e;
         const uint16_t madeBy = le<uint16_t>(&cd[p + 4]);
+        e.listedAt = cdOff + p;
+        e.flags = le<uint16_t>(&cd[p + 8]);
         e.method = le<uint16_t>(&cd[p + 10]);
         e.crc32 = le<uint32_t>(&cd[p + 16]);
         e.compressedSize = le<uint32_t>(&cd[p + 20]);
@@ -115,7 +117,7 @@ ZipReader::ZipReader(const std::string& path) {
 ZipReader::~ZipReader() { if (f_) std::fclose(f_); }
 
 void ZipReader::readRaw(uint64_t off, void* dst, size_t n) const {
-    if (off + n > size_) throw ZipError("read past end of zip");
+    if (off > size_ || n > size_ - off) throw ZipError("read past end of zip");
     if (fseeko(f_, off_t(off), SEEK_SET) != 0 || std::fread(dst, 1, n, f_) != n) throw ZipError("zip read failed");
 }
 

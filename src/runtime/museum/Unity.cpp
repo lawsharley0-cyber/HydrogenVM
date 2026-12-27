@@ -265,13 +265,13 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
         if (!in.read(start, size_t(std::min<uint64_t>(o.size, o.kind == 213 ? 1u << 20 : 1536)), d)) continue;
         if (o.kind == 213) {
             if (auto s = spriteOf(d, head->big, head->version)) {
-                std::string on = key;
+                std::string on = key, bundle = wrap == Wrap::Bundle ? file : "";
                 if (s->file > 0) {
                     if (size_t(s->file) > head->others.size()) continue;
                     const std::string& other = head->others[size_t(s->file) - 1];
                     on = lower(wrap == Wrap::Bundle ? lastPart(other) : beside(file, lastPart(other)));
                 }
-                sprites_.push_back({on, s->id, s->name, s->x, s->y, s->w, s->h});
+                sprites_.push_back({on, std::move(bundle), s->id, s->file > 0, s->name, s->x, s->y, s->w, s->h});
             }
             continue;
         }
@@ -413,7 +413,7 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
         if (const auto at = where->in->plainAt(piece->at, piece->size); at && piece->wrap == Wrap::Bundle) { piece->at = *at; piece->wrap = Wrap::None; }
         found.isFixed = found.isFixed || piece->wrap != Wrap::None;
         found.piece = piece->text();
-        if (o.kind == 28) textures_.push_back({key, o.id, look_.found.size()});
+        if (o.kind == 28) textures_.push_back({key, wrap == Wrap::Bundle ? file : "", o.id, look_.found.size()});
         look_.found.push_back(std::move(found));
     }
     return true;
@@ -448,8 +448,13 @@ bool Unity::add(const std::string& file) {
 Look Unity::finish() {
     std::sort(textures_.begin(), textures_.end(), [](const Texture& a, const Texture& b) { return std::tie(a.file, a.id) < std::tie(b.file, b.id); });
     for (const Sprite& s : sprites_) {
-        const auto it = std::lower_bound(textures_.begin(), textures_.end(), s, [](const Texture& a, const Sprite& b) { return std::tie(a.file, a.id) < std::tie(b.file, b.id); });
-        if (it == textures_.end() || it->file != s.file || it->id != s.id) continue;
+        // Files in several bundles can have the same name: the one in its own bundle is meant, or the only one there is.
+        const auto first = std::lower_bound(textures_.begin(), textures_.end(), s, [](const Texture& a, const Sprite& b) { return std::tie(a.file, a.id) < std::tie(b.file, b.id); });
+        auto last = first;
+        while (last != textures_.end() && last->file == s.file && last->id == s.id) ++last;
+        auto it = std::find_if(first, last, [&](const Texture& t) { return t.bundle == s.bundle; });
+        if (it == last && s.isElsewhere && last - first == 1) it = first;
+        if (it == last) continue;
         Found& on = look_.found[it->index];
         const int x = int(std::lround(s.x)), w = int(std::lround(s.w)), h = int(std::lround(s.h)), y = on.height - int(std::lround(s.y)) - h;
         if (x + w > on.width || y < 0) continue;

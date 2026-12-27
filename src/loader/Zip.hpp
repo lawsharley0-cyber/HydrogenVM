@@ -13,7 +13,8 @@ struct ZipError : std::runtime_error { using std::runtime_error::runtime_error; 
 struct ZipEntry {
     std::string name;
     uint64_t compressedSize = 0, size = 0, localHeaderOffset = 0;
-    uint16_t method = 0;
+    uint64_t listedAt = 0;     // where the archive's list says all this
+    uint16_t method = 0, flags = 0;
     uint32_t crc32 = 0;
     uint32_t unixMode = 0;     // from external attributes, 0 if not a Unix archive
     bool isDirectory() const { return !name.empty() && name.back() == '/'; }

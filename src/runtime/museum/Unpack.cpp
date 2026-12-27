@@ -14,7 +14,7 @@ public:
         next();   // always 0
         for (int i = 0; i < 4; ++i) code_ = code_ << 8 | next();
     }
-    bool isShort() const { return at_ > in_.size() + 8; }
+    bool isShort() const { return at_ > in_.size(); }   // whoever packed it wrote everything that is read
     int bit(uint16_t& chance) {
         const uint32_t bound = (range_ >> 11) * chance;
         int bit = 0;
@@ -156,7 +156,7 @@ bool unpackLzma(std::span<const uint8_t> properties, std::span<const uint8_t> pa
         if (far[0] >= out.size() || length > size - out.size()) return false;
         for (uint32_t i = 0; i < length; ++i) out.push_back(out[out.size() - far[0] - 1]);
     }
-    return true;
+    return !in.isShort();
 }
 
 bool unpackLz4(std::span<const uint8_t> in, size_t size, std::vector<uint8_t>& out) {

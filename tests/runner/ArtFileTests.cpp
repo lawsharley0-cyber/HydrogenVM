@@ -341,6 +341,40 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         check(read(packed) && same(*read(packed), was) && read(again) && same(*read(again), next), "and one that is packed as runs");
         const auto big = textureAt(ktx.data(), ktx.size());
         check(big && big->width == 4 && big->height == 2 && big->bytes == ktx.size() && !textureAt(ktx.data(), 60) && !textureAt(rgba.data(), rgba.size()), "how long such a file is");
+        // Sixteen bits a pixel, the last of them for a hole.
+        Bytes holes{0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 16, 0x21, 0x00, 0xFC, 0x00, 0x7C};
+        const auto hole = read(holes);
+        check(hole && !hole->opaque && at(*hole, 0, 0)[0] == 255 && at(*hole, 0, 0)[3] == 255 && at(*hole, 1, 0)[3] == 0 && encodeLike(holes.data(), 20, *hole).empty(), "a TGA file with holes");
+        holes.resize(20); holes[12] = 1;   // the solid one alone, back as it was
+        check(read(holes) && encodeLike(holes.data(), holes.size(), *read(holes)) == holes, "and what is solid in it stays so");
+        // Several layers, one behind the other: only the first is read, and none is changed.
+        Bytes deep = dds;
+        deep[114] |= 0x20;
+        check(read(deep) && encodeLike(deep.data(), deep.size(), next).empty(), "a DDS file with several layers isn't written over");
+    }
+    // ---- KTX files with smaller versions: as many as they say, each with its length before it, and rows filled up to four bytes.
+    {
+        const auto made = [](uint32_t format, int bytes, int side, uint32_t versions, uint8_t with) {
+            Bytes out{0xAB, 'K', 'T', 'X', ' ', '1', '1', 0xBB, '\r', '\n', 0x1A, '\n'};
+            for (const uint32_t v : {0x04030201u, 0x1401u, 1u, format, 0x8058u, format, uint32_t(side), uint32_t(side), 0u, 0u, 1u, versions, 0u}) le(out, v);
+            for (uint32_t i = 0; i < versions; ++i, side = std::max(1, side / 2)) {
+                const uint32_t row = uint32_t(side * bytes + 3) / 4 * 4;
+                le(out, row * uint32_t(side));
+                for (int y = 0; y < side; ++y) for (uint32_t x = 0; x < row; ++x) out.push_back(x < uint32_t(side * bytes) ? with : 0);
+            }
+            return out;
+        };
+        const auto changes = [&](Bytes file, int side, uint8_t to) {   // with another file right behind it
+            const size_t own = file.size();
+            const auto said = textureAt(file.data(), own);
+            file.insert(file.end(), 200, 0x77);
+            const auto size = textureAt(file.data(), file.size());
+            const Bytes out = encodeLike(file.data(), file.size(), filled(side, side, [&](int, int) { return Rgba{to, to, to, 255}; }));
+            return said && said->bytes == own && size && size->bytes == own && out.size() == file.size() && std::count(out.begin() + std::ptrdiff_t(own), out.end(), 0x77) == 200 ? Bytes(out.begin(), out.begin() + std::ptrdiff_t(own)) : Bytes{};
+        };
+        check(changes(made(0x1907, 3, 8, 4, 40), 8, 90) == made(0x1907, 3, 8, 4, 90), "a KTX file with all of its smaller versions, and nothing behind it");
+        check(changes(made(0x1909, 1, 8, 2, 40), 8, 90) == made(0x1909, 1, 8, 2, 90), "one with only two of them");
+        check(changes(made(0x1907, 3, 6, 1, 40), 6, 90) == made(0x1907, 3, 6, 1, 90) && read(made(0x1907, 3, 6, 1, 40)) && at(*read(made(0x1907, 3, 6, 1, 40)), 5, 5)[0] == 40, "and one whose rows are filled up");
     }
     // ---- Bare pixels in every kind that can be written, with their smaller versions.
     {

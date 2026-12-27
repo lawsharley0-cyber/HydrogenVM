@@ -99,16 +99,37 @@ bool inflated(std::span<const uint8_t> in, Bytes& out, bool* isWhole = nullptr) 
     return status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR;
 }
 
+// Where an entry's own bytes start: behind its head, whose name and extra data have lengths of their own.
+std::optional<uint64_t> startOf(const Loader::ZipEntry& e, std::span<const uint8_t> d) {
+    if (d.size() < 30 || e.localHeaderOffset > d.size() - 30) return std::nullopt;
+    const uint8_t* head = &d[size_t(e.localHeaderOffset)];
+    const uint64_t at = e.localHeaderOffset + 30 + le16(head + 26) + le16(head + 28);
+    if (le32(head) != 0x04034B50 || at > d.size() || e.compressedSize > d.size() - at) return std::nullopt;
+    return at;
+}
+// An archive that was written in one go says an entry's check and sizes behind it, with or without a mark. How long that is
+// (0: they stand in the head), or nothing when something else is there.
+std::optional<uint64_t> saysBehind(const Loader::ZipEntry& e, std::span<const uint8_t> d, uint64_t start) {
+    if (!(e.flags & 8)) return 0;
+    const uint64_t at = start + e.compressedSize;
+    for (const uint64_t mark : {4u, 0u}) {
+        if (12 + mark > d.size() - at) continue;
+        const uint8_t* p = &d[size_t(at)];
+        if (mark && le32(p) != 0x08074B50) continue;
+        if (le32(p + mark) == e.crc32 && le32(p + mark + 4) == e.compressedSize && le32(p + mark + 8) == e.size) return 12 + mark;
+    }
+    return std::nullopt;
+}
+
 bool archive(const std::string& path, std::span<const uint8_t> d, const std::string& file, Look& look) {
     try {
         const Loader::ZipReader zip(path);
         for (const auto& e : zip.entries()) {
             if (look.found.size() >= kMost) break;
-            if (e.isDirectory() || e.isSymlink() || !e.size || e.size > 64u << 20 || (e.method != 0 && e.method != 8) || e.localHeaderOffset + 30 > d.size()) continue;
-            const uint8_t* head = &d[size_t(e.localHeaderOffset)];
-            const uint64_t at = e.localHeaderOffset + 30 + le16(head + 26) + le16(head + 28);
-            if (le32(head) != 0x04034B50 || at > d.size() || e.compressedSize > d.size() - at) continue;
-            const auto packed = d.subspan(size_t(at), size_t(e.compressedSize));
+            if (e.isDirectory() || e.isSymlink() || !e.size || e.size > 64u << 20 || (e.method != 0 && e.method != 8) || (e.method == 0 && e.compressedSize != e.size)) continue;
+            const auto at = startOf(e, d);
+            if (!at) continue;
+            const auto packed = d.subspan(size_t(*at), size_t(e.compressedSize));
             const std::string kind = kindOf(e.name);
             const bool isList = e.size < 4u << 20 && (kind == "plist" || kind == "json" || kind == "xml" || kind == "atlas" || kind == "txt" || kind == "dat");
             Bytes start(size_t(std::min<uint64_t>(e.size, 32)));
@@ -130,7 +151,8 @@ bool archive(const std::string& path, std::span<const uint8_t> d, const std::str
                 one.bytes = e.size;
             }
             one.name = e.name;
-            one.piece = Piece{Wrap::None, Piece::How::Entry, e.method, int(e.size), 0, 0, at, e.compressedSize ? e.compressedSize : 1}.text();
+            one.piece = Piece{Wrap::None, Piece::How::Entry, e.method, int(e.size), 0, 0, *at, e.compressedSize ? e.compressedSize : 1}.text();
+            one.isFixed = !saysBehind(e, d, *at);
             look.found.push_back(std::move(one));
         }
         return true;
@@ -233,8 +255,9 @@ Bytes deflated(const Bytes& in) {
     return status == Z_STREAM_END ? out : Bytes{};
 }
 
-// An entry's check and its two sizes stand twice in an archive: in the list at its end, and before the entry (0: not there).
-struct Says { uint64_t list = 0, head = 0; };
+// An entry's check and its two sizes stand twice in an archive: in the list at its end, and before the entry (`head`, 0: not
+// there) or behind it (`behind` bytes long).
+struct Says { uint64_t list = 0, head = 0, behind = 0; };
 std::optional<Says> entrySays(const std::string& path, const Piece& piece) {
     const auto in = open(path, Wrap::None);
     if (!in) return std::nullopt;
@@ -242,13 +265,13 @@ std::optional<Says> entrySays(const std::string& path, const Piece& piece) {
     try {
         const Loader::ZipReader zip(path);
         for (const auto& e : zip.entries()) {
-            const uint64_t head = e.localHeaderOffset;
-            if (head + 30 > d.size() || head + 30 + le16(&d[size_t(head) + 26]) + le16(&d[size_t(head) + 28]) != piece.at) continue;
-            // Its line in the list, looked for from the back.
-            for (size_t at = d.size() >= 46 ? d.size() - 46 : 0; at > piece.at; --at) {
-                if (le32(&d[at]) != 0x02014B50 || le32(&d[at + 42]) != head || at + 46 + e.name.size() > d.size() || std::memcmp(&d[at + 46], e.name.data(), e.name.size())) continue;
-                return Says{at + 16, le16(&d[size_t(head) + 6]) & 8 ? 0 : head + 14};
-            }
+            if (startOf(e, d) != piece.at || e.listedAt < piece.at) continue;
+            const auto behind = saysBehind(e, d, piece.at);
+            const uint64_t room = e.listedAt - piece.at;
+            if (!behind || piece.size > room || *behind > room - piece.size) return std::nullopt;
+            const uint8_t* head = &d[size_t(e.localHeaderOffset) + 14];
+            const bool isEmpty = *behind && std::all_of(head, head + 12, [](uint8_t b) { return b == 0; });
+            return Says{e.listedAt + 16, isEmpty ? 0 : e.localHeaderOffset + 14, *behind};
         }
     } catch (const Loader::ZipError&) {}
     return std::nullopt;
@@ -267,11 +290,13 @@ std::vector<Patch> written(const std::string& path, const Piece& piece, Bytes ma
     Bytes packed = piece.a == 8 ? deflated(made) : std::move(made);
     if (packed.empty() || packed.size() > piece.size) return {};
     const uint32_t bytes = uint32_t(packed.size());
-    packed.resize(size_t(piece.size));   // nothing of the old one stays behind it
     const auto says = entrySays(path, piece);
     if (!says) return {};
     Bytes said = little(check, 4);
     for (const uint32_t v : {bytes, size}) for (const uint8_t b : little(v, 4)) said.push_back(b);
+    if (says->behind > 12) for (const uint8_t b : little(0x08074B50, 4)) packed.push_back(b);
+    if (says->behind) packed.insert(packed.end(), said.begin(), said.end());
+    packed.resize(size_t(piece.size + says->behind));   // nothing of the old one stays behind it
     std::vector<Patch> patches{{piece.at, std::move(packed)}, {says->list, said}};
     if (says->head) patches.push_back({says->head, said});
     return patches;
@@ -301,6 +326,7 @@ std::vector<Patch> asItIs(const std::string& path, const std::string& text) {
     if (piece->how == Piece::How::Entry) {
         const auto says = entrySays(path, *piece);
         if (!says) return {};
+        patches[0].bytes.resize(size_t(piece->size + says->behind));
         patches.push_back({says->list, Bytes(12)});
         if (says->head) patches.push_back({says->head, Bytes(12)});
     }

@@ -98,7 +98,7 @@ private:
 // "SC", or, in the first years, the packed stream alone. The game's own cache holds them unpacked.
 std::unique_ptr<Contents> supercell(const Mapped& file) {
     auto d = file.all();
-    if (d.size() > 26 && is(d.data(), "SC", 2) && be32(&d[2]) <= 4 && be32(&d[6]) <= 64) d = d.subspan(10 + be32(&d[6]));
+    if (d.size() > 26 && is(d.data(), "SC", 2) && be32(&d[2]) <= 4 && be32(&d[6]) <= std::min<size_t>(64, d.size() - 10)) d = d.subspan(10 + be32(&d[6]));
     if (d.size() < 14 || d[0] != 0x5D || d[1] != 0) return std::make_unique<InMemory>(std::vector<uint8_t>(file.all().begin(), file.all().end()));
     const uint32_t size = le32(&d[5]);
     std::vector<uint8_t> out;
@@ -152,9 +152,11 @@ private:
     const std::vector<uint8_t>* unpacked(size_t i) {
         for (auto& [index, bytes] : kept_) if (index == i) return &bytes;
         const Block& b = blocks_[i];
+        // Room for it first: all of them together are never more than the largest one may be.
+        while (!kept_.empty() && (kept_.size() >= 8 || b.size > kMostUnpacked || keptBytes_ > kMostUnpacked - b.size)) { keptBytes_ -= kept_.front().second.size(); kept_.pop_front(); }
         std::vector<uint8_t> out;
         if (!unpack(file_->all().subspan(size_t(b.packedAt), size_t(b.packed)), b.size, b.how, b.sizeFollows, out)) return nullptr;
-        if (kept_.size() >= 8) kept_.pop_front();
+        keptBytes_ += out.size();
         kept_.emplace_back(i, std::move(out));
         return &kept_.back().second;
     }
@@ -236,6 +238,7 @@ private:
     std::unique_ptr<Mapped> file_;
     std::vector<Block> blocks_;
     std::deque<std::pair<size_t, std::vector<uint8_t>>> kept_;
+    uint64_t keptBytes_ = 0;
     std::vector<File> files_;
     uint64_t size_ = 0;
 };

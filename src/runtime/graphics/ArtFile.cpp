@@ -24,7 +24,7 @@ constexpr Plain k4444{2, {12, 4}, {8, 4}, {4, 4}, {0, 4}}, k5551{2, {11, 5}, {6,
     k8888{4, {0, 8}, {8, 8}, {16, 8}, {24, 8}}, kBgra{4, {16, 8}, {8, 8}, {0, 8}, {24, 8}}, k888{3, {0, 8}, {8, 8}, {16, 8}, {}},
     kGrey{1, {0, 8}, {0, 8}, {0, 8}, {}, true}, kGreyAlpha{2, {0, 8}, {0, 8}, {0, 8}, {8, 8}, true}, kAlpha{1, {}, {}, {}, {0, 8}},
     kArgb{4, {8, 8}, {16, 8}, {24, 8}, {0, 8}}, kArgb4444{2, {8, 4}, {4, 4}, {0, 4}, {12, 4}}, kBgr{3, {16, 8}, {8, 8}, {0, 8}, {}},
-    kBgr555{2, {10, 5}, {5, 5}, {0, 5}, {}}, kBgrx{4, {16, 8}, {8, 8}, {0, 8}, {}};
+    kBgr555{2, {10, 5}, {5, 5}, {0, 5}, {}}, kArgb1555{2, {10, 5}, {5, 5}, {0, 5}, {15, 1}}, kBgrx{4, {16, 8}, {8, 8}, {0, 8}, {}};
 
 uint8_t channel(uint32_t v, Channel c, uint8_t missing) {
     if (!c.bits) return missing;
@@ -43,14 +43,27 @@ struct Texture {
     size_t start = 0, size = 0;      // of the largest picture, in the file
     std::optional<Plain> plain;      // else a compressed one, by its OpenGL ES number
     uint32_t compressed = 0;
-    bool premultiplied = false, smaller = false;   // `smaller`: smaller versions of it follow
+    bool premultiplied = false;
+    uint32_t versions = 1;           // this one, and smaller ones that follow
     bool several = false;            // the sides of a cube, or a stack: only the first is read
     bool upsideDown = false;         // the last row first
     size_t between = 0;              // bytes before each smaller version
+    size_t rowsOf = 1;               // each row of plain colours is filled up to a multiple of this
 };
+size_t rowOf(const Texture& t, int w) { return (size_t(w) * size_t(t.plain->bytes) + t.rowsOf - 1) / t.rowsOf * t.rowsOf; }
 std::optional<size_t> bytesOf(const Texture& t, int w, int h) {
-    if (t.plain) return size_t(w) * size_t(h) * size_t(t.plain->bytes);
+    if (t.plain) return rowOf(t, w) * size_t(h);
     return compressedTextureSize(t.compressed, w, h);
+}
+// `each` gets the place and the size of every smaller version that the file has, until it says false.
+void smallerOf(const Texture& t, size_t n, const std::function<bool(size_t at, size_t size, int w, int h)>& each) {
+    size_t at = t.start + t.size;
+    for (int w = t.width, h = t.height, i = 1; uint32_t(i) < t.versions && (w > 1 || h > 1); ++i) {
+        w = std::max(1, w / 2); h = std::max(1, h / 2);
+        const auto size = bytesOf(t, w, h);
+        if (!size || at > n || t.between > n - at || *size > n - at - t.between || !each(at + t.between, *size, w, h)) return;
+        at += t.between + *size;
+    }
 }
 
 std::optional<Plain> plainOfVersion3(uint32_t names, uint32_t bits) {
@@ -76,7 +89,7 @@ std::optional<Texture> targa(const uint8_t* d, size_t n) {
     if (d[2] == 3) { if (bits == 8 && !alpha) t.plain = kGrey; }
     else if (bits == 32 && (alpha == 8 || !alpha)) t.plain = alpha ? kBgra : kBgrx;
     else if (bits == 24 && !alpha) t.plain = kBgr;
-    else if (bits == 16 && alpha < 2) t.plain = kBgr555;
+    else if (bits == 16 && alpha < 2) t.plain = alpha ? kArgb1555 : kBgr555;
     if (!t.plain) return std::nullopt;
     t.upsideDown = !(d[17] & 0x20);
     t.start = 18 + size_t(d[0]);
@@ -88,7 +101,7 @@ std::optional<Texture> texture(const uint8_t* d, size_t n) {
     if (n >= 52 && le32(d) == 52 && le32(d + 44) == 0x21525650) {   // "PVR!"
         t.height = int(std::min(le32(d + 4), 1u << 20)); t.width = int(std::min(le32(d + 8), 1u << 20));
         t.start = 52;
-        t.smaller = le32(d + 12) > 0;
+        t.versions = std::min(le32(d + 12), 30u) + 1;
         const uint32_t kind = le32(d + 16) & 0xFF;
         const bool alpha = le32(d + 16) & 0x8000 || le32(d + 40);
         t.several = le32(d + 16) & 0x5000 || le32(d + 48) > 1;
@@ -110,7 +123,7 @@ std::optional<Texture> texture(const uint8_t* d, size_t n) {
     } else if (n >= 52 && le32(d) == 0x03525650) {   // "PVR\3"
         t.premultiplied = le32(d + 4) & 2;
         t.height = int(std::min(le32(d + 24), 1u << 20)); t.width = int(std::min(le32(d + 28), 1u << 20));
-        t.smaller = le32(d + 44) > 1;
+        t.versions = le32(d + 44);
         t.several = le32(d + 32) > 1 || le32(d + 36) > 1 || le32(d + 40) > 1;
         const uint32_t more = le32(d + 48);
         if (more > n - 52) return std::nullopt;
@@ -136,8 +149,9 @@ std::optional<Texture> texture(const uint8_t* d, size_t n) {
         const uint32_t type = le32(d + 16), kind = le32(d + 28), more = le32(d + 60);
         t.width = int(std::min(le32(d + 36), 1u << 20)); t.height = int(std::min(le32(d + 40), 1u << 20));
         t.several = le32(d + 44) > 1 || le32(d + 48) > 1 || le32(d + 52) > 1;
-        t.smaller = le32(d + 56) > 1;
+        t.versions = le32(d + 56);
         t.between = 4;
+        t.rowsOf = 4;
         if (more > n - 68) return std::nullopt;
         t.start = 68 + size_t(more);
         const uint32_t base = le32(d + 24);
@@ -147,12 +161,10 @@ std::optional<Texture> texture(const uint8_t* d, size_t n) {
         else if (type == 0x8034) t.plain = k5551;
         else if (type == 0x8363) t.plain = k565;
         else return std::nullopt;
-        // Rows are filled up to four bytes there.
-        if (t.plain && t.width * t.plain->bytes % 4) return std::nullopt;
     } else if (n >= 128 && !std::memcmp(d, "DDS ", 4) && le32(d + 4) == 124) {
         t.height = int(std::min(le32(d + 12), 1u << 20)); t.width = int(std::min(le32(d + 16), 1u << 20));
-        t.smaller = le32(d + 28) > 1;
-        t.several = le32(d + 112) & 0x200;
+        t.versions = le32(d + 28);
+        t.several = le32(d + 112) & 0x200200;   // the sides of a cube, or layers one behind the other
         t.start = 128;
         const uint32_t flags = le32(d + 80);
         if (flags & 4) {
@@ -196,6 +208,7 @@ ImagePtr read(const std::optional<Texture>& t, const uint8_t* d) {
         const Plain& p = *t->plain;
         image->rgba.resize(pixels * 4);
         for (size_t i = 0; i < pixels; ++i, from += p.bytes) {
+            if (i && i % size_t(t->width) == 0) from += rowOf(*t, t->width) - size_t(t->width) * size_t(p.bytes);
             uint32_t v = 0;
             for (int b = 0; b < p.bytes; ++b) v |= uint32_t(from[b]) << (8 * b);
             uint8_t* o = &image->rgba[i * 4];
@@ -471,6 +484,7 @@ std::vector<uint8_t> write(const Texture& t, const uint8_t* original, size_t n, 
         const Plain& p = *t.plain;
         uint8_t* to = out.data() + at;
         for (size_t i = 0; i < size_t(image.width) * size_t(image.height); ++i, to += p.bytes) {
+            if (i && i % size_t(image.width) == 0) to += rowOf(t, image.width) - size_t(image.width) * size_t(p.bytes);
             const uint8_t* s = &straight[i * 4];
             const uint32_t v = p.grey ? packed(uint8_t((s[0] * 77 + s[1] * 150 + s[2] * 29) >> 8), p.r) | packed(s[3], p.a)
                                       : packed(s[0], p.r) | packed(s[1], p.g) | packed(s[2], p.b) | packed(s[3], p.a);
@@ -479,26 +493,16 @@ std::vector<uint8_t> write(const Texture& t, const uint8_t* original, size_t n, 
         return true;
     };
     if (!put(t.start, picture)) return {};
-    // Its smaller versions, which the game draws from further away.
-    if (t.smaller) {
-        size_t at = t.start + t.size + t.between;
-        int w = t.width, h = t.height;
-        while (w > 1 || h > 1) {
-            const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
-            const auto size = bytesOf(t, nw, nh);
-            if (!size || at > n || *size > n - at) break;
-            if (!put(at, resized(picture, double(nw) / picture.width, double(nh) / picture.height, nw, nh))) break;   // a long one's last versions are narrower than itself
-            at += *size + t.between;
-            w = nw; h = nh;
-        }
-    }
+    // Its smaller versions, which the game draws from further away. A long one's last versions are narrower than itself.
+    smallerOf(t, n, [&](size_t at, size_t, int w, int h) { return put(at, resized(picture, double(w) / picture.width, double(h) / picture.height, w, h)); });
     return out;
 }
 
 std::optional<Texture> bare(const Bare& what) {
     if (what.width <= 0 || what.height <= 0 || what.width > kLongestArt || what.height > kLongestArt) return std::nullopt;
     Texture t;
-    t.width = what.width; t.height = what.height; t.smaller = what.smaller;
+    t.width = what.width; t.height = what.height;
+    if (what.smaller) t.versions = 30;
     switch (what.pixels) {
         case Pixels::None: return std::nullopt;
         case Pixels::Rgba8888: t.plain = k8888; break;
@@ -537,15 +541,7 @@ std::optional<TextureSize> textureAt(const uint8_t* d, size_t n) {
     const auto t = texture(d, n);
     if (!t) return std::nullopt;
     TextureSize said{t->width, t->height, t->start + t->size};
-    if (t->smaller) {
-        said.bytes += t->between;
-        for (int w = t->width, h = t->height; w > 1 || h > 1;) {
-            w = std::max(1, w / 2); h = std::max(1, h / 2);
-            const auto size = bytesOf(*t, w, h);
-            if (!size || *size > n - said.bytes) break;
-            said.bytes = std::min(n, said.bytes + *size + t->between);
-        }
-    }
+    smallerOf(*t, n, [&](size_t at, size_t size, int, int) { said.bytes = at + size; return true; });
     return said;
 }
 size_t sizeOf(const Bare& what) {

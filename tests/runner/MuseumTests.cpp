@@ -79,6 +79,7 @@ struct Object { int kind; int id; Bytes data; };
 struct Unity {
     int format; std::string version; bool big = false;
     std::vector<Object> objects;
+    std::vector<std::string> others = {};                               // files that its objects point into
     void number(Bytes& out, uint64_t v, int bytes = 4) const { put(out, v, bytes, big); }
     void counted(Bytes& out, const std::string& s) const { number(out, s.size()); text(out, s); fill(out, 4); }
     void data(Bytes& out, const Bytes& d) const { number(out, d.size()); add(out, d); fill(out, 4); }
@@ -104,7 +105,8 @@ struct Unity {
             add(all, o.data);
         }
         if (format >= 11) number(list, 0);
-        number(list, 0);                                                // other files
+        number(list, others.size());
+        for (const std::string& other : others) { list.push_back(0); list.resize(list.size() + 20); text(list, other, true); }
         list.push_back(0);
         Bytes out;
         const size_t from = (20 + list.size() + 15) / 16 * 16;
@@ -126,12 +128,12 @@ Bytes texture4(const Unity& u, const std::string& name, const Graphics::Image& p
     u.data(out, data);
     return out;
 }
-Bytes sprite4(const Unity& u, const std::string& name, int on, float x, float y, float w, float h) {
+Bytes sprite4(const Unity& u, const std::string& name, int on, float x, float y, float w, float h, int in = 0) {
     Bytes out;
     u.counted(out, name);
     for (const float v : {0.f, 0.f, w, h, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 100.f}) real(out, v, u.big);
     u.number(out, 1);
-    u.number(out, 0); u.number(out, uint32_t(on));
+    u.number(out, uint32_t(in)); u.number(out, uint32_t(on));
     u.number(out, 1); out.resize(out.size() + 12);                      // corners
     u.number(out, 3); out.resize(out.size() + 6); fill(out, 4);
     for (const float v : {x, y, w, h}) real(out, v, u.big);
@@ -358,6 +360,22 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
             check(now && alike(Museum::picture(path, now->piece), other), "and it can be let go at any time");
         }
     }
+    // ---- Two bundles that name their files alike: each figure stays on its own bundle's texture. One of a third bundle's is found by the name of its file.
+    {
+        for (const auto& [name, figure, cab] : {std::tuple{"red.unity3d", "apple", "CAB-1"}, std::tuple{"blue.unity3d", "berry", "CAB-1"}, std::tuple{"green.unity3d", "leaf", "CAB-2"}}) {
+            Unity u{9, "4.6.9f1", false, {}};
+            u.objects = {{28, 1, texture4(u, std::string(figure) + "s", one)}, {213, 2, sprite4(u, figure, 1, 0, 0, 16, 8)}};
+            folder.write(name, bundle({{cab, u.file()}}, false));
+        }
+        Unity u{9, "4.6.9f1", false, {}};
+        u.others = {"archive:/CAB-2/CAB-2", "archive:/CAB-1/CAB-1"};
+        u.objects = {{213, 2, sprite4(u, "twig", 1, 16, 0, 16, 8, 1)}, {213, 3, sprite4(u, "either", 1, 16, 0, 16, 8, 2)}};
+        folder.write("figures.unity3d", bundle({{"CAB-3", u.file()}}, false));
+        const auto look = Museum::look(folder.path, {"red.unity3d", "blue.unity3d", "green.unity3d", "figures.unity3d"});
+        const auto on = [&](const std::string& name) { std::string all; if (const Found* f = named(look, name)) for (const auto& one : f->figures) all += one.name + " "; return all; };
+        check(on("apples") == "apple " && on("berrys") == "berry ", "bundles whose files have the same names keep their figures apart");
+        check(on("leafs") == "leaf twig ", "and a figure finds its texture in another bundle, when only one can be meant");
+    }
     // ---- A large Unity file that was cut into parts.
     {
         Unity u{9, "4.6.9f1", false, {}};
@@ -392,6 +410,69 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const Bytes before = folder.read("res.zip");
         const auto patches = first ? Museum::put(folder.at(*first), first->piece, noise) : std::vector<Museum::Patch>{};
         check(first && patches.empty() && folder.read("res.zip") == before, "a picture that can't be packed as small as the old one is refused");
+    }
+    // ---- Archives as others write them, and such as nobody should.
+    {
+        // Its check and its sizes behind the entry: Java and the Mac's Finder write them so. And a comment that shows the list again.
+        const auto streamed = [&](bool hasMark, bool isPacked) {
+            const Bytes whole = zip({{"one.png", png, isPacked}, {"readme.md", Bytes(3000, 9), true}});
+            const size_t list = size_t(std::search(whole.begin(), whole.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1) - whole.begin());
+            const size_t packed = size_t(whole[18] | whole[19] << 8), behind = 30 + 7 + packed;
+            Bytes says(whole.begin() + 14, whole.begin() + 26), out(whole.begin(), whole.begin() + std::ptrdiff_t(behind));
+            out[6] |= 8;
+            std::fill(out.begin() + 14, out.begin() + 26, 0);
+            if (hasMark) put(out, 0x08074B50);
+            add(out, says);
+            const size_t moved = out.size() - behind;
+            out.insert(out.end(), whole.begin() + std::ptrdiff_t(behind), whole.begin() + std::ptrdiff_t(list));
+            const size_t at = out.size();
+            out.insert(out.end(), whole.begin() + std::ptrdiff_t(list), whole.end());
+            out[at + 8] |= 8;
+            const auto number = [&](size_t place, uint32_t v) { for (size_t i = 0; i < 4; ++i) out[place + i] = uint8_t(v >> (8 * i)); };
+            number(at + 46 + 7 + 42, uint32_t(behind + moved));            // where the second one starts now
+            number(out.size() - 6, uint32_t(at));
+            const Bytes again(out.begin() + std::ptrdiff_t(at), out.begin() + std::ptrdiff_t(at + 46 + 7));
+            out[out.size() - 2] = uint8_t(again.size());
+            add(out, again);
+            return out;
+        };
+        const Graphics::Image flat = [] { Graphics::Image p; p.width = 32; p.height = 16; p.opaque = true; for (int i = 0; i < 512; ++i) for (const int v : {9, 200, 90, 255}) p.rgba.push_back(uint8_t(v)); return p; }();
+        for (const bool hasMark : {false, true}) for (const bool isPacked : {true, false}) {
+            keep("streamed.zip", streamed(hasMark, isPacked));
+            const auto look = Museum::look(folder.path, {"streamed.zip"});
+            const Found* f = named(look, "one.png");
+            const bool can = f && swaps(f, one, flat);
+            bool whole = f && folder.change("streamed.zip", Museum::put(folder.at(*f), f->piece, flat));
+            uint32_t packed = 0;
+            try { const Loader::ZipReader again(folder.path + "/streamed.zip"); for (const auto& e : again.entries()) whole = whole && again.read(e).size() == e.size; packed = uint32_t(again.entries()[0].compressedSize); } catch (const Loader::ZipError&) { whole = false; }
+            const Bytes now = folder.read("streamed.zip");
+            const auto line = std::search(now.begin(), now.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1);
+            const auto says = now.begin() + 37 + std::ptrdiff_t(packed) + (hasMark ? 4 : 0);
+            check(can && whole && now.end() - line > 28 && now.end() - says > 12 && std::equal(says, says + 12, line + 16) && std::count(now.begin() + 14, now.begin() + 26, 0) == 12,
+                  "an archive with its checks behind the entries is changed there, and in its own list, not in its comment");
+        }
+        // A place far past the end of everything, and one that claims more than it has.
+        Bytes far = zip({{"one.png", png, false}});
+        const size_t list = size_t(std::search(far.begin(), far.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1) - far.begin());
+        std::fill(far.begin() + std::ptrdiff_t(list + 42), far.begin() + std::ptrdiff_t(list + 46), 0xFF);
+        Bytes extra; put(extra, 1, 2); put(extra, 8, 2); put(extra, ~uint64_t(0) - 29, 8);
+        far[list + 30] = 12;
+        far.insert(far.begin() + std::ptrdiff_t(list + 46 + 7), extra.begin(), extra.end());
+        far[far.size() - 10] = uint8_t(far[far.size() - 10] + 12);
+        keep("far.zip", far);
+        check(Museum::look(folder.path, {"far.zip"}).found.empty(), "an entry that says it lies past the end of all numbers");
+        Bytes more = zip({{"a.png", Bytes{0x89}, false}});
+        const size_t its = size_t(std::search(more.begin(), more.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1) - more.begin());
+        more[its + 24] = 32;
+        for (const int by : {1, 2}) { Bytes short1 = more; short1[its + 20] = uint8_t(by); keep("more.zip", short1); check(Museum::look(folder.path, {"more.zip"}).found.empty(), "one that says it is longer than what lies there"); }
+        Bytes endless = zip({{"one.png", png, false}});                    // the list itself, as long as all numbers
+        Bytes tail; put(tail, 0x06064B50); put(tail, 44, 8); put(tail, 45, 2); put(tail, 45, 2); put(tail, 0, 8); put(tail, 1, 8); put(tail, 1, 8); put(tail, ~uint64_t(0), 8); put(tail, 1, 8);
+        const size_t end = endless.size() - 22;
+        put(tail, 0x07064B50); put(tail, 0); put(tail, end, 8); put(tail, 1);
+        endless.insert(endless.begin() + std::ptrdiff_t(end), tail.begin(), tail.end());
+        std::fill(endless.end() - 12, endless.end() - 2, 0xFF);
+        keep("endless.zip", endless);
+        check(Museum::look(folder.path, {"endless.zip"}).found.size() < 2, "and a list that says so");
     }
     // ---- A pack of the game's own kind: ordinary files, somewhere in it.
     {
@@ -487,6 +568,27 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         keep("all.sc", whole);
         check(Museum::look(folder.path, {"all.sc"}).found.size() == 1 && Museum::look(folder.path, {"all.sc"}).found[0].figures.size() == 4, "in one file with the texture");
         for (size_t n = 0; n < about.size(); n += 3) { folder.write("ui.sc", Bytes(about.begin(), about.begin() + std::ptrdiff_t(n))); Museum::look(folder.path, {"ui_tex.sc"}); }
+        // Very many names for one that shows very much: over in a moment.
+        {
+            Bytes many(17);
+            constexpr int kNames = 30000;
+            put(many, kNames, 2);
+            for (int i = 0; i < kNames; ++i) put(many, 10, 2);
+            for (int i = 0; i < kNames; ++i) { many.push_back(2); text(many, "ab"); }
+            tag(many, 2, shape(1, {upright}));
+            std::vector<int> all(60000);
+            for (size_t i = 0; i < all.size(); ++i) all[i] = int(i < 30000 ? i + 100 : 1);
+            for (int i = 100; i < 30100; ++i) tag(many, 2, shape(i, {}));
+            tag(many, 3, clip(10, all, false));
+            put(many, 0, 5);
+            folder.write("ui.sc", many);
+            const auto start = std::chrono::steady_clock::now();
+            const auto it = Museum::look(folder.path, {"ui.sc", "ui_tex.sc"});
+            check(it.found.size() == 1 && it.found[0].figures.size() == 1 && it.found[0].figures[0].name == "ab" && std::chrono::steady_clock::now() - start < std::chrono::seconds(4), "thirty thousand names for one thing");
+            Bytes head{'S', 'C'}; put(head, 4, 4, true); put(head, 64, 4, true); head.resize(64);
+            folder.write("ui.sc", head);
+            check(Museum::look(folder.path, {"ui.sc"}).found.empty(), "a head that is longer than its file");
+        }
         for (size_t i = 17; i < about.size(); ++i) { Bytes odd = about; odd[i] ^= 0xFF; folder.write("ui.sc", odd); Museum::look(folder.path, {"ui_tex.sc"}); }
         check(true, "nonsense in it stops nothing");
     }
@@ -497,6 +599,7 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         Bytes out;
         check(Museum::unpackLzma(properties, in, words.size(), out) && std::string(out.begin(), out.end()) == words, "LZMA");
         check(!Museum::unpackLzma(properties, std::span(in).first(20), words.size(), out), "and not from half of it");
+        check(!Museum::unpackLzma(properties, Bytes{0}, 1, out) && !Museum::unpackLzma(properties, std::span(in).first(4), 1, out), "nor from next to nothing");
         const Bytes repeats{0x4F, 'a', 'b', 'c', 'd', 4, 0, 1, 0x50, 'v', 'w', 'x', 'y', 'z'};   // four, 20 more from four back, five at the end
         check(Museum::unpackLz4(repeats, 29, out) && std::string(out.begin(), out.end()) == "abcdabcdabcdabcdabcdabcdvwxyz", "LZ4");
         check(!Museum::unpackLz4(Bytes{0x4F, 'a', 'b', 'c', 'd', 9, 0, 1, 0x50, 'v', 'w', 'x', 'y', 'z'}, 29, out) && !Museum::unpackLz4(repeats, 28, out), "and nothing from before its start or past its end");
