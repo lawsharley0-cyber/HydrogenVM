@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Walks through the real app, not a stand-in: library, game page, Files and Settings.
@@ -444,8 +445,11 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
         XCTAssertTrue(button("Block Quest").exists)
         shot("Library")
+        XCTAssertTrue(clockIsWhite(), "The bar under it is dark.")
         openGame("Sky Racer")
         XCTAssertTrue(app.buttons["Play"].isEnabled)
+        XCTAssertTrue(clockIsWhite(), "The bar under it is dark.")
+        XCTAssertGreaterThan(app.buttons["BackButton"].firstMatch.frame.width, 60, "It says where it leads.")
         XCTAssertTrue(app.staticTexts["To pause or quit, hold three fingers on the screen for a moment."].exists)
         shot("Game page")
         app.swipeUp()
@@ -493,6 +497,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.switches["Retry crashed games in Safe Mode"].exists)
         shot("Settings")
+        XCTAssertTrue(clockIsWhite(), "The bar under it is dark.")
         XCTAssertTrue(app.switches["settings-save-that"].exists)
         app.swipeUp()
         XCTAssertTrue(app.buttons["settings-backup-folder"].waitForExistence(timeout: 5))
@@ -599,10 +604,10 @@ final class LibraryUITests: XCTestCase {
         app.buttons["Select"].tap()
         XCTAssertTrue(app.buttons["Select all"].waitForExistence(timeout: 5))
         app.buttons["Select all"].tap()
-        XCTAssertTrue(app.navigationBars["2 selected"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["3 selected"].waitForExistence(timeout: 5))
         shot("Selecting")
         app.buttons["Delete"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Delete 2 Items"].waitForExistence(timeout: 5), "Deleting several asks first.")
+        XCTAssertTrue(app.buttons["Delete 3 Items"].waitForExistence(timeout: 5), "Deleting several asks first.")
     }
 
     func testFindingAndEditingAFile() {
@@ -732,6 +737,22 @@ final class LibraryUITests: XCTestCase {
     }
 
     private func back() { app.buttons["BackButton"].firstMatch.tap() }
+
+    /// More white than black where the clock is.
+    private func clockIsWhite() -> Bool {
+        guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return false }
+        let all = CGSize(width: screen.width, height: screen.height)
+        guard let part = screen.cropping(to: CGRect(x: all.width * 0.13, y: all.height * 0.015, width: all.width * 0.12, height: all.height * 0.032)) else { return false }
+        let wide = part.width, high = part.height
+        var greys = [UInt8](repeating: 128, count: wide * high)
+        let isDrawn = greys.withUnsafeMutableBytes { bytes in
+            guard let paper = CGContext(data: bytes.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide,
+                                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            paper.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: high))
+            return true
+        }
+        return isDrawn && greys.count(where: { $0 > 225 }) > greys.count(where: { $0 < 30 })
+    }
 
     private func shot(_ name: String) {
         let picture = XCTAttachment(screenshot: app.screenshot())

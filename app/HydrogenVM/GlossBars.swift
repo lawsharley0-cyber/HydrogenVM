@@ -6,7 +6,10 @@ import UIKit
 @MainActor
 enum GlossBars {
     /// A search bar under the title is a shade paler than the bar itself.
-    nonisolated static let searchBar = [Color(red: 0.76, green: 0.80, blue: 0.86), Color(red: 0.63, green: 0.69, blue: 0.77)]
+    nonisolated static func searchBar(dark: Bool) -> [Color] {
+        dark ? [Color(red: 0.24, green: 0.29, blue: 0.37), Color(red: 0.16, green: 0.20, blue: 0.27)]
+             : [Color(red: 0.76, green: 0.80, blue: 0.86), Color(red: 0.63, green: 0.69, blue: 0.77)]
+    }
 
     private struct Tone { let top, middle, lower, bottom: UInt32 }
     private static let day = Tone(top: 0xa9b8cc, middle: 0x8398b4, lower: 0x778dab, bottom: 0x5f7898)
@@ -28,6 +31,8 @@ enum GlossBars {
         tabs.standardAppearance = bottom
         tabs.scrollEdgeAppearance = bottom
         installSegments()
+        // The editors' search fields are iOS's own, and grey on this blue without a ground of their own.
+        UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self]).backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.35) : UIColor(white: 1, alpha: 0.85) }
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             for window in scene.windows { apply(top.standard, top.compact, bottom, in: window) }
         }
@@ -80,7 +85,9 @@ enum GlossBars {
             bar.largeTitleTextAttributes = [.foregroundColor: UIColor.white, .shadow: shadow]
             bar.buttonAppearance = item
             bar.backButtonAppearance = back
-            bar.setBackIndicatorImage(UIImage(), transitionMaskImage: UIImage())   // the button itself is the arrow
+            // The button itself is the arrow. A picture without a size would bring iOS's own back.
+            let nothing = picture(CGSize(width: 1, height: 1), fixed: .zero) { _, _ in }.withRenderingMode(.alwaysOriginal)
+            bar.setBackIndicatorImage(nothing, transitionMaskImage: nothing)
             return bar
         }
         return (appearance(height: 44), appearance(height: 32))
@@ -246,13 +253,44 @@ extension View {
     /// The clock and the battery stand on a darker strip over the bar.
     func statusStrip() -> some View {
         overlay(alignment: .top) {
-            Color.clear.frame(height: 0).background(Color.black.opacity(0.36), ignoresSafeAreaEdges: .top)
+            Color.clear.frame(height: 0).background(Color.black.opacity(0.5), ignoresSafeAreaEdges: .top)
                 .allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 
     /// The bars change with light and dark mode.
     func glossBars() -> some View { modifier(BarsFollowMode()) }
+}
+
+/// The clock over these bars is white. Left to itself, iOS takes black for this blue, until a question darkens the screen.
+extension UINavigationController {
+    open override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+}
+
+extension View {
+    /// The way back to this page says its name. iOS 26 leaves only an arrow of it, except for a page that names it itself.
+    func backName() -> some View { background { BackName().frame(width: 0, height: 0).accessibilityHidden(true) } }
+}
+
+private struct BackName: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Finder { Finder() }
+    func updateUIViewController(_ finder: Finder, context: Context) { finder.name() }
+
+    final class Finder: UIViewController {
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            name()
+        }
+
+        func name() {
+            var page: UIViewController = self
+            while let next = page.parent, !(next is UINavigationController) { page = next }
+            guard page.parent is UINavigationController, let title = page.navigationItem.title, !title.isEmpty, page.navigationItem.backBarButtonItem?.title != title else { return }
+            let back = UIBarButtonItem(title: title, style: .plain, target: nil, action: nil)
+            back.accessibilityIdentifier = "BackButton"
+            page.navigationItem.backBarButtonItem = back
+        }
+    }
 }
 
 private struct BarsFollowMode: ViewModifier {

@@ -58,6 +58,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack(path: $path) {
             screen
+                .backName()
                 .navigationTitle("HydrogenVM")
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: LibraryRoute.self, destination: destination)

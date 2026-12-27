@@ -79,10 +79,11 @@ extension View {
             .scrollContentBackground(.hidden)
             .background { GroundView(ground) }
             .environment(\.ground, ground)
+            .backName()
     }
 
     /// Only the ground, for the editors' lists: they are tables with type of their own.
-    func glossGround() -> some View { scrollContentBackground(.hidden).background { GroundView() } }
+    func glossGround() -> some View { scrollContentBackground(.hidden).background { GroundView() }.backName() }
 
     /// The old search bar over a page.
     func glossSearch(_ text: Binding<String>, _ prompt: String) -> some View {
@@ -173,6 +174,7 @@ struct GlossSearchBar: View {
     @Binding var text: String
     let prompt: String
     @FocusState private var isActive: Bool
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 8) {
@@ -200,7 +202,7 @@ struct GlossSearchBar: View {
             }
         }
         .padding(.horizontal, 8).frame(height: 44)
-        .background { LinearGradient(colors: GlossBars.searchBar, startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .horizontal) }
+        .background { LinearGradient(colors: GlossBars.searchBar(dark: scheme == .dark), startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .horizontal) }
         .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.35)).frame(height: 1) }
         .animation(.easeOut(duration: 0.2), value: isActive)
     }
