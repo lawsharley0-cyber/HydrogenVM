@@ -1,5 +1,6 @@
 #include "runtime/Session.hpp"
 #include "runtime/GuestClock.hpp"
+#include "runtime/Rest.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -32,12 +33,14 @@ const char* kindName(SessionEvent::Kind k) {
         case SessionEvent::Kind::Background: return "background";
         case SessionEvent::Kind::Foreground: return "foreground";
         case SessionEvent::Kind::Speed: return "speed";
+        case SessionEvent::Kind::Number: return "number";
         case SessionEvent::Kind::ClockRead: return "clock";
         case SessionEvent::Kind::FileRead: return "fileread";
         case SessionEvent::Kind::RngSeed: return "rngseed";
         case SessionEvent::Kind::NetAnswer: return "net";
         case SessionEvent::Kind::SchedPoint: return "sched";
         case SessionEvent::Kind::Checkpoint: return "checkpoint";
+        case SessionEvent::Kind::Other: break;
     }
     return "?";
 }
@@ -218,10 +221,13 @@ void Session::startReplay(const std::string& path) {
                 case SessionEvent::Kind::NetAnswer: netEvents_.push_back(std::move(e)); break;
                 case SessionEvent::Kind::SchedPoint: schedEvents_.push_back(std::move(e)); break;
                 case SessionEvent::Kind::Checkpoint: checkpointEvents_.push_back(std::move(e)); break;
+                case SessionEvent::Kind::Other: ++leftOut_; break;
                 default: break;
             }
         }
     }
+    // Replay goes on without them, and says so at the end. So must whoever adds another kind that a replay can't repeat.
+    for (const SessionEvent& e : events_) leftOut_ += e.kind == SessionEvent::Kind::Number;
     if (wall) g_wallOffsetNs = wall - hostWallNs();
     mode_ = Mode::Replay;
 }
@@ -419,9 +425,12 @@ void Session::waitSchedTurn(uint32_t tid, const char* op, uint64_t addr) {
     }
     // Only enforce ordering against the head event when it contends on the same lock address.
     if (schedEvents_[schedCursor_].aux == addr) {
-        schedCv_.wait_for(lk, std::chrono::milliseconds(2), [&] {
-            return schedCursor_ >= schedEvents_.size() || matches(schedEvents_[schedCursor_]);
-        });
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+        while (schedCursor_ < schedEvents_.size() && !matches(schedEvents_[schedCursor_])) {
+            const auto left = until - std::chrono::steady_clock::now();
+            if (left.count() <= 0) break;
+            restFor(schedCv_, lk, left);
+        }
         if (schedCursor_ < schedEvents_.size() && matches(schedEvents_[schedCursor_])) {
             ++schedCursor_;
             schedCv_.notify_all();
@@ -508,6 +517,10 @@ std::string Session::format(const SessionEvent& e) {
         case SessionEvent::Kind::Speed:
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " speed %.4f", e.ms, e.swaps, e.hooks, e.x);
             return b;
+        case SessionEvent::Kind::Number:
+            if (e.phase) std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " number back", e.ms, e.swaps, e.hooks);
+            else std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " number %.9g", e.ms, e.swaps, e.hooks, double(e.x));
+            return b;
         case SessionEvent::Kind::ClockRead:
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " clock %s %" PRIu64,
                           e.ms, e.swaps, e.hooks, escapeToken(e.label).c_str(), e.value);
@@ -544,6 +557,7 @@ std::string Session::format(const SessionEvent& e) {
             std::snprintf(b, sizeof b, "%" PRIu64 " %" PRIu64 "/%" PRIu64 " checkpoint %" PRIu64 " %016" PRIx64 " %" PRIu64 " %016" PRIx64,
                           e.ms, e.swaps, e.hooks, e.aux2, e.value, e.seq, e.aux);
             return b;
+        case SessionEvent::Kind::Other: break;
     }
     return "";
 }
@@ -561,6 +575,15 @@ bool Session::parse(const std::string& line, SessionEvent& e) {
     if (kind == "background") { e.kind = SessionEvent::Kind::Background; return true; }
     if (kind == "foreground") { e.kind = SessionEvent::Kind::Foreground; return true; }
     if (kind == "speed") { e.kind = SessionEvent::Kind::Speed; return bool(in >> e.x) && e.x > 0; }
+    if (kind == "number") {
+        e.kind = SessionEvent::Kind::Number;
+        std::string what;
+        if (!(in >> what)) return false;
+        if (what == "back") { e.phase = 1; return true; }
+        char* end = nullptr;
+        e.x = std::strtof(what.c_str(), &end);
+        return !*end;
+    }
     if (kind == "clock") {
         e.kind = SessionEvent::Kind::ClockRead;
         std::string tok;
@@ -617,7 +640,8 @@ bool Session::parse(const std::string& line, SessionEvent& e) {
         } catch (...) { return false; }
         return true;
     }
-    return false;
+    e.kind = SessionEvent::Kind::Other;
+    return std::all_of(kind.begin(), kind.end(), [](char c) { return c >= 'a' && c <= 'z'; });
 }
 
 } // namespace Hydrogen::Runtime

@@ -1,6 +1,7 @@
 // HydrogenVM — NSArray, NSDictionary, NSSet (+ mutable variants),
 // NSEnumerator, fast enumeration, property-list conversion, -description.
 #include "Foundation.hpp"
+#include "runtime/NumberFinder.hpp"
 #include <algorithm>
 #include <fstream>
 
@@ -1284,8 +1285,60 @@ void os_addObject(Ctx& x, id self, SEL s, id o) { if (a_indexOfObject(x, self, s
 void os_addObjectsFromArray(Ctx& x, id self, SEL s, id other) { for (id o : itemsOf(x, other)) os_addObject(x, self, s, o); }
 void os_insertObject(Ctx& x, id self, SEL s, id o, uint32_t i) { if (a_indexOfObject(x, self, s, o) == kNotFound) m_insertObject(x, self, s, o, i); }
 
+namespace {
+// "Change a number": the numbers in dictionaries and lists.
+std::string nameOfKey(Ctx& x, id key) {
+    bool whole = false;
+    if (isString(x, key)) {
+        const std::string name = utf8(x, key);
+        return name.starts_with('#') ? "#" + name : name;   // "#1" isn't the number 1
+    }
+    const auto v = plainNumber(x, key, whole);
+    return v ? "#" + describe(x, key) : std::string();
+}
+std::optional<double> numberIn(Ctx& x, id& slot, NumberStore::Do what, double to) {
+    bool whole = false;
+    const auto v = plainNumber(x, slot, whole);
+    if (!v || what == NumberStore::Do::Read) return v;
+    // The old object isn't let go: what else has it may count on this one to keep it alive.
+    slot = anotherNumber(x, slot, to);
+    return to;
+}
+void offerNumbers(Process& p) {
+    p.numbers().add({"dictionary", true,
+        [](Ctx& x, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+            for (const auto& [dict, d] : rt(x).allHosts<DictData>()) for (const auto& [key, value] : d->entries) {
+                bool whole = false;
+                const auto v = plainNumber(x, value, whole);
+                if (!v || !wanted(*v, whole)) continue;
+                if (std::string name = nameOfKey(x, key); !name.empty()) out.push_back({dict, std::move(name), *v, whole, 0, 0, {}});
+            }
+        },
+        [](Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {
+            if (DictData* d = dd(x, spot.holder))
+                for (auto& [key, value] : d->entries) if (nameOfKey(x, key) == spot.key) return numberIn(x, value, what, to);
+            return std::nullopt;
+        }});
+    p.numbers().add({"list", false,
+        [](Ctx& x, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+            for (const auto& [list, d] : rt(x).allHosts<ArrayData>()) for (size_t i = 0; i < d->items.size(); ++i) {
+                bool whole = false;
+                const auto v = plainNumber(x, d->items[i], whole);
+                if (v && wanted(*v, whole)) out.push_back({list, std::to_string(i), *v, whole, 0, 0, {}});
+            }
+        },
+        [](Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {
+            ArrayData* d = ad(x, spot.holder);
+            const size_t i = std::stoul(spot.key);
+            return d && i < d->items.size() ? numberIn(x, d->items[i], what, to) : std::nullopt;
+        },
+        [](Ctx& x, const NumberStore::Spot& spot) { const ArrayData* d = ad(x, spot.holder); return std::vector{d ? d->items.size() : size_t(0)}; }});
+}
+} // namespace
+
 void registerCollections(Process& p, ObjC::Runtime& r) {
     auto& c = p.service<Colls>();
+    offerNumbers(p);
     c.constMutationCell = p.allocStatic(4);
     ObjC::ClassBuilder na = r.defineClass("NSArray", "NSObject");
     ObjC::ClassBuilder nma = r.defineClass("NSMutableArray", "NSArray");

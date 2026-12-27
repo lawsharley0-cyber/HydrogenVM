@@ -1,4 +1,5 @@
 #include "runtime/android/dex/Machine.hpp"
+#include "runtime/Rest.hpp"
 
 #include <condition_variable>
 #include <map>
@@ -218,9 +219,8 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         {
             std::unique_lock lock(cls.initMutex);
             const auto self = std::this_thread::get_id();
-            cls.initChanged.wait(lock, [&] {
-                return cls.status != LinkedClass::Initializing || cls.initializer == self;
-            });
+            while (cls.status == LinkedClass::Initializing && cls.initializer != self)
+                restFor(cls.initChanged, lock, std::chrono::milliseconds(50));
             if (cls.status == LinkedClass::Initialized || cls.status == LinkedClass::Initializing) return;
             if (cls.status == LinkedClass::Failed) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
             cls.status = LinkedClass::Initializing;
@@ -317,7 +317,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             }
             if (task) {
                 std::unique_lock lock(task->mutex);
-                task->done.wait(lock, [&] { return task->finished; });
+                while (!task->finished) restFor(task->done, lock, std::chrono::milliseconds(50));
                 if (task->fault) std::rethrow_exception(task->fault);
             }
             return {ValueKind::Void};
@@ -469,6 +469,57 @@ Machine::Machine(std::shared_ptr<ClassPath> classPath, Scheduler scheduler, Host
     : state_(std::make_shared<State>(std::move(classPath), std::move(scheduler), std::move(host))) {}
 Machine::~Machine() = default;
 Heap& Machine::heap() { return state_->arena; }
+
+namespace {
+bool isNumberType(const std::u16string& type) { return type.size() == 1 && std::u16string_view(u"BCSIJFD").find(type[0]) != std::u16string_view::npos; }
+std::u16string digits(uint32_t v) {
+    const std::string s = std::to_string(v);
+    return {s.begin(), s.end()};
+}
+}
+
+// A field is named like "Lgame/Player;.coins:I", what is in an array like "[12]". A class may have two of the same name that
+// differ in their type: that is what the end is for.
+void Machine::numbers(const NumberVisit& visit) {
+    State& s = *state_;
+    std::map<const BoundField*, std::pair<std::u16string, char16_t>> names;
+    {
+        std::lock_guard linking(s.linkMutex);
+        std::lock_guard data(s.dataMutex);
+        for (auto& [className, cls] : s.classes) for (auto& [symbol, field] : cls->fields) {
+            if (!isNumberType(symbol.second)) continue;
+            auto name = className + u"." + symbol.first + u":" + symbol.second;
+            if (field.isStatic) visit(0, name, symbol.second[0], field.initial);
+            else names.emplace(&field, std::pair{std::move(name), symbol.second[0]});
+        }
+        for (auto& [at, value] : s.instanceFields)
+            if (const auto n = names.find(at.second); n != names.end()) visit(at.first, n->second.first, n->second.second, value);
+    }
+    s.arena.eachNumber([&](uint32_t array, char16_t type, uint32_t index, Value& value) {
+        if (isNumberType({type})) visit(array, u"[" + digits(index) + u"]", type, value);
+    });
+}
+void Machine::number(uint32_t object, const std::u16string& name, const NumberVisit& visit) {
+    State& s = *state_;
+    if (name.starts_with(u"[")) {
+        uint32_t index = 0;
+        for (const char16_t c : name) if (c >= u'0' && c <= u'9') index = index * 10 + (c - u'0');
+        s.arena.number(object, index, [&](uint32_t, char16_t type, uint32_t, Value& value) { visit(object, name, type, value); });
+        return;
+    }
+    const size_t dot = name.rfind(u'.');
+    std::lock_guard linking(s.linkMutex);
+    std::lock_guard data(s.dataMutex);
+    const auto cls = dot == name.npos ? s.classes.end() : s.classes.find(std::u16string_view(name).substr(0, dot));
+    if (cls == s.classes.end()) return;
+    for (auto& [symbol, field] : cls->second->fields) {
+        if (symbol.first + u":" + symbol.second != std::u16string_view(name).substr(dot + 1) || !isNumberType(symbol.second) || field.isStatic != !object) continue;
+        if (field.isStatic) return visit(0, name, symbol.second[0], field.initial);
+        const auto value = s.instanceFields.find({object, &field});
+        if (value != s.instanceFields.end()) visit(object, name, symbol.second[0], value->second);
+        return;
+    }
+}
 
 bool Machine::hasMethod(std::u16string_view type, std::u16string_view name,
                         std::u16string_view signature, bool isStatic) {

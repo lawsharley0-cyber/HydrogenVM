@@ -1,5 +1,6 @@
 // HydrogenVM — the clock a game lives by.
 #include "runtime/GuestClock.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -96,6 +97,7 @@ GuestClock::duration GuestClock::until(duration left, duration slice) noexcept {
 void GuestClock::nap(time_point due, duration slice) noexcept {
     const uint32_t version = g_version.load(std::memory_order_acquire);   // before the speed that the length goes by
     const duration length = until(due, slice);
+    RestScope rest;   // before the lock, which is free again when this ends
     std::unique_lock<std::mutex> lk(g_napping);
     g_changed.wait_for(lk, length, [version] { return g_version.load(std::memory_order_acquire) != version; });
 }

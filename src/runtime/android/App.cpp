@@ -10,6 +10,7 @@
 #include "loader/Apk.hpp"
 #include "loader/Zip.hpp"
 #include "core/cpu/Engine.hpp"
+#include "runtime/Rest.hpp"
 #include <bit>
 #include <algorithm>
 #include <chrono>
@@ -382,7 +383,7 @@ void registerJavaClasses(Jni& j) {
             for (;;) {
                 const double played = std::chrono::duration<double>(GuestClock::now() - t->start).count();
                 if (double(t->framesWritten) / t->rate <= played + 0.1 || x.proc.stopping()) break;
-                std::this_thread::sleep_for(5ms);
+                restFor(5ms);
             }
         }
         return JValue(count);

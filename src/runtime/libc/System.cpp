@@ -8,6 +8,7 @@
 #include "MachPorts.hpp"
 #include "Network.hpp"
 #include "DarwinErrno.hpp"
+#include "runtime/Rest.hpp"
 #include <sys/socket.h>
 #include <sys/file.h>
 #include <poll.h>
@@ -591,7 +592,7 @@ void waitUntilReadable(Ctx& x, int fd) {
     for (;;) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         pollfd pfd{fd, POLLIN, 0};
-        const int ready = ::poll(&pfd, 1, 50);
+        const int ready = resting([&] { return ::poll(&pfd, 1, 50); });
         if (ready < 0 && errno == EINTR) continue;
         if (ready != 0) return;   // readable, hung up, or an error: let read() report it
     }
@@ -698,7 +699,7 @@ int32_t f_flock(Ctx& x, int32_t fd, int32_t operation) {
         if (::flock(fd, operation | 4) == 0) return 0;
         if (errno != EWOULDBLOCK && errno != EINTR) return failD<int32_t>(x);
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        restFor(std::chrono::milliseconds(10));
     }
 }
 
@@ -1378,7 +1379,7 @@ int32_t k_mach_wait_until(Ctx& x, uint64_t deadline) {
     for (;;) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         const auto wait = GuestClock::untilNs(due, std::chrono::milliseconds(20));
-        if (wait >= std::chrono::milliseconds(1)) std::this_thread::sleep_for(wait);
+        if (wait >= std::chrono::milliseconds(1)) restFor(wait);
         else std::this_thread::yield();
         if (wait.count() == 0) return 0;
     }
@@ -1536,7 +1537,7 @@ void registerLibcSystem(Process& p) {
     p.def<&k_make_memory_entry>("_mach_make_memory_entry_64");
     p.def<&k_zero4>("_thread_policy_set");
     p.def<&k_zero4>("_thread_policy_get");
-    p.def<&k_mach_wait_until>("_mach_wait_until");
+    supportDef<&k_mach_wait_until>(p, "_mach_wait_until", SupportStatus::Real, "sleeps until the clock shows that time");
     p.defineData("_vm_page_size", [&] { const uint32_t c = p.allocStatic(4); p.mem().write<uint32_t>(c, 4096); return c; }());
     p.defineData("_vm_page_mask", [&] { const uint32_t c = p.allocStatic(4); p.mem().write<uint32_t>(c, 4095); return c; }());
     p.defineData("_vm_page_shift", [&] { const uint32_t c = p.allocStatic(4); p.mem().write<uint32_t>(c, 12); return c; }());

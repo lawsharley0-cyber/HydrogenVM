@@ -5,6 +5,7 @@
 #include "runtime/android/dex/GuestScheduler.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/Heap.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -1816,7 +1817,7 @@ void registerJavaUi(Jni& j) {
     j.method(kThread, "join", "()V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
         if (auto st = threadStateOf(j, self)) {
             std::unique_lock<std::mutex> lk(st->mu);
-            if (st->started && st->runnable) st->cv.wait(lk, [&] { return st->finished; });
+            while (st->started && st->runnable && !st->finished) restFor(st->cv, lk, std::chrono::milliseconds(50));
         }
         return JValue(0);
     });

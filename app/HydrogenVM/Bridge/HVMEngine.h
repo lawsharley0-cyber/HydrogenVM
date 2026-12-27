@@ -150,6 +150,34 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 @property (nonatomic, readonly) BOOL hasText;
 @end
 
+/// What came of a search for a number, or of a change (runtime/NumberFinder.hpp).
+typedef NS_ENUM(NSInteger, HVMNumberAnswerKind) {
+    HVMNumberAnswerKindDone,
+    HVMNumberAnswerKindNothing,      // no place has it, or no longer has it. A search goes on with the places it had
+    HVMNumberAnswerKindEverywhere,   // too many places
+    HVMNumberAnswerKindTooBig,       // see `most`
+    HVMNumberAnswerKindInternet,     // not in a game that may use the internet
+    HVMNumberAnswerKindNotNow,       // only while the game is paused
+    HVMNumberAnswerKindPartly,       // put back, but not everywhere: it can be tried again
+};
+@interface HVMNumberAnswer : NSObject
+@property (nonatomic, readonly) HVMNumberAnswerKind kind;
+@property (nonatomic, readonly) NSInteger places;
+/// The largest number that they have room for.
+@property (nonatomic, readonly) double most;
+/// What a changed number is known by from then on.
+@property (nonatomic, readonly) NSInteger identifier;
+@end
+@interface HVMFoundNumber : NSObject
+@property (nonatomic, readonly) NSInteger identifier;
+@property (nonatomic, readonly) double value;
+/// What it was when the player found it.
+@property (nonatomic, readonly) double before;
+@property (nonatomic, readonly) BOOL held;
+/// The game threw away what the number was in.
+@property (nonatomic, readonly) BOOL lost;
+@end
+
 @interface HVMSession : NSObject
 - (instancetype)initWithBundlePath:(NSString *)bundlePath homePath:(NSString *)homePath;
 - (instancetype)init NS_UNAVAILABLE;
@@ -236,6 +264,20 @@ typedef NS_ENUM(NSInteger, HVMTouchPhase) { HVMTouchPhaseBegan = 0, HVMTouchPhas
 /// The game as it was then, upright for `orientation` (a guest UIInterfaceOrientation), with `overlay` (the last onFrame
 /// image) over it; `longSide` pixels at most. nil: no frame was copied since the last time, or there is nothing to see on it.
 - (nullable CGImageRef)newStillPictureWithOverlay:(nullable CGImageRef)overlay orientation:(NSInteger)orientation longSide:(NSInteger)longSide CF_RETURNS_RETAINED;
+/// "Change a number", while the game is paused. The work is done one after the other off the main thread, and `then` comes
+/// on it. A number as the screen shows it: 1,440 with a step of 1, 2.50 with 0.01, and 12.5K is 12,500 with a step of 100.
+/// The first search looks everywhere, and the ones after it only at the places that are left.
+- (void)findNumber:(double)value step:(double)step then:(void (^)(HVMNumberAnswer *answer))then NS_SWIFT_NAME(findNumber(_:step:then:));
+- (void)startNumberSearchOver;
+/// In all places that are left.
+- (void)changeNumberTo:(double)value then:(void (^)(HVMNumberAnswer *answer))then NS_SWIFT_NAME(changeNumber(to:then:));
+/// The numbers that were changed, as they are now.
+- (void)listNumbers:(void (^)(NSArray<HVMFoundNumber *> *numbers))then NS_SWIFT_NAME(listNumbers(then:));
+- (void)setNumber:(NSInteger)identifier to:(double)value then:(void (^)(HVMNumberAnswer *answer))then NS_SWIFT_NAME(setNumber(_:to:then:));
+- (void)putNumberBack:(NSInteger)identifier then:(void (^)(HVMNumberAnswer *answer))then NS_SWIFT_NAME(putNumberBack(_:then:));
+/// Whenever the game changes it, it gets its value back.
+- (void)holdNumber:(NSInteger)identifier on:(BOOL)on then:(void (^)(HVMNumberAnswer *answer))then NS_SWIFT_NAME(holdNumber(_:on:then:));
+- (void)forgetNumber:(NSInteger)identifier;
 @property (nonatomic, copy, nullable) void (^onLog)(NSString *line, HVMLogLevel level);
 /// exitCode is the guest's exit status; crashReport is non-nil when it crashed (or failed to load).
 @property (nonatomic, copy, nullable) void (^onExit)(NSInteger exitCode, NSString *_Nullable crashReport);

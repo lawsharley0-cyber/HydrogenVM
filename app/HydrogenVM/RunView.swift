@@ -280,9 +280,9 @@ final class RunModel {
 
     /// False: nothing was drawn yet since the controls opened.
     func openPhoto() -> Bool {
-        guard let moment, photo == nil else { return photo != nil }
-        let turns = moment.told.photoTurns(chosen: turned)
-        photo = turns == 0 ? moment.picture : moment.picture.turned(turns)
+        guard photo == nil else { return true }
+        photo = uprightMoment
+        guard photo != nil else { return false }
         pausedForPhoto = running && !closing && !activity.userPaused
         if pausedForPhoto { togglePause() }
         return true
@@ -292,15 +292,52 @@ final class RunModel {
         if pausedForPhoto, activity.userPaused { togglePause() }
         pausedForPhoto = false
     }
+    private var uprightMoment: Still? {
+        guard let moment else { return nil }
+        let turns = moment.told.photoTurns(chosen: turned)
+        return turns == 0 ? moment.picture : moment.picture.turned(turns)
+    }
     /// The controls closed. A paused game keeps its moment: there is no other until it goes on.
     func controlsClosed() {
         hasControls = false
         clips.letGo()
-        if !activity.userPaused { moment = nil }
+        if !activity.userPaused, !opensNumbers { moment = nil }
     }
     /// The game went on after a pause: with the controls still open, this is the moment for the next photo.
     private func refreshMoment() {
         if hasControls { takePicture(asPhoto: true) } else { moment = nil }
+    }
+
+    // MARK: Change a number
+
+    let numbers = NumberHunter()
+    /// The page is open, and the game waits meanwhile.
+    private(set) var changesNumbers = false
+    @ObservationIgnored private var opensNumbers = false
+    @ObservationIgnored private var pausedForNumbers = false
+
+    /// With a picture of the game as it is now. A paused game draws none, so then it's the one that there is.
+    func openNumbers() {
+        guard running, !closing, !changesNumbers, !opensNumbers, photo == nil else { return }
+        guard !activity.userPaused else { return showNumbers() }
+        opensNumbers = true
+        moment = nil
+        takePicture(asPhoto: true) { [weak self, weak game = session] in
+            guard let self, self.session === game else { return }   // another try of the game began meanwhile
+            if self.running, !self.closing { self.showNumbers() }
+            self.opensNumbers = false
+        }
+    }
+    private func showNumbers() {
+        numbers.opened(with: uprightMoment)
+        changesNumbers = true
+        pausedForNumbers = !activity.userPaused
+        if pausedForNumbers { togglePause() }
+    }
+    func closeNumbers() {
+        changesNumbers = false
+        if pausedForNumbers, activity.userPaused { togglePause() }
+        pausedForNumbers = false
     }
 
     // MARK: The play diary
@@ -335,7 +372,7 @@ final class RunModel {
                 try? await Task.sleep(for: .milliseconds(20))
                 let told = GuestOrientation(rawValue: session.interfaceOrientation) ?? orientation   // once: the game may turn at any time
                 guard let picture = session.newStillPicture(withOverlay: overlay, orientation: told.rawValue, longSide: asPhoto ? 4096 : Self.pictureSide) else { continue }
-                if asPhoto, hasControls { moment = (Still(image: picture), told) }
+                if asPhoto, hasControls || opensNumbers { moment = (Still(image: picture), told) }
                 // A save that is being deleted would come back as a folder with only this in it.
                 guard PlayerSaves.started(save) else { break }
                 // Waited for: the page behind the game looks at the picture as soon as the game has ended.
@@ -391,6 +428,8 @@ final class RunModel {
         if modded != nil { PlayerSaves.started(save) }
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
                            homePath: save.home.path(percentEncoded: false))
+        numbers.reset(for: s)
+        opensNumbers = false
         activeMods = modded?.mods ?? []
         if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
         else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
@@ -520,6 +559,7 @@ final class RunModel {
                 self.movie = nil
                 self.running = false
                 self.closing = false
+                self.changesNumbers = false
                 self.noteVisit()
                 self.visit = nil
                 self.cancelActiveTouches()
@@ -546,6 +586,7 @@ final class RunModel {
                     fields["recordingPath"] = self.session?.recordingPath ?? self.save.home.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
                     fields["memorySamples"] = self.memorySamples
                     if !self.activeMods.isEmpty { fields["mods"] = self.activeMods }
+                    if self.numbers.hasChanged { fields["changedNumbers"] = true }
                     if let fb = self.activeFallback { fields["safeModeFallback"] = fb }
                     if fields["logs"] == nil { fields["logs"] = self.log.suffix(3000).map(\.text) }
                     let usedInternet = self.session?.allowInternet ?? false
@@ -798,9 +839,10 @@ final class RunModel {
                                      .init(name: "log.txt", text: logText)])
     }
 
-    /// Which mods are on, for a report. The names are a stranger's, so they are shown as code: nothing in them is a link or a mention.
+    /// What makes this game another one than its file, for a report: the mods that are on, and numbers that the player changed.
+    /// The names of mods are a stranger's, so they are shown as code: nothing in them is a link or a mention.
     private var modsLine: String {
-        activeMods.isEmpty ? "" : "**Mods:** " + activeMods.map { "`" + $0.filter { !$0.isNewline && $0 != "`" } + "`" }.joined(separator: ", ") + "\n"
+        (numbers.hasChanged ? "**Changed numbers:** yes\n" : "") + (activeMods.isEmpty ? "" : "**Mods:** " + activeMods.map { "`" + $0.filter { !$0.isNewline && $0 != "`" } + "`" }.joined(separator: ", ") + "\n")
     }
 
     private func sampleMemory() {
@@ -809,7 +851,7 @@ final class RunModel {
         if memorySamples.count > 120 { memorySamples.removeFirst() }
         let recPath = session?.recordingPath ?? save.home.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
         let fields: [String: Any] = ["bundleId": app.info.bundleIdentifier, "appVersion": app.info.version, "mods": activeMods,
-                                     "recordingPath": recPath,
+                                     "changedNumbers": numbers.hasChanged, "recordingPath": recPath,
                                      "deviceModel": CrashReport.deviceModel,
                                      "iOSVersion": UIDevice.current.systemVersion,
                                      "host": ["pageSize": getpagesize()],
@@ -1119,6 +1161,7 @@ struct RunView: View {
     @State private var model: RunModel
     @State private var showLog = false
     @State private var hudExpanded = false
+    @State private var numberButton = ToolButton()
     @State private var overlay = PlayerOverlay()
     @AppStorage(PlayerOverlay.settingKey) private var showDebugOverlay = PlayerOverlay.settingDefault
     @State private var inspectAfterStop = false
@@ -1301,7 +1344,7 @@ struct RunView: View {
         }
         .animation(.easeOut(duration: 0.3), value: model.trophies.first?.id)
         .overlay(alignment: .topTrailing) {
-            if (showDebugOverlay || overlay.visible) && model.photo == nil && !choosingSpot {
+            if (showDebugOverlay || overlay.visible) && model.photo == nil && !model.changesNumbers && !choosingSpot {
                 floatingHUDPill
                     .padding(.horizontal, 16)
                     .padding(.top, 16)
@@ -1311,6 +1354,7 @@ struct RunView: View {
         // Not a cover of its own: this page must not go away, as it ends the game when it does.
         .overlay {
             if let photo = model.photo { PhotoPage(app: app, game: photo) { model.closePhoto() } }
+            if model.changesNumbers { NumberPage(hunter: model.numbers) { model.closeNumbers() } }
         }
         .alert("No picture yet", isPresented: $noPhoto) { Button("OK", role: .cancel) {} } message: {
             Text("Let the game go on for a moment, and open the controls when you see what you like.")
@@ -1410,6 +1454,12 @@ struct RunView: View {
                         Image(systemName: model.finger.mode == .hold ? "hand.point.up.left.fill" : "hand.tap.fill").font(.title3)
                     }
                 }
+                if model.numbers.hunt.isUnderway {
+                    FloatingTool("Change a number", value: "", tool: NumberHunt.tool, usual: NumberHunt.usualPlace,
+                                 bundleID: app.info.bundleIdentifier, screen: geo.size, button: $numberButton, opens: { model.openNumbers() }) {
+                        Text(verbatim: "123").font(.headline.weight(.bold)).minimumScaleFactor(0.7).lineLimit(1)
+                    }
+                }
             }
         }
     }
@@ -1468,6 +1518,17 @@ struct RunView: View {
 
     private var playControls: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Button {
+                hudExpanded = false
+                overlay.minimize()
+                model.openNumbers()
+            } label: {
+                Label("Change a number: coins, lives\u{2026}", systemImage: "textformat.123").font(.caption.weight(.medium)).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered).controlSize(.small)
+            .disabled(!model.running || model.closing)
+            .accessibilityIdentifier("player-numbers")
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("Speed").font(.caption.weight(.semibold))
                 Picker("Speed", selection: Binding { model.speed.chosen } set: { model.speed.choose($0) }) {

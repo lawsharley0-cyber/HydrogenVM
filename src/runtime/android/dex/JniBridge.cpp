@@ -1,4 +1,5 @@
 #include "runtime/android/dex/JniBridge.hpp"
+#include "runtime/NumberFinder.hpp"
 #include "runtime/android/dex/CoreCollections.hpp"
 #include "runtime/android/dex/CoreLang.hpp"
 #include "runtime/android/dex/CoreMath.hpp"
@@ -6,6 +7,8 @@
 #include "runtime/android/dex/CoreRegex.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
 
+#include <algorithm>
+#include <bit>
 #include <fstream>
 #include <unordered_map>
 #include <utility>
@@ -82,6 +85,29 @@ size_t elementBytes(char type) {
     }
 }
 
+// What a field or an element of a Java array says, and what to put there for another number.
+double numberFrom(char16_t type, uint64_t bits) {
+    switch (type) {
+        case u'J': return double(int64_t(bits));
+        case u'D': return std::bit_cast<double>(bits);
+        case u'F': return std::bit_cast<float>(uint32_t(bits));
+        case u'C': return double(uint16_t(bits));
+        default: return double(int32_t(uint32_t(bits)));
+    }
+}
+uint64_t bitsFrom(char16_t type, double v) {
+    const auto whole = [&](double least, double most) { return uint32_t(int32_t(std::clamp(v, least, most))); };
+    switch (type) {
+        case u'J': return uint64_t(int64_t(v));
+        case u'D': return std::bit_cast<uint64_t>(v);
+        case u'F': return std::bit_cast<uint32_t>(float(v));
+        case u'C': return whole(0, UINT16_MAX);
+        case u'S': return whole(INT16_MIN, INT16_MAX);
+        case u'B': return whole(INT8_MIN, INT8_MAX);
+        default: return whole(INT32_MIN, INT32_MAX);
+    }
+}
+
 class Bridge {
 public:
     explicit Bridge(Process& p) : process(p) {
@@ -121,6 +147,7 @@ public:
                 },
                 [&p] { return runWaitPump(p); },
             });
+        offerNumbers();
         collections.setComparator([this](uint32_t cmp, uint32_t a, uint32_t b) -> int32_t {
             const Value callArgs[3] = {
                 {ValueKind::Reference, cmp},
@@ -399,6 +426,32 @@ public:
             throw JavaException{machine->heap().typeOf(ref), ref};
         }
         return toDex(j, returnType(sig), result);
+    }
+
+    // "Change a number": what the game's Java classes keep.
+    void offerNumbers() {
+        const auto fraction = [](char16_t type) { return type == u'F' || type == u'D'; };
+        const auto most = [](char16_t type) -> double { return type == u'B' ? INT8_MAX : type == u'S' ? INT16_MAX : type == u'C' ? UINT16_MAX : 0; };
+        const auto least = [](char16_t type) -> double { return type == u'B' ? INT8_MIN : type == u'S' ? INT16_MIN : 0; };
+        process.numbers().add({"Java", false,
+            [this, fraction, most, least](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+                machine->numbers([&](uint32_t object, const std::u16string& name, char16_t type, Value& value) {
+                    const double v = numberFrom(type, value.bits);
+                    if (wanted(v, !fraction(type))) out.push_back({object, toMutf8(name), v, !fraction(type), most(type), least(type), {}});
+                });
+            },
+            [this, fraction](Ctx&, const NumberStore::Spot& spot, NumberStore::Do what, double to) {
+                std::optional<double> now;
+                machine->number(spot.holder, fromUtf8(spot.key), [&](uint32_t, const std::u16string&, char16_t type, Value& value) {
+                    if (what != NumberStore::Do::Read) {
+                        const uint64_t bits = bitsFrom(type, to);
+                        if (!fraction(type) && numberFrom(type, bits) != to) return;   // no room for that one
+                        value.bits = bits;
+                    }
+                    now = numberFrom(type, value.bits);
+                });
+                return now;
+            }});
     }
 
     Process& process;

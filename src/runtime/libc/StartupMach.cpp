@@ -3,6 +3,7 @@
 #include "runtime/Process.hpp"
 #include "runtime/Support.hpp"
 #include "MachPorts.hpp"
+#include "runtime/Rest.hpp"
 #include <array>
 #include <deque>
 #include <chrono>
@@ -102,7 +103,7 @@ int32_t message(Ctx& x, GuestPtr buffer, uint32_t options, uint32_t sendSize, ui
         }
         if (x.proc.stopping()) return 0x10004005;
         if ((options & 0x100) && GuestClock::now() >= end) return 0x10004003;
-        ipc.cv.wait_for(lock, options & 0x100 ? GuestClock::until(end, std::chrono::milliseconds(10)) : std::chrono::milliseconds(10));
+        restFor(ipc.cv, lock, options & 0x100 ? GuestClock::until(end, std::chrono::milliseconds(10)) : std::chrono::milliseconds(10));
     }
 }
 // Exception handlers are stored per thread and for the task. A guest memory fault
@@ -414,7 +415,7 @@ bool deliverMachException(Process& p, CPU::Cpu& c, uint32_t exception, uint32_t 
         if (it == ipc.receive.end()) break;
         if (!it->second.empty()) { answer = std::move(it->second.front()); break; }
         if (p.stopping()) break;
-        ipc.cv.wait_for(lock, std::chrono::milliseconds(10));
+        restFor(ipc.cv, lock, std::chrono::milliseconds(10));
     }
     --depth;
     ipc.receive.erase(reply);

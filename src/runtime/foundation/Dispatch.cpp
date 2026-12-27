@@ -10,6 +10,7 @@
 // the block on the calling thread once the queue grants it exclusive (serial
 // / barrier) or shared access, exactly like libdispatch.
 #include "Foundation.hpp"
+#include "runtime/Rest.hpp"
 #include <chrono>
 #include <future>
 #include <optional>
@@ -167,7 +168,7 @@ void worker_main(Ctx& x, uint32_t) {
             while (d.jobs.empty()) {
                 if (x.proc.stopping()) return;
                 ++d.idle;
-                d.poolCv.wait_for(lk, std::chrono::milliseconds(100));
+                restFor(d.poolCv, lk, std::chrono::milliseconds(100));
                 --d.idle;
                 // Shrink: extra workers leave after 30 s idle (keep a few around).
                 if (d.jobs.empty() && d.workers > 4 && std::chrono::steady_clock::now() - idleSince > std::chrono::seconds(30)) return;
@@ -254,7 +255,7 @@ void enqueue(Process& p, id q, Job fn, bool barrier = false) {
 
 void waitFor(Ctx& x, std::future<void>& f) {
     BlockedScope blocked(x.proc, "dispatch_sync (waiting for the block on another queue)");
-    while (f.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+    while (!restUntilReady(f, std::chrono::milliseconds(50)))
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
     f.get();   // rethrows a guest crash in the block
 }
@@ -305,7 +306,7 @@ void runSync(Ctx& x, id q, Job fn, bool barrier) {
         BlockedScope blocked(x.proc, "dispatch_sync (waiting for the queue to reach this block)");
         while (!gate->ready) {
             if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-            gate->cv.wait_for(gl, std::chrono::milliseconds(50));
+            restFor(gate->cv, gl, std::chrono::milliseconds(50));
         }
     }
     const id prev = t_currentQueue;
@@ -466,7 +467,7 @@ void d_once(Ctx& x, GuestPtr pred, uint32_t block, uint32_t fn, bool isFn) {
         }
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         BlockedScope blocked(x.proc, "dispatch_once (another thread is running it)", pred);
-        d.onceCv.wait_for(lk, std::chrono::milliseconds(20));
+        restFor(d.onceCv, lk, std::chrono::milliseconds(20));
     }
     x.mem.write<uint32_t>(pred, x.proc.currentThread().self);   // "in progress, owned by this thread"
     lk.unlock();
@@ -588,7 +589,7 @@ int32_t g_wait(Ctx& x, id g, uint64_t timeout) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         const uint64_t n = nowNs();
         if (deadline != kTimeForever && n >= deadline) return 49;   // KERN_OPERATION_TIMED_OUT
-        s->cv.wait_for(lk, waitUntil(deadline, std::chrono::milliseconds(50)));
+        restFor(s->cv, lk, waitUntil(deadline, std::chrono::milliseconds(50)));
     }
     return 0;
 }
@@ -625,7 +626,7 @@ int32_t s_wait(Ctx& x, id sem, uint64_t timeout) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         const uint64_t n = nowNs();
         if (deadline != kTimeForever && n >= deadline) return 49;
-        s->cv.wait_for(lk, waitUntil(deadline, std::chrono::milliseconds(50)));
+        restFor(s->cv, lk, waitUntil(deadline, std::chrono::milliseconds(50)));
     }
     --s->value;
     return 0;
@@ -903,7 +904,7 @@ void op_waitUntilFinished(Ctx& x, id self, SEL) {
     while (!opFinished(x, self)) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (onMainThread(x)) mainRunLoop(x.proc).runOnce(x.cpu, 0.005);   // let main-queue operations progress
-        else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        else restFor(std::chrono::milliseconds(1));
     }
 }
 id op_name(Ctx& x, id self, SEL) { return od(x, self).name; }
@@ -1003,7 +1004,7 @@ void oq_add(Ctx& x, id self, SEL, id op) {
         for (;;) {
             if ((uint32_t(rt(cx).send(cx.cpu, op, "isReady")) & 0xFF) != 0) break;
             if (cx.proc.stopping()) throw ProcessExit(0, "stopping");
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            restFor(std::chrono::milliseconds(1));
         }
         const id prev = t_currentOpQueue;
         t_currentOpQueue = self;
@@ -1032,7 +1033,7 @@ void oq_waitAll(Ctx& x, id self, SEL) {
         }
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (onMainThread(x)) mainRunLoop(x.proc).runOnce(x.cpu, 0.005);
-        else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        else restFor(std::chrono::milliseconds(1));
     }
 }
 void oq_addOps(Ctx& x, id self, SEL s, id ops, bool wait) {

@@ -192,6 +192,9 @@ struct alignas(64) Cpu {
     // host waits that check it.
     std::atomic<uint32_t> async_pending{0};
     std::atomic<bool> in_guest{false};
+    std::atomic<bool> parked{false};    // it stands at that safepoint until it may go on
+    std::atomic<bool> resting{false};   // it only waits, inside a host function: Engine::beginRest()
+    uint32_t holds_still = 0;           // Engine::holdStill() by this thread itself
     // Index of the host function this thread is in (outermost-latest), for the
     // guest sampling profiler. Not used for control flow.
     std::atomic<uint32_t> current_hle{0xFFFFFFFFu};

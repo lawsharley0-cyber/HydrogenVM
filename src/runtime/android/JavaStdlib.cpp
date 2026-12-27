@@ -3,6 +3,7 @@
 #include "runtime/android/Jni.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -323,7 +324,7 @@ void registerJavaStdlib(Jni& j) {
     });
     j.method(kLS, "parkNanos", "(Ljava/lang/Object;J)V", [](Jni&, Ctx&, jobject, const auto& a) {
         const int64_t ns = int64_t(a[1]);
-        if (ns > 0) std::this_thread::sleep_for(GuestClock::until(std::chrono::nanoseconds(ns), std::chrono::milliseconds(10)));   // it may return early
+        if (ns > 0) restFor(GuestClock::until(std::chrono::nanoseconds(ns), std::chrono::milliseconds(10)));   // it may return early
         return JValue(0);
     });
     j.method(kLS, "unpark", "(Ljava/lang/Thread;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });

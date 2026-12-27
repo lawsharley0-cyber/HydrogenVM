@@ -73,7 +73,7 @@ HydrogenVM stood before this round:
 | Save states, rewind | Nearly all | **open**, and the most asked for. See quick save below |
 | Playing together | Dolphin and RetroArch over the internet, PPSSPP and touchHLE nearby | **open**, idea 10 |
 | On the TV | Delta, over AirPlay | **open**, idea 9 |
-| Cheats | Nearly all | the value scanner in Files & Saves changes a save; a running game can't be changed yet |
+| Cheats | Nearly all | **built** (25) in round 4: any number on the screen, without a list of codes |
 | Achievements by the community | RetroAchievements in Delta, Dolphin, PPSSPP, RetroArch | not for these systems; the trophy room keeps the games' own |
 
 | # | What | How it works, and its limits |
@@ -82,6 +82,53 @@ HydrogenVM stood before this round:
 | 22 | **A helping finger** | Holds one spot, or taps it ten times a second; the spot and the button's place are kept for each game (`PlayerTools.swift`). The game sees a finger like any other, so it does nothing in games that take a single one while the player's own is down |
 | 23 | **Photo mode** | The picture is from the moment the controls were opened, as a paused game draws no new one. Looks, zoom, four shapes, two papers with a title (`PhotoPage.swift`); to Photos or to a friend. The camera can't be moved inside a 3D game: every game would need its own way |
 | 24 | **Play diary** | The week, days in a row, the time for each game, and the year as a picture (`PlayDiary.swift`). A file on this phone, which the app sends nowhere, with a switch. It starts empty: nothing kept the time before |
+
+## Round 4: change a number
+
+Asked for by the owner on 2026-12-26: an easy way to change the coins, the lives, or any other number on the screen.
+
+| # | What | How it works, and its limits |
+|---|---|---|
+| 25 | **Change a number** | The game waits, and the player taps the number in its picture (Vision reads it on the phone) or types it. Thousands of places in a game have a 350. Then the player spends a few and comes back with a round "123" button: only the places that went along are left, and those change. A changed number can be locked, changed again or put back |
+
+How the engine finds it (`src/runtime/NumberFinder.*`):
+
+- **Everywhere a game can keep a number.** Its memory, as whole numbers and fractions of each size, also behind a simple key
+  (a number stored as `key` and `number XOR key`). And what lives on HydrogenVM's side: number objects, dictionaries, lists
+  and settings of iOS, an Android game's preferences, and the fields and arrays of its Java classes.
+- **As the screen shows it.** "12.5K" may be 12,512, "2.50" may be 250 cents, and "1:30" is 90 seconds.
+- **While the game stands still.** The search runs on the game's own parked thread (`Process::whilePaused`), and only when
+  every other thread of the game has come to rest: it stopped in the game's code, or it only waits (`src/runtime/Rest.hpp`).
+  None is in the middle of changing a list, and none wakes up before the search is over. If one doesn't come to rest within
+  two seconds, the page says "not ready yet". In Tiny Tower on the bench a search takes about 10 milliseconds.
+- **Careful with what it writes.** Until the number has moved once, unlikely places stay as they are. A number that doesn't
+  fit is refused with the largest one that does. Memory that the game gave back is never written to, not even when the
+  same address is in use again for something else (`Heap::track`, and `GuestArena::track` for whole pages). One thing nobody
+  tells: some games share out parts of a large piece by themselves. There, only the beginning of an object shows that it
+  became something else. And a place in a list is a position: once the list is longer or shorter and another number stands
+  there, the number counts as gone from it, for good. Found again, it can be changed again. (Another one that is just the
+  same at that moment can't be told from it.)
+- **Put back means as it was.** A setting that the player's change made is gone again, and a number that a game keeps as
+  text gets its own text back, unless the game keeps it as a number by now. What is put back in a game's settings is saved
+  right away. If a place doesn't take it, can't be read for now, can't keep it as it was, or can't be saved, the page says
+  so, and the number stays on the list for another try. It is no longer locked then. The next try does only what is left:
+  what is back is the game's again. A place that never took the player's number is left as it is.
+- **What it can't do.** A Java game's boxed numbers and hash maps, and numbers that a game scrambles in a way of its own.
+  Nor a total that a game adds up anew with every picture: the score in Angry Birds 1.0 is the sum of what the blocks, the
+  pigs and the birds that are left gave (`updateScore` in its script). After "No, put it back" the page says so. The high
+  score there is a number that lasts: it changes at once, brings three stars, and the game saves it.
+  Many games draw a number only when it next changes, so the new one may show a little later; the page says so.
+- **Not in a game that may use the internet.** Other people play there too. The page says so, and nothing is searched.
+- **A report says it.** The log has a line for each change (the player's number and what kind of place has it, but not what
+  the game had, nor what it calls its settings), and crash and problem reports say that numbers were changed, so
+  that nobody hunts a bug that isn't one. A recording (`hvm run --record`) has them too. A replay can't repeat them: it
+  says how many steps it left out. Benches from before this refuse such a recording; from now on, steps that a bench doesn't
+  know are left out and counted.
+- On the bench: `hvm run --numbers` (see `IPA_PLAYABILITY_LOOP.md`). Tests: `tests/runner/NumberTests.cpp`,
+  `tools/tests/swift/NumberTests.swift` and three walks in `PlayerUITests.swift`.
+
+Next steps: find a number that isn't shown (a life bar: "more than before", "less than before"), and keep a found place for
+the next start.
 
 ## Open ideas
 

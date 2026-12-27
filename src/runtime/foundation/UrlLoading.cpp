@@ -1,4 +1,5 @@
 #include "runtime/compat/Profiles.hpp"
+#include "runtime/Rest.hpp"
 // HydrogenVM — NSURLRequest / NSMutableURLRequest / NSURLConnection. Offline unless the player
 // allowed the game online (then the host's HTTP client fetches: libc/HttpClient.hpp); shut-down
 // servers with a stand-in are answered locally either way (ServerStandIn.cpp).
@@ -218,7 +219,7 @@ HttpResponse fetchNow(Ctx& x, const std::shared_ptr<HttpClient>& client, HttpReq
     auto result = done->get_future();
     client->fetch(h, [done](HttpResponse r) { done->set_value(std::move(r)); });
     BlockedScope blocked(x.proc, "a download (NSURLConnection / contents of a URL)");
-    while (result.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+    while (!restUntilReady(result, std::chrono::milliseconds(50)))
         if (x.proc.stopping()) { HttpResponse r; r.errorCode = -999; r.error = "cancelled"; return r; }
     HttpResponse r = result.get();
     logOnline(x, h, r);

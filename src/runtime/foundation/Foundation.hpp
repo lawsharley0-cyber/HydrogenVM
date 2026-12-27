@@ -53,6 +53,9 @@ id makeNumberDouble(Ctx& x, double v, bool owned = false);
 id makeNumberFloat(Ctx& x, float v, bool owned = false);
 id makeBool(Ctx& x, bool v);   // shared kCFBooleanTrue / False
 bool isNumber(Ctx& x, id obj);
+// "Change a number" (runtime/NumberFinder.hpp). Nothing for YES, NO and what is no number; `whole`: it has no fraction.
+std::optional<double> plainNumber(Ctx& x, id obj, bool& whole);
+id anotherNumber(Ctx& x, id like, double v);   // of the same type. It stays alive for good, whoever lets go of it
 double numberDouble(Ctx& x, id n);
 int64_t numberInt(Ctx& x, id n);
 std::string numberToString(Ctx& x, id n);

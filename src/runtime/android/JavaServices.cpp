@@ -7,12 +7,16 @@
 // The answers describe an offline phone: no network, no SIM, one display the size of the
 // game's surface.
 #include "runtime/android/Jni.hpp"
+#include "runtime/NumberFinder.hpp"
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "loader/Apk.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +26,7 @@
 #include <tuple>
 #include <unistd.h>
 #include <unordered_map>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -120,11 +125,19 @@ void loadPrefs(const Process& p, Prefs& pr) {
         pr.values[unescape(line.substr(2, b - 2))] = {line[0], unescape(line.substr(b + 1))};
     }
 }
-void savePrefs(const Process& p, const Prefs& pr) {
+bool savePrefs(const Process& p, const Prefs& pr) {
     std::string out;
     for (const auto& [k, v] : pr.values) out += v.first + ("\t" + escape(k)) + "\t" + escape(v.second) + "\n";
     p.makeFolder(fs::path(pr.file).parent_path().string());
-    if (!p.writeFile(pr.file, out)) p.logf(LogLevel::Warning, "SharedPreferences: can't write %s", pr.file.c_str());
+    if (p.writeFile(pr.file, out)) return true;
+    p.logf(LogLevel::Warning, "SharedPreferences: can't write %s", pr.file.c_str());
+    return false;
+}
+std::string floatText(float v) {
+    std::ostringstream os;
+    os.precision(9);
+    os << v;
+    return os.str();
 }
 std::shared_ptr<Prefs> prefsOf(Jni& j, jobject h) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -181,7 +194,7 @@ void fmodThread(Ctx& x, uint32_t self) {
         return int32_t(r);
     };
     int32_t rate = 0;
-    while (running() && (rate = info(0)) <= 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    while (running() && (rate = info(0)) <= 0) restFor(std::chrono::milliseconds(10));
     if (!running()) return;
     int32_t len = info(1), num = info(2);
     x.proc.logf(LogLevel::Info, "FMOD: Java audio output, %d Hz, %d-frame buffers x %d", rate, len, num);
@@ -262,6 +275,55 @@ JValue invokeProxy(Jni& j, Ctx& x, jobject self, const std::string& name, const 
     return rt == 'V' ? 0 : r;
 }
 
+// "Change a number": what the game keeps in its preferences. A place is named like "Library/shared_prefs/game.prefs/coins".
+void offerNumbers(Jni& j) {
+    const auto number = [](const std::pair<char, std::string>& v, bool& whole) -> std::optional<double> {
+        const std::string& s = v.second;
+        whole = s.find_first_not_of("-0123456789") == std::string::npos;
+        if (v.first == 'Z' || s.empty() || s.size() > 24 || std::isspace(uint8_t(s[0]))) return std::nullopt;
+        char* end = nullptr;
+        const double n = std::strtod(s.c_str(), &end);
+        if (*end) return std::nullopt;
+        if (v.first == 'F') whole = false;
+        return n;
+    };
+    const auto files = [&j] {
+        std::vector<std::shared_ptr<Prefs>> all;
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        for (const auto& [name, handle] : j.staticFields)
+            if (name.starts_with("hvm.prefs.")) if (auto pr = prefsOf(j, jobject(handle))) all.push_back(pr);
+        return all;
+    };
+    j.proc.numbers().add({"preferences", false,
+        [=](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+            for (const auto& pr : files()) for (const auto& [key, value] : pr->values) {
+                bool whole = false;
+                const auto v = number(value, whole);
+                if (v && wanted(*v, whole)) out.push_back({0, pr->file + "/" + key, *v, whole, 0, 0, {}});
+            }
+        },
+        [=](Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {
+            for (const auto& pr : files()) for (auto& [key, value] : pr->values) {
+                if (pr->file + "/" + key != spot.key) continue;
+                bool whole = false;
+                const auto v = number(value, whole);
+                if (!v || what == NumberStore::Do::Read) return v;
+                // Just as it was, unless the game keeps it in another way by now: 1e12 in words is no good as a long.
+                const auto* first = static_cast<const std::pair<char, std::string>*>(spot.first.get());
+                const bool isBack = what == NumberStore::Do::PutBack, isSame = isBack && first && first->first == value.first;
+                const bool isInt = value.first == 'I', fits = isInt || value.first == 'J' ? to == std::trunc(to) && (!isInt || (to >= INT32_MIN && to <= INT32_MAX)) : true;
+                if (isBack && !isSame && !fits) return std::nullopt;   // it can't be what it was
+                const std::string text = isSame ? first->second : value.first == 'F' ? floatText(float(to)) : NumberStore::text(to, whole);
+                if (!first) spot.first = std::make_shared<std::pair<char, std::string>>(value);
+                const std::string players = std::exchange(value.second, text);
+                if (savePrefs(x.proc, *pr) || !isBack) return to;
+                value.second = players;   // it's still in the file, too: once more, please
+                return std::nullopt;
+            }
+            return std::nullopt;
+        }});
+}
+
 void registerJavaServices(Jni& j) {
     Process& p = j.proc;
     const Surface surf = surfaceFor(p);
@@ -274,6 +336,7 @@ void registerJavaServices(Jni& j) {
         {"TYPE", "user"}, {"HOST", "hydrogenvm"}, {"USER", "hvm"}, {"BOOTLOADER", "unknown"}, {"RADIO", "unknown"},
         {"FINGERPRINT", "hydrogen/hvm/hvm:4.4.4/KTU84P/1:user/release-keys"}};
     for (const auto& [k, v] : build) j.staticFields["android/os/Build." + k] = permanentString(j, v);
+    offerNumbers(j);
     int sdkInt = 19;
     {
         std::ifstream minIn(p.config().bundlePath + "/AndroidManifest.xml", std::ios::binary);
@@ -392,7 +455,7 @@ void registerJavaServices(Jni& j) {
                 case 'Z': return JValue(v == "true" ? 1 : 0);
                 case 'I': return JValue(uint32_t(std::stol(v)));
                 case 'J': return JValue(uint64_t(std::stoll(v)));
-                case 'F': return jfloat(std::stof(v));
+                case 'F': return jfloat(std::strtof(v.c_str(), nullptr));   // stof() throws at the smallest ones
             }
             return 0;
         });
@@ -422,7 +485,7 @@ void registerJavaServices(Jni& j) {
                     case 'Z': v = a[1] ? "true" : "false"; break;
                     case 'I': v = std::to_string(int32_t(a[1])); break;
                     case 'J': v = std::to_string(int64_t(a[1])); break;
-                    case 'F': { std::ostringstream os; os.precision(9); os << asFloat(a[1]); v = os.str(); break; }
+                    case 'F': v = floatText(asFloat(a[1])); break;
                 }
                 if (type == 'S' && !a[1]) pr->values.erase(str(j, a[0]));
                 else pr->values[str(j, a[0])] = {type, v};

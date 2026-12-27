@@ -73,6 +73,10 @@ public:
     void wait(uint32_t reference, int64_t millis, int32_t nanos) override;
     void notify(uint32_t reference, bool all) override;
     bool assignable(std::u16string_view from, std::u16string_view to) const override;
+    // The numbers in the arrays that the game made itself, for Machine::numbers(): (array, type of what is in it, position, value).
+    using NumberVisit = std::function<void(uint32_t, char16_t, uint32_t, Value&)>;
+    void eachNumber(const NumberVisit& visit);
+    void number(uint32_t reference, uint32_t index, const NumberVisit& visit);   // just this one, if it's there
 
 private:
     struct Storage;

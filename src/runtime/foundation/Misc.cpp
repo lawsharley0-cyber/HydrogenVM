@@ -5,6 +5,7 @@
 #include "Foundation.hpp"
 #include "runtime/libc/Unwind.hpp"
 #include "runtime/libc/Format.hpp"
+#include "runtime/Rest.hpp"
 #include <chrono>
 #include <random>
 #include <thread>
@@ -724,7 +725,7 @@ bool acquire(Ctx& x, LockData& d, double timeout = -1, std::function<bool()> ext
         if (d.owner == me && !d.recursive) x.proc.logf(LogLevel::Warning, "*** -[NSLock lock]: deadlock (lock already held by this thread)");
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (GuestClock::now() >= deadline) return false;
-        d.cv.wait_for(lk, GuestClock::until(deadline, std::chrono::milliseconds(50)));
+        restFor(d.cv, lk, GuestClock::until(deadline, std::chrono::milliseconds(50)));
     }
     d.owner = me;
     d.depth = 1;
@@ -774,12 +775,12 @@ bool condWait(Ctx& x, LockData& d, double timeout, id self) {
     while (!signalled) {
         if (d.condSignals) { --d.condSignals; signalled = true; break; }
         if (GuestClock::now() >= deadline) break;
-        d.cv.wait_for(lk, GuestClock::until(deadline, step));
+        restFor(d.cv, lk, GuestClock::until(deadline, step));
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
     }
     while (d.owner) {
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-        d.cv.wait_for(lk, step);
+        restFor(d.cv, lk, step);
     }
     d.owner = me;
     d.depth = depth ? depth : 1;

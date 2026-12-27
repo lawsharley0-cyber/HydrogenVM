@@ -15,6 +15,7 @@
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/Support.hpp"
 #include "core/cpu/Engine.hpp"
+#include "runtime/Rest.hpp"
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -275,7 +276,7 @@ int32_t g_sigsuspend(Ctx& x, GuestPtr maskPtr) {
         t.blocked = (t.blocked & ~0xFFFFFFFFull) | mask;
         BlockedScope blocked(x.proc, "sigsuspend");
         while (!(s.threads[gt.id].pending & ~s.threads[gt.id].blocked)) {
-            s.cv.wait_for(lk, std::chrono::milliseconds(20));
+            restFor(s.cv, lk, std::chrono::milliseconds(20));
             if (x.proc.stopping()) { s.threads[gt.id].blocked = saved; throw ProcessExit(0, "stopping"); }
         }
     }

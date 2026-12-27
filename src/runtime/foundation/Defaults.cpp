@@ -1,9 +1,11 @@
 // HydrogenVM — NSUserDefaults and CFPreferences. Values are kept as
 // property-list trees on the host and persisted as XML to
 // <home>/Library/Preferences/<bundle id>.plist, like the real thing.
+#include <cmath>
 #include <functional>
 #include <map>
 #include "Foundation.hpp"
+#include "runtime/NumberFinder.hpp"
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -26,6 +28,7 @@ struct Defaults {
     std::mutex mu;
     std::unordered_map<std::string, Domain> domains;     // by name (app id, or other persistent domains)
     std::vector<std::pair<std::string, PV>> registered;  // registration domain (not persisted)
+    std::map<std::string, PV> byPlayer;                  // of the app's own: the game had only registered these, as this
     std::string appDomain;
     Class cls = 0;
     id standard = 0;
@@ -75,11 +78,22 @@ struct Defaults {
     }
     void set(const std::string& k, PV v) {
         std::lock_guard<std::mutex> lk(mu);
+        put(k, std::move(v));
+    }
+    void put(const std::string& k, PV v) {   // with the lock held
         Domain& d = app();
+        byPlayer.erase(k);   // it's the game's from now on, unless settingAt() says otherwise
         for (auto it = d.values.begin(); it != d.values.end(); ++it) {
             if (it->first == k) { if (v) it->second = std::move(v); else d.values.erase(it); d.dirty = true; return; }
         }
         if (v) { d.values.emplace_back(k, std::move(v)); d.dirty = true; }
+    }
+    void replace(const std::string& name, std::vector<std::pair<std::string, PV>> values) {
+        std::lock_guard<std::mutex> lk(mu);
+        Domain& d = domain(name);
+        d.values = std::move(values);
+        d.dirty = true;
+        if (&d == &app()) byPlayer.clear();
     }
     bool save(Domain& d) {
         if (!d.dirty) return true;
@@ -268,21 +282,11 @@ id ud_persistentDomain(Ctx& x, id, SEL, id name) {
     return plistToObject(x, root);
 }
 void ud_setPersistentDomain(Ctx& x, id, SEL, id dict, id name) {
-    auto& d = D(x);
     std::vector<std::pair<std::string, PV>> vals;
     for (auto& [k, v] : dictEntries(x, dict)) if (PV pv = objectToPlist(x, v)) vals.emplace_back(utf8(x, k), pv);
-    std::lock_guard<std::mutex> lk(d.mu);
-    Domain& dom = d.domain(K(x, name));
-    dom.values = std::move(vals);
-    dom.dirty = true;
+    D(x).replace(K(x, name), std::move(vals));
 }
-void ud_removePersistentDomain(Ctx& x, id, SEL, id name) {
-    auto& d = D(x);
-    std::lock_guard<std::mutex> lk(d.mu);
-    Domain& dom = d.domain(K(x, name));
-    dom.values.clear();
-    dom.dirty = true;
-}
+void ud_removePersistentDomain(Ctx& x, id, SEL, id name) { D(x).replace(K(x, name), {}); }
 bool ud_objectIsForced(Ctx&, id, SEL, id) { return false; }
 void ud_addSuite(Ctx&, id, SEL, id) {}
 
@@ -333,8 +337,123 @@ bool cfp_syncFull(Ctx& x, id, id, id) { return D(x).synchronize(); }
 
 } // namespace
 
+namespace {
+// "Change a number": the game's settings, and what is inside of them. A place is named like "player/coins".
+std::optional<double> settingsNumber(const Plist::Value& v, bool& whole) {
+    whole = v.type != T::Real;
+    if (v.type == T::Integer) return double(v.i);
+    if (v.type == T::Real) return v.r;
+    if (v.type != T::String || v.s.empty() || v.s.size() > 24 || !(std::isdigit(uint8_t(v.s.back())))) return std::nullopt;
+    char* end = nullptr;
+    const double number = std::strtod(v.s.c_str(), &end);
+    whole = v.s.find_first_not_of("-0123456789") == std::string::npos;
+    return *end || std::isspace(uint8_t(v.s[0])) ? std::nullopt : std::optional(number);
+}
+// A key may have a slash of its own.
+std::string placeOf(const std::string& key) {
+    std::string name;
+    for (const char c : key) name += c == '~' ? "~0" : c == '/' ? "~1" : std::string(1, c);
+    return name;
+}
+void eachNumber(const PV& v, const std::string& name, const std::function<void(const std::string&, double, bool)>& visit) {
+    if (!v) return;
+    bool whole = false;
+    if (const auto number = settingsNumber(*v, whole)) visit(name, *number, whole);
+    for (size_t i = 0; i < v->array.size(); ++i) eachNumber(v->array[i], name + "/" + std::to_string(i), visit);
+    for (const auto& [key, inside] : v->dict) eachNumber(inside, name + "/" + placeOf(key), visit);
+}
+// A copy with something else at `place`, which `change` makes of what is there. The old one stays as it is: what the game was
+// given for it is compared with that.
+PV withNumber(const PV& v, const std::string& name, const std::string& place, const std::function<PV(const PV&)>& change) {
+    if (!v) return nullptr;
+    if (name == place) return change(v);
+    if (!place.starts_with(name + "/")) return nullptr;
+    auto copy = std::make_shared<Plist::Value>(*v);
+    for (size_t i = 0; i < copy->array.size(); ++i)
+        if (PV in = withNumber(copy->array[i], name + "/" + std::to_string(i), place, change)) { copy->array[i] = in; return copy; }
+    for (auto& [key, inside] : copy->dict)
+        if (PV in = withNumber(inside, name + "/" + placeOf(key), place, change)) { inside = in; return copy; }
+    return nullptr;
+}
+// How long the lists on the way to `place` are.
+void listsAt(const PV& v, const std::string& name, const std::string& place, std::vector<size_t>& out) {
+    const auto leads = [&](const std::string& inside) { return place == inside || place.starts_with(inside + "/"); };
+    if (!v) return;
+    if (!v->array.empty()) out.push_back(v->array.size());
+    for (size_t i = 0; i < v->array.size(); ++i)
+        if (const std::string inside = name + "/" + std::to_string(i); leads(inside)) return listsAt(v->array[i], inside, place, out);
+    for (const auto& [key, in] : v->dict)
+        if (const std::string inside = name + "/" + placeOf(key); leads(inside)) return listsAt(in, inside, place, out);
+}
+// The setting that has the place in it, with the lock held: the game's own, or else what it said is there without. Neither: no name.
+struct Setting { std::string key; PV value; bool isOwn = false; };
+Setting settingWith(Defaults& d, const std::string& place) {
+    for (const auto* all : {&d.app().values, &d.registered})
+        for (const auto& [key, value] : *all)
+            if (const std::string name = placeOf(key); place == name || place.starts_with(name + "/")) return {key, value, all != &d.registered};
+    return {};
+}
+std::optional<double> settingAt(Ctx& x, const NumberStore::Spot& spot, NumberStore::Do what, double to) {
+    auto& d = D(x);
+    std::lock_guard<std::mutex> lk(d.mu);   // until it is done: the game may be saving something else of the same setting
+    const auto [key, value, isOwn] = settingWith(d, spot.key);
+    if (!value) return std::nullopt;
+    const auto made = d.byPlayer.find(key);
+    const PV without = isOwn ? made == d.byPlayer.end() ? nullptr : made->second : value;   // none: the game's own
+    std::optional<double> now;
+    const PV changed = withNumber(value, placeOf(key), spot.key, [&](const PV& old) -> PV {
+        bool whole = false;
+        now = settingsNumber(*old, whole);
+        if (!now || what == NumberStore::Do::Read) return nullptr;
+        const bool isBack = what == NumberStore::Do::PutBack;
+        const auto* first = static_cast<const Plist::Value*>(spot.first.get());
+        const bool isSame = isBack && first && first->type == old->type;
+        if (isBack && !isSame && old->type == T::Integer && to != std::trunc(to)) { now.reset(); return nullptr; }   // it can't be what it was
+        now = to;
+        if (!first) spot.first = old;
+        // Just as it was, unless the game keeps it in another way by now: 1e12 in words is no good where it wants a number.
+        if (isSame) return std::make_shared<Plist::Value>(*first);
+        if (old->type == T::Integer) return Plist::Value::makeInt(std::llround(to));
+        if (old->type == T::Real) return Plist::Value::makeReal(to);
+        return Plist::Value::makeString(NumberStore::text(to, whole));
+    });
+    if (!changed) return now;
+    // Without the player's changes there would be no setting of this name. With the last of them put back, there is none.
+    const bool isGone = what == NumberStore::Do::PutBack && without && sameValue(changed, without);
+    d.put(key, isGone ? nullptr : changed);
+    // What the game was given for it may be changed, too: it isn't the right one again when the game sets the old number.
+    if (const auto given = d.handedOut.find(key); given != d.handedOut.end()) given->second.first = nullptr;
+    if (without && !isGone) d.byPlayer.emplace(key, without);
+    if (what != NumberStore::Do::PutBack || d.save(d.app())) return now;
+    d.put(key, isOwn ? value : nullptr);   // the player's is still in the file, too: once more, please
+    if (isOwn && without) d.byPlayer.emplace(key, without);
+    return std::nullopt;
+}
+} // namespace
+
 void registerDefaults(Process& p, ObjC::Runtime& r) {
     auto& d = D(p);
+    const auto settings = [](Ctx& x) {   // what the game reads: its own, and what it said is there without
+        auto& d = D(x);
+        std::lock_guard<std::mutex> lk(d.mu);
+        auto all = d.app().values;
+        for (const auto& [key, value] : d.registered) if (!Defaults::find(all, key)) all.emplace_back(key, value);
+        return all;
+    };
+    p.numbers().add({"settings", false,
+        [settings](Ctx& x, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) {
+            for (const auto& [key, value] : settings(x))
+                eachNumber(value, placeOf(key), [&](const std::string& name, double v, bool whole) { if (wanted(v, whole)) out.push_back({0, name, v, whole, 0, 0, {}}); });
+        },
+        &settingAt,
+        [](Ctx& x, const NumberStore::Spot& spot) {
+            auto& d = D(x);
+            std::lock_guard<std::mutex> lk(d.mu);
+            const Setting in = settingWith(d, spot.key);
+            std::vector<size_t> all;
+            listsAt(in.value, placeOf(in.key), spot.key, all);
+            return all;
+        }});
     ObjC::ClassBuilder ud = r.defineClass("NSUserDefaults", "NSObject");
     d.cls = ud.cls();
     ud.cm<&ud_standard>("standardUserDefaults").cm<&ud_reset>("resetStandardUserDefaults", "v@:");

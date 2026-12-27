@@ -43,6 +43,11 @@ public:
     Execution instantiate(std::u16string_view type, std::u16string_view ctorSig,
                           std::span<const Value> ctorArgs);
     Heap& heap();
+    // Every number that the game's own classes and arrays keep: the object (0: the class itself), its name there, its type
+    // (B C S I J F D) and its value. Nothing else of the machine may be used in between.
+    using NumberVisit = std::function<void(uint32_t object, const std::u16string& name, char16_t type, Value& value)>;
+    void numbers(const NumberVisit& visit);
+    void number(uint32_t object, const std::u16string& name, const NumberVisit& visit);   // just this one, if it's there
 
 private:
     struct State;

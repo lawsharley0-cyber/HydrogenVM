@@ -1,6 +1,7 @@
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/DexFile.hpp"
 #include "runtime/GuestClock.hpp"
+#include "runtime/Rest.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -38,11 +39,10 @@ template<class Predicate>
 void waitForMonitor(std::condition_variable& condition, std::unique_lock<std::mutex>& lock,
                     Clock::time_point deadline, const std::function<void()>& checkStop,
                     Predicate ready) {
-    if (!checkStop && deadline == Clock::time_point::max()) return condition.wait(lock, ready);
     while (!ready()) {
         if (checkStop) checkStop();
         if (Clock::now() >= deadline) return;
-        condition.wait_for(lock, Clock::until(deadline, std::chrono::milliseconds(50)), ready);
+        restFor(condition, lock, Clock::until(deadline, std::chrono::milliseconds(50)));
     }
 }
 
@@ -104,6 +104,30 @@ Arena::Arena(size_t byteLimit, ClassAssignable classAssignable, std::function<vo
     : storage_(std::make_unique<Storage>(byteLimit)), classAssignable_(std::move(classAssignable)),
       checkMonitorStop_(std::move(checkMonitorStop)), waitPump_(std::move(waitPump)) {}
 Arena::~Arena() = default;
+
+void Arena::eachNumber(const NumberVisit& visit) {
+    std::vector<std::pair<uint32_t, Object*>> arrays;   // an object stays where it is for good
+    {
+        std::lock_guard lock(storage_->mutex);
+        for (size_t i = 0; i < storage_->objects.size(); ++i)
+            if (storage_->objects[i]->type.size() == 2) arrays.emplace_back(uint32_t(i + 1), storage_->objects[i].get());
+    }
+    for (const auto& [reference, array] : arrays) {
+        std::lock_guard lock(array->mutex);
+        if (array->backing) continue;   // it's in the game's memory
+        for (size_t at = 0; at < array->elements.size(); ++at) visit(reference, array->type[1], uint32_t(at), array->elements[at]);
+    }
+}
+void Arena::number(uint32_t reference, uint32_t index, const NumberVisit& visit) {
+    Object* array = nullptr;
+    {
+        std::lock_guard lock(storage_->mutex);
+        if (reference && reference <= storage_->objects.size()) array = storage_->objects[reference - 1].get();
+    }
+    if (!array || array->type.size() != 2) return;
+    std::lock_guard lock(array->mutex);
+    if (!array->backing && index < array->elements.size()) visit(reference, array->type[1], index, array->elements[index]);
+}
 
 uint32_t Arena::object(std::u16string type) {
     std::lock_guard lock(storage_->mutex);

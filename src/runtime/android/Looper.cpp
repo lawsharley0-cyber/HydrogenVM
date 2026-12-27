@@ -12,6 +12,7 @@
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/Support.hpp"
 #include "core/cpu/Engine.hpp"
+#include "runtime/Rest.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -129,7 +130,7 @@ int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents,
     auto it = s.loopers.find(l);
     if (it == s.loopers.end()) {
         lk.unlock();
-        if (timeoutMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(std::min(timeoutMs, 50)));
+        if (timeoutMs > 0) restFor(std::chrono::milliseconds(std::min(timeoutMs, 50)));
         return kPollTimeout;
     }
     BlockedScope blocked(x.proc, "ALooper_pollAll");
@@ -164,7 +165,7 @@ int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents,
             x.proc.engine().runSafepoint(x.cpu);
             lk.lock();
         }
-        s.cv.wait_for(lk, clock::until(due, std::chrono::milliseconds(5)));
+        restFor(s.cv, lk, clock::until(due, std::chrono::milliseconds(5)));
     }
 }
 int32_t l_pollOnce(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents, GuestPtr outData) {

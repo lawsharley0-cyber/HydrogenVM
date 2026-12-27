@@ -38,6 +38,7 @@ namespace Hydrogen::Runtime {
 enum class LogLevel { Debug, Info, Warning, Error, GuestStdout, GuestStderr };
 
 namespace HostGL { class Platform; }
+class NumberFinder;
 struct TlsBridge;
 struct HttpClient;
 
@@ -167,6 +168,7 @@ struct GuestThread {
     uint32_t errnoAddr = 0;
     std::thread::native_handle_type host{};
     bool hostJoinable = false; // guarded by Process::threadsMu_; independent of guest detach
+    std::atomic<std::thread::id> runsOn{};
     std::atomic<bool> finished{false};
     bool detached = false;
     bool pthreadExited = false;   // left via pthread_exit()
@@ -259,6 +261,10 @@ public:
     bool terminating() const { return terminating_.load(); }
     // Used by the lifecycle handler while the app is in the background (parks the caller).
     void waitWhileBackgrounded();
+    // From any host thread, with the app in the background: does `work` on the parked main thread. Nothing of the game
+    // moves then, so it may look at everything that belongs to the game. Waits until that is done. False: it was not done,
+    // as the game went on, was closed, or didn't come to rest in `timeout` seconds.
+    bool whilePaused(std::function<void()> work, double timeout = 10.0);
     void setBackgrounded(bool b);
     // Parks every guest thread except the caller while the app is in the background, and lets them
     // run again when destroyed. A game's own threads would otherwise keep drawing and using the CPU.
@@ -268,8 +274,16 @@ public:
         ~OtherThreadsPaused();
         OtherThreadsPaused(const OtherThreadsPaused&) = delete;
         OtherThreadsPaused& operator=(const OtherThreadsPaused&) = delete;
+        // They run none of the game's code. But one that was inside a function of ours when it was told to stop goes on
+        // until that returns, and may be changing a list right now. True as soon as each of them stands still or only waits
+        // (Rest.hpp), and none can go on until this object is gone. False if one doesn't in so many seconds: then nothing
+        // that belongs to them may be looked at.
+        bool atRest(double within);
     private:
+        void pauseOthers();   // all that aren't yet
         Process& p_;
+        CPU::Cpu& self_;
+        bool holdsStill_ = false;
         std::vector<GuestThread*> paused_;
     };
     // Everything the app plays is mixed here; the platform renders it on its
@@ -493,6 +507,9 @@ public:
     // thread or one of its guest threads. currentThread() maps any other host
     // thread to main; per-thread runtime state must not follow that fallback.
     bool isGuestBoundThread() const;
+    // For RestScope, about the calling thread.
+    static GuestThread* beginRest() noexcept;
+    static void endRest(GuestThread& t) noexcept;
     uint64_t identity() const { return identity_; }
     // True while a Process with this identity exists. Identities come from a
     // monotonic counter and are never reused within one host process.
@@ -629,8 +646,11 @@ public:
     // went, and its replay goes by that and by nothing else: false then, unless it comes from there.
     bool setSpeed(double times, bool fromRecording = false);
     double wantedSpeed() const { return governor_.wanted(); }
-    void noteTick() { if (governor_.wanted() > 1) noteFrame(true); }     // a turn of a loop that runs at 60 Hz
-    void noteShown() { if (governor_.wanted() > 1) noteFrame(false); }   // the game showed a picture
+    void noteTick() { if (governor_.wanted() > 1) noteFrame(true); if (numbersHeld.load(std::memory_order_relaxed)) keepNumbers(); }     // a turn of a loop that runs at 60 Hz
+    void noteShown() { if (governor_.wanted() > 1) noteFrame(false); if (numbersHeld.load(std::memory_order_relaxed)) keepNumbers(); }   // the game showed a picture
+    // "Change a number": coins, lives, whatever the player sees (runtime/NumberFinder.hpp).
+    NumberFinder& numbers() { return *numbers_; }
+    std::atomic<bool> numbersHeld{false};   // one of them has to stay what it is
     // The processor time used so far, for clock(). Games measure their frames with it, so it goes by the speed too.
     uint64_t processorMicros();
     uint64_t sessionMs() const;
@@ -719,6 +739,13 @@ private:
 
     // threads
     std::unique_ptr<GuestThread> mainThreadOwner_;
+    // Until this goes, waits may ask the GuestThreads (beginRest). It goes before them, also when the constructor throws.
+    struct WithThreads {
+        uint64_t id = 0;
+        void begin(uint64_t identity);
+        void end();
+        ~WithThreads() { end(); }
+    } withThreads_;
     GuestThread* mainThread_ = nullptr;
     std::unordered_map<uint32_t, std::unique_ptr<GuestThread>> threads_;
     std::vector<std::string> unimplementedImports_;
@@ -730,6 +757,9 @@ private:
     std::atomic<bool> backgrounded_{false}, backgroundRequested_{false}, gracefulStop_{false}, terminating_{false}, stopDelivered_{false};
     std::mutex lifeMu_;
     std::condition_variable lifeCv_;
+    struct PausedWork { std::function<void()> work; enum { Waiting, Running, Done, Dropped } state = Waiting; };
+    std::mutex pausedWorkMu_;   // one caller of whilePaused() after the other
+    std::shared_ptr<PausedWork> pausedWork_;   // guarded by lifeMu_, as is its state
     std::mutex slotMu_;
     std::unordered_map<const void*, uint32_t> slots_;
     std::map<std::pair<const void*, uint32_t>, uint32_t> threadSlots_;
@@ -778,6 +808,8 @@ private:
     void applySpeed(double times);
     void countProcessorTime();
     SpeedGovernor governor_;
+    std::unique_ptr<NumberFinder> numbers_;
+    void keepNumbers();
     std::mutex speedMu_;
     bool speedUsed_ = false;                        // these three are guarded by speedMu_
     double processorSeen_ = 0, processorGame_ = 0;  // microseconds: at the last count, and what the game was told by then

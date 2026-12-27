@@ -215,8 +215,8 @@ TYPE_OPS = {"const-class": 0x1c, "check-cast": 0x1f, "instance-of": 0x20,
             "new-instance": 0x22, "new-array": 0x23}
 FIELD_OPS = {"iget": 0x52, "iget-wide": 0x53, "iget-object": 0x54,
              "iput": 0x59, "iput-wide": 0x5a, "iput-object": 0x5b,
-             "sget": 0x60, "sget-wide": 0x61, "sget-object": 0x62,
-             "sput": 0x67, "sput-wide": 0x68, "sput-object": 0x69}
+             "sget": 0x60, "sget-wide": 0x61, "sget-object": 0x62, "sget-byte": 0x64, "sget-short": 0x66,
+             "sput": 0x67, "sput-wide": 0x68, "sput-object": 0x69, "sput-byte": 0x6b, "sput-short": 0x6d}
 INVOCATIONS = {"invoke-virtual": 0x6e, "invoke-super": 0x6f, "invoke-direct": 0x70,
                "invoke-static": 0x71, "invoke-interface": 0x72}
 

@@ -44,6 +44,20 @@ public:
     bool unmapRegion(uint32_t addr, uint32_t size);
     static constexpr uint32_t kMapZoneSize = 256u << 20;
 
+    // For someone who writes into a block now and then without owning it. A number that this block has for as long as it
+    // lives, and that no other ever gets, also not at the same address: 0 unless all of `size` bytes at `addr` are in one
+    // live block. `start` is where that begins.
+    uint32_t track(uint32_t addr, uint32_t size, uint32_t& start);
+    // Does `work` if that block is still alive, and nobody gives it back meanwhile. `work` must not come back to the heap.
+    template <class Work> bool whileTracked(uint32_t start, uint32_t number, Work&& work) const {
+        std::lock_guard<std::mutex> lk(mu_);
+        const auto at = tracked_.find(start);
+        if (at == tracked_.end() || at->second != number) return false;
+        work();
+        return true;
+    }
+    bool tracks(uint32_t start, uint32_t number) const { return whileTracked(start, number, [] {}); }
+
     struct Stats { uint64_t liveBytes = 0, liveBlocks = 0, committed = 0, badFrees = 0; };
     Stats stats() const;
 
@@ -115,6 +129,8 @@ private:
     // rarely reuses a block at once; if a crash goes away with this set, that is the cause.
     std::deque<std::pair<uint32_t, uint32_t>> quarantine_;
     size_t quarantineMax_ = 0;
+    std::unordered_map<uint32_t, uint32_t> tracked_;   // start -> number, see track(). free() takes them out
+    uint32_t lastTracked_ = 0;
     mutable std::mutex mu_;
     Stats stats_;
 };

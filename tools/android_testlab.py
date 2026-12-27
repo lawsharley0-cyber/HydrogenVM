@@ -201,7 +201,7 @@ def compile_java_checks(work: Path, timeout: int, sources: list[str]) -> dict:
     dex = ROOT / "src/runtime/android/dex"
     shared = [dex / (name + ".cpp") for name in ("DexFile", "CoreCollections", "CoreLang", "CoreMath", "CoreRandom",
                                                  "CoreRegex", "Interpreter", "Heap", "Machine")]
-    shared.append(ROOT / "src/runtime/GuestClock.cpp")
+    shared += [ROOT / "src/runtime/GuestClock.cpp", ROOT / "src/runtime/Rest.cpp"]
     if sys.platform == "darwin":
         shared.append(dex / "CoreRegexApple.mm")
     fixtures = [ROOT / "tests/android/java" / (source + ".cpp") for source in sources]

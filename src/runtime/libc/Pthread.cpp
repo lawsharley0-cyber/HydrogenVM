@@ -9,6 +9,7 @@
 #include "core/cpu/Engine.hpp"
 #include "runtime/Support.hpp"
 #include "MachPorts.hpp"
+#include "runtime/Rest.hpp"
 #include <cerrno>
 #include <chrono>
 #include <list>
@@ -108,7 +109,7 @@ int lockMutex(Ctx& x, GuestMutex& m, bool tryOnly) {
         }
         BlockedScope blocked(x.proc, "pthread_mutex_lock", m.addr, m.owner);
         while (m.owner) {
-            m.cv.wait_for(lk, 50ms);
+            restFor(m.cv, lk, 50ms);
             if (m.owner) { checkStop(x); blocked.setOwner(m.owner); }
             if (m.owner && x.cpu.async_pending.load(std::memory_order_acquire)) {   // signal handlers run while waiting
                 lk.unlock();
@@ -214,7 +215,7 @@ int condWait(Ctx& x, GuestPtr cv, GuestPtr mu, int64_t deadlineNs) {
         while (!waiter->signaled) {
             if (x.proc.stopping() || cancelPending(x)) { result = -1; break; }
             // Not a moment longer than the game asked for: some pace a thread with a wait of a few milliseconds.
-            waiter->cv.wait_for(lk, deadlineNs ? GuestClock::until(std::chrono::nanoseconds(deadlineNs - x.proc.wallNowNs()), 50ms) : 50ms);
+            restFor(waiter->cv, lk, deadlineNs ? GuestClock::until(std::chrono::nanoseconds(deadlineNs - x.proc.wallNowNs()), 50ms) : 50ms);
             if (x.proc.stopping() || cancelPending(x)) { result = -1; break; }
             if (waiter->signaled) break;
             if (x.cpu.async_pending.load(std::memory_order_acquire)) {   // signal handlers run while waiting
@@ -286,7 +287,7 @@ int32_t rw_rdlock(Ctx& x, GuestPtr rw) {
     std::unique_lock<std::mutex> lk(l.m);
     if (l.writer) {
         BlockedScope blocked(x.proc, "pthread_rwlock_rdlock", rw, l.writer);
-        while (l.writer) { l.cv.wait_for(lk, 50ms); if (l.writer) checkStop(x); }
+        while (l.writer) { restFor(l.cv, lk, 50ms); if (l.writer) checkStop(x); }
     }
     ++l.readers;
     return 0;
@@ -297,7 +298,7 @@ int32_t rw_wrlock(Ctx& x, GuestPtr rw) {
     std::unique_lock<std::mutex> lk(l.m);
     if (l.writer || l.readers) {
         BlockedScope blocked(x.proc, "pthread_rwlock_wrlock", rw, l.writer);
-        while (l.writer || l.readers) { l.cv.wait_for(lk, 50ms); if (l.writer || l.readers) checkStop(x); }
+        while (l.writer || l.readers) { restFor(l.cv, lk, 50ms); if (l.writer || l.readers) checkStop(x); }
     }
     l.writer = tid(x);
     return 0;
@@ -324,7 +325,7 @@ int32_t p_once(Ctx& x, GuestPtr once, GuestPtr fn) {
         if (x.mem.read<uint32_t>(once + 4) == 2) return 0;
         if (t.once[once] == 1) {
             BlockedScope blocked(x.proc, "pthread_once (another thread is running it)", once);
-            while (t.once[once] == 1) { t.onceCv.wait_for(lk, 50ms); checkStop(x); }
+            while (t.once[once] == 1) { restFor(t.onceCv, lk, 50ms); checkStop(x); }
         }
         if (x.mem.read<uint32_t>(once + 4) == 2) return 0;
         t.once[once] = 1;
@@ -644,7 +645,7 @@ void spin_lock(Ctx& x, GuestPtr p) {
     for (uint32_t spins = 0;; ++spins) {
         int32_t z = 0;
         if (__atomic_compare_exchange_n(l, &z, -1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
-        if (spins > 64) { std::this_thread::sleep_for(50us); if ((spins & 1023) == 0) checkStop(x); }
+        if (spins > 64) { restFor(50us); if ((spins & 1023) == 0) checkStop(x); }
         else std::this_thread::yield();
     }
 }

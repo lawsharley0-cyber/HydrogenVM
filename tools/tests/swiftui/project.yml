@@ -25,6 +25,10 @@ targets:
       - ../../../app/HydrogenVM/PlayerToolViews.swift
       - ../../../app/HydrogenVM/PhotoFrame.swift
       - ../../../app/HydrogenVM/PhotoPage.swift
+      - ../../../app/HydrogenVM/ScreenNumber.swift
+      - ../../../app/HydrogenVM/NumberReader.swift
+      - ../../../app/HydrogenVM/NumberHunter.swift
+      - ../../../app/HydrogenVM/NumberPage.swift
       - ../../../app/HydrogenVM/PlayDiary.swift
       - ../../../app/HydrogenVM/OutgoingFile.swift
       - ../../../app/HydrogenVM/ShareSheet.swift
