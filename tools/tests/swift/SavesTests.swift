@@ -239,6 +239,16 @@ struct SavesTests {
         try save.startOver()
         check(!isThere(save.picture) && !isThere(sav) && text(save.trophies) == "scores", "a game that starts over has no picture, and keeps its trophies")
         check(!isThere(save.numberSearch), "and what was looked for in the old save is forgotten")
+        // It can't be: whoever comes to the new save would go on with it. So the old one stays.
+        try put("9", sav)
+        let last = try SaveBackup.create(of: save)
+        try put("10", sav)
+        try put("in its way", save.numberSearch.appendingPathComponent("file"))
+        check((try? save.startOver()) == nil && text(sav) == "10", "a search that stays keeps the save from starting over")
+        check((try? last.restore(to: save, keepingCurrent: false)) == nil && text(sav) == "10", "and a backup from taking its place")
+        try FileManager.default.removeItem(at: save.numberSearch)
+        try last.restore(to: save, keepingCurrent: false)
+        check(text(sav) == "9", "until it is out of the way")
     }
 
     // MARK: A save for each player

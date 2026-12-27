@@ -132,21 +132,24 @@ struct SaveHunt: Codable, Equatable, Sendable {
     }
     private(set) var spots: [Spot] = []
     private(set) var numbers: [Int] = []
-    /// The number that is just being written into the places: they have it, or still the last one.
+    /// The number that is just being written into the places. Later: that this was cut short, and only a part of them has it.
     private(set) var next: Int?
+    var isCutShort: Bool { next != nil }
     /// The folder of the save it is about. A modded game that starts over gets another save, with another folder.
     private(set) var folder = ""
 
     /// More places than this, and the number is one that is everywhere.
     static let most = 20_000
     enum Trouble: LocalizedError, Equatable {
-        case tooCommon, nowhere, same, overlap
+        case tooCommon, nowhere, same, overlap, cutShort, replaced
         var errorDescription: String? {
             switch self {
             case .tooCommon: "That number is in far too many places. Try it with a larger one: 100 or more works best."
             case .nowhere: "That number isn't in this save as it stands. The game may not have saved yet, or it hides its numbers."
             case .same: "That is the same number as last time. Play until it has changed, and close the game so that it saves."
             case .overlap: "Two of the places share a part, so one of them isn't your number. Play until it has changed, and look again."
+            case .cutShort: "The last change was cut short, and only a part of the save has the new number. Go back to the backup \u{201C}Before editing\u{201D} under Files & Saves first."
+            case .replaced: "Another save has taken the place of the one you looked in. Nothing was changed. Look for the number again."
             }
         }
     }
@@ -193,7 +196,11 @@ struct SaveHunt: Codable, Equatable, Sendable {
         Dictionary(uniqueKeysWithValues: Set(spots.map(\.file)).compactMap { file in Self.open(file, home).map { (file, $0.bytes) } })
     }
     /// A later number: only the places that have it now.
-    func narrowed(_ number: Int, home: URL) throws -> SaveHunt { try narrowed(number, in: opened(home)) }
+    func narrowed(_ number: Int, home: URL) throws -> SaveHunt {
+        // The places with the old number would drop out, and the next change would leave them behind.
+        guard !isCutShort else { throw Trouble.cutShort }
+        return try narrowed(number, in: opened(home))
+    }
     private func narrowed(_ number: Int, in files: [String: [UInt8]]) throws -> SaveHunt {
         guard number != numbers.last else { throw Trouble.same }
         var hunt = self
@@ -204,6 +211,14 @@ struct SaveHunt: Codable, Equatable, Sendable {
         guard !hunt.spots.isEmpty else { throw Trouble.nowhere }
         hunt.numbers.append(number)
         return hunt
+    }
+
+    /// The number that the player types: the first one, or a later one for the search that is kept in `record`. That one
+    /// counts, and not what a page still shows: it goes when another save takes this one's place.
+    static func look(for number: Int, in files: [URL], home: URL, record: URL) throws -> SaveHunt {
+        let new = try kept(in: record, home: home)?.narrowed(number, home: home) ?? start(number, in: files, home: home)
+        try new.keep(in: record)
+        return new
     }
 
     /// What was found, each place once: nil until a second number was given.
@@ -233,6 +248,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
     /// The files with another number in every place that has the last one. A file or a place that is gone, or one that has no
     /// room for the number, and there is nothing to write at all.
     func changing(to number: Int, home: URL) throws -> [FileSwap.Change] {
+        guard !isCutShort else { throw Trouble.cutShort }
         guard let last = numbers.last, numbers.count > 1 else { return [] }
         guard number != last else { throw Trouble.same }
         return try Dictionary(grouping: spots, by: \.file).sorted { $0.key < $1.key }.map { file, spots in
@@ -252,8 +268,10 @@ struct SaveHunt: Codable, Equatable, Sendable {
     }
 
     /// Another number in all of its places, and the search that goes on from it. `record`, where the search is kept, says
-    /// first what is about to be done: whenever the app ends, `kept` knows the number that is there.
+    /// first what is about to be done: whenever the app ends, `kept` knows the number that is there, or that it is in a part
+    /// of the places only.
     func change(to number: Int, home: URL, record: URL, backUp: () throws -> Void, save: ([FileSwap.Change]) throws -> Void) throws -> SaveHunt {
+        guard Self.kept(in: record, home: home) == self else { throw Trouble.replaced }
         let files = try changing(to: number, home: home)
         try backUp()
         var going = self
@@ -270,18 +288,21 @@ struct SaveHunt: Codable, Equatable, Sendable {
         guard let hunt = (try? Data(contentsOf: record)).flatMap({ try? JSONDecoder().decode(SaveHunt.self, from: $0) }), hunt.folder == home.lastPathComponent else { return nil }
         return hunt.settled(home: home)
     }
-    /// Which of the two it is when a change was under way.
+    /// Which of the two it is when a change was under way. If it is one here and the other there, `next` stays, and nothing
+    /// is built on such a save. That ends with the save, or when the game has written its own over all that was changed.
     private func settled(home: URL) -> SaveHunt {
         guard let next else { return self }
         var last = self
         last.next = nil
         // Each place has to have it, just as `changing` writes it there. Where the game has written 66,535 since, the first
         // half of that is a 999. And a place that can't be looked at, because its file is gone or can't be read, hasn't.
-        let files = opened(home), isDone = Dictionary(grouping: spots, by: \.file).allSatisfy { file, spots in
+        let files = opened(home), all = Dictionary(grouping: spots, by: \.file), done = all.filter { file, spots in
             guard let bytes = files[file], let places = Self.places(spots, in: bytes.count) else { return false }
             return Self.has(next, places, in: bytes)
         }
-        return isDone ? (try? last.narrowed(next, in: files)) ?? last : last
+        if done.count == all.count { return (try? last.narrowed(next, in: files)) ?? last }
+        let isUnknown = all.keys.contains { files[$0] == nil && FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path) }
+        return done.isEmpty && !isUnknown ? last : self
     }
     private static func has(_ number: Int, _ places: [Int: Form], in bytes: [UInt8]) -> Bool {
         places.allSatisfy { at, form in form.bytes(number).map { form.stands($0, at: at, in: bytes) } ?? false }

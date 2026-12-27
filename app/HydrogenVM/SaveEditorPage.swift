@@ -81,10 +81,12 @@ final class SaveEditorModel {
             var isKept = false
             do {
                 try PlayerSaves.change(save) {}   // before there is a backup for nothing
-                let made = try work {
-                    guard isFirst else { return }
-                    try SaveBackup.create(of: save, label: "Before editing")
-                    isKept = true
+                let made = try SaveSnapshotStore.working.withLock {
+                    try work {
+                        guard isFirst else { return }
+                        try SaveBackup.create(of: save, label: "Before editing")
+                        isKept = true
+                    }
                 }
                 return (made, "", isKept)
             } catch { return (nil, error.localizedDescription, isKept) }
@@ -100,29 +102,28 @@ final class SaveEditorModel {
 
     // MARK: A number in files that only the game can read
 
-    private func show(_ new: SaveHunt?) { (hunt, places) = (new, new?.found(home: save.home)?.count) }
-    private func keep(_ new: SaveHunt?) {
-        show(new)
-        let file = save.numberSearch
-        guard let new else { try? FileManager.default.removeItem(at: file); return }
-        do { try new.keep(in: file) } catch {
-            problem = Problem(title: "The app can't remember this number", text: "Leave this page open, or you have to start over with the search. \(error.localizedDescription)")
-        }
+    /// `load` has to follow: what it reads just now is from before.
+    private func show(_ new: SaveHunt?) {
+        reads += 1
+        (hunt, places) = (new, new?.found(home: save.home)?.count)
     }
-    func forgetHunt() { keep(nil) }
+    func forgetHunt() {
+        do { try save.forgetNumberSearch(); show(nil) } catch { problem = Problem(title: "That didn't work", text: error.localizedDescription) }
+        Task { await load() }
+    }
 
     func look(for number: Int) {
         guard !isBusy, let values else { return }
         isBusy = true
-        let home = save.home, unread = values.unread, last = hunt
-        Task {
-            let found = await Task.detached(priority: .userInitiated) { Result { try last.map { try $0.narrowed(number, home: home) } ?? SaveHunt.start(number, in: unread, home: home) } }.value
+        let home = save.home, unread = values.unread, record = save.numberSearch
+        SaveSnapshotStore.inTurn({ Result { try SaveSnapshotStore.working.withLock { try SaveHunt.look(for: number, in: unread, home: home, record: record) } } }, then: { [self] found in
             isBusy = false
             switch found {
-            case .success(let new): keep(new)
-            case .failure(let error): problem = Problem(title: "Not found", text: error.localizedDescription)
+            case .success(let new): show(new)
+            case .failure(let error): problem = Problem(title: error is SaveHunt.Trouble ? "Not found" : "That didn't work", text: error.localizedDescription)
             }
-        }
+            Task { await load() }   // the save can be another one by now
+        })
     }
     func change(foundTo number: Int) {
         guard let hunt else { return }
@@ -227,7 +228,7 @@ struct SaveEditorPage: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Find it by its number").foregroundStyle(Gloss.ink)
-                        Text(model.hunt.map { "Looking for what was \($0.numbers.map { $0.formatted() }.joined(separator: ", then "))" } ?? "Tell the app a number that the game shows").font(.old(13)).foregroundStyle(Gloss.inkSoft)
+                        Text(model.hunt.map { $0.isCutShort ? "The last change was cut short" : "Looking for what was \($0.numbers.map { $0.formatted() }.joined(separator: ", then "))" } ?? "Tell the app a number that the game shows").font(.old(13)).foregroundStyle(Gloss.inkSoft)
                     }
                     Spacer()
                     Image(systemName: "magnifyingglass").foregroundStyle(Gloss.link)
@@ -474,8 +475,10 @@ private struct SaveHuntSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if isFound, let places { found(places) }
-                ask
+                if model.hunt?.isCutShort ?? false { cutShort } else {
+                    if isFound, let places { found(places) }
+                    ask
+                }
                 if model.hunt != nil {
                     GlossSection { Button("Start over", role: .destructive) { model.forgetHunt(); text = "" }.accessibilityIdentifier("hunt-over") }.listRowBackground(Gloss.card)
                 }
@@ -489,6 +492,14 @@ private struct SaveHuntSheet: View {
         .alert(model.problem?.title ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.problem?.text ?? "") }
+    }
+
+    private var cutShort: some View {
+        GlossSection("The last change was cut short") {
+            Text("Only a part of the save has the new number. Go back to the backup \u{201C}Before editing\u{201D} under Files & Saves, and look for the number again after that.")
+                .font(.old(15)).foregroundStyle(Gloss.ink).accessibilityIdentifier("hunt-cut-short")
+        }
+        .listRowBackground(Gloss.card)
     }
 
     private func found(_ places: Int) -> some View {

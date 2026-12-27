@@ -428,18 +428,23 @@ ImagePtr picture(const std::string& path, const std::string& text) {
 
 std::vector<uint8_t> file(const std::string& path, const std::string& text, size_t most) {
     const auto piece = Piece::read(text);
-    if (!piece || piece->how == Piece::How::Pixels) return {};
-    auto data = bytesOf(path, *piece, most);
-    if (!data) return {};
-    if (piece->how != Piece::How::Samples) return std::move(*data);
-    if (piece->a == int(Samples::PaddedMp3)) { double seconds = 0; return mp3Without(*data, seconds); }
+    if (!piece || piece->how == Piece::How::Pixels || piece->size > kMostUnpacked) return {};
+    if (piece->how != Piece::How::Samples) return bytesOf(path, *piece, most).value_or(Bytes{});
+    // The sound's file is longer than its samples here, or shorter.
+    const bool isMp3 = piece->a == int(Samples::PaddedMp3);
     const int channels = std::clamp(piece->c, 1, 2);
+    const size_t frames = piece->a == int(Samples::Pcm16) ? size_t(piece->size) / 2 / size_t(channels)
+                        : piece->a == int(Samples::Pcm8) ? size_t(piece->size) / size_t(channels) : size_t(piece->size) / 36 / size_t(channels) * 64;
+    if (!isMp3 && Runtime::Audio::waveFileSize(frames, piece->b, piece->b, channels) > most) return {};
+    const auto data = bytesOf(path, *piece);
+    if (!data) return {};
+    if (isMp3) { double seconds = 0; auto song = mp3Without(*data, seconds); return song.size() <= most ? song : Bytes{}; }
     Runtime::Audio::DecodedAudio sound;
     sound.sampleRate = piece->b;
     sound.channels = channels;
     std::vector<int16_t>& pcm = sound.stereoPcm;
     if (piece->a == int(Samples::Pcm16) || piece->a == int(Samples::Pcm8)) {
-        const size_t each = piece->a == int(Samples::Pcm16) ? 2 : 1, frames = data->size() / each / size_t(channels);
+        const size_t each = piece->a == int(Samples::Pcm16) ? 2 : 1;
         pcm.reserve(frames * 2);
         for (size_t i = 0; i < frames; ++i) for (int c = 0; c < 2; ++c) {
             const size_t at = (i * size_t(channels) + size_t(std::min(c, channels - 1))) * each;
@@ -451,7 +456,7 @@ std::vector<uint8_t> file(const std::string& path, const std::string& text, size
         static constexpr int kSteps[89] = {7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337,
             371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
             10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
-        const size_t blocks = data->size() / 36 / size_t(channels);
+        const size_t blocks = frames / 64;
         pcm.assign(blocks * 64 * 2, 0);
         for (size_t b = 0; b < blocks; ++b) for (int c = 0; c < channels; ++c) {
             const uint8_t* p = &(*data)[b * 36 * size_t(channels)];   // the heads of both, then four bytes of each in turn

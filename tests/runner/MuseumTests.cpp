@@ -777,6 +777,16 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const auto look = Museum::look(folder.path, {name});
         check(look.found.size() == 2 && look.found[0].name == "first" && look.found[1].name == "second" && swapsSound(&look.found[0], 9000, quiet, 3000) && swapsSound(&look.found[1], 3000, tone, 9000), "a sound bank: each of its sounds, by name");
     }
+    // A sound's file is longer than its samples in the bank, or shorter when there is something between the parts of a song.
+    for (const auto& [mode, sound] : {std::pair{1u, tone}, {2u, tone}, {7u, tone}, {11u, [] { Bytes song(44); add(song, mp3(20, 16)); return song; }()}}) {
+        const std::string name = "mode" + std::to_string(mode) + ".fsb";
+        folder.write(name, fsb5(sound, 5, mode));
+        const auto look = Museum::look(folder.path, {name});
+        const auto out = [&](size_t most) { return look.found.size() == 1 ? Museum::file(folder.at(look.found[0]), look.found[0].piece, most) : Bytes{}; };
+        const size_t size = out(SIZE_MAX).size(), samples = sound.size() - 44;
+        check(size && (mode == 11 ? size < samples : size > samples) && out(size).size() == size && out(size - 1).empty() && out(samples).size() == (mode == 11 ? size : 0) && out(0).empty(),
+              "what there is room for is measured by the sound's file, and not by its samples");
+    }
     {
         keep("other.fsb", fsb5(tone, 5, 15));   // Vorbis without its heads
         const auto look = Museum::look(folder.path, {"other.fsb"});

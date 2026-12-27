@@ -279,7 +279,7 @@ struct SaveBackup: Identifiable, Hashable, Sendable {
         SaveSnapshotStore.working.lock()
         defer { SaveSnapshotStore.working.unlock() }
         if keepingCurrent { try Self.create(of: save, label: "Before restore") }
-        try? FileManager.default.removeItem(at: save.numberSearch)
+        try save.forgetNumberSearch()
         try SaveSnapshotStore.restore(snapshot: url, home: save.home)
         // The picture goes with the save it shows.
         let fm = FileManager.default

@@ -255,34 +255,70 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat"))
         _ = try write(420)
         // The search can't be written down: nothing changes.
-        let blocked = own.appendingPathComponent("one.dat/hunt.json")
-        check(problem { _ = try hunt.change(to: 999, home: own, record: blocked, backUp: {}, save: { _ in check(false, "it wouldn't be known any more") }) } != "none", "first the search is kept, then the number changes")
+        let searches = record.deletingLastPathComponent()
+        var isBlocked = false
+        check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: { try FileManager.default.removeItem(at: searches); try Data().write(to: searches); isBlocked = true }, save: { _ in check(false, "it wouldn't be known any more") }) } != "none" && isBlocked, "first the search is kept, then the number changes")
+        try FileManager.default.removeItem(at: searches)
+        try hunt.keep(in: record)
         // The change fails: the search goes on from the last number.
         check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { _ in throw CocoaError(.fileWriteOutOfSpace) }) } != "none" && SaveHunt.kept(in: record, home: own) == hunt, "a change that failed")
         // And the app ends right after it: the next time, the search goes on from the new one.
         let changed = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { try FileSwap.perform($0, staging: staging) })
         check(coins() == ["SAVE coins=999;", "SAVE coins=999;"] && changed.numbers == [350, 420, 999] && changed.next == nil, "a change in both")
         check(SaveHunt.kept(in: record, home: own) == changed, "the new number is known although nobody wrote it down after the change")
-        // Or right between the two: neither number is in both. The search stays with the one that a change can be told to replace.
+        // Or right between the two: only one file has the new number. Whatever the player types then, nothing is built on it.
+        // To look for the 999 would leave the file with the 420 out, and the next change would leave it behind.
         _ = try write(420)
-        check(try problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) }) } != "none" && coins() == ["SAVE coins=999;", "SAVE coins=420;"] && SaveHunt.kept(in: record, home: own) == hunt, "half a change is none")
-        check(problem { _ = try hunt.changing(to: 777, home: own) }.contains("written this file again"), "and nothing is built on it")
+        try hunt.keep(in: record)
+        check(try problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) }) } != "none" && coins() == ["SAVE coins=999;", "SAVE coins=420;"], "half a change")
+        guard let cut = SaveHunt.kept(in: record, home: own) else { return check(false, "half a change is still a search") }
+        check(cut.isCutShort && cut.next == 999 && cut.numbers == hunt.numbers && cut.spots == hunt.spots && !hunt.isCutShort && !changed.isCutShort, "is known as one")
+        func isRefused(_ work: () throws -> Void) -> Bool { problem(work).contains("was cut short") }
+        check([999, 420, 777].allSatisfy { number in isRefused { _ = try cut.narrowed(number, home: own) } && isRefused { _ = try SaveHunt.look(for: number, in: [], home: own, record: record) } && isRefused { _ = try cut.changing(to: number, home: own) } }, "and nothing is built on it: not with the new number, nor with the old one")
+        check(isRefused { _ = try cut.change(to: 777, home: own, record: record, backUp: { check(false, "no backup of it") }, save: { _ in check(false, "nor a change") }) } && SaveHunt.kept(in: record, home: own) == cut, "however often it is tried")
+        check(problem { _ = try hunt.change(to: 777, home: own, record: record, backUp: {}, save: { _ in check(false, "nor from there") }) }.contains("Another save"), "nor by a page that still shows it as it was")
         // And the other file can't be looked at just then, or not at that place: nobody knows what is in it.
         for damage in [nil, Data([0x1F, 0x8B, 8, 0]), Data()] {
             if let damage { try damage.write(to: own.appendingPathComponent("two.dat")) } else { try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat")) }
-            check(SaveHunt.kept(in: record, home: own) == hunt, "a file that can't be read isn't left out of the search")
+            check(SaveHunt.kept(in: record, home: own) == cut, "a file that can't be read isn't left out of the search")
         }
+        // The one with the old number can be read, and the other one can't: the new number may be in there. Unless it is gone.
+        _ = try write(420)
+        try Data([0x1F, 0x8B, 8, 0]).write(to: own.appendingPathComponent("one.dat"))
+        check(SaveHunt.kept(in: record, home: own) == cut, "nor is it taken for one with the old number")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("one.dat"))
+        check(SaveHunt.kept(in: record, home: own) == hunt, "nothing of the change is left when its file is gone")
+        // The game writes its own number over it. The search goes on, in both files.
+        _ = try write(1005)
+        check(SaveHunt.kept(in: record, home: own) == hunt, "it ends when the game has written over it")
+        let healed = try SaveHunt.look(for: 1005, in: [], home: own, record: record)
+        check(try healed.numbers == [350, 420, 1005] && healed.changing(to: 7777, home: own).map(\.path) == ["one.dat", "two.dat"] && SaveHunt.kept(in: record, home: own) == healed, "and from there the search goes on, in both files")
+
+        // What the player types counts for the search that is kept, and not for one that a page still shows.
+        try FileManager.default.removeItem(at: record)
+        check(try SaveHunt.look(for: 350, in: write(350), home: own, record: record) == first && SaveHunt.kept(in: record, home: own) == first, "the first number")
+        check(try SaveHunt.look(for: 420, in: write(420), home: own, record: record) == hunt && SaveHunt.kept(in: record, home: own) == hunt, "the second")
+        try FileManager.default.removeItem(at: record)   // another save has taken this one's place
+        check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: { check(false, "no backup") }, save: { _ in check(false, "nor a change") }) }.contains("Another save"), "a search that is over changes nothing")
+        check(try SaveHunt.look(for: 420, in: write(420), home: own, record: record).numbers == [420], "and the next number is the first again")
+        try FileManager.default.removeItem(at: searches)
+        try Data().write(to: searches)
+        check(try problem { _ = try SaveHunt.look(for: 350, in: write(350), home: own, record: record) } != "none", "a search that can't be kept says so")
+        try FileManager.default.removeItem(at: searches)
         // 420 fits two ways to write a number, and 90,001 only the longer one.
         func plain(_ number: Int32) -> Data { withUnsafeBytes(of: number.littleEndian) { Data($0) } + Data("the end".utf8) }
         func alone(_ number: Int32) throws -> [URL] { try put(plain(number), "alone.dat", in: own); return [own.appendingPathComponent("alone.dat")] }
         let short = try SaveHunt.start(350, in: alone(350), home: own)
         _ = try alone(420)
-        let long = try short.narrowed(420, home: own).change(to: 90_001, home: own, record: record, backUp: {}, save: { try FileSwap.perform($0, staging: staging) })
+        let shorter = try short.narrowed(420, home: own)
+        try shorter.keep(in: record)
+        let long = try shorter.change(to: 90_001, home: own, record: record, backUp: {}, save: { try FileSwap.perform($0, staging: staging) })
         check(try Data(contentsOf: own.appendingPathComponent("alone.dat")) == plain(90_001) && long.numbers == [350, 420, 90_001] && SaveHunt.kept(in: record, home: own) == long, "from a number that is short to one that is long: \(long.numbers)")
         check(try long.changing(to: 12, home: own).map(\.new) == [plain(12)], "and on from there")
         // The game writes 66,535 while a 999 is on its way there. The first half of that is a 999 too, but not the one.
         _ = try alone(420)
         let half = try short.narrowed(420, home: own)
+        try half.keep(in: record)
         check(problem { _ = try half.change(to: 999, home: own, record: record, backUp: {}, save: { _ in _ = try alone(66_535); throw FileSwap.Trouble.overwritten }) }.contains("in the same moment") && SaveHunt.kept(in: record, home: own) == half, "a number is only there when all of it is")
         // The modded game starts over: a new save in another folder, with the same files.
         let renewed = place.appendingPathComponent("two, once more", isDirectory: true)

@@ -19,9 +19,17 @@ struct GameSave: Hashable, Sendable {
     /// "Find it by its number" in the save editor. It is about this save as it is, and goes when another takes its place.
     var numberSearch: URL { about.appendingPathComponent("number-search.json") }
 
+    /// Before another save comes. It says so when the search would still be there: then that save stays.
+    func forgetNumberSearch() throws {
+        guard unlink(numberSearch.path) != 0, errno != ENOENT else { return }
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: numberSearch.path])
+    }
+
     /// The game begins again. Its trophies stay: they are the player's.
     func startOver() throws {
-        try? FileManager.default.removeItem(at: numberSearch)
+        SaveSnapshotStore.working.lock()
+        defer { SaveSnapshotStore.working.unlock() }
+        try forgetNumberSearch()
         try SaveSnapshotStore.reset(home: home)
         try? FileManager.default.removeItem(at: picture)
     }
