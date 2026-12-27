@@ -11,6 +11,7 @@
 #include "loader/AppBundle.hpp"
 #include "loader/Apk.hpp"
 #include "loader/Languages.hpp"
+#include "runtime/MemoryDiagnostics.hpp"
 #include "runtime/Process.hpp"
 #include "runtime/NumberFinder.hpp"
 #include "runtime/compat/Profiles.hpp"
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <vector>
 
 namespace RT = Hydrogen::Runtime;
@@ -111,7 +113,9 @@ static NSString *str(const std::string &s) {
         for (const auto &file : a.expansionFiles) [files addObject:str(file)];
         _expansionFiles = [files copy];
         const auto &family = a.deviceFamily;
-        _hasTabletVersion = std::find(family.begin(), family.end(), 1) != family.end() && std::find(family.begin(), family.end(), 2) != family.end();
+        const bool phone = std::find(family.begin(), family.end(), 1) != family.end(), tablet = std::find(family.begin(), family.end(), 2) != family.end();
+        _hasTabletVersion = phone && tablet;
+        _onlyTablet = tablet && !phone;
     }
     return self;
 }
@@ -989,7 +993,8 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
                                             (language.empty() ? "" : " language " + language) + (tabletVersion ? " iPad version" : "") + (trophyFile.empty() ? "" : " trophies") +
                                             (finish.sharp ? " sharper 2D" : "") + (finish.look == RT::Look::None ? "" : " look " + look));
         cfg.microphone = [core](bool on) { setMicrophone(core, on); };
-        cfg.present = [core, weakSelf, finish](const uint8_t *rgba, int w, int h) {
+        // The game runs inside of one pool that is only emptied when it ends: whatever comes with each picture needs its own.
+        cfg.present = [core, weakSelf, finish](const uint8_t *rgba, int w, int h) { @autoreleasepool {
             if (core->framePending.exchange(true)) return;   // the UI hasn't taken the last one: drop
             // Read UIKit only on this guest render thread. Capture metadata with
             // the pixels, rather than reading mutable state from the host queue.
@@ -1025,7 +1030,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
                 }
                 if (img) CGImageRelease(img);
             });
-        };
+        } };
         int code = -1;
         std::string crash, bundleJSON;
         std::shared_ptr<RT::Process> proc;
@@ -1080,7 +1085,10 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
                 hostLog(RT::LogLevel::Info, "[teardown] waiting for the guest run to finish");
                 code = proc->run();
                 hostLog(RT::LogLevel::Info, "[teardown] guest run returned status " + std::to_string(code));
-                if (proc->crashed()) {
+                if (proc->closedLate() && core->stopRequested) {
+                    // The player closed it and it is closed. iOS ends a game that takes too long just the same, and says nothing.
+                    hostLog(RT::LogLevel::Info, "[teardown] it was still busy when its time to close was over, so it was ended; its files and settings are written");
+                } else if (proc->crashed()) {
                     crash = proc->crashReport().empty() ? "The app crashed." : proc->crashReport();
                     bundleJSON = proc->crashBundle();
                 }
@@ -1095,8 +1103,9 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             hostLog(RT::LogLevel::Info, "[teardown] guest process destroyed; live arenas " +
                                             std::to_string(Hydrogen::Memory::GuestArena::liveCount()));
         } catch (const std::exception &e) {
-            core->ready = false;
-            crash = std::string("Could not start the app: ") + e.what();
+            const bool ran = core->ready.exchange(false);
+            if (dynamic_cast<const std::bad_alloc *>(&e)) crash = "HydrogenVM ran out of memory (" + RT::memoryNote() + "). Close other apps, or play with \u201CHigher resolution\u201D off.";
+            else crash = std::string(ran ? "HydrogenVM error: " : "Could not start the app: ") + e.what();
             {
                 std::lock_guard<std::mutex> lk(core->mu);
                 core->proc.reset();
@@ -1147,6 +1156,13 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     }
     if (p && _core->ready) p->requestGracefulStop();
     else if (p) p->requestStop();
+}
+
+- (void)stopNow {
+    _core->stopRequested = true;
+    std::shared_ptr<RT::Process> p;
+    { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }
+    if (p) p->requestStop();
 }
 
 - (void)enterBackground {
@@ -1239,6 +1255,18 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     for (const auto& line : p->glErrorLog()) [out addObject:str(line)];
     return out;
+}
+
+- (NSInteger)drawnScale {
+    std::shared_ptr<RT::Process> p;
+    { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }
+    return p && _core->ready ? RT::HostGL::drawnScale(*p) : 0;
+}
+
+- (BOOL)hasCrashed {
+    std::shared_ptr<RT::Process> p;
+    { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }
+    return p && p->crashed() && !p->closedLate();
 }
 
 - (uint64_t)framesPresented {

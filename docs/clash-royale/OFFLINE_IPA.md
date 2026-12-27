@@ -64,3 +64,11 @@ princess angle and phone visual fidelity still require qualification.
 CI now requires synthetic offline service/state tests on Linux and Apple hosts,
 and TL-O with the Linux-built guest on Apple. Those are stronger host checks,
 not a substitute for importing this IPA and reaching gameplay on the phone.
+
+## A guest built before 2026-12-27 stops at its start
+
+Leaving during the very first training battle writes a save without a win. The next start goes from loading straight to that
+battle, before there is a home screen, and `capture_current_home` (`tools/clash_guest/save.inc`) read from the missing one.
+Fixed in the source, with `tools/tests/test_clash_guest_first_battle.py`; a guest that is installed already needs a rebuild.
+Until then: in the game's files delete `Documents/ClashGuestOffline-v1.bin` (it holds nothing that was won), and finish the
+first battle in one go.

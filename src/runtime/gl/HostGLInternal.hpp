@@ -47,7 +47,8 @@ struct HostContext {
     uint64_t retireId = 0;               // unique per retirement (set under State::mu); never reused, unlike addresses
     std::atomic<bool> retired{false};   // its sharegroup was destroyed; the owning thread must drop it
     uint32_t guestContext = 0, guestSharegroup = 0;
-    uint32_t boundFbo = 0;
+    uint32_t boundFbo = 0;        // the one that is drawn into
+    bool readsOtherFbo = false;   // another one is bound for reading (APPLE_framebuffer_multisample, OpenGL ES 3)
     uint32_t currentProgram = 0;
     Fns fn;
     uint32_t readFbo = 0;    // scratch FBO for read-backs
@@ -71,6 +72,12 @@ struct HostContext {
     int32_t guestViewport[4] = {}, guestScissor[4] = {};
     bool viewportSet = false, scissorSet = false;
     int appliedScale = 1;
+    // Fast forward: the framebuffer whose picture isn't drawn this time, as the display has no time to show it (leavesOut).
+    uint32_t leavesOutFbo = 0;
+    bool leftOut = false;         // something of the picture that comes next is missing
+    bool readsScreen = false;     // the game looks at what it drew: every picture is drawn
+    int64_t begunNs = 0;          // when the picture that is being drawn began, 0 between two
+    double usualNs = 0;           // how long one usually takes
 };
 
 // Brackets GL calls the runtime makes in a guest's context (frame sampling,

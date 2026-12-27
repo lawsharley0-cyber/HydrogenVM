@@ -175,8 +175,7 @@ Look lookNamed(const std::string& name) {
 int finishFactor(int width, int height, int displayShort) {
     const int side = std::min(width, height), top = std::max(width, height);
     if (side <= 0 || displayShort <= 0) return 1;
-    // One more than needed is shrunk by the display; one less would be stretched, and soft again.
-    return std::clamp((displayShort + side - 1) / side, 1, std::max(1, std::min(4, 4096 / top)));
+    return std::clamp(enoughFor(side, displayShort), 1, std::max(1, std::min(4, 4096 / top)));
 }
 
 int upFor(const float unit[6], int interfaceOrientation) {

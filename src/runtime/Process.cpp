@@ -307,6 +307,7 @@ Process::~Process() {
         if (!stuck.empty()) std::fprintf(stderr, "[hvm:warn] Process teardown: guest threads still running 2 s after stop:\n%s", stuck.c_str());
     }
     joinHostThreads(true);
+    try { HostGL::processEnd(*this); } catch (...) {}
     if (!cfg_.blockCachePath.empty() && !alive && engine_) {
         engine_->saveBlockCache(fenced(cfg_.blockCachePath));
     }
@@ -418,7 +419,10 @@ void Process::requestGracefulStop(double timeout) {
                                                        : "The app stopped responding and never took the stop request; stopping it");
                 {
                     std::lock_guard<std::mutex> lk(exitMu_);
+                    // It crashed before that, and is only slow to end: that is what the player gets to know.
+                    if (crashed_) { requestStop(); return; }
                     crashed_ = true;
+                    closedLate_ = true;
                     crashReport_ = stopDelivered() ? "The game did not finish saving before the watchdog stopped it."
                                                    : "The game stopped responding: it never took the request to close, and the watchdog stopped it.";
                     CPU::Cpu empty{}; // The guest is running: do not race its register writes.
@@ -1831,6 +1835,15 @@ uint32_t Process::startThread(uint32_t fn, uint32_t arg, uint32_t stackSize, boo
     return raw->self;
 }
 
+// Between a crash and its report. So short that it needs no memory, as there may be none left.
+static constexpr char kNoReportYet[] = "The app crashed";
+
+// What is told about a crash needs memory, and that may be what the game ran out of. So each part is for itself: one that fails
+// takes nothing else with it, nor the app.
+template <class Part> static void attempt(Part&& part) {
+    try { part(); } catch (...) {}
+}
+
 void Process::threadMain(GuestThread* t, uint32_t fn, uint32_t arg) {
     t_thread = t;
     t_processIdentity = identity_;
@@ -1846,9 +1859,9 @@ void Process::threadMain(GuestThread* t, uint32_t fn, uint32_t arg) {
             std::lock_guard<std::mutex> lk(exitMu_);
             if (!crashed_) {
                 crashed_ = true;
-                crashReport_ = std::string("HydrogenVM error: ") + e.what();
-                captureCrash(t->cpu, "hle-exception", e.what());
-                log(LogLevel::Error, crashReport_);
+                attempt([&] { crashReport_ = std::string("HydrogenVM error: ") + e.what(); });
+                attempt([&] { captureCrash(t->cpu, "hle-exception", e.what()); });
+                attempt([&] { log(LogLevel::Error, crashReport_); });
                 engine_->requestStop();
             }
         }
@@ -2160,13 +2173,28 @@ int Process::run() {
         // exit() called directly from host code
     } catch (const std::exception& e) {
         if (!exiting_) {
+            // Another thread's report may have come first, or the watchdog's: the player closed the game, which is no crash
+            // to them. That one stays as it is, with all that belongs to it, and this error is only in the log.
+            bool first = false;
+            {
+                std::lock_guard<std::mutex> lk(exitMu_);   // the watchdog of closing the game may be about to write its own report
+                crashed_ = true;   // before the game's last words are written down: see finishCrash()
+                first = crashReport_.empty();
+                if (first) crashReport_ = kNoReportYet;
+            }
             try { flushGuestStdio(*this); } catch (...) {}
-            crashed_ = true;
-            crashReport_ = std::string("HydrogenVM error: ") + e.what();
-            captureCrash(c, "hle-exception", e.what());
-            log(LogLevel::Error, crashReport_);
+            std::lock_guard<std::mutex> lk(exitMu_);
+            // The game's settings are still to be written after this, and its memory given back.
+            const auto report = [&] { return std::string("HydrogenVM error: ") + e.what(); };
+            if (first) {
+                attempt([&] { crashReport_ = report(); });
+                attempt([&] { captureCrash(c, "hle-exception", e.what()); });
+            }
+            attempt([&] { log(LogLevel::Error, report() + " (" + memoryNote() + ")"); });
         }
     }
+    // However it ended: a save that the game wrote and didn't close yet is a save all the same.
+    try { flushGuestStdio(*this); } catch (...) {}
     for (auto& h : exitHooks_) {
         try { h(); } catch (const std::exception& e) { logf(LogLevel::Warning, "exit hook failed: %s", e.what()); }
     }
@@ -2264,20 +2292,44 @@ std::string Process::crashClues(CPU::Exit why, uint32_t insn, bool thumb) const 
 }
 
 void Process::finishCrash(const CPU::Cpu& c, CPU::Exit e) {
+    bool closes = false;
+    {
+        std::lock_guard<std::mutex> lk(exitMu_);
+        if (crashed_ || exiting_) return;
+        closes = terminating_.load();
+        // Known from here on, as the next line can take long and the player may close the game meanwhile. The report belongs
+        // to this one from now on, and nobody else writes one.
+        if (!closes) { crashed_ = true; crashReport_ = kNoReportYet; }
+    }
     try { flushGuestStdio(*this); } catch (...) {}   // what the app printed before dying is the most useful clue
-    std::lock_guard<std::mutex> lk(exitMu_);
-    if (crashed_ || exiting_) return;
-    if (terminating_.load()) {
+    if (closes) {
         log(LogLevel::Info, "The app saved and closed");
         requestStop();
         return;
     }
-    crashed_ = true;
+    std::lock_guard<std::mutex> lk(exitMu_);
     const CPU::FaultSnapshot& f = CPU::Engine::lastFault();
-    uint32_t r[16];
-    if (f.valid) std::memcpy(r, f.r, sizeof r); else std::memcpy(r, c.r, sizeof r);
+    CPU::Cpu at;
+    std::memcpy(at.r, f.valid ? f.r : c.r, sizeof at.r);
+    at.thumb = f.valid ? f.thumb : c.thumb;
+    at.exit_info = f.valid ? f.info : c.exit_info;
     const CPU::Exit why = f.valid ? f.exit : e;
-    const uint32_t info = f.valid ? f.info : c.exit_info;
+    // First what is known in any case.
+    if (why == CPU::Exit::HostError) {
+        attempt([&] {
+            crashReport_ = "Stopped: " + CPU::Engine::lastHostError();
+            log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")");
+        });
+    }
+    attempt([&] { crashReport_ = describeCrash(at, why); });
+    attempt([&] { captureCrash(at, std::to_string(int(why)), why == CPU::Exit::HostError ? CPU::Engine::lastHostError() : ""); });
+    attempt([&] { log(LogLevel::Error, crashReport_); });
+    engine_->requestStop();
+}
+
+std::string Process::describeCrash(const CPU::Cpu& c, CPU::Exit why) {
+    const uint32_t* const r = c.r;
+    const uint32_t info = c.exit_info;
     std::string head;
     char buf[256];
     switch (why) {
@@ -2289,9 +2341,8 @@ void Process::finishCrash(const CPU::Cpu& c, CPU::Exit e) {
             else if (info < 0x1000) head += " (NULL pointer)";
             break;
         case CPU::Exit::Undefined: {
-            const uint32_t insn = (f.valid ? f.thumb : c.thumb) ? (uint32_t(mem_->read<uint16_t>(r[15])) << 16 | mem_->read<uint16_t>(r[15] + 2))
-                                                                : mem_->read<uint32_t>(r[15]);
-            if ((f.valid ? f.thumb : c.thumb) ? (insn >> 16) == 0xdefe : insn == 0xe7ffdefe)   // __builtin_trap: not an emulator gap
+            const uint32_t insn = c.thumb ? (uint32_t(mem_->read<uint16_t>(r[15])) << 16 | mem_->read<uint16_t>(r[15] + 2)) : mem_->read<uint32_t>(r[15]);
+            if (c.thumb ? (insn >> 16) == 0xdefe : insn == 0xe7ffdefe)   // __builtin_trap: not an emulator gap
                 std::snprintf(buf, sizeof buf, "Crash: the app stopped itself (trap 0x%08x) at %s", insn, describeAddress(r[15]).c_str());
             else
                 std::snprintf(buf, sizeof buf, "Crash: unsupported instruction 0x%08x at %s", insn, describeAddress(r[15]).c_str());
@@ -2312,15 +2363,10 @@ void Process::finishCrash(const CPU::Cpu& c, CPU::Exit e) {
         rep += buf;
     }
     CPU::Cpu tmp;
-    std::memcpy(tmp.r, r, sizeof r);
+    std::memcpy(tmp.r, r, sizeof tmp.r);
     rep += "  backtrace:\n" + backtrace(tmp);
-    rep += crashClues(why, insn32At(r[15], f.valid ? f.thumb : c.thumb), f.valid ? f.thumb : c.thumb);
-    crashReport_ = rep;
-    CPU::Cpu snapshot;
-    std::memcpy(snapshot.r, r, sizeof r);
-    captureCrash(snapshot, std::to_string(int(why)), why == CPU::Exit::HostError ? CPU::Engine::lastHostError() : "");
-    log(LogLevel::Error, rep);
-    engine_->requestStop();
+    rep += crashClues(why, insn32At(r[15], c.thumb), c.thumb);
+    return rep;
 }
 
 namespace {

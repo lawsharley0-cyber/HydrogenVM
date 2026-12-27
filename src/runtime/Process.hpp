@@ -257,6 +257,9 @@ public:
     // The guest's main thread has taken the stop request (its lifecycle handler started running).
     void noteStopDelivered() { stopDelivered_.store(true); }
     bool stopDelivered() const { return stopDelivered_.load(); }
+    // The player closed the game, and it didn't end by itself in time. crashed() is true then, with a report for whoever
+    // wants to know. For the player it was no crash: they wanted it closed, and it is.
+    bool closedLate() const { return closedLate_.load(); }
     uint64_t mainThreadInstructions() const;   // retired by the main thread, for progress checks
     bool terminating() const { return terminating_.load(); }
     // Used by the lifecycle handler while the app is in the background (parks the caller).
@@ -621,8 +624,11 @@ public:
     void injectTouch(TouchPhase phase, float x, float y, uint32_t fingerId) {
         if (!touchHandler_) return;
         noteInput(SessionEvent::input(SessionEvent::Kind::Touch, int(phase), fingerId, x, y));
+        if (phase != TouchPhase::Moved) lastTouchNs_ = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         touchHandler_(phase, x, y, fingerId);
     }
+    // When a finger last came down or went up, by the phone's own clock.
+    int64_t lastTouchNs() const { return lastTouchNs_.load(std::memory_order_relaxed); }
     void setAcceleration(float x, float y, float z) {
         if (!accelHandler_) return;
         noteInput(SessionEvent::input(SessionEvent::Kind::Accel, 0, 0, x, y, z));
@@ -691,6 +697,8 @@ private:
     void threadMain(GuestThread* t, uint32_t fn, uint32_t arg);
     void joinHostThreads(bool includeRunning);
     void finishCrash(const CPU::Cpu& c, CPU::Exit e);
+    /// `c`: the registers when it happened.
+    std::string describeCrash(const CPU::Cpu& c, CPU::Exit why);
 
     ProcessConfig cfg_;
     Loader::PhoneLanguage phoneLanguage_;
@@ -754,7 +762,7 @@ private:
     std::function<void(Lifecycle)> lifecycleHandler();   // a copy; empty while the app is still loading
     struct Liveness { std::mutex mu; bool alive = true; };
     std::shared_ptr<Liveness> liveness_ = std::make_shared<Liveness>();   // for helper threads that outlive us
-    std::atomic<bool> backgrounded_{false}, backgroundRequested_{false}, gracefulStop_{false}, terminating_{false}, stopDelivered_{false};
+    std::atomic<bool> backgrounded_{false}, backgroundRequested_{false}, gracefulStop_{false}, terminating_{false}, stopDelivered_{false}, closedLate_{false};
     std::mutex lifeMu_;
     std::condition_variable lifeCv_;
     struct PausedWork { std::function<void()> work; enum { Waiting, Running, Done, Dropped } state = Waiting; };
@@ -782,10 +790,11 @@ private:
     // exit
     struct AtExit { uint32_t fn, arg; bool hasArg; };
     std::vector<AtExit> atExit_;
+    std::atomic<int64_t> lastTouchNs_{INT64_MIN / 2};
     std::mutex exitMu_;
     std::atomic<bool> exiting_{false};
     int exitCode_ = 0;
-    bool crashed_ = false;
+    std::atomic<bool> crashed_{false};   // the app asks for it while the game runs
     std::function<bool(Ctx&, const std::exception&)> hostErrorHook_;
     std::shared_ptr<Audio::Mixer> mixer_;
     mutable std::mutex glErrorMu_;

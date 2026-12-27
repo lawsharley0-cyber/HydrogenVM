@@ -228,6 +228,8 @@ final class HVMSession {
     var isBackgrounded = false
     var frameTimeP95Milliseconds = 4.2
     var framesPresented: UInt64 = 0
+    let drawnScale = 1
+    let hasCrashed = false
     var outputVolume: Float = 1 { didSet { PlayerProbe.shared.volume = outputVolume } }
     private var activeFingers: Set<UInt> = []
     init(bundlePath: String, homePath: String) { PlayerProbe.shared.session = self }
@@ -286,10 +288,16 @@ final class HVMSession {
     func stopGracefully() {
         PlayerProbe.shared.stopCount += 1
         PlayerProbe.shared.lifecycle = "stopped"
+        // PLAYER_SLOW_TO_CLOSE=1: the game saves and saves.
+        guard ProcessInfo.processInfo.environment["PLAYER_SLOW_TO_CLOSE"] != "1" else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
             self?.onExit?(0, nil)
         }
+    }
+    func stopNow() {
+        // What a game says that falls while it is ended. The player doesn't want to hear of it.
+        onExit?(-1, "The game did not finish saving")
     }
     func enterBackground() {
         PlayerProbe.shared.lifecycle = "pausing"

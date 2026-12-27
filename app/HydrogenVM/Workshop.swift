@@ -37,22 +37,53 @@ struct Remix: Codable, Equatable, Sendable {
     }
     var name: String { [look?.title, mixedSounds ? "Mixed-up sounds" : nil].compactMap { $0 }.joined(separator: ", ") }
 
-    /// Which sound is heard in the place of which: every sound that has another of its kind gets one, and never its own.
-    /// Songs only change places with songs.
+    /// Which sound is heard in the place of which: every sound that has another like it gets one, and never its own.
+    /// Songs only change places with songs, and a sound with one that is about as long: ten seconds of thunder for each step
+    /// that somebody walks would be no fun, and more sounds at once than a game can play.
     static func mixed<R: RandomNumberGenerator>(_ museum: GameMuseum, using random: inout R) -> [String: String] {
         var result: [String: String] = [:]
-        for kind in [Exhibit.Kind.sound, .song] {
-            let groups = Dictionary(grouping: museum.all(kind), by: \.best.fileKind)
-            for (_, sounds) in groups.sorted(by: { $0.key < $1.key }) where sounds.count > 1 {
-                let order = sounds.shuffled(using: &random)
-                for (index, sound) in order.enumerated() {
-                    // In every language and size the same new one.
-                    for place in sound.places { result[place.path] = order[(index + 1) % order.count].best.path }
-                }
+        for alike in museum.soundsToMix {
+            let order = alike.shuffled(using: &random)
+            for (index, sound) in order.enumerated() {
+                // In every language and size the same new one.
+                for place in sound.places { result[place.path] = order[(index + 1) % order.count].best.path }
             }
         }
         return result
     }
+
+    /// Groups of sounds that are about as long. One that is like no other is alone, and stays where it is.
+    static func alike(_ sounds: [Exhibit]) -> [[Exhibit]] {
+        let length = { (sound: Exhibit) in sound.seconds ?? 0 }
+        var groups: [[Exhibit]] = []
+        for sound in sounds.sorted(by: { (length($0), $0.id) < (length($1), $1.id) }) {
+            if let shortest = groups.last?.first, length(sound) <= length(shortest) * 2 + 0.3 { groups[groups.count - 1].append(sound) }
+            else { groups.append([sound]) }
+        }
+        // One that is alone may go to the closer neighbor if that is not much shorter or longer than it.
+        func fit(_ short: Int, _ long: Int) -> Bool { length(groups[long].last!) <= length(groups[short][0]) * 4 + 0.6 }
+        var index = 0
+        while index < groups.count {
+            guard groups[index].count == 1 else { index += 1; continue }
+            let alone = length(groups[index][0])
+            let before = index > 0 && fit(index - 1, index) ? alone - length(groups[index - 1].last!) : nil
+            let after = index + 1 < groups.count && fit(index, index + 1) ? length(groups[index + 1][0]) - alone : nil
+            if let before, before <= after ?? .infinity { groups[index - 1] += groups.remove(at: index) }
+            else if after != nil { groups[index] += groups.remove(at: index + 1) }
+            else { index += 1 }
+        }
+        return groups
+    }
+}
+
+extension GameMuseum {
+    /// Sounds that can change places with each other: songs only do with songs, and all only with their own kind of file.
+    var soundsToMix: [[Exhibit]] {
+        [Exhibit.Kind.sound, .song].flatMap { kind in
+            Dictionary(grouping: all(kind), by: \.best.fileKind).sorted { $0.key < $1.key }.flatMap { Remix.alike($0.value) }.filter { $0.count > 1 }
+        }
+    }
+    var canMixSounds: Bool { !soundsToMix.isEmpty }
 }
 
 /// Changes the player makes to a game in the museum. They are a mod like any other: "My mod" can be switched off, moved,

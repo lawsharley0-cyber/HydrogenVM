@@ -102,10 +102,24 @@ public:
     bool drawableStorage(void* context, uint32_t layer, int width, int height, bool& handled) override {
         if (!layer) { handled = false; return true; }
         std::lock_guard<std::mutex> work(drawing_);
-        Studio* studio = studioFor(context, true);
-        if (!studio) return inner_->drawableStorage(context, layer, width, height, handled);   // as if this weren't here
+        const int factor = finishFactor(width, height, displayShort_);
+        // A picture that is large enough already and gets no look: one more copy of it would only cost time, in each frame.
+        const bool nothingToDo = factor <= 1 && finish_.look == Look::None;
+        Studio* studio = studioFor(context, !nothingToDo);
+        if (studio && nothingToDo) {
+            if (const auto it = studio->screens.find(layer); it != studio->screens.end()) {   // it was a smaller one before
+                studio->unused.push_back(std::move(it->second));
+                studio->screens.erase(it);
+                // Now: there may never be another picture to finish. If this can't be done here, it waits for one all the same.
+                if (inner_->makeCurrent(studio->context)) dropUnused(*studio);
+                inner_->makeCurrent(context);
+            }
+            std::lock_guard<std::mutex> lk(mu_);
+            if (Placed& p = placed_[layer]; std::exchange(p.factor, 1) != 1 && p.known) place(layer, p);
+        }
+        if (!studio || nothingToDo) return inner_->drawableStorage(context, layer, width, height, handled);   // as if this weren't here
         Screen& screen = studio->screens[layer];
-        screen.width = width; screen.height = height; screen.factor = finishFactor(width, height, displayShort_);
+        screen.width = width; screen.height = height; screen.factor = factor;
         if (const auto getInteger = reinterpret_cast<void (*)(uint32_t, int32_t*)>(inner_->proc(context, "glGetIntegerv"))) {
             int32_t bound = 0;
             getInteger(kRenderbufferBinding, &bound);
@@ -323,6 +337,11 @@ private:
         s.ready = false;
     }
 
+    static void dropUnused(Studio& studio) {
+        for (Screen& old : studio.unused) drop(studio.gl, old);
+        studio.unused.clear();
+    }
+
     bool prepare(Studio& studio, uint32_t layer, Screen& s) {
         if (s.ready) return true;
         const Gl& gl = studio.gl;
@@ -367,8 +386,7 @@ private:
 
     bool draw(Studio& studio, uint32_t layer, Screen& s, uint32_t gameBuffer) {
         const Gl& gl = studio.gl;
-        for (Screen& old : studio.unused) drop(gl, old);
-        studio.unused.clear();
+        dropUnused(studio);
         if (!prepare(studio, layer, s)) return false;
         const int w = s.width * s.factor, h = s.height * s.factor;
 

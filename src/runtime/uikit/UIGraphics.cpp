@@ -251,7 +251,12 @@ std::vector<uint8_t> readFile(const std::string& p) {
 }
 G::ImagePtr loadFile(Ctx& x, const std::string& path) {
     const auto b = readFile(x.proc.fenced(path));
-    if (b.empty()) return nullptr;
+    if (b.empty()) {
+        // A game that gives up without its picture says no more than "error loading the texture": the report names the file.
+        std::error_code ec;
+        x.proc.recordFileOpen(path, "UIImage", fs::is_regular_file(x.proc.fenced(path), ec) ? EIO : ENOENT, -1, 0, false);
+        return nullptr;
+    }
     std::string err;
     auto img = G::decodeImage(b.data(), b.size(), &err);
     if (!img) x.proc.logf(LogLevel::Warning, "UIImage: can't decode %s: %s", path.c_str(), err.c_str());
@@ -304,7 +309,7 @@ id imgc_named(Ctx& x, id self, SEL, id nameObj) {
     }
     // On a screen that isn't retina (an iPad's) a picture that comes only as @2x is drawn at half its size.
     if (path.empty() && u.scale < 2) path = Foundation::bundleResource(x, base + "@2x", ext);
-    if (path.empty()) return 0;
+    if (path.empty()) { x.proc.recordFileOpen(name, "UIImage imageNamed:", ENOENT, -1, 0, false); return 0; }
     if (scale == 1) scale = scaleOfPath(path);
     auto img = loadFile(x, path);
     if (!img) return 0;

@@ -2,8 +2,10 @@
 #include "runtime/gl/HostGL.hpp"
 #include "runtime/gl/MobileShaderSource.hpp"
 #include "runtime/gl/HostGLInternal.hpp"
+#include "runtime/MemoryDiagnostics.hpp"
 #include "runtime/Process.hpp"
 #include "runtime/Support.hpp"
+#include "runtime/gl/Finish.hpp"
 #include "runtime/graphics/Pvrtc.hpp"
 #include <algorithm>
 #include <vector>
@@ -61,6 +63,8 @@ struct Drawable {
     // origin; x1 < 0 = none yet). A game made for a 480-point screen in a taller view draws only
     // there ("Fill the screen", UIKit's compositor reads it with drawableUsedRect).
     int used[4] = {0, 0, -1, -1};
+    const HostContext* presentedBy = nullptr;   // the last one, only to compare
+    bool keeps = false;          // see renderbufferStorageFromDrawable()
 };
 struct Placement { float unit[6] = {}; };
 
@@ -77,8 +81,10 @@ struct State {
     std::unordered_map<uint64_t, int> scaledRbs;
     // With higher resolution: how each 2D texture was made at level 0 (the game's size and formats),
     // so a depth or stencil texture beside the drawable can be made again at its size.
-    struct TexInfo { int32_t w = 0, h = 0, internalFormat = 0; uint32_t format = 0, type = 0; int scale = 1; };
+    // `blank`: nothing was put into it, and nothing draws into it.
+    struct TexInfo { int32_t w = 0, h = 0, internalFormat = 0; uint32_t format = 0, type = 0; int scale = 1; bool blank = false; };
     std::unordered_map<uint64_t, TexInfo> textures;
+    bool texturesGrew = false;   // one of them at least: until then no framebuffer has to be asked for its texture
     std::unordered_map<uint32_t, std::unique_ptr<HostContext>> contexts;          // guest EAGLContext -> host
     std::unordered_map<uint64_t, std::unique_ptr<HostContext>> workers;           // (thread, sharegroup) -> implicit
     uint64_t nextRetireId = 1;
@@ -245,6 +251,7 @@ void bind(Process& p, HostContext* hc) {
             if (hc->fn.glBindFramebuffer) hc->fn.glBindFramebuffer(0x8D40, root->boundFbo);
             else if (hc->fn.glBindFramebufferOES) hc->fn.glBindFramebufferOES(0x8D40, root->boundFbo);
             hc->boundFbo = root->boundFbo;
+            hc->readsOtherFbo = false;
         }
         if (hc->currentProgram != root->currentProgram) {
             if (hc->fn.glUseProgram) hc->fn.glUseProgram(root->currentProgram);
@@ -361,6 +368,31 @@ void sharegroupDestroy(Process& p, uint32_t guestSharegroup) {
 void threadExit(Process& p) {
     if (!enabled(p)) return;
     releaseRetiredCurrent(p);
+    if (tls.proc != &p || tls.lifetime.expired()) return;
+    if (tls.ctx) S(p).platform->makeCurrent(nullptr);   // one that stays current on a thread that is gone can never be destroyed
+    tls = {};
+}
+
+void processEnd(Process& p) {
+    if (!enabled(p)) return;
+    discardExpiredBinding();
+    State& st = S(p);
+    if (!st.platform) return;   // it never drew anything with the graphics chip
+    if (tls.proc == &p) {
+        if (tls.ctx) st.platform->makeCurrent(nullptr);
+        tls = {};
+    }
+    std::lock_guard<std::mutex> lk(st.mu);
+    const auto destroy = [&](const std::unique_ptr<HostContext>& hc) {
+        if (hc && hc->handle) st.platform->destroyContext(std::exchange(hc->handle, nullptr));
+    };
+    st.shareRoot.clear();
+    for (const auto& [key, hc] : st.workers) destroy(hc);
+    for (const auto& hc : st.retiredWorkers) destroy(hc);
+    for (const auto& [guest, hc] : st.contexts) destroy(hc);
+    st.workers.clear();
+    st.retiredWorkers.clear();
+    st.contexts.clear();
 }
 
 HostContext* currentHostContext() { discardExpiredBinding(); return tls.ctx; }
@@ -543,28 +575,31 @@ static int32_t hgGetInt(HostContext* hc, uint32_t pname) {
 // its own reads. Ours go to memory of exactly the picture's size, and with these left on the chip writes past its end, so
 // while a TightPack lives they are off. ES 1 and 2 know only the alignment: they leave the other answers as they were, and
 // raise an error. Make one inside a GuestErrorScope, never with one of its own: that would keep an error of ours for the game.
-struct TightPack {
-    static constexpr uint32_t kNames[4] = {kPackAlignment, 0x0D02, 0x0D03, 0x0D04};   // ..., row length, skip rows, skip pixels
-    static constexpr int32_t kTight[4] = {4, 0, 0, 0};
+struct TightRows {
+    uint32_t names[4], target;
+    int32_t tight[4], was[4], buffer = 0;
     HostContext* hc;
-    int32_t was[4] = {4, 0, 0, 0}, buffer = 0;
-    explicit TightPack(HostContext* c) : hc(c) {
+    TightRows(HostContext* c, uint32_t alignment, uint32_t rowLength, uint32_t bufferTarget, uint32_t bufferBinding, int32_t align)
+        : names{alignment, rowLength, rowLength + 1, rowLength + 2}, target(bufferTarget), tight{align, 0, 0, 0}, was{align, 0, 0, 0}, hc(c) {   // ..., skip rows, skip pixels
         if (!hc || !hc->fn.glGetIntegerv || !hc->fn.glPixelStorei) return;
         for (int i = 0; i < 4; ++i) {
-            hc->fn.glGetIntegerv(kNames[i], &was[i]);
-            if (was[i] < 0 || (i == 0 && was[i] == 0)) was[i] = kTight[i];   // no answer: nothing to put back
-            if (was[i] != kTight[i]) hc->fn.glPixelStorei(kNames[i], kTight[i]);
+            hc->fn.glGetIntegerv(names[i], &was[i]);
+            if (was[i] < 0 || (i == 0 && was[i] == 0)) was[i] = tight[i];   // no answer: nothing to put back
+            if (was[i] != tight[i]) hc->fn.glPixelStorei(names[i], tight[i]);
         }
-        if (hc->fn.glBindBuffer) hc->fn.glGetIntegerv(0x88ED, &buffer);
-        if (buffer) hc->fn.glBindBuffer(0x88EB, 0);
+        if (hc->fn.glBindBuffer) hc->fn.glGetIntegerv(bufferBinding, &buffer);
+        if (buffer) hc->fn.glBindBuffer(target, 0);
     }
-    ~TightPack() {
-        for (int i = 0; i < 4; ++i) if (was[i] != kTight[i]) hc->fn.glPixelStorei(kNames[i], was[i]);
-        if (buffer) hc->fn.glBindBuffer(0x88EB, uint32_t(buffer));
+    ~TightRows() {
+        for (int i = 0; i < 4; ++i) if (was[i] != tight[i]) hc->fn.glPixelStorei(names[i], was[i]);
+        if (buffer) hc->fn.glBindBuffer(target, uint32_t(buffer));
     }
-    TightPack(const TightPack&) = delete;
-    TightPack& operator=(const TightPack&) = delete;
+    TightRows(const TightRows&) = delete;
+    TightRows& operator=(const TightRows&) = delete;
 };
+struct TightPack : TightRows { explicit TightPack(HostContext* c) : TightRows(c, kPackAlignment, 0x0D02, 0x88EB, 0x88ED, 4) {} };
+// The same for what we hand over, one byte after the other.
+struct TightUnpack : TightRows { explicit TightUnpack(HostContext* c) : TightRows(c, 0x0CF5, 0x0CF2, 0x88EC, 0x88EF, 1) {} };
 
 // A gl*Pointer argument is an offset into the bound GL_ARRAY_BUFFER, or a guest address.
 const void* hgArrayPtr(Ctx& x, GuestPtr g) {
@@ -600,7 +635,17 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #define hg_glRenderbufferStorageMultisampleAPPLE hg_glRenderbufferStorageMultisampleAPPLEGenerated
 #define hg_glRenderbufferStorageMultisample hg_glRenderbufferStorageMultisampleGenerated
 #define hg_glPointSize hg_glPointSizeGenerated
+#define hg_glClear hg_glClearGenerated
+#define hg_glDrawArrays hg_glDrawArraysGenerated
+#define hg_glDrawElements hg_glDrawElementsGenerated
 #define hg_glLineWidth hg_glLineWidthGenerated
+#define hg_glCopyTexImage2D hg_glCopyTexImage2DGenerated
+#define hg_glCopyTexSubImage2D hg_glCopyTexSubImage2DGenerated
+#define hg_glDeleteTextures hg_glDeleteTexturesGenerated
+#define hg_glTexStorage2DEXT hg_glTexStorage2DEXTGenerated
+#define hg_glBlitFramebuffer hg_glBlitFramebufferGenerated
+#define hg_glDeleteFramebuffers hg_glDeleteFramebuffersGenerated
+#define hg_glDeleteFramebuffersOES hg_glDeleteFramebuffersOESGenerated
 #define HOSTGL_WRAPPERS
 #include "runtime/gl/HostGLTable.inc"
 #undef HOSTGL_WRAPPERS
@@ -616,7 +661,17 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #undef hg_glRenderbufferStorageMultisampleAPPLE
 #undef hg_glRenderbufferStorageMultisample
 #undef hg_glPointSize
+#undef hg_glClear
+#undef hg_glDrawArrays
+#undef hg_glDrawElements
 #undef hg_glLineWidth
+#undef hg_glCopyTexImage2D
+#undef hg_glCopyTexSubImage2D
+#undef hg_glDeleteTextures
+#undef hg_glTexStorage2DEXT
+#undef hg_glBlitFramebuffer
+#undef hg_glDeleteFramebuffers
+#undef hg_glDeleteFramebuffersOES
 
 // Backing-size fallback (see OpenGLES.cpp maybeGrowDrawableForViewport): when
 // glViewport exceeds a CAEAGLLayer drawable, grow that drawable and its depth
@@ -732,11 +787,122 @@ void maybeGrowHostDrawable(Ctx& x, int32_t vw, int32_t vh) {
 // out k times sharper; the platform shrinks the picture to the layer as it already does for a
 // drawable larger than its layer. Depth and stencil buffers attached beside the drawable, and
 // multisample buffers of the drawable's size (resolved into it), follow. Render-to-texture
-// framebuffers are left at their own size. Known gaps: glCopyTex(Sub)Image2D from the drawable
-// copies the corner of the larger picture, and shader-set point sizes are not scaled.
+// framebuffers are left at their own size. Known gap: shader-set point sizes are not scaled.
 int resolutionFactor(Process& p) {
     if (!S(p).platform) return 1;
     return std::clamp(p.config().resolutionScale, 1, 3);
+}
+void noLongerBlank(Process& p, HostContext* hc, uint32_t texture) {
+    State& st = S(p);
+    std::lock_guard<std::mutex> lk(st.mu);
+    if (const auto it = st.textures.find(key2(hc->guestSharegroup, texture)); it != st.textures.end()) it->second.blank = false;
+}
+// How a texture was made, with higher resolution.
+State::TexInfo textureInfo(Process& p, HostContext* hc, uint32_t texture) {
+    State& st = S(p);
+    std::lock_guard<std::mutex> lk(st.mu);
+    const auto it = st.textures.find(key2(hc->guestSharegroup, texture));
+    return texture && it != st.textures.end() ? it->second : State::TexInfo{};
+}
+// Whether a part is inside of a texture of this size; if not, the game hears what a driver says to that.
+bool fits(HostContext* hc, const State::TexInfo& info, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (x >= 0 && y >= 0 && int64_t(x) + w <= info.w && int64_t(y) + h <= info.h) return true;
+    if (!hc->guestError) hc->guestError = 0x0501;   // INVALID_VALUE
+    return false;
+}
+// It is made anew in a way that nobody notes down here, or it is gone: its number says nothing about its size any more.
+void forgetTexture(Process& p, HostContext* hc, uint32_t texture) {
+    State& st = S(p);
+    std::lock_guard<std::mutex> lk(st.mu);
+    st.textures.erase(key2(hc->guestSharegroup, texture));
+}
+void hg_glDeleteTextures(Ctx& x, int32_t n, GuestPtr names) {
+    if (HostContext* hc = hgCurrent(x); hc && resolutionFactor(x.proc) > 1 && names)
+        for (int32_t i = 0; i < n; ++i) forgetTexture(x.proc, hc, x.mem.read<uint32_t>(names + uint32_t(i) * 4));
+    hg_glDeleteTexturesGenerated(x, n, names);
+}
+void hg_glTexStorage2DEXT(Ctx& x, uint32_t target, int32_t levels, uint32_t internalFormat, int32_t w, int32_t h) {
+    HostContext* hc = hgCurrent(x);
+    // Where the driver doesn't know this call, the texture stays what it was.
+    if (hc && hc->fn.glTexStorage2DEXT && resolutionFactor(x.proc) > 1 && target == 0x0DE1) forgetTexture(x.proc, hc, uint32_t(hgGetInt(hc, 0x8069)));
+    hg_glTexStorage2DEXTGenerated(x, target, levels, internalFormat, w, h);
+}
+// Fast forward runs more frames than a display shows. One that would be ready before the display wants the next is run by the
+// game as ever, and only not drawn: the driver's work for each call is a good part of what a frame costs. It begins with the
+// game's glClear, after which nothing of the picture before is needed, and it ends with the present.
+constexpr int64_t kDisplayNs = 15'000'000;
+int64_t phoneNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// The renderbuffer that the bound framebuffer draws into, 0 for a texture. `reading`: that a game reads from, which may be another.
+uint32_t boundColorBuffer(HostContext* hc, bool reading = false) {
+    const auto attachmentParam = hc->fn.glGetFramebufferAttachmentParameteriv ? hc->fn.glGetFramebufferAttachmentParameteriv : hc->fn.glGetFramebufferAttachmentParameterivOES;
+    const bool other = reading && hc->readsOtherFbo;
+    if (!attachmentParam || !(other ? uint32_t(hgGetInt(hc, kReadFramebufferBinding)) : hc->boundFbo)) return 0;
+    GuestErrorScope quiet(hc);
+    const uint32_t target = other ? kReadFramebuffer : kFramebuffer;
+    int32_t type = 0, name = 0;
+    attachmentParam(target, kColorAttachment0, kFbAttachmentObjectType, &type);
+    if (uint32_t(type) == kRenderbuffer) attachmentParam(target, kColorAttachment0, kFbAttachmentObjectName, &name);
+    return uint32_t(name);
+}
+// Whether a clear leaves nothing of the picture before: not only a part of it, and every colour.
+bool clearsAll(HostContext* hc) {
+    int32_t mask[4] = {};
+    if (hc->fn.glGetIntegerv) hc->fn.glGetIntegerv(0x0C23 /*COLOR_WRITEMASK*/, mask);
+    return mask[0] && mask[1] && mask[2] && mask[3] && !(hc->fn.glIsEnabled && hc->fn.glIsEnabled(0x0C11 /*SCISSOR_TEST*/));
+}
+void beginsPicture(Process& p, HostContext* hc) {
+    const int64_t now = phoneNs();
+    if (hc->begunNs) {
+        // Another clear within one picture; or it has stopped presenting here, and then it goes back to drawing all.
+        if (now - hc->begunNs > 100'000'000) { hc->leavesOutFbo = 0; hc->begunNs = 0; }
+        return;
+    }
+    State& st = S(p);
+    if (hc->readsScreen || st.keepFrame) return;
+    // Right after a touch, a game may draw its things in colours of their own and look which one is under the finger.
+    if (now - p.lastTouchNs() < 150'000'000) return;
+    const uint32_t buffer = boundColorBuffer(hc);
+    if (!buffer || !clearsAll(hc)) return;
+    std::lock_guard<std::mutex> lk(st.mu);
+    const auto drawable = st.drawables.find(key2(hc->guestSharegroup, buffer));
+    // Only where the same context presents it too: another one wouldn't know that something is missing.
+    if (drawable == st.drawables.end() || !drawable->second.layer || drawable->second.presentedBy != hc) return;
+    // The next picture may only add to this one. Where a game hasn't asked for that, nothing is promised to it after a
+    // present, and it has to draw all of the next one anyway.
+    if (drawable->second.keeps) return;
+    hc->begunNs = now;
+    const auto last = st.shownNs.find(drawable->second.layer);
+    if (last == st.shownNs.end() || hc->usualNs <= 0 || double(now - last->second) + hc->usualNs >= double(kDisplayNs)) return;
+    hc->leavesOutFbo = hc->boundFbo;
+    hc->leftOut = true;
+}
+// A copy of the screen for a pause page, or which thing is under the finger by its color. The first time, a picture that is
+// being left out is the one before it, which is all there and at most as old as a display's turn. Then none is left out.
+void readsPicture(HostContext* hc) {
+    if (!hc || hc->readsScreen || !boundColorBuffer(hc, true)) return;
+    hc->readsScreen = true;
+    hc->leavesOutFbo = 0;
+}
+bool leavesOut(const HostContext* hc) { return hc && hc->leavesOutFbo && hc->leavesOutFbo == hc->boundFbo; }
+void hg_glClear(Ctx& x, uint32_t mask) {
+    HostContext* hc = currentHostContext();
+    if (hc && (mask & 0x4000) && (GuestClock::speed() > 1 || hc->leavesOutFbo)) beginsPicture(x.proc, hc);
+    if (!leavesOut(hc)) hg_glClearGenerated(x, mask);
+}
+void hg_glDrawArrays(Ctx& x, uint32_t mode, int32_t first, int32_t count) {
+    if (!leavesOut(currentHostContext())) hg_glDrawArraysGenerated(x, mode, first, count);
+}
+void hg_glDrawElements(Ctx& x, uint32_t mode, int32_t count, uint32_t type, GuestPtr indices) {
+    if (!leavesOut(currentHostContext())) hg_glDrawElementsGenerated(x, mode, count, type, indices);
+}
+
+int drawnScale(Process& p) {
+    if (!enabled(p)) return 0;
+    State& st = S(p);
+    std::lock_guard<std::mutex> lk(st.mu);
+    int most = 0;
+    for (const auto& [rb, d] : st.drawables) most = std::max(most, d.scale);
+    return most;
 }
 int scaledRb(HostContext* hc, State& st, uint32_t rb) {
     if (!rb) return 1;
@@ -744,22 +910,27 @@ int scaledRb(HostContext* hc, State& st, uint32_t rb) {
     auto it = st.scaledRbs.find(key2(hc->guestSharegroup, rb));
     return it == st.scaledRbs.end() ? 1 : it->second;
 }
-// The factor of the framebuffer bound for drawing: that of its colour renderbuffer.
-int currentFramebufferScale(Process& p, HostContext* hc) {
+// The factor of the framebuffer bound for drawing, or for reading: that of its colour part.
+int currentFramebufferScale(Process& p, HostContext* hc, bool reading = false) {
     State& st = S(p);
     {
         std::lock_guard<std::mutex> lk(st.mu);
-        if (st.scaledRbs.empty()) return 1;
+        if (st.scaledRbs.empty() && !st.texturesGrew) return 1;
     }
     auto attachmentParam = hc->fn.glGetFramebufferAttachmentParameteriv
         ? hc->fn.glGetFramebufferAttachmentParameteriv : hc->fn.glGetFramebufferAttachmentParameterivOES;
-    if (!attachmentParam || hgGetInt(hc, kFramebufferBinding) == 0) return 1;
+    const bool other = reading && hc->readsOtherFbo;
+    const uint32_t target = other ? kReadFramebuffer : kFramebuffer;
+    if (!attachmentParam || hgGetInt(hc, other ? kReadFramebufferBinding : kFramebufferBinding) == 0) return 1;
     GuestErrorScope quiet(hc);
     int32_t type = 0, name = 0;
-    attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &type);
-    if (uint32_t(type) != kRenderbuffer) return 1;
-    attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &name);
-    return scaledRb(hc, st, uint32_t(name));
+    attachmentParam(target, kColorAttachment0, kFbAttachmentObjectType, &type);
+    if (type == 0) return 1;
+    attachmentParam(target, kColorAttachment0, kFbAttachmentObjectName, &name);
+    if (uint32_t(type) == kRenderbuffer) return scaledRb(hc, st, uint32_t(name));
+    std::lock_guard<std::mutex> lk(st.mu);   // a texture that grew for a copy of the screen
+    const auto it = st.textures.find(key2(hc->guestSharegroup, uint32_t(name)));
+    return it == st.textures.end() ? 1 : it->second.scale;
 }
 // Depth and stencil renderbuffers attached beside the drawable follow its size: one at the game's
 // size of the drawable is stored at the drawable's real size. The game may size them before or
@@ -928,16 +1099,33 @@ void hg_glRenderbufferStorageMultisample(Ctx& x, uint32_t target, int32_t sample
     if (!hc || resolutionFactor(x.proc) <= 1) { hg_glRenderbufferStorageMultisampleGenerated(x, target, samples, format, w, h); return; }
     storeRenderbuffer(x, hc, w, h, [&](int32_t sw, int32_t sh) { hg_glRenderbufferStorageMultisampleGenerated(x, target, samples, format, sw, sh); });
 }
+void hg_glDeleteFramebuffers(Ctx& x, int32_t n, GuestPtr names) {
+    hg_glDeleteFramebuffersGenerated(x, n, names);
+    reapplyScaledViewport(x.proc, hgCurrent(x));   // the bound one may be gone
+}
+void hg_glDeleteFramebuffersOES(Ctx& x, int32_t n, GuestPtr names) {
+    hg_glDeleteFramebuffersOESGenerated(x, n, names);
+    reapplyScaledViewport(x.proc, hgCurrent(x));
+}
+// No picture is as large as this, or as far away: the driver has the answer to that, and no memory is taken for it here.
+bool beyondPictures(int32_t x, int32_t y, int32_t w, int32_t h) {
+    const auto far = [](int32_t v) { return v < -kMaxDrawableFallback || v > kMaxDrawableFallback; };
+    return far(x) || far(y) || far(w) || far(h);
+}
+// How many bytes one pixel has in memory, 0 for what isn't known here.
+int pixelBytes(uint32_t format, uint32_t type) {
+    if (type == kUnsignedByte) return format == 0x1908 || format == 0x80E1 ? 4 : format == 0x1907 ? 3 : format == 0x190A ? 2 : format == 0x1906 || format == 0x1909 ? 1 : 0;
+    return type == 0x8363 || type == 0x8033 || type == 0x8034 ? 2 : 0;   // 565, 4444, 5551
+}
 // Reading back a scaled framebuffer: read the larger area and shrink it to what the game asked
 // for (averaged for 8-bit RGBA, nearest pixel for other formats).
 void hg_glReadPixels(Ctx& x, int32_t rx, int32_t ry, int32_t w, int32_t h, uint32_t format, uint32_t type, GuestPtr pixels) {
     HostContext* hc = hgCurrent(x);
-    const int k = hc ? currentFramebufferScale(x.proc, hc) : 1;
-    if (k <= 1 || w <= 0 || h <= 0 || !pixels) { hg_glReadPixelsGenerated(x, rx, ry, w, h, format, type, pixels); return; }
-    constexpr uint32_t kRgba = 0x1908, kRgb = 0x1907, kAlpha = 0x1906, kLuminance = 0x1909, kLuminanceAlpha = 0x190A, kBgra = 0x80E1;
+    readsPicture(hc);
+    const int k = hc ? currentFramebufferScale(x.proc, hc, true) : 1;
+    if (k <= 1 || w <= 0 || h <= 0 || !pixels || beyondPictures(rx, ry, w, h)) { hg_glReadPixelsGenerated(x, rx, ry, w, h, format, type, pixels); return; }
     int bpp = 0;
-    if (type == kUnsignedByte) bpp = (format == kRgba || format == kBgra) ? 4 : format == kRgb ? 3 : format == kLuminanceAlpha ? 2 : (format == kAlpha || format == kLuminance) ? 1 : 0;
-    else if (type == 0x8363 || type == 0x8033 || type == 0x8034) bpp = 2;   // 565, 4444, 5551
+    bpp = pixelBytes(format, type);
     if (!bpp || !hc->fn.glReadPixels) { hg_glReadPixelsGenerated(x, rx * k, ry * k, w, h, format, type, pixels); return; }
     const int32_t bw = w * k, bh = h * k;
     const int64_t bigStride = (int64_t(bw) * bpp + 3) / 4 * 4;
@@ -1070,6 +1258,7 @@ static bool isPvrtc(uint32_t f) { return f >= kPvrtcRgb4 && f <= kPvrtcRgba2; }
 void hg_glCompressedTexImage2D(Ctx& x, uint32_t target, int32_t level, uint32_t internalformat, int32_t width, int32_t height,
                                int32_t border, int32_t imageSize, GuestPtr data) {
     HG_BEGIN(glCompressedTexImage2D)
+    if (target == 0x0DE1 && level == 0 && resolutionFactor(x.proc) > 1) forgetTexture(x.proc, hc, uint32_t(hgGetInt(hc, 0x8069)));
     if (isPvrtc(internalformat) && !hostHasCompressedFormat(hc, internalformat) && hc->fn.glTexImage2D) {
         const bool twoBpp = internalformat == kPvrtcRgb2 || internalformat == kPvrtcRgba2;
         const bool alpha = internalformat == kPvrtcRgba4 || internalformat == kPvrtcRgba2;
@@ -1107,7 +1296,7 @@ void hg_glTexImage2D(Ctx& x, uint32_t target, int32_t level, int32_t internalfor
         if (tex) {
             State& st = S(x.proc);
             std::lock_guard<std::mutex> lk(st.mu);
-            st.textures[key2(hc->guestSharegroup, tex)] = {width, height, internalformat, format, type, 1};
+            st.textures[key2(hc->guestSharegroup, tex)] = {width, height, internalformat, format, type, 1, !pixels};
         }
     }
     // Formats an iOS 5-9 driver took by their ES 2 names and a newer driver may refuse. The call
@@ -1190,9 +1379,36 @@ void hg_glTexImage2D(Ctx& x, uint32_t target, int32_t level, int32_t internalfor
         }
     }
 }
+// What the game puts into a texture that grew for a copy of the screen: each of its pixels is k by k there.
+bool enlargesPart(Ctx& x, HostContext* hc, uint32_t name, int32_t xo, int32_t yo, int32_t w, int32_t h, uint32_t format, uint32_t type, GuestPtr pixels) {
+    const State::TexInfo info = textureInfo(x.proc, hc, name);
+    const int k = info.scale, bytes = pixelBytes(format, type);
+    if (k <= 1 || w <= 0 || h <= 0 || !pixels || !bytes) return false;
+    if (!fits(hc, info, xo, yo, w, h)) return true;
+    std::optional<TightUnpack> tight;
+    { GuestErrorScope quiet(hc); tight.emplace(hc); }
+    if (tight->buffer) return false;   // they come out of a buffer of the chip's
+    const int64_t align = std::max(1, tight->was[0]), stride = (int64_t(tight->was[1] > 0 ? tight->was[1] : w) * bytes + align - 1) / align * align;
+    const int64_t start = int64_t(pixels) + tight->was[2] * stride + int64_t(tight->was[3]) * bytes;
+    const size_t row = size_t(w) * size_t(k) * size_t(bytes);
+    std::vector<uint8_t> own(size_t(w) * size_t(bytes)), large(row * size_t(h) * size_t(k));
+    for (int32_t yy = 0; yy < h; ++yy) {
+        if (!x.mem.copyOut(uint32_t(start + yy * stride), own.data(), own.size(), Memory::kProtRead)) return false;
+        uint8_t* const first = large.data() + size_t(yy) * size_t(k) * row;
+        for (int32_t xx = 0; xx < w * k; ++xx) std::memcpy(first + size_t(xx) * size_t(bytes), own.data() + size_t(xx / k) * size_t(bytes), size_t(bytes));
+        for (int i = 1; i < k; ++i) std::memcpy(first + size_t(i) * row, first, row);
+    }
+    hc->fn.glTexSubImage2D(0x0DE1, 0, xo * k, yo * k, w * k, h * k, format, type, large.data());
+    return true;
+}
 void hg_glTexSubImage2D(Ctx& x, uint32_t target, int32_t level, int32_t xo, int32_t yo, int32_t width, int32_t height,
                         uint32_t format, uint32_t type, GuestPtr pixels) {
     HG_BEGIN(glTexSubImage2D)
+    if (target == 0x0DE1 && resolutionFactor(x.proc) > 1) {
+        const uint32_t name = uint32_t(hgGetInt(hc, 0x8069));
+        noLongerBlank(x.proc, hc, name);
+        if (level == 0 && enlargesPart(x, hc, name, xo, yo, width, height, format, type, pixels)) return;
+    }
     // A half-float texture created in its sized form takes the ES 3 name of the type.
     if (type == kHalfFloatOes && hc->halfFloatSized == 1) type = kHalfFloat;
     hc->fn.glTexSubImage2D(target, level, xo, yo, width, height, format, type, HG_PTR(x, pixels));
@@ -1525,17 +1741,116 @@ void reconcileScaledTextures(Ctx& x, HostContext* hc) {
         remakingTexture = false;
         std::lock_guard<std::mutex> lk(st.mu);
         st.textures[key2(hc->guestSharegroup, r.name)].scale = k;
+        st.texturesGrew |= k > 1;
     }
     hc->fn.glBindTexture(0x0DE1, uint32_t(savedTex));
 }
 
+// A game may set its viewport before it connects the screen to its framebuffer, and never again (Angry Birds does, on every
+// device): what is attached decides how large the viewport has to be, just as what is bound does.
+void afterAttaching(Ctx& x, uint32_t texture) {
+    HostContext* hc = hgCurrent(x);
+    if (leavesOut(hc)) hc->leavesOutFbo = 0;   // what comes now may not be for the screen
+    if (!hc || resolutionFactor(x.proc) <= 1) return;
+    if (texture) noLongerBlank(x.proc, hc, texture);
+    reconcileScaledAttachments(x.proc, hc);
+    reapplyScaledViewport(x.proc, hc);
+}
 void hg_glFramebufferTexture2D(Ctx& x, uint32_t target, uint32_t attachment, uint32_t textarget, uint32_t texture, int32_t level) {
     hg_glFramebufferTexture2DGenerated(x, target, attachment, textarget, texture, level);
     if (HostContext* hc = hgCurrent(x)) reconcileScaledTextures(x, hc);
+    afterAttaching(x, texture);
 }
 void hg_glFramebufferTexture2DOES(Ctx& x, uint32_t target, uint32_t attachment, uint32_t textarget, uint32_t texture, int32_t level) {
     hg_glFramebufferTexture2DOESGenerated(x, target, attachment, textarget, texture, level);
     if (HostContext* hc = hgCurrent(x)) reconcileScaledTextures(x, hc);
+    afterAttaching(x, texture);
+}
+
+// A copy of the screen into a texture (a blur, a page that fades out). Of the larger picture a game would get the corner that
+// has its own size. The texture is made as much larger as the picture is, where a driver takes that; else the copy is shrunk.
+// Both have a factor of their own: the picture that is read, and the texture that it goes into.
+bool copyScaled(Ctx& x, HostContext* hc, uint32_t target, int32_t level, int32_t xo, int32_t yo, int32_t fromX, int32_t fromY, int32_t w, int32_t h, uint32_t internalFormat) {
+    if (resolutionFactor(x.proc) <= 1 || w <= 0 || h <= 0 || !hc->fn.glCopyTexSubImage2D || !hc->fn.glCopyTexImage2D) return false;
+    const int k = currentFramebufferScale(x.proc, hc, true);
+    State& st = S(x.proc);
+    const uint32_t name = target == 0x0DE1 && level == 0 ? uint32_t(hgGetInt(hc, 0x8069)) : 0;
+    const uint64_t key = key2(hc->guestSharegroup, name);
+    State::TexInfo info = textureInfo(x.proc, hc, name);
+    const auto isNow = [&](int scale) {   // for a new one
+        if (!name) return;
+        std::lock_guard<std::mutex> lk(st.mu);
+        st.textures[key] = {w, h, int32_t(internalFormat), internalFormat, kUnsignedByte, scale, false};
+        st.texturesGrew |= scale > 1;
+    };
+    if ((k <= 1 && (internalFormat || info.scale <= 1)) || beyondPictures(fromX, fromY, w, h)) {   // as the game asks
+        if (internalFormat) isNow(1); else if (name) noLongerBlank(x.proc, hc, name);
+        return false;
+    }
+    if (!internalFormat && info.scale > 1 && !fits(hc, info, xo, yo, w, h)) return true;
+    // Old drivers only repeat or shrink a texture whose sides are powers of two: such a one has to stay one.
+    const auto even = [](int32_t a, int32_t b) { return (a & (a - 1)) == 0 && (b & (b - 1)) == 0; };
+    const auto grows = [&](int32_t a, int32_t b) { return a * k <= 4096 && b * k <= 4096 && (even(a * k, b * k) || !even(a, b)); };
+    if (internalFormat && name && grows(w, h)) {
+        hc->fn.glCopyTexImage2D(target, 0, internalFormat, fromX * k, fromY * k, w * k, h * k, 0);
+        isNow(k);
+        return true;
+    }
+    if (!internalFormat && k > 1 && info.scale == 1 && info.blank && grows(info.w, info.h)) {
+        remakingTexture = true;
+        hg_glTexImage2D(x, target, 0, info.internalFormat, info.w * k, info.h * k, 0, info.format, info.type, 0);
+        remakingTexture = false;
+        info.scale = k;
+        info.blank = false;
+        std::lock_guard<std::mutex> lk(st.mu);
+        st.textures[key] = info;
+        st.texturesGrew = true;
+    }
+    if (!internalFormat && info.scale == k) {
+        hc->fn.glCopyTexSubImage2D(target, 0, xo * k, yo * k, fromX * k, fromY * k, w * k, h * k);
+        return true;
+    }
+    const uint32_t format = internalFormat ? internalFormat : info.format ? info.format : kRgba;
+    const int channels = format == kRgba ? 4 : format == 0x1907 ? 3 : format == 0x190A ? 2 : format == 0x1906 || format == 0x1909 ? 1 : 0;
+    if (!channels || !hc->fn.glReadPixels || !hc->fn.glTexImage2D || !hc->fn.glTexSubImage2D || !hc->fn.glPixelStorei) return false;
+    // A few rows of the game's at a time: with a factor of three, nine pixels are read for each that stays.
+    const int d = internalFormat ? 1 : info.scale;
+    const size_t bigRow = size_t(w) * size_t(k) * 4, outRow = size_t(w) * size_t(d) * size_t(channels);
+    const int32_t rows = std::clamp<int32_t>(int32_t((8u << 20) / (bigRow * size_t(k))), 1, h);
+    std::vector<uint8_t> big(bigRow * size_t(k) * size_t(rows)), out(outRow * size_t(d) * size_t(h));
+    std::optional<TightPack> packed;
+    std::optional<TightUnpack> tight;
+    { GuestErrorScope quiet(hc); packed.emplace(hc); tight.emplace(hc); }   // only these: if the copy fails, the game is to hear of it
+    // Which of red, green, blue and opacity a texture of this format keeps.
+    const int from[4] = {format == 0x1906 ? 3 : 0, format == 0x190A ? 3 : 1, 2, 3};
+    for (int32_t yy = 0; yy < h; ++yy) {
+        if (yy % rows == 0) hc->fn.glReadPixels(fromX * k, (fromY + yy) * k, w * k, std::min(rows, h - yy) * k, kRgba, kUnsignedByte, big.data());
+        uint8_t* const first = out.data() + size_t(yy) * size_t(d) * outRow;
+        for (int32_t xx = 0; xx < w; ++xx)
+            for (int c = 0; c < channels; ++c) {
+                uint32_t sum = 0;
+                for (int dy = 0; dy < k; ++dy)
+                    for (int dx = 0; dx < k; ++dx) sum += big[size_t(yy % rows * k + dy) * bigRow + size_t(xx * k + dx) * 4 + size_t(from[c])];
+                for (int i = 0; i < d; ++i) first[(size_t(xx) * size_t(d) + size_t(i)) * size_t(channels) + size_t(c)] = uint8_t(sum / uint32_t(k * k));
+            }
+        for (int i = 1; i < d; ++i) std::memcpy(first + size_t(i) * outRow, first, outRow);
+    }
+    if (internalFormat) hc->fn.glTexImage2D(target, level, int32_t(internalFormat), w, h, 0, format, kUnsignedByte, out.data());
+    else hc->fn.glTexSubImage2D(target, level, xo * d, yo * d, w * d, h * d, format, kUnsignedByte, out.data());
+    if (internalFormat) isNow(1);
+    return true;
+}
+void hg_glCopyTexImage2D(Ctx& x, uint32_t target, int32_t level, uint32_t internalFormat, int32_t fromX, int32_t fromY, int32_t w, int32_t h, int32_t border) {
+    HostContext* hc = hgCurrent(x);
+    readsPicture(hc);
+    if (hc && !border && copyScaled(x, hc, target, level, 0, 0, fromX, fromY, w, h, internalFormat)) return;
+    hg_glCopyTexImage2DGenerated(x, target, level, internalFormat, fromX, fromY, w, h, border);
+}
+void hg_glCopyTexSubImage2D(Ctx& x, uint32_t target, int32_t level, int32_t xo, int32_t yo, int32_t fromX, int32_t fromY, int32_t w, int32_t h) {
+    HostContext* hc = hgCurrent(x);
+    readsPicture(hc);
+    if (hc && copyScaled(x, hc, target, level, xo, yo, fromX, fromY, w, h, 0)) return;
+    hg_glCopyTexSubImage2DGenerated(x, target, level, xo, yo, fromX, fromY, w, h);
 }
 
 void afterDrawableStorage(Ctx& x) {
@@ -1551,14 +1866,14 @@ void hg_glFramebufferRenderbuffer(Ctx& x, uint32_t target, uint32_t attachment, 
     if (rbtarget == 0 && renderbuffer == 0) rbtarget = kRenderbuffer;
     hc->fn.glFramebufferRenderbuffer(target, attachment, rbtarget, renderbuffer);
     if (hgDebug || hc->trace) hgAfter(x, hc, "glFramebufferRenderbuffer", [&] { return hgArgs(target, attachment, rbtarget, renderbuffer); });
-    if (resolutionFactor(x.proc) > 1) reconcileScaledAttachments(x.proc, hc);
+    afterAttaching(x, 0);
 }
 void hg_glFramebufferRenderbufferOES(Ctx& x, uint32_t target, uint32_t attachment, uint32_t rbtarget, uint32_t renderbuffer) {
     HG_BEGIN(glFramebufferRenderbufferOES)
     if (rbtarget == 0 && renderbuffer == 0) rbtarget = kRenderbuffer;
     hc->fn.glFramebufferRenderbufferOES(target, attachment, rbtarget, renderbuffer);
     if (hgDebug || hc->trace) hgAfter(x, hc, "glFramebufferRenderbufferOES", [&] { return hgArgs(target, attachment, rbtarget, renderbuffer); });
-    if (resolutionFactor(x.proc) > 1) reconcileScaledAttachments(x.proc, hc);
+    afterAttaching(x, 0);
 }
 
 void hg_glResolveMultisampleFramebufferAPPLE(Ctx& x) {
@@ -1583,6 +1898,70 @@ void hg_glResolveMultisampleFramebufferAPPLE(Ctx& x) {
     }
     if (w <= 0 || h <= 0) return;
     hc->fn.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, kColorBufferBit, kNearest);
+}
+
+// A picture with several samples for each pixel can only be copied to the same place at the same size (OpenGL ES 3.0, 4.3.3).
+// When the two sides have different factors, the part first goes into a plain picture as large as the whole one, and from
+// there to where the game wants it. False: it has one sample, or is a texture, and the driver can do it at once.
+bool blitsInTwoSteps(HostContext* hc, const std::array<int32_t, 4>& from, const std::array<int32_t, 4>& to, uint32_t filter) {
+    const auto& f = hc->fn;
+    if (!f.glGetFramebufferAttachmentParameteriv || !f.glGetRenderbufferParameteriv || !f.glBindRenderbuffer || !f.glBindFramebuffer || !f.glRenderbufferStorage ||
+        !f.glFramebufferRenderbuffer || !f.glGenFramebuffers || !f.glGenRenderbuffers || !f.glDeleteFramebuffers || !f.glDeleteRenderbuffers || !f.glBlitFramebuffer) return false;
+    GuestErrorScope quiet(hc);
+    const uint32_t read = uint32_t(hgGetInt(hc, kReadFramebufferBinding)), draw = uint32_t(hgGetInt(hc, kDrawFramebufferBinding)), bound = uint32_t(hgGetInt(hc, kRenderbufferBinding));
+    int32_t type = 0, name = 0, samples = 0, format = 0, w = 0, h = 0;
+    if (read) f.glGetFramebufferAttachmentParameteriv(kReadFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &type);
+    if (uint32_t(type) != kRenderbuffer) return false;
+    f.glGetFramebufferAttachmentParameteriv(kReadFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &name);
+    f.glBindRenderbuffer(kRenderbuffer, uint32_t(name));
+    f.glGetRenderbufferParameteriv(kRenderbuffer, 0x8CAB /*RENDERBUFFER_SAMPLES*/, &samples);
+    f.glGetRenderbufferParameteriv(kRenderbuffer, kRenderbufferInternalFormat, &format);
+    f.glGetRenderbufferParameteriv(kRenderbuffer, kRenderbufferWidth, &w);
+    f.glGetRenderbufferParameteriv(kRenderbuffer, kRenderbufferHeight, &h);
+    const bool needed = samples > 0 && w > 0 && h > 0;
+    if (needed) {
+        uint32_t plain = 0, between = 0;
+        f.glGenRenderbuffers(1, &plain);
+        f.glBindRenderbuffer(kRenderbuffer, plain);
+        f.glRenderbufferStorage(kRenderbuffer, uint32_t(format), w, h);
+        f.glGenFramebuffers(1, &between);
+        f.glBindFramebuffer(kDrawFramebuffer, between);
+        f.glFramebufferRenderbuffer(kDrawFramebuffer, kColorAttachment0, kRenderbuffer, plain);
+        // The game's scissor box is about where its own copy goes, not about this one.
+        const bool cuts = f.glIsEnabled && f.glDisable && f.glEnable && f.glIsEnabled(0x0C11 /*SCISSOR_TEST*/);
+        const int32_t left = std::min(from[0], from[2]), low = std::min(from[1], from[3]), right = std::max(from[0], from[2]), high = std::max(from[1], from[3]);
+        if (cuts) f.glDisable(0x0C11);
+        f.glBlitFramebuffer(left, low, right, high, left, low, right, high, kColorBufferBit, kNearest);
+        if (cuts) f.glEnable(0x0C11);
+        f.glBindFramebuffer(kReadFramebuffer, between);
+        f.glBindFramebuffer(kDrawFramebuffer, draw);
+        // This is the game's own copy: what goes wrong with it is for the game to know, and nothing from before it is.
+        const auto error = [&] { return f.glGetError ? f.glGetError() : 0u; };
+        for (int i = 0; i < 16 && error(); ++i) {}
+        f.glBlitFramebuffer(from[0], from[1], from[2], from[3], to[0], to[1], to[2], to[3], kColorBufferBit, filter);
+        const uint32_t its = error();
+        if (its && !hc->guestError) hc->guestError = its;
+        f.glBindFramebuffer(kReadFramebuffer, read);
+        f.glDeleteFramebuffers(1, &between);
+        f.glDeleteRenderbuffers(1, &plain);
+    }
+    f.glBindRenderbuffer(kRenderbuffer, bound);
+    return needed;
+}
+
+// A copy from one framebuffer to another. Both sides have a factor of their own, as in copyScaled().
+void hg_glBlitFramebuffer(Ctx& x, int32_t fromX0, int32_t fromY0, int32_t fromX1, int32_t fromY1, int32_t toX0, int32_t toY0, int32_t toX1, int32_t toY1,
+                          uint32_t mask, uint32_t filter) {
+    HostContext* hc = hgCurrent(x);
+    if (hc && (mask & kColorBufferBit)) readsPicture(hc);
+    const bool larger = hc && resolutionFactor(x.proc) > 1;
+    const int from = larger ? currentFramebufferScale(x.proc, hc, true) : 1, to = larger ? currentFramebufferScale(x.proc, hc) : 1;
+    if (from != to && (mask & kColorBufferBit) &&
+        blitsInTwoSteps(hc, {fromX0 * from, fromY0 * from, fromX1 * from, fromY1 * from}, {toX0 * to, toY0 * to, toX1 * to, toY1 * to}, filter)) {
+        mask &= ~kColorBufferBit;
+        if (!mask) return;
+    }
+    hg_glBlitFramebufferGenerated(x, fromX0 * from, fromY0 * from, fromX1 * from, fromY1 * from, toX0 * to, toY0 * to, toX1 * to, toY1 * to, mask, filter);
 }
 
 // ------------------------------------------------------------------- syncs ---
@@ -1858,7 +2237,7 @@ static HostContext* contextFor(Process& p, uint32_t guestContext) {
     return it == st.contexts.end() ? nullptr : it->second.get();
 }
 
-bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t layer, int width, int height) {
+bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t layer, int width, int height, bool keeps) {
     discardExpiredBinding();
     State& st = ready(p);
     HostContext* hc = contextFor(p, guestContext);
@@ -1868,10 +2247,8 @@ bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t
     if (!rb) return false;
     // Higher resolution: store the drawable larger (within 4096 pixels a side).
     int k = layer ? resolutionFactor(p) : 1;
-    if (const uint32_t display = p.config().displayShortSidePixels; k > 1 && display && width > 0 && height > 0) {
-        const int shortSide = std::min(width, height);
-        k = std::clamp(int((display + uint32_t(shortSide) - 1) / uint32_t(shortSide)), 1, k);   // just enough for the display
-    }
+    if (const uint32_t display = p.config().displayShortSidePixels; k > 1 && display && width > 0 && height > 0)
+        k = std::min(k, enoughFor(std::min(width, height), int(display)));
     while (k > 1 && (width * k > 4096 || height * k > 4096)) --k;
     const int guestW = width, guestH = height;
     width *= k; height *= k;
@@ -1904,6 +2281,7 @@ bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t
         }
         Drawable& d = st.drawables[key];
         d.layer = layer;
+        d.keeps = keeps;
         if (ok || oldW <= 0) {   // a refused request leaves the drawable the size it still has
             if (d.width != width || d.height != height) { d.used[0] = d.used[1] = 0; d.used[2] = d.used[3] = -1; }
             d.width = width;
@@ -2029,17 +2407,23 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
     HostContext* hc = contextFor(p, guestContext);
     if (!hc) return false;
     if (tls.ctx != hc) bind(p, hc);
+    const bool leftOut = std::exchange(hc->leftOut, false);
+    hc->leavesOutFbo = 0;
+    if (const int64_t begun = std::exchange(hc->begunNs, 0); begun && !leftOut) {
+        const double took = double(phoneNs() - begun);
+        hc->usualNs = hc->usualNs > 0 ? hc->usualNs * 0.8 + took * 0.2 : took;
+    }
     const uint32_t rb = uint32_t(hgGetInt(hc, kRenderbufferBinding));
     Drawable d;
     uint32_t rbName = rb;
     {
         std::lock_guard<std::mutex> lk(st.mu);
         auto it = st.drawables.find(key2(hc->guestSharegroup, rb));
-        if (it != st.drawables.end()) d = it->second;
+        if (it != st.drawables.end()) { it->second.presentedBy = hc; d = it->second; }
         else {
             // Some apps unbind the renderbuffer before presenting; use the share group's only drawable.
             for (auto& [k, v] : st.drawables)
-                if (uint32_t(k >> 32) == hc->guestSharegroup && v.layer) { d = v; rbName = uint32_t(k); break; }
+                if (uint32_t(k >> 32) == hc->guestSharegroup && v.layer) { v.presentedBy = hc; d = v; rbName = uint32_t(k); break; }
         }
     }
     if (hgDebugLevel >= 2) {
@@ -2071,7 +2455,7 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
     const int n = st.presents + 1;
     std::string probe;
     const bool sample = n == 1 || n == 30 || n == 60 || n == 120 || n == 300 || n == 600 || (n > 600 && n % 1800 == 0);
-    if (sample && hasReadbackFns(hc)) {
+    if (sample && !leftOut && hasReadbackFns(hc)) {
         // Diagnostic: sample the frame before it goes to the display, so a blank
         // screen can be told apart from a frame the GPU really rendered black.
         GuestErrorScope quiet(hc);
@@ -2095,17 +2479,21 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
         restoreFbBindings(hc, saved);
 
         probe = " (average rgb " + std::to_string(sum[0] / 64) + "," + std::to_string(sum[1] / 64) + "," +
-                std::to_string(sum[2] / 64) + ", " + std::to_string(lit) + "/64 samples lit)";
+                std::to_string(sum[2] / 64) + ", " + std::to_string(lit) + "/64 samples lit; " + memoryNote() + ")";
     }
-    if (st.keepFrame && hasReadbackFns(hc) && st.keepFrame.exchange(false)) {
-        Pixels frame{width, height, {}, true};
-        readDrawable(hc, rbName, width, height, frame.rgba);
-        std::lock_guard<std::mutex> lk(st.mu);
-        // Until UIKit has placed the layer it fills the screen, as the player shows it.
-        const float whole[6] = {1.0f / float(width), 0, 0, 1.0f / float(height), 0, 0};
-        const auto at = st.placed.find(layer);
-        std::copy_n(at == st.placed.end() ? whole : at->second.unit, 6, st.keptUnit);
-        st.kept = std::move(frame);
+    if (st.keepFrame && !leftOut && hasReadbackFns(hc) && st.keepFrame.exchange(false)) {
+        try {
+            Pixels frame{width, height, {}, true};
+            readDrawable(hc, rbName, width, height, frame.rgba);
+            std::lock_guard<std::mutex> lk(st.mu);
+            // Until UIKit has placed the layer it fills the screen, as the player shows it.
+            const float whole[6] = {1.0f / float(width), 0, 0, 1.0f / float(height), 0, 0};
+            const auto at = st.placed.find(layer);
+            std::copy_n(at == st.placed.end() ? whole : at->second.unit, 6, st.keptUnit);
+            st.kept = std::move(frame);
+        } catch (const std::bad_alloc&) {   // it's for the player's pages: the game goes on without it
+            p.log(LogLevel::Warning, "GPU: no memory for a picture of the game (" + memoryNote() + ")");
+        }
     }
     // Pace direct presents to the 60 Hz display. Apple's driver blocks a game that
     // presents faster; here such a game (Angry Birds renders in a tight loop)
@@ -2124,11 +2512,11 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
     const int64_t callStartNs = std::chrono::duration_cast<std::chrono::nanoseconds>(callStart.time_since_epoch()).count();
     // Fast forward: more pictures than the display shows. One that it has no time for isn't handed over, as the driver would
     // make the game wait for the display.
-    bool unseen = false;
-    if (GuestClock::speed() > 1) {
+    bool unseen = leftOut;
+    if (GuestClock::speed() > 1 && !leftOut) {
         std::lock_guard<std::mutex> lk(st.mu);
         const auto last = st.shownNs.find(layer);
-        unseen = last != st.shownNs.end() && callStartNs - last->second < 15'000'000;
+        unseen = last != st.shownNs.end() && callStartNs - last->second < kDisplayNs;
     }
     if (unseen) {
         if (hc->fn.glFlush) hc->fn.glFlush();
@@ -2258,11 +2646,12 @@ void hg_glBindFramebuffer(Ctx& x, uint32_t a_target, uint32_t a_framebuffer) {
     uint32_t screenFbo = 0;
     if (auto it = st.contexts.find(hc->guestContext); it != st.contexts.end()) {
         screenFbo = it->second->readFbo;
-        if (a_framebuffer != 0) it->second->boundFbo = a_framebuffer;
+        if (a_framebuffer != 0 && a_target != kReadFramebuffer) it->second->boundFbo = a_framebuffer;
     }
     if (a_framebuffer == 0 && screenFbo != 0) a_framebuffer = screenFbo;
 
-    hc->boundFbo = a_framebuffer;
+    if (a_target != kReadFramebuffer) hc->boundFbo = a_framebuffer;
+    hc->readsOtherFbo = a_target != kFramebuffer;
     hc->fn.glBindFramebuffer(a_target, a_framebuffer);
     lk.unlock();   // hgAfter may log, which calls into the host
     if (hgDebug || hc->trace) hgAfter(x, hc, "glBindFramebuffer", [&] { return hgArgs(a_target, a_framebuffer); });
@@ -2278,11 +2667,12 @@ void hg_glBindFramebufferOES(Ctx& x, uint32_t a_target, uint32_t a_framebuffer) 
     uint32_t screenFbo = 0;
     if (auto it = st.contexts.find(hc->guestContext); it != st.contexts.end()) {
         screenFbo = it->second->readFbo;
-        if (a_framebuffer != 0) it->second->boundFbo = a_framebuffer;
+        if (a_framebuffer != 0 && a_target != kReadFramebuffer) it->second->boundFbo = a_framebuffer;
     }
     if (a_framebuffer == 0 && screenFbo != 0) a_framebuffer = screenFbo;
 
-    hc->boundFbo = a_framebuffer;
+    if (a_target != kReadFramebuffer) hc->boundFbo = a_framebuffer;
+    hc->readsOtherFbo = a_target != kFramebuffer;
     hc->fn.glBindFramebufferOES(a_target, a_framebuffer);
     lk.unlock();   // hgAfter may log, which calls into the host
     if (hgDebug || hc->trace) hgAfter(x, hc, "glBindFramebufferOES", [&] { return hgArgs(a_target, a_framebuffer); });

@@ -108,8 +108,11 @@ public:
     // The same for reading, from any thread: every page has to allow `prot`.
     bool copyOut(uint32_t addr, void* dst, size_t bytes, uint8_t prot) const noexcept;
     // Shows `look` the next pages that the guest may write to, at or after `from` and at most `limit` bytes, under the
-    // mapping lock: (address, bytes, size, how many more of up to 7 bytes follow). Returns where to go on; kArenaSize: the end.
-    uint64_t nextWritable(uint64_t from, uint32_t limit, const std::function<void(uint32_t, const uint8_t*, uint32_t, uint32_t)>& look) const;
+    // mapping lock: (address, bytes, size, what follows). Returns where to go on; kArenaSize: the end.
+    // Pages that the game asked for and never used are left out: all of them are zero, and on an iPhone just reading one
+    // takes real memory for it, which the app never gets back.
+    enum class After { Nothing, Bytes, Zeros };   // Bytes: at least 7 more can be read there. Zeros: a page never used, don't.
+    uint64_t nextWritable(uint64_t from, uint32_t limit, const std::function<void(uint32_t, const uint8_t*, uint32_t, After)>& look) const;
     // For someone who writes there now and then without owning it. From here on these pages are followed, and what this
     // returns stands for what is mapped there now: see tracks().
     uint32_t track(uint32_t addr, uint32_t size);

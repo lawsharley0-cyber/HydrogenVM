@@ -606,6 +606,25 @@ final class PlayerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["player-pause"].isHittable)
     }
 
+    /// A game that saves and saves can be left, and whatever it says then is no crash page.
+    @MainActor
+    func testAGameThatIsSlowToCloseCanBeLeft() {
+        let app = open(environment: ["PLAYER_SLOW_TO_CLOSE": "1"])
+        app.buttons["player-controls"].tap()
+        XCTAssertTrue(app.buttons["player-quit"].waitForExistence(timeout: 5))
+        app.buttons["player-log"].tap()
+        let copy = app.buttons["Copy"]   // the log's own button
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        app.buttons["player-quit"].tap()
+        let now = app.buttons["player-close-now"]
+        XCTAssertTrue(now.waitForExistence(timeout: 15))
+        XCTAssertFalse(copy.exists, "The log would lie on that button where the screen is low.")
+        keepPicture(of: app, "Slow to close")
+        now.tap()
+        XCTAssertTrue(app.otherElements["player-viewport"].waitForNonExistence(timeout: 10), "The player closed.")
+        XCTAssertEqual(app.alerts.count + app.sheets.count, 0)
+    }
+
     @MainActor
     func testMultitouchAndRotationCancelsHeldFinger() {
         let app = open()

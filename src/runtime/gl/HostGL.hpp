@@ -121,7 +121,8 @@ void contextDestroy(Process& p, uint32_t guestContext);
 void contextMakeCurrent(Process& p, uint32_t guestContext);   // 0: none
 // True when this guest EAGLContext has a host context (false: it renders in software).
 bool isHostContext(Process& p, uint32_t guestContext);
-bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t layer, int width, int height);
+// `keeps`: the game counts on its last picture still being there after it was shown (kEAGLDrawablePropertyRetainedBacking).
+bool renderbufferStorageFromDrawable(Process& p, uint32_t guestContext, uint32_t layer, int width, int height, bool keeps = false);
 // Presents the bound renderbuffer. When the platform can't present directly,
 // fills `rgbaBottomLeft` (straight RGBA, GL row order) and returns true.
 bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int& width, int& height,
@@ -142,8 +143,13 @@ void layerPlaced(Process& p, uint32_t layer, const float toDevice[6], float boun
 // thread can dereference it) and its native context is destroyed by the owning thread or at teardown.
 void sharegroupDestroy(Process& p, uint32_t guestSharegroup);
 
-// A guest thread is ending: release a retired worker context it still has current.
+// A guest thread is ending: its context isn't current there any more, and a retired worker context is released.
 void threadExit(Process& p);
+// The game is over, and none of its threads runs any more. Hardly any game destroys its contexts at the end, since iOS
+// takes everything back from an app that is gone. HydrogenVM lives on, and would keep all the pictures of every game played.
+void processEnd(Process& p);
+// How many times its own size the picture on the screen is drawn in ("higher resolution"). 0: there is none yet.
+int drawnScale(Process& p);
 
 struct CompressedTextureSupport {
     bool native;

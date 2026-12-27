@@ -46,6 +46,14 @@ HostMemoryStats hostMemoryStats() {
     return out;
 }
 
+std::string memoryNote() {
+    const auto now = hostMemoryStats();
+    const uint64_t used = now.physicalFootprintBytes.value_or(now.residentBytes.value_or(0));
+    std::string note = std::to_string(used >> 20) + " MB in use";
+    if (now.availableBytes) note += ", " + std::to_string(*now.availableBytes >> 20) + " MB left";
+    return note;
+}
+
 std::string memorySnapshotJson(Process& p, const char* event) {
     const auto host = hostMemoryStats();
     const auto heap = p.heap().stats();

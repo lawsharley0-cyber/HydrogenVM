@@ -123,6 +123,8 @@ struct InstalledApp: Identifiable, Hashable, Sendable {
     var homeURL: URL { URL(filePath: info.bundlePath).deletingLastPathComponent() }
     /// Guest sandbox root. Same directory as `homeURL`.
     var dataDir: URL { homeURL }
+    /// It runs as on an iPad, whose screen has another shape.
+    var playsAsTablet: Bool { info.onlyTablet || (info.hasTabletVersion && PlaySettings.choice(info.bundleIdentifier).tabletVersion) }
     /// The installed `.app` bundle.
     var bundleDir: URL { URL(filePath: info.bundlePath) }
     /// What the app keeps about this game outside the game's own folder: its mods and the automatic backups.

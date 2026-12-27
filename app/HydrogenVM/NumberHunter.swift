@@ -45,7 +45,7 @@ final class NumberHunter {
     private func read() async {
         guard let picture else { return }
         isReading = true
-        let found = await NumberReader.read(picture)
+        let found = await NumberReader.shared.read(picture)
         guard !Task.isCancelled else { return }
         isReading = false
         spots = found
@@ -61,7 +61,7 @@ final class NumberHunter {
         let (step, typed) = (hunt.step, pad)
         reading = Task {
             let part = CGRect(x: point.x - 0.15, y: point.y - 0.06, width: 0.3, height: 0.12).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-            let found = await NumberReader.read(picture, part: part)
+            let found = await NumberReader.shared.read(picture, part: part)
             guard !Task.isCancelled else { return }
             isReading = false
             let isMeant = hunt.step == step && pad == typed   // the player went on meanwhile: that counts more

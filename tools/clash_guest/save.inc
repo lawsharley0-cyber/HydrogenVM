@@ -236,7 +236,8 @@ static void serialize_native(void *home,void *avatar,int commit) {
 static void capture_native(void *home,void *avatar) {serialize_native(home,avatar,1);}
 static void capture_current_home(void *ui,int force) {
     static int last_tick=-20;
-    if(!save_initialized || battle_started || FIELD(ui,0x28)!=0)return;
+    // No home screen yet: with a save that has no win, the client goes from loading straight to the first battle.
+    if(!save_initialized || battle_started || !ui || FIELD(ui,0x28)!=0)return;
     void *logic=(void*)FIELD(ui,0x54);
     if(!logic)return;
     void *home=(void*)FIELD(logic,0x30),*avatar=(void*)FIELD(logic,0x34);

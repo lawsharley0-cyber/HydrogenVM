@@ -796,6 +796,10 @@ void runApplicationLoop(Ctx& x, double until) {
 
 void applyGuestScreenEnv(Ctx& x) {
     auto& u = ui(x);
+    u.safeTop = u.safeLeft = u.safeBottom = u.safeRight = 0;
+    // Both make a phone's screen as long as today's phones are. Every iPad that such a game knows has the same shape, and its
+    // height in the place of an iPad's would cut off a third of the game.
+    if (x.proc.tablet()) return;
     // Both variables are set by the player for one launch from the per-app settings.
     auto number = [](const char* text, float& out) {
         char* end = nullptr;
@@ -813,7 +817,6 @@ void applyGuestScreenEnv(Ctx& x) {
             x.proc.setScreenSize(uint32_t(u.screenW), uint32_t(u.screenH));
         }
     }
-    u.safeTop = u.safeLeft = u.safeBottom = u.safeRight = 0;
     if (const char* s = std::getenv("HVM_SAFE_AREA")) {
         // top,left,bottom,right in portrait-framebuffer points; all four or none.
         float v[4];

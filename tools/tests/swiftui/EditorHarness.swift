@@ -6,6 +6,7 @@ struct InstalledApp {
     let bundleDir: URL
     let title: String
     var homeURL: URL { dataDir }
+    let playsAsTablet = false
     var info: HarnessAppInfo { HarnessAppInfo(bundlePath: bundleDir.path) }
     // As in LibraryStore.swift and ModsView.swift, which are not part of this app. It never has mods.
     var keptDir: URL { dataDir.appendingPathComponent("kept") }

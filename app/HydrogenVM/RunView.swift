@@ -190,6 +190,9 @@ final class RunModel {
     @ObservationIgnored private var lastPresented: UInt64 = 0
     /// "Enhance for me", while it still finds out what suits this game.
     @ObservationIgnored private var enhancement: Enhancement?
+    /// The settings that this visit began with, and how large the engine then drew the game.
+    @ObservationIgnored private var setup = Enhancement.Setup()
+    @ObservationIgnored private var drawnScale = 0
     @ObservationIgnored private var meter = PictureMeter()
     @ObservationIgnored private var fpsTimer: Timer?
 
@@ -305,7 +308,7 @@ final class RunModel {
     }
     /// The game went on after a pause: with the controls still open, this is the moment for the next photo.
     private func refreshMoment() {
-        if hasControls { takePicture(asPhoto: true) } else { moment = nil }
+        if hasControls { takePicture(.asPhoto) } else { moment = nil }
     }
 
     // MARK: Change a number
@@ -322,7 +325,7 @@ final class RunModel {
         guard !activity.userPaused else { return showNumbers() }
         opensNumbers = true
         moment = nil
-        takePicture(asPhoto: true) { [weak self, weak game = session] in
+        takePicture(.forNumbers) { [weak self, weak game = session] in
             guard let self, self.session === game else { return }   // another try of the game began meanwhile
             if self.running, !self.closing { self.showNumbers() }
             self.opensNumbers = false
@@ -362,17 +365,18 @@ final class RunModel {
 
     /// Has the game's next frame copied and keeps it with the save: what the pages show, and what a backup is known by.
     /// `then` comes when that is done, or when no frame came: a paused game draws none.
-    /// `asPhoto`: as large as it is, for photo mode too.
-    func takePicture(asPhoto: Bool = false, then: @escaping @MainActor () -> Void = {}) {
+    /// `asPhoto`: as large as it is, for photo mode too. Next to a game that fills the memory, it is a smaller one.
+    func takePicture(_ use: PictureUse = .forSave, then: @escaping @MainActor () -> Void = {}) {
         guard let session, hasPicture else { return then() }
         session.keepNextFrame()
-        let overlay = frame, save = save
+        let overlay = frame, save = save, isMoment = use != .forSave
+        let longSide = use == .forSave ? Self.pictureSide : use == .asPhoto && FreeMemory.now > 400 << 20 ? 4096 : 2048
         Task {
-            for _ in 0..<(asPhoto ? 50 : 12) {   // a game that was paused takes a moment to draw again
+            for _ in 0..<(isMoment ? 50 : 12) {   // a game that was paused takes a moment to draw again
                 try? await Task.sleep(for: .milliseconds(20))
                 let told = GuestOrientation(rawValue: session.interfaceOrientation) ?? orientation   // once: the game may turn at any time
-                guard let picture = session.newStillPicture(withOverlay: overlay, orientation: told.rawValue, longSide: asPhoto ? 4096 : Self.pictureSide) else { continue }
-                if asPhoto, hasControls || opensNumbers { moment = (Still(image: picture), told) }
+                guard let picture = session.newStillPicture(withOverlay: overlay, orientation: told.rawValue, longSide: longSide) else { continue }
+                if isMoment, hasControls || opensNumbers { moment = (Still(image: picture), told) }
                 // A save that is being deleted would come back as a folder with only this in it.
                 guard PlayerSaves.started(save) else { break }
                 // Waited for: the page behind the game looks at the picture as soon as the game has ended.
@@ -386,6 +390,7 @@ final class RunModel {
         }
     }
 
+    enum PictureUse { case forSave, asPhoto, forNumbers }
     /// The longer side of the picture that is kept with a save.
     private nonisolated static let pictureSide = 640
     private nonisolated static func keep(_ picture: CGImage, of save: GameSave) {
@@ -437,6 +442,8 @@ final class RunModel {
         s.afterExit = Self.release(modded, save)
         let id = app.info.bundleIdentifier, choice = PlaySettings.choice(id)
         enhancement = Enhancement.valid(id)
+        setup = Enhancement.current(id)
+        drawnScale = 0
         meter = PictureMeter()
         s.clockShiftSeconds = GameDate.seconds(choice.dateDays)
         s.language = choice.language.isEmpty ? nil : choice.language
@@ -505,7 +512,7 @@ final class RunModel {
         }
         // The bridge delivers every callback on the main queue.
         s.onTextInput = { [weak self] request in
-            MainActor.assumeIsolated { self?.keyboard = request.active ? request : nil }
+            MainActor.assumeIsolated { if let self { self.keyboard = request.active && !self.closing ? request : nil } }
         }
         s.onDocumentPicker = { [weak self] request in
             MainActor.assumeIsolated {
@@ -576,7 +583,8 @@ final class RunModel {
                 }
                 self.endBackgroundTask()
                 self.memoryTimer?.invalidate()
-                self.enhance(crashed: crash != nil)
+                // Some games crash whenever they close, whatever their picture is. What the player saw until then counts.
+                self.enhance(crashed: crash != nil && !self.userStopped)
                 if let crash {
                     var fields = self.session?.crashBundle.flatMap { $0.data(using: .utf8) }
                         .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
@@ -599,11 +607,14 @@ final class RunModel {
                         self.retryReport = try CrashReport.save(fields, app: self.app.info.bundleIdentifier)
                         CrashReport.clearPending()
                     } catch {
+                        if self.userStopped { self.finished = true; return }
                         self.reportSaveError = "Could not save the crash report: \(error.localizedDescription)"
                         self.crashReport = crash
                         return
                     }
-                    if withinWindow, !self.triedFallbackThisRun, !self.userStopped,
+                    // It was being closed anyway. The report is kept, and nothing stands in the player's way.
+                    if self.userStopped { self.finished = true; return }
+                    if withinWindow, !self.triedFallbackThisRun,
                        let chosen = HVMEngine.chooseFallback(forCrashReport: crash + "\n" + self.logText,
                                                              internetAccess: usedInternet,
                                                              unlockFrameRate: usedUnlockFPS,
@@ -659,6 +670,7 @@ final class RunModel {
                 // GPU-presented games show frames without a new UIKit composite,
                 // so count what the engine presented rather than delivered images.
                 let presented = self.session?.framesPresented ?? 0
+                self.drawnScale = max(self.drawnScale, self.session?.drawnScale ?? 0)
                 if presented > 0 && self.glLayer != nil && !self.gpuPresenting {
                     self.gpuPresenting = true
                     self.reconcileActivity()
@@ -686,7 +698,10 @@ final class RunModel {
     /// "Enhance for me" learns from this visit.
     private func enhance(crashed: Bool) {
         let id = app.info.bundleIdentifier
-        enhancement?.ended(meter, crashed: crashed, now: Enhancement.valid(id))?.use(for: id)
+        // Safe Mode held the game at its own frame rate, so this visit says nothing about the unlocked one.
+        let meter = activeFallback == "frame-rate-cap" && setup.unlocked ? PictureMeter() : meter
+        enhancement?.ended(meter, drawn: drawnScale, crashed: crashed, now: Enhancement.valid(id))?.use(for: id)
+        if enhancement?.isTrying != true, !crashed { Enhancement.note(meter, with: setup, id) }
         enhancement = nil
     }
 
@@ -870,14 +885,21 @@ final class RunModel {
         guard running, !closing else { return }
         cancelActiveTouches()
         virtualController?.disconnect()
-        userStopped = true
+        // A game that stands still because it has crashed isn't closed by the player: what happened is shown, and it counts.
+        userStopped = !(session?.hasCrashed ?? false)
         closing = true
+        keyboard = nil   // it would lie over "Close now"
         applySpeed()
         stopSensors()
         haptics.stop()
         // The game as it is left; then it may save and end.
         let session = session
         takePicture { session?.stopGracefully() }
+    }
+    /// The player doesn't want to wait for the game any longer. What it has written by now is kept.
+    func closeNow() {
+        guard running, closing else { return }
+        session?.stopNow()
     }
 
     func teardown() {
@@ -960,7 +982,7 @@ final class RunModel {
     func controlsOpen() {
         hasControls = true
         clips.putAside()
-        takePicture(asPhoto: true)
+        takePicture(.asPhoto)
     }
 
     func submitText(_ text: String, focusId: UInt64, sequence: UInt64) {
@@ -1169,6 +1191,7 @@ struct RunView: View {
     @State private var confirmInspect = false
     @State private var editingControllerTargets = false
     @State private var choosingSpot = false
+    @State private var isSlowToClose = false
     @State private var noPhoto = false
     @State private var page = PlayerPage.play
     @State private var overrideOrientation: GuestOrientation?
@@ -1270,14 +1293,7 @@ struct RunView: View {
                     }
                     if model.finger.works, let spot = model.finger.spot { HelpingFingerMark(spot: spot, picture: playerGeo.rect) }
                     if choosingSpot { HelpingFingerSpot(picture: playerGeo.rect) { helpAt($0) } }
-                    if model.closing {
-                        VStack(spacing: 12) {
-                            ProgressView().tint(.white)
-                            Text("Saving \(app.title)…").foregroundStyle(.white).font(.callout)
-                        }
-                        .padding(20)
-                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
-                    } else if !model.hasPicture && model.running && model.movie == nil {
+                    if !model.closing && !model.hasPicture && model.running && model.movie == nil {
                         VStack(spacing: 12) {
                             ProgressView().tint(.white)
                             Text("Starting \(app.title)…").foregroundStyle(.white.opacity(0.8)).font(.callout)
@@ -1292,6 +1308,27 @@ struct RunView: View {
                             .background(Color.black)
                             .allowsHitTesting(false)
                     }
+                    // Over everything the game shows, a video too: it can be the only way out.
+                    if model.closing {
+                        VStack(spacing: 12) {
+                            ProgressView().tint(.white)
+                            Text("Saving \(app.title)…").foregroundStyle(.white).font(.callout)
+                            if isSlowToClose {
+                                Button("Close now") { model.closeNow() }
+                                    .buttonStyle(.bordered).tint(.white)
+                                    .accessibilityHint("Ends the game without waiting for it any longer")
+                                    .accessibilityIdentifier("player-close-now")
+                            }
+                        }
+                        // iOS ends a game that takes longer than a few seconds. Here the player decides.
+                        .task {
+                            try? await Task.sleep(for: .seconds(3))
+                            if !Task.isCancelled { isSlowToClose = true }
+                        }
+                        .onDisappear { isSlowToClose = false }
+                        .padding(20)
+                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+                    }
                     if let phone { EarlyScreenGrid(pixelsPerPoint: phone.pixelsPerPoint) }
                 }
                 .place(area)
@@ -1302,8 +1339,8 @@ struct RunView: View {
 
             if model.running && !model.closing && !editingControllerTargets && !choosingSpot { toolButtons }
 
-            // Bottom Log overlay if toggled
-            if showLog {
+            // Bottom Log overlay if toggled. Like the controls it makes room for the button that ends a slow game.
+            if showLog && !model.closing {
                 VStack {
                     Spacer()
                     LogPanel(lines: model.log, copyText: { model.logText }, issueURL: { model.consoleIssueURL() },
@@ -1344,7 +1381,7 @@ struct RunView: View {
         }
         .animation(.easeOut(duration: 0.3), value: model.trophies.first?.id)
         .overlay(alignment: .topTrailing) {
-            if (showDebugOverlay || overlay.visible) && model.photo == nil && !model.changesNumbers && !choosingSpot {
+            if showsControls {
                 floatingHUDPill
                     .padding(.horizontal, 16)
                     .padding(.top, 16)
@@ -1732,6 +1769,12 @@ struct RunView: View {
         .foregroundStyle(.white)
     }
 
+    private var showsControls: Bool {
+        // They are of no use to a game that is ending, and would lie on the button that ends it now.
+        guard !model.closing, model.photo == nil, !model.changesNumbers, !choosingSpot else { return false }
+        return showDebugOverlay || overlay.visible
+    }
+
     private var floatingHUDPill: some View {
         Group {
             if hudExpanded {
@@ -1884,6 +1927,8 @@ struct RunView: View {
                             Image(systemName: showLog ? "terminal.fill" : "terminal")
                                 .foregroundStyle(showLog ? .green : .white)
                         }
+                        .accessibilityLabel("Log")
+                        .accessibilityIdentifier("player-log")
 
                         Button(role: .destructive) {
                             if model.running { model.stop() } else { dismiss() }
