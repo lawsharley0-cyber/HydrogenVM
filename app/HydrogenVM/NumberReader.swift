@@ -1,6 +1,17 @@
 import UIKit
 import Vision
 
+/// What iOS still lets the app take before it ends it.
+enum FreeMemory {
+    static var now: UInt64 {
+        #if targetEnvironment(simulator)
+        .max   // there is no limit on a Mac, and the question is answered with 0
+        #else
+        HVMCrashJournal.availableMemory()
+        #endif
+    }
+}
+
 /// Reads the numbers in a picture of the game, so that the player can tap one instead of typing it. All on this device.
 ///
 /// The game is still in memory meanwhile, and iOS ends an app that takes too much of it. The careful reader wants several
@@ -14,7 +25,7 @@ actor NumberReader {
     /// `part`: only there, and larger. For small writing that wasn't read the first time.
     func read(_ picture: Still, part: CGRect? = nil) -> [NumberSpot] {
         for level in part == nil ? [VNRequestTextRecognitionLevel.fast] : [.fast, .accurate] {
-            guard !Task.isCancelled, HVMCrashJournal.availableMemory() >= (level == .fast ? Self.enough : Self.enoughForCare) else { break }
+            guard !Task.isCancelled, FreeMemory.now >= (level == .fast ? Self.enough : Self.enoughForCare) else { break }
             let found = autoreleasepool { Self.lines(in: picture.image, part: part ?? CGRect(x: 0, y: 0, width: 1, height: 1), level).flatMap(Self.numbers) }
             if !found.isEmpty { return found }
         }

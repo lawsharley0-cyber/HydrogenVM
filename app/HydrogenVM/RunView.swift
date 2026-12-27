@@ -370,7 +370,7 @@ final class RunModel {
         guard let session, hasPicture else { return then() }
         session.keepNextFrame()
         let overlay = frame, save = save, isMoment = use != .forSave
-        let longSide = use == .forSave ? Self.pictureSide : use == .asPhoto && HVMCrashJournal.availableMemory() > 400 << 20 ? 4096 : 2048
+        let longSide = use == .forSave ? Self.pictureSide : use == .asPhoto && FreeMemory.now > 400 << 20 ? 4096 : 2048
         Task {
             for _ in 0..<(isMoment ? 50 : 12) {   // a game that was paused takes a moment to draw again
                 try? await Task.sleep(for: .milliseconds(20))
@@ -1289,6 +1289,22 @@ struct RunView: View {
                     }
                     if model.finger.works, let spot = model.finger.spot { HelpingFingerMark(spot: spot, picture: playerGeo.rect) }
                     if choosingSpot { HelpingFingerSpot(picture: playerGeo.rect) { helpAt($0) } }
+                    if !model.closing && !model.hasPicture && model.running && model.movie == nil {
+                        VStack(spacing: 12) {
+                            ProgressView().tint(.white)
+                            Text("Starting \(app.title)…").foregroundStyle(.white.opacity(0.8)).font(.callout)
+                        }
+                    }
+                    // A video the game plays (logo, intro, loading movie), over the game picture.
+                    // Touches pass through to the game, which may stop the video itself.
+                    if let movie = model.movie {
+                        GameMoviePlayer(request: movie, volume: Float(model.volume)) { model.finishMovie(requestId: movie.id) }
+                            .id(movie.id)
+                            .frame(width: area.width, height: area.height)
+                            .background(Color.black)
+                            .allowsHitTesting(false)
+                    }
+                    // Over everything the game shows, a video too: it can be the only way out.
                     if model.closing {
                         VStack(spacing: 12) {
                             ProgressView().tint(.white)
@@ -1308,20 +1324,6 @@ struct RunView: View {
                         .onDisappear { isSlowToClose = false }
                         .padding(20)
                         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
-                    } else if !model.hasPicture && model.running && model.movie == nil {
-                        VStack(spacing: 12) {
-                            ProgressView().tint(.white)
-                            Text("Starting \(app.title)…").foregroundStyle(.white.opacity(0.8)).font(.callout)
-                        }
-                    }
-                    // A video the game plays (logo, intro, loading movie), over the game picture.
-                    // Touches pass through to the game, which may stop the video itself.
-                    if let movie = model.movie {
-                        GameMoviePlayer(request: movie, volume: Float(model.volume)) { model.finishMovie(requestId: movie.id) }
-                            .id(movie.id)
-                            .frame(width: area.width, height: area.height)
-                            .background(Color.black)
-                            .allowsHitTesting(false)
                     }
                     if let phone { EarlyScreenGrid(pixelsPerPoint: phone.pixelsPerPoint) }
                 }
@@ -1375,7 +1377,7 @@ struct RunView: View {
         }
         .animation(.easeOut(duration: 0.3), value: model.trophies.first?.id)
         .overlay(alignment: .topTrailing) {
-            if (showDebugOverlay || overlay.visible) && model.photo == nil && !model.changesNumbers && !choosingSpot {
+            if showsControls {
                 floatingHUDPill
                     .padding(.horizontal, 16)
                     .padding(.top, 16)
@@ -1761,6 +1763,12 @@ struct RunView: View {
                 .accessibilityIdentifier("player-level-\(name.lowercased())")
         }
         .foregroundStyle(.white)
+    }
+
+    private var showsControls: Bool {
+        // They are of no use to a game that is ending, and would lie on the button that ends it now.
+        guard !model.closing, model.photo == nil, !model.changesNumbers, !choosingSpot else { return false }
+        return showDebugOverlay || overlay.visible
     }
 
     private var floatingHUDPill: some View {
