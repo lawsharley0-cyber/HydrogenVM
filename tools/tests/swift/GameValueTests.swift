@@ -293,6 +293,24 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(SaveHunt.kept(in: record, home: own) == hunt, "it ends when the game has written over it")
         let healed = try SaveHunt.look(for: 1005, in: [], home: own, record: record)
         check(try healed.numbers == [350, 420, 1005] && healed.changing(to: 7777, home: own).map(\.path) == ["Documents/one.dat", "Documents/two.dat"] && SaveHunt.kept(in: record, home: own) == healed, "and from there the search goes on, in both files")
+        // Two places in the first file, and the game writes over one of them, or makes the file shorter: the other one still
+        // has what the change put there, and the second file never got it.
+        func pair(_ coins: Int, _ bank: String, _ other: Int) throws -> [URL] {
+            try put("SAVE coins=\(coins);\(bank)", "Documents/one.dat", in: own)
+            try put("SAVE coins=\(other);", "Documents/two.dat", in: own)
+            return ["Documents/one.dat", "Documents/two.dat"].map(own.appendingPathComponent)
+        }
+        let three = try SaveHunt.start(350, in: pair(350, "bank=350;", 350), home: own)
+        _ = try pair(420, "bank=420;", 420)
+        let both = try three.narrowed(420, home: own)
+        try both.keep(in: record)
+        check(try problem { _ = try both.change(to: 999, home: own, record: record, backUp: {}, save: { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) }) } != "none" && text(own.appendingPathComponent("Documents/one.dat")) == "SAVE coins=999;bank=999;", "half a change, with two places in one file")
+        for (coins, bank) in [(888, "bank=999;"), (999, "bank=888;"), (999, "")] {
+            _ = try pair(coins, bank, 420)
+            check(SaveHunt.kept(in: record, home: own)?.isCutShort == true && isRefused { _ = try SaveHunt.look(for: 999, in: [], home: own, record: record) }, "one place that still has it is enough: \(coins) \(bank)")
+        }
+        _ = try pair(888, "bank=888;", 420)
+        check(SaveHunt.kept(in: record, home: own) == both, "until the game has written over the last of them")
 
         // What the player types counts for the search that is kept, and not for one that a page still shows.
         try FileManager.default.removeItem(at: record)

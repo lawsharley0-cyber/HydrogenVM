@@ -242,9 +242,12 @@ struct SaveHunt: Codable, Equatable, Sendable {
 
     /// Where it is in a file, and how it is written there. nil when one of the places is outside of it.
     private static func places(_ spots: [Spot], in size: Int) -> [Int: Form]? {
+        spots.allSatisfy { $0.place(in: size) != nil } ? placesInside(spots, in: size) : nil
+    }
+    private static func placesInside(_ spots: [Spot], in size: Int) -> [Int: Form] {
         var all: [Int: Form] = [:]
         for spot in spots {
-            guard let at = spot.place(in: size) else { return nil }
+            guard let at = spot.place(in: size) else { continue }
             // Most are there twice, counted from the start and from the end. A place that fits in several ways has the first
             // of them, which is the one with the most room: 420 can be a short number there as well, and 90,001 can't.
             if all[at] == nil { all[at] = spot.form }
@@ -305,13 +308,17 @@ struct SaveHunt: Codable, Equatable, Sendable {
         last.next = nil
         // Each place has to have it, just as `changing` writes it there. Where the game has written 66,535 since, the first
         // half of that is a 999. And a place that can't be looked at, because its file is gone or can't be read, hasn't.
-        let files = opened(home), all = Dictionary(grouping: spots, by: \.file), done = all.filter { file, spots in
+        let files = opened(home), all = Dictionary(grouping: spots, by: \.file), isDone = all.allSatisfy { file, spots in
             guard let bytes = files[file], let places = Self.places(spots, in: bytes.count) else { return false }
             return Self.has(next, places, in: bytes)
         }
-        if done.count == all.count { return (try? last.narrowed(next, in: files)) ?? last }
-        let isUnknown = all.keys.contains { files[$0] == nil && FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path) }
-        return done.isEmpty && !isUnknown ? last : self
+        if isDone { return (try? last.narrowed(next, in: files)) ?? last }
+        // One place that still has it is enough. And nobody knows what is in a file that is there and can't be read.
+        let isLeft = all.contains { file, spots in
+            guard let bytes = files[file] else { return FileManager.default.fileExists(atPath: home.appendingPathComponent(file).path) }
+            return Self.placesInside(spots, in: bytes.count).contains { at, form in Self.has(next, [at: form], in: bytes) }
+        }
+        return isLeft ? self : last
     }
     private static func has(_ number: Int, _ places: [Int: Form], in bytes: [UInt8]) -> Bool {
         places.allSatisfy { at, form in form.bytes(number).map { form.stands($0, at: at, in: bytes) } ?? false }
