@@ -85,11 +85,12 @@ final class SaveEditorModel {
 
     func set(_ one: SaveValues.Found, to new: ValueFile.Value) {
         guard !isBusy, new != one.value.value else { return }
-        let id = one.value.id, url = one.file.url, type = url.pathExtension, key = one.id
+        let id = one.value.id, url = one.file.url, type = url.pathExtension, key = one.id, home = save.home
         write { backUp in
-            let store = SaveFileStore(url: url), changed = try SaveValues.changed(store.load(), type: type, id: id, to: new)
+            guard let path = FolderWalk.path(of: url, below: home), let old = FileSwap.read(path, below: home, most: SaveValues.largest) else { throw SaveValues.Failure.gone }
+            let changed = try SaveValues.changed(old, type: type, id: id, to: new)
             try backUp()
-            try store.save(changed.data)
+            try SaveFileStore.save([.init(home: home, path: path, old: old, new: changed.data)])
             return changed
         } then: { [self] changed in
             let first = before[key] ?? changed.was

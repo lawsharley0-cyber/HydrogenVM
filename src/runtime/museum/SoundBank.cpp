@@ -16,6 +16,7 @@ enum class Codec { Pcm8, Pcm16, Ima, Mp3, Other };
 void add(Bank& bank, std::span<const uint8_t> d, uint64_t at, uint64_t from, uint64_t bytes, Codec codec, uint32_t samples, uint32_t rate, uint32_t channels, std::string name,
          const std::string& file, Wrap wrap, Steps& steps) {
     if (!bytes || from > d.size() || bytes > d.size() - from) return;
+    if (bytes > kMostUnpacked) { ++bank.unread; return; }
     Found one;
     one.kind = Found::Kind::Sound;
     one.file = file;

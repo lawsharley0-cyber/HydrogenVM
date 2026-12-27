@@ -58,7 +58,7 @@ struct SaveFileStoreTests {
         try expect(Data(contentsOf: file) == updated, "symlink saves target")
         try expect(fm.destinationOfSymbolicLink(atPath: link.path) == file.path, "symlink preserved")
         // Two files that change together, each with a backup of its own.
-        let backups = root.appendingPathComponent("backups"), pair = [FileSwap.Change(file: file, old: updated, new: original), .init(file: otherFile, old: Data([1]), new: updated)]
+        let backups = root.appendingPathComponent("backups"), pair = [FileSwap.Change(home: root, path: "save.bin", old: updated, new: original), .init(home: root, path: "other.bin", old: Data([1]), new: updated)]
         try SaveFileStore.save(pair, backupRoot: backups)
         try expect(Data(contentsOf: file) == original && Data(contentsOf: otherFile) == updated, "two files at once")
         try expect(other.backups().map { try Data(contentsOf: $0) } == [Data([1])] && store.backups().count == 10, "a backup of each")

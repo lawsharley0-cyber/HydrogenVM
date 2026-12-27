@@ -266,9 +266,11 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
     for (const Object& o : head->objects) {
         if (o.kind != 28 && o.kind != 83 && o.kind != 213 && o.kind != 49) continue;
         const uint64_t start = from + o.at, most = std::min<uint64_t>(o.size, o.kind == 213 ? 1u << 20 : 1536);
+        if (o.kind != 213 && look_.found.size() >= kMost) continue;
         if (!steps.take(most) || in.unpackedSoFar() > in.size() * 8 + (64u << 20)) break;
         if (!in.read(start, size_t(most), d)) continue;
         if (o.kind == 213) {
+            if (sprites_.size() >= kMostFigures) continue;
             if (auto s = spriteOf(d, head->big, head->version)) {
                 std::string on = key, bundle = wrap == Wrap::Bundle ? file : "";
                 if (s->file > 0) {
@@ -340,6 +342,8 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
             piece->a = int(pixels); piece->b = int(width); piece->c = int(height);
             const uint64_t one = Graphics::sizeOf(piece->bare());
             if (!one || one > piece->size) continue;
+            // It and its smaller versions. What a file says to be behind them is nothing to be read.
+            piece->size = std::min(piece->size, one * 2 + 1024);
             piece->d = 2 | (std::min<uint64_t>(said ? said : piece->size, piece->size) > one ? 1 : 0);
             found.kind = Found::Kind::Picture;
             found.type = "texture";

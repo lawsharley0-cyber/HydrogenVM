@@ -1,10 +1,12 @@
 import Foundation
 
-/// Several files that belong together, changed as one: all of them, or none.
+/// Several files of a save that belong together, changed as one: all of them, or none.
 enum FileSwap {
     struct Change: Sendable {
-        let file: URL
+        /// The save's folder, and the file's path from there.
+        let home: URL, path: String
         let old: Data, new: Data
+        var file: URL { home.appendingPathComponent(path) }
     }
     enum Trouble: LocalizedError, Equatable {
         case changedOnDisk, noCopy
@@ -22,34 +24,96 @@ enum FileSwap {
     /// `staging`: a folder of its own for this, on the same volume. What needs room or can fail for other reasons is done
     /// there first, for the new files and for the way back; then the files only take each other's places. That needs no
     /// room, and each file has either all of its old bytes or all of its new ones at any time.
-    static func perform(_ changes: [Change], staging: URL, move: (_ from: URL, _ to: URL) throws -> Void = move) throws {
+    static func perform(_ changes: [Change], staging: URL, move: (_ from: URL, _ to: Place) throws -> Void = { try $1.take($0) }) throws {
         let fm = FileManager.default
         try? fm.removeItem(at: staging)   // of one that was cut short
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
-        var ready: [(file: URL, new: URL, old: URL)] = []
+        var ready: [(place: Place, change: Change, new: URL, old: URL)] = [], folders: [String: Folder] = [:]
         for (index, one) in changes.enumerated() where one.old != one.new {
-            let file = one.file.resolvingSymlinksInPath(), permissions = try fm.attributesOfItem(atPath: file.path)[.posixPermissions]
+            let place = try Place(one.path, below: one.home, &folders), mode = try place.mode()
             func copy(_ data: Data, _ name: String) throws -> URL {
                 let url = staging.appendingPathComponent("\(index).\(name)")
                 try data.write(to: url)
-                if let permissions { try fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path) }
-                guard try Data(contentsOf: url) == data else { throw Trouble.noCopy }
+                guard chmod(url.path, mode) == 0, try Data(contentsOf: url) == data else { throw Trouble.noCopy }
                 return url
             }
-            ready.append((file, try copy(one.new, "new"), try copy(one.old, "old")))
+            ready.append((place, one, try copy(one.new, "new"), try copy(one.old, "old")))
         }
-        for one in changes { guard try Data(contentsOf: one.file) == one.old else { throw Trouble.changedOnDisk } }
+        func check(_ place: Place, has bytes: Data) throws { guard try place.bytes() == bytes else { throw Trouble.changedOnDisk } }
+        for one in ready { try check(one.place, has: one.change.old) }
         for (index, one) in ready.enumerated() {
-            do { try move(one.new, one.file) } catch {
-                let stuck = ready[..<index].reversed().filter { done in (try? move(done.old, done.file)) == nil }
-                throw stuck.isEmpty ? error : Trouble.halfDone(stuck.map(\.file.lastPathComponent).sorted())
+            do {
+                // A game that is still closing can write between two of them.
+                try check(one.place, has: one.change.old)
+                try move(one.new, one.place)
+            } catch {
+                let stuck = ready[..<index].reversed().filter { done in
+                    do {
+                        // What the game has put there since is newer than both, and stays.
+                        if try done.place.bytes() == done.change.new { try move(done.old, done.place) }
+                        return false
+                    } catch { return true }
+                }
+                throw stuck.isEmpty ? error : Trouble.halfDone(stuck.map(\.place.name).sorted())
             }
         }
     }
 
-    /// Over what is there, at once. `FileManager` has nothing that does this alone.
-    static func move(_ from: URL, _ to: URL) throws {
-        guard rename(from.path, to.path) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: to.path]) }
+    /// The bytes of a file of the save. nil also when a link leads there: what is behind it can be another game's.
+    static func read(_ path: String, below home: URL, most: Int = .max) -> Data? {
+        var folders: [String: Folder] = [:]
+        return try? Place(path, below: home, &folders).bytes(most: most)
     }
+
+    /// A file by its name in a folder that is kept open. Neither it nor a folder on the way from the home is a link, and
+    /// whatever the game moves around later, this stays the place that was looked at.
+    struct Place {
+        fileprivate let folder: Folder
+        let name: String
+
+        fileprivate init(_ path: String, below home: URL, _ folders: inout [String: Folder]) throws {
+            var parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard let name = parts.popLast(), !(parts + [name]).contains(where: { ["", ".", ".."].contains($0) }) else { throw Trouble.changedOnDisk }
+            let key = ([home.path] + parts).joined(separator: "/"), folder = try folders[key] ?? Folder(parts, below: home)
+            folders[key] = folder
+            (self.folder, self.name) = (folder, name)
+        }
+
+        /// nil: nothing is there any more, or no file, or one of more than `most` bytes.
+        func bytes(most: Int = .max) throws -> Data? {
+            let file = openat(folder.opened, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard file >= 0 else { if errno == ENOENT || errno == ELOOP { return nil } else { throw trouble(name) } }
+            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+            var facts = stat()
+            guard fstat(file, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG, facts.st_size <= most else { return nil }
+            return try handle.readToEnd() ?? Data()
+        }
+        /// Who may read and write it.
+        fileprivate func mode() throws -> mode_t {
+            var facts = stat()
+            guard fstatat(folder.opened, name, &facts, AT_SYMLINK_NOFOLLOW) == 0, facts.st_mode & S_IFMT == S_IFREG else { throw Trouble.changedOnDisk }
+            return facts.st_mode & 0o7777
+        }
+        /// `from` instead of what is there, at once. `FileManager` has nothing that does this alone.
+        func take(_ from: URL) throws {
+            guard renameat(AT_FDCWD, from.path, folder.opened, name) == 0 else { throw trouble(name) }
+        }
+    }
+
+    fileprivate final class Folder {
+        let opened: Int32
+        init(_ parts: [String], below home: URL) throws {
+            var at = open(home.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            for part in parts where at >= 0 {
+                let next = openat(at, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), why = errno
+                close(at)
+                (at, errno) = (next, why)
+            }
+            guard at >= 0 else { throw [ENOENT, ELOOP, ENOTDIR].contains(errno) ? Trouble.changedOnDisk : trouble(parts.last ?? "") }
+            opened = at
+        }
+        deinit { close(opened) }
+    }
+    private static func trouble(_ name: String) -> any Error { NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: name]) }
 }

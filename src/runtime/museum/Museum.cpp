@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <sys/stat.h>
 #include <thread>
@@ -26,9 +27,8 @@ uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | 
 uint32_t le16(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8; }
 Bytes little(uint64_t v, int bytes) { Bytes out; for (int i = 0; i < bytes; ++i) out.push_back(uint8_t(v >> (8 * i))); return out; }
 
-// Not worth a place in the museum: lines and dots that a game stretches, and clicks that hold nothing.
-bool isWorth(const Measured& m) { return m.kind == Found::Kind::Sound ? m.seconds >= 0.03 : std::min(m.width, m.height) >= 8; }
-constexpr size_t kMost = 20000;   // in one game
+// Not worth a place in the museum: lines and dots that a game stretches, and clicks that hold nothing. Nor what is too long to show.
+bool isWorth(const Measured& m) { return m.bytes <= kMostUnpacked && (m.kind == Found::Kind::Sound ? m.seconds >= 0.03 : std::min(m.width, m.height) >= 8); }
 
 Found foundOf(const Measured& m, const std::string& file) {
     Found one;
@@ -128,16 +128,18 @@ constexpr uint64_t kMostListed = 16u << 20;
 bool archive(const std::string& path, std::span<const uint8_t> d, const std::string& file, Look& look) {
     try {
         const Loader::ZipReader zip(path, kMostListed);
-        Steps steps(uint64_t(d.size()) * 16 + (64u << 20));   // bytes to unpack: a few entries can say they are very much, or all be the same one
+        Steps steps(uint64_t(d.size()) * 16 + (64u << 20));   // bytes to unpack, and to: a few entries can say they are very much, or all be the same one
         for (const auto& e : zip.entries()) {
             if (look.found.size() >= kMost) break;
             if (e.isDirectory() || e.isSymlink() || !e.size || e.size > 64u << 20 || (e.method != 0 && e.method != 8) || (e.method == 0 && e.compressedSize != e.size)) continue;
+            if (e.compressedSize > e.size + e.size / 64 + 1024) continue;   // nothing gets longer than this by packing it
             const auto at = startOf(e, d);
             if (!at) continue;
             const auto packed = d.subspan(size_t(*at), size_t(e.compressedSize));
             const std::string kind = kindOf(e.name);
             const bool isList = e.size < 4u << 20 && (kind == "plist" || kind == "json" || kind == "xml" || kind == "atlas" || kind == "txt" || kind == "dat");
             Bytes start(size_t(std::min<uint64_t>(e.size, 32)));
+            if (e.method && !steps.take(e.compressedSize)) break;   // all of it can go into its first bytes
             if (e.method) { if (!inflated(packed, start)) continue; } else start.assign(packed.begin(), packed.begin() + std::ptrdiff_t(start.size()));
             Found one;
             // Its first bytes say whether the rest is worth unpacking.
@@ -220,7 +222,7 @@ bool readFrom(const std::string& path, const Piece& piece, Bytes& out) {
 
 std::optional<Bytes> bytesOf(const std::string& path, const Piece& piece) {
     Bytes out;
-    if (!readFrom(path, piece, out)) return std::nullopt;
+    if (piece.size > kMostUnpacked || !readFrom(path, piece, out)) return std::nullopt;
     if (piece.how == Piece::How::Entry && piece.a == 8) {
         // Another one may lie there by now, of another size: as much as it unpacks to.
         for (size_t most = size_t(std::min(piece.b, 64 << 20)) + 64; most <= 128u << 20; most *= 2) {
@@ -308,6 +310,20 @@ std::vector<Patch> written(const std::string& path, const Piece& piece, Bytes ma
     return patches;
 }
 
+// The first things in the files' order, and the first figures on them. How many are left.
+size_t cut(std::vector<Look>& parts) {
+    size_t finds = 0, figures = 0;
+    for (Look& part : parts) {
+        if (part.found.size() > kMost - finds) { part.found.resize(kMost - finds); part.found.shrink_to_fit(); }
+        finds += part.found.size();
+        for (Found& one : part.found) {
+            if (one.figures.size() > kMostFigures - figures) { one.figures.resize(kMostFigures - figures); one.figures.shrink_to_fit(); }
+            figures += one.figures.size();
+        }
+    }
+    return finds + figures;
+}
+
 // Fewer shades of each colour: hardly seen at first, and such a picture packs smaller.
 Image coarser(const Image& from, int bits) {
     Image p = from;
@@ -327,7 +343,7 @@ void forget() {
 
 std::vector<Patch> asItIs(const std::string& path, const std::string& text) {
     const auto piece = Piece::read(text);
-    if (!piece || piece->wrap != Wrap::None) return {};
+    if (!piece || piece->wrap != Wrap::None || piece->size > kMostUnpacked) return {};
     std::vector<Patch> patches{{piece->at, Bytes(size_t(piece->size))}};
     if (piece->how == Piece::How::Entry) {
         const auto says = entrySays(path, *piece);
@@ -342,7 +358,6 @@ std::vector<Patch> asItIs(const std::string& path, const std::string& text) {
 }
 
 Look look(const std::string& folder, const std::vector<std::string>& files) {
-    Look all;
     // Unity's first: they say what lies in the files beside them.
     Unity unity(folder);
     std::vector<std::string> rest;
@@ -351,23 +366,39 @@ Look look(const std::string& folder, const std::vector<std::string>& files) {
         if (kind.size() > 5 && !kind.compare(0, 5, "split") && kind != "split0") continue;
         if (!unity.add(file)) rest.push_back(file);
     }
-    all = unity.finish();
+    // That is the first part, and each other file is one.
+    std::vector<Look> parts(1);
+    parts[0] = unity.finish();
     if (unity.hasAny()) std::erase_if(rest, [](const std::string& f) { const std::string k = kindOf(f); return k == "ress" || k == "resg" || k == "resource" || k == "res"; });
     // The others side by side: each is read from its start to its end.
-    std::vector<Look> parts(rest.size());
-    std::atomic<size_t> next{0};
+    parts.resize(rest.size() + 1);
+    std::atomic<size_t> next{0}, finds{parts[0].found.size()};
+    std::mutex mutex;
+    size_t held = 0;
     const auto work = [&] {
-        for (size_t i; (i = next++) < rest.size();) {
-            try { lookInto(folder + "/" + rest[i], rest[i], parts[i]); } catch (const std::bad_alloc&) { parts[i] = {}; }
+        // They are begun in order: when those that are done have enough, no later one can add to it.
+        while (finds < kMost) {
+            const size_t i = next++;
+            if (i >= rest.size()) return;
+            Look part;
+            try { lookInto(folder + "/" + rest[i], rest[i], part); } catch (const std::bad_alloc&) { part = {}; }
+            const std::lock_guard lock(mutex);
+            finds += part.found.size();
+            for (const Found& one : part.found) held += 1 + one.figures.size();
+            parts[i + 1] = std::move(part);
+            // Not all the figures of many files are kept until the end. What goes comes after enough others already.
+            if (held > 2 * (kMost + kMostFigures)) held = cut(parts);
         }
     };
     std::vector<std::thread> threads;
     for (int i = 0; i < 3 && size_t(i) + 1 < rest.size(); ++i) threads.emplace_back(work);
     work();
     for (std::thread& t : threads) t.join();
+    cut(parts);
+    Look all;
     for (Look& part : parts) {
         all.unread += part.unread;
-        for (Found& one : part.found) if (all.found.size() < kMost) all.found.push_back(std::move(one));
+        std::move(part.found.begin(), part.found.end(), std::back_inserter(all.found));
     }
     return all;
 }

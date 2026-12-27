@@ -65,6 +65,11 @@ private:
     uint64_t left_;
 };
 
+// Of one game. The museum has room for the first ones; more is nothing that anybody looks through.
+constexpr size_t kMost = 20000, kMostFigures = 100000;
+// A piece is in memory as a whole while it is looked at, and so is what a file unpacks to. More than this is none of such a game's.
+constexpr uint64_t kMostUnpacked = 160ull << 20;
+
 // An ordinary file that starts at `d`, and how long it is there.
 struct Measured {
     Found::Kind kind = Found::Kind::Picture;
@@ -82,6 +87,8 @@ std::vector<uint8_t> mp3Without(std::span<const uint8_t> d, double& seconds);
 struct Bank { std::vector<Found> found; int unread = 0; uint64_t bytes = 0; };
 std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std::string& file, Wrap wrap, Steps& steps);   // FMOD's
 
+// How long what is packed in an .sc file is. 0: nothing is packed there, and it is read as it is.
+uint64_t packedIn(const std::string& path);
 // Supercell's .sc: textures, and which figures lie on them.
 void supercell(const std::string& path, const std::string& file, Look& look);
 

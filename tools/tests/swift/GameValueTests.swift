@@ -144,23 +144,25 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
     /// A number that is in several files changes in all of them, or in none.
     static func together() throws {
         let home = place.appendingPathComponent("together", isDirectory: true), staging = place.appendingPathComponent("Underway", isDirectory: true)
-        let files = ["a", "b", "c"].map { home.appendingPathComponent($0 + ".dat") }, old = Data([1, 1]), new = Data([2])
+        let names = ["a.dat", "b.dat", "Library/c.dat"], files = names.map(home.appendingPathComponent), old = Data([1, 1]), new = Data([2])
         func start() throws -> [FileSwap.Change] {
-            try files.map { file in
-                try put(old, file.lastPathComponent, in: home)
-                try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)
-                return .init(file: file, old: old, new: new)
+            try names.map { name in
+                try put(old, name, in: home)
+                try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: home.appendingPathComponent(name).path)
+                return .init(home: home, path: name, old: old, new: new)
             }
         }
         func now() throws -> [Data] { try files.map { try Data(contentsOf: $0) } }
         /// With the phone's storage full from the first move on: nothing can be written, and the moves in `fails` don't work.
-        func swap(_ changes: [FileSwap.Change], fails: Set<Int> = []) -> String {
+        /// `writes`: what a game that is still closing writes right after a move, and where.
+        func swap(_ changes: [FileSwap.Change], fails: Set<Int> = [], writes: [Int: (URL, Data)] = [:]) -> String {
             var moves = 0
             return problem {
                 try FileSwap.perform(changes, staging: staging) { from, to in
                     moves += 1
                     if fails.contains(moves) { throw CocoaError(.fileWriteOutOfSpace) }
-                    try FileSwap.move(from, to)
+                    try to.take(from)
+                    if let (file, data) = writes[moves] { try data.write(to: file, options: .atomic) }
                 }
             }
         }
@@ -177,9 +179,41 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         var changes = try start()
         try Data([9]).write(to: files[2])
         check(try swap(changes).contains("has written its save again") && now() == [old, old, Data([9])], "the game wrote one of them meanwhile")
+        check(problem { try FileSwap.perform(changes, staging: staging) { _, _ in check(false, "no file is touched then") } } != "none", "that is known before the first one changes")
         changes = try start()
         try FileManager.default.removeItem(at: files[1])
         check(swap(changes) != "none" && (try? Data(contentsOf: files[0])) == old, "or one is gone")
+        // A game that is still closing writes while the files change: what it wrote is newer than both, and nobody undoes it.
+        let newest = Data([9, 9, 9])
+        check(try swap(start(), fails: [3], writes: [2: (files[0], newest)]) != "none" && now() == [newest, old, old], "the way back leaves what the game has written since")
+        check(try swap(start(), writes: [1: (files[1], newest)]).contains("has written its save again") && now() == [old, newest, old], "nor is it lost when it is that file's turn")
+        // A link leads somewhere else: another game's save is behind it.
+        let other = place.appendingPathComponent("other game", isDirectory: true)
+        for (name, link, target) in [("a.dat", "a.dat", "a.dat"), ("Library/c.dat", "Library", "")] {
+            changes = try start()
+            try put(old, (name as NSString).lastPathComponent, in: other)
+            try FileManager.default.removeItem(at: home.appendingPathComponent(link))
+            try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(link), withDestinationURL: other.appendingPathComponent(target))
+            check(try Data(contentsOf: home.appendingPathComponent(name)) == old && FileSwap.read(name, below: home) == nil, "what a link leads to is no part of the save: \(link)")
+            check(try swap(changes).contains("Nothing was changed") && Data(contentsOf: other.appendingPathComponent((name as NSString).lastPathComponent)) == old && Data(contentsOf: files[1]) == old, "and isn't changed: \(link)")
+            try FileManager.default.removeItem(at: home.appendingPathComponent(link))
+        }
+        // The folder becomes one when the files have been looked at already.
+        changes = try start()
+        try put(old, "c.dat", in: other)
+        let library = home.appendingPathComponent("Library"), away = home.appendingPathComponent("Library before")
+        var moves = 0
+        try FileSwap.perform(changes, staging: staging) { from, to in
+            moves += 1
+            if moves == 1 {
+                try FileManager.default.moveItem(at: library, to: away)
+                try FileManager.default.createSymbolicLink(at: library, withDestinationURL: other)
+            }
+            try to.take(from)
+        }
+        check(try Data(contentsOf: other.appendingPathComponent("c.dat")) == old && Data(contentsOf: away.appendingPathComponent("c.dat")) == new, "whatever the game moves around, it is the file that was looked at")
+        try FileManager.default.removeItem(at: library)
+        check(["", "../other game/a.dat", "Library before/../a.dat", "/a.dat", "Library before", "gone/a.dat"].allSatisfy { FileSwap.read($0, below: home) == nil } && FileSwap.read("a.dat", below: home, most: 0) == nil && FileSwap.read("a.dat", below: home, most: 1) == new, "only a file of the save's own")
         // No room for the copies: before anything has changed.
         try Data().write(to: staging)
         check(try problem { try FileSwap.perform(start(), staging: staging.appendingPathComponent("no", isDirectory: true)) } != "none" && now() == [old, old, old], "no room, no change")
@@ -201,6 +235,14 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
             check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: { check(false, "no backup of it") }, save: { _ in check(false, "nor a change") }) }.contains("written this file again"), "a file that can't be opened any more is no reason to change the others")
             _ = try write(420)
         }
+        // Or a link to another game's save that has the same number in it.
+        let apart = place.appendingPathComponent("another/two.dat")
+        try put(Data("SAVE coins=420;".utf8), "another/two.dat", in: place)
+        try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat"))
+        try FileManager.default.createSymbolicLink(at: own.appendingPathComponent("two.dat"), withDestinationURL: apart)
+        check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { _ in check(false, "that is no file of this save") }) }.contains("written this file again") && text(apart) == "SAVE coins=420;", "nor one that has become a link")
+        try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat"))
+        _ = try write(420)
         // The search can't be written down: nothing changes.
         let blocked = own.appendingPathComponent("one.dat/hunt.json")
         check(problem { _ = try hunt.change(to: 999, home: own, record: blocked, backUp: {}, save: { _ in check(false, "it wouldn't be known any more") }) } != "none", "first the search is kept, then the number changes")
@@ -210,6 +252,18 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         let changed = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { try FileSwap.perform($0, staging: staging) })
         check(coins() == ["SAVE coins=999;", "SAVE coins=999;"] && changed.numbers == [350, 420, 999] && changed.next == nil, "a change in both")
         check(SaveHunt.kept(in: record, home: own) == changed, "the new number is known although nobody wrote it down after the change")
+        // Or right between the two: neither number is in both. The search stays with the one that a change can be told to replace.
+        _ = try write(420)
+        check(try problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) }) } != "none" && coins() == ["SAVE coins=999;", "SAVE coins=420;"] && SaveHunt.kept(in: record, home: own) == hunt, "half a change is none")
+        check(problem { _ = try hunt.changing(to: 777, home: own) }.contains("written this file again"), "and nothing is built on it")
+        // 420 fits two ways to write a number, and 90,001 only the longer one.
+        func plain(_ number: Int32) -> Data { withUnsafeBytes(of: number.littleEndian) { Data($0) } + Data("the end".utf8) }
+        func alone(_ number: Int32) throws -> [URL] { try put(plain(number), "alone.dat", in: own); return [own.appendingPathComponent("alone.dat")] }
+        let short = try SaveHunt.start(350, in: alone(350), home: own)
+        _ = try alone(420)
+        let long = try short.narrowed(420, home: own).change(to: 90_001, home: own, record: record, backUp: {}, save: { try FileSwap.perform($0, staging: staging) })
+        check(try Data(contentsOf: own.appendingPathComponent("alone.dat")) == plain(90_001) && long.numbers == [350, 420, 90_001] && SaveHunt.kept(in: record, home: own) == long, "from a number that is short to one that is long: \(long.numbers)")
+        check(try long.changing(to: 12, home: own).map(\.new) == [plain(12)], "and on from there")
     }
 
     static let weapons = "name,damage,price,reload\nstring,int,int,float\nSword,5,100,0.5\nAxe,1,20,1.5\nStick,0,0,0\n"

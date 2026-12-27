@@ -25,9 +25,6 @@ uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | 
 uint32_t le16(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8; }
 bool is(const uint8_t* p, const char* text, size_t n = 4) { return !std::memcmp(p, text, n); }
 
-// What is unpacked stays in memory while it is looked at. More than this is no single file of such a game.
-constexpr uint64_t kMostUnpacked = 160ull << 20;
-
 class Mapped final : public Contents {
 public:
     static std::unique_ptr<Mapped> open(const std::string& path) {
@@ -95,14 +92,18 @@ private:
     std::vector<uint8_t> bytes_;
 };
 
-// "SC", or, in the first years, the packed stream alone. The game's own cache holds them unpacked.
-std::unique_ptr<Contents> supercell(const Mapped& file) {
-    auto d = file.all();
+// The packed stream in an .sc file: behind "SC" and a check, or, in the first years, alone. Nothing: the game's own cache holds
+// them unpacked.
+std::optional<std::span<const uint8_t>> streamIn(std::span<const uint8_t> d) {
     if (d.size() > 26 && is(d.data(), "SC", 2) && be32(&d[2]) <= 4 && be32(&d[6]) <= std::min<size_t>(64, d.size() - 10)) d = d.subspan(10 + be32(&d[6]));
-    if (d.size() < 14 || d[0] != 0x5D || d[1] != 0) return std::make_unique<InMemory>(std::vector<uint8_t>(file.all().begin(), file.all().end()));
-    const uint32_t size = le32(&d[5]);
+    return d.size() < 14 || d[0] != 0x5D || d[1] != 0 ? std::nullopt : std::optional(d);
+}
+std::unique_ptr<Contents> supercell(std::unique_ptr<Mapped> file) {
+    const auto d = streamIn(file->all());
+    if (!d) return file;
+    const uint32_t size = le32(&(*d)[5]);
     std::vector<uint8_t> out;
-    if (!size || size > kMostUnpacked || !unpackLzma(d.first(5), d.subspan(9), size, out)) return nullptr;
+    if (!size || size > kMostUnpacked || !unpackLzma(d->first(5), d->subspan(9), size, out)) return nullptr;
     return std::make_unique<InMemory>(std::move(out));
 }
 
@@ -260,8 +261,14 @@ std::unique_ptr<Contents> open(const std::string& path, Wrap wrap) {
     }
     auto file = Mapped::open(path);
     if (!file || wrap == Wrap::None) return file;
-    if (wrap == Wrap::Supercell) return supercell(*file);
+    if (wrap == Wrap::Supercell) return supercell(std::move(file));
     return Bundle::open(std::move(file));
+}
+
+uint64_t packedIn(const std::string& path) {
+    const auto file = Mapped::open(path);
+    const auto d = file ? streamIn(file->all()) : std::nullopt;
+    return d ? le32(&(*d)[5]) : 0;
 }
 
 std::string Piece::text() const {

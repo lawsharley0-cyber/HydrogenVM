@@ -326,12 +326,12 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
     {
         Unity u{17, "5.6.4p1", false, {}};
         const Bytes pixels = packed4444(one), bank = fsb5(tone, 5);
-        const auto texture = [&](const std::string& in) {
+        const auto texture = [&](const std::string& in, size_t bytes) {
             Bytes out;
             u.counted(out, "sky");
             for (const int v : {32, 16, int(pixels.size()), 13, 1, 0, 1, 2, 1, 1, 0, 0, 0, 1}) u.number(out, uint32_t(v));
             u.number(out, 0);                                          // nothing here
-            u.number(out, 16); u.number(out, pixels.size()); u.counted(out, in);
+            u.number(out, 16); u.number(out, bytes); u.counted(out, in);
             return out;
         };
         const auto clip = [&](const std::string& in) {
@@ -345,15 +345,27 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         };
         Bytes beside(16, 0x22);
         add(beside, pixels);
-        u.objects = {{28, 10, texture("level0.resS")}, {83, 11, clip("level0.resource")}};
+        u.objects = {{28, 10, texture("level0.resS", pixels.size())}, {83, 11, clip("level0.resource")}};
         keep("level0", u.file());
         folder.write("level0.resS", beside); folder.write("level0.resource", bank);
         const auto look = Museum::look(folder.path, {"level0", "level0.resS", "level0.resource"});
         const Found *sky = named(look, "sky"), *hit = named(look, "hit");
         check(look.found.size() == 2 && sky && sky->file == "level0.resS" && swaps(sky, one, other), "a Unity 5 texture that lies in another file is found and changed there");
         check(hit && hit->type == "wav" && std::abs(hit->seconds - 0.5) < 0.01 && swapsSound(hit, 9000, quiet, 3000), "and a sound in its sound bank");
+        {
+            // It says that a hundred megabytes belong to it. No picture of this size is that long, with all of its smaller versions.
+            u.objects = {{28, 10, texture("long.resS", 100u << 20)}};
+            folder.write("long", u.file()); folder.write("long.resS", beside);
+            fs::resize_file(folder.path + "/long.resS", 16 + (100u << 20));
+            const bool isMeasured = forget();
+            const size_t before = mostMemory();
+            const auto found = Museum::look(folder.path, {"long", "long.resS"});
+            const Found* f = named(found, "sky");
+            check(f && f->bytes < 4096 && alike(Museum::picture(folder.at(*f), f->piece), one) && (!isMeasured || mostMemory() < before + 48), "a texture that says it is a hundred megabytes long is read as far as it goes");
+            check(f && Museum::picture(folder.at(*f), f->piece.substr(0, f->piece.rfind('+')) + "+999999999999") == nullptr, "and nothing is so long that it takes all memory");
+        }
 
-        u.objects = {{28, 10, texture("archive:/CAB-1/CAB-1.resS")}, {83, 11, clip("archive:/CAB-1/CAB-1.resource")}};
+        u.objects = {{28, 10, texture("archive:/CAB-1/CAB-1.resS", pixels.size())}, {83, 11, clip("archive:/CAB-1/CAB-1.resource")}};
         for (const bool isPacked : {false, true}) {
             const std::string name = isPacked ? "packed.unity3d" : "plain.unity3d";
             keep(name, bundle({{"CAB-1", u.file()}, {"CAB-1.resS", beside}, {"CAB-1.resource", bank}}, isPacked));
@@ -597,22 +609,40 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         }
         {
             // An archive in which all entries are one: four megabytes that start like a picture.
-            Bytes d, list, much(4u << 20, 7);
+            Bytes much(4u << 20, 7);
             std::copy(png.begin(), png.begin() + 8, much.begin());
-            const auto entry = [&](const std::string& name, const Bytes& in, size_t at, bool isNew) {
-                Bytes same;
-                put(same, 20, 2); put(same, 0, 4); put(same, 0); put(same, ::crc32(0, in.data(), uInt(in.size()))); put(same, in.size()); put(same, in.size()); put(same, name.size(), 2); put(same, 0, 2);
-                if (isNew) { put(d, 0x04034B50); add(d, same); text(d, name); add(d, in); }
-                put(list, 0x02014B50); put(list, 20, 2); add(list, same); put(list, 0, 2); put(list, 0, 2); put(list, 0, 2); put(list, 0); put(list, at); text(list, name);
+            // `packed`: how it lies there, if not as it is. `says`: how long it is said to be then.
+            const auto oneAndMany = [&](const Bytes& many, const Bytes& packed, size_t says, size_t times) {
+                Bytes d, list;
+                const auto entry = [&](const std::string& name, const Bytes& in, size_t size, uint32_t check, bool isPacked, size_t at, bool isNew) {
+                    Bytes same;
+                    put(same, 20, 2); put(same, 0, 2); put(same, isPacked ? 8 : 0, 2); put(same, 0); put(same, check); put(same, in.size()); put(same, size); put(same, name.size(), 2); put(same, 0, 2);
+                    if (isNew) { put(d, 0x04034B50); add(d, same); text(d, name); add(d, in); }
+                    put(list, 0x02014B50); put(list, 20, 2); add(list, same); put(list, 0, 2); put(list, 0, 2); put(list, 0, 2); put(list, 0); put(list, at); text(list, name);
+                };
+                entry("one.png", png, png.size(), uint32_t(::crc32(0, png.data(), uInt(png.size()))), false, 0, true);
+                const size_t at = d.size();
+                const uint32_t check = uint32_t(::crc32(0, many.data(), uInt(many.size())));   // once: this is about how the museum reads it
+                for (size_t i = 0; i < times; ++i) entry("all.png", packed.empty() ? many : packed, packed.empty() ? many.size() : says, check, !packed.empty(), at, !i);
+                const size_t listed = d.size();
+                add(d, list);
+                put(d, 0x06054B50); put(d, 0); put(d, times + 1, 2); put(d, times + 1, 2); put(d, list.size()); put(d, listed); put(d, 0, 2);
+                folder.write("made.zip", d);
             };
-            entry("one.png", png, 0, true);
-            const size_t at = d.size();
-            for (int i = 0; i < 30000; ++i) entry("all.png", much, at, !i);
-            const size_t listed = d.size();
-            add(d, list);
-            put(d, 0x06054B50); put(d, 0); put(d, 30001, 2); put(d, 30001, 2); put(d, list.size()); put(d, listed); put(d, 0, 2);
-            folder.write("made.zip", d);
-            soon({"made.zip"}, "an archive whose files are all the same one", [](const Museum::Look& look) { return look.found.size() == 1 && look.found[0].name == "one.png"; });
+            const auto isOne = [](const Museum::Look& look) { return look.found.size() == 1 && look.found[0].name == "one.png"; };
+            oneAndMany(much, {}, 0, 30000);
+            soon({"made.zip"}, "an archive whose files are all the same one", isOne);
+            // A megabyte that unpacks to 32 bytes of nothing, as its first parts are all empty ones.
+            Bytes empty;
+            for (int i = 0; i < 200000; ++i) { put(empty, 0, 3); put(empty, 0xFFFF, 2); }
+            Bytes nothing = empty;
+            nothing.push_back(1); put(nothing, 32, 2); put(nothing, 65535 - 32, 2); nothing.resize(nothing.size() + 32);
+            oneAndMany(Bytes(32), nothing, 1u << 20, 60000);
+            soon({"made.zip"}, "or are packed to a megabyte that is nothing", isOne);
+            // A picture behind a megabyte of them would be found, but no packer makes a small file that much longer.
+            empty.push_back(1); put(empty, png.size(), 2); put(empty, 65535 - png.size(), 2); add(empty, png);
+            oneAndMany(png, empty, png.size(), 1);
+            soon({"made.zip"}, "one that is packed to far more than it is", isOne);
         }
         {
             // An archive with a list of seventeen megabytes: it isn't taken into memory. What lies in the archive as it is, is found all the same.
@@ -650,9 +680,9 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
             u.objects.clear();
             const Bytes texture = texture4(u, "sheet", painted(8, 8, 0)), sprite = sprite4(u, "coin", 1, 0, 0, 8, 4);
             for (int i = 0; i < 40000; ++i) u.objects.push_back({28, 1, texture});
-            for (int i = 0; i < 40000; ++i) u.objects.push_back({213, 1, sprite});
+            for (int i = 0; i < 110000; ++i) u.objects.push_back({213, 1, sprite});
             folder.write("made.assets", u.file());
-            soon({"made.assets"}, "thousands of textures with one number", [](const Museum::Look& look) { return look.found.size() == 40000 && look.found[0].figures.size() == 40000; });
+            soon({"made.assets"}, "thousands of textures with one number, and more figures than the museum has room for", [](const Museum::Look& look) { return look.found.size() == 20000 && look.found[0].figures.size() == 100000; });
         }
         {
             // A bundle of twelve blocks that are eight megabytes each when they are unpacked, and sounds that lie in one after the other.
@@ -690,6 +720,42 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
             soon({"made.unity3d"}, "a bundle whose sounds lie in one block after the other", [](const Museum::Look& look) { return look.found.empty() && look.unread > 12; });
             Museum::forget();
         }
+    }
+    // ---- More than there is room for: the first things in the files' order, whichever file is done first.
+    {
+        Bytes some(16, 1), many(16, 1);
+        for (int i = 0; i < 100; ++i) add(some, png);
+        const Bytes small = Graphics::encodePng(painted(8, 8, 0));
+        for (int i = 0; i < 20000; ++i) add(many, small);
+        std::vector<std::string> names{"0.dat"};
+        folder.write("0.dat", some);
+        for (int i = 1; i < 30; ++i) { names.push_back(std::to_string(i) + ".dat"); folder.write(names.back(), many); }
+        const bool areCounted = forget();
+        const size_t sofar = mostMemory();
+        soon(names, "thirty files with twenty thousand pictures each", [](const Museum::Look& look) {
+            return look.found.size() == 20000 && look.found[0].file == "0.dat" && look.found[99].file == "0.dat" && look.found[100].file == "1.dat" && look.found[19999].file == "1.dat" && look.found[100].width == 8;
+        });
+        check(!areCounted || mostMemory() < sofar + 80, "and what there is no room for isn't kept until the end");
+        // A sound that would take two hundred megabytes to be heard, in a file that isn't full: it is no place on the disk.
+        Bytes head = wave(0.1, 22050, 9000);
+        for (const auto& [at, v] : {std::pair{size_t(4), uint32_t(200u << 20) + 36}, std::pair{size_t(40), uint32_t(200u << 20)}}) for (size_t i = 0; i < 4; ++i) head[at + i] = uint8_t(v >> (8 * i));
+        Bytes pack(300, 1);
+        add(pack, png); add(pack, head);
+        folder.write("made.dat", pack);
+        fs::resize_file(folder.path + "/made.dat", pack.size() + (230u << 20));
+        soon({"made.dat"}, "a sound of two hundred megabytes", [](const Museum::Look& look) { return look.found.size() == 1 && look.found[0].type == "png"; });
+        // Supercell's, as it is before it is packed: it is looked at where it lies.
+        Bytes sc{1};
+        put(sc, 5 + 32 * 16 * 4); sc.push_back(0); put(sc, 32, 2); put(sc, 16, 2); add(sc, one.rgba);
+        sc.push_back(99); put(sc, 200u << 20);
+        folder.write("made.sc", sc);
+        fs::resize_file(folder.path + "/made.sc", sc.size() + (200u << 20));
+        const bool isMeasured = forget();
+        const size_t before = mostMemory();
+        const auto look = Museum::look(folder.path, {"made.sc"});
+        check(look.found.size() == 1 && alike(Museum::picture(folder.path + "/made.sc", look.found[0].piece), one) && (!isMeasured || mostMemory() < before + 48), "a large file that isn't packed isn't taken into memory");
+        fs::remove(folder.path + "/made.sc");
+        Museum::forget();
     }
     // ---- FMOD's sound banks.
     for (const char version : {'3', '4'}) {

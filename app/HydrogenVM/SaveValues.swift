@@ -150,13 +150,10 @@ struct SaveHunt: Codable, Equatable, Sendable {
 
     /// A packed file is searched as what is in it. nil also for one that can't be unpacked: whatever looks like a number in
     /// there is chance, and a change to it would cost the save.
-    private static func open(_ url: URL) -> (bytes: [UInt8], format: SaveCompressionFormat?)? {
-        (try? Data(contentsOf: url)).flatMap(unpacked)
-    }
-    private static func unpacked(_ data: Data) -> (bytes: [UInt8], format: SaveCompressionFormat?)? {
-        guard data.count <= SaveValues.largest else { return nil }
-        guard SaveCompressionFormat.detect(data) != .none else { return ([UInt8](data), nil) }
-        return SaveCompressionFormat.decompress(data, most: 32 << 20).map { ([UInt8]($0.0), $0.1) }
+    private static func open(_ path: String, _ home: URL) -> (bytes: [UInt8], format: SaveCompressionFormat?, old: Data)? {
+        guard let data = FileSwap.read(path, below: home, most: SaveValues.largest) else { return nil }
+        guard SaveCompressionFormat.detect(data) != .none else { return ([UInt8](data), nil, data) }
+        return SaveCompressionFormat.decompress(data, most: 32 << 20).map { ([UInt8]($0.0), $0.1, data) }
     }
 
     /// The first number: every place that has it.
@@ -164,7 +161,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
         var hunt = SaveHunt()
         hunt.numbers = [number]
         for url in files {
-            guard let path = FolderWalk.path(of: url, below: home), let bytes = open(url)?.bytes else { continue }
+            guard let path = FolderWalk.path(of: url, below: home), let bytes = open(path, home)?.bytes else { continue }
             for form in Form.allCases {
                 guard let wanted = form.bytes(number), bytes.count >= wanted.count else { continue }
                 // One byte is no evidence.
@@ -192,7 +189,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
     func narrowed(_ number: Int, home: URL) throws -> SaveHunt {
         guard number != numbers.last else { throw Trouble.same }
         var hunt = self
-        let files = Dictionary(uniqueKeysWithValues: Set(spots.map(\.file)).map { ($0, Self.open(home.appendingPathComponent($0))?.bytes) })
+        let files = Dictionary(uniqueKeysWithValues: Set(spots.map(\.file)).map { ($0, Self.open($0, home)?.bytes) })
         hunt.spots = spots.filter { spot in
             guard let all = files[spot.file] ?? nil, let wanted = spot.form.bytes(number), let at = spot.place(in: all.count) else { return false }
             return spot.form.stands(wanted, at: at, in: all)
@@ -207,7 +204,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
         guard numbers.count > 1 else { return nil }
         var seen: Set<String> = [], sizes: [String: Int] = [:]
         return spots.filter { spot in
-            let size = sizes[spot.file] ?? Self.open(home.appendingPathComponent(spot.file))?.bytes.count ?? 0
+            let size = sizes[spot.file] ?? Self.open(spot.file, home)?.bytes.count ?? 0
             sizes[spot.file] = size
             guard let at = spot.place(in: size) else { return false }
             return seen.insert("\(spot.file)/\(at)").inserted
@@ -220,8 +217,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
         guard let last = numbers.last, numbers.count > 1 else { return [] }
         guard number != last else { throw Trouble.same }
         return try Dictionary(grouping: spots, by: \.file).sorted { $0.key < $1.key }.map { file, spots in
-            let url = home.appendingPathComponent(file)
-            guard let old = try? Data(contentsOf: url), case (var bytes, let format)? = Self.unpacked(old) else { throw SaveValues.Failure.gone }
+            guard case (var bytes, let format, let old)? = Self.open(file, home) else { throw SaveValues.Failure.gone }
             // Most are there twice, counted from the start and from the end.
             let places = try Dictionary(spots.map { spot in
                 guard let at = spot.place(in: bytes.count) else { throw SaveValues.Failure.gone }
@@ -234,7 +230,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
                 guard new.count == was.count else { throw SaveValues.Failure.digits(was.count) }
                 bytes.replaceSubrange(at..<(at + was.count), with: new)
             }
-            return .init(file: url, old: old, new: try format.map { try SaveCompressionFormat.encode(Data(bytes), format: $0) } ?? Data(bytes))
+            return .init(home: home, path: file, old: old, new: try format.map { try SaveCompressionFormat.encode(Data(bytes), format: $0) } ?? Data(bytes))
         }
     }
 
@@ -261,7 +257,8 @@ struct SaveHunt: Codable, Equatable, Sendable {
         guard let next else { return self }
         var last = self
         last.next = nil
-        guard let new = try? last.narrowed(next, home: home), new.spots.count == spots.count else { return last }
+        // By the places, not by the ways to write it: 420 can be a short number there, and 90,001 can't.
+        guard let new = try? last.narrowed(next, home: home), new.found(home: home)?.count == last.found(home: home)?.count else { return last }
         return new
     }
 }

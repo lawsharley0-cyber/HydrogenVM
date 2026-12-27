@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <mutex>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -19,13 +20,13 @@ uint32_t le32(const uint8_t* p) { return le16(p) | le16(p + 2) << 16; }
 
 struct Tag { int kind; std::span<const uint8_t> in; size_t at; };
 
-// The pieces from `at` on, up to the one that says it is the last. Empty as well when they don't fit.
+// The pieces from `at` on, up to the one that says it is the last. Empty as well when they don't fit, or are more than a game has.
 std::vector<Tag> tags(std::span<const uint8_t> d, size_t at) {
     std::vector<Tag> all;
     while (at + 5 <= d.size()) {
         const uint32_t size = le32(&d[at + 1]);
         if (!d[at]) return size ? std::vector<Tag>{} : all;
-        if (size > d.size() - at - 5) return {};
+        if (size > d.size() - at - 5 || all.size() >= 1'000'000) return {};
         all.push_back({d[at], d.subspan(at + 5, size), at + 5});
         at += 5 + size;
     }
@@ -164,7 +165,10 @@ std::vector<std::vector<Figure>> figures(const Sheets& all, const std::vector<Si
         const auto it = named.find(shape);
         const std::string name = it == named.end() ? "" : it->second;
         const auto [old, isNew] = known.try_emplace(place.key(), sheet.size());
-        if (isNew) sheet.push_back({name, place.at});
+        if (isNew) {
+            if (known.size() > kMostFigures) return out;
+            sheet.push_back({name, place.at});
+        }
         else if (!name.empty()) { auto& before = sheet[old->second].name; before = before.empty() ? name : common(before, name); }
     }
     // Several of one name are numbered.
@@ -182,7 +186,12 @@ std::string without(const std::string& s, const std::string& end) { return s.siz
 } // namespace
 
 void supercell(const std::string& path, const std::string& file, Look& look) {
-    const auto in = open(path, Wrap::Supercell);
+    // Each is in memory as a whole, and several files are looked through at a time: the large ones one after the other.
+    static std::mutex mutex;
+    std::unique_lock large(mutex, std::defer_lock);
+    const auto isLarge = [](const std::string& p) { return packedIn(p) > 32u << 20; };
+    if (isLarge(path)) large.lock();
+    auto in = open(path, Wrap::Supercell);
     if (!in) return;
     auto all = read(in->all());
     std::vector<Size> sizes;
@@ -197,7 +206,7 @@ void supercell(const std::string& path, const std::string& file, Look& look) {
         const size_t whole = Graphics::sizeOf(piece.bare());
         sizes.push_back({int(w), int(h)});
         found.emplace_back();
-        if (!whole || whole > piece.size || std::min(w, h) < 8) continue;
+        if (!whole || whole > piece.size || std::min(w, h) < 8 || look.found.size() >= kMost) continue;
         Found one;
         one.file = file;
         one.piece = piece.text();
@@ -212,6 +221,10 @@ void supercell(const std::string& path, const std::string& file, Look& look) {
     const std::string stem = path.substr(0, path.size() - std::min<size_t>(path.size(), 3));   // without ".sc"
     std::unique_ptr<Contents> beside;
     for (const char* end : {"_highres_tex", "_tex"}) if (!beside) if (const auto own = without(stem, end); !own.empty()) {
+        if (!open(own + ".sc", Wrap::None)) continue;
+        all = {};
+        in = nullptr;   // its memory first
+        if (!large.owns_lock() && isLarge(own + ".sc")) large.lock();
         beside = open(own + ".sc", Wrap::Supercell);
         if (beside) all = read(beside->all());
     }
