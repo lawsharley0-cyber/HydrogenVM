@@ -85,9 +85,8 @@ struct WallpaperPage: View {
                 if store.picture(WallpaperStore.photo) != nil { choice(WallpaperStore.photo) }
             }
             .padding(.horizontal, 18).padding(.top, 20)
-            PhotosPicker(selection: $picked, matching: .images) {
-                Label(isBusy ? "One moment…" : "Choose a photo", systemImage: "photo")
-            }
+            let words = isBusy ? "One moment…" : "Choose a photo"   // the picker's label is made off the main thread
+            PhotosPicker(selection: $picked, matching: .images) { Label(words, systemImage: "photo") }
             .buttonStyle(GlossButtonStyle(kind: .blue)).disabled(isBusy)
             .padding(.horizontal, 16).padding(.top, 24)
             .accessibilityIdentifier("wallpaper-choose")

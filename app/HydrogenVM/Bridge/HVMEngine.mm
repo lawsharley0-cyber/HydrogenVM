@@ -822,7 +822,8 @@ static NSArray<HVMPatch *> *patchesOf(const std::vector<M::Patch> &patches) {
 }
 + (NSArray<HVMPatch *> *)patchesForSound:(NSData *)sound ofPiece:(NSString *)piece inFileAtPath:(NSString *)path {
     try {
-        return patchesOf(M::put(path.fileSystemRepresentation, piece.UTF8String, std::span(static_cast<const uint8_t *>(sound.bytes), sound.length)));
+        const std::span<const uint8_t> bytes(static_cast<const uint8_t *>(sound.bytes), static_cast<size_t>(sound.length));
+        return patchesOf(M::put(path.fileSystemRepresentation, piece.UTF8String, bytes));
     } catch (const std::exception &) { return nil; }
 }
 + (NSArray<HVMPatch *> *)patchesToRestorePiece:(NSString *)piece fromFileAtPath:(NSString *)path {
