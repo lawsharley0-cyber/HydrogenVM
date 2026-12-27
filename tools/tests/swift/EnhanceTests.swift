@@ -370,6 +370,9 @@ struct EnhanceTests {
         }
         check(back == ["goat": Setup(), "trying": Setup(), "quick": Setup(unlocked: true)], "what wasn't good goes back to what the player had: \(back)")
         check(Enhancement.load("new", defaults: defaults) == new(), "a new one stays")
+        let fine = Enhancement.valid("fine", now: now("fine"), defaults: defaults)
+        check(fine?.ending == .best && fine?.setup == now("fine") && fine?.before == Setup(), "what was good stays, and can still be undone")
+        check(["goat", "trying", "moved", "quick", "broken"].allSatisfy { defaults.data(forKey: PlaySettings.key(.enhance, $0)) == nil }, "of the others nothing is left")
         back = [:]
         Enhancement.takeBackFirstVersion(defaults: defaults, now: now) { back[$1] = $0 }
         check(back.isEmpty, "once")

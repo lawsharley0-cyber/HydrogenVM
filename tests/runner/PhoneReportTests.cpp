@@ -201,6 +201,32 @@ void withoutMemory(const Check& check) {
           "phone reports: a game that ran out of memory says so, and is closed in order");
 }
 
+// The same for a fault that names its reason, and for one in another thread: every line of the log fails here.
+void withoutMemoryForTheLog(const Check& check) {
+    for (const bool other : {false, true}) {
+        bool full = false, closed = false, escaped = false;
+        ProcessConfig c = Game::config("nolog");
+        c.log = [&](LogLevel l, const std::string&) { if (full && l == LogLevel::Error) throw std::bad_alloc(); };
+        Process p(std::move(c));
+        p.onExit([&] { closed = true; });
+        const uint32_t fails = p.defineFunction("fails", [](Ctx&) { throw std::runtime_error("no room for it"); });
+        p.onBeforeInitializers([&](CPU::Cpu& cpu) {
+            full = true;
+            if (!other) { p.callGuest(cpu, fails, {}); return; }
+            const uint32_t thread = p.startThread(fails, 0, 64u << 10, false);
+            p.joinThread(thread, nullptr);
+            until([&] { return p.stopping(); });
+            throw ProcessExit(0, "stopping");   // there is no game here to go on with
+        });
+        int code = 0;
+        try { code = p.run(); } catch (...) { escaped = true; }
+        const std::string bundle = p.crashBundle();
+        check(!escaped && closed && code == -1 && p.crashed() && p.crashReport().find("no room for it") != std::string::npos && p.crashReport().find("backtrace") != std::string::npos &&
+                  bundle.find("no room for it") != std::string::npos,
+              other ? "phone reports: also in another thread" : "phone reports: what is known about a crash is kept when the log fails, and the game is closed in order");
+    }
+}
+
 // The player closes a game that has crashed already and only takes long to end. The crash is what counts, and not the wait.
 void crashThenSlow(const Check& check) {
     Process p(Game::config("slow"));
@@ -212,6 +238,24 @@ void crashThenSlow(const Check& check) {
     p.onBeforeInitializers([](CPU::Cpu&) { throw std::runtime_error("the real reason"); });
     p.run();
     check(p.crashed() && !p.closedLate() && p.crashReport().find("the real reason") != std::string::npos, "phone reports: a crash stays a crash when the game is closed while it ends");
+}
+
+// The other way round: its time to close was over, and an error comes after that. The player closed it, so it isn't shown to
+// them as a crash; the log has it.
+void slowThenError(const Check& check) {
+    std::string logged;
+    ProcessConfig c = Game::config("late");
+    c.log = [&](LogLevel, const std::string& m) { logged += m + "\n"; };
+    Process p(std::move(c));
+    p.setLifecycleHandler([](Process::Lifecycle) {});
+    p.onBeforeInitializers([&](CPU::Cpu&) {
+        p.requestGracefulStop(0.05);
+        until([&] { return p.closedLate() && p.stopping(); });
+        throw std::runtime_error("much later");
+    });
+    p.run();
+    check(p.closedLate() && p.crashReport().find("much later") == std::string::npos && logged.find("HydrogenVM error: much later") != std::string::npos,
+          "phone reports: an error after the time to close was over is in the log, and no crash for the player");
 }
 
 // "error loading the texture" is all that a game says.
@@ -232,7 +276,9 @@ void missingPictures(const Check& check) {
 int runPhoneReportTests(const Check& check) {
     stalls(check);
     withoutMemory(check);
+    withoutMemoryForTheLog(check);
     crashThenSlow(check);
+    slowThenError(check);
     missingPictures(check);
     semaphores(check);
     screens(check);

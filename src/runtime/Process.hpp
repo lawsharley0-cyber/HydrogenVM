@@ -697,6 +697,8 @@ private:
     void threadMain(GuestThread* t, uint32_t fn, uint32_t arg);
     void joinHostThreads(bool includeRunning);
     void finishCrash(const CPU::Cpu& c, CPU::Exit e);
+    /// `c`: the registers when it happened.
+    std::string describeCrash(const CPU::Cpu& c, CPU::Exit why);
 
     ProcessConfig cfg_;
     Loader::PhoneLanguage phoneLanguage_;

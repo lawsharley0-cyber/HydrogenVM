@@ -153,13 +153,13 @@ bool NumberFinder::everywhere(Ctx& x, const Range& range) {
         at = mem.nextWritable(at, 256u << 10, [&](uint32_t addr, const uint8_t* bytes, uint32_t size, GuestArena::After after) {
             // A pair of words may begin here and end in what follows.
             const uint32_t words = size / 4, wides = after == GuestArena::After::Bytes ? words : words - 1;
-            if (i64 && after == GuestArena::After::Zeros) {   // the upper half of a small one was never written
+            if (i32) look<uint32_t>(bytes, addr, words, 4, among(*i32), hits_[kInt32]);
+            if (i64) look<uint64_t>(bytes, addr, wides, 4, among(*i64), hits_[kInt64]);
+            if (i64 && after == GuestArena::After::Zeros) {   // the upper half of a small one was never written. The last place, so it comes last
                 uint32_t last[2] = {};
                 std::memcpy(last, bytes + size - 4, 4);
                 look<uint64_t>(reinterpret_cast<const uint8_t*>(last), addr + size - 4, 1, 4, among(*i64), hits_[kInt64]);
             }
-            if (i32) look<uint32_t>(bytes, addr, words, 4, among(*i32), hits_[kInt32]);
-            if (i64) look<uint64_t>(bytes, addr, wides, 4, among(*i64), hits_[kInt64]);
             if (onFloat) look<float>(bytes, addr, words, 4, wantedFloat, hits_[kFloat]);
             look<double>(bytes, addr, wides, 4, wantedDouble, hits_[kDouble]);
             if (on16) look<uint16_t>(bytes, addr, size / 2, 2, among(*i16), hits_[kInt16]);

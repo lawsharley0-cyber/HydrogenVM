@@ -139,6 +139,8 @@ struct Enhancement: Codable, Equatable, Sendable {
         if canFill, !before.fills { extras.append(.fuller) }
         if setup.scale == 1, !setup.sharp, extras.isEmpty { ending = .best }
     }
+    /// One that is over, and went well.
+    private init(finished setup: Setup, before: Setup) { (self.setup, self.before, known, ending) = (setup, before, nil, .best) }
 
     var isTrying: Bool { ending == nil }
     var question: Question? {
@@ -337,8 +339,9 @@ extension Enhancement {
     }
 
     /// The first version (December 2026) turned the full screen on without asking, and it left slow games with nine times as
-    /// much to draw. What it had not finished well goes back to what the player had, and `restore` gets that. Not where the
-    /// player has moved a switch since: then it is as they want it. `now`: the settings as they are.
+    /// much to draw. What it had not finished well goes back to what the player had, and `restore` gets that. What it had
+    /// stays, and so does "Undo". Not where the player has moved a switch since: then it is as they want it. `now`: the
+    /// settings as they are.
     static func takeBackFirstVersion(defaults: UserDefaults = .standard, now: (_ bundleID: String) -> Setup, restore: (_ before: Setup, _ bundleID: String) -> Void) {
         struct First: Decodable {
             struct Setup: Decodable { let scale: Int, fills: Bool, sharp: Bool }
@@ -347,13 +350,15 @@ extension Enhancement {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
             let current: Enhancement? = read(key, defaults)
             guard current == nil else { continue }
+            var kept: Enhancement?
             // Last of all: if the app is closed in the middle, the next start does it again.
-            defer { defaults.removeObject(forKey: key) }
-            guard let first: First = read(key, defaults), first.ending != .best else { continue }
+            defer { write(kept, key, defaults) }
+            guard let first: First = read(key, defaults) else { continue }
             let id = String(key.dropFirst(prefix.count)), now = now(id)
             guard now.scale == first.setup.scale, now.fills == first.setup.fills, now.sharp == first.setup.sharp else { continue }
             // It knew nothing of the frame rate, so that stays.
-            restore(Setup(scale: first.before.scale, fills: first.before.fills, sharp: first.before.sharp, unlocked: now.unlocked), id)
+            let before = Setup(scale: first.before.scale, fills: first.before.fills, sharp: first.before.sharp, unlocked: now.unlocked)
+            if first.ending == .best { kept = Enhancement(finished: now, before: before) } else { restore(before, id) }
         }
     }
 

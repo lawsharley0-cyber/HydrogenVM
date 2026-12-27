@@ -319,12 +319,14 @@ void atTheEndOfWhatIsUsed(const Check& check) {
     Game g("untouched");
     const uint32_t base = 0x00400000, page = 16384, at = base + page - 4;
     g.p.mem().map(base, 4 * page, Memory::kProtRW);
-    g.put<uint32_t>(at, 3000000000u);
+    // And another one in the same page, so that two are to be kept in order.
+    const uint32_t before = at - 1000;
+    for (const uint32_t to : {at, before}) g.put<uint32_t>(to, 3000000000u);
     const auto found = g.find(3e9);
-    g.put<uint32_t>(at, 3000000100u);
+    for (const uint32_t to : {at, before}) g.put<uint32_t>(to, 3000000100u);
     const auto again = g.find(3000000100.0);
     const auto changed = g.change(5e9);
-    check(found.answer != Answer::None && again.answer != Answer::None && changed.answer == Answer::Done && g.get<uint64_t>(at) == 5000000000ull,
+    check(found.places == 2 && again.places == 2 && changed.answer == Answer::Done && g.get<uint64_t>(at) == 5000000000ull && g.get<uint64_t>(before) == 5000000000ull,
           "change a number: one that ends in memory the game never used");
 }
 

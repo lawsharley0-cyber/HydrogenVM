@@ -1835,6 +1835,12 @@ uint32_t Process::startThread(uint32_t fn, uint32_t arg, uint32_t stackSize, boo
     return raw->self;
 }
 
+// What is told about a crash needs memory, and that may be what the game ran out of. So each part is for itself: one that fails
+// takes nothing else with it, nor the app.
+template <class Part> static void attempt(Part&& part) {
+    try { part(); } catch (...) {}
+}
+
 void Process::threadMain(GuestThread* t, uint32_t fn, uint32_t arg) {
     t_thread = t;
     t_processIdentity = identity_;
@@ -1850,9 +1856,9 @@ void Process::threadMain(GuestThread* t, uint32_t fn, uint32_t arg) {
             std::lock_guard<std::mutex> lk(exitMu_);
             if (!crashed_) {
                 crashed_ = true;
-                crashReport_ = std::string("HydrogenVM error: ") + e.what();
-                captureCrash(t->cpu, "hle-exception", e.what());
-                log(LogLevel::Error, crashReport_);
+                attempt([&] { crashReport_ = std::string("HydrogenVM error: ") + e.what(); });
+                attempt([&] { captureCrash(t->cpu, "hle-exception", e.what()); });
+                attempt([&] { log(LogLevel::Error, crashReport_); });
                 engine_->requestStop();
             }
         }
@@ -2167,10 +2173,15 @@ int Process::run() {
             try { flushGuestStdio(*this); } catch (...) {}
             std::lock_guard<std::mutex> lk(exitMu_);   // the watchdog of closing the game may be about to write its own report
             crashed_ = true;
-            if (crashReport_.empty()) crashReport_ = std::string("HydrogenVM error: ") + e.what();   // else its own report came first, and got stuck
-            // Without memory the rest may fail too. The game's settings are still to be written then, and its memory given back.
-            try { captureCrash(c, "hle-exception", e.what()); } catch (...) {}
-            try { log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")"); } catch (...) {}
+            // The game's settings are still to be written after this, and its memory given back.
+            attempt([&] {
+                const std::string report = std::string("HydrogenVM error: ") + e.what();
+                // Its own report may have come first, or the watchdog's: the player closed the game, which is no crash to them.
+                if (crashReport_.empty()) crashReport_ = report;
+                else log(LogLevel::Error, report);
+            });
+            attempt([&] { captureCrash(c, "hle-exception", e.what()); });
+            attempt([&] { log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")"); });
         }
     }
     // However it ended: a save that the game wrote and didn't close yet is a save all the same.
@@ -2281,16 +2292,28 @@ void Process::finishCrash(const CPU::Cpu& c, CPU::Exit e) {
         return;
     }
     crashed_ = true;
-    // The rest needs memory, and that may be what the game ran out of: then at least this much is known.
-    if (e == CPU::Exit::HostError || (CPU::Engine::lastFault().valid && CPU::Engine::lastFault().exit == CPU::Exit::HostError)) {
-        crashReport_ = "Stopped: " + CPU::Engine::lastHostError();
-        log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")");
-    }
     const CPU::FaultSnapshot& f = CPU::Engine::lastFault();
-    uint32_t r[16];
-    if (f.valid) std::memcpy(r, f.r, sizeof r); else std::memcpy(r, c.r, sizeof r);
+    CPU::Cpu at;
+    std::memcpy(at.r, f.valid ? f.r : c.r, sizeof at.r);
+    at.thumb = f.valid ? f.thumb : c.thumb;
+    at.exit_info = f.valid ? f.info : c.exit_info;
     const CPU::Exit why = f.valid ? f.exit : e;
-    const uint32_t info = f.valid ? f.info : c.exit_info;
+    // First what is known in any case.
+    if (why == CPU::Exit::HostError) {
+        attempt([&] {
+            crashReport_ = "Stopped: " + CPU::Engine::lastHostError();
+            log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")");
+        });
+    }
+    attempt([&] { crashReport_ = describeCrash(at, why); });
+    attempt([&] { captureCrash(at, std::to_string(int(why)), why == CPU::Exit::HostError ? CPU::Engine::lastHostError() : ""); });
+    attempt([&] { log(LogLevel::Error, crashReport_); });
+    engine_->requestStop();
+}
+
+std::string Process::describeCrash(const CPU::Cpu& c, CPU::Exit why) {
+    const uint32_t* const r = c.r;
+    const uint32_t info = c.exit_info;
     std::string head;
     char buf[256];
     switch (why) {
@@ -2302,9 +2325,8 @@ void Process::finishCrash(const CPU::Cpu& c, CPU::Exit e) {
             else if (info < 0x1000) head += " (NULL pointer)";
             break;
         case CPU::Exit::Undefined: {
-            const uint32_t insn = (f.valid ? f.thumb : c.thumb) ? (uint32_t(mem_->read<uint16_t>(r[15])) << 16 | mem_->read<uint16_t>(r[15] + 2))
-                                                                : mem_->read<uint32_t>(r[15]);
-            if ((f.valid ? f.thumb : c.thumb) ? (insn >> 16) == 0xdefe : insn == 0xe7ffdefe)   // __builtin_trap: not an emulator gap
+            const uint32_t insn = c.thumb ? (uint32_t(mem_->read<uint16_t>(r[15])) << 16 | mem_->read<uint16_t>(r[15] + 2)) : mem_->read<uint32_t>(r[15]);
+            if (c.thumb ? (insn >> 16) == 0xdefe : insn == 0xe7ffdefe)   // __builtin_trap: not an emulator gap
                 std::snprintf(buf, sizeof buf, "Crash: the app stopped itself (trap 0x%08x) at %s", insn, describeAddress(r[15]).c_str());
             else
                 std::snprintf(buf, sizeof buf, "Crash: unsupported instruction 0x%08x at %s", insn, describeAddress(r[15]).c_str());
@@ -2325,15 +2347,10 @@ void Process::finishCrash(const CPU::Cpu& c, CPU::Exit e) {
         rep += buf;
     }
     CPU::Cpu tmp;
-    std::memcpy(tmp.r, r, sizeof r);
+    std::memcpy(tmp.r, r, sizeof tmp.r);
     rep += "  backtrace:\n" + backtrace(tmp);
-    rep += crashClues(why, insn32At(r[15], f.valid ? f.thumb : c.thumb), f.valid ? f.thumb : c.thumb);
-    crashReport_ = rep;
-    CPU::Cpu snapshot;
-    std::memcpy(snapshot.r, r, sizeof r);
-    captureCrash(snapshot, std::to_string(int(why)), why == CPU::Exit::HostError ? CPU::Engine::lastHostError() : "");
-    log(LogLevel::Error, rep);
-    engine_->requestStop();
+    rep += crashClues(why, insn32At(r[15], c.thumb), c.thumb);
+    return rep;
 }
 
 namespace {

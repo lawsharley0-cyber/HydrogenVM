@@ -234,6 +234,11 @@ void afterCopies(const Check& check) {
     g.gl("_glBindFramebuffer", {0x8CA8, 7});
     g.gl("_glCopyTexImage2D", {0x0DE1, 0, 0x1908, 1, 2, 4, 5, 0});
     check(chip.copied == Area{3, 6, 12, 15}, "larger picture: also the other way round");
+    // A driver without this call leaves the texture alone, and so it is still as large.
+    g.gl("_glBindTexture", {0x0DE1, 5});
+    g.gl("_glTexStorage2DEXT", {0x0DE1, 1, 0x8058, 64, 64});
+    g.gl("_glTexSubImage2D", {0x0DE1, 0, 10, 20, 2, 2, 0x1908, 0x1401, own});
+    check(chip.handedTo == Size{30, 60} && chip.handedSize == Size{6, 6}, "larger picture: a call that this driver doesn't have changes no texture");
     // Its number is given to another texture.
     const uint32_t name = g.p.heap().allocZeroed(4);
     g.p.mem().write<uint32_t>(name, 5);
@@ -265,7 +270,7 @@ void enough(const Check& check) {
 // Fast forward: what the display has no time for isn't drawn either, and what it shows is always all there.
 void leftOut(const Check& check) {
     struct Played { int frames = 0, drawn = 0, elsewhere = 0, shown = 0; bool whole = true; };
-    enum class Kind { Plain, ReadsScreen, NeverClears, Slow, Keeps, Masked, Attaches, Touched };
+    enum class Kind { Plain, ReadsScreen, ReadsBeside, NeverClears, Slow, Keeps, Masked, Attaches, Touched };
     const auto plays = [](double speed, Kind kind) {
         Game g(1206);
         g.gl("_glBindRenderbuffer", {0x8D41, 1});
@@ -295,6 +300,11 @@ void leftOut(const Check& check) {
             }
             for (int i = 0; i < 10; ++i) g.gl("_glDrawArrays", {4, 0, 3});
             if (kind == Kind::ReadsScreen) g.gl("_glReadPixels", {0, 0, 1, 1, 0x1908, 0x1401, pixel});
+            if (kind == Kind::ReadsBeside) {   // the screen is read while something else is to be drawn
+                g.gl("_glBindFramebuffer", {0x8CA9, 8});
+                g.gl("_glReadPixels", {0, 0, 1, 1, 0x1908, 0x1401, pixel});
+                g.gl("_glBindFramebuffer", {0x8CA9, 7});
+            }
             if (kind == Kind::Slow) std::this_thread::sleep_for(std::chrono::milliseconds(16));
             uint32_t layer = 0; int w = 0, h = 0; std::vector<uint8_t> rgba; bool direct = false;
             r.whole &= HostGL::presentRenderbuffer(g.p, g.context, layer, w, h, rgba, direct) && direct;
@@ -312,6 +322,8 @@ void leftOut(const Check& check) {
     const Played plain = plays(1, Kind::Plain), slow = plays(4, Kind::Slow);
     check(plain.whole && plain.drawn == plain.frames * 10 && slow.whole && slow.drawn == slow.frames * 10 && slow.shown >= slow.frames - 1,
           "fast forward: at the game's own speed, or when it is slow, nothing is left out");
+    const Played beside = plays(4, Kind::ReadsBeside);
+    check(beside.whole && beside.drawn == beside.frames * 10, "fast forward: so does one that reads the screen while it draws into something else");
     const Played reads = plays(4, Kind::ReadsScreen), never = plays(4, Kind::NeverClears);
     check(reads.whole && reads.drawn == reads.frames * 10 && never.whole && never.drawn == never.frames * 10,
           "fast forward: a game that looks at its own screen, or adds to it, gets every picture");

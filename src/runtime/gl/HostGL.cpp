@@ -819,7 +819,9 @@ void hg_glDeleteTextures(Ctx& x, int32_t n, GuestPtr names) {
     hg_glDeleteTexturesGenerated(x, n, names);
 }
 void hg_glTexStorage2DEXT(Ctx& x, uint32_t target, int32_t levels, uint32_t internalFormat, int32_t w, int32_t h) {
-    if (HostContext* hc = hgCurrent(x); hc && resolutionFactor(x.proc) > 1 && target == 0x0DE1) forgetTexture(x.proc, hc, uint32_t(hgGetInt(hc, 0x8069)));
+    HostContext* hc = hgCurrent(x);
+    // Where the driver doesn't know this call, the texture stays what it was.
+    if (hc && hc->fn.glTexStorage2DEXT && resolutionFactor(x.proc) > 1 && target == 0x0DE1) forgetTexture(x.proc, hc, uint32_t(hgGetInt(hc, 0x8069)));
     hg_glTexStorage2DEXTGenerated(x, target, levels, internalFormat, w, h);
 }
 // Fast forward runs more frames than a display shows. One that would be ready before the display wants the next is run by the
@@ -827,14 +829,16 @@ void hg_glTexStorage2DEXT(Ctx& x, uint32_t target, int32_t levels, uint32_t inte
 // game's glClear, after which nothing of the picture before is needed, and it ends with the present.
 constexpr int64_t kDisplayNs = 15'000'000;
 int64_t phoneNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-// The renderbuffer that the bound framebuffer draws into, 0 for a texture.
-uint32_t boundColorBuffer(HostContext* hc) {
+// The renderbuffer that the bound framebuffer draws into, 0 for a texture. `reading`: that a game reads from, which may be another.
+uint32_t boundColorBuffer(HostContext* hc, bool reading = false) {
     const auto attachmentParam = hc->fn.glGetFramebufferAttachmentParameteriv ? hc->fn.glGetFramebufferAttachmentParameteriv : hc->fn.glGetFramebufferAttachmentParameterivOES;
-    if (!hc->boundFbo || !attachmentParam) return 0;
+    const bool other = reading && hc->readsOtherFbo;
+    if (!attachmentParam || !(other ? uint32_t(hgGetInt(hc, kReadFramebufferBinding)) : hc->boundFbo)) return 0;
     GuestErrorScope quiet(hc);
+    const uint32_t target = other ? kReadFramebuffer : kFramebuffer;
     int32_t type = 0, name = 0;
-    attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &type);
-    if (uint32_t(type) == kRenderbuffer) attachmentParam(kFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &name);
+    attachmentParam(target, kColorAttachment0, kFbAttachmentObjectType, &type);
+    if (uint32_t(type) == kRenderbuffer) attachmentParam(target, kColorAttachment0, kFbAttachmentObjectName, &name);
     return uint32_t(name);
 }
 // Whether a clear leaves nothing of the picture before: not only a part of it, and every colour.
@@ -872,7 +876,7 @@ void beginsPicture(Process& p, HostContext* hc) {
 // A copy of the screen for a pause page, or which thing is under the finger by its color. The first time, a picture that is
 // being left out is the one before it, which is all there and at most as old as a display's turn. Then none is left out.
 void readsPicture(HostContext* hc) {
-    if (!hc || hc->readsScreen || !boundColorBuffer(hc)) return;
+    if (!hc || hc->readsScreen || !boundColorBuffer(hc, true)) return;
     hc->readsScreen = true;
     hc->leavesOutFbo = 0;
 }
