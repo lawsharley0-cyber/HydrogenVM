@@ -381,6 +381,7 @@ void Mixer::render(float* left, float* right, size_t frames) {
     if (musicHeard) stats_.musicFrames += frames;
     if (effectHeard) stats_.effectFrames += frames;
     stats_.peak = std::max(stats_.peak, callPeak);
+    effect_.process(left, right, frames, float(kRate));
     // Summed voices can exceed full scale (two loud tracks, or a voice with gain above 1). Clamping
     // that flattens every crest, which is harsh crackle on a speaker. Instead a peak limiter scales
     // the bus: it reacts at once to a peak over the ceiling (so no sample gets past it) and lets go

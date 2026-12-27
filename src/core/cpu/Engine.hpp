@@ -8,16 +8,20 @@
 #pragma once
 #include "BlockCache.hpp"
 #include "Cpu.hpp"
+#include "StoreForms.hpp"
 #include "../memory/GuestArena.hpp"
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Hydrogen::CPU {
@@ -44,6 +48,8 @@ struct FaultSnapshot {
     Exit exit = Exit::None;
     uint32_t info = 0;
 };
+
+class BlockBuilder;
 
 class Engine {
 public:
@@ -176,6 +182,29 @@ public:
     // Runs the hook now if this Cpu has something pending (from a host wait). May throw GuestFault.
     void runSafepoint(Cpu& c) { if (safepointHook_ && c.async_pending.load(std::memory_order_acquire)) safepointHook_(c); }
 
+    // "Rule hunter": what in the game's program changes a number. While something is watched, every instruction that may
+    // store is followed by a look at it. A site is one instruction whose stores are told, before and after.
+    struct Watched { uint32_t addr = 0; uint8_t size = 4; };
+    static constexpr size_t kMostWatched = 16;
+    class StoreListener {
+    public:
+        virtual ~StoreListener() = default;
+        // `pc` is the instruction, | 1 for Thumb. 0: it was no instruction of the game, but one of our functions.
+        virtual void watchedChanged(Cpu& c, uint32_t pc, size_t which, uint64_t before, uint64_t after) = 0;
+        // Returns what should stand there in the end.
+        virtual uint64_t stored(Cpu& c, uint32_t site, uint32_t addr, uint8_t size, uint64_t before, uint64_t after) = 0;
+    };
+    // All of these only while no thread runs guest code, as for retireRange(). Sites are addresses, | 1 for Thumb.
+    void listenToStores(StoreListener* listener) { storeListener_ = listener; }
+    void watchStores(const std::vector<Watched>& places);        // none: no more
+    uint64_t storeRuns(uint32_t pc) const;                       // how often one that changed something ran since then
+    void setStoreSites(const std::vector<uint32_t>& sites);
+    std::optional<StoreForm> storeAt(uint32_t site) const;       // nothing: that one can't be a site
+    // From IR handlers.
+    void storeMayHaveChanged(Cpu& c, uint32_t pc);
+    void beforeSite(Cpu& c, const Op* op);
+    void afterSite(Cpu& c);
+
     // Called from IR handlers.
     const Op* enterBlock(Cpu* c, uint32_t key);
     void      callHle(Cpu* c, uint32_t index);
@@ -219,6 +248,10 @@ private:
     std::unique_ptr<Block> decodeBlock(uint32_t key);
     void decodeArmBlock(Block& b, uint32_t pc);
     void decodeThumbBlock(Block& b, uint32_t pc);
+    bool beforeStore(BlockBuilder& bb, uint32_t pc, bool thumb, uint32_t insn, uint32_t cond);   // true: a site
+    void afterStore(BlockBuilder& bb, uint32_t pc, bool thumb, uint32_t insn, bool isSite);
+    bool hasStores(uint32_t key, uint32_t end) const;
+    std::unique_ptr<Block> retire(std::unique_ptr<Block> b);
 
     static constexpr size_t kMaxHle = Memory::GuestArena::kHleSize / 4;
 
@@ -229,6 +262,13 @@ private:
     std::vector<std::unique_ptr<Block>> retired_;   // retireRange: kept, links may reach them
     std::unordered_map<uint32_t, std::vector<uint32_t>> pageBlocks_;   // 4 KB page -> keys of blocks over it
     std::unordered_map<uint32_t, EntryObserver> entryObservers_;
+    StoreListener* storeListener_ = nullptr;
+    std::vector<Watched> watched_;       // these change only while nobody runs guest code
+    std::array<std::atomic<uint64_t>, kMostWatched> watchedLast_{};
+    std::unordered_set<uint32_t> storeSites_;
+    bool storesTold_ = false;            // the blocks have looks after their stores. They stay when nothing is watched any more
+    struct StoreRuns { std::atomic<uint32_t> pc{0}; std::atomic<uint32_t> n{0}; };
+    std::array<StoreRuns, 256> storeRuns_;
     SvcHandler svcHandler_;
     SafepointHook safepointHook_;
     std::atomic<uint64_t> gen_{0};       // bumped by flushCache; invalidates per-Cpu caches

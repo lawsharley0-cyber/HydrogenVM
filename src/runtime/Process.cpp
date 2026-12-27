@@ -1,5 +1,6 @@
 #include "Process.hpp"
 #include "runtime/NumberFinder.hpp"
+#include "NumberRules.hpp"
 #include <unordered_set>
 #include "Rest.hpp"
 #include "MemoryDiagnostics.hpp"
@@ -8,6 +9,8 @@
 #include "libc/Unwind.hpp"
 #include "runtime/objc/ObjC.hpp"
 #include "runtime/gl/HostGL.hpp"
+#include "runtime/gl/PictureCatcher.hpp"
+#include "runtime/gl/ScreenEffect.hpp"
 #include <cerrno>
 #include <cstring>
 #include <cctype>
@@ -158,6 +161,9 @@ uint8_t* hostSpan(Ctx& x, uint32_t p, uint64_t n) {
 
 Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProcessIdentity.fetch_add(1)), mixer_(std::make_shared<Audio::Mixer>()) {
     numbers_ = std::make_unique<NumberFinder>(*this);
+    rules_ = std::make_unique<NumberRules>(*this);
+    pictures_ = std::make_unique<PictureCatcher>(*this);
+    effects_ = std::make_unique<ScreenEffects>(*this);
     if (const char* enabled = std::getenv("HVM_THREAD_LIVENESS"); enabled && std::strcmp(enabled, "1") == 0)
         cfg_.threadLiveness = true;
     if (const char* gl = std::getenv("HVM_GUEST_LIBS"); gl && std::strcmp(gl, "1") == 0)
@@ -2135,6 +2141,8 @@ int Process::run() {
     CPU::Cpu& c = mainThread_->cpu;
     CPU::Engine::lastFault() = {};
     try {
+        rules_->begin();   // the player's own rules for this game
+        pictures_->reload();
         // dyld order: libSystem/libobjc setup (+load), dependent dylib initializers in dependency order, then the image's initializers.
         for (auto& h : preInitHooks_) h(c);
         if (isAndroid()) {

@@ -574,6 +574,19 @@ double NumberFinder::valueOf(Ctx& x, const Found& f, bool& lost, bool toPutBack)
     return std::max_element(votes.begin(), votes.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
 }
 
+NumberFinder::Spots NumberFinder::spots(int id) {
+    Ctx x{p_, p_.currentThread().cpu, p_.mem()};
+    std::lock_guard lk(mu_);
+    Spots all;
+    const Found* f = id ? byId(id) : nullptr;
+    if (id && !f) return all;
+    for (const Place& at : f ? f->places : few_) {
+        if (!isThere(x, at)) continue;
+        if (at.kind == kObject || at.kind == kStore || at.kind == kHiddenInt || at.kind == kHiddenFloat) { ++all.others; continue; }
+        all.at.push_back({at.addr, uint8_t(widthOf(at.kind)), at.kind == kFloat || at.kind == kDouble, f ? f->scale : scale_});
+    }
+    return all;
+}
 void NumberFinder::settleNone(Found& f) {
     f.back = 0;
     for (Place& at : f.places) at.isSettled = false;

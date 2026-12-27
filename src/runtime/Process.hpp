@@ -1,6 +1,7 @@
 // HydrogenVM — one emulated iOS process: guest memory, CPU engine, loaded
 // image, host-implemented system libraries, guest threads, logging.
 #pragma once
+#include "NumberRule.hpp"
 #include "runtime/Session.hpp"
 #include <deque>
 #include "Abi.hpp"
@@ -39,6 +40,9 @@ enum class LogLevel { Debug, Info, Warning, Error, GuestStdout, GuestStderr };
 
 namespace HostGL { class Platform; }
 class NumberFinder;
+class NumberRules;
+class PictureCatcher;
+class ScreenEffects;
 struct TlsBridge;
 struct HttpClient;
 
@@ -108,6 +112,8 @@ struct ProcessConfig {
     bool phoneMode = false;
     size_t hostPageSize = 0;             // 0: the host's own; 16384 to act like an iPhone
     uint64_t memoryBudgetBytes = 0;      // 0: none
+    std::string pictureSwaps;              // the folder with the pictures that the player wants (runtime/gl/PictureCatcher.hpp)
+    std::vector<NumberRule> numberRules;   // the player's rules for this game (runtime/NumberRules.hpp)
     bool internetAccess = false;      // per-game opt-in (player's "Allow internet" switch): real TCP/UDP and DNS
     // With internetAccess: guest TCP to port 443 goes through this (old game TLS in, modern TLS out).
     std::shared_ptr<TlsBridge> tlsBridge;
@@ -656,6 +662,9 @@ public:
     void noteShown() { if (governor_.wanted() > 1) noteFrame(false); if (numbersHeld.load(std::memory_order_relaxed)) keepNumbers(); }   // the game showed a picture
     // "Change a number": coins, lives, whatever the player sees (runtime/NumberFinder.hpp).
     NumberFinder& numbers() { return *numbers_; }
+    ScreenEffects& effects() { return *effects_; }     // over the finished picture (runtime/gl/ScreenEffect.hpp)
+    PictureCatcher& pictures() { return *pictures_; }   // "Catch pictures" (runtime/gl/PictureCatcher.hpp)
+    NumberRules& rules() { return *rules_; }   // "Rule hunter" (runtime/NumberRules.hpp)
     std::atomic<bool> numbersHeld{false};   // one of them has to stay what it is
     // The processor time used so far, for clock(). Games measure their frames with it, so it goes by the speed too.
     uint64_t processorMicros();
@@ -818,6 +827,9 @@ private:
     void countProcessorTime();
     SpeedGovernor governor_;
     std::unique_ptr<NumberFinder> numbers_;
+    std::unique_ptr<NumberRules> rules_;
+    std::unique_ptr<PictureCatcher> pictures_;
+    std::unique_ptr<ScreenEffects> effects_;
     void keepNumbers();
     std::mutex speedMu_;
     bool speedUsed_ = false;                        // these three are guarded by speedMu_

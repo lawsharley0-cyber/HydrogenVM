@@ -93,6 +93,11 @@ public:
     void keep();
     bool used() const { return used_.load(); }   // the player changed something in this run
 
+    // Where a number is, for NumberRules: `id` as in list(), or 0 for what the search is left with. Only from whilePaused().
+    struct Spot { uint32_t addr = 0; uint8_t size = 4; bool fraction = false; double scale = 1; };
+    struct Spots { std::vector<Spot> at; size_t others = 0; };   // others: in the game's lists or hidden by it, and so in no fixed place
+    Spots spots(int id);
+
     // The largest number of addresses that a search keeps. They take 36 MB.
     static constexpr size_t kMostHits = 6'000'000;
     static constexpr size_t kFewPlaces = 1000;   // change() does no more at once

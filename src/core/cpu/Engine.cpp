@@ -22,6 +22,9 @@ const Op* hvmEnterBlock(Cpu* c, uint32_t key) { return c->engine->enterBlock(c, 
 void   hvmCallHle(Cpu* c, uint32_t index)  { c->engine->callHle(c, index); }
 bool   hvmFastHle(Cpu* c, uint32_t index)  { return c->engine->tryFastHle(*c, index); }
 void   hvmObserveEntry(Cpu* c, uint32_t address) { c->engine->notifyEntry(*c, address); }
+void   hvmStoreWatched(Cpu* c, uint32_t pc) { c->engine->storeMayHaveChanged(*c, pc); }
+void   hvmBeforeSite(Cpu* c, const Op* op) { c->engine->beforeSite(*c, op); }
+void   hvmAfterSite(Cpu* c) { c->engine->afterSite(*c); }
 
 #ifdef HVM_PROFILE_PAIRS
 }  // namespace Hydrogen::CPU
@@ -489,6 +492,7 @@ void Engine::callHle(Cpu* c, uint32_t index) {
         c->exit_info = index;
         t_hostError = hle_[index].name + ": " + e.what();
     }
+    if (__builtin_expect(!watched_.empty(), 0)) storeMayHaveChanged(*c, 0);
     if (__builtin_expect(c->async_pending.load(std::memory_order_acquire) != 0, 0) && c->exit == Exit::None) {
         try {
             runSafepoint(*c);
@@ -536,6 +540,7 @@ size_t Engine::loadBlockCache(const std::string& path) {
 size_t Engine::saveBlockCache(const std::string& path) {
     std::vector<const Block*> snapshot;
     std::lock_guard<std::mutex> lk(mu_);
+    if (storesTold_) return 0;   // blocks with looks at their stores can't be kept: the file stays as it was
     snapshot.reserve(blocks_.size());
     for (const auto& [k, b] : blocks_) {
         const uint32_t pc = k & ~1u;
@@ -560,7 +565,10 @@ Block* Engine::lookupOrDecode(uint32_t key) {
     const uint32_t pc = key & ~1u;
     if (!isHleAddress(pc) && !entryObservers_.count(pc)) {
         auto dit = diskCache_.find(key);
-        if (dit != diskCache_.end()) {
+        const auto rebuilt = [&](const CachedBlock& one) {   // with a look after its stores, or at one of them
+            return (storesTold_ && hasStores(key, one.end)) || std::any_of(storeSites_.begin(), storeSites_.end(), [&](uint32_t at) { return (at & ~1u) >= pc && (at & ~1u) < one.end; });
+        };
+        if (dit != diskCache_.end() && !rebuilt(dit->second)) {
             b = materializeCachedBlock(dit->second, mem_);
             diskCache_.erase(dit);
             if (b) {
@@ -726,6 +734,13 @@ bool Engine::hasBlocksIn(uint32_t addr, uint32_t size) {
     return false;
 }
 
+std::unique_ptr<Block> Engine::retire(std::unique_ptr<Block> b) {
+    Op& o = b->ops[0];   // links may still reach it
+    o.fn = &H_Stale;
+    o.imm = b->key;
+    b->valid = false;
+    return b;
+}
 void Engine::retireRange(uint32_t addr, uint32_t size) {
     if (!size) return;
     std::lock_guard<std::mutex> lk(mu_);
@@ -744,13 +759,8 @@ void Engine::retireRange(uint32_t addr, uint32_t size) {
             if (it == blocks_.end()) { keys[i] = keys.back(); keys.pop_back(); continue; }   // already gone
             const uint64_t bl = it->first & ~1u, bh = it->second->end;
             if (bl < hi && bh > lo) {
-                std::unique_ptr<Block> b = std::move(it->second);
+                retired_.push_back(retire(std::move(it->second)));
                 blocks_.erase(it);
-                Op& o = b->ops[0];
-                o.fn = &H_Stale;
-                o.imm = b->key;
-                b->valid = false;
-                retired_.push_back(std::move(b));   // links may still reach it
                 keys[i] = keys.back();
                 keys.pop_back();
                 continue;
@@ -799,6 +809,116 @@ std::unique_ptr<Block> Engine::decodeBlock(uint32_t key) {
     return b;
 }
 
+// ---------------------------------------------------------- who changes a number ---
+
+bool Engine::beforeStore(BlockBuilder& bb, uint32_t pc, bool thumb, uint32_t insn, uint32_t cond) {
+    if (storeSites_.empty() || !storeSites_.count(pc | uint32_t(thumb))) return false;
+    const auto f = storeForm(thumb, insn, cond);
+    if (!f) return false;
+    OpMeta reads;
+    if (f->cond < 14) reads.reads = condReads(f->cond);
+    bb.emit(&H_BeforeSite, f->rn, f->rm, f->shiftType << 5 | f->shift, f->cond, f->imm, pc | uint32_t(thumb), reads)
+        .link = reinterpret_cast<const Op*>(uintptr_t(f->size | (f->minus ? 0x100 : 0) | (f->post ? 0x200 : 0)));
+    return true;
+}
+void Engine::afterStore(BlockBuilder& bb, uint32_t pc, bool thumb, uint32_t insn, bool isSite) {
+    if (isSite) bb.emit(&H_AfterSite);
+    if (storesTold_ && mayStore(thumb, insn)) bb.emit(watched_.empty() ? &H_StoreQuiet : &H_StoreWatched, 0, 0, 0, 0, pc | uint32_t(thumb));
+}
+bool Engine::hasStores(uint32_t key, uint32_t end) const {
+    const bool thumb = key & 1;
+    for (uint32_t pc = key & ~1u; pc < end;) {
+        if (!mem_.isMapped(pc)) return false;
+        const uint16_t half = mem_.read<uint16_t>(pc);
+        const bool wide = !thumb || thumbIs32(half);
+        const uint16_t next = wide && mem_.isMapped(pc + 2) ? mem_.read<uint16_t>(pc + 2) : uint16_t(0);
+        if (mayStore(thumb, thumb ? uint32_t(half) << 16 | next : uint32_t(next) << 16 | half)) return true;
+        pc += wide ? 4 : 2;
+    }
+    return false;
+}
+void Engine::watchStores(const std::vector<Watched>& places) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const bool was = !watched_.empty();
+    watched_ = places;
+    if (watched_.size() > kMostWatched) watched_.resize(kMostWatched);
+    for (size_t i = 0; i < watched_.size(); ++i) {
+        uint64_t v = 0;
+        mem_.copyOut(watched_[i].addr, &v, watched_[i].size, Memory::kProtRead);
+        watchedLast_[i].store(v, std::memory_order_relaxed);
+    }
+    for (auto& one : storeRuns_) { one.pc = 0; one.n = 0; }
+    if (was == !watched_.empty()) return;
+    if (!storesTold_) {   // what is decoded has no looks yet
+        storesTold_ = true;
+        for (auto it = blocks_.begin(); it != blocks_.end();) {
+            if (isHleAddress(it->first & ~1u) || !hasStores(it->first, it->second->end)) { ++it; continue; }
+            retired_.push_back(retire(std::move(it->second)));
+            it = blocks_.erase(it);
+        }
+        return;
+    }
+    const Handler from = was ? &H_StoreWatched : &H_StoreQuiet, to = was ? &H_StoreQuiet : &H_StoreWatched;
+    for (auto& [key, b] : blocks_) for (Op& op : b->ops) if (op.fn == from) op.fn = to;
+}
+uint64_t Engine::storeRuns(uint32_t pc) const {
+    const StoreRuns& one = storeRuns_[pc >> 1 & 255];
+    return one.pc.load() == pc ? one.n.load() : 0;
+}
+void Engine::setStoreSites(const std::vector<uint32_t>& sites) {
+    std::unordered_set<uint32_t> next(sites.begin(), sites.end());
+    std::vector<uint32_t> touched;
+    for (uint32_t at : next) if (!storeSites_.count(at)) touched.push_back(at);
+    for (uint32_t at : storeSites_) if (!next.count(at)) touched.push_back(at);
+    storeSites_ = std::move(next);
+    for (uint32_t at : touched) retireRange(at & ~1u, 2);
+}
+std::optional<StoreForm> Engine::storeAt(uint32_t site) const {
+    const uint32_t pc = site & ~1u;
+    uint16_t half[2] = {};
+    if (!mem_.copyOut(pc, half, 2, Memory::kProtRead)) return std::nullopt;
+    const bool wide = !(site & 1) || thumbIs32(half[0]);
+    if (wide && !mem_.copyOut(pc + 2, half + 1, 2, Memory::kProtRead)) return std::nullopt;
+    return storeForm(site & 1, site & 1 ? uint32_t(half[0]) << 16 | half[1] : uint32_t(half[1]) << 16 | half[0]);
+}
+void Engine::storeMayHaveChanged(Cpu& c, uint32_t pc) {
+    StoreRuns& runs = storeRuns_[pc >> 1 & 255];
+    if (runs.pc.load(std::memory_order_relaxed) == pc) runs.n.fetch_add(1, std::memory_order_relaxed);
+    for (size_t i = 0; i < watched_.size(); ++i) {
+        uint64_t now = 0;
+        if (!mem_.copyOut(watched_[i].addr, &now, watched_[i].size, Memory::kProtRead)) continue;
+        uint64_t last = watchedLast_[i].load(std::memory_order_relaxed);
+        // Two threads may see the same change: only one of them tells it.
+        if (now == last || !watchedLast_[i].compare_exchange_strong(last, now)) continue;
+        uint32_t none = 0;
+        if (pc && runs.pc.compare_exchange_strong(none, pc)) runs.n = 1;
+        if (storeListener_) storeListener_->watchedChanged(c, pc, i, last, now);
+    }
+}
+namespace {
+struct PendingStore { uint32_t site = 0, addr = 0; uint8_t size = 0; uint64_t before = 0; };
+thread_local PendingStore t_store;
+}
+void Engine::beforeSite(Cpu& c, const Op* op) {
+    t_store = {};
+    if (op->d < 14 && !condPasses(op->d, c.nzcv)) return;
+    const auto more = uint32_t(reinterpret_cast<uintptr_t>(op->link));
+    StoreForm f;
+    f.rn = op->a; f.rm = op->b; f.shiftType = op->c >> 5; f.shift = op->c & 31;
+    f.size = uint8_t(more); f.minus = more & 0x100; f.post = more & 0x200; f.imm = op->imm;
+    PendingStore s{op->imm2, storeAddress(f, c.r), f.size, 0};
+    if (mem_.copyOut(s.addr, &s.before, s.size, Memory::kProtRead)) t_store = s;
+}
+void Engine::afterSite(Cpu& c) {
+    const PendingStore s = std::exchange(t_store, {});
+    if (!s.site || !storeListener_) return;
+    uint64_t now = 0;
+    if (!mem_.copyOut(s.addr, &now, s.size, Memory::kProtRead)) return;
+    const uint64_t to = storeListener_->stored(c, s.site, s.addr, s.size, s.before, now);
+    uint32_t fault = 0;
+    if (to != now) mem_.copyInWritable(s.addr, &to, s.size, fault);
+}
+
 void Engine::decodeArmBlock(Block& b, uint32_t pc) {
     BlockBuilder bb(b, pc, false);
     for (;;) {
@@ -809,7 +929,9 @@ void Engine::decodeArmBlock(Block& b, uint32_t pc) {
             return;
         }
         const uint32_t insn = mem_.read<uint32_t>(pc);
+        const bool isSite = beforeStore(bb, pc, false, insn, 14);
         const DecodeResult r = decodeArm(bb, insn);
+        if (r != DecodeResult::End) afterStore(bb, pc, false, insn, isSite);
         pc += 4;
         if (r == DecodeResult::End) { bb.finish(pc, false); return; }
         // A conditional exit (B<c>, BX<c> LR, LDM<c> {..pc}, …) is a side exit:
@@ -853,7 +975,10 @@ void Engine::decodeThumbBlock(Block& b, uint32_t pc) {
             itstate = hw1 & 0xFF;
             r = DecodeResult::Continue;
         } else {
+            const uint32_t insn = uint32_t(hw1) << 16 | hw2;
+            const bool isSite = beforeStore(bb, pc, true, insn, cond);
             r = decodeThumb(bb, hw1, hw2, cond, inIt, len);
+            if (r != DecodeResult::End) afterStore(bb, pc, true, insn, isSite);
             if (inIt) {
                 if ((itstate & 7) == 0) itstate = 0;
                 else itstate = (itstate & 0xE0) | ((itstate << 1) & 0x1F);

@@ -5,6 +5,7 @@
 // visible windows into the framebuffer.
 #include "runtime/Support.hpp"
 #include "UIKit.hpp"
+#include "runtime/gl/ScreenEffect.hpp"
 #include "runtime/gl/HostGL.hpp"
 #include <bit>
 #include <chrono>
@@ -1002,7 +1003,7 @@ void runFrame(Ctx& x, double now) {
         perf.compositeNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - c0).count());
         perf.notePresented();
         x.proc.recordFrameCheckpoint(u.framebuffer.rgba.data(), u.framebuffer.width, u.framebuffer.height);
-        if (x.proc.config().present) x.proc.config().present(u.framebuffer.rgba.data(), u.framebuffer.width, u.framebuffer.height);
+        if (x.proc.config().present) x.proc.config().present(x.proc.effects().over(u.framebuffer.rgba.data(), u.framebuffer.width, u.framebuffer.height), u.framebuffer.width, u.framebuffer.height);
     }
 }
 

@@ -297,6 +297,8 @@ int runPictureTests(const std::function<void(bool, const char*)>& check);
 int runFinishTests(const std::function<void(bool, const char*)>& check);
 int runSpeedTests(const std::function<void(bool, const char*)>& check);
 int runNumberTests(const std::function<void(bool, const char*)>& check);
+int runNumberRuleTests(const std::function<void(bool, const char*)>& check);
+int runPlayEffectTests(const std::function<void(bool, const char*)>& check);
 int runLargerPictureTests(const std::function<void(bool, const char*)>& check);
 int runPhoneReportTests(const std::function<void(bool, const char*)>& check);
 int runArtFileTests(const std::function<void(bool, const char*)>& check);
@@ -15636,6 +15638,8 @@ int runFullSubsystemTests() {
     runFinishTests([&](bool ok, const char* what) { check(ok, what); });
     runSpeedTests([&](bool ok, const char* what) { check(ok, what); });
     runNumberTests([&](bool ok, const char* what) { check(ok, what); });
+    runNumberRuleTests([&](bool ok, const char* what) { check(ok, what); });
+    runPlayEffectTests([&](bool ok, const char* what) { check(ok, what); });
     runLargerPictureTests([&](bool ok, const char* what) { check(ok, what); });
     runPhoneReportTests([&](bool ok, const char* what) { check(ok, what); });
     runArtFileTests([&](bool ok, const char* what) { check(ok, what); });
