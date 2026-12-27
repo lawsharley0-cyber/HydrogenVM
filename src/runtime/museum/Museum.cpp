@@ -125,12 +125,12 @@ std::optional<uint64_t> saysBehind(const Loader::ZipEntry& e, std::span<const ui
 
 // By their place in the list: the entries that can't be changed alone. A change is written where the entry lies, with what it
 // says behind it, and to its line in the list. Where one of these is a part of another entry, or an entry reaches into the
-// list or what comes with it, the other one is damaged by that.
+// list or what comes with it, the other one is damaged by that. The archive's end, which can stand before its list, is nobody's.
 std::vector<bool> shared(const Loader::ZipReader& zip, std::span<const uint8_t> d) {
     struct Room { uint64_t from, to; size_t entry; };
     const auto& entries = zip.entries();
-    std::vector<Room> rooms;
-    std::vector<bool> are(entries.size());
+    std::vector<Room> rooms{{zip.endsAt(), zip.endsUntil(), entries.size()}};
+    std::vector<bool> are(entries.size() + 1);
     uint64_t list = zip.endsAt();
     for (const auto& e : entries) list = std::min(list, e.listedAt);
     for (size_t i = 0; i < entries.size(); ++i) {
@@ -140,7 +140,7 @@ std::vector<bool> shared(const Loader::ZipReader& zip, std::span<const uint8_t> 
         const auto at = startOf(entries[i], d);
         if (!at) continue;
         rooms.push_back({entries[i].localHeaderOffset, *at + entries[i].compressedSize + saysBehind(entries[i], d, *at).value_or(0), i});
-        are[i] = rooms.back().to > list;
+        are[i] = rooms.back().to > list || entries[i].isLong;   // its sizes stand somewhere else
     }
     std::sort(rooms.begin(), rooms.end(), [](const Room& a, const Room& b) { return a.from < b.from; });
     size_t last = 0;   // of those so far, the one that reaches the furthest
@@ -220,7 +220,10 @@ void lookInto(const std::string& path, const std::string& file, bool hasRoom, Lo
         if (isWorth(*m)) look.found.push_back(foundOf(*m, file));
         return;
     }
+    const size_t had = look.found.size();
     carve(d, file, look);
+    // An archive that can't be read says what is in it somewhere, with checks. A change would make that untrue.
+    if (le32(d.data()) == 0x04034B50) for (size_t i = had; i < look.found.size(); ++i) look.found[i].isFixed = true;
 }
 
 // What was unpacked last stays open: a bundle is packed as a whole, and holds many pictures that are shown together.
@@ -319,11 +322,16 @@ std::optional<Says> entrySays(const std::string& path, const Piece& piece) {
     return std::nullopt;
 }
 
+bool isArchive(const std::string& path) {
+    const auto in = open(path, Wrap::None);
+    return in && in->size() >= 4 && le32(in->all().data()) == 0x04034B50;
+}
+
 // `made` in the place of a piece that is a file, or nothing when there is no room for it.
 std::vector<Patch> written(const std::string& path, const Piece& piece, Bytes made) {
     if (made.empty()) return {};
     if (piece.how == Piece::How::File) {
-        if (made.size() > piece.size) return {};
+        if (made.size() > piece.size || isArchive(path)) return {};
         made.resize(size_t(piece.size));   // what follows the end of such a file is not looked at
         return {{piece.at, std::move(made)}};
     }
@@ -377,7 +385,7 @@ void forget() {
 
 std::vector<Patch> asItIs(const std::string& path, const std::string& text) {
     const auto piece = Piece::read(text);
-    if (!piece || piece->wrap != Wrap::None || piece->size > kMostUnpacked) return {};
+    if (!piece || piece->wrap != Wrap::None || piece->size > kMostUnpacked || (piece->how == Piece::How::File && isArchive(path))) return {};
     std::vector<Patch> patches{{piece->at, Bytes(size_t(piece->size))}};
     if (piece->how == Piece::How::Entry) {
         const auto says = entrySays(path, *piece);

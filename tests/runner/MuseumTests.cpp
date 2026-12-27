@@ -525,6 +525,38 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const auto asUsual = Museum::look(folder.path, {"turned.zip"}), overIt = Museum::look(folder.path, {"over.zip"});
         const Found *aOver = named(overIt, "one.png"), *cOver = named(overIt, "six.png");
         check(swaps(named(asUsual, "six.png"), one, flat) && swaps(aOver, one, flat) && cOver && cOver->isFixed && Museum::put(folder.at(*cOver), cOver->piece, flat).empty(), "nor is the archive's end");
+        // The list's first line around that end: its name reaches over it, so that its check and sizes lie just before it, or in it.
+        const auto number = [](Bytes& in, size_t place, uint64_t v, size_t n) { for (size_t i = 0; i < n; ++i) in[place + i] = uint8_t(v >> (8 * i)); };
+        const Bytes single = zip({{"one.png", png, false}});
+        const size_t its = single.size() - 22 - 46 - 7;
+        Bytes around(single.begin(), single.begin() + std::ptrdiff_t(its) + 46);
+        around.resize(around.size() + 30, 'x');
+        std::copy(single.end() - 22, single.end(), around.end() - 26);
+        number(around, its + 28, 30, 2);
+        number(around, around.size() - 26 + 12, 76, 4);
+        number(around, around.size() - 26 + 20, 4, 2);
+        keep("around.zip", around);
+        const auto inIt = Museum::look(folder.path, {"around.zip"});
+        check(inIt.found.size() == 1 && inIt.found[0].isFixed && Museum::put(folder.at(inIt.found[0]), inIt.found[0].piece, flat).empty(), "nor one whose line in the list holds that end");
+        // Sizes that stand in the extra data, as in very large archives.
+        Bytes huge(single.begin(), single.begin() + std::ptrdiff_t(its) + 46 + 7), extra;
+        const uint32_t length = uint32_t(png.size());
+        put(extra, 1, 2); put(extra, 16, 2); put(extra, length, 8); put(extra, length, 8);
+        number(huge, its + 20, ~0u, 4);
+        number(huge, its + 24, ~0u, 4);
+        number(huge, its + 30, extra.size(), 2);
+        add(huge, extra);
+        huge.insert(huge.end(), single.end() - 22, single.end());
+        number(huge, huge.size() - 22 + 12, 46 + 7 + extra.size(), 4);
+        keep("huge.zip", huge);
+        const auto inHuge = Museum::look(folder.path, {"huge.zip"});
+        check(inHuge.found.size() == 1 && inHuge.found[0].width && inHuge.found[0].isFixed && Museum::put(folder.at(inHuge.found[0]), inHuge.found[0].piece, flat).empty(), "nor one whose sizes stand somewhere else");
+        // Its list is damaged, so what is in it is looked for byte by byte. That can be seen, but isn't changed.
+        Bytes torn = single;
+        torn[its] = 0;
+        keep("torn.zip", torn);
+        const auto inTorn = Museum::look(folder.path, {"torn.zip"});
+        check(inTorn.found.size() == 1 && inTorn.found[0].width && inTorn.found[0].isFixed && Museum::put(folder.at(inTorn.found[0]), inTorn.found[0].piece, flat).empty() && Museum::asItIs(folder.at(inTorn.found[0]), inTorn.found[0].piece).empty(), "and an archive that can't be read is only looked at");
     }
     // ---- Archives as others write them, and such as nobody should.
     {
