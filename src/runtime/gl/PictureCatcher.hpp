@@ -62,13 +62,15 @@ public:
 private:
     struct Texture {
         uint32_t context = 0, name = 0;                  // the guest's context that made it
-        int width = 0, height = 0;
+        int width = 0, height = 0;                       // of the picture, which may lie in the corner of a larger texture
+        int fullWidth = 0, fullHeight = 0;               // of the texture
         std::array<uint64_t, 13> level{};                // the content of each, 0: none
         bool changing = false, hasColour = true;
         uint64_t shown = 0;                              // the Swap::stamp that is in it now, 0: the game's own
         bool onScreen = false;
     };
     struct Swap { std::string key; bool premultiplied = false; uint64_t stamp = 0; std::shared_ptr<Pixels> picture; };
+    bool uploads(HostGL::HostContext* hc, uint32_t texture, const Upload& up, int fullWidth, int fullHeight);
     static std::string keyOf(uint64_t id, int width, int height);
     std::shared_ptr<Pixels> pictureOf(Swap& swap);       // under mu_
     void readFolder();                                   // under mu_
@@ -81,7 +83,7 @@ private:
     std::map<uint64_t, Texture> textures_;               // sharegroup << 32 | name
     std::unordered_map<uint64_t, std::shared_ptr<Swap>> swaps_;   // by content, for each size that the game may load
     size_t held_ = 0;                                    // bytes of the pictures that are in memory
-    std::atomic<bool> watching_{false}, rebind_{false};
+    std::atomic<bool> watching_{false}, rebind_{false}, asksHeld_{false};   // framed() does the last two, once
 };
 
 } // namespace Hydrogen::Runtime

@@ -81,7 +81,9 @@ std::string PictureCatcher::keyOf(uint64_t id, int width, int height) {
 
 // ------------------------------------------------------------------ what the game does ---
 
-bool PictureCatcher::uploads(HostContext* hc, uint32_t name, const Upload& up) {
+bool PictureCatcher::uploads(HostContext* hc, uint32_t name, const Upload& up) { return uploads(hc, name, up, up.width, up.height); }
+
+bool PictureCatcher::uploads(HostContext* hc, uint32_t name, const Upload& up, int fullWidth, int fullHeight) {
     if (size_t(up.level) >= std::tuple_size_v<decltype(Texture::level)>) return false;
     std::unique_lock lk(mu_);
     if (textures_.size() >= 20'000) return false;
@@ -89,9 +91,10 @@ bool PictureCatcher::uploads(HostContext* hc, uint32_t name, const Upload& up) {
     const auto level = size_t(up.level);
     if (!up.level) {
         // One that gets a new picture again and again is a film or a drawing of the game's own.
-        if (t.level[0] && up.data && t.width == up.width && t.height == up.height && !t.changing) t.changing = true;
+        if (t.level[0] && up.data && t.fullWidth == fullWidth && t.fullHeight == fullHeight && !t.changing) t.changing = true;
         else if (t.level[0]) t = {};
         t.width = up.width; t.height = up.height;
+        t.fullWidth = fullWidth; t.fullHeight = fullHeight;
         t.hasColour = up.format != 0x1906 && up.format != 0x1909 && up.format != 0x190A;   // letters and shadows have only one
         t.level[0] = 0;
         t.shown = 0;
@@ -120,20 +123,24 @@ bool PictureCatcher::uploads(HostContext* hc, uint32_t name, const Upload& up) {
 }
 
 bool PictureCatcher::uploadsPart(HostContext* hc, uint32_t name, bool whole, const Upload& up) {
+    int fullWidth = 0, fullHeight = 0;
     {
         std::lock_guard lk(mu_);
         const auto it = textures_.find(uint64_t(hc->guestSharegroup) << 32 | name);
         if (it == textures_.end()) return false;
         Texture& t = it->second;
-        const bool isFirst = whole && !up.level && !t.level[0] && up.width == t.width && up.height == t.height && !t.changing;
+        // Chips of that time wanted sides of 256, 512 or 1024, so many games lay a picture into the corner of such a texture. A
+        // much smaller one is the first of many: letters, one after the other.
+        const bool isFirst = whole && !up.level && !t.level[0] && int64_t(up.width) * up.height * 8 >= int64_t(t.fullWidth) * t.fullHeight && !t.changing;
         if (!isFirst) {
             // The player's picture stays: the game would draw a piece of its own into it, in a format that isn't there.
             if (t.shown) return true;
             if (!up.level) t.changing = t.changing || t.level[0] != 0 || !whole;
             return false;
         }
+        fullWidth = t.fullWidth; fullHeight = t.fullHeight;
     }
-    return uploads(hc, name, up);
+    return uploads(hc, name, up, fullWidth, fullHeight);
 }
 
 void PictureCatcher::binds(uint32_t sharegroup, uint32_t texture) {
@@ -146,10 +153,11 @@ void PictureCatcher::deletes(uint32_t sharegroup, uint32_t texture) {
     textures_.erase(uint64_t(sharegroup) << 32 | texture);
 }
 
-// A context sees what another one put into a texture when it binds that texture anew. A game that draws everything with one
-// texture never does.
+// A game that draws everything with one texture never binds it anew. So what it holds is on the screen as well, and since a
+// context sees what another one put into a texture only then, that is done here.
 void PictureCatcher::framed(HostContext* hc) {
-    if (!rebind_.load(std::memory_order_relaxed) || !rebind_.exchange(false)) return;
+    if (!rebind_.load(std::memory_order_relaxed) && !asksHeld_.load(std::memory_order_relaxed)) return;
+    const bool rebinds = rebind_.exchange(false), asks = asksHeld_.exchange(false);
     const auto& gl = hc->fn;
     if (!gl.glBindTexture || !gl.glActiveTexture || !gl.glGetIntegerv) return;
     HostGL::GuestErrorScope quiet(hc);
@@ -158,6 +166,8 @@ void PictureCatcher::framed(HostContext* hc) {
         gl.glActiveTexture(0x84C0 + i);
         const int32_t bound = HostGL::hgGetInt(hc, 0x8069);
         if (!bound) continue;
+        if (asks) binds(hc->guestSharegroup, uint32_t(bound));
+        if (!rebinds) continue;
         gl.glBindTexture(kTexture2D, 0);
         gl.glBindTexture(kTexture2D, uint32_t(bound));
     }
@@ -170,6 +180,7 @@ void PictureCatcher::watch() {
     std::lock_guard lk(mu_);
     for (auto& [at, t] : textures_) t.onScreen = false;
     watching_ = true;
+    asksHeld_ = true;
 }
 
 bool PictureCatcher::inOwnContext(const std::function<void(HostContext&)>& work) {
@@ -225,7 +236,7 @@ Pixels PictureCatcher::read(HostContext& own, const Texture& t, int width, int h
     bindFbo(kFramebuffer, own.readFbo);
     attach(kFramebuffer, 0x8CE0, kTexture2D, target, 0);
     if (check(kFramebuffer) == 0x8CD5) {
-        gl.glViewport(0, 0, width, height);
+        gl.glViewport(0, 0, int(int64_t(width) * t.fullWidth / t.width), int(int64_t(height) * t.fullHeight / t.height));   // what lies around the picture falls outside
         gl.glDisable(0x0BE2);   // no blending: the alpha counts too
         gl.glBindTexture(kTexture2D, t.name);
         static const float kCorners[] = {-1, -1, 3, -1, -1, 3}, kAt[] = {0, 0, 2, 0, 0, 2};
@@ -373,6 +384,13 @@ void PictureCatcher::put(HostContext& hc, Texture& t, const Pixels& picture, boo
         if (onlyLevel >= 0 ? level != onlyLevel : !t.level[size_t(level)]) continue;
         Pixels sized = resized(picture, std::max(1, t.width >> level), std::max(1, t.height >> level));
         if (!premultiplied) straighten(sized.rgba);
+        if (!level && (t.fullWidth > t.width || t.fullHeight > t.height)) {
+            Pixels full;
+            full.width = t.fullWidth; full.height = t.fullHeight;
+            full.rgba.resize(size_t(full.width) * size_t(full.height) * 4);
+            for (int y = 0; y < sized.height; ++y) std::memcpy(&full.rgba[size_t(y) * size_t(full.width) * 4], &sized.rgba[size_t(y) * size_t(sized.width) * 4], size_t(sized.width) * 4);
+            sized = std::move(full);
+        }
         hc.fn.glTexImage2D(kTexture2D, level, int32_t(kRgba), sized.width, sized.height, 0, kRgba, kUnsignedByte, sized.rgba.data());
     }
 }

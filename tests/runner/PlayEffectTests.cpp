@@ -129,15 +129,32 @@ void pictures(const Check& check, const std::shared_ptr<HostGL::Platform>& egl) 
         g.image(0, 32, 32, kRgba, kByte, {});
         { const auto green = plain(32, 32, 20, 160, 30); g.p.mem().copyIn(g.buffer, green.data(), green.size()); }
         g.gl("glTexSubImage2D", {k2D, 0, 0, 0, 32, 32, kRgba, kByte, g.buffer});
+        const uint32_t corner = g.texture();   // a picture in the corner of a larger texture, as chips wanted it then
+        g.filters();
+        g.image(0, 64, 64, kRgba, kByte, {});
+        { const auto brown = hero(48, 40); g.p.mem().copyIn(g.buffer, brown.data(), brown.size()); }
+        g.gl("glTexSubImage2D", {k2D, 0, 0, 0, 48, 40, kRgba, kByte, g.buffer});
+        g.gl("glBindTexture", {k2D, later});
         g.gl("glActiveTexture", {0x84C1});
         g.p.pictures().watch();
         g.gl("glBindTexture", {k2D, small});
         const int32_t unit = HostGL::hgGetInt(g.host(), 0x84E0), bound = HostGL::hgGetInt(g.host(), 0x8069);
         auto all = g.paused([&] { return g.p.pictures().look(); });
+        const auto inCorner = std::ranges::find_if(all, [](const auto& one) { return one.width == 48; });
+        const bool hasCorner = inCorner != all.end() && inCorner->height == 40 && inCorner->small.width == 48 && is(inCorner->small.rgba, 5, 200, 30, 20) && is(inCorner->small.rgba, 39 * 48 + 47, 10, 40, 220);
+        const std::string cornerKey = hasCorner ? inCorner->key : "";
+        check(hasCorner, "pictures: one that fills only a corner of its texture is found, without what lies around it");
+        if (hasCorner) all.erase(inCorner);
         check(all.size() == 3 && all[0].width == 17 && all[0].onScreen && all[1].width == 64 && all[1].height == 32 && all[2].width == 32 && !all[2].onScreen,
               "pictures: the game's are found, those that it draws with come first, and neither letters nor films are among them");
         check(HostGL::hgGetInt(g.host(), 0x84E0) == unit && HostGL::hgGetInt(g.host(), 0x8069) == bound && !g.host()->fn.glGetError(), "pictures: the game's own bindings are as it left them, without an error");
         if (all.size() != 3) return;
+        // Angry Birds draws with one picture, and never picks it anew.
+        g.p.pictures().watch();
+        g.p.pictures().framed(g.host());
+        const auto held = g.paused([&] { return g.p.pictures().look(); });
+        check(held.size() == 4 && held[0].width == 32 && held[0].onScreen && held[1].width == 17 && held[1].onScreen && !held[2].onScreen && HostGL::hgGetInt(g.host(), 0x84E0) == unit && !g.host()->fn.glGetError(),
+              "pictures: and those that it already held, too");
         check(all[1].small.width == 64 && is(all[1].small.rgba, 5, 200, 30, 20) && is(all[1].small.rgba, 60, 10, 40, 220) && all[1].small.rgba[(20 * 64 + 60) * 4 + 3] == 90 && is(all[0].small.rgba, 100, 255, 255, 255),
               "pictures: and look as the game made them, with what is seen through");
         key = all[1].key;
@@ -145,6 +162,17 @@ void pictures(const Check& check, const std::shared_ptr<HostGL::Platform>& egl) 
         write(g.folder / (key + ".png"), plain(10, 10, 0, 250, 250), 10, 10);
         check(g.paused([&] { return g.p.pictures().reload(); }) == 1, "pictures: the player's picture goes into the running game");
         check(is(g.shown(hero1, 64, 32), 700, 0, 250, 250) && is(g.shown(later, 32, 32), 9, 20, 160, 30), "pictures: in its size, and only there");
+        if (hasCorner) {
+            check(g.paused([&] { return g.p.pictures().save(cornerKey); }), "pictures: that one can be saved, too");
+            write(g.folder / (cornerKey + ".png"), plain(10, 10, 250, 0, 250), 10, 10);
+            const bool goesIn = g.paused([&] { return g.p.pictures().reload(); }) == 1;
+            const auto now = g.shown(corner, 64, 64);
+            check(goesIn && is(now, 0, 250, 0, 250) && is(now, 39 * 64 + 47, 250, 0, 250) && now[(39 * 64 + 50) * 4 + 3] == 0 && now[(42 * 64 + 5) * 4 + 3] == 0, "pictures: and the player's lies in the same corner");
+            fs::remove(g.folder / (cornerKey + ".png"));
+            const bool goesBack = g.paused([&] { return g.p.pictures().reload(); }) == 1;
+            const auto then = g.shown(corner, 64, 64);
+            check(goesBack && is(then, 5, 200, 30, 20) && is(then, 10 * 64 + 40, 10, 40, 220), "pictures: until it's put back");
+        }
         const auto part = plain(4, 4, 9, 9, 9);
         g.p.mem().copyIn(g.buffer, part.data(), part.size());
         g.gl("glActiveTexture", {0x84C0});
@@ -152,7 +180,7 @@ void pictures(const Check& check, const std::shared_ptr<HostGL::Platform>& egl) 
         g.gl("glTexSubImage2D", {k2D, 0, 0, 0, 4, 4, kRgba, kByte, g.buffer});
         check(is(g.shown(hero1, 64, 32), 0, 0, 250, 250), "pictures: the game doesn't draw over it");
         all = g.paused([&] { return g.p.pictures().look(); });
-        check(all.size() == 3 && (all[0].swapped || all[1].swapped), "pictures: it's known as a swapped one");
+        check(all.size() == 4 && std::ranges::all_of(all, [&](const auto& one) { return one.swapped == (one.key == key); }), "pictures: it's known as a swapped one, and no other is");
         fs::remove(g.folder / (key + ".png"));
         check(g.paused([&] { return g.p.pictures().reload(); }) == 1 && is(g.shown(hero1, 64, 32), 5, 200, 30, 20), "pictures: without the player's file the game has its own again");
         write(g.folder / (key + ".png"), plain(128, 64, 250, 200, 0), 128, 64);
