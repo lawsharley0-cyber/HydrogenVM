@@ -480,6 +480,43 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: documents)
             check(now() == ["999", "420"] && isHalf(), "after a save that couldn't start over")
         }
+        // Or only one folder can't be cleared, after others have been: here one that the game keeps elsewhere.
+        let away = own.appendingPathComponent("away", isDirectory: true), stuck = away.appendingPathComponent("Elsewhere")
+        let other = GameSave(home: away, backups: own.appendingPathComponent("Backups 2"), automatic: own.appendingPathComponent("kept 2/Automatic"))
+        func elsewhere(_ coins: Int) throws -> [URL] {
+            try ["one.dat", "two.dat"].map { try put("SAVE coins=\(coins);", $0, in: stuck); return away.appendingPathComponent("Elsewhere/" + $0) }
+        }
+        func halfElsewhere() throws {
+            try fm.createDirectory(at: away.appendingPathComponent("Library"), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(atPath: away.appendingPathComponent("Library/more").path, withDestinationPath: "../Elsewhere")
+            try put("x", "Library/x", in: away)
+            _ = try SaveHunt.look(for: 350, in: elsewhere(350), home: away, record: other.numberSearch)
+            let hunt = try SaveHunt.look(for: 420, in: elsewhere(420), home: away, record: other.numberSearch)
+            check(problem { _ = try hunt.change(to: 999, home: away, record: other.numberSearch, backUp: {}, save: { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) }) } != "none" && isHalf(away, other.numberSearch), "half a change in a folder elsewhere")
+        }
+        try halfElsewhere()
+        try put("x", "tmp/closed/x", in: away)
+        if geteuid() != 0 {
+            try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
+            check((try? other.startOver()) == nil && isHalf(away, other.numberSearch), "a folder elsewhere can't be cleared, and what was changed in it is still known")
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stuck.path)
+            // What says so is the last to go, whatever it is that can't be cleared.
+            let closed = away.appendingPathComponent("tmp/closed")
+            try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: closed.path)
+            check((try? other.startOver()) == nil && !isThere(away.appendingPathComponent("Library/x")) && !isThere(stuck.appendingPathComponent("one.dat")) && isThere(away.appendingPathComponent("Library/.number-change.json")), "it went before something else")
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path)
+        }
+        func left() -> [String] { (fm.enumerator(atPath: away.path)?.allObjects as? [String] ?? []).sorted() }
+        try other.startOver()
+        let empty = left()
+        check(empty == ["Elsewhere", "Library", "tmp"], "nothing is left of it when all of it can be: \(empty)")
+        // The Library itself is elsewhere, and what says so with it.
+        try fm.removeItem(at: away)
+        try put("{}", "Documents/lib/.number-change.json", in: away)
+        try put("x", "Documents/lib/x", in: away)
+        try fm.createSymbolicLink(atPath: away.appendingPathComponent("Library").path, withDestinationPath: "Documents/lib")
+        try other.startOver()
+        check(left() == ["Documents"], "nor of a Library that is among the Documents: \(left())")
         // The good one ends it. And the backup of what was there before that is one of half a change.
         let automatic = try SaveBackup.automatic(of: save)!
         try good.restore(to: save)

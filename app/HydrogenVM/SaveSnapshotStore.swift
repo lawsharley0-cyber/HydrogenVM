@@ -356,8 +356,21 @@ enum SaveSnapshotStore {
     static func reset(home: URL) throws {
         working.lock()
         defer { working.unlock() }
-        let kept = gameDataPlaces(in: home)
-        for name in places(in: home) + ["tmp"] { try clear(name, in: home, keeping: kept) }
+        // What the game keeps elsewhere goes before the links that lead there. Without them, a second try after one that
+        // failed wouldn't find it any more.
+        let kept = gameDataPlaces(in: home), all = movedPlaces(in: home).map(\.real).reversed() + roots + ["tmp"]
+        // Last of all: when something else can't be removed, what is left is still a save with half a change.
+        if let sign = changeSign(in: home), FileManager.default.fileExists(atPath: home.appendingPathComponent(sign).path) {
+            for name in all { try clear(name, in: home, keeping: kept + [sign]) }
+        }
+        for name in all { try clear(name, in: home, keeping: kept) }
+    }
+
+    /// Where a save says what a change to it is about to do (see `SaveHunt.change`): in Library, or in the folder of the
+    /// game's that this leads to. It is there until the change is whole. A save that has only a part of it takes that along,
+    /// into every copy and back from there, and it ends with the save, not before. A name with a dot is in no list of files.
+    static func changeSign(in home: URL) -> String? {
+        FolderWalk.path(of: home.appendingPathComponent("Library").resolvingSymlinksInPath(), below: home).map { $0 + "/.number-change.json" }
     }
 
     /// Empties the folder at `path` except for what is in `keeping`. Where a game has put a link in a folder's place, it is

@@ -322,26 +322,18 @@ struct SaveHunt: Codable, Equatable, Sendable {
         return now
     }
 
-    /// What a change is about to do, among the save's own files. It is there until the change is whole. A save that has only a
-    /// part of it takes that along, into every copy and back from there, and it ends with the save, not before. A name with a
-    /// dot is in no list of a save's files.
-    private static let sign = ".number-change.json"
-    /// In Library, or in the folder of the game's that this leads to.
-    private static func signPlace(_ home: URL) -> String? {
-        FolderWalk.path(of: home.appendingPathComponent("Library").resolvingSymlinksInPath(), below: home).map { $0 + "/" + sign }
-    }
     private func mark(_ home: URL) throws {
         try FileManager.default.createDirectory(at: home.appendingPathComponent("Library"), withIntermediateDirectories: true)
-        guard let place = Self.signPlace(home) else { throw SaveValues.Failure.cannotChange }
+        guard let place = SaveSnapshotStore.changeSign(in: home) else { throw SaveValues.Failure.cannotChange }
         try FileSwap.put(JSONEncoder().encode(self), at: place, below: home)
         guard Self.marked(home) == self else { throw SaveValues.Failure.cannotChange }
     }
     private static func marked(_ home: URL) -> SaveHunt? {
-        signPlace(home).flatMap { FileSwap.read($0, below: home, most: 1 << 20) }.flatMap { try? JSONDecoder().decode(SaveHunt.self, from: $0) }
+        SaveSnapshotStore.changeSign(in: home).flatMap { FileSwap.read($0, below: home, most: 1 << 20) }.flatMap { try? JSONDecoder().decode(SaveHunt.self, from: $0) }
     }
     /// The change is whole, or the player goes on with the save as it is.
     static func unmark(_ home: URL) throws {
-        guard let place = signPlace(home), FileSwap.read(place, below: home, most: 1 << 20) != nil else { return }
+        guard let place = SaveSnapshotStore.changeSign(in: home), FileSwap.read(place, below: home, most: 1 << 20) != nil else { return }
         try FileSwap.remove(place, below: home)
     }
 
