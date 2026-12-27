@@ -256,6 +256,14 @@ struct MuseumTests {
         check(one(.picture, "Big").first.map { [$0.width, $0.height] } == [40, 30] && pictures.contains { $0.best.path == "a.ktx" && $0.width == 16 && $0.height == 8 } && pictures.contains { $0.best.path == "a.dds" && $0.width == 24 && $0.height == 12 }, "TGA, KTX and DDS files")
         let mix = museum.picturesToMix
         check(!mix.contains(where: \.isWriting) && !mix.contains { $0.kind == .picture && ["Player walk", "Bird", "Units"].contains($0.title) && $0.canChange && $0.best.part != "-z8@2+1" } && mix.contains { $0.title == "Coin" }, "what can be mixed up: no letters, and no sheets that have figures on them")
+        // An archive that says a few bytes are thousands of lists: not all of them are read, and none is kept.
+        let many = (0..<3000).map { find(.list, "pack.zip", "-z8@\($0 + 9)+1", "gfx/bird\($0).json", "json") } + [find(.picture, "pack.zip", "-z8@1+1", "gfx/Bird.png")]
+        let nothing = Data(repeating: 32, count: 1 << 20), full = Data(("{\"meta\": {\"image\": \"bird.png\"}, \"frames\": {" + (0..<4000).map { "\"f\($0)\": {\"frame\": {\"x\":\($0),\"y\":6,\"w\":7,\"h\":8}}" }.joined(separator: ",") + "}}").utf8)
+        for (data, most) in [(nothing, GameMuseum.mostListed >> 20), (full, GameMuseum.mostFigures / 4000)] {
+            let read = Asked()
+            let found = GameMuseum.look(in: game, with: Finder(look: { _, _ in (many, 0) }, file: { _, part in read.files.append(part); return data })).all(.figure).filter { $0.best.path == "pack.zip" }
+            check(read.files.count == most && found.count == (data == full ? 4000 : 0), "read until it is enough: \(read.files.count) of 3000, \(found.count) figures")
+        }
         var fixed = GameMuseum()
         fixed.exhibits = [.picture: [walk[1]], .sound: [Exhibit(kind: .sound, title: "a", places: [.init(path: "x", part: "b", bytes: 1, isFixed: true)])]]
         check(!fixed.isEmpty && !fixed.hasPictures && !fixed.hasSounds && fixed.samples(3).isEmpty, "a museum of things that can only be looked at")

@@ -363,6 +363,9 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
             const Found* f = named(found, "sky");
             check(f && f->bytes < 4096 && alike(Museum::picture(folder.at(*f), f->piece), one) && (!isMeasured || mostMemory() < before + 48), "a texture that says it is a hundred megabytes long is read as far as it goes");
             check(f && Museum::picture(folder.at(*f), f->piece.substr(0, f->piece.rfind('+')) + "+999999999999") == nullptr, "and nothing is so long that it takes all memory");
+            fs::resize_file(folder.path + "/long.resS", 220u << 20);
+            check(Museum::file(folder.path + "/long.resS", "-f0.0.0.0@16+" + std::to_string(170u << 20)).empty() && Museum::asItIs(folder.path + "/long.resS", "-f0.0.0.0@16+" + std::to_string(170u << 20)).empty(), "not even when all of it is there");
+            check(Museum::file(folder.path + "/long.resS", "-f0.0.0.0@16+" + std::to_string(pixels.size())) == pixels, "a piece of the usual size is");
         }
 
         u.objects = {{28, 10, texture("archive:/CAB-1/CAB-1.resS", pixels.size())}, {83, 11, clip("archive:/CAB-1/CAB-1.resource")}};
@@ -639,10 +642,10 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
             nothing.push_back(1); put(nothing, 32, 2); put(nothing, 65535 - 32, 2); nothing.resize(nothing.size() + 32);
             oneAndMany(Bytes(32), nothing, 1u << 20, 60000);
             soon({"made.zip"}, "or are packed to a megabyte that is nothing", isOne);
-            // A picture behind a megabyte of them would be found, but no packer makes a small file that much longer.
+            // With a picture behind them it is an ordinary file, only packed by somebody who is in no hurry.
             empty.push_back(1); put(empty, png.size(), 2); put(empty, 65535 - png.size(), 2); add(empty, png);
             oneAndMany(png, empty, png.size(), 1);
-            soon({"made.zip"}, "one that is packed to far more than it is", isOne);
+            soon({"made.zip"}, "a picture that is packed to far more than it is", [&](const Museum::Look& look) { return look.found.size() == 2 && look.found[1].name == "all.png" && alike(Museum::picture(folder.path + "/made.zip", look.found[1].piece), one); });
         }
         {
             // An archive with a list of seventeen megabytes: it isn't taken into memory. What lies in the archive as it is, is found all the same.
@@ -683,6 +686,14 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
             for (int i = 0; i < 110000; ++i) u.objects.push_back({213, 1, sprite});
             folder.write("made.assets", u.file());
             soon({"made.assets"}, "thousands of textures with one number, and more figures than the museum has room for", [](const Museum::Look& look) { return look.found.size() == 20000 && look.found[0].figures.size() == 100000; });
+            // Figures on textures that aren't there don't take the place of one that is, whichever comes first.
+            u.objects.clear();
+            const Bytes nowhere = sprite4(u, "nowhere", 77, 0, 0, 8, 4);
+            for (int i = 0; i < 150000; ++i) u.objects.push_back({213, 2, nowhere});
+            u.objects.push_back({213, 3, sprite});
+            u.objects.push_back({28, 1, texture});
+            folder.write("made.assets", u.file());
+            soon({"made.assets"}, "one figure among very many that lie nowhere", [](const Museum::Look& look) { return look.found.size() == 1 && look.found[0].figures.size() == 1 && look.found[0].figures[0].name == "coin"; });
         }
         {
             // A bundle of twelve blocks that are eight megabytes each when they are unpacked, and sounds that lie in one after the other.
@@ -829,6 +840,33 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         keep("all.sc", whole);
         check(Museum::look(folder.path, {"all.sc"}).found.size() == 1 && Museum::look(folder.path, {"all.sc"}).found[0].figures.size() == 4, "in one file with the texture");
         for (size_t n = 0; n < about.size(); n += 3) { folder.write("ui.sc", Bytes(about.begin(), about.begin() + std::ptrdiff_t(n))); Museum::look(folder.path, {"ui_tex.sc"}); }
+        // What a texture's own file says counts when the one beside it can't be read, or says nothing.
+        folder.write("own_tex.sc", whole);
+        Bytes broken{'S', 'C'}; put(broken, 1, 4, true); put(broken, 16, 4, true); broken.resize(300, 0x5A);
+        for (const Bytes& other : {broken, Bytes(19)}) {
+            folder.write("own.sc", other);
+            const auto own = Museum::look(folder.path, {"own_tex.sc"});
+            check(own.found.size() == 1 && own.found[0].figures.size() == 4 && own.found[0].figures[0].name.starts_with("hero"), "its figures are the ones in its own file then");
+        }
+        folder.write("own.sc", about);
+        check(Museum::look(folder.path, {"own_tex.sc"}).found[0].figures.size() == 4, "and else those of the other one");
+        // More figures than there is room for: those that stay have their names, each its own.
+        {
+            constexpr int kSide = 512;
+            Bytes texture;
+            texture.push_back(1); put(texture, 5 + kSide * kSide); texture.push_back(10); put(texture, kSide, 2); put(texture, kSide, 2); texture.resize(texture.size() + kSide * kSide, 0x7F); put(texture, 0, 5);
+            const auto at = [](int i) { const int x = i % 400, y = i / 400; return Corners{{0, 0, x, y}, {160, 0, x + 8, y}, {160, 160, x + 8, y + 8}, {0, 160, x, y + 8}}; };
+            std::vector<Corners> first, second;
+            for (int i = 0; i < 60000; ++i) { first.push_back(at(i)); second.push_back(at(i + 60000)); }
+            Bytes sheet(17);
+            put(sheet, 1, 2); put(sheet, 10, 2); sheet.push_back(4); text(sheet, "hero");
+            tag(sheet, 2, shape(1, first)); tag(sheet, 2, shape(2, second)); tag(sheet, 3, clip(10, {2}, false)); put(sheet, 0, 5);
+            for (const char* name : {"many", "more"}) { folder.write(name + std::string("_tex.sc"), texture); folder.write(name + std::string(".sc"), sheet); }
+            const auto look = Museum::look(folder.path, {"many_tex.sc", "more_tex.sc"});
+            const auto& on = look.found.at(0).figures;
+            check(on.size() == 100000 && on[0].name == "many_1" && on[59999].name == "many_60000" && on[60000].name == "hero_1" && on[99999].name == "hero_40000", "a hundred thousand figures and no more, each with its name");
+            check(look.found.size() == 2 && look.found[1].file == "more_tex.sc" && look.found[1].figures.empty(), "the next file's textures are found all the same");
+        }
         // Very many names for one that shows very much: over in a moment.
         {
             Bytes many(17);

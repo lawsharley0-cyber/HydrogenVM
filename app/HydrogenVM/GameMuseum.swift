@@ -93,6 +93,8 @@ struct GameMuseum: Sendable {
     static let soundKinds: Set<String> = ["wav", "caf", "aif", "aiff", "mp3", "m4a", "aac", "ogg"]
     /// From this many seconds a sound counts as a song.
     static let songSeconds = 20.0
+    /// What is read of all lists in bytes, and figures that are taken from them. No such game has this many.
+    static let mostListed = 256 << 20, mostFigures = 100_000
 
     /// Texts and programs, in which nobody has to look for pictures.
     private static let otherKinds: Set<String> = ["plist", "json", "xml", "atlas", "txt", "strings", "nib", "html", "css", "js", "fnt", "ttf", "otf", "mp4", "m4v", "mov", "dex", "so", "dylib"]
@@ -135,11 +137,16 @@ struct GameMuseum: Sendable {
             }
         }
         // Lists: some lie in the game's folder, others in its archives. A list says which figures lie on a picture beside it.
-        var texts: [(path: String, kind: String, data: Data)] = []
+        // They are read one after the other at the end, when all the pictures are known.
+        var texts: [(path: String, kind: String, file: String, part: String)] = []
+        func text(_ file: String, _ part: String) -> Data? {
+            let url = bundle.appendingPathComponent(file)
+            return part.isEmpty ? try? Data(contentsOf: url, options: .mappedIfSafe) : finder.file(url, part)
+        }
         for list in lists {
-            guard let data = try? Data(contentsOf: bundle.appendingPathComponent(list), options: .mappedIfSafe) else { continue }
             let kind = (list as NSString).pathExtension.lowercased()
-            if kind == "dat", SpriteSheet.read(data, kind: kind).isEmpty { others.append(list) } else { texts.append((list, kind, data)) }
+            let isOther = kind == "dat" && autoreleasepool { text(list, "").map { SpriteSheet.read($0, kind: kind).isEmpty } ?? true }
+            if isOther { others.append(list) } else { texts.append((list, kind, list, "")) }
         }
         let inside = finder.look(bundle, others.sorted())
         museum.unread = inside.unread
@@ -150,7 +157,7 @@ struct GameMuseum: Sendable {
         for find in inside.finds {
             let logical = find.isEntry ? find.file + "/" + find.name : nil
             if find.kind == .list {
-                if let logical, let data = finder.file(bundle.appendingPathComponent(find.file), find.part) { texts.append((logical, find.type, data)) }
+                if let logical { texts.append((logical, find.type, find.file, find.part)) }
                 continue
             }
             let place = Exhibit.Place(path: find.file, part: find.part.isEmpty ? nil : find.part, bytes: find.bytes, type: find.type.isEmpty ? nil : find.type, isFixed: find.isFixed)
@@ -169,11 +176,18 @@ struct GameMuseum: Sendable {
             let isLetters = isWriting(logical ?? find.name)
             for figure in find.figures { figures.add(place, figure, name, isWriting: isLetters || isWriting(figure.name)) }
         }
-        for list in texts {
-            for sheet in SpriteSheet.read(list.data, kind: list.kind) {
-                guard let picture = Self.picture(of: sheet, list: list.path, among: sheets) else { continue }
-                let isLetters = isWriting(picture.path)
-                for figure in sheet.figures { figures.add(picture.place, figure, .file(picture.path), isWriting: isLetters || isWriting(figure.name)) }
+        var bytes = 0, count = 0   // a damaged archive can say that a few bytes are thousands of lists
+        for list in texts where bytes < mostListed && count < mostFigures {
+            autoreleasepool {
+                guard let data = text(list.file, list.part) else { return }
+                bytes += data.count
+                for sheet in SpriteSheet.read(data, kind: list.kind) {
+                    guard let picture = Self.picture(of: sheet, list: list.path, among: sheets) else { continue }
+                    let isLetters = isWriting(picture.path)
+                    let some = sheet.figures.prefix(mostFigures - count)
+                    count += some.count
+                    for figure in some { figures.add(picture.place, figure, .file(picture.path), isWriting: isLetters || isWriting(figure.name)) }
+                }
             }
         }
         museum.exhibits = [.picture: pictures.exhibits(.picture), .figure: figures.exhibits(.figure), .sound: sounds.exhibits(.sound), .song: songs.exhibits(.song)]
@@ -309,6 +323,10 @@ struct GameMuseum: Sendable {
         return text.isEmpty ? last : text.prefix(1).uppercased() + text.dropFirst()
     }
 }
+
+#if !canImport(ObjectiveC)
+private func autoreleasepool<Made>(_ work: () -> Made) -> Made { work() }   // the tests also run on Linux
+#endif
 
 /// What the first bytes of a picture say. nil: it is none, or the game has made it unreadable for others.
 enum PictureHead {

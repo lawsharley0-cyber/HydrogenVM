@@ -11,6 +11,7 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <numeric>
 #include <sys/stat.h>
 #include <thread>
 #include <zlib.h>
@@ -132,7 +133,6 @@ bool archive(const std::string& path, std::span<const uint8_t> d, const std::str
         for (const auto& e : zip.entries()) {
             if (look.found.size() >= kMost) break;
             if (e.isDirectory() || e.isSymlink() || !e.size || e.size > 64u << 20 || (e.method != 0 && e.method != 8) || (e.method == 0 && e.compressedSize != e.size)) continue;
-            if (e.compressedSize > e.size + e.size / 64 + 1024) continue;   // nothing gets longer than this by packing it
             const auto at = startOf(e, d);
             if (!at) continue;
             const auto packed = d.subspan(size_t(*at), size_t(e.compressedSize));
@@ -144,7 +144,7 @@ bool archive(const std::string& path, std::span<const uint8_t> d, const std::str
             Found one;
             // Its first bytes say whether the rest is worth unpacking.
             if (start.size() >= 16 && start[0] && (std::strchr("\x89\xFFGROcFIP\xAB""D4", start[0]) || !std::memcmp(&start[4], "ftyp", 4))) {
-                if (!steps.take(e.size)) break;
+                if (!steps.take(e.size + (e.method ? e.compressedSize : 0))) break;
                 Bytes all(size_t(e.size));
                 if (e.method) { if (!inflated(packed, all) || all.size() != e.size) continue; } else all.assign(packed.begin(), packed.end());
                 const auto m = measure(all);
@@ -174,14 +174,15 @@ bool isOther(std::span<const uint8_t> d) {
     return !std::memcmp(d.data() + 4, "ftyp", 4) && std::memcmp(d.data() + 8, "M4A ", 4);
 }
 
-void lookInto(const std::string& path, const std::string& file, Look& look) {
+// `hasRoom`: for figures. Without it they aren't put together at all.
+void lookInto(const std::string& path, const std::string& file, bool hasRoom, Look& look) {
     const auto in = open(path, Wrap::None);
     if (!in || in->size() < 32) return;
     const auto d = in->all();
     if (isOther(d)) return;
     if (le32(d.data()) == 0x04034B50 && archive(path, d, file, look)) return;
     if (kindOf(file) == "sc") {
-        supercell(path, file, look);
+        supercell(path, file, hasRoom, look);
         return;
     }
     // An ordinary file with another name.
@@ -374,18 +375,25 @@ Look look(const std::string& folder, const std::vector<std::string>& files) {
     parts.resize(rest.size() + 1);
     std::atomic<size_t> next{0}, finds{parts[0].found.size()};
     std::mutex mutex;
-    size_t held = 0;
+    size_t held = 0, done = 1, figures = 0;   // of the first `done` parts, with nothing missing between them
+    std::vector<bool> isDone(parts.size());
+    const auto figuresOn = [](const Look& part) { return std::accumulate(part.found.begin(), part.found.end(), size_t(0), [](size_t n, const Found& one) { return n + one.figures.size(); }); };
+    figures = figuresOn(parts[0]);
+    std::atomic<bool> hasRoom{figures < kMostFigures};
     const auto work = [&] {
         // They are begun in order: when those that are done have enough, no later one can add to it.
         while (finds < kMost) {
             const size_t i = next++;
             if (i >= rest.size()) return;
             Look part;
-            try { lookInto(folder + "/" + rest[i], rest[i], part); } catch (const std::bad_alloc&) { part = {}; }
+            try { lookInto(folder + "/" + rest[i], rest[i], hasRoom, part); } catch (const std::bad_alloc&) { part = {}; }
             const std::lock_guard lock(mutex);
             finds += part.found.size();
             for (const Found& one : part.found) held += 1 + one.figures.size();
             parts[i + 1] = std::move(part);
+            isDone[i + 1] = true;
+            // Only when everything before a file has filled the museum with figures, it has none to give. So it is the same however long each file takes.
+            for (; hasRoom && done < parts.size() && isDone[done]; ++done) if ((figures += figuresOn(parts[done])) >= kMostFigures) hasRoom = false;
             // Not all the figures of many files are kept until the end. What goes comes after enough others already.
             if (held > 2 * (kMost + kMostFigures)) held = cut(parts);
         }

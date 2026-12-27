@@ -270,7 +270,7 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
         if (!steps.take(most) || in.unpackedSoFar() > in.size() * 8 + (64u << 20)) break;
         if (!in.read(start, size_t(most), d)) continue;
         if (o.kind == 213) {
-            if (sprites_.size() >= kMostFigures) continue;
+            if (waiting_ >= kMostWaiting) continue;
             if (auto s = spriteOf(d, head->big, head->version)) {
                 std::string on = key, bundle = wrap == Wrap::Bundle ? file : "";
                 if (s->file > 0) {
@@ -278,7 +278,8 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
                     const std::string& other = head->others[size_t(s->file) - 1];
                     on = lower(wrap == Wrap::Bundle ? lastPart(other) : beside(file, lastPart(other)));
                 }
-                sprites_.push_back({on, std::move(bundle), s->id, s->file > 0, s->name, s->x, s->y, s->w, s->h});
+                waiting_ += sizeof(Sprite) + s->name.size();
+                sprites_.push_back({std::move(s->name), s->id, placeOf(on), placeOf(bundle), s->x, s->y, s->w, s->h, s->file > 0});
             }
             continue;
         }
@@ -429,6 +430,12 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
     return true;
 }
 
+uint32_t Unity::placeOf(const std::string& path) {
+    const auto [it, isNew] = placed_.try_emplace(path, uint32_t(places_.size()));
+    if (isNew) { places_.push_back(path); waiting_ += 2 * (sizeof(std::string) + path.size()); }
+    return it->second;
+}
+
 bool Unity::add(const std::string& file) {
     const std::string path = folder_ + "/" + file;
     if (file.size() > 7 && !file.compare(file.size() - 7, 7, ".split0")) {
@@ -458,13 +465,16 @@ bool Unity::add(const std::string& file) {
 
 Look Unity::finish() {
     std::sort(textures_.begin(), textures_.end(), [](const Texture& a, const Texture& b) { return std::tie(a.file, a.id, a.bundle, a.index) < std::tie(b.file, b.id, b.bundle, b.index); });
+    size_t count = 0;
     for (const Sprite& s : sprites_) {
+        if (count >= kMostFigures) break;
+        const std::string &file = places_[s.file], &bundle = places_[s.bundle];
         // Files in several bundles can have the same name: the one in its own bundle is meant, or the only one there is.
-        const auto isIt = [&](auto i) { return i != textures_.end() && i->file == s.file && i->id == s.id; };
-        auto it = std::lower_bound(textures_.begin(), textures_.end(), s, [](const Texture& a, const Sprite& b) { return std::tie(a.file, a.id, a.bundle) < std::tie(b.file, b.id, b.bundle); });
-        if (!isIt(it) || it->bundle != s.bundle) {
+        const auto isIt = [&](auto i) { return i != textures_.end() && i->file == file && i->id == s.id; };
+        auto it = std::lower_bound(textures_.begin(), textures_.end(), std::tie(file, s.id, bundle), [](const Texture& a, const auto& b) { return std::tie(a.file, a.id, a.bundle) < b; });
+        if (!isIt(it) || it->bundle != bundle) {
             if (!s.isElsewhere) continue;
-            it = std::lower_bound(textures_.begin(), textures_.end(), s, [](const Texture& a, const Sprite& b) { return std::tie(a.file, a.id) < std::tie(b.file, b.id); });
+            it = std::lower_bound(textures_.begin(), textures_.end(), std::tie(file, s.id), [](const Texture& a, const auto& b) { return std::tie(a.file, a.id) < b; });
             if (!isIt(it) || isIt(it + 1)) continue;
         }
         Found& on = look_.found[it->index];
@@ -472,9 +482,12 @@ Look Unity::finish() {
         if (x + w > on.width || y < 0) continue;
         if (w >= on.width && h >= on.height) continue;   // all of it: the picture itself
         on.figures.push_back({s.name, {x, y, w, h, 0}});
+        ++count;
     }
     textures_.clear();
-    sprites_.clear();
+    sprites_ = {};
+    places_ = {};
+    placed_ = {};
     return std::move(look_);
 }
 

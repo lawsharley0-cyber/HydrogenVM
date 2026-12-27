@@ -164,12 +164,11 @@ std::vector<std::vector<Figure>> figures(const Sheets& all, const std::vector<Si
         auto& sheet = out[size_t(place.sheet)];
         const auto it = named.find(shape);
         const std::string name = it == named.end() ? "" : it->second;
-        const auto [old, isNew] = known.try_emplace(place.key(), sheet.size());
-        if (isNew) {
-            if (known.size() > kMostFigures) return out;
+        if (const auto old = known.find(place.key()); old == known.end()) {
+            if (known.size() >= kMostFigures) continue;
+            known.emplace(place.key(), sheet.size());
             sheet.push_back({name, place.at});
-        }
-        else if (!name.empty()) { auto& before = sheet[old->second].name; before = before.empty() ? name : common(before, name); }
+        } else if (!name.empty()) { auto& before = sheet[old->second].name; before = before.empty() ? name : common(before, name); }
     }
     // Several of one name are numbered.
     std::unordered_map<std::string, std::pair<int, int>> times;   // how often, and how many of them have theirs
@@ -185,7 +184,7 @@ std::string without(const std::string& s, const std::string& end) { return s.siz
 
 } // namespace
 
-void supercell(const std::string& path, const std::string& file, Look& look) {
+void supercell(const std::string& path, const std::string& file, bool hasRoom, Look& look) {
     // Each is in memory as a whole, and several files are looked through at a time: the large ones one after the other.
     static std::mutex mutex;
     std::unique_lock large(mutex, std::defer_lock);
@@ -217,21 +216,24 @@ void supercell(const std::string& path, const std::string& file, Look& look) {
         found.back() = look.found.size();
         look.found.push_back(std::move(one));
     }
-    if (std::none_of(found.begin(), found.end(), [](const auto& f) { return f.has_value(); })) return;
+    if (!hasRoom || std::none_of(found.begin(), found.end(), [](const auto& f) { return f.has_value(); })) return;
     const std::string stem = path.substr(0, path.size() - std::min<size_t>(path.size(), 3));   // without ".sc"
-    std::unique_ptr<Contents> beside;
-    for (const char* end : {"_highres_tex", "_tex"}) if (!beside) if (const auto own = without(stem, end); !own.empty()) {
-        if (!open(own + ".sc", Wrap::None)) continue;
-        all = {};
-        in = nullptr;   // its memory first
-        if (!large.owns_lock() && isLarge(own + ".sc")) large.lock();
-        beside = open(own + ".sc", Wrap::Supercell);
-        if (beside) all = read(beside->all());
-    }
     const size_t slash = stem.rfind('/');
     std::string name = slash == std::string::npos ? stem : stem.substr(slash + 1);
     if (const auto own = without(name, "_tex"); !own.empty()) name = own;
+    // What it says itself, and then its memory goes. A file beside it that knows any counts more.
     auto on = figures(all, sizes, name);
+    all = {};
+    in = nullptr;
+    for (const char* end : {"_highres_tex", "_tex"}) if (const auto own = without(stem, end); !own.empty()) {
+        if (!large.owns_lock() && isLarge(own + ".sc")) large.lock();
+        const auto beside = open(own + ".sc", Wrap::Supercell);
+        if (!beside) continue;
+        auto more = figures(read(beside->all()), sizes, name);
+        if (std::all_of(more.begin(), more.end(), [](const auto& f) { return f.empty(); })) continue;
+        on = std::move(more);
+        break;
+    }
     for (size_t i = 0; i < found.size(); ++i) if (found[i]) look.found[*found[i]].figures = std::move(on[i]);
 }
 

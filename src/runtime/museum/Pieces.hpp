@@ -2,7 +2,9 @@
 #pragma once
 #include "runtime/museum/Museum.hpp"
 
+#include <deque>
 #include <optional>
+#include <unordered_map>
 
 namespace Hydrogen::Museum {
 
@@ -67,6 +69,9 @@ private:
 
 // Of one game. The museum has room for the first ones; more is nothing that anybody looks through.
 constexpr size_t kMost = 20000, kMostFigures = 100000;
+// Which of Unity's figures lie on a texture that was found is known at the end. Until then all of them are kept, in at most
+// this many bytes: there is room for several hundred thousand.
+constexpr size_t kMostWaiting = 48u << 20;
 // A piece is in memory as a whole while it is looked at, and so is what a file unpacks to. More than this is none of such a game's.
 constexpr uint64_t kMostUnpacked = 160ull << 20;
 
@@ -89,8 +94,8 @@ std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std
 
 // How long what is packed in an .sc file is. 0: nothing is packed there, and it is read as it is.
 uint64_t packedIn(const std::string& path);
-// Supercell's .sc: textures, and which figures lie on them.
-void supercell(const std::string& path, const std::string& file, Look& look);
+// Supercell's .sc: textures, and which figures lie on them if there is room for any.
+void supercell(const std::string& path, const std::string& file, bool hasRoom, Look& look);
 
 // Unity's: a figure can lie on a texture of another file, so they are put together at the end.
 class Unity {
@@ -103,13 +108,17 @@ public:
 private:
     // `bundle`: the one that `file` lies in, or nothing. `isElsewhere`: its texture is in another file.
     struct Texture { std::string file, bundle; int64_t id = 0; size_t index = 0; };
-    struct Sprite { std::string file, bundle; int64_t id = 0; bool isElsewhere = false; std::string name; float x = 0, y = 0, w = 0, h = 0; };
+    struct Sprite { std::string name; int64_t id = 0; uint32_t file = 0, bundle = 0; float x = 0, y = 0, w = 0, h = 0; bool isElsewhere = false; };   // `file`, `bundle`: which of `places_`
+    uint32_t placeOf(const std::string& path);
     bool assets(Contents& in, uint64_t from, uint64_t size, const std::string& file, const std::string& name, Wrap wrap);
     std::string folder_;
     bool hasAny_ = false;
     Look look_;
     std::vector<Texture> textures_;
-    std::vector<Sprite> sprites_;
+    std::deque<Sprite> sprites_;
+    size_t waiting_ = 0;   // bytes of them
+    std::vector<std::string> places_;
+    std::unordered_map<std::string, uint32_t> placed_;
     std::vector<Contents::File> files_;   // in the bundle that is being read
 };
 

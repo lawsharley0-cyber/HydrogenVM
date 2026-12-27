@@ -274,8 +274,27 @@ struct SavesTests {
         check(store.startCurrent().save == ben.save && PlayerSaves.started(ben.save), "the game starts with who is next")
         PlayerSaves.ended(ben.save)
         check(trouble { try store.delete(ben) } as? PlayerSaves.Trouble == .playing("Ben") && isThere(ben.save.home), "one that is played stays")
+        check(trouble { try PlayerSaves.change(ben.save) { check(false, "the game has it") } } as? PlayerSaves.Trouble == .inUse, "and nobody changes its files")
+        check(try PlayerSaves.change(anna.save) { "changed" } == "changed", "those of another one are free")
         PlayerSaves.ended(ben.save)
         check(trouble { try store.delete(store.all[0]) } as? PlayerSaves.Trouble == .firstStays, "and so does the first")
+        // A game that is started in the middle of a change gets the save when that is done.
+        final class Order: @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var all: [String] = []
+            func add(_ one: String) { lock.withLock { all.append(one) } }
+        }
+        let order = Order(), ready = DispatchSemaphore(value: 0), begun = DispatchGroup()
+        try PlayerSaves.change(ben.save) {
+            DispatchQueue.global().async(group: begun) { ready.signal(); PlayerSaves.started(ben.save); order.add("played") }
+            ready.wait()
+            usleep(100_000)
+            order.add("changed")
+        }
+        begun.wait()
+        check(order.all == ["changed", "played"], "no game starts with a save that is half changed: \(order.all)")
+        PlayerSaves.ended(ben.save)
+        check(trouble { try PlayerSaves.change(ben.save) { throw CocoaError(.fileWriteOutOfSpace) } } is CocoaError && trouble { try PlayerSaves.change(ben.save) {} } == nil, "a change that fails doesn't keep it")
         try store.delete(ben)
         check(store.all.map(\.name) == ["Me", "Anna"] && !isThere(ben.save.home) && all(first.home) == before, "the others can go")
         check(try fm.contentsOfDirectory(atPath: store.folder.path).allSatisfy { !$0.hasPrefix(".") }, "and leave nothing behind")

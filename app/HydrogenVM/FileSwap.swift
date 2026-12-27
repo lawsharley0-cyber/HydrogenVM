@@ -9,13 +9,14 @@ enum FileSwap {
         var file: URL { home.appendingPathComponent(path) }
     }
     enum Trouble: LocalizedError, Equatable {
-        case changedOnDisk, noCopy
+        case changedOnDisk, noCopy, overwritten
         /// Files that couldn't be put back, by name.
         case halfDone([String])
         var errorDescription: String? {
             switch self {
             case .changedOnDisk: "The game has written its save again since. Nothing was changed. Try it once more."
             case .noCopy: "The phone couldn't write the change down. Nothing was changed. Is there storage left?"
+            case .overwritten: "The game wrote its save again in the same moment, and the change is gone from it, or a part of it. Close the game, and look at the values once more."
             case .halfDone(let names): "Only a part of the save was changed, and \(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) couldn't be put back. Go back to the backup \u{201C}Before editing\u{201D} under Files & Saves before you play."
             }
         }
@@ -40,7 +41,7 @@ enum FileSwap {
             }
             ready.append((place, one, try copy(one.new, "new"), try copy(one.old, "old")))
         }
-        func check(_ place: Place, has bytes: Data) throws { guard try place.bytes() == bytes else { throw Trouble.changedOnDisk } }
+        func check(_ place: Place, has bytes: Data) throws { guard try place.bytes(most: bytes.count) == bytes else { throw Trouble.changedOnDisk } }
         for one in ready { try check(one.place, has: one.change.old) }
         for (index, one) in ready.enumerated() {
             do {
@@ -51,17 +52,19 @@ enum FileSwap {
                 let stuck = ready[..<index].reversed().filter { done in
                     do {
                         // What the game has put there since is newer than both, and stays.
-                        if try done.place.bytes() == done.change.new { try move(done.old, done.place) }
+                        if try done.place.bytes(most: done.change.new.count) == done.change.new { try move(done.old, done.place) }
                         return false
                     } catch { return true }
                 }
                 throw stuck.isEmpty ? error : Trouble.halfDone(stuck.map(\.place.name).sorted())
             }
         }
+        // What the game writes in this moment is newer, and stays. But then nobody says that the change is there.
+        for one in ready where try one.place.bytes(most: one.change.new.count) != one.change.new { throw Trouble.overwritten }
     }
 
     /// The bytes of a file of the save. nil also when a link leads there: what is behind it can be another game's.
-    static func read(_ path: String, below home: URL, most: Int = .max) -> Data? {
+    static func read(_ path: String, below home: URL, most: Int) -> Data? {
         var folders: [String: Folder] = [:]
         return try? Place(path, below: home, &folders).bytes(most: most)
     }
@@ -81,13 +84,21 @@ enum FileSwap {
         }
 
         /// nil: nothing is there any more, or no file, or one of more than `most` bytes.
-        func bytes(most: Int = .max) throws -> Data? {
+        func bytes(most: Int) throws -> Data? {
             let file = openat(folder.opened, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             guard file >= 0 else { if errno == ENOENT || errno == ELOOP { return nil } else { throw trouble(name) } }
-            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+            defer { close(file) }
             var facts = stat()
             guard fstat(file, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG, facts.st_size <= most else { return nil }
-            return try handle.readToEnd() ?? Data()
+            // The file can get longer while it is read.
+            var all = Data(capacity: Int(facts.st_size)), part = [UInt8](repeating: 0, count: 1 << 18)
+            while all.count <= most {
+                let count = pread(file, &part, part.count, off_t(all.count))
+                if count == 0 { return all }
+                if count < 0 { if errno == EINTR { continue } else { throw trouble(name) } }
+                all.append(contentsOf: part[..<count])
+            }
+            return nil
         }
         /// Who may read and write it.
         fileprivate func mode() throws -> mode_t {

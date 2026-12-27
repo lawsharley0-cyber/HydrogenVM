@@ -139,6 +139,13 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(try sure.changing(to: 999, home: home).map(\.new) == [Data("SAVE coins=999;".utf8)], "a number in a text")
         _ = try coins("4200")
         check(problem { _ = try sure.changing(to: 999, home: home) }.contains("written this file again"), "nor when it is written")
+        // 257 is two bytes that are the same: where there are four of them, it stands there three times, one over the other.
+        func twice(_ byte: UInt8) throws -> [URL] { try write(Data([255, byte, byte, byte, byte, 255])) }
+        let close = try SaveHunt.start(257, in: twice(1), home: home)
+        _ = try twice(2)
+        let closer = try close.narrowed(514, home: home)
+        check(problem { _ = try closer.changing(to: 1000, home: home) }.contains("share a part") && closer.found(home: home)?.count == 3, "places that lie over each other can't all have it")
+        check(try closer.changing(to: 771, home: home)[0].new == Data([255, 3, 3, 3, 3, 255]), "unless they can")
     }
 
     /// A number that is in several files changes in all of them, or in none.
@@ -187,6 +194,8 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         let newest = Data([9, 9, 9])
         check(try swap(start(), fails: [3], writes: [2: (files[0], newest)]) != "none" && now() == [newest, old, old], "the way back leaves what the game has written since")
         check(try swap(start(), writes: [1: (files[1], newest)]).contains("has written its save again") && now() == [old, newest, old], "nor is it lost when it is that file's turn")
+        let after = try swap(start(), writes: [3: (files[0], newest)])
+        check(try after.contains("in the same moment") && now() == [newest, new, new], "a change that the game writes over right away isn't called done: \(after)")
         // A link leads somewhere else: another game's save is behind it.
         let other = place.appendingPathComponent("other game", isDirectory: true)
         for (name, link, target) in [("a.dat", "a.dat", "a.dat"), ("Library/c.dat", "Library", "")] {
@@ -194,7 +203,7 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
             try put(old, (name as NSString).lastPathComponent, in: other)
             try FileManager.default.removeItem(at: home.appendingPathComponent(link))
             try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(link), withDestinationURL: other.appendingPathComponent(target))
-            check(try Data(contentsOf: home.appendingPathComponent(name)) == old && FileSwap.read(name, below: home) == nil, "what a link leads to is no part of the save: \(link)")
+            check(try Data(contentsOf: home.appendingPathComponent(name)) == old && FileSwap.read(name, below: home, most: 9) == nil, "what a link leads to is no part of the save: \(link)")
             check(try swap(changes).contains("Nothing was changed") && Data(contentsOf: other.appendingPathComponent((name as NSString).lastPathComponent)) == old && Data(contentsOf: files[1]) == old, "and isn't changed: \(link)")
             try FileManager.default.removeItem(at: home.appendingPathComponent(link))
         }
@@ -213,7 +222,9 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         }
         check(try Data(contentsOf: other.appendingPathComponent("c.dat")) == old && Data(contentsOf: away.appendingPathComponent("c.dat")) == new, "whatever the game moves around, it is the file that was looked at")
         try FileManager.default.removeItem(at: library)
-        check(["", "../other game/a.dat", "Library before/../a.dat", "/a.dat", "Library before", "gone/a.dat"].allSatisfy { FileSwap.read($0, below: home) == nil } && FileSwap.read("a.dat", below: home, most: 0) == nil && FileSwap.read("a.dat", below: home, most: 1) == new, "only a file of the save's own")
+        check(["", "../other game/a.dat", "Library before/../a.dat", "/a.dat", "Library before", "gone/a.dat"].allSatisfy { FileSwap.read($0, below: home, most: 9) == nil } && FileSwap.read("a.dat", below: home, most: 0) == nil && FileSwap.read("a.dat", below: home, most: 1) == new, "only a file of the save's own")
+        // Linux says that this file has no bytes at all, and then it has: like one that gets longer while it is read.
+        check(FileSwap.read("version", below: URL(fileURLWithPath: "/proc"), most: 4) == nil, "never more than asked for, whatever a file says about its size")
         // No room for the copies: before anything has changed.
         try Data().write(to: staging)
         check(try problem { try FileSwap.perform(start(), staging: staging.appendingPathComponent("no", isDirectory: true)) } != "none" && now() == [old, old, old], "no room, no change")
@@ -269,6 +280,16 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         let long = try short.narrowed(420, home: own).change(to: 90_001, home: own, record: record, backUp: {}, save: { try FileSwap.perform($0, staging: staging) })
         check(try Data(contentsOf: own.appendingPathComponent("alone.dat")) == plain(90_001) && long.numbers == [350, 420, 90_001] && SaveHunt.kept(in: record, home: own) == long, "from a number that is short to one that is long: \(long.numbers)")
         check(try long.changing(to: 12, home: own).map(\.new) == [plain(12)], "and on from there")
+        // The game writes 66,535 while a 999 is on its way there. The first half of that is a 999 too, but not the one.
+        _ = try alone(420)
+        let half = try short.narrowed(420, home: own)
+        check(problem { _ = try half.change(to: 999, home: own, record: record, backUp: {}, save: { _ in _ = try alone(66_535); throw FileSwap.Trouble.overwritten }) }.contains("in the same moment") && SaveHunt.kept(in: record, home: own) == half, "a number is only there when all of it is")
+        // The modded game starts over: a new save in another folder, with the same files.
+        let renewed = place.appendingPathComponent("two, once more", isDirectory: true)
+        try put(plain(420), "alone.dat", in: renewed)
+        _ = try alone(420)
+        try half.keep(in: record)
+        check(SaveHunt.kept(in: record, home: own) == half && SaveHunt.kept(in: record, home: renewed) == nil, "a search ends with the save it was in")
     }
 
     static let weapons = "name,damage,price,reload\nstring,int,int,float\nSword,5,100,0.5\nAxe,1,20,1.5\nStick,0,0,0\n"

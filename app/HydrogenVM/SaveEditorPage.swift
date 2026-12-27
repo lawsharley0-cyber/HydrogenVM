@@ -3,34 +3,6 @@ import SwiftUI
 // "Save editor": what is in a game's save, by name, to change it with a tap. SaveValues.swift reads and changes the files,
 // and SaveFileStore.swift writes them, with the earlier versions kept.
 
-/// A game that is slow to end can write its own save over a change: the player is told once, and decides.
-@MainActor
-@Observable
-final class ChangeGate {
-    fileprivate(set) var waiting: (@MainActor () -> Void)?
-    @ObservationIgnored private var isKnown = false
-
-    func pass(_ work: @escaping @MainActor () -> Void) {
-        if !isKnown, HVMEngine.liveGuestArenaCount() > 0 { waiting = work } else { work() }
-    }
-    fileprivate func open() {
-        isKnown = true
-        waiting?()
-        waiting = nil
-    }
-}
-/// `isActive`: only the page on top can ask.
-private struct GateQuestion: ViewModifier {
-    let gate: ChangeGate
-    let isActive: Bool
-    func body(content: Content) -> some View {
-        content.alert("A game is still closing", isPresented: Binding(get: { gate.waiting != nil && isActive }, set: { if !$0 { gate.waiting = nil } })) {
-            Button("Change it anyway") { gate.open() }
-            Button("Cancel", role: .cancel) { gate.waiting = nil }
-        } message: { Text("It is still in memory and can write its own save over this change. Wait a moment, and it lasts.") }
-    }
-}
-
 /// What the save editor shows, and the work behind it.
 @MainActor
 @Observable
@@ -38,7 +10,6 @@ final class SaveEditorModel {
     struct Problem { let title: String; let text: String }
 
     let app: InstalledApp
-    let gate = ChangeGate()
     /// The one that is shown. A game with mods has a save of its own for them.
     private(set) var save: GameSave
     private(set) var modded: GameSave?
@@ -85,12 +56,12 @@ final class SaveEditorModel {
 
     func set(_ one: SaveValues.Found, to new: ValueFile.Value) {
         guard !isBusy, new != one.value.value else { return }
-        let id = one.value.id, url = one.file.url, type = url.pathExtension, key = one.id, home = save.home
+        let id = one.value.id, url = one.file.url, type = url.pathExtension, key = one.id, save = save, home = save.home
         write { backUp in
             guard let path = FolderWalk.path(of: url, below: home), let old = FileSwap.read(path, below: home, most: SaveValues.largest) else { throw SaveValues.Failure.gone }
             let changed = try SaveValues.changed(old, type: type, id: id, to: new)
             try backUp()
-            try SaveFileStore.save([.init(home: home, path: path, old: old, new: changed.data)])
+            try PlayerSaves.change(save) { try SaveFileStore.save([.init(home: home, path: path, old: old, new: changed.data)]) }
             return changed
         } then: { [self] changed in
             let first = before[key] ?? changed.was
@@ -109,6 +80,7 @@ final class SaveEditorModel {
         SaveSnapshotStore.inTurn({ () -> (made: Made?, failure: String, backedUp: Bool) in
             var isKept = false
             do {
+                try PlayerSaves.change(save) {}   // before there is a backup for nothing
                 let made = try work {
                     guard isFirst else { return }
                     try SaveBackup.create(of: save, label: "Before editing")
@@ -159,9 +131,9 @@ final class SaveEditorModel {
     }
     func change(foundTo number: Int) {
         guard let hunt else { return }
-        let home = save.home, record = huntFile
+        let save = save, record = huntFile
         write { backUp in
-            try hunt.change(to: number, home: home, record: record, backUp: backUp) { try SaveFileStore.save($0) }
+            try hunt.change(to: number, home: save.home, record: record, backUp: backUp) { files in try PlayerSaves.change(save) { try SaveFileStore.save(files) } }
         } then: { [self] new in   // the search goes on from here
             show(new)
             try? new.keep(in: record)   // it knows both numbers already
@@ -200,9 +172,8 @@ struct SaveEditorPage: View {
         .autocorrectionDisabled()
         .navigationDestination(for: URL.self) { url in SaveFileValues(model: model, url: url) { edited = $0 } }
         .task(id: LibraryStore.shared.savesChanged) { if !model.isBusy { await model.load() } }
-        .sheet(item: $edited) { one in ValueSheet(value: one.value, place: one.place) { new in model.gate.pass { model.set(one, to: new) } } }
+        .sheet(item: $edited) { one in ValueSheet(value: one.value, place: one.place) { new in model.set(one, to: new) } }
         .sheet(isPresented: $isHunting) { SaveHuntSheet(model: model) }
-        .modifier(GateQuestion(gate: model.gate, isActive: !isHunting))
         .alert(model.problem?.title ?? "", isPresented: Binding(get: { model.problem != nil && !isHunting }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.problem?.text ?? "") }
@@ -294,7 +265,7 @@ struct SaveEditorPage: View {
     }
 
     private func row(_ one: SaveValues.Found) -> some View {
-        ValueRow(value: one.value, place: one.place, before: model.before[one.id], edit: { edited = one }, set: { new in model.gate.pass { model.set(one, to: new) } })
+        ValueRow(value: one.value, place: one.place, before: model.before[one.id], edit: { edited = one }, set: { new in model.set(one, to: new) })
             .disabled(model.isBusy)
     }
 }
@@ -333,7 +304,7 @@ private struct SaveFileValues: View {
                     GlossSection(places[index].place) {
                         ForEach(places[index].values) { value in
                             let one = SaveValues.Found(file: file, value: value)
-                            ValueRow(value: value, place: "", before: model.before[one.id], edit: { edit(one) }, set: { new in model.gate.pass { model.set(one, to: new) } }).disabled(model.isBusy)
+                            ValueRow(value: value, place: "", before: model.before[one.id], edit: { edit(one) }, set: { new in model.set(one, to: new) }).disabled(model.isBusy)
                         }
                     }
                     .listRowBackground(Gloss.card)
@@ -521,7 +492,6 @@ private struct SaveHuntSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.barButton() } }
             .disabled(model.isBusy)
         }
-        .modifier(GateQuestion(gate: model.gate, isActive: true))
         .alert(model.problem?.title ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.problem?.text ?? "") }
@@ -532,7 +502,7 @@ private struct SaveHuntSheet: View {
             TextField("New number", text: $wanted).keyboardType(.numberPad).font(.old(22, .semibold)).accessibilityIdentifier("hunt-wanted")
             Button("Change it") {
                 guard let goal else { return }
-                model.gate.pass { model.change(foundTo: goal) }
+                model.change(foundTo: goal)
                 wanted = ""
             }
             .fontWeight(.semibold)
