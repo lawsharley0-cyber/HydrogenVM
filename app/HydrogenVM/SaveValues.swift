@@ -45,6 +45,8 @@ struct SaveValues: Sendable {
             return !(places + [name]).contains { name in ["localytics", "flurry", "crashlytics", "chartboost", "tapjoy", "mixpanel", "burstly"].contains { name.localizedCaseInsensitiveContains($0) } }
         }
     }
+    /// The game can throw a file out of its save and leave it lying around: a link that led there is gone, for example.
+    static func paths(home: URL) -> Set<String> { Set(entries(home: home).compactMap { FolderWalk.path(of: $0.item.url, below: home) }) }
     static func read(home: URL) -> SaveValues {
         var all = SaveValues()
         for entry in entries(home: home) {
@@ -93,6 +95,17 @@ struct SaveValues: Sendable {
         }
         return Change(data: new, was: now.value, renamed: renamed)
     }
+
+    /// The same in the save itself. `record` is where the search for a number is kept: when a change of that was cut short,
+    /// the backup from before it is the way back, and a newer one of half a change would only look like it.
+    static func change(_ id: String, of url: URL, to value: ValueFile.Value, home: URL, record: URL, backUp: () throws -> Void, save: ([FileSwap.Change]) throws -> Void) throws -> Change {
+        guard SaveHunt.kept(in: record, home: home)?.isCutShort != true else { throw SaveHunt.Trouble.cutShort }
+        guard let path = FolderWalk.path(of: url, below: home), paths(home: home).contains(path), let old = FileSwap.read(path, below: home, most: largest) else { throw Failure.gone }
+        let changed = try Self.changed(old, type: url.pathExtension, id: id, to: value)
+        try backUp()
+        try save([.init(home: home, path: path, old: old, new: changed.data)])
+        return changed
+    }
 }
 
 // MARK: - A number in a file that only the game can read
@@ -111,7 +124,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
             case .int32Swapped: return Int32(exactly: number).map { raw($0.bigEndian) }
             // A Float has no room for every large number.
             case .float: return Int(exactly: Float(number)) == number ? raw(Float(number).bitPattern.littleEndian) : nil
-            case .double: return raw(Double(number).bitPattern.littleEndian)
+            case .double: return Double(exactly: number).map { raw($0.bitPattern.littleEndian) }
             case .int16: return UInt16(exactly: number).map { raw($0.littleEndian) }
             case .text: return Array(String(number).utf8)
             }
@@ -199,13 +212,11 @@ struct SaveHunt: Codable, Equatable, Sendable {
     private func opened(_ home: URL) -> [String: [UInt8]] {
         Dictionary(uniqueKeysWithValues: Set(spots.map(\.file)).compactMap { file in Self.open(file, home).map { (file, $0.bytes) } })
     }
-    /// The game can throw a file out of its save and leave it lying around: a link that led there is gone, for example.
-    private static func files(of home: URL) -> Set<String> { Set(SaveValues.entries(home: home).compactMap { FolderWalk.path(of: $0.item.url, below: home) }) }
     /// A later number: only the places that have it now.
     func narrowed(_ number: Int, home: URL) throws -> SaveHunt {
         // The places with the old number would drop out, and the next change would leave them behind.
         guard !isCutShort else { throw Trouble.cutShort }
-        let own = Self.files(of: home)
+        let own = SaveValues.paths(home: home)
         return try narrowed(number, in: opened(home).filter { own.contains($0.key) })
     }
     private func narrowed(_ number: Int, in files: [String: [UInt8]]) throws -> SaveHunt {
@@ -261,7 +272,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
         guard !isCutShort else { throw Trouble.cutShort }
         guard let last = numbers.last, numbers.count > 1 else { return [] }
         guard number != last else { throw Trouble.same }
-        let own = Self.files(of: home)
+        let own = SaveValues.paths(home: home)
         guard spots.allSatisfy({ own.contains($0.file) }) else { throw SaveValues.Failure.gone }
         return try Dictionary(grouping: spots, by: \.file).sorted { $0.key < $1.key }.map { file, spots in
             guard case (var bytes, let format, let old)? = Self.open(file, home) else { throw SaveValues.Failure.gone }
@@ -315,10 +326,15 @@ struct SaveHunt: Codable, Equatable, Sendable {
         if isDone { return (try? last.narrowed(next, in: files)) ?? last }
         // One place that still has it is enough. And nobody knows what is in a file that is there and can't be read.
         let isLeft = all.contains { file, spots in
-            guard let bytes = files[file] else { return FileManager.default.fileExists(atPath: home.appendingPathComponent(file).path) }
+            guard let bytes = files[file] else { return !Self.isGone(home.appendingPathComponent(file)) }
             return Self.placesInside(spots, in: bytes.count).contains { at, form in Self.has(next, [at: form], in: bytes) }
         }
         return isLeft ? self : last
+    }
+    /// Not there for sure. FileManager says that of a file in a folder that nobody is let into as well.
+    private static func isGone(_ file: URL) -> Bool {
+        var about = stat()
+        return lstat(file.path, &about) != 0 && (errno == ENOENT || errno == ENOTDIR)
     }
     private static func has(_ number: Int, _ places: [Int: Form], in bytes: [UInt8]) -> Bool {
         places.allSatisfy { at, form in form.bytes(number).map { form.stands($0, at: at, in: bytes) } ?? false }

@@ -460,6 +460,16 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const Bytes before = folder.read("res.zip");
         const auto patches = first ? Museum::put(folder.at(*first), first->piece, noise) : std::vector<Museum::Patch>{};
         check(first && patches.empty() && folder.read("res.zip") == before, "a picture that can't be packed as small as the old one is refused");
+        // Two names for the same bytes: each has a check of its own in the list, so with one of them changed the other is damaged.
+        Bytes two = zip({{"one.png", png, false}, {"two.png", png, false}, {"three.png", png, false}});
+        const auto listed = std::search(two.begin(), two.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1) - two.begin();
+        const size_t next = size_t(listed) + 46 + 7 + 42;
+        for (size_t i = 0; i < 4; ++i) two[next + i] = 0;   // where the second one lies: at the first one's place
+        keep("two.zip", two);
+        const auto both = Museum::look(folder.path, {"two.zip"});
+        const Found *onePng = named(both, "one.png"), *twoPng = named(both, "two.png"), *three = named(both, "three.png");
+        check(onePng && twoPng && three && onePng->piece == twoPng->piece && onePng->isFixed && twoPng->isFixed && !three->isFixed && alike(Museum::picture(folder.at(*twoPng), twoPng->piece), one), "two names for one picture are shown, and can't be changed");
+        check(onePng && Museum::put(folder.at(*onePng), onePng->piece, flat).empty() && three && swaps(three, one, flat), "not even by who tries, and the third one can");
     }
     // ---- Archives as others write them, and such as nobody should.
     {

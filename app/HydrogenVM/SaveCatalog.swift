@@ -58,6 +58,8 @@ enum SaveCatalog {
     /// The game's saves, newest first within each group.
     static func scan(home: URL) -> [SaveEntry] {
         var found: [SaveEntry] = []
+        // By where it really is: a game can keep all of an Android card in its Documents, with the game's data on it.
+        let leftOut = SaveSnapshotStore.leftOut(in: home)
         func add(_ url: URL, _ path: String) {
             // A link is shown as what it leads to, once: that is in one of the folders below too.
             guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else { return }
@@ -66,12 +68,15 @@ enum SaveCatalog {
             found.append(SaveEntry(item: item, group: group, folder: (path as NSString).deletingLastPathComponent))
         }
         // What the game moved elsewhere is shown where its link is.
-        for place in ["Documents", "Library"].map({ SaveSnapshotStore.Moved(link: $0, real: $0) }) + SaveSnapshotStore.movedPlaces(in: home) {
+        for place in ["Documents", "Library"].map({ SaveSnapshotStore.Moved(link: $0, real: $0) }) + SaveSnapshotStore.movedPlaces(in: home, leavingOut: leftOut) {
             let root = home.appendingPathComponent(place.real)
             add(root, place.link)
             guard (try? FileManager.default.attributesOfItem(atPath: root.path))?[.type] as? FileAttributeType == .typeDirectory,
                   let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(FileItem.keys), options: [.skipsHiddenFiles]) else { continue }
-            for case let url as URL in walk { add(url, place.link + "/" + FilePlace.relativePath(of: url, below: root)) }
+            for case let url as URL in walk {
+                let path = FilePlace.relativePath(of: url, below: root)
+                if leftOut.contains(place.real + "/" + path) { walk.skipDescendants() } else { add(url, place.link + "/" + path) }
+            }
         }
         return found.sorted {
             let (a, b) = ($0.item.modified ?? .distantPast, $1.item.modified ?? .distantPast)

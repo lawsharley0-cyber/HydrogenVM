@@ -30,6 +30,7 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         try save()
         try hunt()
         try together()
+        try backedUp()
         try rules()
         try mod()
         print("rules: \(checks) checks passed")
@@ -277,6 +278,13 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check([999, 420, 777].allSatisfy { number in isRefused { _ = try cut.narrowed(number, home: own) } && isRefused { _ = try SaveHunt.look(for: number, in: [], home: own, record: record) } && isRefused { _ = try cut.changing(to: number, home: own) } }, "and nothing is built on it: not with the new number, nor with the old one")
         check(isRefused { _ = try cut.change(to: 777, home: own, record: record, backUp: { check(false, "no backup of it") }, save: { _ in check(false, "nor a change") }) } && SaveHunt.kept(in: record, home: own) == cut, "however often it is tried")
         check(problem { _ = try hunt.change(to: 777, home: own, record: record, backUp: {}, save: { _ in check(false, "nor from there") }) }.contains("Another save"), "nor by a page that still shows it as it was")
+        // Nor through a value that has a name: the backup from before is the way back, and a new one would be of half a change.
+        let named = own.appendingPathComponent("Documents/named.json")
+        try put(#"{"coins":5}"#, "Documents/named.json", in: own)
+        guard let coinsThere = SaveValues.read(home: own).files.first(where: { $0.name == "named.json" })?.values.first?.id else { return check(false, "a value with a name") }
+        var backups = 0
+        func set(_ number: Int64) throws { _ = try SaveValues.change(coinsThere, of: named, to: .whole(number), home: own, record: record, backUp: { backups += 1 }, save: { try $0[0].new.write(to: $0[0].file) }) }
+        check(isRefused { try set(9) } && text(named) == #"{"coins":5}"# && backups == 0, "nor is another value of such a save changed")
         // And the other file can't be looked at just then, or not at that place: nobody knows what is in it.
         for damage in [nil, Data([0x1F, 0x8B, 8, 0]), Data()] {
             if let damage { try damage.write(to: own.appendingPathComponent("Documents/two.dat")) } else { try FileManager.default.removeItem(at: own.appendingPathComponent("Documents/two.dat")) }
@@ -293,6 +301,10 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(SaveHunt.kept(in: record, home: own) == hunt, "it ends when the game has written over it")
         let healed = try SaveHunt.look(for: 1005, in: [], home: own, record: record)
         check(try healed.numbers == [350, 420, 1005] && healed.changing(to: 7777, home: own).map(\.path) == ["Documents/one.dat", "Documents/two.dat"] && SaveHunt.kept(in: record, home: own) == healed, "and from there the search goes on, in both files")
+        try set(9)
+        check(text(named) == #"{"coins":9}"# && backups == 1, "and other values can be changed again")
+        try FileManager.default.removeItem(at: named)
+        check(problem { try set(10) }.contains("written this file again") && backups == 1, "as long as they are there")
         // Two places in the first file, and the game writes over one of them, or makes the file shorter: the other one still
         // has what the change put there, and the second file never got it.
         func pair(_ coins: Int, _ bank: String, _ other: Int) throws -> [URL] {
@@ -311,6 +323,42 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         }
         _ = try pair(888, "bank=888;", 420)
         check(SaveHunt.kept(in: record, home: own) == both, "until the game has written over the last of them")
+
+        // The file with the new number is in a folder that nobody can look into just now. That isn't the same as gone.
+        let closed = place.appendingPathComponent("closed", isDirectory: true), folder = closed.appendingPathComponent("Documents/in"), aside = closed.appendingPathComponent("aside")
+        func behind(_ one: Int, _ other: Int) throws -> [URL] {
+            try put("SAVE coins=\(one);", "Documents/in/one.dat", in: closed)
+            try put("SAVE coins=\(other);", "Documents/two.dat", in: closed)
+            return ["Documents/in/one.dat", "Documents/two.dat"].map(closed.appendingPathComponent)
+        }
+        let inside = try SaveHunt.start(350, in: behind(350, 350), home: closed)
+        _ = try behind(420, 420)
+        let shut = try inside.narrowed(420, home: closed)
+        try shut.keep(in: record)
+        check(try problem { _ = try shut.change(to: 999, home: closed, record: record, backUp: {}, save: { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) }) } != "none", "half a change, in a folder")
+        try put("SAVE coins=888;", "Documents/two.dat", in: closed)
+        if geteuid() != 0 {   // nothing is closed to root
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+            check(SaveHunt.kept(in: record, home: closed)?.isCutShort == true, "a folder without permission")
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        }
+        try FileManager.default.moveItem(at: folder, to: aside)
+        try FileManager.default.createSymbolicLink(atPath: folder.path, withDestinationPath: "in")
+        check(SaveHunt.kept(in: record, home: closed)?.isCutShort == true, "a folder that leads to itself")
+        try FileManager.default.removeItem(at: folder)
+        check(SaveHunt.kept(in: record, home: closed) == shut, "and when it is gone, so is what was changed in it")
+        try Data().write(to: folder)
+        check(SaveHunt.kept(in: record, home: closed) == shut, "or is a file by now")
+        try hunt.keep(in: record)
+
+        // A Double has no room for every number either.
+        let wide = place.appendingPathComponent("wide", isDirectory: true)
+        func double(_ number: Double) throws -> [URL] { try put(withUnsafeBytes(of: number.bitPattern.littleEndian) { Data($0) }, "Documents/a.dat", in: wide); return [wide.appendingPathComponent("Documents/a.dat")] }
+        let roomy = try SaveHunt.start(350, in: double(350), home: wide)
+        _ = try double(420)
+        let twice = try roomy.narrowed(420, home: wide)
+        check(try twice.changing(to: 1 << 53, home: wide).count == 1 && problem { _ = try twice.changing(to: 1 << 53 + 1, home: wide) }.contains("can't take"), "a number that would be rounded isn't written")
+        check(try problem { _ = try SaveHunt.start(1 << 53 + 1, in: double(0x1p53), home: wide) }.contains("isn't in this save"), "nor found where its neighbour is")
 
         // What the player types counts for the search that is kept, and not for one that a page still shows.
         try FileManager.default.removeItem(at: record)
@@ -355,8 +403,41 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         _ = try outside(420)
         let there = try far.narrowed(420, home: moving)
         check(try there.changing(to: 999, home: moving).map(\.path) == ["Elsewhere/alone.dat"], "a save that the game keeps elsewhere")
+        let elsewhere = moving.appendingPathComponent("Elsewhere/named.json")
+        func name(_ number: Int64) throws { _ = try SaveValues.change(coinsThere, of: elsewhere, to: .whole(number), home: moving, record: record, backUp: {}, save: { try $0[0].new.write(to: $0[0].file) }) }
+        try put(#"{"coins":5}"#, "Elsewhere/named.json", in: moving)
+        try name(6)
+        check(text(elsewhere) == #"{"coins":6}"#, "with a value that has a name")
         try FileManager.default.removeItem(at: link)
+        check(problem { try name(7) }.contains("written this file again") && text(elsewhere) == #"{"coins":6}"#, "that isn't changed either when nothing leads there any more")
         check(problem { _ = try there.changing(to: 999, home: moving) }.contains("written this file again") && problem { _ = try far.narrowed(420, home: moving) }.contains("isn't in this save"), "and not any more when it doesn't belong to the game's save")
+    }
+
+    /// What the editor offers is in the backup that it makes first. An Android game's data isn't, wherever that is.
+    static func backedUp() throws {
+        let home = place.appendingPathComponent("card", isDirectory: true), backup = place.appendingPathComponent("card's backup", isDirectory: true), coins = #"{"coins":5}"#
+        func offered() -> [String] { SaveValues.paths(home: home).sorted() }
+        func isBackedUp() throws -> Bool {
+            try? fm.removeItem(at: backup)
+            try SaveSnapshotStore.create(home: home, destination: backup)
+            return offered().allSatisfy { fm.fileExists(atPath: backup.appendingPathComponent($0).path) }
+        }
+        // The game keeps its whole card in its Documents. The data has a link of its own, to where nothing else leads.
+        let card = home.appendingPathComponent("Library/Caches/sdcard")
+        try put(coins, "Documents/card/Android/data/a.json", in: home)
+        try put(coins, "Documents/card/Android/obb/com.x/b.json", in: home)
+        try put(coins, "Elsewhere/c.json", in: home)
+        try fm.createDirectory(at: card.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: card.path, withDestinationPath: "../../Documents/card")
+        try fm.createSymbolicLink(atPath: home.appendingPathComponent("Documents/card/Android/obb/com.x/more").path, withDestinationPath: "../../../../../Elsewhere")
+        check(try isBackedUp() && offered() == ["Documents/card/Android/data/a.json"] && SaveValues.read(home: home).files.count == 1, "a game's data on its card: \(offered())")
+        // Without that link the folder only has the same name.
+        try fm.removeItem(at: card)
+        check(try isBackedUp() && offered() == ["Documents/card/Android/data/a.json", "Documents/card/Android/obb/com.x/b.json", "Elsewhere/c.json"], "a folder of the save that is called like it: \(offered())")
+        // And when the last folder is the link, the game keeps its data with its save, and so does the backup.
+        try fm.createDirectory(at: card.appendingPathComponent("Android"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: card.appendingPathComponent("Android/obb").path, withDestinationPath: "../../../../Documents/card/Android/obb")
+        check(try isBackedUp() && offered().count == 3, "data that is saved with the rest: \(offered())")
     }
 
     static let weapons = "name,damage,price,reload\nstring,int,int,float\nSword,5,100,0.5\nAxe,1,20,1.5\nStick,0,0,0\n"

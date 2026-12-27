@@ -123,6 +123,22 @@ std::optional<uint64_t> saysBehind(const Loader::ZipEntry& e, std::span<const ui
     return std::nullopt;
 }
 
+// By their place in the list: the entries that lie where another one lies too. Who changes one of those changes the other
+// as well, whose check then says that it is damaged.
+std::vector<bool> shared(const std::vector<Loader::ZipEntry>& entries, std::span<const uint8_t> d) {
+    struct Room { uint64_t from, to; size_t entry; };
+    std::vector<Room> rooms;
+    for (size_t i = 0; i < entries.size(); ++i) if (const auto at = startOf(entries[i], d)) rooms.push_back({entries[i].localHeaderOffset, *at + entries[i].compressedSize, i});
+    std::sort(rooms.begin(), rooms.end(), [](const Room& a, const Room& b) { return a.from < b.from; });
+    std::vector<bool> are(entries.size());
+    size_t last = 0;   // of those so far, the one that reaches the furthest
+    for (size_t i = 1; i < rooms.size(); ++i) {
+        if (rooms[i].from < rooms[last].to) are[rooms[i].entry] = are[rooms[last].entry] = true;
+        if (rooms[i].to > rooms[last].to) last = i;
+    }
+    return are;
+}
+
 // The list of what is in an archive of a game's is much shorter than this. One that says more isn't taken into memory.
 constexpr uint64_t kMostListed = 16u << 20;
 
@@ -130,7 +146,9 @@ bool archive(const std::string& path, std::span<const uint8_t> d, const std::str
     try {
         const Loader::ZipReader zip(path, kMostListed);
         Steps steps(uint64_t(d.size()) * 16 + (64u << 20));   // bytes to unpack, and to: a few entries can say they are very much, or all be the same one
-        for (const auto& e : zip.entries()) {
+        const std::vector<bool> isShared = shared(zip.entries(), d);
+        for (size_t i = 0; i < zip.entries().size(); ++i) {
+            const auto& e = zip.entries()[i];
             if (look.found.size() >= kMost) break;
             if (e.isDirectory() || e.isSymlink() || !e.size || e.size > 64u << 20 || (e.method != 0 && e.method != 8) || (e.method == 0 && e.compressedSize != e.size)) continue;
             const auto at = startOf(e, d);
@@ -160,7 +178,7 @@ bool archive(const std::string& path, std::span<const uint8_t> d, const std::str
             }
             one.name = e.name;
             one.piece = Piece{Wrap::None, Piece::How::Entry, e.method, int(e.size), 0, 0, *at, e.compressedSize ? e.compressedSize : 1}.text();
-            one.isFixed = !saysBehind(e, d, *at);
+            one.isFixed = isShared[i] || !saysBehind(e, d, *at);
             look.found.push_back(std::move(one));
         }
         return true;
@@ -274,8 +292,10 @@ std::optional<Says> entrySays(const std::string& path, const Piece& piece) {
     const auto d = in->all();
     try {
         const Loader::ZipReader zip(path, kMostListed);
-        for (const auto& e : zip.entries()) {
+        for (size_t i = 0; i < zip.entries().size(); ++i) {
+            const auto& e = zip.entries()[i];
             if (startOf(e, d) != piece.at || e.listedAt < piece.at) continue;
+            if (shared(zip.entries(), d)[i]) return std::nullopt;
             const auto behind = saysBehind(e, d, piece.at);
             const uint64_t room = e.listedAt - piece.at;
             if (!behind || piece.size > room || *behind > room - piece.size) return std::nullopt;

@@ -63,6 +63,9 @@ enum SaveSnapshotStore {
         guard FileManager.default.fileExists(atPath: folder.path), !isLink(folder), let real = FolderWalk.path(of: folder.resolvingSymlinksInPath(), below: home) else { return [] }
         return real == gameData ? [gameData] : [gameData, real]
     }
+    /// What isn't in a full backup either. Whoever offers a file of a save to be changed leaves it out too: no backup would
+    /// bring back how it was.
+    static func leftOut(in home: URL) -> Set<String> { Set(gameDataPlaces(in: home)) }
     private static func isLink(_ url: URL) -> Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil }
 
     /// A folder or file that a game keeps outside Documents and Library, with a link there that leads to it.
@@ -135,7 +138,7 @@ enum SaveSnapshotStore {
         let fm = FileManager.default
         // A page can still show a save that was started over since. That is no empty save.
         guard fm.fileExists(atPath: home.path) else { throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: home.path]) }
-        let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: Set(gameDataPlaces(in: home)); case .saveOnly: notSaved(home: home) }
+        let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: leftOut(in: home); case .saveOnly: notSaved(home: home) }
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         let stage = parent.appendingPathComponent(".snapshot-\(UUID().uuidString)")
