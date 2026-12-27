@@ -2174,14 +2174,15 @@ int Process::run() {
             std::lock_guard<std::mutex> lk(exitMu_);   // the watchdog of closing the game may be about to write its own report
             crashed_ = true;
             // The game's settings are still to be written after this, and its memory given back.
-            attempt([&] {
-                const std::string report = std::string("HydrogenVM error: ") + e.what();
-                // Its own report may have come first, or the watchdog's: the player closed the game, which is no crash to them.
-                if (crashReport_.empty()) crashReport_ = report;
-                else log(LogLevel::Error, report);
-            });
-            attempt([&] { captureCrash(c, "hle-exception", e.what()); });
-            attempt([&] { log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")"); });
+            // Another thread's report may have come first, or the watchdog's: the player closed the game, which is no crash
+            // to them. That one stays as it is, with all that belongs to it, and this error is only in the log.
+            const bool first = crashReport_.empty();
+            const auto report = [&] { return std::string("HydrogenVM error: ") + e.what(); };
+            if (first) {
+                attempt([&] { crashReport_ = report(); });
+                attempt([&] { captureCrash(c, "hle-exception", e.what()); });
+            }
+            attempt([&] { log(LogLevel::Error, report() + " (" + memoryNote() + ")"); });
         }
     }
     // However it ended: a save that the game wrote and didn't close yet is a save all the same.

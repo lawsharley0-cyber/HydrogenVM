@@ -30,7 +30,7 @@ struct Chip {
     struct Fbo { uint32_t type = 0, name = 0; };   // the colour part
     int32_t rb = 0, fbo = 0, readFbo = 0, tex = 0;
     int32_t colours = 1;               // glColorMask
-    Area viewport{};
+    Area viewport{}, viewportOfCopy{};
     std::map<int32_t, Fbo> fbos;
     std::map<int32_t, Size> buffers, textures;
     Area copied{};                     // the last copy inside of the chip: from, and how large
@@ -82,6 +82,10 @@ void texImage2D(uint32_t, int32_t, int32_t, int32_t w, int32_t h, int32_t, uint3
 void texSubImage2D(uint32_t, int32_t, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t format, uint32_t, const void* p) { hand(w, h, format, p); chip.handedTo = {x, y}; }
 void copyTexImage2D(uint32_t, int32_t, uint32_t, int32_t x, int32_t y, int32_t w, int32_t h, int32_t) { chip.copied = {x, y, w, h}; chip.copiedTo = {0, 0}; chip.textures[chip.tex] = {w, h}; }
 void copyTexSubImage2D(uint32_t, int32_t, int32_t toX, int32_t toY, int32_t x, int32_t y, int32_t w, int32_t h) { chip.copied = {x, y, w, h}; chip.copiedTo = {toX, toY}; }
+void blitFramebuffer(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t tx0, int32_t ty0, int32_t tx1, int32_t ty1, uint32_t, uint32_t) {
+    chip.copied = {x0, y0, x1 - x0, y1 - y0};
+    chip.viewportOfCopy = {tx0, ty0, tx1 - tx0, ty1 - ty0};
+}
 // Each of the game's pixels is three by three here: two of them are 9 brighter, and all 9 together come to the game's own colour.
 void readPixels(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t, uint32_t, void* out) {
     auto* p = static_cast<uint8_t*>(out);
@@ -111,7 +115,7 @@ struct Screen final : HostGL::Platform {
             {"glViewport", reinterpret_cast<void*>(&viewport)}, {"glPixelStorei", reinterpret_cast<void*>(&pixelStorei)}, {"glGetError", reinterpret_cast<void*>(&getError)},
             {"glTexImage2D", reinterpret_cast<void*>(&texImage2D)}, {"glTexSubImage2D", reinterpret_cast<void*>(&texSubImage2D)},
             {"glCopyTexImage2D", reinterpret_cast<void*>(&copyTexImage2D)}, {"glCopyTexSubImage2D", reinterpret_cast<void*>(&copyTexSubImage2D)},
-            {"glReadPixels", reinterpret_cast<void*>(&readPixels)},
+            {"glReadPixels", reinterpret_cast<void*>(&readPixels)}, {"glBlitFramebuffer", reinterpret_cast<void*>(&blitFramebuffer)},
             {"glDrawArrays", reinterpret_cast<void*>(&drawArrays)}, {"glClear", reinterpret_cast<void*>(&clear)}, {"glColorMask", reinterpret_cast<void*>(&colorMask)}};
         const auto it = all.find(n);
         return it == all.end() ? nullptr : it->second;
@@ -234,6 +238,20 @@ void afterCopies(const Check& check) {
     g.gl("_glBindFramebuffer", {0x8CA8, 7});
     g.gl("_glCopyTexImage2D", {0x0DE1, 0, 0x1908, 1, 2, 4, 5, 0});
     check(chip.copied == Area{3, 6, 12, 15}, "larger picture: also the other way round");
+    g.gl("_glBlitFramebuffer", {1, 2, 5, 7, 10, 20, 14, 25, 0x4000, 0x2600});
+    const Area fromScreen = chip.copied, intoSmall = chip.viewportOfCopy;
+    g.gl("_glBindFramebuffer", {0x8D40, 7});
+    g.gl("_glBlitFramebuffer", {1, 2, 5, 7, 5, 7, 1, 2, 0x4000, 0x2600});
+    check(fromScreen == Area{3, 6, 12, 15} && intoSmall == Area{10, 20, 4, 5} && chip.copied == Area{3, 6, 12, 15} && chip.viewportOfCopy == Area{15, 21, -12, -15},
+          "larger picture: a copy between two framebuffers takes the same part of the one to the same part of the other");
+    // The screen is made anew at its own size. The copy from before is still as large as it was.
+    g.gl("_glBindFramebuffer", {0x8D40, 14});
+    g.drawable(1206, 1809);
+    g.gl("_glViewport", {0, 0, 320, 480});
+    const Area plain = chip.viewport;
+    g.gl("_glFramebufferTexture2D", {0x8D40, 0x8CE0, 0x0DE1, 5, 0});
+    check(g.screen->made.back() == Size{1206, 1809} && plain == Area{0, 0, 320, 480} && chip.viewport == Area{0, 0, 960, 1440},
+          "larger picture: drawing into such a copy fills it, also when the screen itself is no larger any more");
     // A driver without this call leaves the texture alone, and so it is still as large.
     g.gl("_glBindTexture", {0x0DE1, 5});
     g.gl("_glTexStorage2DEXT", {0x0DE1, 1, 0x8058, 64, 64});
@@ -270,7 +288,7 @@ void enough(const Check& check) {
 // Fast forward: what the display has no time for isn't drawn either, and what it shows is always all there.
 void leftOut(const Check& check) {
     struct Played { int frames = 0, drawn = 0, elsewhere = 0, shown = 0; bool whole = true; };
-    enum class Kind { Plain, ReadsScreen, ReadsBeside, NeverClears, Slow, Keeps, Masked, Attaches, Touched };
+    enum class Kind { Plain, ReadsScreen, ReadsBeside, Blits, NeverClears, Slow, Keeps, Masked, Attaches, Touched };
     const auto plays = [](double speed, Kind kind) {
         Game g(1206);
         g.gl("_glBindRenderbuffer", {0x8D41, 1});
@@ -305,6 +323,11 @@ void leftOut(const Check& check) {
                 g.gl("_glReadPixels", {0, 0, 1, 1, 0x1908, 0x1401, pixel});
                 g.gl("_glBindFramebuffer", {0x8CA9, 7});
             }
+            if (kind == Kind::Blits) {   // the screen goes into a texture
+                g.gl("_glBindFramebuffer", {0x8CA9, 8});
+                g.gl("_glBlitFramebuffer", {0, 0, 320, 480, 0, 0, 320, 480, 0x4000, 0x2600});
+                g.gl("_glBindFramebuffer", {0x8CA9, 7});
+            }
             if (kind == Kind::Slow) std::this_thread::sleep_for(std::chrono::milliseconds(16));
             uint32_t layer = 0; int w = 0, h = 0; std::vector<uint8_t> rgba; bool direct = false;
             r.whole &= HostGL::presentRenderbuffer(g.p, g.context, layer, w, h, rgba, direct) && direct;
@@ -324,6 +347,8 @@ void leftOut(const Check& check) {
           "fast forward: at the game's own speed, or when it is slow, nothing is left out");
     const Played beside = plays(4, Kind::ReadsBeside);
     check(beside.whole && beside.drawn == beside.frames * 10, "fast forward: so does one that reads the screen while it draws into something else");
+    const Played blits = plays(4, Kind::Blits);
+    check(blits.whole && blits.drawn == blits.frames * 10, "fast forward: and one that copies its screen into another framebuffer");
     const Played reads = plays(4, Kind::ReadsScreen), never = plays(4, Kind::NeverClears);
     check(reads.whole && reads.drawn == reads.frames * 10 && never.whole && never.drawn == never.frames * 10,
           "fast forward: a game that looks at its own screen, or adds to it, gets every picture");

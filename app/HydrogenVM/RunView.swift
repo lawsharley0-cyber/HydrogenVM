@@ -1335,8 +1335,8 @@ struct RunView: View {
 
             if model.running && !model.closing && !editingControllerTargets && !choosingSpot { toolButtons }
 
-            // Bottom Log overlay if toggled
-            if showLog {
+            // Bottom Log overlay if toggled. Like the controls it makes room for the button that ends a slow game.
+            if showLog && !model.closing {
                 VStack {
                     Spacer()
                     LogPanel(lines: model.log, copyText: { model.logText }, issueURL: { model.consoleIssueURL() },
@@ -1923,6 +1923,8 @@ struct RunView: View {
                             Image(systemName: showLog ? "terminal.fill" : "terminal")
                                 .foregroundStyle(showLog ? .green : .white)
                         }
+                        .accessibilityLabel("Log")
+                        .accessibilityIdentifier("player-log")
 
                         Button(role: .destructive) {
                             if model.running { model.stop() } else { dismiss() }

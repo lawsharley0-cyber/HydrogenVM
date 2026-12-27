@@ -84,6 +84,7 @@ struct State {
     // `blank`: nothing was put into it, and nothing draws into it.
     struct TexInfo { int32_t w = 0, h = 0, internalFormat = 0; uint32_t format = 0, type = 0; int scale = 1; bool blank = false; };
     std::unordered_map<uint64_t, TexInfo> textures;
+    bool texturesGrew = false;   // one of them at least: until then no framebuffer has to be asked for its texture
     std::unordered_map<uint32_t, std::unique_ptr<HostContext>> contexts;          // guest EAGLContext -> host
     std::unordered_map<uint64_t, std::unique_ptr<HostContext>> workers;           // (thread, sharegroup) -> implicit
     uint64_t nextRetireId = 1;
@@ -642,6 +643,7 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #define hg_glCopyTexSubImage2D hg_glCopyTexSubImage2DGenerated
 #define hg_glDeleteTextures hg_glDeleteTexturesGenerated
 #define hg_glTexStorage2DEXT hg_glTexStorage2DEXTGenerated
+#define hg_glBlitFramebuffer hg_glBlitFramebufferGenerated
 #define hg_glDeleteFramebuffers hg_glDeleteFramebuffersGenerated
 #define hg_glDeleteFramebuffersOES hg_glDeleteFramebuffersOESGenerated
 #define HOSTGL_WRAPPERS
@@ -667,6 +669,7 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #undef hg_glCopyTexSubImage2D
 #undef hg_glDeleteTextures
 #undef hg_glTexStorage2DEXT
+#undef hg_glBlitFramebuffer
 #undef hg_glDeleteFramebuffers
 #undef hg_glDeleteFramebuffersOES
 
@@ -912,7 +915,7 @@ int currentFramebufferScale(Process& p, HostContext* hc, bool reading = false) {
     State& st = S(p);
     {
         std::lock_guard<std::mutex> lk(st.mu);
-        if (st.scaledRbs.empty()) return 1;
+        if (st.scaledRbs.empty() && !st.texturesGrew) return 1;
     }
     auto attachmentParam = hc->fn.glGetFramebufferAttachmentParameteriv
         ? hc->fn.glGetFramebufferAttachmentParameteriv : hc->fn.glGetFramebufferAttachmentParameterivOES;
@@ -1738,6 +1741,7 @@ void reconcileScaledTextures(Ctx& x, HostContext* hc) {
         remakingTexture = false;
         std::lock_guard<std::mutex> lk(st.mu);
         st.textures[key2(hc->guestSharegroup, r.name)].scale = k;
+        st.texturesGrew |= k > 1;
     }
     hc->fn.glBindTexture(0x0DE1, uint32_t(savedTex));
 }
@@ -1777,6 +1781,7 @@ bool copyScaled(Ctx& x, HostContext* hc, uint32_t target, int32_t level, int32_t
         if (!name) return;
         std::lock_guard<std::mutex> lk(st.mu);
         st.textures[key] = {w, h, int32_t(internalFormat), internalFormat, kUnsignedByte, scale, false};
+        st.texturesGrew |= scale > 1;
     };
     if ((k <= 1 && (internalFormat || info.scale <= 1)) || beyondPictures(fromX, fromY, w, h)) {   // as the game asks
         if (internalFormat) isNow(1); else if (name) noLongerBlank(x.proc, hc, name);
@@ -1799,6 +1804,7 @@ bool copyScaled(Ctx& x, HostContext* hc, uint32_t target, int32_t level, int32_t
         info.blank = false;
         std::lock_guard<std::mutex> lk(st.mu);
         st.textures[key] = info;
+        st.texturesGrew = true;
     }
     if (!internalFormat && info.scale == k) {
         hc->fn.glCopyTexSubImage2D(target, 0, xo * k, yo * k, fromX * k, fromY * k, w * k, h * k);
@@ -1892,6 +1898,16 @@ void hg_glResolveMultisampleFramebufferAPPLE(Ctx& x) {
     }
     if (w <= 0 || h <= 0) return;
     hc->fn.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, kColorBufferBit, kNearest);
+}
+
+// A copy from one framebuffer to another. Both sides have a factor of their own, as in copyScaled().
+void hg_glBlitFramebuffer(Ctx& x, int32_t fromX0, int32_t fromY0, int32_t fromX1, int32_t fromY1, int32_t toX0, int32_t toY0, int32_t toX1, int32_t toY1,
+                          uint32_t mask, uint32_t filter) {
+    HostContext* hc = hgCurrent(x);
+    if (hc && (mask & kColorBufferBit)) readsPicture(hc);
+    const bool larger = hc && resolutionFactor(x.proc) > 1;
+    const int from = larger ? currentFramebufferScale(x.proc, hc, true) : 1, to = larger ? currentFramebufferScale(x.proc, hc) : 1;
+    hg_glBlitFramebufferGenerated(x, fromX0 * from, fromY0 * from, fromX1 * from, fromY1 * from, toX0 * to, toY0 * to, toX1 * to, toY1 * to, mask, filter);
 }
 
 // ------------------------------------------------------------------- syncs ---

@@ -258,6 +258,29 @@ void slowThenError(const Check& check) {
           "phone reports: an error after the time to close was over is in the log, and no crash for the player");
 }
 
+// Two errors, in two threads: the report and everything that is sent with it are about the first one.
+void twoErrors(const Check& check) {
+    std::string logged;
+    ProcessConfig c = Game::config("two");
+    c.log = [&](LogLevel, const std::string& m) { logged += m + "\n"; };
+    Process p(std::move(c));
+    const uint32_t fails = p.defineFunction("fails", [](Ctx&) { throw std::runtime_error("the first one"); });
+    std::string signature;
+    p.onBeforeInitializers([&](CPU::Cpu&) {
+        const uint32_t thread = p.startThread(fails, 0, 64u << 10, false);
+        p.joinThread(thread, nullptr);
+        until([&] { return p.stopping(); });
+        signature = p.crashSignature();
+        throw std::runtime_error("the second one");
+    });
+    p.run();
+    const std::string bundle = p.crashBundle();
+    check(p.crashReport().find("the first one") != std::string::npos && !signature.empty() && p.crashSignature() == signature &&
+              bundle.find("the first one") != std::string::npos && bundle.find("hle-exception") == std::string::npos &&
+              logged.find("HydrogenVM error: the second one") != std::string::npos,
+          "phone reports: of two errors the first one is reported, with its own registers and signature");
+}
+
 // "error loading the texture" is all that a game says.
 void missingPictures(const Check& check) {
     Game g("pictures");
@@ -279,6 +302,7 @@ int runPhoneReportTests(const Check& check) {
     withoutMemoryForTheLog(check);
     crashThenSlow(check);
     slowThenError(check);
+    twoErrors(check);
     missingPictures(check);
     semaphores(check);
     screens(check);
