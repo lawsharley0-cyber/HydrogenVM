@@ -258,8 +258,18 @@ struct SaveHunt: Codable, Equatable, Sendable {
         var last = self
         last.next = nil
         // By the places, not by the ways to write it: 420 can be a short number there, and 90,001 can't.
-        guard let new = try? last.narrowed(next, home: home), new.found(home: home)?.count == last.found(home: home)?.count else { return last }
+        guard let places = last.places(home: home), let new = try? last.narrowed(next, home: home), new.places(home: home) == places else { return last }
         return new
+    }
+    /// Each place once. nil when one can't be looked at: its file is gone or can't be read, or has become too short.
+    private func places(home: URL) -> Set<String>? {
+        var sizes: [String: Int] = [:], all: Set<String> = []
+        for spot in spots {
+            guard let size = sizes[spot.file] ?? Self.open(spot.file, home)?.bytes.count, let at = spot.place(in: size) else { return nil }
+            sizes[spot.file] = size
+            all.insert("\(spot.file)/\(at)")
+        }
+        return all
     }
 }
 private extension SaveHunt.Spot {

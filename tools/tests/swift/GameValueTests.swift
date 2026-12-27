@@ -256,6 +256,11 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         _ = try write(420)
         check(try problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { try $0[0].new.write(to: $0[0].file); throw CocoaError(.fileWriteUnknown) }) } != "none" && coins() == ["SAVE coins=999;", "SAVE coins=420;"] && SaveHunt.kept(in: record, home: own) == hunt, "half a change is none")
         check(problem { _ = try hunt.changing(to: 777, home: own) }.contains("written this file again"), "and nothing is built on it")
+        // And the other file can't be looked at just then, or not at that place: nobody knows what is in it.
+        for damage in [nil, Data([0x1F, 0x8B, 8, 0]), Data()] {
+            if let damage { try damage.write(to: own.appendingPathComponent("two.dat")) } else { try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat")) }
+            check(SaveHunt.kept(in: record, home: own) == hunt, "a file that can't be read isn't left out of the search")
+        }
         // 420 fits two ways to write a number, and 90,001 only the longer one.
         func plain(_ number: Int32) -> Data { withUnsafeBytes(of: number.littleEndian) { Data($0) } + Data("the end".utf8) }
         func alone(_ number: Int32) throws -> [URL] { try put(plain(number), "alone.dat", in: own); return [own.appendingPathComponent("alone.dat")] }
