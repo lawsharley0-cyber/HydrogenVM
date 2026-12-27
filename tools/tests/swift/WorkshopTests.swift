@@ -158,6 +158,20 @@ struct WorkshopTests {
             check(mixed.allSatisfy { $0.key != $0.value } && Set((0..<9).compactMap { mixed["s\($0).wav"] } + [mixed["LOUD.WAV"]!]).count == 10 && mixed["s0.wav"] == mixed["de.lproj/s0.wav"], "every sound is heard once, never in its own place")
         }
 
+        // A step stays short, and thunder long.
+        do {
+            func lasting(_ seconds: [Double?]) -> [Exhibit] { seconds.enumerated().map { Exhibit(kind: .sound, title: "\($0)", places: [.init(path: "\($0).wav", bytes: 1)], seconds: $1) } }
+            func lengths(_ seconds: [Double?]) -> [[Double]] { Remix.alike(lasting(seconds)).map { $0.map { $0.seconds ?? 0 }.sorted() } }
+            check(lengths([5, 0.2, 9, 0.1, 0.5, 6]) == [[0.1, 0.2, 0.5], [5, 6, 9]], "sounds that are about as long: \(lengths([5, 0.2, 9, 0.1, 0.5, 6]))")
+            check(lengths([0.1, 0.2, 9]) == [[0.1, 0.2, 9]] && lengths([0.1, 8, 9]) == [[0.1, 8, 9]] && lengths([0.1, 3, 20]) == [[0.1, 3, 20]] && lengths([1, 1, 3, 9, 9]) == [[1, 1, 3], [9, 9]], "none is left alone")
+            check(lengths([nil, nil, nil]) == [[0, 0, 0]] && lengths([2]) == [[2]] && lengths([]) == [], "also when nothing says how long they are")
+            var random = SystemRandomNumberGenerator()
+            for _ in 0..<50 {
+                let some = lasting((0..<Int.random(in: 2...30, using: &random)).map { _ in Double.random(in: 0.01...20, using: &random) })
+                check(Remix.alike(some).allSatisfy { $0.count > 1 } && Remix.alike(some).flatMap { $0 }.count == some.count, "each has one to change with")
+            }
+        }
+
         // A change of the player's own first.
         try workshop.change([.init(path: "a.png", bytes: 1)]) { _, _ in Data("mine".utf8) }
         try workshop.remix(Remix(look: .night), of: museum, convert: convert) { _ in true }

@@ -225,7 +225,7 @@ struct GameDetailView: View {
     @ViewBuilder private var pictureCard: some View {
         GlossSectionLabel("Picture")
         GlossCard {
-            EnhanceRow(bundleID: app.info.bundleIdentifier) { fillScreen = GuestScreenSettings.virtualScreen(bundleID: app.info.bundleIdentifier) }
+            EnhanceRow(app: app) { fillScreen = GuestScreenSettings.virtualScreen(bundleID: app.info.bundleIdentifier) }
             GlossRule()
             NavigationLink(value: LibraryRoute.look(app)) {
                 GlossLinkLabel(title: "Sharper and looks", systemImage: "wand.and.stars", detail: lookDetail)

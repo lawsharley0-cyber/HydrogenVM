@@ -1,8 +1,8 @@
 # Ideas for player features
 
-Written 2026-12-21, brought up to date 2026-12-26. What other emulators offer their players, what HydrogenVM has, and
-what comes next. Efforts are estimates. "Checked" means the code was read, not that the feature was tried. **Nothing
-that was built since 2026-12-22 has been tried on a phone yet.**
+Written 2026-12-21, brought up to date 2026-12-27. What other emulators offer their players, what HydrogenVM has, and
+what comes next. Efforts are estimates. "Checked" means the code was read, not that the feature was tried. **The
+owner has played with rounds 1 to 4 on a phone; what came of it is under [round 5](#round-5-what-the-phone-said).**
 
 ## Already in the app
 
@@ -46,11 +46,11 @@ trace: round 1 is the first table, [round 2](#round-2) the second.
 | # | What | How it works, and its limits |
 |---|---|---|
 | 14 | **Game museum** | Finds a game's pictures, sounds and songs, and cuts the figures out of its big sheets (`GameMuseum.swift`, `SpriteSheet.swift`; Cocos2d, Sparrow, TexturePacker and Rovio lists). The engine's own decoders open what iOS can't, such as `.ogg`, `.pvr` and `.webp`. Unity games pack their art into a few big files, so there is little to show |
-| 15 | **Enhance for me** | Starts with the best picture (three times the resolution, full screen, crisp edges) and steps down if this phone is too slow or the player says that something looked wrong (`Enhance.swift`). It measures while the player plays and asks one question afterwards, for six visits at the most. "Unlock frame rate" isn't part of it, as nothing can tell whether a game then runs too fast |
+| 15 | **Enhance for me** | Speed first (made again in round 5, `Enhance.swift`). It starts with a sharper picture and crisp edges, and takes less by itself if this phone is too slow. When everything looked right it offers one thing after the other: 60 pictures a second, a still sharper picture, the whole screen. Each is a question before and one after, and it goes back to what was there after a no, a crash or a slower game. It never turns on the whole screen by itself (the controls of some games are at the edge), nor "Unlock frame rate" (a game can run too fast with it, and only the player sees that) |
 | 16 | **Sharper 2D games** | The game's finished picture is enlarged along its edges, with AMD's FSR 1 (`src/runtime/gl/Finish*.cpp`; its license is under Settings, Thanks to). Detail that was never drawn doesn't appear. Only for what the graphics chip draws |
 | 17 | **Looks** | The same last step before the screen: strong colors, old TV, comic, and three for players who mix up colors. A page with a line to drag between before and after. The game itself doesn't notice, and its saves don't change |
 | 19 | **Mod workshop** | A photo (iOS can cut the person or pet out of it) goes into the place of a picture or of one figure in a sheet; a recording, a file or another sound of the game into the place of a sound (`Workshop.swift`, `ArtFile.cpp`, `SoundFile.cpp`). It all ends up in one mod, "My mod". It can be shared when all of it is the player's own (see below). Compressed textures can only be looked at, and `.mp3` and `.ogg` sounds only take a file of the same kind |
-| 20 | **Remix** | Night, black and white, comic, big pixels and more, over all of a game's pictures, and all sounds mixed up. Writes a mod, which can't be shared, as it is the game's own art in another color. Pictures with letters change too, so small text is harder to read with big pixels |
+| 20 | **Remix** | Night, black and white, comic, big pixels and more, over all of a game's pictures, and all sounds mixed up, each with one that is about as long. Writes a mod, which can't be shared, as it is the game's own art in another color. Pictures with letters change too, so small text is harder to read with big pixels |
 
 **What can be shared.** Whole pictures and sounds of the player's own can be passed on as a `.zip`, for the version of the
 game they were made with. A mod with anything of the game's in it can't: a new figure lies on a sheet with all the others,
@@ -78,7 +78,7 @@ HydrogenVM stood before this round:
 
 | # | What | How it works, and its limits |
 |---|---|---|
-| 21 | **Slow motion and fast forward** | A quarter, half, twice and four times the speed. Everything in a game that reads the time or waits goes by one clock (`GuestClock.hpp`), so games, films, sounds and timers stay together; sounds get lower and higher with it. Fast forward goes no faster than the phone can run the game: it would skip instead (`SpeedGovernor`). A paused game, and one that starts, is at normal speed. A recording keeps every change of speed. A game that asks a server for the time notices |
+| 21 | **Slow motion and fast forward** | A quarter, half, twice and four times the speed. Everything in a game that reads the time or waits goes by one clock (`GuestClock.hpp`), so games, films, sounds and timers stay together; sounds get lower and higher with it. Fast forward goes no faster than the phone can run the game: it would skip instead (`SpeedGovernor`). Pictures that the display has no time for are run but not drawn (`beginsPicture` in `HostGL.cpp`), except in games that look at their own screen. A paused game, and one that starts, is at normal speed. A recording keeps every change of speed. A game that asks a server for the time notices |
 | 22 | **A helping finger** | Holds one spot, or taps it ten times a second; the spot and the button's place are kept for each game (`PlayerTools.swift`). The game sees a finger like any other, so it does nothing in games that take a single one while the player's own is down |
 | 23 | **Photo mode** | The picture is from the moment the controls were opened, as a paused game draws no new one. Looks, zoom, four shapes, two papers with a title (`PhotoPage.swift`); to Photos or to a friend. The camera can't be moved inside a 3D game: every game would need its own way |
 | 24 | **Play diary** | The week, days in a row, the time for each game, and the year as a picture (`PlayDiary.swift`). A file on this phone, which the app sends nowhere, with a switch. It starts empty: nothing kept the time before |
@@ -129,6 +129,23 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
 
 Next steps: find a number that isn't shown (a life bar: "more than before", "less than before"), and keep a found place for
 the next start.
+
+## Round 5: what the phone said
+
+The owner played on 2026-12-26 and sent nine logs. What was behind them:
+
+| What happened | Why | Now |
+|---|---|---|
+| "Change a number" stopped the game, and sometimes the app; other games stopped with `std::bad_alloc` | A closed game's graphics contexts were never given back, so each game left less memory for the next. Reading the numbers in a picture of full size then took the rest, and so did a search that touched pages a game had never used | A game gives back all it had (`HostGL::processEnd`, checked by `hvm_gl_lifetime_tests`); the search leaves untouched pages alone; numbers are read one picture at a time, in a smaller one |
+| iPad games in a quarter of the screen with a higher resolution | The game sets its viewport before its framebuffer has the screen's buffer, or copies its screen, and the factor wasn't applied | `LargerPictureTests.cpp` |
+| Goat Simulator at 20 pictures a second with "Enhance for me", and its controls off the screen | It drew nine times as many pixels as the game asks for, and "Fill the screen" cut off the edge | "Enhance for me" was made again, see 15. No game is drawn larger than the display can show |
+| Fast forward did nothing in slow games | The governor held every game that comes to fewer than 48 steps a second at normal speed | Up to twice the speed longer steps are fine, and unseen pictures aren't drawn |
+| A crash page after closing a game that was still busy | Its time to save was over | It is closed quietly. "Close now" appears after three seconds |
+| A story game waits forever at the same place | Not proven without the game. Two threads pass a frame to and fro, and a signal could go to the wrong one | Semaphores wake in order, as iOS does; a freeze report has what the busy threads are doing |
+| A game stops at "error loading the texture" | Not known: the log didn't say which file | Pictures that can't be opened are in the report by name |
+
+Still to come from that list: a museum that finds more, Remix with textures and with other games' sounds and pictures, a
+save editor that is as easy as the workshop, sliders for the numbers in a game's own files, and the app in the look of iOS 6.
 
 ## Open ideas
 

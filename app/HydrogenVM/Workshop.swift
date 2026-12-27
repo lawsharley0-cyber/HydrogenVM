@@ -38,20 +38,44 @@ struct Remix: Codable, Equatable, Sendable {
     var name: String { [look?.title, mixedSounds ? "Mixed-up sounds" : nil].compactMap { $0 }.joined(separator: ", ") }
 
     /// Which sound is heard in the place of which: every sound that has another of its kind gets one, and never its own.
-    /// Songs only change places with songs.
+    /// Songs only change places with songs, and a sound with one that is about as long: ten seconds of thunder for each step
+    /// that somebody walks would be no fun, and more sounds at once than a game can play.
     static func mixed<R: RandomNumberGenerator>(_ museum: GameMuseum, using random: inout R) -> [String: String] {
         var result: [String: String] = [:]
         for kind in [Exhibit.Kind.sound, .song] {
             let groups = Dictionary(grouping: museum.all(kind), by: \.best.fileKind)
             for (_, sounds) in groups.sorted(by: { $0.key < $1.key }) where sounds.count > 1 {
-                let order = sounds.shuffled(using: &random)
-                for (index, sound) in order.enumerated() {
-                    // In every language and size the same new one.
-                    for place in sound.places { result[place.path] = order[(index + 1) % order.count].best.path }
+                for alike in alike(sounds) {
+                    let order = alike.shuffled(using: &random)
+                    for (index, sound) in order.enumerated() {
+                        // In every language and size the same new one.
+                        for place in sound.places { result[place.path] = order[(index + 1) % order.count].best.path }
+                    }
                 }
             }
         }
         return result
+    }
+
+    /// Groups of sounds that are about as long, each of at least two.
+    static func alike(_ sounds: [Exhibit]) -> [[Exhibit]] {
+        let length = { (sound: Exhibit) in sound.seconds ?? 0 }
+        var groups: [[Exhibit]] = []
+        for sound in sounds.sorted(by: { (length($0), $0.id) < (length($1), $1.id) }) {
+            if let shortest = groups.last?.first, length(sound) <= length(shortest) * 2 + 0.3 { groups[groups.count - 1].append(sound) }
+            else { groups.append([sound]) }
+        }
+        // One that is alone goes to whichever neighbor is closer to it.
+        var index = 0
+        while groups.count > 1, index < groups.count {
+            guard groups[index].count == 1 else { index += 1; continue }
+            let alone = length(groups[index][0])
+            let before = index > 0 ? alone - length(groups[index - 1].last!) : .infinity
+            let after = index + 1 < groups.count ? length(groups[index + 1][0]) - alone : .infinity
+            if before <= after { groups[index - 1] += groups.remove(at: index) }
+            else { groups[index] += groups.remove(at: index + 1) }
+        }
+        return groups
     }
 }
 

@@ -11,6 +11,14 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2026-12-29", date: "Christmas 2026, part five", items: [
+            Item(icon: "memorychip", title: "More room for games", text: "A game that you closed gives all its memory back now. Before, the third or fourth game of an evening could stop for no reason, and \u{201C}Change a number\u{201D} most of all."),
+            Item(icon: "sparkles", title: "Enhance for me, made again", text: "Speed comes first. You get a sharp picture right away, and after a good round the app asks if you want more: 60 pictures a second, an even sharper one, or the whole screen. Didn\u{2019}t like it? It goes back."),
+            Item(icon: "ipad", title: "iPad games fill the screen", text: "With a higher resolution some of them were drawn in a corner. No more."),
+            Item(icon: "forward", title: "Faster fast forward", text: "The app no longer draws pictures that go by too fast to be seen, and slow games speed up too."),
+            Item(icon: "xmark.circle", title: "Closing means closing", text: "A game that takes long to save is no longer reported as a crash. If you don\u{2019}t want to wait for it, tap \u{201C}Close now\u{201D}."),
+            Item(icon: "shuffle", title: "Kinder mixed-up sounds", text: "Remix swaps a sound with one that is about as long, so a footstep stays short."),
+        ]),
         WhatsNew(id: "2026-12-28", date: "Christmas 2026, part four", items: [
             Item(icon: "textformat.123", title: "Change a number", text: "350 coins? Make it 9,999. While you play, open the controls and tap \u{201C}Change a number\u{201D}. Tap the number in the picture, spend a few coins, tell the app what it says then, and type what you want."),
             Item(icon: "lock", title: "Keep it that way", text: "Lock a number, and the game can\u{2019}t take anything off it: lives that never run out. Or put it back as it was."),

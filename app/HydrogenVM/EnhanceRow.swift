@@ -3,7 +3,8 @@ import SwiftUI
 
 extension Enhancement {
     @MainActor static func current(_ bundleID: String) -> Setup {
-        current(bundleID, higherResolution: RunModel.higherResolution(for: bundleID), fills: GuestScreenSettings.virtualScreen(bundleID: bundleID))
+        current(bundleID, higherResolution: RunModel.higherResolution(for: bundleID), fills: GuestScreenSettings.virtualScreen(bundleID: bundleID),
+                unlocked: RunModel.unlocksFrameRate(for: bundleID))
     }
 
     @MainActor static func valid(_ bundleID: String) -> Enhancement? { valid(bundleID, now: current(bundleID)) }
@@ -13,8 +14,12 @@ extension Enhancement {
         defaults.set(setup.scale > 1, forKey: RunModel.higherResolutionKey(bundleID))
         defaults.set(setup.scale == 2 ? 2 : 3, forKey: PlaySettings.key(.scale, bundleID))
         defaults.set(setup.sharp, forKey: PlaySettings.key(.sharp2D, bundleID))
+        defaults.set(setup.unlocked, forKey: RunModel.unlockFPSKey(bundleID))
         GuestScreenSettings.setVirtualScreen(setup.fills, bundleID: bundleID)
     }
+
+    /// Call once, when the app starts.
+    @MainActor static func takeBackFirstVersion() { takeBackFirstVersion { use($0, $1) } }
 
     /// Keeps it, and the next start goes by it.
     @MainActor func use(for bundleID: String) {
@@ -25,24 +30,25 @@ extension Enhancement {
 
 /// "Enhance for me" on a game's page, with the question after a visit.
 struct EnhanceRow: View {
-    let bundleID: String
+    let app: InstalledApp
     /// The settings changed, so the switches below show something else.
     let changed: () -> Void
     @State private var one: Enhancement?
     @State private var asking = false
     @State private var choosing = false
+    private var bundleID: String { app.info.bundleIdentifier }
 
     var body: some View {
         GlossLinkRow(title: "Enhance for me", systemImage: "sparkles",
                      detail: one?.detail ?? "Finds the best picture that this iPhone draws smoothly, while you play") {
             one = Enhancement.valid(bundleID)
-            if one?.asks == true { asking = true } else if one == nil { start() } else { choosing = true }
+            if one?.question != nil { asking = true } else if one == nil { start() } else { choosing = true }
         }
         .accessibilityIdentifier("game-enhance")
         .task(id: LibraryStore.shared.savesChanged) {
             one = Enhancement.valid(bundleID)
             // After a visit, and not while the player's page still closes.
-            guard one?.asks == true else { return }
+            guard one?.question != nil else { return }
             try? await Task.sleep(for: .milliseconds(600))
             if !Task.isCancelled { asking = true }
         }
@@ -51,12 +57,12 @@ struct EnhanceRow: View {
             let now = Enhancement.valid(bundleID)
             if now != one { one = now }
         }
-        .alert("Did everything look right?", isPresented: $asking) {
-            Button("Yes") { answer(.right) }
-            Button("No, something was off") { answer(.wrong) }
+        .alert(one?.question?.title ?? "", isPresented: $asking, presenting: one?.question) { question in
+            Button(question.yes) { answer(.right) }
+            Button(question.no) { answer(.wrong) }
             Button("Ask me next time", role: .cancel) {}
-        } message: {
-            Text("The game ran with \(one?.setup.words ?? ""). A black strip, buttons in the wrong place or a broken picture mean no. Speed is measured, so don't mind that.")
+        } message: { question in
+            Text(question.message(one?.setup ?? .init()))
         }
         .confirmationDialog("Enhance for me", isPresented: $choosing) {
             Button("Start again") { start() }
@@ -70,7 +76,9 @@ struct EnhanceRow: View {
     private func start() {
         // Trying again goes on from what the player had in the first place.
         let new = Enhancement(before: one?.before ?? Enhancement.current(bundleID), drawsWithGPU: !RunModel.softwareRendering(for: bundleID),
-                              canFill: !GuestScreenSettings.oldPhone(bundleID: bundleID) && GuestScreenSettings.record(bundleID: bundleID) != .broken)
+                              canUnlock: !app.info.isAndroid && RunModel.compatFallback(for: bundleID) != "frame-rate-cap",
+                              canFill: !app.playsAsTablet && !GuestScreenSettings.oldPhone(bundleID: bundleID) && GuestScreenSettings.record(bundleID: bundleID) != .broken,
+                              known: Enhancement.known(bundleID))
         new.use(for: bundleID)
         one = new
         changed()
@@ -82,6 +90,12 @@ struct EnhanceRow: View {
         new.use(for: bundleID)
         one = new
         changed()
+        // It has something to offer now. The question before has to be gone first.
+        guard new.question != nil else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if one?.question != nil { asking = true }
+        }
     }
 
     private func undo() {

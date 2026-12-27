@@ -35,6 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy) NSArray<NSString *> *expansionFiles;
 /// Made for iPhone and iPad: it can start as on either (HVMSession.tabletVersion).
 @property (nonatomic, readonly) BOOL hasTabletVersion;
+/// Made for the iPad alone.
+@property (nonatomic, readonly) BOOL onlyTablet;
 @end
 
 /// The achievements and scores that a game has handed over, from the file of one save (HVMSession.trophyFile).
@@ -294,6 +296,8 @@ typedef NS_ENUM(NSInteger, HVMNumberAnswerKind) {
 @property (nonatomic, readonly) double frameTimeP95Milliseconds;
 /// Frames shown so far (software composites and GPU presents).
 @property (nonatomic, readonly) uint64_t framesPresented;
+/// How many times its own size the game is drawn in at the moment (`resolutionScale` is the most). 0: it has drawn nothing with the graphics chip yet.
+@property (nonatomic, readonly) NSInteger drawnScale;
 /// Test counters while the game runs (empty before it starts and after it ends):
 /// audioFramesRendered, audibleFrames, musicFrames, effectFrames, musicVoices,
 /// effectVoices, finishedMixVoices (the game mixes its sound itself, so music and effects can't be told apart), audioPeak (0...1, the game's own volume, before outputVolume),
@@ -340,6 +344,8 @@ typedef NS_ENUM(NSInteger, HVMNumberAnswerKind) {
 /// Tells the app it's being closed (resign active, enter background, will terminate) so it
 /// can save, then stops it. onExit follows; a hung app is stopped after a few seconds.
 - (void)stopGracefully;
+/// At once, for a player who has waited long enough for the game to save.
+- (void)stopNow;
 /// HydrogenVM went to the background: the app gets its background callbacks (and saves),
 /// then is paused. enterForeground resumes it.
 - (void)enterBackground;

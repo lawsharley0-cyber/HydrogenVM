@@ -193,7 +193,7 @@ final class LibraryUITests: XCTestCase {
         scroll(to: row)
         XCTAssertTrue(row.label.contains("while you play"), row.label)
         row.tap()
-        let trying = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'the sharpest picture, a full screen and crisp edges'"), object: row)
+        let trying = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'the sharpest picture and crisp edges'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [trying], timeout: 5), .completed, row.label)
         shot("Enhance for me")
         // Whoever moves a switch by hand knows better. Moved back, it goes on.
@@ -201,7 +201,7 @@ final class LibraryUITests: XCTestCase {
         scroll(to: fill)
         // Clear of the tab bar, with the row above it still on the screen.
         if fill.frame.maxY > app.tabBars.firstMatch.frame.minY { drag(app, from: CGVector(dx: 0.5, dy: 0.7), to: CGVector(dx: 0.5, dy: 0.5)) }
-        XCTAssertTrue(fill.comesTo("1"), "\(String(describing: fill.value))")
+        XCTAssertTrue(fill.comesTo("0"), "The full screen is only offered. \(String(describing: fill.value))")
         fill.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
         let dropped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'while you play'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [dropped], timeout: 5), .completed, row.label)

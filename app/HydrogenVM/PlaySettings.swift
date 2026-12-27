@@ -2,7 +2,7 @@ import Foundation
 
 /// What the player chose for one game: what it is told about the phone, how it looks, feels and sounds. No UI here: tools/tests/swift/PlaySettingsTests.swift tests it.
 enum PlaySettings {
-    enum Name: String, CaseIterable { case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance }
+    enum Name: String, CaseIterable { case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance, speed }
 
     static func key(_ name: Name, _ bundleID: String) -> String { "play.\(name.rawValue).\(bundleID)" }
 

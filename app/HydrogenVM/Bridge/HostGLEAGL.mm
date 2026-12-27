@@ -27,6 +27,8 @@ namespace {
 
 namespace HG = Hydrogen::Runtime::HostGL;
 
+// The whole game runs inside of one autorelease pool that is only emptied when it ends (HVMEngine.mm). What Apple's driver hands
+// over with each context, drawable and frame would pile up in there, so every call has a pool of its own.
 class EaglPlatform final : public HG::Platform {
 public:
     explicit EaglPlatform(std::function<void(CALayer*)> onLayer) : onLayer_(std::move(onLayer)) {}
@@ -41,7 +43,7 @@ public:
 
     const char *name() const override { return "OpenGLES.framework"; }
 
-    void *createContext(int api, void *share, bool &desktop) override {
+    void *createContext(int api, void *share, bool &desktop) override { @autoreleasepool {
         desktop = false;
         const EAGLRenderingAPI a = api == 1 ? kEAGLRenderingAPIOpenGLES1
                                  : api == 3 ? kEAGLRenderingAPIOpenGLES3 : kEAGLRenderingAPIOpenGLES2;
@@ -52,22 +54,22 @@ public:
                                          : [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
         if (!c) return nullptr;
         return (__bridge_retained void *)c;
-    }
+    } }
 
-    void destroyContext(void *ctx) override {
+    void destroyContext(void *ctx) override { @autoreleasepool {
         if (!ctx) return;
         EAGLContext *c = (__bridge_transfer EAGLContext *)ctx;
         if ([EAGLContext currentContext] == c) [EAGLContext setCurrentContext:nil];
         (void)c;
-    }
+    } }
 
-    bool makeCurrent(void *ctx) override {
+    bool makeCurrent(void *ctx) override { @autoreleasepool {
         return [EAGLContext setCurrentContext:ctx ? (__bridge EAGLContext *)ctx : nil];
-    }
+    } }
 
     void *proc(void *, const char *name) override { return lib_ ? dlsym(lib_, name) : nullptr; }
 
-    bool drawableStorage(void *ctx, uint32_t layerKey, int width, int height, bool &handled) override {
+    bool drawableStorage(void *ctx, uint32_t layerKey, int width, int height, bool &handled) override { @autoreleasepool {
         handled = true;
         EAGLContext *c = (__bridge EAGLContext *)ctx;
         // This runs on the game's GL thread. Every renderbufferStorage:fromDrawable: call sits in an
@@ -139,9 +141,9 @@ public:
             dispatch_async(dispatch_get_main_queue(), ^{ if (notify) notify(shown); });
         }
         return ok;
-    }
+    } }
 
-    bool presentDirect(void *ctx, uint32_t) override {
+    bool presentDirect(void *ctx, uint32_t) override { @autoreleasepool {
         EAGLContext *c = (__bridge EAGLContext *)ctx;
         const BOOL ok = [c presentRenderbuffer:GL_RENDERBUFFER];
         // The guest thread has no run loop, so its implicit Core Animation
@@ -149,7 +151,7 @@ public:
         // on its own: commit it now or the layer stays blank.
         [CATransaction flush];
         return ok;
-    }
+    } }
 
     void layerGeometry(uint32_t layerKey, const float unit[6]) override {
         CAEAGLLayer *layer = nil;
@@ -166,7 +168,7 @@ public:
         });
     }
 
-    void releaseLayer(uint32_t layerKey) override {
+    void releaseLayer(uint32_t layerKey) override { @autoreleasepool {
         void *gone = nullptr;
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -181,7 +183,7 @@ public:
             [layer removeFromSuperlayer];
             if (notify) notify(nil);
         });
-    }
+    } }
 
     ~EaglPlatform() override {
         std::lock_guard<std::mutex> lk(mu_);

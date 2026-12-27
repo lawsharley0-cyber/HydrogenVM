@@ -72,7 +72,7 @@ struct RemixPage: View {
         } header: {
             Text("Sounds")
         } footer: {
-            Text("Every sound is heard in the place of another. Songs only change places with songs.")
+            Text("Every sound is heard in the place of another that is about as long. Songs only change places with songs.")
         }
         .disabled(progress != nil)
         .listRowBackground(Gloss.card)
