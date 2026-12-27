@@ -1,0 +1,271 @@
+// "Higher resolution": the game draws the same as ever, and its picture is k times as large. A graphics chip that keeps what
+// it is told says whether everything around the picture grew along.
+#include "runtime/Process.hpp"
+#include "runtime/gl/Finish.hpp"
+#include "runtime/gl/HostGL.hpp"
+#include "runtime/objc/ObjC.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using namespace Hydrogen;
+using namespace Hydrogen::Runtime;
+
+namespace {
+
+using Check = std::function<void(bool, const char*)>;
+using Size = std::pair<int32_t, int32_t>;
+using Area = std::array<int32_t, 4>;
+
+struct Chip {
+    struct Fbo { uint32_t type = 0, name = 0; };   // the colour part
+    int32_t rb = 0, fbo = 0, tex = 0;
+    Area viewport{};
+    std::map<int32_t, Fbo> fbos;
+    std::map<int32_t, Size> buffers, textures;
+    Area copied{};                     // the last copy inside of the chip: from, and how large
+    Size copiedTo{-1, -1};
+    int inPicture = 0, elsewhere = 0;  // draw calls since the last present, to the screen's buffer and to a texture
+    std::vector<uint8_t> handed;       // the last pixels that came from outside
+    Size handedSize{-1, -1};
+};
+Chip chip;
+
+void getIntegerv(uint32_t what, int32_t* out) {
+    switch (what) {
+        case 0x8CA7: *out = chip.rb; break;
+        case 0x8CA6: *out = chip.fbo; break;
+        case 0x8069: *out = chip.tex; break;
+        case 0x0BA2: for (int i = 0; i < 4; ++i) out[i] = chip.viewport[size_t(i)]; break;
+        case 0x0D05: case 0x0CF5: *out = 4; break;   // the rows' alignment
+        default: *out = 0;
+    }
+}
+void bindRenderbuffer(uint32_t, uint32_t n) { chip.rb = int32_t(n); }
+void bindFramebuffer(uint32_t, uint32_t n) { chip.fbo = int32_t(n); }
+void bindTexture(uint32_t, uint32_t n) { chip.tex = int32_t(n); }
+void deleteFramebuffers(int32_t n, const uint32_t* names) {
+    for (int32_t i = 0; i < n; ++i) { chip.fbos.erase(int32_t(names[i])); if (chip.fbo == int32_t(names[i])) chip.fbo = 0; }
+}
+void framebufferRenderbuffer(uint32_t, uint32_t where, uint32_t, uint32_t n) { if (where == 0x8CE0) chip.fbos[chip.fbo] = {0x8D41, n}; }
+void framebufferTexture2D(uint32_t, uint32_t where, uint32_t, uint32_t n, int32_t) { if (where == 0x8CE0) chip.fbos[chip.fbo] = {0x1702, n}; }
+void attachment(uint32_t, uint32_t where, uint32_t what, int32_t* out) {
+    const Chip::Fbo a = where == 0x8CE0 ? chip.fbos[chip.fbo] : Chip::Fbo{};
+    *out = int32_t(what == 0x8CD0 ? a.type : what == 0x8CD1 ? a.name : 0);
+}
+void bufferParameter(uint32_t, uint32_t what, int32_t* out) { *out = what == 0x8D42 ? chip.buffers[chip.rb].first : what == 0x8D43 ? chip.buffers[chip.rb].second : 0; }
+void renderbufferStorage(uint32_t, uint32_t, int32_t w, int32_t h) { chip.buffers[chip.rb] = {w, h}; }
+void drawArrays(uint32_t, int32_t, int32_t) { ++(chip.fbos[chip.fbo].type == 0x8D41 ? chip.inPicture : chip.elsewhere); }
+void clear(uint32_t) {}
+void viewport(int32_t x, int32_t y, int32_t w, int32_t h) { chip.viewport = {x, y, w, h}; }
+void pixelStorei(uint32_t, int32_t) {}
+uint32_t getError() { return 0; }
+int channels(uint32_t format) { return format == 0x1908 ? 4 : format == 0x1907 ? 3 : format == 0x190A ? 2 : 1; }
+void hand(int32_t w, int32_t h, uint32_t format, const void* p) {
+    chip.handedSize = p ? Size{w, h} : Size{-1, -1};
+    chip.handed.assign(static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + (p ? size_t(w) * size_t(h) * size_t(channels(format)) : 0));
+}
+void texImage2D(uint32_t, int32_t, int32_t, int32_t w, int32_t h, int32_t, uint32_t format, uint32_t, const void* p) { chip.textures[chip.tex] = {w, h}; hand(w, h, format, p); }
+void texSubImage2D(uint32_t, int32_t, int32_t, int32_t, int32_t w, int32_t h, uint32_t format, uint32_t, const void* p) { hand(w, h, format, p); }
+void copyTexImage2D(uint32_t, int32_t, uint32_t, int32_t x, int32_t y, int32_t w, int32_t h, int32_t) { chip.copied = {x, y, w, h}; chip.copiedTo = {0, 0}; chip.textures[chip.tex] = {w, h}; }
+void copyTexSubImage2D(uint32_t, int32_t, int32_t toX, int32_t toY, int32_t x, int32_t y, int32_t w, int32_t h) { chip.copied = {x, y, w, h}; chip.copiedTo = {toX, toY}; }
+// Each of the game's pixels is three by three here: two of them are 9 brighter, and all 9 together come to the game's own colour.
+void readPixels(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t, uint32_t, void* out) {
+    auto* p = static_cast<uint8_t*>(out);
+    for (int32_t yy = y; yy < y + h; ++yy)
+        for (int32_t xx = x; xx < x + w; ++xx) {
+            const int extra = yy % 3 == 1 && xx % 3 != 1 ? 9 : 0;
+            *p++ = uint8_t(xx / 3 + extra); *p++ = uint8_t(yy / 3 + extra); *p++ = 100; *p++ = 255;
+        }
+}
+
+struct Screen final : HostGL::Platform {
+    std::vector<Size> made;
+    int contexts = 0, shown = 0;
+    std::vector<int> drawnFor;         // draw calls in each picture that was shown
+    const char* name() const override { return "larger-picture-test"; }
+    void* createContext(int, void*, bool& desktop) override { desktop = false; ++contexts; return new uint8_t(1); }
+    bool presentDirect(void*, uint32_t) override { ++shown; drawnFor.push_back(chip.inPicture); return true; }
+    void destroyContext(void* p) override { delete static_cast<uint8_t*>(p); }
+    bool makeCurrent(void*) override { return true; }
+    void* proc(void*, const char* n) override {
+        static const std::map<std::string, void*> all = {
+            {"glGetIntegerv", reinterpret_cast<void*>(&getIntegerv)}, {"glBindRenderbuffer", reinterpret_cast<void*>(&bindRenderbuffer)},
+            {"glBindFramebuffer", reinterpret_cast<void*>(&bindFramebuffer)}, {"glBindTexture", reinterpret_cast<void*>(&bindTexture)},
+            {"glDeleteFramebuffers", reinterpret_cast<void*>(&deleteFramebuffers)}, {"glFramebufferRenderbuffer", reinterpret_cast<void*>(&framebufferRenderbuffer)},
+            {"glFramebufferTexture2D", reinterpret_cast<void*>(&framebufferTexture2D)}, {"glGetFramebufferAttachmentParameteriv", reinterpret_cast<void*>(&attachment)},
+            {"glGetRenderbufferParameteriv", reinterpret_cast<void*>(&bufferParameter)}, {"glRenderbufferStorage", reinterpret_cast<void*>(&renderbufferStorage)},
+            {"glViewport", reinterpret_cast<void*>(&viewport)}, {"glPixelStorei", reinterpret_cast<void*>(&pixelStorei)}, {"glGetError", reinterpret_cast<void*>(&getError)},
+            {"glTexImage2D", reinterpret_cast<void*>(&texImage2D)}, {"glTexSubImage2D", reinterpret_cast<void*>(&texSubImage2D)},
+            {"glCopyTexImage2D", reinterpret_cast<void*>(&copyTexImage2D)}, {"glCopyTexSubImage2D", reinterpret_cast<void*>(&copyTexSubImage2D)},
+            {"glReadPixels", reinterpret_cast<void*>(&readPixels)},
+            {"glDrawArrays", reinterpret_cast<void*>(&drawArrays)}, {"glClear", reinterpret_cast<void*>(&clear)}};
+        const auto it = all.find(n);
+        return it == all.end() ? nullptr : it->second;
+    }
+    bool drawableStorage(void*, uint32_t, int w, int h, bool& handled) override { handled = true; made.push_back({w, h}); chip.buffers[chip.rb] = {w, h}; return true; }
+};
+
+struct Game {
+    std::shared_ptr<Screen> screen = std::make_shared<Screen>();
+    Process p;
+    CPU::Cpu& cpu;
+    ObjC::Runtime& r;
+    uint32_t cls, context, stack;
+    explicit Game(uint32_t display) : p(config(screen, display)), cpu(p.mainThread().cpu), r(ObjC::rt(p)) {
+        chip = {};
+        stack = p.heap().allocZeroed(64 << 10);
+        cpu.r[CPU::kSP] = stack + (64 << 10) - 256;
+        cls = r.getClass("EAGLContext");
+        context = uint32_t(r.send(cpu, ObjC::id(r.send(cpu, ObjC::id(cls), r.selAlloc)), "initWithAPI:", {2}));
+        r.send(cpu, ObjC::id(cls), "setCurrentContext:", {context});
+    }
+    ~Game() { r.send(cpu, ObjC::id(cls), "setCurrentContext:", {0}); }
+    static ProcessConfig config(const std::shared_ptr<Screen>& screen, uint32_t display) {
+        ProcessConfig c;
+        c.homePath = "/tmp/hvm_larger_picture";
+        c.hostGL = screen;
+        c.resolutionScale = 3;
+        c.displayShortSidePixels = display;
+        return c;
+    }
+    void gl(const char* name, std::vector<uint32_t> args) { p.callGuest(cpu, *p.lookupSymbol(name), args); }
+    void drawable(int w, int h) { gl("_glBindRenderbuffer", {0x8D41, 1}); HostGL::renderbufferStorageFromDrawable(p, context, 0x5151, w, h); }
+    void show(uint32_t fbo) { gl("_glBindFramebuffer", {0x8D40, fbo}); gl("_glFramebufferRenderbuffer", {0x8D40, 0x8CE0, 0x8D41, 1}); }
+};
+
+// What Angry Birds does, on a phone and on an iPad: the picture came out in a ninth, or a quarter, of the screen.
+void viewports(const Check& check) {
+    Game g(1206);
+    g.drawable(320, 480);
+    g.gl("_glBindFramebuffer", {0x8D40, 7});
+    g.gl("_glViewport", {0, 0, 320, 480});
+    const Area before = chip.viewport;
+    g.gl("_glFramebufferRenderbuffer", {0x8D40, 0x8CE0, 0x8D41, 1});
+    check(before == Area{0, 0, 320, 480} && chip.viewport == Area{0, 0, 960, 1440}, "larger picture: it fills the screen, also when the game says how large before it connects the two");
+    // Another framebuffer takes the place of the one that is deleted.
+    const uint32_t name = g.p.heap().allocZeroed(4);
+    g.p.mem().write<uint32_t>(name, 7);
+    g.gl("_glDeleteFramebuffers", {1, name});
+    check(chip.fbo == 0 && chip.viewport == Area{0, 0, 320, 480}, "larger picture: what isn't the screen has its own size, also after a framebuffer is gone");
+    g.show(8);
+    const Area again = chip.viewport;
+    g.gl("_glFramebufferTexture2D", {0x8D40, 0x8CE0, 0x0DE1, 5, 0});
+    check(again == Area{0, 0, 960, 1440} && chip.viewport == Area{0, 0, 320, 480}, "larger picture: a texture that takes the screen's place is as large as it was made");
+}
+
+// A pause page that shows the game behind it, darker: the game copies its screen for that.
+void copies(const Check& check) {
+    Game g(1206);
+    g.drawable(320, 480);
+    g.show(7);
+    g.gl("_glBindTexture", {0x0DE1, 5});
+    g.gl("_glCopyTexImage2D", {0x0DE1, 0, 0x1908, 0, 0, 320, 480, 0});
+    check(chip.copied == Area{0, 0, 960, 1440} && chip.textures[5] == Size{960, 1440}, "larger picture: a copy of the screen is all of it");
+    g.gl("_glCopyTexSubImage2D", {0x0DE1, 0, 10, 20, 30, 40, 50, 60});
+    check(chip.copied == Area{90, 120, 150, 180} && chip.copiedTo == Size{30, 60}, "larger picture: a part of the screen goes to its place in such a copy");
+    g.gl("_glBindTexture", {0x0DE1, 6});
+    g.gl("_glTexImage2D", {0x0DE1, 0, 0x1908, 320, 480, 0, 0x1908, 0x1401, 0});
+    g.gl("_glCopyTexSubImage2D", {0x0DE1, 0, 0, 0, 0, 0, 320, 480});
+    check(chip.textures[6] == Size{960, 1440} && chip.copied == Area{0, 0, 960, 1440}, "larger picture: also a copy into a texture that was made for it");
+    // With sides that are powers of two, a chip of that time may ask for just that, and three times as much isn't one.
+    g.gl("_glBindTexture", {0x0DE1, 9});
+    g.gl("_glCopyTexImage2D", {0x0DE1, 0, 0x1907, 8, 16, 64, 32, 0});
+    const auto pixel = [](int x, int y) { const size_t at = size_t(y * chip.handedSize.first + x) * 3; return std::array<int, 3>{chip.handed[at], chip.handed[at + 1], chip.handed[at + 2]}; };
+    const bool whole = chip.handedSize == Size{64, 32} && chip.handed.size() == 64 * 32 * 3;
+    check(whole && pixel(0, 0) == std::array<int, 3>{10, 18, 100} && pixel(63, 31) == std::array<int, 3>{73, 49, 100},
+          "larger picture: a copy that has to keep its size is the same picture, only smaller");
+    // Something of the game's own is in there already, and it stays.
+    const uint32_t own = g.p.heap().allocZeroed(100 * 100 * 4);
+    g.gl("_glBindTexture", {0x0DE1, 10});
+    g.gl("_glTexImage2D", {0x0DE1, 0, 0x1908, 100, 100, 0, 0x1908, 0x1401, own});
+    g.gl("_glCopyTexSubImage2D", {0x0DE1, 0, 5, 5, 0, 0, 20, 10});
+    check(chip.textures[10] == Size{100, 100} && chip.handedSize == Size{20, 10}, "larger picture: and what was in the texture before stays there");
+}
+
+// Three times as large is more than twice the work of two times, for a sixteenth that nobody sees.
+void enough(const Check& check) {
+    const auto factor = [](int w, int h, uint32_t display) { Game g(display); g.drawable(w, h); return g.screen->made.back().first / w; };
+    check(factor(640, 1136, 1320) == 2 && factor(1136, 640, 1290) == 2 && factor(640, 1136, 1206) == 2, "larger picture: twice is enough for the largest phones");
+    check(factor(320, 480, 1320) == 3 && factor(320, 480, 640) == 2 && factor(768, 1024, 1206) == 2 && factor(1536, 2048, 1320) == 1, "larger picture: a small one grows as far as it helps");
+    check(enoughFor(640, 1360) == 2 && enoughFor(640, 1370) == 3 && enoughFor(640, 0) == 1 && enoughFor(0, 1206) == 1, "larger picture: a sixteenth is the most that is left out");
+}
+
+// Fast forward: what the display has no time for isn't drawn either, and what it shows is always all there.
+void leftOut(const Check& check) {
+    struct Played { int frames = 0, drawn = 0, elsewhere = 0, shown = 0; bool whole = true; };
+    enum class Kind { Plain, ReadsScreen, NeverClears, Slow };
+    const auto plays = [](double speed, Kind kind) {
+        Game g(1206);
+        g.drawable(320, 480);
+        g.show(7);
+        g.gl("_glBindFramebuffer", {0x8D40, 8});
+        g.gl("_glFramebufferTexture2D", {0x8D40, 0x8CE0, 0x0DE1, 5, 0});
+        const uint32_t pixel = g.p.heap().allocZeroed(4);
+        g.p.setSpeed(speed);
+        Played r;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+        while (std::chrono::steady_clock::now() < until) {
+            chip.inPicture = chip.elsewhere = 0;
+            g.gl("_glBindFramebuffer", {0x8D40, 8});
+            g.gl("_glClear", {0x4000});
+            g.gl("_glDrawArrays", {4, 0, 3});
+            g.gl("_glBindFramebuffer", {0x8D40, 7});
+            if (kind != Kind::NeverClears) g.gl("_glClear", {0x4100});
+            for (int i = 0; i < 10; ++i) g.gl("_glDrawArrays", {4, 0, 3});
+            if (kind == Kind::ReadsScreen) g.gl("_glReadPixels", {0, 0, 1, 1, 0x1908, 0x1401, pixel});
+            if (kind == Kind::Slow) std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            uint32_t layer = 0; int w = 0, h = 0; std::vector<uint8_t> rgba; bool direct = false;
+            r.whole &= HostGL::presentRenderbuffer(g.p, g.context, layer, w, h, rgba, direct) && direct;
+            ++r.frames;
+            r.drawn += chip.inPicture;
+            r.elsewhere += chip.elsewhere;
+        }
+        r.shown = g.screen->shown;
+        for (int calls : g.screen->drawnFor) r.whole &= calls == 10;
+        return r;
+    };
+    const Played quick = plays(4, Kind::Plain);
+    check(quick.whole && quick.shown >= 8 && quick.frames > 2 * quick.shown, "fast forward: every picture that is shown is all there");
+    check(quick.drawn < quick.frames * 10 * 2 / 3 && quick.elsewhere == quick.frames, "fast forward: one that nobody sees isn't drawn, only what the game may need later");
+    const Played plain = plays(1, Kind::Plain), slow = plays(4, Kind::Slow);
+    check(plain.whole && plain.drawn == plain.frames * 10 && slow.whole && slow.drawn == slow.frames * 10 && slow.shown >= slow.frames - 1,
+          "fast forward: at the game's own speed, or when it is slow, nothing is left out");
+    const Played reads = plays(4, Kind::ReadsScreen), never = plays(4, Kind::NeverClears);
+    check(reads.whole && reads.drawn == reads.frames * 10 && never.whole && never.drawn == never.frames * 10,
+          "fast forward: a game that looks at its own screen, or adds to it, gets every picture");
+}
+
+// "Sharper 2D" has nothing to do for a picture that is as large as the display: it goes to the screen as it is, and not by way
+// of another context, which costs a game a part of each frame.
+void nothingToFinish(const Check& check) {
+    const auto screen = std::make_shared<Screen>();
+    const auto finishing = finishingPlatform(screen, {Look::None, true}, 1206, [] { return 1; }, true);
+    bool desktop = false, handled = false;
+    void* game = finishing->createContext(2, nullptr, desktop);
+    const bool stored = finishing->drawableStorage(game, 7, 1206, 2622, handled) && handled;
+    const bool shown = finishing->presentDirect(game, 7);
+    check(stored && shown && screen->contexts == 1 && screen->shown == 1 && screen->made == std::vector<Size>{{1206, 2622}},
+          "larger picture: one that is large enough goes straight to the screen");
+    finishing->destroyContext(game);
+}
+
+} // namespace
+
+int runLargerPictureTests(const Check& check) {
+    viewports(check);
+    copies(check);
+    enough(check);
+    nothingToFinish(check);
+    leftOut(check);
+    return 0;
+}

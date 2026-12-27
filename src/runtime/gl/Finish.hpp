@@ -29,6 +29,9 @@ Look lookNamed(const std::string& name);
 // How often a picture of `width` x `height` is enlarged for a display whose short side has `displayShort` pixels: whole
 // numbers, so that every pixel of the game becomes equally large. The rest of the way is the display's.
 int finishFactor(int width, int height, int displayShort);
+// How often a picture whose short side has `side` pixels has to be enlarged so that the display stretches it by a sixteenth at
+// most. That is less than anyone sees: 640 pixels twice are enough for 1320, and three times are more than twice the work.
+inline int enoughFor(int side, int displayShort) { return side > 0 && displayShort > 0 ? std::max(1, (displayShort - displayShort / 16 + side - 1) / side) : 1; }
 
 // `up`: which side of the picture is up for the player, in quarter turns clockwise from its first row (its last, if the
 // picture is bottomUp, counts the same way: the player's up is what matters, not the order in memory).

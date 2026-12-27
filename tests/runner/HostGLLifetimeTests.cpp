@@ -13,12 +13,14 @@
 using namespace Hydrogen::Runtime;
 
 struct FakeGL final : HostGL::Platform {
+    int alive = 0;
     const char* name() const override { return "lifetime-test"; }
     void* createContext(int, void*, bool& desktop) override {
         desktop = false;
+        ++alive;
         return new uint8_t(1);
     }
-    void destroyContext(void* context) override { delete static_cast<uint8_t*>(context); }
+    void destroyContext(void* context) override { --alive; delete static_cast<uint8_t*>(context); }
     bool makeCurrent(void*) override { return true; }
     void* proc(void*, const char*) override { return nullptr; }
 };
@@ -26,7 +28,8 @@ struct FakeGL final : HostGL::Platform {
 int main() {
     ProcessConfig cfg;
     cfg.homePath = "/tmp/hvm_hostgl_lifetime_test";
-    cfg.hostGL = std::make_shared<FakeGL>();
+    const auto gl = std::make_shared<FakeGL>();
+    cfg.hostGL = gl;
     for (int i = 0; i != 2; ++i) {
         Process process(cfg);
         auto& runtime = ObjC::rt(process);
@@ -49,6 +52,11 @@ int main() {
     // Both processes are gone: neither may leave a binding behind on this thread.
     if (HostGL::currentHostContext()) {
         std::fputs("a destroyed process left a host GL context bound on this thread\n", stderr);
+        return 1;
+    }
+    // No game destroys its context at the end, and each one keeps all the pictures of its game.
+    if (gl->alive != 0) {
+        std::fprintf(stderr, "%d graphics contexts of finished games were never given back\n", gl->alive);
         return 1;
     }
     std::puts("HostGL sequential EAGL process lifetime: passed");

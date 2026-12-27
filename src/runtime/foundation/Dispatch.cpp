@@ -76,7 +76,10 @@ struct GroupData : ObjC::HostObject {
 };
 struct SemData : ObjC::HostObject {
     int64_t value = 0, orig = 0;
-    std::condition_variable cv;
+    // Who waits, in the order they came. A signal belongs to the first of them from that moment on, as on iOS: a thread that
+    // signals and then waits itself never takes its own signal away from one that was there before.
+    struct Waiter { std::condition_variable cv; bool has = false; };
+    std::deque<Waiter*> waiters;
     uint32_t context = 0, finalizer = 0;
 };
 enum class SrcType { Timer, DataAdd, DataOr, Other };
@@ -620,15 +623,18 @@ int32_t s_wait(Ctx& x, id sem, uint64_t timeout) {
     std::unique_lock<std::mutex> lk(d.mu);
     SemData* s = sd(x, sem);
     if (!s) return 0;
-    std::optional<BlockedScope> blocked;
-    if (s->value <= 0 && timeout != 0) blocked.emplace(x.proc, "dispatch_semaphore_wait", sem);
-    while (s->value <= 0) {
-        if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-        const uint64_t n = nowNs();
-        if (deadline != kTimeForever && n >= deadline) return 49;
-        restFor(s->cv, lk, waitUntil(deadline, std::chrono::milliseconds(50)));
+    if (s->value > 0) { --s->value; return 0; }
+    if (timeout == 0) return 49;
+    SemData::Waiter me;
+    s->waiters.push_back(&me);
+    // The guest may have let go of the semaphore meanwhile: then there is no list to leave any more.
+    const auto leave = [&] { if (SemData* still = sd(x, sem)) std::erase(still->waiters, &me); };
+    BlockedScope blocked(x.proc, "dispatch_semaphore_wait", sem);
+    while (!me.has) {
+        if (x.proc.stopping()) { leave(); throw ProcessExit(0, "stopping"); }
+        if (deadline != kTimeForever && nowNs() >= deadline) { leave(); return 49; }
+        restFor(me.cv, lk, waitUntil(deadline, std::chrono::milliseconds(50)));
     }
-    --s->value;
     return 0;
 }
 int32_t s_signal(Ctx& x, id sem) {
@@ -636,9 +642,16 @@ int32_t s_signal(Ctx& x, id sem) {
     std::lock_guard<std::mutex> lk(d.mu);
     SemData* s = sd(x, sem);
     if (!s) return 0;
-    ++s->value;
-    s->cv.notify_one();
-    return 1;
+    const bool wakes = !s->waiters.empty();
+    if (wakes) {
+        SemData::Waiter* next = s->waiters.front();
+        s->waiters.pop_front();
+        next->has = true;
+        next->cv.notify_one();   // under the lock: it is gone as soon as it knows
+    } else {
+        ++s->value;
+    }
+    return wakes;
 }
 
 // -------------------------------------------------------------- sources ---

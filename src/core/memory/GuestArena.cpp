@@ -422,9 +422,26 @@ uint64_t GuestArena::nextWritable(uint64_t from, uint32_t limit, const std::func
     if (page == kGuestPageCount) return kArenaSize;
     const uint64_t first = page, most = std::max<uint64_t>(1, limit >> kGuestPageShift);
     while (page < kGuestPageCount && page - first < most && open(page)) ++page;
-    const uint32_t addr = uint32_t(first << kGuestPageShift);
-    look(addr, base_ + addr, uint32_t((page - first) << kGuestPageShift), page < kGuestPageCount && open(page) ? 7 : 0);
-    return page << kGuestPageShift;
+    // The phone knows its own pages, each of which has a few of the guest's.
+    const uint64_t each = host_page_ >> kGuestPageShift, firstHost = first / each, lastHost = std::min<uint64_t>(page, kGuestPageCount - 1) / each;   // with the one after it
+#if defined(__APPLE__)
+    std::vector<char> known(lastHost - firstHost + 1);
+    constexpr int kUsed = MINCORE_INCORE | MINCORE_PAGED_OUT;
+#else
+    std::vector<unsigned char> known(lastHost - firstHost + 1);
+    constexpr int kUsed = 1;
+#endif
+    const bool knows = host_page_ == uint64_t(sysconf(_SC_PAGESIZE)) &&
+                       ::mincore(base_ + firstHost * host_page_, known.size() * size_t(host_page_), known.data()) == 0;
+    const auto used = [&](uint64_t p) { return !knows || (known[p / each - firstHost] & kUsed) != 0; };
+    uint64_t begin = first;
+    while (begin < page && !used(begin)) ++begin;
+    if (begin == page) return page << kGuestPageShift;
+    uint64_t end = begin;
+    while (end < page && used(end)) ++end;
+    const uint32_t addr = uint32_t(begin << kGuestPageShift);
+    look(addr, base_ + addr, uint32_t((end - begin) << kGuestPageShift), end < kGuestPageCount && open(end) && used(end) ? 7 : 0);
+    return end << kGuestPageShift;
 }
 bool GuestArena::copyInWritable(uint32_t addr, const void* src, size_t bytes, uint32_t& fault) noexcept {
     fault = addr;

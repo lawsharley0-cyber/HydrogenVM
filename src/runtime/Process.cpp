@@ -307,6 +307,7 @@ Process::~Process() {
         if (!stuck.empty()) std::fprintf(stderr, "[hvm:warn] Process teardown: guest threads still running 2 s after stop:\n%s", stuck.c_str());
     }
     joinHostThreads(true);
+    try { HostGL::processEnd(*this); } catch (...) {}
     if (!cfg_.blockCachePath.empty() && !alive && engine_) {
         engine_->saveBlockCache(fenced(cfg_.blockCachePath));
     }
@@ -419,6 +420,7 @@ void Process::requestGracefulStop(double timeout) {
                 {
                     std::lock_guard<std::mutex> lk(exitMu_);
                     crashed_ = true;
+                    closedLate_ = true;
                     crashReport_ = stopDelivered() ? "The game did not finish saving before the watchdog stopped it."
                                                    : "The game stopped responding: it never took the request to close, and the watchdog stopped it.";
                     CPU::Cpu empty{}; // The guest is running: do not race its register writes.
@@ -2162,11 +2164,16 @@ int Process::run() {
         if (!exiting_) {
             try { flushGuestStdio(*this); } catch (...) {}
             crashed_ = true;
-            crashReport_ = std::string("HydrogenVM error: ") + e.what();
-            captureCrash(c, "hle-exception", e.what());
-            log(LogLevel::Error, crashReport_);
+            if (crashReport_.empty()) crashReport_ = std::string("HydrogenVM error: ") + e.what();   // else its own report came first, and got stuck
+            // Without memory the rest may fail too. The game's settings are still to be written then, and its memory given back.
+            try {
+                log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")");
+                captureCrash(c, "hle-exception", e.what());
+            } catch (...) {}
         }
     }
+    // However it ended: a save that the game wrote and didn't close yet is a save all the same.
+    try { flushGuestStdio(*this); } catch (...) {}
     for (auto& h : exitHooks_) {
         try { h(); } catch (const std::exception& e) { logf(LogLevel::Warning, "exit hook failed: %s", e.what()); }
     }
@@ -2273,6 +2280,11 @@ void Process::finishCrash(const CPU::Cpu& c, CPU::Exit e) {
         return;
     }
     crashed_ = true;
+    // The rest needs memory, and that may be what the game ran out of: then at least this much is known.
+    if (e == CPU::Exit::HostError || (CPU::Engine::lastFault().valid && CPU::Engine::lastFault().exit == CPU::Exit::HostError)) {
+        crashReport_ = "Stopped: " + CPU::Engine::lastHostError();
+        log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")");
+    }
     const CPU::FaultSnapshot& f = CPU::Engine::lastFault();
     uint32_t r[16];
     if (f.valid) std::memcpy(r, f.r, sizeof r); else std::memcpy(r, c.r, sizeof r);

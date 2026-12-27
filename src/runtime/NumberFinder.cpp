@@ -1,4 +1,5 @@
 #include "runtime/NumberFinder.hpp"
+#include "runtime/MemoryDiagnostics.hpp"
 #include "runtime/Process.hpp"
 
 #include <algorithm>
@@ -496,12 +497,18 @@ NumberFinder::Result NumberFinder::find(Shown shown) {
             scale_ = shown.step < 0.9 ? std::round(1 / shown.step) : 1;
         }
         const Range range = rangeOf(shown);
+        // A search is the most that a game ever has to share its memory with. If it ends there, the log says so.
+        struct Told {
+            Process& p;
+            const char* what;
+            ~Told() { p.logf(LogLevel::Info, "Numbers: %s (%s)", what, memoryNote().c_str()); }
+        } told{p_, first ? "looked everywhere" : "looked again"};
         if (first && !everywhere(x, range)) {
             hits_ = {};
             return {Answer::Everywhere};
         }
         const bool moved = !first && seen_ != shown.value;
-        auto hits = hits_;
+        auto hits = first ? decltype(hits_){} : hits_;
         auto spots = spots_;
         const double seen = seen_;
         const bool movedBefore = moved_;

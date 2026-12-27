@@ -26,7 +26,7 @@ def main():
         required = ['WATCHDOG_READY', 'WATCHDOG_TERMINATION_ENTERED']
         if (any(marker not in result.stdout for marker in required) or
             result.returncode != 70 or record.get('exitStatus') != 70 or record.get('crashed') is not True or
-            'watchdog' not in record.get('crashReport', '').lower()):
+            record.get('closedLate') is not True or 'watchdog' not in record.get('crashReport', '').lower()):
             print(result.stdout)
             print('FAIL termination watchdog must produce host/report status 70 and a recorded crash;',
                   'actual', result.returncode, record.get('exitStatus'), record.get('crashed'))
@@ -49,7 +49,7 @@ def main():
             return result, json.loads(report.read_text()), time.monotonic() - started
 
         def expect(name, result, record, passed):
-            if passed and record.get('crashed') is False:
+            if passed and record.get('crashed') is False and record.get('closedLate') is False:
                 print('ok', name)
                 return True
             print(result.stdout)

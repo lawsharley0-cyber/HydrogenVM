@@ -204,10 +204,14 @@ void governor(const Check& check) {
     fast.want(4); slow.want(4); weak.want(4); own.want(4); film.want(2);
     const double quick = run(fast, 3, true, able(1000, 60), at);
     const double held = run(slow, 5, true, able(120, 60), at);
-    const double none = run(weak, 5, true, able(25, 60), at);
+    const double none = run(weak, 5, true, able(11, 60), at);
+    SpeedGovernor heavy, heavier;
+    heavy.want(4); heavier.want(4);
+    const double twice = run(heavy, 5, true, able(25, 60), at), some = run(heavier, 5, true, able(20, 60), at);
     check(quick == 4, "speed: a phone that is quick enough gets the speed that was asked for");
     check(held > 1.7 && held < 3.2, "speed: one that isn't goes as fast as it can");
     check(none == 1, "speed: fast forward is never slower than the game itself");
+    check(twice > 1.9 && twice < 2.2 && some > 1.5 && some < 1.8, "speed: a game that comes to 20 pictures a second still gets faster");
     const double freed = run(slow, 3, true, able(1000, 60), at);
     check(freed == 4, "speed: it picks up again when the game gets easier");
     // A game with a loop of its own shows 30 pictures a second, and one with a film 24.
@@ -226,7 +230,7 @@ void governor(const Check& check) {
         }
         return speed;
     };
-    check(drawsElsewhere(16, other) == 1 && drawsElsewhere(1000, other) == 4 && drawsElsewhere(16, std::this_thread::get_id()) == 4,
+    check(drawsElsewhere(11, other) == 1 && drawsElsewhere(16, other) < 1.4 && drawsElsewhere(1000, other) == 4 && drawsElsewhere(16, std::this_thread::get_id()) == 4,
           "speed: a game that draws on another thread gets no faster than that one can");
     // It gets stuck now and then for longer than one window, and in the end it stops for good.
     SpeedGovernor stuck;
@@ -243,7 +247,7 @@ void governor(const Check& check) {
     check(speed == 4, "speed: a thread that doesn't draw any more holds nothing up");
     SpeedGovernor told;
     told.want(4, true);
-    check(run(told, 2, true, able(25, 60), at) == 4, "speed: a replay takes the recording's word for it");
+    check(run(told, 2, true, able(11, 60), at) == 4, "speed: a replay takes the recording's word for it");
     SpeedGovernor calm;
     calm.want(0.5);
     check(run(calm, 2, true, able(5, 60), at) == 0.5, "speed: slow motion stays as it is on any phone");
@@ -856,7 +860,7 @@ void recordedSessions(const Check& check) {
     {   // As on the phone, where each session is recorded for a problem report.
         Game g("recorded", false, file);
         const bool set = g.p.setSpeed(0.25) && g.p.setSpeed(0.25) && GuestClock::speed() == 0.25 && g.p.setSpeed(4);
-        for (const double until = phoneNow() + 2; GuestClock::speed() == 4 && phoneNow() < until; phoneSleeps(0.04)) g.p.noteTick();   // a phone that can't keep up
+        for (const double until = phoneNow() + 2; GuestClock::speed() == 4 && phoneNow() < until; phoneSleeps(0.1)) g.p.noteTick();   // a phone that can't keep up
         check(set && GuestClock::speed() == 1 && g.p.wantedSpeed() == 4 && g.p.setSpeed(0.5), "speed: a session can be recorded at any speed");
     }
     Game g("replayed", false, {}, file);
@@ -865,7 +869,7 @@ void recordedSessions(const Check& check) {
         if (e.kind == SessionEvent::Kind::Speed) speeds.push_back(e.x);
     check(speeds == std::vector<double>{0.25, 4, 1, 0.5}, "speed: the recording says how fast the game went, and when that changed");
     bool goes = !g.p.setSpeed(2) && g.p.wantedSpeed() == 1 && g.p.setSpeed(4, true);
-    for (int i = 0; i < 9; ++i) { g.p.noteTick(); phoneSleeps(0.04); }
+    for (int i = 0; i < 6; ++i) { g.p.noteTick(); phoneSleeps(0.1); }
     check(goes && GuestClock::speed() == 4, "speed: a replay goes by the recording, and by nothing else");
 }
 

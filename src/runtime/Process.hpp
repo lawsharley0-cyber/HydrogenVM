@@ -257,6 +257,9 @@ public:
     // The guest's main thread has taken the stop request (its lifecycle handler started running).
     void noteStopDelivered() { stopDelivered_.store(true); }
     bool stopDelivered() const { return stopDelivered_.load(); }
+    // The player closed the game, and it didn't end by itself in time. crashed() is true then, with a report for whoever
+    // wants to know. For the player it was no crash: they wanted it closed, and it is.
+    bool closedLate() const { return closedLate_.load(); }
     uint64_t mainThreadInstructions() const;   // retired by the main thread, for progress checks
     bool terminating() const { return terminating_.load(); }
     // Used by the lifecycle handler while the app is in the background (parks the caller).
@@ -754,7 +757,7 @@ private:
     std::function<void(Lifecycle)> lifecycleHandler();   // a copy; empty while the app is still loading
     struct Liveness { std::mutex mu; bool alive = true; };
     std::shared_ptr<Liveness> liveness_ = std::make_shared<Liveness>();   // for helper threads that outlive us
-    std::atomic<bool> backgrounded_{false}, backgroundRequested_{false}, gracefulStop_{false}, terminating_{false}, stopDelivered_{false};
+    std::atomic<bool> backgrounded_{false}, backgroundRequested_{false}, gracefulStop_{false}, terminating_{false}, stopDelivered_{false}, closedLate_{false};
     std::mutex lifeMu_;
     std::condition_variable lifeCv_;
     struct PausedWork { std::function<void()> work; enum { Waiting, Running, Done, Dropped } state = Waiting; };

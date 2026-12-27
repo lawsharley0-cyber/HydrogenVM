@@ -60,6 +60,7 @@ struct GuestClock {
 
 // Fast forward goes as fast as the phone can run the game, and no faster. With a clock far ahead of the pictures, a game
 // would see a few long steps instead of many short ones: things jump through walls, and the music is over before its level.
+// Up to twice the speed longer steps are fine, though: a game that comes to 20 pictures a second doesn't stay at 1x.
 class SpeedGovernor {
 public:
     // `exactly`: whether this phone keeps up or not, as in the replay of a recording.
@@ -73,6 +74,7 @@ public:
     double shown(int64_t phoneNs, Thread by = std::this_thread::get_id()) { return count(phoneNs, by, false); }
 
     static constexpr double kTicksNeeded = 48, kShownNeeded = 20;   // in each second of the game
+    static constexpr double kStillFine = 12, kFineUpTo = 2;         // so few are enough for up to this speed
     static constexpr int64_t kWindowNs = 250'000'000;
     static constexpr int kForgets = 4;   // windows without a picture, and the other thread doesn't draw any more
 
