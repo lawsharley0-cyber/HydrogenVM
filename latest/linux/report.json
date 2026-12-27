@@ -2,24 +2,24 @@
   "host": {
     "os": "Linux 7.0.0-1020-azure",
     "arch": "x86_64",
-    "cpu": "AMD EPYC 7763 64-Core Processor",
-    "commit": "e07fa07",
-    "date": "2026-12-27T02:41:52+00:00"
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "commit": "85796f0",
+    "date": "2026-12-27T11:53:21+00:00"
   },
-  "seconds": 597.2,
+  "seconds": 463.0,
   "ok": true,
   "suites": {
     "build": {
       "passed": 1,
       "failed": 0,
       "skipped": 0,
-      "seconds": 553.7374897003174,
+      "seconds": 427.09897232055664,
       "tests": [
         {
           "name": "engine",
           "result": "pass",
-          "seconds": 553.737,
-          "warnings": 47
+          "seconds": 427.099,
+          "warnings": 46
         }
       ]
     },
@@ -27,12 +27,12 @@
       "passed": 1,
       "failed": 0,
       "skipped": 0,
-      "seconds": 6.69597864151001,
+      "seconds": 6.583006381988525,
       "tests": [
         {
           "name": "corpus bisect and A/B regression tests",
           "result": "pass",
-          "seconds": 6.696
+          "seconds": 6.583
         }
       ]
     },
@@ -40,108 +40,108 @@
       "passed": 15,
       "failed": 0,
       "skipped": 0,
-      "seconds": 0.7203829288482666,
+      "seconds": 0.6390426158905029,
       "tests": [
         {
           "name": "selftest",
           "result": "pass",
-          "seconds": 0.047
+          "seconds": 0.037
         },
         {
           "name": "asm/arm_alu",
           "result": "pass",
-          "seconds": 0.037,
+          "seconds": 0.032,
           "checks": 41,
           "failedChecks": 0
         },
         {
           "name": "asm/arm_mem",
           "result": "pass",
-          "seconds": 0.028,
+          "seconds": 0.032,
           "checks": 17,
           "failedChecks": 0
         },
         {
           "name": "asm/thumb",
           "result": "pass",
-          "seconds": 0.035,
+          "seconds": 0.025,
           "checks": 31,
           "failedChecks": 0
         },
         {
           "name": "asm/vfp_neon",
           "result": "pass",
-          "seconds": 0.034,
+          "seconds": 0.031,
           "checks": 34,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_arm",
           "result": "pass",
-          "seconds": 0.067,
+          "seconds": 0.053,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_arm_os",
           "result": "pass",
-          "seconds": 0.063,
+          "seconds": 0.055,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_thumb",
           "result": "pass",
-          "seconds": 0.06,
+          "seconds": 0.057,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_thumb_os",
           "result": "pass",
-          "seconds": 0.062,
+          "seconds": 0.05,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_thumb_idiv",
           "result": "pass",
-          "seconds": 0.061,
+          "seconds": 0.052,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_vfp_arm_hard",
           "result": "pass",
-          "seconds": 0.044,
+          "seconds": 0.042,
           "checks": 29,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_vfp_thumb_softfp",
           "result": "pass",
-          "seconds": 0.047,
+          "seconds": 0.046,
           "checks": 29,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_neon_thumb",
           "result": "pass",
-          "seconds": 0.043,
+          "seconds": 0.041,
           "checks": 29,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_neon_arm",
           "result": "pass",
-          "seconds": 0.049,
+          "seconds": 0.045,
           "checks": 29,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_neon_thumb_os",
           "result": "pass",
-          "seconds": 0.045,
+          "seconds": 0.04,
           "checks": 29,
           "failedChecks": 0
         }
@@ -151,16 +151,16 @@
       "passed": 6,
       "failed": 0,
       "skipped": 0,
-      "seconds": 2.2628190517425537,
+      "seconds": 2.2234983444213867,
       "tests": [
         {
           "name": "CTest",
           "result": "pass",
-          "seconds": 0.098,
+          "seconds": 0.094,
           "perf": {
-            "wallSeconds": 0.0648949,
+            "wallSeconds": 0.064944,
             "guestInstructions": 153058,
-            "guestMIPS": 2.35855,
+            "guestMIPS": 2.35677,
             "blocksDecoded": 224,
             "frames": 0,
             "framesPresented": 0,
@@ -181,11 +181,11 @@
         {
           "name": "CTestLegacy",
           "result": "pass",
-          "seconds": 0.102,
+          "seconds": 0.092,
           "perf": {
-            "wallSeconds": 0.0680857,
+            "wallSeconds": 0.060929,
             "guestInstructions": 136284,
-            "guestMIPS": 2.00165,
+            "guestMIPS": 2.23677,
             "blocksDecoded": 230,
             "frames": 0,
             "framesPresented": 0,
@@ -206,11 +206,11 @@
         {
           "name": "BinPlist",
           "result": "pass",
-          "seconds": 0.098,
+          "seconds": 0.091,
           "perf": {
-            "wallSeconds": 0.0635721,
+            "wallSeconds": 0.0608942,
             "guestInstructions": 153058,
-            "guestMIPS": 2.40763,
+            "guestMIPS": 2.51351,
             "blocksDecoded": 224,
             "frames": 0,
             "framesPresented": 0,
@@ -231,11 +231,11 @@
         {
           "name": "ObjCTest",
           "result": "pass",
-          "seconds": 0.1,
+          "seconds": 0.091,
           "perf": {
-            "wallSeconds": 0.0652666,
+            "wallSeconds": 0.061115,
             "guestInstructions": 3632,
-            "guestMIPS": 0.0556487,
+            "guestMIPS": 0.0594289,
             "blocksDecoded": 482,
             "frames": 0,
             "framesPresented": 0,
@@ -256,11 +256,11 @@
         {
           "name": "FoundationTest",
           "result": "pass",
-          "seconds": 0.79,
+          "seconds": 0.782,
           "perf": {
-            "wallSeconds": 0.673403,
-            "guestInstructions": 26613,
-            "guestMIPS": 0.0395202,
+            "wallSeconds": 0.669044,
+            "guestInstructions": 26615,
+            "guestMIPS": 0.0397806,
             "blocksDecoded": 1988,
             "frames": 0,
             "framesPresented": 0,
@@ -281,26 +281,26 @@
         {
           "name": "UIKitTest",
           "result": "pass",
-          "seconds": 1.074,
+          "seconds": 1.073,
           "perf": {
-            "wallSeconds": 1.03903,
+            "wallSeconds": 1.04152,
             "guestInstructions": 13668,
-            "guestMIPS": 0.0131545,
+            "guestMIPS": 0.0131231,
             "blocksDecoded": 1332,
             "frames": 61,
             "framesPresented": 5,
             "gameSwaps": 1,
-            "avgFrameMs": 0.392883,
-            "avgCompositeMs": 4.21935,
+            "avgFrameMs": 0.338694,
+            "avgCompositeMs": 3.50632,
             "presentWaitMs": 0,
             "presentCalls": 0,
             "presentCallMs": 0,
-            "maxFrameMs": 6.87725,
+            "maxFrameMs": 5.85287,
             "slowFrames": 0,
-            "p50FrameMs": 0.017152,
-            "p95FrameMs": 3.96493,
-            "p99FrameMs": 6.81574,
-            "timeToFirstFrameMs": 33.6837
+            "p50FrameMs": 0.020224,
+            "p95FrameMs": 3.2768,
+            "p99FrameMs": 5.8327,
+            "timeToFirstFrameMs": 33.8255
           }
         }
       ]
@@ -309,88 +309,88 @@
       "passed": 5,
       "failed": 0,
       "skipped": 0,
-      "seconds": 25.15630292892456,
+      "seconds": 18.60044765472412,
       "tests": [
         {
           "name": "mips/ctests_thumb",
           "result": "pass",
-          "seconds": 0.184,
-          "mips": 494.1
+          "seconds": 0.164,
+          "mips": 551.4
         },
         {
           "name": "mips/ctests_arm",
           "result": "pass",
-          "seconds": 0.188,
-          "mips": 500.8
+          "seconds": 0.152,
+          "mips": 634.6
         },
         {
           "name": "mips/ftests_vfp_thumb_softfp",
           "result": "pass",
-          "seconds": 0.084,
-          "mips": 401.0
+          "seconds": 0.065,
+          "mips": 562.5
         },
         {
           "name": "mips/ftests_neon_thumb",
           "result": "pass",
-          "seconds": 0.076,
-          "mips": 433.4
+          "seconds": 0.064,
+          "mips": 530.4
         },
         {
           "name": "coremark",
           "result": "pass",
-          "seconds": 24.624,
-          "score": 1676.1
+          "seconds": 18.156,
+          "score": 2274.1
         }
       ]
     }
   },
   "speed": {
     "interpreterMIPS": {
-      "ctests_thumb": 494.1,
-      "ctests_arm": 500.8,
-      "ftests_vfp_thumb_softfp": 401.0,
-      "ftests_neon_thumb": 433.4
+      "ctests_thumb": 551.4,
+      "ctests_arm": 634.6,
+      "ftests_vfp_thumb_softfp": 562.5,
+      "ftests_neon_thumb": 530.4
     },
     "coremark": {
-      "score": 1676.1,
-      "guestMIPS": 560.7,
+      "score": 2274.1,
+      "guestMIPS": 760.7,
       "quick": false,
       "vsDevices": [
         {
           "device": "iPhone 3GS",
           "cpu": "Cortex-A8",
           "reference": 1440,
-          "percent": 116.4,
-          "effectiveMHz": 698,
+          "percent": 157.9,
+          "effectiveMHz": 948,
           "goal": false
         },
         {
           "device": "iPhone 4",
           "cpu": "Apple A4 (Cortex-A8)",
           "reference": 1920,
-          "percent": 87.3,
-          "effectiveMHz": 698,
+          "percent": 118.4,
+          "effectiveMHz": 948,
           "goal": false
         },
         {
           "device": "iPhone 4S",
           "cpu": "Apple A5 (Cortex-A9)",
           "reference": 2400,
-          "percent": 69.8,
-          "effectiveMHz": 559,
+          "percent": 94.8,
+          "effectiveMHz": 758,
           "goal": false
         },
         {
           "device": "iPhone 5",
           "cpu": "Apple A6 (Swift)",
           "reference": 4550,
-          "percent": 36.8,
-          "effectiveMHz": 479,
+          "percent": 50.0,
+          "effectiveMHz": 650,
           "goal": true
         }
       ],
       "goalDevice": "iPhone 5",
-      "goalPercent": 36.8
+      "goalPercent": 50.0
     }
   },
   "problems": [
@@ -524,43 +524,37 @@
       "suite": "build",
       "test": "compiler",
       "severity": "warning",
-      "message": "src/runtime/gl/HostGL.cpp:33:54: warning: unused variable 'kDrawFramebufferBinding' [-Wunused-const-variable]"
+      "message": "src/runtime/gl/HostGL.cpp:46:20: warning: unused variable 'kVertexArrayPointer' [-Wunused-const-variable]"
     },
     {
       "suite": "build",
       "test": "compiler",
       "severity": "warning",
-      "message": "src/runtime/gl/HostGL.cpp:44:20: warning: unused variable 'kVertexArrayPointer' [-Wunused-const-variable]"
+      "message": "src/runtime/gl/HostGL.cpp:46:50: warning: unused variable 'kNormalArrayPointer' [-Wunused-const-variable]"
     },
     {
       "suite": "build",
       "test": "compiler",
       "severity": "warning",
-      "message": "src/runtime/gl/HostGL.cpp:44:50: warning: unused variable 'kNormalArrayPointer' [-Wunused-const-variable]"
+      "message": "src/runtime/gl/HostGL.cpp:46:80: warning: unused variable 'kColorArrayPointer' [-Wunused-const-variable]"
     },
     {
       "suite": "build",
       "test": "compiler",
       "severity": "warning",
-      "message": "src/runtime/gl/HostGL.cpp:44:80: warning: unused variable 'kColorArrayPointer' [-Wunused-const-variable]"
+      "message": "src/runtime/gl/HostGL.cpp:47:20: warning: unused variable 'kTexCoordArrayPointer' [-Wunused-const-variable]"
     },
     {
       "suite": "build",
       "test": "compiler",
       "severity": "warning",
-      "message": "src/runtime/gl/HostGL.cpp:45:20: warning: unused variable 'kTexCoordArrayPointer' [-Wunused-const-variable]"
+      "message": "src/runtime/gl/HostGL.cpp:47:52: warning: unused variable 'kPointSizeArrayPointer' [-Wunused-const-variable]"
     },
     {
       "suite": "build",
       "test": "compiler",
       "severity": "warning",
-      "message": "src/runtime/gl/HostGL.cpp:45:52: warning: unused variable 'kPointSizeArrayPointer' [-Wunused-const-variable]"
-    },
-    {
-      "suite": "build",
-      "test": "compiler",
-      "severity": "warning",
-      "message": "src/runtime/gl/HostGL.cpp:532:16: warning: unused function 'hgGetIntFwd' [-Wunused-function]"
+      "message": "src/runtime/gl/HostGL.cpp:564:16: warning: unused function 'hgGetIntFwd' [-Wunused-function]"
     },
     {
       "suite": "build",
@@ -674,13 +668,13 @@
       "suite": "build",
       "test": "compiler",
       "severity": "warning",
-      "message": "tests/runner/TestRunner.cpp:14178:29: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]"
+      "message": "tests/runner/TestRunner.cpp:14180:29: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]"
     },
     {
       "suite": "bench",
       "test": "coremark",
       "severity": "perf",
-      "message": "36.8% of iPhone 5 single-core speed (goal: 100%)"
+      "message": "50.0% of iPhone 5 single-core speed (goal: 100%)"
     }
   ]
 }
