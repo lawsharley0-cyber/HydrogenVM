@@ -21,7 +21,7 @@ struct GameFilesSheet: View {
         NavigationStack {
             GameFilesView(app: app, save: save)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.barButton() }
                 }
         }
     }
@@ -80,7 +80,7 @@ struct GameFilesView: View {
         .glossList()
         .navigationTitle(app.isModded(save) ? "Modded Files & Saves" : player.map { "Files of \($0)" } ?? "Files & Saves")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a file")
+        .glossSearch($query, "Find a file")
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .navigationDestination(for: FilesRoute.self) { route in
@@ -101,7 +101,7 @@ struct GameFilesView: View {
     }
 
     private var backupSection: some View {
-        Section {
+        GlossSection {
             BackUpNowRow(model: model)
             ForEach(model.backups.prefix(2)) { BackupRow(app: app, backup: $0, question: $question) }
             if model.backups.count > 2 {
@@ -129,7 +129,7 @@ struct GameFilesView: View {
     @ViewBuilder private var recentSection: some View {
         let files = recentFiles
         if !files.isEmpty {
-            Section("Recently opened") {
+            GlossSection("Recently opened") {
                 ForEach(files) { item in fileButton(item, folder: nil) }
             }
             .listRowBackground(Gloss.card)
@@ -137,7 +137,7 @@ struct GameFilesView: View {
     }
 
     private var noSaves: some View {
-        Section("Saves") {
+        GlossSection("Saves") {
             Text("No saves yet. Play \(app.title) once and they show up here.")
                 .foregroundStyle(Gloss.inkSoft)
         }
@@ -150,7 +150,7 @@ struct GameFilesView: View {
         let entries = model.saves.filter { $0.group == group }
         if !entries.isEmpty {
             let shown = expanded.contains(group) ? entries[...] : entries.prefix(Self.shortList)
-            Section {
+            GlossSection {
                 ForEach(shown) { entry in fileButton(entry.item, folder: entry.folder) }
                 if shown.count < entries.count {
                     Button("Show all \(entries.count)") { withAnimation { _ = expanded.insert(group) } }
@@ -165,7 +165,7 @@ struct GameFilesView: View {
     }
 
     private var placeSection: some View {
-        Section {
+        GlossSection {
             ForEach(model.places) { place in
                 NavigationLink(value: FilesRoute.folder(place.url(home: save.home, bundle: app.bundleDir))) {
                     PlaceRow(place: place, total: model.totals[place])
@@ -185,7 +185,7 @@ struct GameFilesView: View {
             if results.isEmpty {
                 ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
             } else {
-                Section("\(results.count) found") {
+                GlossSection("\(results.count) found") {
                     ForEach(results) { item in
                         let folder = (FilePlace.relativePath(of: item.url, below: save.home) as NSString).deletingLastPathComponent
                         if item.isDirectory {
@@ -374,7 +374,7 @@ struct BackupsView: View {
 
     var body: some View {
         List {
-            Section {
+            GlossSection {
                 BackUpNowRow(model: model)
                 ForEach(model.backups) { BackupRow(app: app, backup: $0, question: $question) }
                 AddSaveRow(app: app, model: model)
@@ -468,13 +468,12 @@ private struct BackupRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(backup.name).foregroundStyle(Gloss.ink).lineLimit(1)
                 Text(backup.created.formatted(date: .abbreviated, time: .shortened))
-                    .font(.footnote).foregroundStyle(Gloss.inkSoft)
+                    .font(.old(13)).foregroundStyle(Gloss.inkSoft)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             Button("Restore") { question = .restore(backup) }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .glassButton(.white)
             Menu {
                 Button("Rename…", systemImage: "pencil") { question = .rename(backup) }
                 ShareLink("Share as .zip…", item: BackupArchive(backup: backup, game: app.label), preview: SharePreview(backup.name))
@@ -555,7 +554,7 @@ struct FilesMessages: ViewModifier {
             .overlay(alignment: .bottom) {
                 if let notice = model.notice {
                     Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.old(15, .semibold))
                         .foregroundStyle(Gloss.ok)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(.regularMaterial, in: .capsule)
@@ -588,12 +587,12 @@ private struct PlaceRow: View {
             Image(systemName: place.symbol).font(.title3).foregroundStyle(Gloss.link).frame(width: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(place.title).foregroundStyle(Gloss.ink)
-                Text(place.explanation).font(.footnote).foregroundStyle(Gloss.inkSoft)
+                Text(place.explanation).font(.old(13)).foregroundStyle(Gloss.inkSoft)
             }
             Spacer(minLength: 8)
             if let total {
                 Text(total.files == 0 ? "Empty" : total.bytes.formatted(.byteCount(style: .file)))
-                    .font(.footnote).foregroundStyle(Gloss.inkSoft)
+                    .font(.old(13)).foregroundStyle(Gloss.inkSoft)
             }
         }
     }
@@ -617,10 +616,10 @@ struct FileRow: View {
             FileThumbnail(item: item)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name).foregroundStyle(Gloss.ink).lineLimit(1).truncationMode(.middle)
-                Text(facts).font(.footnote).foregroundStyle(Gloss.inkSoft).lineLimit(1)
+                Text(facts).font(.old(13)).foregroundStyle(Gloss.inkSoft).lineLimit(1)
                 if let folder, !folder.isEmpty {
                     Text(folder.replacingOccurrences(of: "/", with: " › "))
-                        .font(.caption).foregroundStyle(Gloss.inkSoft).lineLimit(1).truncationMode(.head)
+                        .font(.old(12)).foregroundStyle(Gloss.inkSoft).lineLimit(1).truncationMode(.head)
                 }
             }
             Spacer(minLength: 0)

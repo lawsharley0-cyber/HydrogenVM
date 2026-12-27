@@ -316,9 +316,9 @@ struct SendReportButton: View {
                     .buttonStyle(GlossButtonStyle(kind: .green))
             }
             if case .failed(let why) = state {
-                Text(why).font(.footnote).foregroundStyle(Gloss.bad)
+                Text(why).font(.old(13)).foregroundStyle(Gloss.bad)
                 if !ProblemReporter.hasToken, let fallback {
-                    Link("Open GitHub instead (excerpt only)", destination: fallback).font(.footnote)
+                    Link("Open GitHub instead (excerpt only)", destination: fallback).font(.old(13))
                 }
             }
         }
@@ -352,7 +352,7 @@ struct ProblemReportSettings: View {
     @State private var queuedCount = ProblemReporter.queued.count
 
     var body: some View {
-        Section {
+        GlossSection {
             if hasToken {
                 LabeledContent("GitHub token", value: "Saved on this iPhone")
                 Button("Remove token", role: .destructive) {
@@ -367,7 +367,7 @@ struct ProblemReportSettings: View {
                 Button(checking ? "Checking…" : "Save token") { save() }
                     .disabled(checking || draft.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            if let status { Text(status).font(.footnote).foregroundStyle(Gloss.inkSoft) }
+            if let status { Text(status).font(.old(13)).foregroundStyle(Gloss.inkSoft) }
             if queuedCount > 0 {
                 Button("Send \(queuedCount) waiting report\(queuedCount == 1 ? "" : "s")") {
                     Task {

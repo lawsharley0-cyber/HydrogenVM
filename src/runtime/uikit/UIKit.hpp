@@ -383,7 +383,8 @@ void reevaluateRootOrientation(Ctx& x, const char* cause, bool rotation = false)
 // iOS 3-5 apps without a rootViewController: the controller whose view is a window's first
 // subview rotates (with willRotate/didRotate callbacks) to the interface orientation.
 // refusedOnly: turn only a controller that refuses the orientation the app is in (a window being shown).
-void rotateLegacyControllers(Ctx& x, const char* cause, bool refusedOnly = false);
+enum class LegacyTurn { Any, RefusedOnly, Launch };   // `RefusedOnly`: only controllers that don't accept the orientation there is
+void rotateLegacyControllers(Ctx& x, const char* cause, LegacyTurn which = LegacyTurn::Any);
 // What UIAccelerometer reports: the host's reading, or until there is one, gravity for a
 // device held upright in the current interface orientation.
 std::array<double, 3> restingGravity(const UIState& u);

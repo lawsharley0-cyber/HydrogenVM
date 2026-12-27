@@ -38,7 +38,12 @@ struct FloatingTool<Face: View>: View {
             .foregroundStyle(button.isOn ? .black : .white)
             .frame(width: ToolPlace.size, height: ToolPlace.size)
             .background(button.isOn ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(Color.black.opacity(0.45)), in: .circle)
-            .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
+            .overlay {
+                Ellipse().fill(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: ToolPlace.size * 0.8, height: ToolPlace.size * 0.46).offset(y: -ToolPlace.size * 0.24)
+                    .allowsHitTesting(false)
+            }
+            .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5))
             .opacity(button.isOn || isTouched ? 0.95 : 0.7)
             .scaleEffect(isTouched ? 1.12 : 1)
             .contentShape(.circle)
@@ -112,13 +117,13 @@ struct HelpingFingerSpot: View {
                 .accessibilityIdentifier("player-finger-spot")
             HStack(spacing: 12) {
                 Image(systemName: "hand.tap.fill").foregroundStyle(.yellow)
-                Text("Tap the spot that the finger should touch.").font(.callout.weight(.semibold)).foregroundStyle(.white)
+                Text("Tap the spot that the finger should touch.").font(.old(16, .bold)).foregroundStyle(.white)
                 Button("Cancel") { choose(nil) }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .glassButton()
                     .accessibilityIdentifier("player-finger-cancel")
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(.ultraThinMaterial, in: .capsule)
+            .glass(radius: 14)
             .padding(.top, 60).padding(.horizontal, 16)
         }
     }

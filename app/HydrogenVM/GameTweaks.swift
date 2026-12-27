@@ -1,0 +1,201 @@
+import Foundation
+
+// "Game tweaks": the numbers in a game's own files that say how it behaves (how hard a sword hits, how long a shield lasts),
+// made larger, smaller or mixed up. What comes out is a mod: the game itself is never changed. No UI here:
+// tools/tests/swift/GameValueTests.swift tests it.
+
+/// What the player wants changed. Only how much, and none of the game's own content, so it still fits after an update.
+struct Tweaks: Codable, Equatable, Sendable {
+    enum Change: Codable, Hashable, Sendable {
+        case times(Double)
+        /// Each value by itself, between a quarter and four times as much.
+        case random
+    }
+    /// All of a kind: "damage".
+    var kinds: [String: Change] = [:]
+    /// All of one name in a file: "weapons.csv/damage".
+    var families: [String: Change] = [:]
+    /// One value: its file and its id in it.
+    var single: [String: [String: ValueFile.Value]] = [:]
+    /// So that the same wish gives the same numbers again.
+    var seed: UInt64 = 1
+
+    var isNothing: Bool { kinds.isEmpty && families.isEmpty && single.values.allSatisfy(\.isEmpty) }
+
+    /// "Damage ×3, speed mixed up"
+    var name: String {
+        let parts = ValueKind.rules.compactMap { kind in kinds[kind.rawValue].map { "\(kind.rawValue) \($0.text)" } }
+        let others = families.count + single.values.reduce(0) { $0 + $1.count }
+        let all = parts + (others > 0 ? ["\(others) \(parts.isEmpty ? "" : "more ")change\(others == 1 ? "" : "s")"] : [])
+        let text = all.joined(separator: ", ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+extension Tweaks.Change {
+    var text: String {
+        switch self {
+        case .times(let factor): "×" + factor.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US")))
+        case .random: "mixed up"
+        }
+    }
+}
+
+/// The numbers in a game's files that say how it behaves.
+struct GameRules: Sendable {
+    /// All values of one name in one file: the damage of every weapon.
+    struct Family: Identifiable, Sendable {
+        let file: String
+        let title: String
+        let kind: ValueKind
+        let values: [GameValue]
+        var id: String { file + "/" + title }
+    }
+    /// The families that changes of a kind reach, by kind.
+    var families: [Family] = []
+
+    var kinds: [ValueKind] { ValueKind.rules.filter { kind in families.contains { $0.kind == kind } } }
+    /// The largest tables first: a level's own numbers matter less than those of all weapons.
+    func families(of kind: ValueKind) -> [Family] {
+        families.enumerated().filter { $0.element.kind == kind }.sorted { ($1.element.values.count, $0.offset) < ($0.element.values.count, $1.offset) }.map(\.element)
+    }
+
+    static let types: Set = ["plist", "json", "xml", "csv", "tsv", "txt", "ini", "cfg", "conf", "config", "lua", "properties", "dat", "data", "def", "js", "script"]
+    static let largest = 4 << 20
+
+    /// What a game can read, but what doesn't say how it behaves.
+    private static func isOther(_ path: String) -> Bool {
+        let parts = path.lowercased().split(separator: "/").map(String.init), name = parts.last ?? ""
+        if ["info.plist", "resourcerules.plist", "entitlements.plist", "coderesources", "itunesmetadata.plist", "version.plist", "archived-expanded-entitlements.xcent", "androidmanifest.xml"].contains(name) { return true }
+        // Its texts, its signature, its settings page, and other people's parts of it.
+        if parts.dropLast().contains(where: { $0.hasSuffix(".lproj") || $0.hasSuffix(".bundle") || $0.hasSuffix(".framework") || $0.hasSuffix(".nib") || $0.hasSuffix(".storyboardc") || ["_codesignature", "sc_info", "meta-inf"].contains($0) }) { return true }
+        return ["license", "licence", "readme", "credits", "changelog", "billing", "iap", "products"].contains { name.hasPrefix($0) } || ["particle", "emitter"].contains { name.contains($0) }
+    }
+    /// About the machine and not about the game: with half of its memory a game doesn't behave otherwise, it stops.
+    private static func isTechnical(_ value: GameValue) -> Bool {
+        // How things stand, and not how they work: "seconds since the last visit".
+        if !Set(ValueName.words(value.entry.name)).isDisjoint(with: ["last", "since", "elapsed", "remaining"]) { return true }
+        let all = ([value.entry.name] + value.entry.path).map { $0.lowercased().filter(\.isLetter) }
+        let words = ["framerate", "fps", "bandwidth", "internet", "clientrate", "texture", "lod", "shadow", "memory", "pool", "cache", "buffer", "resolution", "font", "logging", "thread", "socket", "network", "netdriver", "ipdrv", "onlinesub",
+                     "systemsettings", "windrv", "unrealed", "editor", "compil", "shader", "render", "streaming", "cooker", "lightmass", "bytes", "version", "screen", "viewport", "analytics", "keybind", "bindings", "input", "pitch", "volume", "alpha", "color", "colour"]
+        return all.contains { name in words.contains { name.contains($0) } }
+    }
+    /// A sheet's figures, a letter's place, a skeleton: numbers about pictures. One that a tool wrote says so at the top.
+    private static func isPicture(_ file: ValueFile) -> Bool {
+        let tops = Set(file.entries.prefix(4000).compactMap { ($0.path.first ?? $0.name).lowercased() })
+        if !tops.isDisjoint(with: ["frames", "textureatlas", "skeleton", "bones", "glyphs", "chars", "common", "kerning", "tileset"]) { return true }
+        return file.entries.prefix(40).contains { ["texturefilename", "texturepacker", "tilewidth"].contains($0.name.lowercased()) }
+    }
+
+    /// Looks through the game. `goOn` is asked between files.
+    static func read(_ bundle: URL, goOn: () -> Bool = { true }) -> GameRules {
+        var paths: [String] = []
+        let size = FileAttributeKey.size
+        FolderWalk.files(below: bundle) { path, about in
+            let type = (path as NSString).pathExtension.lowercased()
+            if types.contains(type) || (path as NSString).lastPathComponent.lowercased().hasPrefix("coalesced"), !isOther(path), let bytes = (about[size] as? NSNumber)?.intValue, bytes > 2, bytes <= largest { paths.append(path) }
+        }
+        var rules = GameRules()
+        for path in paths.sorted() {
+            guard goOn() else { break }
+            autoreleasepool {
+                guard let data = try? Data(contentsOf: bundle.appendingPathComponent(path)), let file = ValueFile(data, type: (path as NSString).pathExtension), !isPicture(file) else { return }
+                rules.families += families(in: file, path: path)
+            }
+        }
+        return rules
+    }
+
+    static func families(in file: ValueFile, path: String) -> [Family] {
+        var order: [String] = [], all: [String: [GameValue]] = [:]
+        for value in GameValue.all(in: file, kinds: ValueKind.rules) {
+            guard let kind = value.kind, value.value.number != nil, !isTechnical(value) else { continue }
+            let title = kind.rawValue + "/" + value.title
+            if all[title] == nil { order.append(title) }
+            all[title, default: []].append(value)
+        }
+        return order.map { title in Family(file: path, title: all[title]![0].title, kind: all[title]![0].kind!, values: all[title]!) }
+    }
+}
+
+extension Tweaks {
+    /// What a value becomes. nil: it stays.
+    func new(_ value: GameValue, in family: GameRules.Family) -> ValueFile.Value? {
+        if let own = single[family.file]?[value.id] { return own == value.value ? nil : own }
+        guard let change = families[family.id] ?? kinds[family.kind.rawValue], let old = value.value.number, old != 0 else { return nil }
+        let factor: Double
+        switch change {
+        case .times(let much): factor = much
+        case .random:
+            // The same for the same value, whatever else is in the file.
+            var hash = seed ^ 0xcbf2_9ce4_8422_2325
+            for byte in (family.file + "/" + value.id).utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+            hash = (hash ^ hash >> 33) &* 0xff51_afd7_ed55_8ccd
+            factor = pow(4, Double(hash >> 11) / Double(1 << 53) * 2 - 1)
+        }
+        var new = old * factor
+        // More than certain is nothing a game is ready for.
+        if family.kind == .chance { new = abs(old) <= 1 ? min(max(new, -1), 1) : abs(old) <= 100 ? min(max(new, -100), 100) : new }
+        guard new.isFinite else { return nil }
+        if case .whole = value.value {
+            // Half of 1 is still something. And many games count with 32 bits.
+            let whole = min(max(new.rounded(), -Double(Int32.max)), Double(Int32.max)), number = Int64(whole == 0 ? (old < 0 ? -1 : 1) : whole)
+            return .whole(number) == value.value ? nil : .whole(number)
+        }
+        // As a person would write it.
+        let short = (new * 10_000).rounded() / 10_000
+        return .broken(short == 0 ? new : short) == value.value ? nil : .broken(short == 0 ? new : short)
+    }
+}
+
+#if !canImport(ObjectiveC)
+private func autoreleasepool(_ work: () -> Void) { work() }   // the tests also run on Linux
+#endif
+
+/// Makes the mod.
+struct TweakMaker: Sendable {
+    let store: ModStore
+
+    var tweaks: Tweaks? { store.mods.first { $0.tweaks != nil }?.tweaks }
+
+    enum Failure: LocalizedError {
+        case nothing
+        var errorDescription: String? { "None of this fits the game any more. Nothing was changed." }
+    }
+
+    /// The mod with these tweaks, in the place of an earlier one: each file anew from the game's own. No tweaks: it goes.
+    func make(_ tweaks: Tweaks, rules: GameRules, goOn: @escaping @Sendable () -> Bool = { true }) throws {
+        try store.make(replacing: { $0.tweaks != nil }, atTop: false, goOn: goOn) { folder, _ in
+            let fm = FileManager.default
+            try fm.removeItem(at: folder)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            guard !tweaks.isNothing else { return nil }
+            var changed = 0
+            for (path, families) in Dictionary(grouping: rules.families, by: \.file) {
+                guard goOn() else { throw CancellationError() }
+                let news = families.flatMap { family in family.values.compactMap { value in tweaks.new(value, in: family).map { (value.id, $0) } } }
+                guard !news.isEmpty else { continue }
+                // Read now: the list can be older than an update of the game.
+                let data = try Data(contentsOf: store.bundle.appendingPathComponent(path))
+                guard let file = ValueFile(data, type: (path as NSString).pathExtension) else { continue }
+                let now = Dictionary(uniqueKeysWithValues: GameValue.all(in: file, kinds: ValueKind.rules).map { ($0.id, $0.entry) })
+                let changes = news.compactMap { id, value in now[id].map { (entry: $0, value: value) } }
+                // One value that a file can't take must not cost all the others.
+                var new = data
+                if let all = try? file.changing(changes) { new = all; changed += changes.count } else {
+                    for (id, value) in news {
+                        guard let file = ValueFile(new, type: (path as NSString).pathExtension), let entry = GameValue.all(in: file, kinds: ValueKind.rules).first(where: { $0.id == id })?.entry,
+                              let one = try? file.changing([(entry, value)]) else { continue }
+                        new = one
+                        changed += 1
+                    }
+                }
+                guard new != data else { continue }
+                let target = folder.appendingPathComponent(path)
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try new.write(to: target)
+            }
+            guard changed > 0 else { throw Failure.nothing }
+            return Mod(id: "", info: ModInfo(name: "Tweaks: " + tweaks.name), versions: nil, isOn: true, files: 0, madeWith: GameFolder.version(of: store.bundle), tweaks: tweaks)
+        }
+    }
+}

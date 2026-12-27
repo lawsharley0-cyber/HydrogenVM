@@ -13,6 +13,8 @@ enum LibraryRoute: Hashable {
     case look(InstalledApp)
     case trophies(InstalledApp)
     case museum(InstalledApp)
+    case saveEditor(InstalledApp)
+    case tweaks(InstalledApp)
     case diary
 }
 
@@ -50,6 +52,7 @@ struct LibraryView: View {
     @AppStorage(WhatsNew.seenKey) private var whatsNewSeen = ""
     @State private var showingWhatsNew = false
     @State private var dates = SaveDates()
+    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.linen.rawValue
 
     // One property per part: a single long body is too much for the Swift type checker.
     var body: some View {
@@ -60,14 +63,17 @@ struct LibraryView: View {
                 .navigationDestination(for: LibraryRoute.self, destination: destination)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("Play diary", systemImage: "chart.bar") { path.append(LibraryRoute.diary) }
+                        Button("Play diary", systemImage: "chart.bar.fill") { path.append(LibraryRoute.diary) }
+                            .labelStyle(.iconOnly).barButton()
                             .accessibilityIdentifier("library-diary")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Import", systemImage: "plus") { pickingFile = true }
+                            .labelStyle(.iconOnly).barButton()
                     }
                 }
         }
+        .statusStrip()
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: LibraryStore.importContentTypes,
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { urls.forEach { store.importIPA(at: $0) } }
@@ -130,7 +136,7 @@ struct LibraryView: View {
             Group {
                 if layout == "icons" { iconGrid } else { gameList }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find a game")
+            .glossSearch($query, "Find a game")
             .autocorrectionDisabled()
             .refreshable { store.refresh() }
         }
@@ -168,6 +174,10 @@ struct LibraryView: View {
             TrophiesView(app: app)
         case .museum(let app):
             MuseumView(app: app)
+        case .saveEditor(let app):
+            SaveEditorPage(app: app)
+        case .tweaks(let app):
+            TweaksPage(app: app)
         case .diary:
             PlayDiaryView()
         }
@@ -192,7 +202,7 @@ struct LibraryView: View {
 
     private var emptyLibrary: some View {
         ZStack {
-            LinenBackground()
+            GroundView()
             ContentUnavailableView {
                 Label("No games yet", systemImage: "shippingbox")
             } description: {
@@ -207,7 +217,7 @@ struct LibraryView: View {
     }
 
     private func row(_ app: InstalledApp, tile: Bool) -> some View {
-        LibraryAppRow(app: app, tile: tile, saved: SaveCatalog.savedText(dates.last[app.id])) {
+        LibraryAppRow(app: app, tile: tile, isNew: dates.isNew(app) && !recentRaw.split(separator: "\n").contains { $0 == app.info.bundleIdentifier }, saved: SaveCatalog.savedText(dates.last[app.id])) {
             play(app)
         } open: {
             path.append(LibraryRoute.game(app))
@@ -236,12 +246,12 @@ struct LibraryView: View {
     private var gamesHeader: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(query.isEmpty ? "Your games" : "Found")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Gloss.sectionInk)
+                .font(.old(13, .semibold))
+                .foregroundStyle(Gloss.groundInk)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Text("\(shownApps.count) game\(shownApps.count == 1 ? "" : "s")")
-                .font(.system(size: 12)).foregroundStyle(Gloss.inkSoft)
+                .font(.old(12)).foregroundStyle(Gloss.inkSoft)
         }
         .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
         .textCase(nil)
@@ -257,7 +267,7 @@ struct LibraryView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
             }
-            Section {
+            GlossSection {
                 ForEach(shownApps) { app in row(app, tile: false).listRowBackground(Gloss.card) }
             } header: {
                 gamesHeader
@@ -277,28 +287,21 @@ struct LibraryView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 12)
                 if !shownApps.isEmpty {
-                    gamesHeader
-                        .padding(.horizontal, 20)
-                        .padding(.top, 16)
-                        .padding(.bottom, 10)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 18) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 20) {
                         ForEach(shownApps) { app in row(app, tile: true) }
                     }
-                    .padding(.horizontal, 10)
-                    // Every game ready: the dots need no explaining.
+                    .padding(.horizontal, 10).padding(.top, 20)
                     if shownApps.contains(where: { !$0.info.runnable }) { LibraryLegend().padding(.top, 18) }
                 }
             }
             .padding(.bottom, 16)
         }
-        .background(LinenBackground())
-        .overlay { noMatch }
+        .background { WallpaperView(name: wallpaper).ignoresSafeArea() }
+        .overlay { noMatch.environment(\.colorScheme, .dark) }
         .safeAreaInset(edge: .bottom) {
             let recent = RecentlyPlayed.apps(recentRaw, from: shownApps)
             if !recent.isEmpty && query.isEmpty {
                 RecentShelf(apps: recent, play: play)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 6)
             }
         }
     }
@@ -398,8 +401,15 @@ struct LibraryView: View {
 @Observable
 final class SaveDates {
     private(set) var last: [InstalledApp.ID: Date] = [:]
+    /// Those that were looked at, and those in the play diary.
+    private var known: Set<InstalledApp.ID> = []
+    private var played: Set<String> = []
+
+    /// No save, and never played.
+    func isNew(_ app: InstalledApp) -> Bool { known.contains(app.id) && last[app.id] == nil && !played.contains(app.info.bundleIdentifier) }
 
     func look(at apps: [InstalledApp]) async {
+        played = await Task.detached(priority: .utility) { Set(DiaryFile.usual.read().visits.map(\.game)) }.value
         for app in apps {
             let date = await Task.detached(priority: .utility) { () -> Date? in
                 // With mods on, the game has another save.
@@ -408,6 +418,7 @@ final class SaveDates {
             }.value
             guard !Task.isCancelled else { return }
             if last[app.id] != date { last[app.id] = date }
+            if !known.contains(app.id) { known.insert(app.id) }
         }
     }
 }
@@ -418,6 +429,7 @@ private struct LibraryAppRow: View {
     let app: InstalledApp
     /// Drawn as a Home-screen icon (the icon layout) instead of a list row.
     let tile: Bool
+    let isNew: Bool
     /// "Saved 2 minutes ago"
     let saved: String?
     let play: () -> Void
@@ -431,7 +443,7 @@ private struct LibraryAppRow: View {
     var body: some View {
         Button(action: open) {
             if tile {
-                LibraryTile(app: app)
+                LibraryTile(app: app, isNew: isNew)
             } else {
                 AppRow(app: app, play: app.info.runnable ? play : nil, saved: saved)
             }
@@ -504,17 +516,17 @@ struct AppRow: View {
         HStack(spacing: 12) {
             GlossIcon(path: app.info.iconPath, title: app.title, size: 48)
             VStack(alignment: .leading, spacing: 2) {
-                Text(app.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Gloss.ink).lineLimit(1)
+                Text(app.title).font(.old(16, .semibold)).foregroundStyle(Gloss.ink).lineLimit(1)
                 Text(facts)
-                    .font(.system(size: 13)).foregroundStyle(Gloss.inkSoft).lineLimit(1)
+                    .font(.old(13)).foregroundStyle(Gloss.inkSoft).lineLimit(1)
                 if app.info.isAndroid && !app.info.engine.isEmpty && !app.info.engineSupported {
                     Label("\(app.info.engine) isn't supported yet", systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 12)).foregroundStyle(Gloss.warn).lineLimit(1)
+                        .font(.old(12)).foregroundStyle(Gloss.warn).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
             let s = Self.status(app.info)
-            Text(s.text).font(.system(size: 12, weight: .semibold)).foregroundStyle(s.color)
+            Text(s.text).font(.old(12, .semibold)).foregroundStyle(s.color)
             if let play {
                 Button(action: play) {
                     Image(systemName: "play.fill")
@@ -554,13 +566,13 @@ struct ImportProgressBanner: View {
                             ProgressView()
                                 .controlSize(.small)
                             Text(item.fileName)
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.old(14, .semibold))
                                 .foregroundStyle(Gloss.ink)
                                 .lineLimit(1)
                             Spacer(minLength: 4)
                             if item.backgroundContinued {
                                 Text("Background")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.old(11, .semibold))
                                     .foregroundStyle(Gloss.link)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
@@ -574,7 +586,7 @@ struct ImportProgressBanner: View {
                             .tint(Gloss.link)
                         HStack {
                             Text(item.phase)
-                                .font(.system(size: 12))
+                                .font(.old(12))
                                 .foregroundStyle(Gloss.inkSoft)
                                 .lineLimit(1)
                             Spacer()

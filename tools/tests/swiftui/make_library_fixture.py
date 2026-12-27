@@ -74,6 +74,14 @@ def art(bundle):
     (bundle / "Jump.wav").write_bytes(beep(0.3, 660))
     (bundle / "Crash.wav").write_bytes(beep(0.5, 110))
     (bundle / "Theme.wav").write_bytes(beep(21, 220))
+    # And its rules, for the game tweaks.
+    (bundle / "planes.csv").write_text("name,speed,damage,price\nRed Baron,120,5,100\nBlue Bird,90,2,40\n")
+
+
+def pack(bundle):
+    """The same kind of things, all in one file as most games keep them: a picture and two sounds, and nothing says so."""
+    ship = png(64, lambda x, y: (240, 240, 240, 255) if abs(x - 32) < y / 3 else (0, 0, 0, 0))
+    (bundle / "World.dat").write_bytes(b"WORLD\1\0\0" + b"\0" * 56 + ship + bytes(-len(ship) % 16) + beep(0.6, 440) + beep(0.4, 220) + b"the end." * 8)
 
 
 def game(apps, bundle_id, name, wide, icon, devices=(1,), languages=()):
@@ -96,7 +104,7 @@ def main(documents):
     apps = Path(documents) / "Apps"
     home = game(apps, "test.hydrogenvm.skyracer", "Sky Racer", False, sky, devices=(1, 2), languages=("en", "de", "ja"))
     art(home / "SkyRacer.app")
-    game(apps, "test.hydrogenvm.blockquest", "Block Quest", True, blocks)
+    pack(game(apps, "test.hydrogenvm.blockquest", "Block Quest", True, blocks) / "BlockQuest.app")
     game(apps, "test.hydrogenvm.cavediver", "Cave Diver", False, cave)   # the one a test deletes
     saves = home / "Documents" / "slots"
     saves.mkdir(parents=True)
@@ -105,6 +113,8 @@ def main(documents):
     preferences = home / "Library" / "Preferences"
     preferences.mkdir(parents=True)
     (preferences / "test.hydrogenvm.skyracer.plist").write_bytes(plistlib.dumps({"music": True}))
+    # A save that only the game can read: 4210 is in it twice, once as the best lap.
+    (home / "Documents" / "laps.dat").write_bytes(b"LAPS" + struct.pack("<iif", 4210, 77, 4210.0) + bytes(range(1, 60)))
     # A mod that was added and is still off, as ModStore.swift keeps it.
     kept = Path(documents).parent / "Library/Application Support/HydrogenVM/Games" / home.name
     mods = kept / "Mods"

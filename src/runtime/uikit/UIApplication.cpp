@@ -754,7 +754,7 @@ int32_t f_UIApplicationMain(Ctx& x, int32_t, GuestPtr, id principalName, id dele
     // its views' layoutSubviews) before applicationDidBecomeActive:. Engines create their
     // game object in layoutSubviews and use it in applicationDidBecomeActive: (Terraria 1.2
     // faulted on the still-NULL pointer when the order was the other way round).
-    rotateLegacyControllers(x, "after launch");
+    rotateLegacyControllers(x, "after launch", LegacyTurn::Launch);
     layoutPass(x);
     if (del && r.respondsTo(del, r.sel("applicationDidBecomeActive:"))) r.send(x.cpu, del, "applicationDidBecomeActive:", {u.app});
     Foundation::postNotification(x, "UIApplicationDidBecomeActiveNotification", u.app);

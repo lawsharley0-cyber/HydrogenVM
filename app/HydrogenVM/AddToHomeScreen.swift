@@ -22,12 +22,12 @@ struct AddToHomeScreenSheet: View {
                     VStack(spacing: 10) {
                         GlossIcon(path: app.info.iconPath, title: app.title, size: 84)
                         Text(app.title)
-                            .font(.system(size: 19, weight: .bold))
+                            .font(.old(19, .bold))
                             .foregroundStyle(Gloss.ink)
                             .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
                             .multilineTextAlignment(.center)
                         Text("A Home Screen shortcut that opens straight into the game")
-                            .font(.system(size: 13))
+                            .font(.old(13))
                             .foregroundStyle(Gloss.inkSoft)
                             .multilineTextAlignment(.center)
                     }
@@ -38,7 +38,7 @@ struct AddToHomeScreenSheet: View {
                     if !app.info.runnable {
                         GlossCard {
                             Label("This game can't run yet, so Shortcuts doesn't offer it.", systemImage: "exclamationmark.triangle")
-                                .font(.system(size: 14))
+                                .font(.old(14))
                                 .foregroundStyle(Gloss.warn)
                                 .padding(14)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,7 +76,7 @@ struct AddToHomeScreenSheet: View {
                             .accessibilityIdentifier("add-home-screen-save-icon")
                         } else {
                             Text("This game has no icon HydrogenVM can read; Shortcuts will use its own.")
-                                .font(.system(size: 13)).foregroundStyle(Gloss.inkSoft)
+                                .font(.old(13)).foregroundStyle(Gloss.inkSoft)
                                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                         }
                         GlossRule()
@@ -90,7 +90,7 @@ struct AddToHomeScreenSheet: View {
                         .buttonStyle(.plain)
                     }
                     Text("Share → Save Image puts the icon in Photos. In step 4, choose Photo and pick it.")
-                        .font(.system(size: 12)).foregroundStyle(Gloss.inkSoft)
+                        .font(.old(12)).foregroundStyle(Gloss.inkSoft)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 24).padding(.top, 6)
 
@@ -99,7 +99,7 @@ struct AddToHomeScreenSheet: View {
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: "mic.fill").foregroundStyle(Gloss.link).frame(width: 24)
                             Text("Ask Siri: “Play \(app.title) in HydrogenVM”. The game also shows up in Spotlight search.")
-                                .font(.system(size: 14)).foregroundStyle(Gloss.ink)
+                                .font(.old(14)).foregroundStyle(Gloss.ink)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(14)
@@ -108,12 +108,12 @@ struct AddToHomeScreenSheet: View {
                     .padding(.bottom, 28)
                 }
             }
-            .background(LinenBackground())
+            .background { GroundView() }
             .navigationTitle("Add to Home Screen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { dismiss() }.barButton(.done)
                 }
             }
             .task {
@@ -126,7 +126,7 @@ struct AddToHomeScreenSheet: View {
     private func actionRow(_ title: String, systemImage: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(Gloss.link).frame(width: 24)
-            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Gloss.ink)
+            Text(title).font(.old(16, .bold)).foregroundStyle(Gloss.ink)
             Spacer()
         }
         .padding(.horizontal, 14)
@@ -149,12 +149,12 @@ private struct StepRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(number)")
-                .font(.system(size: 13, weight: .bold))
+                .font(.old(13, .bold))
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
-                .background(Circle().fill(Color(uiColor: Gloss.barMid)))
+                .background(Circle().fill(Color(uiColor: Gloss.rgb(0x6f87a6))))
             Text(text)
-                .font(.system(size: 14))
+                .font(.old(14))
                 .foregroundStyle(Gloss.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)

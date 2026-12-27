@@ -12,7 +12,7 @@ struct DiagnosticsView: View {
 
     var body: some View {
         Form {
-            Section("Memory for games") {
+            GlossSection("Memory for games") {
                 LabeledContent("4 GB of address space") {
                     switch arenaOK {
                     case .none: Text("…")
@@ -21,10 +21,10 @@ struct DiagnosticsView: View {
                     }
                 }
                 if arenaOK == false {
-                    Text(arenaError).font(.footnote).foregroundStyle(.secondary)
+                    Text(arenaError).font(.old(13)).foregroundStyle(.secondary)
                 }
             }
-            Section("Processor") {
+            GlossSection("Processor") {
                 Button(running ? "Running…" : "Run self-test") { runSelfTest() }
                     .disabled(running || arenaOK != true)
                 if let o = outcome {

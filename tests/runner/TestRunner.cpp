@@ -300,6 +300,7 @@ int runNumberTests(const std::function<void(bool, const char*)>& check);
 int runLargerPictureTests(const std::function<void(bool, const char*)>& check);
 int runPhoneReportTests(const std::function<void(bool, const char*)>& check);
 int runArtFileTests(const std::function<void(bool, const char*)>& check);
+int runMuseumTests(const std::function<void(bool, const char*)>& check);
 int runPageProtectionTests(const std::function<void(bool, const char*)>& check);
 int runSuspendTests();
 void runLibcExtraTests(Hydrogen::Runtime::Process& p, Hydrogen::CPU::Cpu& cpu, const std::function<void(bool, const char*)>& check);
@@ -5058,6 +5059,25 @@ int runFullSubsystemTests() {
         UIKit::rotateLegacyControllers(cx, "test");
         const bool halves = willTo == 3 && firstHalf == 3 && secondHalf == 1;
         r.send(cpu, ObjC::id(r.send(cpu, stepped, "view")), "removeFromSuperview");
+        // At launch nothing has been turned yet. Clash of Clans 1.70 makes its view 480x320 for the landscape it
+        // accepts and puts it in the portrait window; UIKit turns it. In a window that is landscape itself it lies right.
+        auto atLaunch = [&](Graphics::Rect window) {
+            const ObjC::id c = ObjC::id(r.send(cpu, ObjC::id(r.send(cpu, legacy.cls(), r.selAlloc)), r.selInit));
+            const ObjC::id w = ObjC::id(UIKit::sendRect(cx, ObjC::id(r.send(cpu, r.getClass("UIWindow"), r.selAlloc)), r.sel("initWithFrame:"), window));
+            const ObjC::id v = ObjC::id(r.send(cpu, c, "view"));
+            UIKit::sendRect(cx, v, r.sel("setFrame:"), {0, 0, 480, 320});
+            r.send(cpu, w, "addSubview:", {v});
+            willTo = 0;
+            UIKit::rotateLegacyControllers(cx, "test", UIKit::LegacyTurn::Launch);
+            const auto f = UIKit::getRect(cx, v, "frame"), b = UIKit::getRect(cx, v, "bounds");
+            r.send(cpu, v, "removeFromSuperview");
+            return std::array<float, 6>{float(willTo), f.x, f.w, f.h, b.w, b.h};
+        };
+        const auto launched = atLaunch({0, 0, 320, 480}), wide = atLaunch({0, 0, 480, 320});
+        const bool launchTurned = launched[0] == 3 && launched[3] == 480 && launched[2] <= 320 && launched[4] == 480 && launched[5] == launched[2], wideLeft = wide == std::array<float, 6>{0, 0, 480, 320, 480, 320};
+        if (!launchTurned || !wideLeft)
+            std::printf("    legacy launch: %g frame %g %gx%g bounds %gx%g; wide window %g frame %gx%g\n", launched[0], launched[1], launched[2], launched[3], launched[4], launched[5], wide[0], wide[2], wide[3]);
+        check(launchTurned && wideLeft, "at launch a landscape-shaped view in a portrait window is turned, in a landscape window it stays");
         u.statusBarOrientation = savedOrientation;
         u.accelFromHost = savedHost;
         if (!(ios2Left && ownLeft && halves))
@@ -15619,6 +15639,7 @@ int runFullSubsystemTests() {
     runLargerPictureTests([&](bool ok, const char* what) { check(ok, what); });
     runPhoneReportTests([&](bool ok, const char* what) { check(ok, what); });
     runArtFileTests([&](bool ok, const char* what) { check(ok, what); });
+    runMuseumTests([&](bool ok, const char* what) { check(ok, what); });
     runPageProtectionTests([&](bool ok, const char* what) { check(ok, what); });
     check(runSuspendTests() == 0, "a suspended Cpu stays out of guest code, including across back-to-back suspensions");
     {

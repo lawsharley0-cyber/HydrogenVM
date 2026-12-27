@@ -80,7 +80,7 @@ struct GameDetailView: View {
             }
             .padding(.bottom, 24)
         }
-        .background(LinenBackground())
+        .background { GroundView() }
         .navigationTitle(app.title)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(FilesMessages(model: model))
@@ -115,18 +115,18 @@ struct GameDetailView: View {
             GlossIcon(path: app.info.iconPath, title: app.title, size: 76)
             VStack(alignment: .leading, spacing: 3) {
                 Text(app.title)
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.old(17, .bold))
                     .foregroundStyle(Gloss.ink)
                     .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
-                Text(details).font(.system(size: 13)).foregroundStyle(Gloss.inkSoft)
-                Text(app.info.bundleIdentifier).font(.system(size: 12)).foregroundStyle(Gloss.inkSoft).lineLimit(1)
+                Text(details).font(.old(13)).foregroundStyle(Gloss.inkSoft)
+                Text(app.info.bundleIdentifier).font(.old(12)).foregroundStyle(Gloss.inkSoft).lineLimit(1)
                     .textSelection(.enabled)
                 let status = AppRow.status(app.info)
                 if app.info.runnable {
                     GlossStatusPill(text: status.text, color: status.color).padding(.top, 2)
                 } else {
                     Text(app.info.problem.isEmpty ? status.text : app.info.problem)
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(status.color)
+                        .font(.old(13, .semibold)).foregroundStyle(status.color)
                 }
             }
             Spacer(minLength: 0)
@@ -201,6 +201,12 @@ struct GameDetailView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-files")
             GlossRule()
+            NavigationLink(value: LibraryRoute.saveEditor(app)) {
+                GlossLinkLabel(title: "Save editor", systemImage: "slider.horizontal.below.rectangle", detail: "Change coins, lives and levels in your save")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-save-editor")
+            GlossRule()
             NavigationLink(value: LibraryRoute.mods(app)) {
                 GlossLinkLabel(title: "Mods", systemImage: "paintbrush", detail: modsDetail)
             }
@@ -212,6 +218,12 @@ struct GameDetailView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-museum")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.tweaks(app)) {
+                GlossLinkLabel(title: "Game tweaks", systemImage: "slider.horizontal.3", detail: "Stronger weapons, higher jumps, lower prices")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-tweaks")
             GlossRule()
             NavigationLink(value: LibraryRoute.trophies(app)) {
                 GlossLinkLabel(title: "Trophies", systemImage: "trophy", detail: trophies ? "Achievements and high scores" : "Off. Keep achievements and high scores")
@@ -299,7 +311,7 @@ struct GameDetailView: View {
     private var languageRow: some View {
         HStack(spacing: 12) {
             Image(systemName: "globe").font(.system(size: 16, weight: .semibold)).foregroundStyle(Gloss.link).frame(width: 24)
-            Text("Language").font(.system(size: 15, weight: .medium)).foregroundStyle(Gloss.ink)
+            Text("Language").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
             Spacer()
             Picker("Language", selection: $language) {
                 // What the game gets when nothing was chosen.

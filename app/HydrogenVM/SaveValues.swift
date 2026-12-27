@@ -1,0 +1,210 @@
+import Foundation
+
+// What the save editor works with: the values of a save, and a number in a file that only the game can read.
+// GameValues.swift says what a value is about. No UI here: tools/tests/swift/GameValueTests.swift tests it.
+
+// MARK: - A save
+
+/// What a save has in it, file by file.
+struct SaveValues: Sendable {
+    struct File: Identifiable, Sendable {
+        let url: URL
+        /// The folder it is in, from the game's home.
+        let folder: String
+        var values: [GameValue]
+        var id: URL { url }
+        var name: String { url.lastPathComponent }
+    }
+    var files: [File] = []
+    /// They hold something too, but only the game can read them.
+    var unread: [URL] = []
+
+    struct Found: Identifiable, Sendable {
+        let file: File, value: GameValue
+        var id: String { file.url.path + "\u{1F}" + value.id }
+    }
+    /// What a player most likely came for: the money first, and large numbers before small ones.
+    var likely: [Found] {
+        let all = all { $0.kind != nil && $0.value.number != nil }
+        func turn(_ value: GameValue) -> (Int, Double) { (ValueKind.saved.firstIndex(of: value.kind!) ?? 9, -abs(value.value.number ?? 0)) }
+        return all.enumerated().sorted { one, two in
+            let (a, b) = (turn(one.element.value), turn(two.element.value))
+            return a == b ? one.offset < two.offset : a < b
+        }.map(\.element)
+    }
+
+    func all(_ isWanted: (GameValue) -> Bool) -> [Found] { files.flatMap { file in file.values.filter(isWanted).map { Found(file: file, value: $0) } } }
+
+    static let largest = 8 << 20
+    static func read(home: URL) -> SaveValues {
+        var all = SaveValues()
+        for entry in SaveCatalog.scan(home: home) where entry.group != .secure {
+            let url = entry.item.url, places = entry.folder.split(separator: "/")
+            // Of Safari's part in the game, of its last screen, and of advertising.
+            if places.contains(where: { ["Cookies", "WebKit", "Saved Application State", "SplashBoard", "HTTPStorages"].contains(String($0)) }) || url.lastPathComponent.hasPrefix("com.apple") { continue }
+            let size = entry.item.size
+            guard size > 1, size <= Self.largest, let data = try? Data(contentsOf: url) else { continue }
+            guard let values = values(data, type: url.pathExtension) else {
+                all.unread.append(url)
+                continue
+            }
+            if !values.isEmpty { all.files.append(File(url: url, folder: entry.folder, values: values)) }
+        }
+        return all
+    }
+
+    /// nil: only the game can read it.
+    static func values(_ data: Data, type: String) -> [GameValue]? { ValueFile(data, type: type).map { GameValue.all(in: $0, kinds: ValueKind.saved) } }
+
+    enum Failure: LocalizedError {
+        case gone, cannotChange, digits(Int)
+        var errorDescription: String? {
+            switch self {
+            case .gone: "The game has written this file again since, and this isn't in it any more. Go back, and open the save editor again."
+            case .cannotChange: "This file can't take that value. Nothing was changed."
+            case .digits(let count): "This game has room for exactly \(count) digits here. Choose a number that has as many."
+            }
+        }
+    }
+
+    /// The file's bytes with another value for `id`: what the file has now counts, not what was read when the page opened.
+    static func changed(_ data: Data, type: String, id: String, to value: ValueFile.Value) throws -> Data {
+        guard let file = ValueFile(data, type: type), let now = GameValue.all(in: file, kinds: ValueKind.saved).first(where: { $0.id == id }) else { throw Failure.gone }
+        do { return try file.changing([(now.entry, value)]) } catch { throw Failure.cannotChange }
+    }
+}
+
+// MARK: - A number in a file that only the game can read
+
+/// "Find it by its number": the player says what the game shows, plays on, says what it shows then, and what was right both
+/// times is it. The places are kept on disk in between, as the player leaves the page to play.
+struct SaveHunt: Codable, Equatable, Sendable {
+    /// How a program writes a number down.
+    enum Form: String, Codable, CaseIterable, Sendable {
+        case int32, int32Swapped, float, double, int16, text
+
+        func bytes(_ number: Int) -> [UInt8]? {
+            func raw<T>(_ value: T) -> [UInt8] { withUnsafeBytes(of: value) { Array($0) } }
+            switch self {
+            case .int32: return Int32(exactly: number).map { raw($0.littleEndian) }
+            case .int32Swapped: return Int32(exactly: number).map { raw($0.bigEndian) }
+            // A Float has no room for every large number.
+            case .float: return Int(exactly: Float(number)) == number ? raw(Float(number).bitPattern.littleEndian) : nil
+            case .double: return raw(Double(number).bitPattern.littleEndian)
+            case .int16: return UInt16(exactly: number).map { raw($0.littleEndian) }
+            case .text: return Array(String(number).utf8)
+            }
+        }
+    }
+    struct Spot: Codable, Hashable, Sendable {
+        /// From the save's folder.
+        var file: String
+        var at: Int
+        /// Counted from the end: what lies before it got longer meanwhile.
+        var fromEnd: Bool
+        var form: Form
+    }
+    private(set) var spots: [Spot] = []
+    private(set) var numbers: [Int] = []
+
+    /// More places than this, and the number is one that is everywhere.
+    static let most = 20_000
+    enum Trouble: LocalizedError, Equatable {
+        case tooCommon, nowhere, same
+        var errorDescription: String? {
+            switch self {
+            case .tooCommon: "That number is in far too many places. Try it with a larger one: 100 or more works best."
+            case .nowhere: "That number isn't in this save as it stands. The game may not have saved yet, or it hides its numbers."
+            case .same: "That is the same number as last time. Play until it has changed, and close the game so that it saves."
+            }
+        }
+    }
+
+    /// A packed file is searched as what is in it.
+    private static func open(_ url: URL) -> (bytes: [UInt8], format: SaveCompressionFormat?)? {
+        guard let data = try? Data(contentsOf: url), data.count <= SaveValues.largest else { return nil }
+        if let (inside, format) = SaveCompressionFormat.decompress(data, most: 32 << 20) { return ([UInt8](inside), format) }
+        return ([UInt8](data), nil)
+    }
+
+    /// The first number: every place that has it.
+    static func start(_ number: Int, in files: [URL], home: URL) throws -> SaveHunt {
+        var hunt = SaveHunt()
+        hunt.numbers = [number]
+        for url in files {
+            guard let path = FolderWalk.path(of: url, below: home), let bytes = open(url)?.bytes else { continue }
+            for form in Form.allCases {
+                guard let wanted = form.bytes(number), bytes.count >= wanted.count else { continue }
+                // One byte is no evidence.
+                if form == .text, wanted.count < 2 { continue }
+                var at = 0
+                try bytes.withUnsafeBufferPointer { all in
+                    let first = wanted[0], end = all.count - wanted.count
+                    while at <= end {
+                        guard all[at] == first, (1..<wanted.count).allSatisfy({ all[at + $0] == wanted[$0] }) else { at += 1; continue }
+                        // "350" in "13500" is another number.
+                        let isWhole = form != .text || ((at == 0 || !(48...57).contains(all[at - 1])) && (at == end || !(48...57).contains(all[at + wanted.count])))
+                        if isWhole {
+                            hunt.spots.append(Spot(file: path, at: at, fromEnd: false, form: form))
+                            hunt.spots.append(Spot(file: path, at: all.count - at, fromEnd: true, form: form))
+                            if hunt.spots.count > most * 2 { throw Trouble.tooCommon }
+                        }
+                        at += 1
+                    }
+                }
+            }
+        }
+        guard !hunt.spots.isEmpty else { throw Trouble.nowhere }
+        return hunt
+    }
+
+    /// A later number: only the places that have it now.
+    func narrowed(_ number: Int, home: URL) throws -> SaveHunt {
+        guard number != numbers.last else { throw Trouble.same }
+        var hunt = self
+        let files = Dictionary(uniqueKeysWithValues: Set(spots.map(\.file)).map { ($0, Self.open(home.appendingPathComponent($0))?.bytes) })
+        hunt.spots = spots.filter { spot in
+            guard let all = files[spot.file] ?? nil, let wanted = spot.form.bytes(number), let at = spot.place(in: all.count), at + wanted.count <= all.count else { return false }
+            return all[at..<(at + wanted.count)].elementsEqual(wanted)
+        }
+        guard !hunt.spots.isEmpty else { throw Trouble.nowhere }
+        hunt.numbers.append(number)
+        return hunt
+    }
+
+    /// What was found, each place once: nil until a second number was given.
+    func found(home: URL) -> [Spot]? {
+        guard numbers.count > 1 else { return nil }
+        var seen: Set<String> = [], sizes: [String: Int] = [:]
+        return spots.filter { spot in
+            let size = sizes[spot.file] ?? Self.open(home.appendingPathComponent(spot.file))?.bytes.count ?? 0
+            sizes[spot.file] = size
+            guard let at = spot.place(in: size) else { return false }
+            return seen.insert("\(spot.file)/\(at)").inserted
+        }
+    }
+
+    /// The files with another number in the places that were found. nil for one that has no room for it.
+    func changing(to number: Int, home: URL) throws -> [(file: URL, old: Data, new: Data)] {
+        guard let last = numbers.last else { return [] }
+        return try Dictionary(grouping: found(home: home) ?? [], by: \.file).sorted { $0.key < $1.key }.map { file, spots in
+            let url = home.appendingPathComponent(file), old = try Data(contentsOf: url)
+            guard case (var bytes, let format)? = Self.open(url) else { throw SaveValues.Failure.gone }
+            let places = spots.compactMap { spot in spot.place(in: bytes.count).map { ($0, spot.form) } }.sorted { $0.0 > $1.0 }
+            for (at, form) in places {
+                guard let was = form.bytes(last), let new = form.bytes(number) else { throw SaveValues.Failure.cannotChange }
+                guard at + was.count <= bytes.count, bytes[at..<(at + was.count)].elementsEqual(was) else { throw SaveValues.Failure.gone }
+                // As a text it has to stay as long as it was, or everything after it moves.
+                guard new.count == was.count else { throw SaveValues.Failure.digits(was.count) }
+                bytes.replaceSubrange(at..<(at + was.count), with: new)
+            }
+            return (url, old, try format.map { try SaveCompressionFormat.encode(Data(bytes), format: $0) } ?? Data(bytes))
+        }
+    }
+}
+private extension SaveHunt.Spot {
+    func place(in size: Int) -> Int? {
+        let place = fromEnd ? size - at : at
+        return place >= 0 && place < size ? place : nil
+    }
+}

@@ -54,7 +54,7 @@ struct FolderView: View {
         .overlay { if loaded && shown.isEmpty { empty } }
         .navigationTitle(selecting ? "\(selection.count) selected" : title)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find in this folder")
+        .glossSearch($query, "Find in this folder")
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .toolbar { ToolbarItem(placement: .topBarTrailing) { options } }
@@ -66,7 +66,7 @@ struct FolderView: View {
     }
 
     @ViewBuilder private var rows: some View {
-        Section {
+        GlossSection {
             ForEach(shown) { item in
                 row(item)
                     .contextMenu { menu(item) }
@@ -114,7 +114,7 @@ struct FolderView: View {
 
     @ViewBuilder private var options: some View {
         if selecting {
-            Button("Done") { selecting = false; selection = [] }.bold()
+            Button("Done") { selecting = false; selection = [] }.barButton(.done)
         } else {
             Menu {
                 Button("Select", systemImage: "checkmark.circle") { selecting = true }.disabled(shown.isEmpty)
@@ -127,8 +127,9 @@ struct FolderView: View {
                     ForEach(FolderSort.allCases) { Text($0.rawValue).tag($0) }
                 }
             } label: {
-                Label("Folder options", systemImage: "ellipsis.circle")
+                Label("Folder options", systemImage: "ellipsis").labelStyle(.iconOnly)
             }
+            .barMenu()
             .accessibilityIdentifier("folder-options")
         }
     }

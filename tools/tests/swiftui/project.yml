@@ -40,6 +40,10 @@ targets:
       - ../../../app/HydrogenVM/GamePhotoPicker.swift
       - ../../../app/HydrogenVM/GameDocumentPicker.swift
       - ../../../app/HydrogenVM/GlossTheme.swift
+      - ../../../app/HydrogenVM/GlossBars.swift
+      - ../../../app/HydrogenVM/GlossGround.swift
+      - ../../../app/HydrogenVM/GlossGlass.swift
+      - ../../../app/HydrogenVM/Surfaces.swift
       - ../../../app/HydrogenVM/ProblemReporter.swift
       - ../../../app/HydrogenVM/VirtualController.swift
       - ../../../app/HydrogenVM/FileModels.swift
@@ -56,6 +60,9 @@ targets:
       - ../../../app/HydrogenVM/SaveSnapshotStore.swift
       - ../../../app/HydrogenVM/ModPackage.swift
       - ../../../app/HydrogenVM/ModStore.swift
+      - ../../../app/HydrogenVM/GameTweaks.swift
+      - ../../../app/HydrogenVM/GameValues.swift
+      - ../../../app/HydrogenVM/ValueFile.swift
       - ../../../app/HydrogenVM/Workshop.swift
       - ../../../app/HydrogenVM/GameMuseum.swift
       - ../../../app/HydrogenVM/SpriteSheet.swift

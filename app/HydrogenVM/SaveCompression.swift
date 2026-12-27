@@ -14,7 +14,8 @@ enum SaveCompressionFormat: String {
         return .none
     }
 
-    static func decompress(_ data: Data) -> (Data, SaveCompressionFormat)? {
+    /// nil also when it is more than `most`.
+    static func decompress(_ data: Data, most: Int = .max) -> (Data, SaveCompressionFormat)? {
         let fmt = detect(data)
         guard fmt != .none, !data.isEmpty else { return nil }
         var stream = z_stream()
@@ -45,7 +46,7 @@ enum SaveCompressionFormat: String {
                 } else {
                     break
                 }
-            } while ret != Z_STREAM_END
+            } while ret != Z_STREAM_END && out.count <= most
             return ret
         }
         // Unsupported concatenated members or custom trailing metadata must not

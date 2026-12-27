@@ -29,7 +29,7 @@ struct PicturePage: View {
     var body: some View {
         NavigationStack {
             List {
-                Section { BigPicture(still: photo == nil ? now : trial) }
+                GlossSection { BigPicture(still: photo == nil ? now : trial) }
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 if let photo { choices(photo) } else { actions; about }
             }
@@ -45,17 +45,17 @@ struct PicturePage: View {
             Button("OK", role: .cancel) {}
         } message: { Text(problem ?? "") }
         .task(id: Wanted(photo: photo, cutsOut: cutsOut, fills: fills, version: model.version)) { await draw() }
-        .task { canChange = await model.pictures.canChange(model.original(exhibit)) }
+        .task { canChange = exhibit.canChange ? await model.pictures.canChange(model.original(exhibit), exhibit.places.first { !$0.isFixed } ?? exhibit.best) : false }
         .onChange(of: picked) { _, item in if let item { Task { await open(item) } } }
     }
 
     @ToolbarContentBuilder private var buttons: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button(photo == nil ? "Done" : "Cancel") { if photo == nil { dismiss() } else { photo = nil; picked = nil } }
+            Button(photo == nil ? "Done" : "Cancel") { if photo == nil { dismiss() } else { photo = nil; picked = nil } }.barButton()
         }
         if photo != nil {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Use it") { Task { await use() } }.disabled(trial == nil).accessibilityIdentifier("picture-use")
+                Button("Use it") { Task { await use() } }.barButton(.done).disabled(trial == nil).accessibilityIdentifier("picture-use")
             }
         }
     }
@@ -63,7 +63,7 @@ struct PicturePage: View {
     // MARK: Sections
 
     private var actions: some View {
-        Section {
+        GlossSection {
             if canChange != false {
                 PhotosPicker(selection: $picked, matching: .images) { Label("Put in a photo or drawing…", systemImage: "photo.badge.plus") }
                     .accessibilityIdentifier("picture-choose")
@@ -88,7 +88,7 @@ struct PicturePage: View {
     }
 
     private func choices(_ photo: Photo) -> some View {
-        Section {
+        GlossSection {
             if photo.cut != nil {
                 Toggle("Cut it out of the background", isOn: $cutsOut).accessibilityIdentifier("picture-cut")
             }
@@ -105,11 +105,11 @@ struct PicturePage: View {
     }
 
     private var about: some View {
-        Section("About") {
+        GlossSection("About") {
             if let width = exhibit.width ?? now?.image.width, let height = exhibit.height ?? now?.image.height {
                 LabeledContent("Size", value: "\(width) × \(height) pixels")
             }
-            LabeledContent(exhibit.kind == .figure ? "On the sheet" : "File", value: (exhibit.best.path as NSString).lastPathComponent)
+            LabeledContent(exhibit.best.part != nil ? "Inside the file" : exhibit.kind == .figure ? "On the sheet" : "File", value: (exhibit.best.path as NSString).lastPathComponent)
             if exhibit.places.count > 1 {
                 LabeledContent("In the game", value: "\(exhibit.places.count) times").accessibilityHint("Once for each screen size or language. All are changed together.")
             }

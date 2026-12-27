@@ -19,7 +19,7 @@ struct GameDateView: View {
 
     var body: some View {
         List {
-            Section {
+            GlossSection {
                 DatePicker("The game's day", selection: date, in: GameDate.range(), displayedComponents: .date)
                     .datePickerStyle(.compact)
                 HStack {
@@ -37,7 +37,7 @@ struct GameDateView: View {
                 Text("Only the day moves. The time stays yours, and the game's days go on from there.")
             }
             .listRowBackground(Gloss.card)
-            Section("Go to the next") {
+            GlossSection("Go to the next") {
                 ForEach(GameDate.Occasion.allCases) { occasion in
                     let there = GameDate.days(to: occasion.next())
                     Button { days = there } label: {
@@ -45,7 +45,7 @@ struct GameDateView: View {
                             Text(occasion.rawValue).foregroundStyle(Gloss.ink)
                             Spacer()
                             if there == days { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Gloss.link) }
-                            else { Text(occasion.next().formatted(.dateTime.day().month())).foregroundStyle(Gloss.inkSoft) }
+                            else { Text(occasion.next().formatted(.dateTime.day().month())).font(.old(15)).foregroundStyle(Gloss.inkSoft) }
                         }
                         .contentShape(.rect)
                     }
@@ -53,9 +53,9 @@ struct GameDateView: View {
                 }
             }
             .listRowBackground(Gloss.card)
-            Section {
+            GlossSection {
                 Text("A game may give daily presents again, or show its Christmas levels. Some games lock something when the day goes back, so make a copy of your save first, under \u{201C}Who plays?\u{201D}. A game that asks its own server for the day still gets the real one.")
-                    .font(.footnote).foregroundStyle(Gloss.inkSoft)
+                    .font(.old(13)).foregroundStyle(Gloss.inkSoft)
             } header: { Text("Good to know") }
             .listRowBackground(Gloss.card)
         }

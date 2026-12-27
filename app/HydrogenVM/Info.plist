@@ -22,6 +22,9 @@
 	<string>2</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- The app draws its bars itself (GlossBars.swift). Without this, iOS 26 lays its glass over them. -->
+	<key>UIDesignRequiresCompatibility</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>

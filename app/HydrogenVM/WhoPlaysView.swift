@@ -35,7 +35,7 @@ struct WhoPlaysView: View {
 
     var body: some View {
         List {
-            Section {
+            GlossSection {
                 ForEach(saves) { row($0) }
             } header: {
                 Text("Tap whose turn it is")
@@ -44,7 +44,7 @@ struct WhoPlaysView: View {
                             : "Every save has its own progress, backups and trophies. The game starts with the one that is ticked.")
             }
             .listRowBackground(Gloss.card)
-            Section {
+            GlossSection {
                 Button("New save…", systemImage: "plus") { ask(.new, name: "") }
                     .accessibilityIdentifier("players-new")
             } footer: {
@@ -92,7 +92,7 @@ struct WhoPlaysView: View {
                     SavePicture(url: save.save.picture, width: 64)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(save.name).fontWeight(.semibold).foregroundStyle(Gloss.ink).lineLimit(1)
-                        Text(saved[save.id] ?? "Nothing saved yet").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                        Text(saved[save.id] ?? "Nothing saved yet").font(.old(13)).foregroundStyle(Gloss.inkSoft)
                     }
                     Spacer(minLength: 0)
                     if isCurrent { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Gloss.link) }
@@ -187,7 +187,7 @@ struct WorkingNote: View {
         if !text.isEmpty {
             HStack(spacing: 10) {
                 ProgressView()
-                Text(text).font(.subheadline.weight(.semibold))
+                Text(text).font(.old(15, .semibold))
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             .background(.regularMaterial, in: .capsule)

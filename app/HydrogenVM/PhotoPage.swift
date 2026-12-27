@@ -42,7 +42,7 @@ struct PhotoPage: View {
                     ScrollView { choices.padding(16) }
                         .scrollBounceBehavior(.basedOnSize)
                         .frame(maxWidth: isWide ? min(360, page.size.width * 0.45) : .infinity, maxHeight: isWide ? .infinity : 300)
-                        .background(Color(white: 0.09))
+                        .nightGround()
                 }
             }
         }
@@ -68,12 +68,11 @@ struct PhotoPage: View {
     // MARK: Parts
 
     private var bar: some View {
-        HStack(spacing: 16) {
-            Button("Back to the game", systemImage: "xmark", action: close).labelStyle(.iconOnly)
+        GlassBar(title: "Photo mode") {
+            Button("Back to the game", systemImage: "xmark", action: close).labelStyle(.iconOnly).barButton()
                 .accessibilityIdentifier("photo-close")
-            Text("Photo mode").font(.headline)
-            Spacer()
-            Button("Share", systemImage: "square.and.arrow.up") { Task { await share() } }.labelStyle(.iconOnly)
+        } trailing: {
+            Button("Share", systemImage: "square.and.arrow.up") { Task { await share() } }.labelStyle(.iconOnly).barButton()
                 .disabled(!isReady || isPacking)
                 .accessibilityIdentifier("photo-share")
             Button { Task { await save() } } label: {
@@ -83,13 +82,10 @@ struct PhotoPage: View {
                 case .done: Label("Saved", systemImage: "checkmark")
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(work.saving == .done ? Color.green : Color.accentColor)
+            .barButton(.done)
             .disabled(!isReady || work.saving != .no)
             .accessibilityIdentifier("photo-save")
         }
-        .font(.body.weight(.semibold))
-        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
     private var preview: some View {
@@ -133,10 +129,7 @@ struct PhotoPage: View {
                 HStack(spacing: 8) {
                     ForEach(PictureLook.allCases.filter { !$0.helpsToSee || $0 == look }) { one in
                         Button(one.title) { look = one }
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .foregroundStyle(one == look ? .black : .white)
-                            .background(one == look ? Color.white : Color.white.opacity(0.14), in: .capsule)
+                            .glassChip(isOn: one == look)
                             .accessibilityAddTraits(one == look ? .isSelected : [])
                             .accessibilityIdentifier("photo-look-\(one.rawValue.isEmpty ? "none" : one.rawValue)")
                     }
@@ -158,12 +151,12 @@ struct PhotoPage: View {
                 Button { draft = words; isWriting = true } label: {
                     Label(words.isEmpty ? "Write on it…" : words, systemImage: "pencil").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.bordered)
+                .glassButton(height: 40)
                 .accessibilityLabel("Write on it")
                 .accessibilityValue(words)
                 .accessibilityIdentifier("photo-words")
             }
-            Text("Pinch and drag the picture to choose a part of it.").font(.footnote).foregroundStyle(.white.opacity(0.6))
+            Text("Pinch and drag the picture to choose a part of it.").font(.old(14)).foregroundStyle(.white.opacity(0.6))
         }
     }
 

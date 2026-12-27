@@ -433,5 +433,17 @@ struct EnhanceTests {
         back = [:]
         Enhancement.takeBackFirstVersion(defaults: defaults, now: now) { back[$1] = $0 }
         check(back.isEmpty, "once")
+
+        // The phone goes dark when only the first setting is back.
+        keep("dark", all, nil)
+        var dark = Setup(scale: 3, fills: true, sharp: true), then: Data?
+        Enhancement.takeBackFirstVersion(defaults: defaults, now: { _ in dark }) { new, id in
+            dark.scale = new.scale
+            then = defaults.data(forKey: PlaySettings.key(.enhance, id))
+        }
+        defaults.set(then, forKey: PlaySettings.key(.enhance, "dark"))
+        Enhancement.finishMoves(defaults: defaults) { new, id in if id == "dark" { dark = new } }
+        Enhancement.takeBackFirstVersion(defaults: defaults, now: { _ in dark }) { new, _ in dark = new }
+        check(dark == Setup() && defaults.data(forKey: PlaySettings.key(.enhance, "dark")) == nil, "the next start brings back the rest: \(dark)")
     }
 }

@@ -12,8 +12,8 @@ owner has played with rounds 1 to 4 on a phone; what came of it is under [round 
   vibration, music and effects apart, "Save that!", photo mode.
 - **What the game sees:** its day (Time machine), its language, the iPad version it may bring.
 - **Saves:** a save for each player, backups by hand and automatic ones, with a picture; swapping saves; a folder that
-  gets a copy of every backup; an editor with a value scanner.
-- **Making things:** the game museum, the mod workshop and Remix.
+  gets a copy of every backup; an easy save editor, and one for every file with a value scanner.
+- **Making things:** the game museum, the mod workshop, Remix and game tweaks.
 - **More:** the play diary, mods, trophies and scores, Home Screen icons, a per-game internet switch, stand-ins for some closed game
   servers, and Test All Games. Quick save has engine code (E4) but no button.
 
@@ -45,12 +45,12 @@ trace: round 1 is the first table, [round 2](#round-2) the second.
 
 | # | What | How it works, and its limits |
 |---|---|---|
-| 14 | **Game museum** | Finds a game's pictures, sounds and songs, and cuts the figures out of its big sheets (`GameMuseum.swift`, `SpriteSheet.swift`; Cocos2d, Sparrow, TexturePacker and Rovio lists). The engine's own decoders open what iOS can't, such as `.ogg`, `.pvr` and `.webp`. Unity games pack their art into a few big files, so there is little to show |
+| 14 | **Game museum** | Finds a game's pictures, sounds and songs, and cuts the figures out of its big sheets (`GameMuseum.swift`, `SpriteSheet.swift`; Cocos2d, Sparrow, TexturePacker and Rovio lists). The engine's own decoders open what iOS can't, such as `.ogg`, `.pvr` and `.webp`. Since round 5 it also looks inside the big files of a game: see [round 5](#round-5-what-the-phone-said) |
 | 15 | **Enhance for me** | Speed first (made again in round 5, `Enhance.swift`). It starts with a sharper picture and crisp edges, and takes less by itself if this phone is too slow. When everything looked right it offers one thing after the other: 60 pictures a second, a still sharper picture, the whole screen. Each is a question before and one after, and it goes back to what was there after a no, a crash or a slower game. It never turns on the whole screen by itself (the controls of some games are at the edge), nor "Unlock frame rate" (a game can run too fast with it, and only the player sees that) |
 | 16 | **Sharper 2D games** | The game's finished picture is enlarged along its edges, with AMD's FSR 1 (`src/runtime/gl/Finish*.cpp`; its license is under Settings, Thanks to). Detail that was never drawn doesn't appear. Only for what the graphics chip draws |
 | 17 | **Looks** | The same last step before the screen: strong colors, old TV, comic, and three for players who mix up colors. A page with a line to drag between before and after. The game itself doesn't notice, and its saves don't change |
-| 19 | **Mod workshop** | A photo (iOS can cut the person or pet out of it) goes into the place of a picture or of one figure in a sheet; a recording, a file or another sound of the game into the place of a sound (`Workshop.swift`, `ArtFile.cpp`, `SoundFile.cpp`). It all ends up in one mod, "My mod". It can be shared when all of it is the player's own (see below). Compressed textures can only be looked at, and `.mp3` and `.ogg` sounds only take a file of the same kind |
-| 20 | **Remix** | Night, black and white, comic, big pixels and more, over all of a game's pictures, and the sounds mixed up, each with one that is about as long. Writes a mod, which can't be shared, as it is the game's own art in another color. Pictures with letters change too, so small text is harder to read with big pixels |
+| 19 | **Mod workshop** | A photo (iOS can cut the person or pet out of it) goes into the place of a picture or of one figure in a sheet; a recording, a file or another sound of the game into the place of a sound (`Workshop.swift`, `ArtFile.cpp`, `SoundFile.cpp`). It all ends up in one mod, "My mod". It can be shared when all of it is the player's own (see below). Compressed textures are written again in their own packing. `.mp3` and `.ogg` sounds only take a file of the same kind |
+| 20 | **Remix** | Night, black and white, comic, big pixels and more, over all of a game's pictures, and the sounds mixed up, each with one that is about as long. Writes a mod, which can't be shared, as it is the game's own art in another color. Pictures with letters change too, so small text is harder to read with big pixels. Since round 5 pictures can trade places too, and both can come from other games in the library |
 
 **What can be shared.** Whole pictures and sounds of the player's own can be passed on as a `.zip`, for the version of the
 game they were made with. A mod with anything of the game's in it can't: a new figure lies on a sheet with all the others,
@@ -144,8 +144,18 @@ The owner played on 2026-12-26 and sent nine logs. What was behind them:
 | A story game waits forever at the same place | Not proven without the game. Two threads pass a frame to and fro, and a signal could go to the wrong one | Semaphores wake in order, as iOS does; a freeze report has what the busy threads are doing |
 | A game stops at "error loading the texture" | Not known: the log didn't say which file | Pictures that can't be opened are in the report by name |
 
-Still to come from that list: a museum that finds more, Remix with textures and with other games' sounds and pictures, a
-save editor that is as easy as the workshop, sliders for the numbers in a game's own files, and the app in the look of iOS 6.
+What the owner wished for on top of that, all of it on this iPhone and without the internet:
+
+| What | How it works, and its limits |
+|---|---|
+| **The museum finds more** | The engine looks inside a game's larger files (`src/runtime/museum/`): Unity's `.assets` and bundles, archives, sound banks, Supercell's `.sc`, and ordinary pictures and sounds that lie somewhere in a file of the game's own kind. What has a place of fixed size can be changed too, with bytes written over a copy of that file; pictures in packed bundles and in `.sc` can only be looked at. An `.sc` also says which figures lie on its textures and what they are called, so each of them hangs in the museum by itself. Unreal 3 and sounds in FMOD's Vorbis packing stay closed, and the museum says how many there are |
+| **Remix with pictures, and from other games** | A figure trades places with others of about the same shape and size. A whole sheet stays where it is, or a game would show slices of it. With "From other games" they come from one game of the player's choice, or from any. The mod holds other games' art, so it can't be shared |
+| **Save editor** | The numbers and switches in a save by name, grouped by what they are, with ideas such as 9,999 and "as it was" (`SaveValues.swift`, `ValueFile.swift`; property lists, JSON, XML, `.ini` and Java's preferences, also compressed ones). One without a name is found by playing on: the number that you see now, and the one that you see later. A backup is made before the first change |
+| **Game tweaks** | Many games keep their rules in files: how hard a weapon hits, how long a shield lasts. The app finds these numbers by their names (`GameValues.swift`, `GameTweaks.swift`; the last word says what one is, so an "attack range" is a range and no damage) and makes a mod with them halved, doubled, mixed up or set one by one. A game that keeps them in its program, as Minecraft and most Unity games do, has nothing here to turn: that needs a recipe for that one version. What a price in real money is, or what it buys, is left out |
+| **Clash of Clans 1.70 without its server** | The app keeps the village and hands it back, on this device (`src/runtime/offline/VillageOffline.cpp`). The game does all its sums itself, as it always did. Opponents are the villages that came with it, so there are no clans and no chat. [How it works](games/clash-of-clans-1.70.md) |
+| **The look of iOS 6** | Glossy bars (`GlossBars.swift`), and grounds of cloth, wood and leather that the app works out by itself (`Surfaces.swift`): no picture of Apple's is in it. The controls over a running game are the blue glass of that time's messages (`GlossGlass.swift`), without the blur of the new system: that is work in every picture for the chip that the game draws with. The Home screen has wallpapers, or a photo of the player's. `UIDesignRequiresCompatibility` in `Info.plist` keeps iOS 26 from laying its glass over the bars. Apple says that iOS 27's SDK ignores that key, so before the app is built with it, the bars need a look |
+
+Next steps: textures in packed bundles, Unreal 3, recipes for single games, and sharing tweaks as a small file.
 
 ## Open ideas
 

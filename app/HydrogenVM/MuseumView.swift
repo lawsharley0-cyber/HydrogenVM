@@ -21,23 +21,24 @@ struct MuseumView: View {
             if let museum = model.museum {
                 if museum.isEmpty { empty(museum) } else { rooms(museum) }
             } else {
-                ProgressView("Looking through the game…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView("Looking through the game…").frame(maxWidth: .infinity, maxHeight: .infinity).onGround()
             }
         }
-        .background { LinenBackground().ignoresSafeArea() }
+        .background { GroundView(.wood) }
+        .environment(\.ground, .wood)
         .navigationTitle("Game museum")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let museum = model.museum, !museum.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Remix", systemImage: "wand.and.stars") { player.stop(); remixing = true }
+                    Button("Remix", systemImage: "wand.and.stars") { player.stop(); remixing = true }.labelStyle(.titleAndIcon).barButton()
                         .accessibilityIdentifier("museum-remix")
                 }
             }
         }
         .task { await model.load() }
         .onAppear { Task { await model.reload() } }
-        .onDisappear { player.stop() }
+        .onDisappear { player.stop(); model.close() }
         .sheet(item: $opened) { exhibit in
             switch exhibit.kind {
             case .picture, .figure: PicturePage(exhibit: exhibit, model: model)
@@ -51,10 +52,13 @@ struct MuseumView: View {
         ContentUnavailableView {
             Label("Nothing to show", systemImage: "building.columns")
         } description: {
-            Text(museum.isUnity ? Self.unity : "This game keeps its pictures and sounds in files of its own kind, which can't be opened here.")
+            Text(museum.unread > 0 ? Self.unread(museum, isAlone: true) : "This game keeps its pictures and sounds in files of its own kind, which can't be opened here.")
         }
+        .onGround()
     }
-    private static let unity = "This game was made with Unity, which packs pictures and sounds into a few large files. Those can't be opened here yet."
+    private static func unread(_ museum: GameMuseum, isAlone: Bool = false) -> String {
+        "\(museum.unread == 1 ? "One \(isAlone ? "" : "more ")sound is" : "\(museum.unread) \(isAlone ? "" : "more ")sounds are") in this game, but packed in a way that can't be opened here yet."
+    }
 
     // MARK: Rooms
 
@@ -77,7 +81,7 @@ struct MuseumView: View {
         let all = museum.all(room(museum)), words = query.lowercased().split(separator: " ")
         guard !words.isEmpty else { return all }
         return all.filter { one in
-            let text = (one.title + " " + one.best.path).lowercased()
+            let text = (one.title + " " + one.best.path).lowercased()   // in a pack, all of it is found by the pack's name
             return words.allSatisfy { text.contains($0) }
         }
     }
@@ -94,19 +98,19 @@ struct MuseumView: View {
             .padding(.horizontal, 16).padding(.vertical, 10)
             .accessibilityIdentifier("museum-rooms")
             if exhibits.isEmpty {
-                ContentUnavailableView.search(text: query)
+                ContentUnavailableView.search(text: query).onGround()
             } else if room == .sound || room == .song {
-                sounds(exhibits, room: room)
+                sounds(exhibits, room: room, museum: museum)
             } else {
-                gallery(exhibits, museum: museum)
+                gallery(exhibits)
             }
         }
-        .searchable(text: $query, prompt: "Find by name")
+        .glossSearch($query, "Find by name")
     }
 
-    private func gallery(_ exhibits: [Exhibit], museum: GameMuseum) -> some View {
+    private func gallery(_ exhibits: [Exhibit]) -> some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 16) {
                 ForEach(exhibits) { exhibit in
                     Button { opened = exhibit } label: { PictureTile(exhibit: exhibit, model: model) }
                         .buttonStyle(.plain)
@@ -115,43 +119,43 @@ struct MuseumView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 4)
-            footer(exhibits.count, museum: museum)
+            footer(exhibits.count)
         }
     }
 
-    private func sounds(_ exhibits: [Exhibit], room: Exhibit.Kind) -> some View {
+    private func sounds(_ exhibits: [Exhibit], room: Exhibit.Kind, museum: GameMuseum) -> some View {
         List {
-            Section {
+            GlossSection {
                 Button {
-                    player.isPlayingAll ? player.stop() : player.play(exhibits.map { ($0.id, model.file($0)) })
+                    player.isPlayingAll ? player.stop() : player.play(exhibits.map { ($0.id, model.sound($0)) })
                 } label: {
                     Label(player.isPlayingAll ? "Stop" : "Play all", systemImage: player.isPlayingAll ? "stop.fill" : "play.fill")
                 }
                 .accessibilityIdentifier("museum-play-all")
             }
             .listRowBackground(Gloss.card)
-            Section {
+            GlossSection {
                 ForEach(exhibits) { exhibit in
                     SoundRow(exhibit: exhibit, isMine: model.isMine(exhibit), isPlaying: player.playing == exhibit.id, hasFailed: player.failed == exhibit.id,
-                             play: { player.playing == exhibit.id ? player.stop() : player.play(exhibit.id, model.file(exhibit)) },
+                             play: { player.playing == exhibit.id ? player.stop() : player.play(exhibit.id, model.sound(exhibit)) },
                              open: { player.stop(); opened = exhibit })
                 }
             } footer: {
-                Text("\(exhibits.count) \(room == .song ? "songs" : "sounds"). \(Self.changeNote)")
+                Text("\(exhibits.count) \(room == .song ? "songs" : "sounds"). \(Self.changeNote)" + (museum.unread > 0 ? "\n\n" + Self.unread(museum) : ""))
             }
             .listRowBackground(Gloss.card)
         }
-        .glossList()
+        .glossList(.wood)
     }
 
     private static let changeNote = "Tap one to put in something of your own. The game itself is never changed: what you make is a mod, so you can switch it off."
 
-    private func footer(_ count: Int, museum: GameMuseum) -> some View {
+    private func footer(_ count: Int) -> some View {
         VStack(spacing: 8) {
             Text("\(count) in this room. \(Self.changeNote)")
-            if museum.isUnity { Text("\(Self.unity) What you see lies beside them.") }
         }
-        .font(.footnote).foregroundStyle(Gloss.inkSoft).multilineTextAlignment(.center)
+        .font(.old(14)).foregroundStyle(Gloss.groundInk).multilineTextAlignment(.center)
+        .shadow(color: .black.opacity(0.6), radius: 0, x: 0, y: 1).onGround()
         .padding(.horizontal, 24).padding(.vertical, 20)
     }
 }
@@ -161,7 +165,7 @@ struct MuseumView: View {
 /// A mark on what the player has put there.
 struct YoursBadge: View {
     var body: some View {
-        Text("Yours").font(.caption2.weight(.bold)).foregroundStyle(.white)
+        Text("Yours").font(.old(11, .bold)).foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 2).background(Gloss.link, in: .capsule)
     }
 }
@@ -176,20 +180,21 @@ private struct PictureTile: View {
         VStack(spacing: 5) {
             ZStack {
                 // Neither the white nor the black ones get lost on it.
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(white: 0.62), Color(white: 0.50)], startPoint: .top, endPoint: .bottom))
+                LinearGradient(colors: [Color(white: 0.64), Color(white: 0.54)], startPoint: .top, endPoint: .bottom)
                 if let still {
                     Image(decorative: still.image, scale: 1).resizable().scaledToFit()
                         // Never larger than one pixel for each point, or small ones turn into mud.
                         .frame(maxWidth: CGFloat(still.image.width), maxHeight: CGFloat(still.image.height))
-                        .padding(7)
+                        .padding(12)
                 } else if isMissing {
                     Image(systemName: "eye.slash").foregroundStyle(.white.opacity(0.7))
                 }
             }
-            .frame(height: 96)
-            .overlay(alignment: .topTrailing) { if model.isMine(exhibit) { YoursBadge().padding(5) } }
-            Text(exhibit.title).font(.caption).foregroundStyle(Gloss.ink).lineLimit(1)
+            .frame(height: 100)
+            .overlay { GoldenFrame() }
+            .shadow(color: .black.opacity(0.55), radius: 3, x: 0, y: 3)
+            .overlay(alignment: .topTrailing) { if model.isMine(exhibit) { YoursBadge().padding(9) } }
+            NamePlate(text: exhibit.title)
         }
         .contentShape(.rect)
         .task(id: model.version) {
@@ -198,6 +203,35 @@ private struct PictureTile: View {
             still = new
             isMissing = new == nil
         }
+    }
+}
+
+/// Around every picture of the museum.
+private struct GoldenFrame: View {
+    var body: some View {
+        ZStack {
+            Rectangle().strokeBorder(LinearGradient(colors: [Color(red: 0.95, green: 0.85, blue: 0.55), Color(red: 0.70, green: 0.53, blue: 0.20), Color(red: 0.90, green: 0.76, blue: 0.42), Color(red: 0.56, green: 0.40, blue: 0.13)],
+                                                    startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 6)
+            Rectangle().strokeBorder(Color(red: 0.35, green: 0.24, blue: 0.07), lineWidth: 0.5)
+            Rectangle().inset(by: 6).strokeBorder(.black.opacity(0.45), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The small brass plate under it.
+private struct NamePlate: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.old(fixed: 11, .bold)).foregroundStyle(Color(red: 0.25, green: 0.17, blue: 0.04)).lineLimit(1)
+            .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: 1)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(LinearGradient(colors: [Color(red: 0.96, green: 0.87, blue: 0.60), Color(red: 0.78, green: 0.63, blue: 0.30)], startPoint: .top, endPoint: .bottom))
+                    .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(Color(red: 0.42, green: 0.30, blue: 0.09), lineWidth: 0.5) }
+                    .shadow(color: .black.opacity(0.4), radius: 1, x: 0, y: 1)
+            }
     }
 }
 
@@ -219,7 +253,7 @@ private struct SoundRow: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(exhibit.title).foregroundStyle(Gloss.ink).lineLimit(1)
-                        Text(hasFailed ? "This one can't be played here" : Self.length(exhibit)).font(.footnote).foregroundStyle(hasFailed ? Gloss.warn : Gloss.inkSoft)
+                        Text(hasFailed ? "This one can't be played here" : Self.length(exhibit)).font(.old(13)).foregroundStyle(hasFailed ? Gloss.warn : Gloss.inkSoft)
                     }
                     Spacer(minLength: 0)
                     if isMine { YoursBadge() }
@@ -234,7 +268,7 @@ private struct SoundRow: View {
 
     /// "0:04 · MP3"
     private static func length(_ exhibit: Exhibit) -> String {
-        let kind = (exhibit.best.path as NSString).pathExtension.uppercased()
+        let kind = exhibit.best.fileKind.uppercased()
         guard let seconds = exhibit.seconds, seconds.isFinite, seconds > 0 else { return kind }
         return (seconds < 1 ? "under a second" : Duration.seconds(seconds.rounded()).formatted(.time(pattern: .minuteSecond))) + " · " + kind
     }

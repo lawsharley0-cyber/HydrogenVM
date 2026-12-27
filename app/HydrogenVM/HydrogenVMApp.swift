@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         HVMCrashJournal.installSignalHandlers()
         HVMEngine.installPlatformServices()
         OutgoingFile.deleteLeftovers()
-        MainActor.assumeIsolated { Gloss.installAppearance() }
+        MainActor.assumeIsolated { GlossBars.install(dark: UITraitCollection.current.userInterfaceStyle == .dark) }
         #if COLD_START_URL_TEST && targetEnvironment(simulator)
         // Before any view exists: separates "the process never started" from "the link never
         // arrived" when the cold-start handoff regresses.
@@ -27,13 +27,20 @@ struct HydrogenVMApp: App {
 
     @State private var recoveredCrash: CrashReport?
     @Environment(\.scenePhase) private var phase
+    private enum Page { case library, settings }
+    @State private var page = Page.library
+
+    private func tab(_ title: String, _ symbol: String, _ own: Page) -> some View {
+        Label { Text(title) } icon: { Image(uiImage: GlossBars.tabIcon(symbol, isChosen: page == own)).renderingMode(.original) }
+    }
 
     var body: some Scene {
         WindowGroup {
-            TabView {
-                Tab("Library", systemImage: "square.grid.2x2") { LibraryView() }
-                Tab("Settings", systemImage: "gearshape") { SettingsView() }
+            TabView(selection: $page) {
+                Tab(value: Page.library) { LibraryView() } label: { tab("Library", "square.grid.2x2.fill", .library) }
+                Tab(value: Page.settings) { SettingsView() } label: { tab("Settings", "gearshape.fill", .settings) }
             }
+            .glossBars()
             .task {
                 Enhancement.start()
                 recoveredCrash = CrashReport.recover()

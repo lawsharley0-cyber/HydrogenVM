@@ -1,0 +1,530 @@
+// What the game museum finds inside a game's larger files (runtime/museum/Museum.hpp), how it is taken out, and how something
+// else is put in its place. The files are made here from the formats' descriptions, not with the code under test.
+#include "loader/Zip.hpp"
+#include "runtime/audio/SoundFile.hpp"
+#include "runtime/museum/Museum.hpp"
+#include "runtime/museum/Unpack.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <random>
+#include <string>
+#include <unistd.h>
+#include <zlib.h>
+
+using namespace Hydrogen;
+using Museum::Found;
+namespace fs = std::filesystem;
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+void put(Bytes& out, uint64_t v, int bytes = 4, bool big = false) { for (int i = 0; i < bytes; ++i) out.push_back(uint8_t(v >> (8 * (big ? bytes - 1 - i : i)))); }
+void add(Bytes& out, const Bytes& more) { out.insert(out.end(), more.begin(), more.end()); }
+void text(Bytes& out, const std::string& s, bool ends = false) { out.insert(out.end(), s.begin(), s.end()); if (ends) out.push_back(0); }
+void fill(Bytes& out, size_t to) { while (out.size() % to) out.push_back(0); }
+void real(Bytes& out, float v, bool big = false) { uint32_t u; std::memcpy(&u, &v, 4); put(out, u, 4, big); }
+
+Graphics::Image painted(int w, int h, int seed) {   // stripes and a slope: every place looks different
+    Graphics::Image p;
+    p.width = w; p.height = h; p.opaque = true;
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) for (const int v : {x * 255 / w, y * 255 / h, (x / 4 + seed) % 2 * 255, 255}) p.rgba.push_back(uint8_t(v));
+    return p;
+}
+// Pixels with four bits a colour, the last row first, as Unity has them: the small end first in every file.
+Bytes packed4444(const Graphics::Image& p) {
+    Bytes out;
+    for (int y = p.height - 1; y >= 0; --y) for (int x = 0; x < p.width; ++x) {
+        const uint8_t* c = &p.rgba[size_t(y * p.width + x) * 4];
+        put(out, uint32_t(c[0] >> 4 << 12 | c[1] >> 4 << 8 | c[2] >> 4 << 4 | c[3] >> 4), 2);
+    }
+    return out;
+}
+bool alike(const Graphics::ImagePtr& a, const Graphics::Image& b, int by = 17) {
+    if (!a || a->width != b.width || a->height != b.height) return false;
+    for (size_t i = 0; i < b.rgba.size(); ++i) if (std::abs(int(a->rgba[i]) - int(b.rgba[i])) > by) return false;
+    return true;
+}
+Bytes wave(double seconds, int rate, int height, int channels = 1) {
+    const uint32_t bytes = uint32_t(seconds * rate) * 2 * uint32_t(channels);
+    Bytes out;
+    text(out, "RIFF"); put(out, 36 + bytes); text(out, "WAVEfmt "); put(out, 16); put(out, 1, 2); put(out, uint32_t(channels), 2);
+    put(out, uint32_t(rate)); put(out, uint32_t(rate * 2 * channels)); put(out, uint32_t(2 * channels), 2); put(out, 16, 2); text(out, "data"); put(out, bytes);
+    for (uint32_t i = 0; i < bytes / 2; ++i) put(out, uint16_t(int16_t((i / 20 % 2 ? 1 : -1) * height)), 2);
+    return out;
+}
+Bytes mp3(int frames, size_t padded = 0) {   // 128 kbit/s, 44,100 a second, silence: 417 bytes a frame
+    Bytes out;
+    for (int i = 0; i < frames; ++i) { Bytes one{0xFF, 0xFB, 0x90, 0xC0}; one.resize(417); add(out, one); if (padded) fill(out, padded); }
+    return out;
+}
+int loudest(const Bytes& sound) {
+    const auto pcm = Runtime::Audio::decode(sound.data(), sound.size());
+    int most = 0;
+    for (const int16_t v : pcm.stereoPcm) most = std::max(most, std::abs(int(v)));
+    return most;
+}
+
+// ---- Unity
+
+struct Object { int kind; int id; Bytes data; };
+struct Unity {
+    int format; std::string version; bool big = false;
+    std::vector<Object> objects;
+    void number(Bytes& out, uint64_t v, int bytes = 4) const { put(out, v, bytes, big); }
+    void counted(Bytes& out, const std::string& s) const { number(out, s.size()); text(out, s); fill(out, 4); }
+    void data(Bytes& out, const Bytes& d) const { number(out, d.size()); add(out, d); fill(out, 4); }
+    // The list of objects first, then the objects. Formats 9 (Unity 4) and 17 (Unity 5.5 to 2018).
+    Bytes file() const {
+        Bytes list, all;
+        text(list, version, true);
+        number(list, 9);                                                // which phone
+        if (format >= 13) list.push_back(0);                            // no descriptions of the kinds
+        std::vector<int> kinds;
+        for (const Object& o : objects) if (std::find(kinds.begin(), kinds.end(), o.kind) == kinds.end()) kinds.push_back(o.kind);
+        if (format < 13) number(list, 0);
+        else { number(list, kinds.size()); for (const int k : kinds) { number(list, uint32_t(k)); put(list, 0, 3); list.resize(list.size() + (k == 114 ? 32 : 16), 7); } }
+        if (format < 14) number(list, 0);                               // short numbers for the objects
+        number(list, objects.size());
+        for (const Object& o : objects) {
+            fill(all, 8);
+            if (format >= 14) while ((20 + list.size()) % 4) list.push_back(0);
+            number(list, uint64_t(o.id), format >= 14 ? 8 : 4);
+            number(list, all.size()); number(list, o.data.size());
+            if (format < 16) { number(list, uint32_t(o.kind)); number(list, uint32_t(o.kind), 2); number(list, 0, 2); }
+            else number(list, uint64_t(std::find(kinds.begin(), kinds.end(), o.kind) - kinds.begin()));
+            add(all, o.data);
+        }
+        if (format >= 11) number(list, 0);
+        number(list, 0);                                                // other files
+        list.push_back(0);
+        Bytes out;
+        const size_t from = (20 + list.size() + 15) / 16 * 16;
+        for (const size_t v : {list.size(), from + all.size(), size_t(format), from}) put(out, v, 4, true);
+        put(out, big, 1); put(out, 0, 3);
+        add(out, list);
+        fill(out, 16);
+        add(out, all);
+        return out;
+    }
+};
+Bytes texture4(const Unity& u, const std::string& name, const Graphics::Image& p) {   // Unity 4: format 13 is RGBA4444
+    Bytes out;
+    u.counted(out, name);
+    const Bytes data = packed4444(p);
+    for (const int v : {p.width, p.height, int(data.size()), 13}) u.number(out, uint32_t(v));
+    out.resize(out.size() + 8); u.number(out, 1); u.number(out, 2);
+    for (int i = 0; i < 6; ++i) u.number(out, 0);                       // how it is drawn
+    u.data(out, data);
+    return out;
+}
+Bytes sprite4(const Unity& u, const std::string& name, int on, float x, float y, float w, float h) {
+    Bytes out;
+    u.counted(out, name);
+    for (const float v : {0.f, 0.f, w, h, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 100.f}) real(out, v, u.big);
+    u.number(out, 1);
+    u.number(out, 0); u.number(out, uint32_t(on));
+    u.number(out, 1); out.resize(out.size() + 12);                      // corners
+    u.number(out, 3); out.resize(out.size() + 6); fill(out, 4);
+    for (const float v : {x, y, w, h}) real(out, v, u.big);
+    out.resize(out.size() + 24);
+    return out;
+}
+Bytes fsb5(const Bytes& sound, int rateCode, uint32_t mode = 2) {
+    const Bytes pcm(sound.begin() + 44, sound.end());
+    const uint64_t head = uint64_t(rateCode) << 1 | uint64_t(pcm.size() / 2) << 34;
+    Bytes out;
+    text(out, "FSB5");
+    for (const uint64_t v : {uint64_t(1), uint64_t(1), uint64_t(8), uint64_t(0), uint64_t((pcm.size() + 31) / 32 * 32), uint64_t(mode)}) put(out, v);
+    out.resize(60);
+    put(out, head, 8);
+    add(out, pcm);
+    while ((out.size() - 68) % 32) out.push_back(0);
+    return out;
+}
+Bytes fsb34(char version, const std::vector<std::pair<std::string, Bytes>>& sounds) {
+    Bytes heads, data;
+    for (const auto& [name, sound] : sounds) {
+        const uint32_t bytes = uint32_t(sound.size() - 44);
+        const size_t at = heads.size();
+        put(heads, 80, 2); text(heads, name); heads.resize(at + 32);
+        for (const uint32_t v : {bytes / 2, bytes, 0u, 0u, 0x30u, 22050u}) put(heads, v);
+        put(heads, 255, 2); put(heads, 128, 2); put(heads, 128, 2); put(heads, 1, 2);
+        heads.resize(at + 80);
+        data.insert(data.end(), sound.begin() + 44, sound.end());
+    }
+    Bytes out;
+    text(out, std::string("FSB") + version);
+    for (const size_t v : {sounds.size(), heads.size(), data.size(), size_t(0x30001), size_t(0)}) put(out, v);
+    out.resize(version == '4' ? 48 : 24);
+    add(out, heads); add(out, data);
+    return out;
+}
+
+// ---- An archive: names, contents, packed or not.
+Bytes zip(const std::vector<std::tuple<std::string, Bytes, bool>>& files) {
+    Bytes out, list;
+    for (const auto& [name, data, isPacked] : files) {
+        Bytes in = data;
+        if (isPacked) {
+            z_stream z{};
+            deflateInit2(&z, 9, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY);
+            in.resize(deflateBound(&z, uLong(data.size())));
+            z.next_in = const_cast<Bytef*>(data.data()); z.avail_in = uInt(data.size()); z.next_out = in.data(); z.avail_out = uInt(in.size());
+            deflate(&z, Z_FINISH);
+            in.resize(z.total_out);
+            deflateEnd(&z);
+        }
+        const size_t at = out.size();
+        Bytes same;
+        put(same, 20, 2); put(same, 0, 2); put(same, isPacked ? 8 : 0, 2); put(same, 0); put(same, ::crc32(0, data.data(), uInt(data.size()))); put(same, in.size()); put(same, data.size()); put(same, name.size(), 2); put(same, 0, 2);
+        put(out, 0x04034B50); add(out, same); text(out, name); add(out, in);
+        put(list, 0x02014B50); put(list, 20, 2); add(list, same); put(list, 0, 2); put(list, 0, 2); put(list, 0, 2); put(list, 0); put(list, at); text(list, name);
+    }
+    const size_t at = out.size();
+    add(out, list);
+    put(out, 0x06054B50); put(out, 0); put(out, files.size(), 2); put(out, files.size(), 2); put(out, list.size()); put(out, at); put(out, 0, 2);
+    return out;
+}
+
+// ---- A bundle of Unity's newer kind. Blocks "packed" as LZ4 that holds no repeats, which is how that starts out.
+Bytes lz4(const Bytes& d) {
+    Bytes out;
+    out.push_back(uint8_t(std::min<size_t>(d.size(), 15) << 4));
+    if (d.size() >= 15) { size_t left = d.size() - 15; for (; left >= 255; left -= 255) out.push_back(255); out.push_back(uint8_t(left)); }
+    add(out, d);
+    return out;
+}
+Bytes bundle(const std::vector<std::pair<std::string, Bytes>>& files, bool isPacked) {
+    Bytes all, list(16), blocks;
+    std::vector<Bytes> parts;
+    for (const auto& f : files) add(all, f.second);
+    for (size_t at = 0; at < all.size(); at += 1000) parts.emplace_back(all.begin() + std::ptrdiff_t(at), all.begin() + std::ptrdiff_t(std::min(at + 1000, all.size())));
+    put(list, parts.size(), 4, true);
+    for (const Bytes& part : parts) { const Bytes one = isPacked ? lz4(part) : part; put(list, part.size(), 4, true); put(list, one.size(), 4, true); put(list, isPacked ? 3 : 0, 2, true); add(blocks, one); }
+    put(list, files.size(), 4, true);
+    size_t at = 0;
+    for (const auto& [name, data] : files) { put(list, at, 8, true); put(list, data.size(), 8, true); put(list, 4, 4, true); text(list, name, true); at += data.size(); }
+    const Bytes head = isPacked ? lz4(list) : list;
+    Bytes out;
+    text(out, "UnityFS", true); put(out, 6, 4, true); text(out, "5.x.x", true); text(out, "5.6.4p1", true);
+    put(out, 0, 8, true); put(out, head.size(), 4, true); put(out, list.size(), 4, true); put(out, (isPacked ? 3 : 0) | 0x40, 4, true);
+    add(out, head); add(out, blocks);
+    return out;
+}
+
+struct Folder {
+    std::string path = (fs::temp_directory_path() / ("hvm-museum-" + std::to_string(::getpid()))).string();
+    Folder() { fs::remove_all(path); fs::create_directories(path); }
+    ~Folder() { std::error_code e; fs::remove_all(path, e); }
+    void write(const std::string& name, const Bytes& d) const { std::ofstream(path + "/" + name, std::ios::binary).write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size())); }
+    Bytes read(const std::string& name) const { std::ifstream f(path + "/" + name, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
+    // What the app does with a change: the file stays as long as it is.
+    bool change(const std::string& name, const std::vector<Museum::Patch>& patches) const {
+        Bytes d = read(name);
+        for (const auto& p : patches) { if (p.at > d.size() || p.bytes.size() > d.size() - p.at) return false; std::copy(p.bytes.begin(), p.bytes.end(), d.begin() + std::ptrdiff_t(p.at)); }
+        write(name, d);
+        return !patches.empty();
+    }
+    std::string at(const Found& f) const { return path + "/" + f.file; }
+};
+const Found* named(const Museum::Look& look, const std::string& name) { for (const Found& f : look.found) if (f.name == name) return &f; return nullptr; }
+
+} // namespace
+
+int runMuseumTests(const std::function<void(bool, const char*)>& check) {
+    const Folder folder;
+    const Graphics::Image one = painted(32, 16, 0), other = painted(32, 16, 1);
+    const Bytes tone = wave(0.5, 22050, 9000), quiet = wave(0.3, 22050, 3000);
+    const Bytes png = Graphics::encodePng(one);
+    std::vector<std::pair<std::string, Bytes>> made;   // every kind of file below, for the damaged copies at the end
+    const auto keep = [&](const std::string& name, const Bytes& d) { folder.write(name, d); made.emplace_back(name, d); };
+    // A picture out of the file, another into it, out again, and all of it taken back.
+    const auto swaps = [&](const Found* f, const Graphics::Image& was, const Graphics::Image& becomes) {
+        if (!f || f->isFixed || !alike(Museum::picture(folder.at(*f), f->piece), was)) return false;
+        const Bytes before = folder.read(f->file);
+        const auto back = Museum::asItIs(folder.at(*f), f->piece);
+        const bool done = folder.change(f->file, Museum::put(folder.at(*f), f->piece, becomes)) && alike(Museum::picture(folder.at(*f), f->piece), becomes) && folder.read(f->file).size() == before.size();
+        const bool undone = folder.change(f->file, back) && folder.read(f->file) == before;
+        folder.write(f->file, before);
+        return done && undone;
+    };
+    const auto swapsSound = [&](const Found* f, int was, const Bytes& becomes, int is) {
+        if (!f || f->isFixed || std::abs(loudest(Museum::file(folder.at(*f), f->piece)) - was) > was / 5) return false;
+        const Bytes before = folder.read(f->file);
+        const auto back = Museum::asItIs(folder.at(*f), f->piece);
+        const bool done = folder.change(f->file, Museum::put(folder.at(*f), f->piece, std::span<const uint8_t>(becomes))) && std::abs(loudest(Museum::file(folder.at(*f), f->piece)) - is) <= is / 5 && folder.read(f->file).size() == before.size();
+        const bool undone = folder.change(f->file, back) && folder.read(f->file) == before;
+        folder.write(f->file, before);
+        return done && undone;
+    };
+
+    const auto shorter = [&](const Found& f) {   // twelve frames where more were
+        const Bytes before = folder.read(f.file);
+        Bytes twelve = mp3(12);
+        const bool done = folder.change(f.file, Museum::put(folder.at(f), f.piece, std::span<const uint8_t>(twelve)));
+        const Bytes now = Museum::file(folder.at(f), f.piece);
+        twelve.resize(now.size());
+        folder.write(f.file, before);
+        return done && now.size() > 12 * 417 && now == twelve;
+    };
+
+    // ---- Unity 4, in both orders of bytes: a texture with figures, a sound in the file beside it, a picture as text.
+    for (const bool big : {false, true}) {
+        Unity u{9, "4.6.9f1", big, {}};
+        u.objects.push_back({28, 1, texture4(u, "sheet", one)});
+        u.objects.push_back({213, 2, sprite4(u, "coin", 1, 0, 0, 16, 8)});
+        u.objects.push_back({213, 3, sprite4(u, "nowhere", 77, 0, 0, 16, 8)});
+        Bytes clip;
+        u.counted(clip, "jump");
+        for (const int v : {5, 14, 1, 1}) u.number(clip, uint32_t(v));   // 14, as a length, would just fit too
+        u.number(clip, tone.size()); u.number(clip, 64);                // its size, and where it is in "….resS"
+        u.objects.push_back({83, 4, clip});
+        Bytes said;
+        u.counted(said, "page"); u.data(said, png); u.counted(said, "");
+        u.objects.push_back({49, 5, said});
+        Bytes beside(64, 0x11);
+        add(beside, tone);
+        folder.write("shared.assets.resS", beside);
+        if (big) folder.write("shared.assets", u.file()); else keep("shared.assets", u.file());
+        const auto look = Museum::look(folder.path, {"shared.assets", "shared.assets.resS"});
+        const Found *sheet = named(look, "sheet"), *jump = named(look, "jump"), *page = named(look, "page");
+        check(look.found.size() == 3 && !look.unread && sheet && sheet->type == "texture" && sheet->width == 32 && sheet->height == 16 && jump && std::abs(jump->seconds - 0.5) < 0.01 && page && page->type == "png",
+              big ? "the same from a file with the large end first" : "a Unity 4 file: its texture, its sound in the file beside it, and its text that is a picture");
+        check(sheet && sheet->figures.size() == 1 && sheet->figures[0].name == "coin" && sheet->figures[0].place.y == 8 && sheet->figures[0].place.w == 16 && sheet->figures[0].place.h == 8,
+              "a figure is found on its texture, counted from the top");
+        check(swaps(sheet, one, other) && swaps(page, one, one) && swapsSound(jump, 9000, quiet, 3000), "each comes out as it is, and another one fits in its place");
+        if (jump) check(jump->file == "shared.assets.resS" && Museum::file(folder.at(*jump), jump->piece) == tone, "a sound that is a file in there comes out as that file");
+    }
+    // ---- Unity 5: data in files of their own, sounds as FMOD's banks. Then the same in a bundle, packed and not.
+    {
+        Unity u{17, "5.6.4p1", false, {}};
+        const Bytes pixels = packed4444(one), bank = fsb5(tone, 5);
+        const auto texture = [&](const std::string& in) {
+            Bytes out;
+            u.counted(out, "sky");
+            for (const int v : {32, 16, int(pixels.size()), 13, 1, 0, 1, 2, 1, 1, 0, 0, 0, 1}) u.number(out, uint32_t(v));
+            u.number(out, 0);                                          // nothing here
+            u.number(out, 16); u.number(out, pixels.size()); u.counted(out, in);
+            return out;
+        };
+        const auto clip = [&](const std::string& in) {
+            Bytes out;
+            u.counted(out, "hit");
+            for (const int v : {0, 1, 22050, 16}) u.number(out, uint32_t(v));
+            real(out, 0.5f);
+            for (int i = 0; i < 4; ++i) u.number(out, 0);
+            u.counted(out, in); u.number(out, 0, 8); u.number(out, bank.size(), 8); u.number(out, 1);
+            return out;
+        };
+        Bytes beside(16, 0x22);
+        add(beside, pixels);
+        u.objects = {{28, 10, texture("level0.resS")}, {83, 11, clip("level0.resource")}};
+        keep("level0", u.file());
+        folder.write("level0.resS", beside); folder.write("level0.resource", bank);
+        const auto look = Museum::look(folder.path, {"level0", "level0.resS", "level0.resource"});
+        const Found *sky = named(look, "sky"), *hit = named(look, "hit");
+        check(look.found.size() == 2 && sky && sky->file == "level0.resS" && swaps(sky, one, other), "a Unity 5 texture that lies in another file is found and changed there");
+        check(hit && hit->type == "wav" && std::abs(hit->seconds - 0.5) < 0.01 && swapsSound(hit, 9000, quiet, 3000), "and a sound in its sound bank");
+
+        u.objects = {{28, 10, texture("archive:/CAB-1/CAB-1.resS")}, {83, 11, clip("archive:/CAB-1/CAB-1.resource")}};
+        for (const bool isPacked : {false, true}) {
+            const std::string name = isPacked ? "packed.unity3d" : "plain.unity3d";
+            keep(name, bundle({{"CAB-1", u.file()}, {"CAB-1.resS", beside}, {"CAB-1.resource", bank}}, isPacked));
+            const auto in = Museum::look(folder.path, {name});
+            const Found *picture = named(in, "sky"), *sound = named(in, "hit");
+            check(in.found.size() == 2 && picture && sound && (isPacked ? picture->isFixed && sound->isFixed && alike(Museum::picture(folder.at(*picture), picture->piece), one) && loudest(Museum::file(folder.at(*sound), sound->piece)) > 7000 &&
+                      Museum::put(folder.at(*picture), picture->piece, other).empty() && Museum::put(folder.at(*sound), sound->piece, std::span<const uint8_t>(quiet)).empty()
+                  : swaps(picture, one, other) && swapsSound(sound, 9000, quiet, 3000)),
+                  isPacked ? "from a packed bundle they can be taken, and are said to be fixed" : "in a bundle that isn't packed they can be changed too");
+            if (!isPacked || !picture) continue;
+            // It stays open for the next look, but not when another one lies there by then.
+            const std::string path = folder.at(*picture), piece = picture->piece;
+            Bytes beside2(16, 0x22);
+            add(beside2, packed4444(other));
+            folder.write(name, bundle({{"CAB-1", u.file()}, {"CAB-1.resS", beside2}, {"CAB-1.resource", bank}, {"more", Bytes(500, 1)}}, true));
+            const auto again = Museum::look(folder.path, {name});
+            const Found* now = named(again, "sky");
+            check(now && alike(Museum::picture(path, now->piece), other), "a bundle that was replaced isn't mixed up with the one that was open");
+            Museum::forget();
+            check(now && alike(Museum::picture(path, now->piece), other), "and it can be let go at any time");
+        }
+    }
+    // ---- A large Unity file that was cut into parts.
+    {
+        Unity u{9, "4.6.9f1", false, {}};
+        u.objects = {{28, 1, texture4(u, "first", one)}, {28, 2, texture4(u, "second", other)}, {28, 3, texture4(u, "third", one)}};
+        const Bytes d = u.file();
+        const size_t cut = d.size() * 2 / 3 - 300;   // inside the second one
+        folder.write("level1.split0", Bytes(d.begin(), d.begin() + std::ptrdiff_t(cut)));
+        folder.write("level1.split1", Bytes(d.begin() + std::ptrdiff_t(cut), d.end()));
+        const auto look = Museum::look(folder.path, {"level1.split0", "level1.split1"});
+        const Found *first = named(look, "first"), *second = named(look, "second"), *third = named(look, "third");
+        check(look.found.size() == 3 && first && first->file == "level1.split0" && swaps(first, one, other) && third && third->file == "level1.split1" && swaps(third, one, other), "a file in parts: what lies in one part can be changed there");
+        check(second && second->isFixed && alike(Museum::picture(folder.at(*second), second->piece), other), "what is cut in two can be looked at");
+    }
+    // ---- Archives.
+    {
+        const std::string list = "<plist><dict></dict></plist>";
+        const Bytes sheet(list.begin(), list.end());
+        keep("res.zip", zip({{"art/one.png", png, true}, {"art/two.png", png, false}, {"jump.wav", tone, true}, {"song.mp3", mp3(20), false}, {"art/one.plist", sheet, true}, {"readme.md", sheet, false}}));
+        const auto look = Museum::look(folder.path, {"res.zip"});
+        const Found *first = named(look, "art/one.png"), *second = named(look, "art/two.png"), *jump = named(look, "jump.wav"), *song = named(look, "song.mp3"), *plist = named(look, "art/one.plist");
+        check(look.found.size() == 5 && first && second && jump && song && song->type == "mp3" && plist && plist->kind == Found::Kind::List && Museum::file(folder.at(*plist), plist->piece) == sheet,
+              "an archive of the game's: its pictures, sounds and lists of figures");
+        check(song && shorter(*song), "a shorter song, with nothing of the old one behind it");
+        const Graphics::Image flat = [] { Graphics::Image p; p.width = 32; p.height = 16; p.opaque = true; for (int i = 0; i < 512; ++i) for (const int v : {9, 200, 90, 255}) p.rgba.push_back(uint8_t(v)); return p; }();
+        check(swaps(first, one, flat) && swaps(second, one, flat) && swapsSound(jump, 9000, quiet, 3000), "each can be changed");
+        bool whole = first && jump && folder.change("res.zip", Museum::put(folder.at(*first), first->piece, flat)) && folder.change("res.zip", Museum::put(folder.at(*jump), jump->piece, std::span<const uint8_t>(quiet)));
+        try { const Loader::ZipReader again(folder.path + "/res.zip"); for (const auto& e : again.entries()) whole = whole && again.read(e).size() == e.size; whole = whole && again.entries().size() == 6; } catch (const Loader::ZipError&) { whole = false; }
+        const Bytes now = folder.read("res.zip");   // what stands before the first entry is what stands in the list
+        const auto line = std::search(now.begin(), now.end(), std::begin("PK\1\2"), std::end("PK\1\2") - 1);
+        check(whole && now.end() - line > 28 && std::equal(now.begin() + 14, now.begin() + 26, line + 16), "and the archive's own checks still say that all is well");
+        const auto noise = [] { Graphics::Image p = painted(32, 16, 0); std::mt19937 r(5); for (size_t i = 0; i < p.rgba.size(); ++i) if (i % 4 != 3) p.rgba[i] = uint8_t(r()); return p; }();
+        const Bytes before = folder.read("res.zip");
+        const auto patches = first ? Museum::put(folder.at(*first), first->piece, noise) : std::vector<Museum::Patch>{};
+        check(first && patches.empty() && folder.read("res.zip") == before, "a picture that can't be packed as small as the old one is refused");
+    }
+    // ---- A pack of the game's own kind: ordinary files, somewhere in it.
+    {
+        Bytes jpg{0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0};
+        jpg.insert(jpg.end(), 64, 1);
+        const uint8_t rest[] = {0xFF, 0xC0, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0,   0xFF, 0xC4, 0, 20, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                0xFF, 0xC4, 0, 20, 0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,   0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0, 0x3F, 0xFF, 0xD9};
+        jpg.insert(jpg.end(), std::begin(rest), std::end(rest));
+        Bytes pack(100, 0x33);
+        add(pack, png); pack.resize(pack.size() + 7, 0x44); add(pack, tone); add(pack, mp3(30)); pack.resize(pack.size() + 9, 0x55); add(pack, jpg);
+        keep("data.pak", pack);
+        const auto look = Museum::look(folder.path, {"data.pak"});
+        std::vector<std::string> types;
+        for (const Found& f : look.found) types.push_back(f.type);
+        check(types == std::vector<std::string>{"png", "wav", "mp3", "jpg"}, "a pack of the game's own kind: what lies in it, and a photo that is its very end");
+        check(look.found.size() == 4 && Museum::file(folder.at(look.found[2]), look.found[2].piece) == mp3(30) && swaps(&look.found[0], one, one) && swapsSound(&look.found[1], 9000, quiet, 3000), "taken out and changed");
+        check(look.found.size() == 4 && !Museum::put(folder.at(look.found[2]), look.found[2].piece, std::span<const uint8_t>(mp3(12))).empty() && Museum::put(folder.at(look.found[2]), look.found[2].piece, std::span<const uint8_t>(mp3(40))).empty() &&
+                  Museum::put(folder.at(look.found[2]), look.found[2].piece, std::span<const uint8_t>(wave(0.05, 8000, 500))).empty(), "a packed sound gives way only to a shorter one of its kind");
+        check(look.found.size() == 4 && shorter(look.found[2]), "and nothing of the old one is left behind it");
+        folder.write("picture.bin", png); folder.write("noise.bin", [] { Bytes d(300000); std::mt19937 r(9); for (uint8_t& b : d) b = uint8_t(r()); return d; }());
+        const auto more = Museum::look(folder.path, {"picture.bin", "noise.bin", "gone.bin"});
+        check(more.found.size() == 1 && more.found[0].piece.empty() && more.found[0].file == "picture.bin", "a picture with another name is one, and noise is nothing");
+    }
+    // ---- FMOD's sound banks.
+    for (const char version : {'3', '4'}) {
+        const std::string name = std::string("sounds") + version + ".fsb";
+        keep(name, fsb34(version, {{"first", tone}, {"second", quiet}}));
+        const auto look = Museum::look(folder.path, {name});
+        check(look.found.size() == 2 && look.found[0].name == "first" && look.found[1].name == "second" && swapsSound(&look.found[0], 9000, quiet, 3000) && swapsSound(&look.found[1], 3000, tone, 9000), "a sound bank: each of its sounds, by name");
+    }
+    {
+        keep("other.fsb", fsb5(tone, 5, 15));   // Vorbis without its heads
+        const auto look = Museum::look(folder.path, {"other.fsb"});
+        check(look.found.empty() && look.unread == 1, "a sound that can't be read is counted");
+    }
+    // ---- Supercell's file, as it is before it is packed.
+    {
+        Bytes sc;
+        const Bytes pixels = [&] { Bytes out; for (size_t i = 0; i < one.rgba.size(); i += 4) put(out, uint32_t(one.rgba[i] >> 4 << 12 | one.rgba[i + 1] >> 4 << 8 | one.rgba[i + 2] >> 4 << 4 | 15), 2); return out; }();
+        sc.push_back(1); put(sc, 5 + pixels.size()); sc.push_back(2); put(sc, 32, 2); put(sc, 16, 2); add(sc, pixels); put(sc, 0, 5);
+        keep("ui_tex.sc", sc);
+        const auto look = Museum::look(folder.path, {"ui_tex.sc"});
+        check(look.found.size() == 1 && look.found[0].isFixed && alike(Museum::picture(folder.at(look.found[0]), look.found[0].piece), one), "a texture of Supercell's");
+
+        // What is on it, in the file beside it: the shapes, with their corners on the screen and on the texture, and what shows them, with its name.
+        using Corners = std::vector<std::array<int, 4>>;   // x, y, and where on the texture
+        const auto tag = [](Bytes& out, int kind, const Bytes& in) { out.push_back(uint8_t(kind)); put(out, in.size()); add(out, in); };
+        const auto shape = [&](int id, const std::vector<Corners>& parts, int kind = 4) {
+            Bytes in; put(in, uint32_t(id), 2); put(in, parts.size(), 2);
+            if (kind == 22) put(in, 4 * parts.size(), 2);
+            for (const auto& part : parts) {
+                Bytes one{0};
+                if (kind != 4) one.push_back(uint8_t(part.size()));
+                for (const auto& c : part) { put(one, uint32_t(c[0])); put(one, uint32_t(c[1])); }
+                for (const auto& c : part) { put(one, uint32_t(c[2]), 2); put(one, uint32_t(c[3]), 2); }
+                tag(in, kind, one);
+            }
+            put(in, 0, 5);
+            return in;
+        };
+        const auto clip = [&](int id, const std::vector<int>& children, bool hasSteps) {
+            Bytes in; put(in, uint32_t(id), 2); in.push_back(24); put(in, 1, 2);
+            if (hasSteps) { put(in, 1); put(in, 0, 6); }
+            put(in, children.size(), 2);
+            for (const int c : children) put(in, uint32_t(c), 2);
+            for (size_t i = 0; i < children.size(); ++i) in.push_back(255);   // names of its parts
+            put(in, 0, 5);
+            return in;
+        };
+        const Corners upright{{0, 0, 0, 0}, {160, 0, 8, 0}, {160, 320, 8, 16}, {0, 320, 0, 16}}, clockwise{{0, 0, 24, 0}, {160, 0, 24, 8}, {160, 160, 16, 8}, {0, 160, 16, 0}},
+            otherWay{{0, 0, 16, 16}, {160, 0, 16, 8}, {160, 320, 32, 8}, {0, 320, 32, 16}}, outside{{0, 0, 24, 0}, {160, 0, 40, 0}, {160, 320, 40, 16}, {0, 320, 24, 16}}, dot{{0, 0, 3, 3}, {9, 0, 4, 3}, {9, 9, 4, 4}, {0, 9, 3, 4}};
+        Bytes about(17);
+        const std::vector<std::pair<int, std::string>> names{{10, "hero_run_1"}, {11, "hero_idle"}, {12, "gem"}, {13, "loop"}};
+        put(about, names.size(), 2);
+        for (const auto& [id, name] : names) put(about, uint32_t(id), 2);
+        for (const auto& [id, name] : names) { about.push_back(uint8_t(name.size())); text(about, name); }
+        tag(about, 2, shape(1, {upright, outside, dot}));
+        tag(about, 2, shape(2, {clockwise, {{0, 0, 8, 8}, {80, 0, 16, 8}, {80, 80, 16, 16}, {0, 80, 8, 16}}}));
+        // Of the whole texture: 65535 is its edge.
+        Corners part = otherWay; for (auto& c : part) { c[2] = c[2] * 65535 / 32; c[3] = c[3] * 65535 / 16; }
+        tag(about, 18, shape(3, {part}, 22));
+        tag(about, 3, clip(10, {1, 14}, false)); tag(about, 12, clip(11, {1}, true)); tag(about, 12, clip(12, {2}, true)); tag(about, 12, clip(13, {13}, true)); tag(about, 3, clip(14, {3}, false));
+        put(about, 0, 5);
+        keep("ui.sc", about);
+        const auto both = Museum::look(folder.path, {"ui.sc", "ui_tex.sc"});
+        const auto figures = both.found.size() == 1 ? both.found[0].figures : std::vector<Museum::Figure>{};
+        const auto is = [&](const std::string& name, Graphics::ArtPlace p) { return std::any_of(figures.begin(), figures.end(), [&](const auto& f) { return f.name == name && f.place.x == p.x && f.place.y == p.y && f.place.w == p.w && f.place.h == p.h && f.place.turn == p.turn; }); };
+        check(figures.size() == 4 && is("hero", {0, 0, 8, 16, 0}), "a figure of Supercell's, with what all its names have in common");
+        check(is("gem_1", {16, 0, 8, 8, 1}) && is("gem_2", {8, 8, 8, 8, 0}), "one that lies on its side, and a second one of that name");
+        check(is("hero_run_1", {16, 8, 16, 8, -1}), "and on the other one, shown by a part of something");
+        // All in one file, and one that is cut off somewhere.
+        Bytes whole(about.begin(), about.end() - 5); add(whole, sc);
+        keep("all.sc", whole);
+        check(Museum::look(folder.path, {"all.sc"}).found.size() == 1 && Museum::look(folder.path, {"all.sc"}).found[0].figures.size() == 4, "in one file with the texture");
+        for (size_t n = 0; n < about.size(); n += 3) { folder.write("ui.sc", Bytes(about.begin(), about.begin() + std::ptrdiff_t(n))); Museum::look(folder.path, {"ui_tex.sc"}); }
+        for (size_t i = 17; i < about.size(); ++i) { Bytes odd = about; odd[i] ^= 0xFF; folder.write("ui.sc", odd); Museum::look(folder.path, {"ui_tex.sc"}); }
+        check(true, "nonsense in it stops nothing");
+    }
+    // ---- The packings themselves.
+    {
+        const std::string words = [] { std::string s; for (int i = 0; i < 8; ++i) s += "the same words again and again, "; return s; }();
+        const Bytes properties{93, 0, 0, 1, 0}, in{0, 58, 26, 8, 206, 118, 217, 118, 211, 147, 206, 224, 108, 92, 117, 228, 6, 10, 13, 246, 17, 233, 135, 246, 86, 128, 243, 63, 82, 186, 184, 201, 223, 113, 110, 31, 255, 202, 175, 112, 0};
+        Bytes out;
+        check(Museum::unpackLzma(properties, in, words.size(), out) && std::string(out.begin(), out.end()) == words, "LZMA");
+        check(!Museum::unpackLzma(properties, std::span(in).first(20), words.size(), out), "and not from half of it");
+        const Bytes repeats{0x4F, 'a', 'b', 'c', 'd', 4, 0, 1, 0x50, 'v', 'w', 'x', 'y', 'z'};   // four, 20 more from four back, five at the end
+        check(Museum::unpackLz4(repeats, 29, out) && std::string(out.begin(), out.end()) == "abcdabcdabcdabcdabcdabcdvwxyz", "LZ4");
+        check(!Museum::unpackLz4(Bytes{0x4F, 'a', 'b', 'c', 'd', 9, 0, 1, 0x50, 'v', 'w', 'x', 'y', 'z'}, 29, out) && !Museum::unpackLz4(repeats, 28, out), "and nothing from before its start or past its end");
+    }
+    // ---- What is no piece at all.
+    check(!Museum::picture(folder.path + "/data.pak", "") && !Museum::picture(folder.path + "/data.pak", "-p1.99999.99999.0@0+9") && Museum::file(folder.path + "/data.pak", "-f0.0.0.0@999999999+50").empty() &&
+          Museum::file(folder.path + "/gone", "-f0.0.0.0@0+50").empty() && Museum::put(folder.path + "/data.pak", "-f0.0.0.0@5+", one).empty(), "a place that isn't there gives nothing");
+    // ---- Damaged copies of all of them: nothing breaks, and no change goes past the end of its file.
+    {
+        std::mt19937 r(3);
+        bool inside = true;
+        size_t finds = 0;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        for (size_t run = 0; run < 1200 && (run < 200 || std::chrono::steady_clock::now() < end); ++run) {
+            const auto& [name, whole] = made[run % made.size()];
+            Bytes d = whole;
+            for (int i = int(r() % 4) + 1; i; --i) { const size_t at = r() % (r() % 3 ? std::min<size_t>(d.size(), 900) : d.size()); if (r() % 12 == 0) d.resize(at + 1); else d[at] = r() % 3 ? uint8_t(r()) : 0xFF; }
+            folder.write(name, d);
+            const auto look = Museum::look(folder.path, {name});
+            finds += look.found.size();
+            for (const Found& f : look.found) {
+                const uint64_t size = fs::file_size(folder.at(f));
+                for (const auto& p : Museum::asItIs(folder.at(f), f.piece)) inside = inside && p.at <= size && p.bytes.size() <= size - p.at;
+                const auto patches = f.kind == Found::Kind::Sound ? Museum::put(folder.at(f), f.piece, std::span<const uint8_t>(quiet)) : Museum::put(folder.at(f), f.piece, one);
+                for (const auto& p : patches) inside = inside && p.at <= size && p.bytes.size() <= size - p.at;
+            }
+        }
+        check(inside && finds > 100, "damaged files do no harm");
+    }
+    return 0;
+}

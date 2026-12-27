@@ -182,7 +182,7 @@ struct CrashReportView: View {
             }
             .padding()
             .navigationTitle("Game stopped")
-            .toolbar { Button("Close") { dismiss() } }
+            .toolbar { Button("Close") { dismiss() }.barButton() }
         }
     }
 }

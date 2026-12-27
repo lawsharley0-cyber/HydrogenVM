@@ -72,11 +72,63 @@ typedef struct {
     NSInteger x, y, width, height, turn;
 } HVMArtPlace;
 
-/// One of a game's picture files, for the museum, the workshop and "Remix" (runtime/graphics/ArtFile.hpp). Use it off the
+/// A figure that a game's own file names on one of its pictures.
+@interface HVMFigure : NSObject
+@property (nonatomic, readonly, copy) NSString *name;
+@property (nonatomic, readonly) HVMArtPlace place;
+@end
+
+typedef NS_ENUM(NSInteger, HVMFindKind) { HVMFindKindPicture = 0, HVMFindKindSound = 1, HVMFindKindList = 2 };
+
+/// Something that lies inside one of a game's larger files (runtime/museum/Museum.hpp).
+@interface HVMFind : NSObject
+@property (nonatomic, readonly) HVMFindKind kind;
+/// Below the game's folder.
+@property (nonatomic, readonly, copy) NSString *file;
+/// Where in the file, for the methods below. Empty: it is the file itself.
+@property (nonatomic, readonly, copy) NSString *piece;
+/// Its makers' name for it, or empty.
+@property (nonatomic, readonly, copy) NSString *name;
+/// "png", "mp3"...; "texture" for bare pixels.
+@property (nonatomic, readonly, copy) NSString *type;
+@property (nonatomic, readonly) NSInteger bytes;
+@property (nonatomic, readonly) NSInteger width;
+@property (nonatomic, readonly) NSInteger height;
+@property (nonatomic, readonly) double seconds;
+/// It can be looked at, but not changed.
+@property (nonatomic, readonly) BOOL isFixed;
+@property (nonatomic, readonly, copy) NSArray<HVMFigure *> *figures;
+@end
+
+/// Bytes to write over a copy of a game's file.
+@interface HVMPatch : NSObject
+@property (nonatomic, readonly) uint64_t at;
+@property (nonatomic, readonly, copy) NSData *bytes;
+@end
+
+/// What lies inside a game's files. Use it off the main thread.
+@interface HVMFinder : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+/// `files`: paths below the folder, of files that are no pictures or sounds by their own names. `unread` gets how many sounds
+/// are there in a packing that can't be read.
++ (NSArray<HVMFind *> *)findsInFolder:(NSString *)folder files:(NSArray<NSString *> *)files unread:(NSInteger *)unread NS_SWIFT_NAME(finds(in:files:unread:));
+/// A piece as a file of its own.
++ (nullable NSData *)fileOfPiece:(NSString *)piece inFileAtPath:(NSString *)path NS_SWIFT_NAME(file(of:in:));
+/// What to write so that `sound` is heard in the place of a piece. nil: it is of the wrong kind, or there is no room for it.
++ (nullable NSArray<HVMPatch *> *)patchesForSound:(NSData *)sound ofPiece:(NSString *)piece inFileAtPath:(NSString *)path NS_SWIFT_NAME(patches(for:of:in:));
+/// What to write so that a piece is again what it is in this file, the game's own. nil: it can't be read.
++ (nullable NSArray<HVMPatch *> *)patchesToRestorePiece:(NSString *)piece fromFileAtPath:(NSString *)path NS_SWIFT_NAME(patches(toRestore:from:));
+/// Lets go of what was unpacked last. The next look unpacks it again.
++ (void)forget;
+@end
+
+/// One of a game's picture files, or a picture inside another file, for the museum, the workshop and "Remix" (runtime/graphics/ArtFile.hpp). Use it off the
 /// main thread, and on one thread at a time.
 @interface HVMArt : NSObject
 /// nil: it can't be read, or is larger than a game's picture can be.
 - (nullable instancetype)initWithPath:(NSString *)path;
+/// `piece`: see HVMFind. nil or empty: the file itself.
+- (nullable instancetype)initWithPath:(NSString *)path piece:(nullable NSString *)piece;
 - (instancetype)init NS_UNAVAILABLE;
 @property (nonatomic, readonly) NSInteger width;
 @property (nonatomic, readonly) NSInteger height;
@@ -86,10 +138,14 @@ typedef struct {
 - (BOOL)put:(CGImageRef)picture at:(HVMArtPlace)place fill:(BOOL)fill NS_SWIFT_NAME(put(_:at:fill:));
 /// Puts back what lies there on `original`.
 - (BOOL)putBackFrom:(HVMArt *)original at:(HVMArtPlace)place NS_SWIFT_NAME(putBack(from:at:));
+/// Puts what lies at `there` on another picture at a place on this one. NO: one of the two is not there.
+- (BOOL)putFrom:(HVMArt *)other there:(HVMArtPlace)there at:(HVMArtPlace)place fill:(BOOL)fill NS_SWIFT_NAME(put(from:there:at:fill:));
 /// Changes all of it: "night", "grey", "comic", "big-pixels" or "other-colors".
 - (BOOL)remix:(NSString *)name NS_SWIFT_NAME(remix(_:));
-/// The changed picture as the same kind of file as it was. nil: that kind can't be written.
+/// The changed picture as the same kind of file as it was. nil: that kind can't be written, or it is a piece of a file.
 @property (nonatomic, readonly, nullable) NSData *file;
+/// For a piece: what to write into its file for the changed picture. nil: it can't be written there.
+@property (nonatomic, readonly, nullable) NSArray<HVMPatch *> *patches;
 @end
 
 /// The game asks the phone to vibrate, or to stop.
@@ -393,7 +449,7 @@ typedef NS_ENUM(NSInteger, HVMNumberAnswerKind) {
 /// Decode an image file with the engine's decoder (handles Xcode-crushed CgBI PNGs).
 + (nullable CGImageRef)decodeImageAtPath:(NSString *)path CF_RETURNS_RETAINED;
 /// A sound file as a .wav that every player in iOS takes. nil: there is no sound in it that the engine can read.
-+ (nullable NSData *)waveFromSoundAtPath:(NSString *)path NS_SWIFT_NAME(wave(ofSoundAt:));
++ (nullable NSData *)waveFromSound:(NSData *)file NS_SWIFT_NAME(wave(ofSound:));
 /// What to write in the place of the game's sound at `original` so that `made` is heard instead: a file of the same kind
 /// (runtime/audio/SoundFile.hpp). nil: `made` can't be turned into that kind.
 + (nullable NSData *)soundLikeFileAtPath:(NSString *)original from:(NSData *)made NS_SWIFT_NAME(sound(likeFileAt:from:));

@@ -22,7 +22,9 @@ struct Channel { int shift = 0, bits = 0; };
 struct Plain { int bytes = 0; Channel r, g, b, a; bool grey = false; };
 constexpr Plain k4444{2, {12, 4}, {8, 4}, {4, 4}, {0, 4}}, k5551{2, {11, 5}, {6, 5}, {1, 5}, {0, 1}}, k565{2, {11, 5}, {5, 6}, {0, 5}, {}},
     k8888{4, {0, 8}, {8, 8}, {16, 8}, {24, 8}}, kBgra{4, {16, 8}, {8, 8}, {0, 8}, {24, 8}}, k888{3, {0, 8}, {8, 8}, {16, 8}, {}},
-    kGrey{1, {0, 8}, {0, 8}, {0, 8}, {}, true}, kGreyAlpha{2, {0, 8}, {0, 8}, {0, 8}, {8, 8}, true}, kAlpha{1, {}, {}, {}, {0, 8}};
+    kGrey{1, {0, 8}, {0, 8}, {0, 8}, {}, true}, kGreyAlpha{2, {0, 8}, {0, 8}, {0, 8}, {8, 8}, true}, kAlpha{1, {}, {}, {}, {0, 8}},
+    kArgb{4, {8, 8}, {16, 8}, {24, 8}, {0, 8}}, kArgb4444{2, {8, 4}, {4, 4}, {0, 4}, {12, 4}}, kBgr{3, {16, 8}, {8, 8}, {0, 8}, {}},
+    kBgr555{2, {10, 5}, {5, 5}, {0, 5}, {}}, kBgrx{4, {16, 8}, {8, 8}, {0, 8}, {}};
 
 uint8_t channel(uint32_t v, Channel c, uint8_t missing) {
     if (!c.bits) return missing;
@@ -43,7 +45,13 @@ struct Texture {
     uint32_t compressed = 0;
     bool premultiplied = false, smaller = false;   // `smaller`: smaller versions of it follow
     bool several = false;            // the sides of a cube, or a stack: only the first is read
+    bool upsideDown = false;         // the last row first
+    size_t between = 0;              // bytes before each smaller version
 };
+std::optional<size_t> bytesOf(const Texture& t, int w, int h) {
+    if (t.plain) return size_t(w) * size_t(h) * size_t(t.plain->bytes);
+    return compressedTextureSize(t.compressed, w, h);
+}
 
 std::optional<Plain> plainOfVersion3(uint32_t names, uint32_t bits) {
     const auto is = [&](const char* n, uint32_t b) { return !std::memcmp(n, &names, 4) && bits == b; };   // both little-endian
@@ -57,6 +65,22 @@ std::optional<Plain> plainOfVersion3(uint32_t names, uint32_t bits) {
     if (is("la\0\0", 0x00000808)) return kGreyAlpha;
     if (is("a\0\0\0", 0x00000008)) return kAlpha;
     return std::nullopt;
+}
+
+// An ordinary .tga, and one whose rows are packed as runs. It has no mark at its start, so all that it says must fit.
+std::optional<Texture> targa(const uint8_t* d, size_t n) {
+    if (n < 18 || d[1] != 0 || (d[2] != 2 && d[2] != 3) || le32(d + 4) & 0xFF || (d[17] & 0xD0)) return std::nullopt;
+    Texture t;
+    t.width = d[12] | d[13] << 8; t.height = d[14] | d[15] << 8;
+    const int bits = d[16], alpha = d[17] & 15;
+    if (d[2] == 3) { if (bits == 8 && !alpha) t.plain = kGrey; }
+    else if (bits == 32 && (alpha == 8 || !alpha)) t.plain = alpha ? kBgra : kBgrx;
+    else if (bits == 24 && !alpha) t.plain = kBgr;
+    else if (bits == 16 && alpha < 2) t.plain = kBgr555;
+    if (!t.plain) return std::nullopt;
+    t.upsideDown = !(d[17] & 0x20);
+    t.start = 18 + size_t(d[0]);
+    return t;
 }
 
 std::optional<Texture> texture(const uint8_t* d, size_t n) {
@@ -108,12 +132,48 @@ std::optional<Texture> texture(const uint8_t* d, size_t n) {
         // The size that is stored is a whole number of 4x4 blocks; the picture may be a little smaller.
         t.start = 16;
         t.compressed = kEtc;
+    } else if (n >= 68 && !std::memcmp(d, "\xABKTX 11\xBB\r\n\x1A\n", 12) && le32(d + 12) == 0x04030201) {
+        const uint32_t type = le32(d + 16), kind = le32(d + 28), more = le32(d + 60);
+        t.width = int(std::min(le32(d + 36), 1u << 20)); t.height = int(std::min(le32(d + 40), 1u << 20));
+        t.several = le32(d + 44) > 1 || le32(d + 48) > 1 || le32(d + 52) > 1;
+        t.smaller = le32(d + 56) > 1;
+        t.between = 4;
+        if (more > n - 68) return std::nullopt;
+        t.start = 68 + size_t(more);
+        const uint32_t base = le32(d + 24);
+        if (!type) t.compressed = kind == 0x8D64 ? kEtc : kind;
+        else if (type == 0x1401) t.plain = base == 0x1908 ? k8888 : base == 0x80E1 ? kBgra : base == 0x1906 ? kAlpha : base == 0x1909 ? kGrey : base == 0x190A ? kGreyAlpha : k888;
+        else if (type == 0x8033) t.plain = k4444;
+        else if (type == 0x8034) t.plain = k5551;
+        else if (type == 0x8363) t.plain = k565;
+        else return std::nullopt;
+        // Rows are filled up to four bytes there.
+        if (t.plain && t.width * t.plain->bytes % 4) return std::nullopt;
+    } else if (n >= 128 && !std::memcmp(d, "DDS ", 4) && le32(d + 4) == 124) {
+        t.height = int(std::min(le32(d + 12), 1u << 20)); t.width = int(std::min(le32(d + 16), 1u << 20));
+        t.smaller = le32(d + 28) > 1;
+        t.several = le32(d + 112) & 0x200;
+        t.start = 128;
+        const uint32_t flags = le32(d + 80);
+        if (flags & 4) {
+            if (!std::memcmp(d + 84, "DXT1", 4)) t.compressed = 0x83F1;
+            else if (!std::memcmp(d + 84, "DXT3", 4)) t.compressed = 0x83F2;
+            else if (!std::memcmp(d + 84, "DXT5", 4)) t.compressed = 0x83F3;
+            else return std::nullopt;
+        } else if (le32(d + 88) == 32 && le32(d + 96) == 0xFF00) {
+            const bool alpha = flags & 1;
+            if (le32(d + 92) == 0xFF0000) t.plain = alpha ? kBgra : kBgrx;
+            else if (le32(d + 92) == 0xFF && alpha) t.plain = k8888;
+        } else if (le32(d + 88) == 16 && le32(d + 92) == 0xF800) t.plain = k565;
+        else if (le32(d + 88) == 16 && le32(d + 92) == 0xF00) t.plain = kArgb4444;
+        if (!t.plain && !t.compressed) return std::nullopt;
+    } else if (const auto tga = targa(d, n)) {
+        t = *tga;
     } else {
         return std::nullopt;
     }
-    if (t.width <= 0 || t.height <= 0 || t.width > kLongestArt || t.height > kLongestArt) return std::nullopt;
-    const auto size = t.plain ? std::optional<size_t>(size_t(t.width) * size_t(t.height) * size_t(t.plain->bytes))
-                              : compressedTextureSize(t.compressed, t.width, t.height);
+    if (t.width <= 0 || t.height <= 0 || t.width > kLongestArt || t.height > kLongestArt || t.start > n) return std::nullopt;
+    const auto size = bytesOf(t, t.width, t.height);
     if (!size || *size > n - t.start) return std::nullopt;
     t.size = *size;
     return t;
@@ -121,8 +181,12 @@ std::optional<Texture> texture(const uint8_t* d, size_t n) {
 
 uint8_t over(int v, int a) { return uint8_t((v * a + 127) / 255); }
 
-ImagePtr read(const uint8_t* d, size_t n) {
-    const auto t = texture(d, n);
+void turnOver(std::vector<uint8_t>& rgba, int width, int height) {
+    const auto row = std::ptrdiff_t(width) * 4;
+    for (int y = 0; y < height / 2; ++y) std::swap_ranges(rgba.begin() + y * row, rgba.begin() + (y + 1) * row, rgba.begin() + (height - 1 - y) * row);
+}
+
+ImagePtr read(const std::optional<Texture>& t, const uint8_t* d) {
     if (!t) return nullptr;
     auto image = std::make_shared<Image>();
     image->width = t->width; image->height = t->height;
@@ -149,18 +213,43 @@ ImagePtr read(const uint8_t* d, size_t n) {
         image->opaque = false;
         for (int c = 0; c < 3; ++c) o[c] = t->premultiplied ? std::min(o[c], o[3]) : over(o[c], o[3]);
     }
+    if (t->upsideDown) turnOver(image->rgba, image->width, image->height);
     return image;
 }
+ImagePtr read(const uint8_t* d, size_t n) { return read(texture(d, n), d); }
 
-// ---- .gz and .ccz (Cocos2D's: 16 bytes, then a zlib stream).
-enum class Wrap { None, Gzip, Ccz };
+// ---- .gz and .ccz (Cocos2D's: 16 bytes, then a zlib stream), and a .tga whose pixels are packed as runs.
+enum class Wrap { None, Gzip, Ccz, Runs };
 Wrap wrapOf(const uint8_t* d, size_t n) {
     if (n > 18 && d[0] == 0x1F && d[1] == 0x8B) return Wrap::Gzip;
     if (n > 18 && !std::memcmp(d, "CCZ!", 4) && !be16(d + 4)) return Wrap::Ccz;
+    if (n > 18 && (d[2] == 10 || d[2] == 11)) {
+        uint8_t head[18];
+        std::memcpy(head, d, 18);
+        head[2] = uint8_t(d[2] - 8);
+        if (targa(head, 18)) return Wrap::Runs;
+    }
     return Wrap::None;
 }
 constexpr size_t kMostUnwrapped = size_t(kLongestArt) * kLongestArt * 4 * 2;   // with its smaller versions
 bool unwrapped(Wrap wrap, const uint8_t* d, size_t n, std::vector<uint8_t>& out) {
+    if (wrap == Wrap::Runs) {
+        const size_t bytes = size_t(d[16]) / 8, width = size_t(d[12]) | size_t(d[13]) << 8, height = size_t(d[14]) | size_t(d[15]) << 8;
+        if (width > size_t(kLongestArt) || height > size_t(kLongestArt)) return false;
+        size_t at = 18 + size_t(d[0]);
+        const size_t whole = 18 + bytes * width * height;
+        out.assign(d, d + 18);
+        out[0] = 0; out[2] = uint8_t(d[2] - 8);
+        while (out.size() < whole) {
+            if (at >= n) return false;
+            const size_t count = size_t(d[at] & 127) + 1, many = d[at] & 128 ? 1 : count;
+            const bool run = d[at++] & 128;
+            if (many * bytes > n - at || count * bytes > whole - out.size()) return false;
+            for (size_t i = 0; i < (run ? count : 1); ++i) out.insert(out.end(), d + at, d + at + many * bytes);
+            at += many * bytes;
+        }
+        return true;
+    }
     if (wrap == Wrap::Ccz) { d += 16; n -= 16; }
     z_stream z{};
     if (inflateInit2(&z, wrap == Wrap::Gzip ? 31 : 15) != Z_OK) return false;
@@ -181,6 +270,7 @@ bool unwrapped(Wrap wrap, const uint8_t* d, size_t n, std::vector<uint8_t>& out)
     return status == Z_STREAM_END;
 }
 std::vector<uint8_t> wrapped(Wrap wrap, const uint8_t* original, const std::vector<uint8_t>& plain) {
+    if (wrap == Wrap::Runs) return plain;   // what reads runs reads one without them too
     z_stream z{};
     if (deflateInit2(&z, 6, Z_DEFLATED, wrap == Wrap::Gzip ? 31 : 15, 8, Z_DEFAULT_STRATEGY) != Z_OK) return {};
     std::vector<uint8_t> out;
@@ -322,6 +412,155 @@ void setPlatformJpegEncoder(std::function<std::vector<uint8_t>(const Image&)> en
     jpegEncoder = std::move(encoder);
 }
 
+namespace {
+// Which squares of 4 x 4 pixels show something new.
+struct Squares {
+    int across = 0, down = 0;
+    std::vector<uint8_t> isNew;
+    // `x`, `y`: of a square in a version with `w` x `h` pixels; it is made of all that lies under it here.
+    bool any(int x, int y, int w, int h, int width, int height) const {
+        const auto from = [](int at, int size, int whole) { return std::max(0, int(int64_t(at) * 4 * whole / size) / 4 - (size < whole)); };
+        const auto to = [](int at, int size, int whole, int most) { return std::min(most - 1, int((int64_t(at + 1) * 4 * whole / size - 1) / 4) + (size < whole)); };
+        for (int j = from(y, h, height); j <= to(y, h, height, down); ++j)
+            for (int i = from(x, w, width); i <= to(x, w, width, across); ++i) if (isNew[size_t(j * across + i)]) return true;
+        return false;
+    }
+};
+std::optional<Squares> newSquares(const Texture& t, const uint8_t* original, const Image& picture) {
+    const auto old = read(t, original);
+    if (!old || old->rgba.size() != picture.rgba.size()) return std::nullopt;
+    Squares s{(t.width + 3) / 4, (t.height + 3) / 4, {}};
+    s.isNew.resize(size_t(s.across) * size_t(s.down));
+    for (int y = 0; y < t.height; ++y)
+        for (int x = 0; x < t.width; x += 4) {
+            const size_t at = (size_t(y) * size_t(t.width) + size_t(x)) * 4, bytes = size_t(std::min(4, t.width - x)) * 4;
+            if (std::memcmp(&old->rgba[at], &picture.rgba[at], bytes)) s.isNew[size_t(y / 4 * s.across + x / 4)] = 1;
+        }
+    return s;
+}
+
+// `original` with `picture` in it, and in all its smaller versions.
+std::vector<uint8_t> write(const Texture& t, const uint8_t* original, size_t n, const Image& picture) {
+    if (t.several || t.width != picture.width || t.height != picture.height) return {};
+    std::vector<uint8_t> out(original, original + n);
+    // A packed square that shows what it did stays as it is: to pack it again would make it a little worse each time. (Those
+    // of PVRTC also shape their neighbours, so there all of them are made anew.)
+    const bool hasOwnSquares = !t.plain && !(t.compressed >= 0x8C00 && t.compressed <= 0x8C03);
+    const auto squares = hasOwnSquares ? newSquares(t, original, picture) : std::nullopt;
+    const auto put = [&](size_t at, const Image& image) {
+        std::vector<uint8_t> straight(image.rgba);
+        for (size_t i = 0; i < straight.size(); i += 4) {
+            uint8_t* c = &straight[i];
+            if (t.premultiplied || (t.plain && !t.plain->a.bits)) continue;
+            for (int k = 0; k < 3; ++k) c[k] = c[3] ? uint8_t(std::min(255, (c[k] * 255 + c[3] / 2) / c[3])) : 0;
+        }
+        if (t.upsideDown) turnOver(straight, image.width, image.height);
+        if (!t.plain) {
+            const auto made = encodeCompressedTexture(t.compressed, image.width, image.height, straight);
+            if (made.empty() || made.size() > n - at) return false;
+            const int across = (image.width + 3) / 4, down = (image.height + 3) / 4;
+            const size_t each = made.size() / (size_t(across) * size_t(down));
+            for (int y = 0; y < down; ++y)
+                for (int x = 0; x < across; ++x) {
+                    if (squares && !squares->any(x, y, image.width, image.height, t.width, t.height)) continue;
+                    const auto from = made.begin() + std::ptrdiff_t(size_t(y * across + x) * each);
+                    std::copy(from, from + std::ptrdiff_t(each), out.begin() + std::ptrdiff_t(at + size_t(y * across + x) * each));
+                }
+            return true;
+        }
+        const Plain& p = *t.plain;
+        uint8_t* to = out.data() + at;
+        for (size_t i = 0; i < size_t(image.width) * size_t(image.height); ++i, to += p.bytes) {
+            const uint8_t* s = &straight[i * 4];
+            const uint32_t v = p.grey ? packed(uint8_t((s[0] * 77 + s[1] * 150 + s[2] * 29) >> 8), p.r) | packed(s[3], p.a)
+                                      : packed(s[0], p.r) | packed(s[1], p.g) | packed(s[2], p.b) | packed(s[3], p.a);
+            for (int b = 0; b < p.bytes; ++b) to[b] = uint8_t(v >> (8 * b));
+        }
+        return true;
+    };
+    if (!put(t.start, picture)) return {};
+    // Its smaller versions, which the game draws from further away.
+    if (t.smaller) {
+        size_t at = t.start + t.size + t.between;
+        int w = t.width, h = t.height;
+        while (w > 1 || h > 1) {
+            const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
+            const auto size = bytesOf(t, nw, nh);
+            if (!size || at > n || *size > n - at) break;
+            if (!put(at, resized(picture, double(nw) / picture.width, double(nh) / picture.height, nw, nh))) break;   // a long one's last versions are narrower than itself
+            at += *size + t.between;
+            w = nw; h = nh;
+        }
+    }
+    return out;
+}
+
+std::optional<Texture> bare(const Bare& what) {
+    if (what.width <= 0 || what.height <= 0 || what.width > kLongestArt || what.height > kLongestArt) return std::nullopt;
+    Texture t;
+    t.width = what.width; t.height = what.height; t.smaller = what.smaller;
+    switch (what.pixels) {
+        case Pixels::None: return std::nullopt;
+        case Pixels::Rgba8888: t.plain = k8888; break;
+        case Pixels::Bgra8888: t.plain = kBgra; break;
+        case Pixels::Argb8888: t.plain = kArgb; break;
+        case Pixels::Rgb888: t.plain = k888; break;
+        case Pixels::Rgb565: t.plain = k565; break;
+        case Pixels::Rgba4444: t.plain = k4444; break;
+        case Pixels::Argb4444: t.plain = kArgb4444; break;
+        case Pixels::Rgba5551: t.plain = k5551; break;
+        case Pixels::Grey: t.plain = kGrey; break;
+        case Pixels::GreyAlpha: t.plain = kGreyAlpha; break;
+        case Pixels::Alpha: t.plain = kAlpha; break;
+        case Pixels::Pvrtc2: t.compressed = 0x8C01; break;
+        case Pixels::Pvrtc2Alpha: t.compressed = 0x8C03; break;
+        case Pixels::Pvrtc4: t.compressed = 0x8C00; break;
+        case Pixels::Pvrtc4Alpha: t.compressed = 0x8C02; break;
+        case Pixels::Etc1: case Pixels::Etc2: t.compressed = kEtc; break;
+        case Pixels::Etc2Holes: t.compressed = 0x9276; break;
+        case Pixels::Etc2Alpha: t.compressed = 0x9278; break;
+        case Pixels::Dxt1: t.compressed = 0x83F1; break;
+        case Pixels::Dxt3: t.compressed = 0x83F2; break;
+        case Pixels::Dxt5: t.compressed = 0x83F3; break;
+        case Pixels::Atc: t.compressed = 0x8C92; break;
+        case Pixels::AtcAlpha: t.compressed = 0x87EE; break;
+    }
+    const auto size = bytesOf(t, t.width, t.height);
+    if (!size) return std::nullopt;
+    t.size = *size;
+    return t;
+}
+} // namespace
+
+std::optional<TextureSize> textureAt(const uint8_t* d, size_t n) {
+    if (!d || n < 16 || !(d[0] == 52 || !std::memcmp(d, "PVR", 3) || !std::memcmp(d, "PKM 10", 6) || !std::memcmp(d, "\xABKTX", 4) || !std::memcmp(d, "DDS ", 4))) return std::nullopt;
+    const auto t = texture(d, n);
+    if (!t) return std::nullopt;
+    TextureSize said{t->width, t->height, t->start + t->size};
+    if (t->smaller) {
+        said.bytes += t->between;
+        for (int w = t->width, h = t->height; w > 1 || h > 1;) {
+            w = std::max(1, w / 2); h = std::max(1, h / 2);
+            const auto size = bytesOf(*t, w, h);
+            if (!size || *size > n - said.bytes) break;
+            said.bytes = std::min(n, said.bytes + *size + t->between);
+        }
+    }
+    return said;
+}
+size_t sizeOf(const Bare& what) {
+    const auto t = bare(what);
+    return t ? t->size : 0;
+}
+ImagePtr decodeBare(const Bare& what, const uint8_t* data, size_t n) {
+    const auto t = bare(what);
+    return t && data && n >= t->size ? read(t, data) : nullptr;
+}
+std::vector<uint8_t> encodeBare(const Bare& what, const uint8_t* original, size_t n, const Image& picture) {
+    const auto t = bare(what);
+    return t && original && n >= t->size ? write(*t, original, n, picture) : std::vector<uint8_t>{};
+}
+
 ImagePtr decodeArt(const uint8_t* data, size_t n) {
     if (!data || !n) return nullptr;
     if (ImagePtr image = read(data, n)) return image;
@@ -343,37 +582,7 @@ std::vector<uint8_t> encodeLike(const uint8_t* original, size_t n, const Image& 
         const std::vector<uint8_t> made = encodeLike(plain.data(), plain.size(), picture);
         return made.empty() ? made : wrapped(wrap, original, made);
     }
-    if (const auto t = texture(original, n)) {
-        if (!t->plain || t->several || t->width != picture.width || t->height != picture.height) return {};
-        std::vector<uint8_t> out(original, original + n);
-        const auto write = [&](size_t at, const Image& image) {
-            const Plain& p = *t->plain;
-            uint8_t* to = out.data() + at;
-            for (size_t i = 0; i < size_t(image.width) * size_t(image.height); ++i, to += p.bytes) {
-                const uint8_t* c = &image.rgba[i * 4];
-                uint8_t s[3];
-                for (int k = 0; k < 3; ++k) s[k] = t->premultiplied || !p.a.bits ? c[k] : c[3] ? uint8_t(std::min(255, (c[k] * 255 + c[3] / 2) / c[3])) : 0;
-                const uint32_t v = p.grey ? packed(uint8_t((s[0] * 77 + s[1] * 150 + s[2] * 29) >> 8), p.r) | packed(c[3], p.a)
-                                          : packed(s[0], p.r) | packed(s[1], p.g) | packed(s[2], p.b) | packed(c[3], p.a);
-                for (int b = 0; b < p.bytes; ++b) to[b] = uint8_t(v >> (8 * b));
-            }
-        };
-        write(t->start, picture);
-        // Its smaller versions, which the game draws from further away.
-        if (t->smaller) {
-            size_t at = t->start + t->size;
-            int w = t->width, h = t->height;
-            while (w > 1 || h > 1) {
-                const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
-                const size_t size = size_t(nw) * size_t(nh) * size_t(t->plain->bytes);
-                if (at + size > n) break;
-                write(at, resized(picture, double(nw) / picture.width, double(nh) / picture.height, nw, nh));   // a long one's last versions are narrower than itself
-                at += size;
-                w = nw; h = nh;
-            }
-        }
-        return out;
-    }
+    if (const auto t = texture(original, n)) return write(*t, original, n, picture);
     if (n >= 24 && original[0] == 0x89 && original[1] == 'P') {
         const auto size = [original](int at) { return int(be16(original + at) << 16 | be16(original + at + 2)); };
         // IHDR comes first, but for the chunk that Xcode puts before it.
