@@ -38,6 +38,7 @@ jobs:
               exit 1
             }
       - name: Compile the walk's test app
+        id: walk
         if: ${{ !cancelled() }}
         run: |
           xcodegen --spec tools/tests/swiftui/project.yml --project tools/tests/swiftui
@@ -49,6 +50,8 @@ jobs:
               exit 1
             }
       - name: Exercise save and close flows on an iPhone simulator
+        # Also after a failed step above: the walk's findings are worth having at the same time.
+        if: ${{ !cancelled() && steps.walk.outcome == 'success' }}
         timeout-minutes: 40
         env:
           ONLY: ${{ inputs.only }}

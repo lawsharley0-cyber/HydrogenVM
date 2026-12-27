@@ -12,7 +12,7 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         print("FAILED (line \(line)): \(what())")
         exit(1)
     }
-    static let fm = FileManager.default
+    static var fm: FileManager { .default }
     static let place = fm.temporaryDirectory.appendingPathComponent("rules-\(UUID().uuidString)", isDirectory: true)
     static func put(_ text: String, _ path: String, in folder: URL) throws { try put(Data(text.utf8), path, in: folder) }
     static func put(_ data: Data, _ path: String, in folder: URL) throws {
