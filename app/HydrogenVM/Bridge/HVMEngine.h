@@ -112,8 +112,8 @@ typedef NS_ENUM(NSInteger, HVMFindKind) { HVMFindKindPicture = 0, HVMFindKindSou
 /// `files`: paths below the folder, of files that are no pictures or sounds by their own names. `unread` gets how many sounds
 /// are there in a packing that can't be read.
 + (NSArray<HVMFind *> *)findsInFolder:(NSString *)folder files:(NSArray<NSString *> *)files unread:(NSInteger *)unread NS_SWIFT_NAME(finds(in:files:unread:));
-/// A piece as a file of its own.
-+ (nullable NSData *)fileOfPiece:(NSString *)piece inFileAtPath:(NSString *)path NS_SWIFT_NAME(file(of:in:));
+/// A piece as a file of its own. nil also for one that is longer than `most`.
++ (nullable NSData *)fileOfPiece:(NSString *)piece inFileAtPath:(NSString *)path most:(NSInteger)most NS_SWIFT_NAME(file(of:in:most:));
 /// What to write so that `sound` is heard in the place of a piece. nil: it is of the wrong kind, or there is no room for it.
 + (nullable NSArray<HVMPatch *> *)patchesForSound:(NSData *)sound ofPiece:(NSString *)piece inFileAtPath:(NSString *)path NS_SWIFT_NAME(patches(for:of:in:));
 /// What to write so that a piece is again what it is in this file, the game's own. nil: it can't be read.

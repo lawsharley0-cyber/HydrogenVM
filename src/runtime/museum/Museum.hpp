@@ -39,8 +39,8 @@ struct Look {
 Look look(const std::string& folder, const std::vector<std::string>& files);
 
 Graphics::ImagePtr picture(const std::string& path, const std::string& piece);
-// A piece as a file of its own.
-std::vector<uint8_t> file(const std::string& path, const std::string& piece);
+// A piece as a file of its own. Empty also when it is longer than `most`, and then it isn't unpacked any further.
+std::vector<uint8_t> file(const std::string& path, const std::string& piece, size_t most = SIZE_MAX);
 // The two above keep what they unpacked last, up to 160 MB, for the next piece of the same file. This lets it go.
 void forget();
 

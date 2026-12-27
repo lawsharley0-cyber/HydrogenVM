@@ -814,9 +814,9 @@ static NSArray<HVMPatch *> *patchesOf(const std::vector<M::Patch> &patches) {
     } catch (const std::exception &e) { NSLog(@"HydrogenVM: the museum's search stopped: %s", e.what()); }
     return finds;
 }
-+ (NSData *)fileOfPiece:(NSString *)piece inFileAtPath:(NSString *)path {
++ (NSData *)fileOfPiece:(NSString *)piece inFileAtPath:(NSString *)path most:(NSInteger)most {
     try {
-        const auto bytes = M::file(path.fileSystemRepresentation, piece.UTF8String);
+        const auto bytes = M::file(path.fileSystemRepresentation, piece.UTF8String, most > 0 ? static_cast<size_t>(most) : 0);
         return bytes.empty() ? nil : [NSData dataWithBytes:bytes.data() length:bytes.size()];
     } catch (const std::exception &) { return nil; }
 }

@@ -235,8 +235,10 @@ struct SavesTests {
         check(!isThere(save.picture), "a backup without one leaves none that shows something else")
         try put("picture 3", save.picture)
         try put("scores", save.trophies)
+        try put("{}", save.numberSearch)
         try save.startOver()
         check(!isThere(save.picture) && !isThere(sav) && text(save.trophies) == "scores", "a game that starts over has no picture, and keeps its trophies")
+        check(!isThere(save.numberSearch), "and what was looked for in the old save is forgotten")
     }
 
     // MARK: A save for each player

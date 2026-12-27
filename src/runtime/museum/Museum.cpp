@@ -221,17 +221,18 @@ bool readFrom(const std::string& path, const Piece& piece, Bytes& out) {
     return last.contents->read(piece.at, size_t(piece.size), out);
 }
 
-std::optional<Bytes> bytesOf(const std::string& path, const Piece& piece) {
+std::optional<Bytes> bytesOf(const std::string& path, const Piece& piece, size_t most = SIZE_MAX) {
+    const bool isPacked = piece.how == Piece::How::Entry && piece.a == 8;
     Bytes out;
-    if (piece.size > kMostUnpacked || !readFrom(path, piece, out)) return std::nullopt;
-    if (piece.how == Piece::How::Entry && piece.a == 8) {
+    if (piece.size > kMostUnpacked || (!isPacked && piece.size > most) || !readFrom(path, piece, out)) return std::nullopt;
+    if (isPacked) {
         // Another one may lie there by now, of another size: as much as it unpacks to.
-        for (size_t most = size_t(std::min(piece.b, 64 << 20)) + 64; most <= 128u << 20; most *= 2) {
-            Bytes all(most);
+        for (size_t room = std::min(most, size_t(std::min(piece.b, 64 << 20))) + 64; room <= 128u << 20; room *= 2) {
+            Bytes all(room);
             bool isWhole = false;
-            if (!inflated(out, all, &isWhole)) return std::nullopt;
+            if (!inflated(out, all, &isWhole) || all.size() > most) return std::nullopt;
             if (isWhole) return all;
-            if (all.size() < most) break;   // it ends too soon
+            if (all.size() < room) break;   // it ends too soon
         }
         return std::nullopt;
     }
@@ -425,10 +426,10 @@ ImagePtr picture(const std::string& path, const std::string& text) {
     return image;
 }
 
-std::vector<uint8_t> file(const std::string& path, const std::string& text) {
+std::vector<uint8_t> file(const std::string& path, const std::string& text, size_t most) {
     const auto piece = Piece::read(text);
     if (!piece || piece->how == Piece::How::Pixels) return {};
-    auto data = bytesOf(path, *piece);
+    auto data = bytesOf(path, *piece, most);
     if (!data) return {};
     if (piece->how != Piece::How::Samples) return std::move(*data);
     if (piece->a == int(Samples::PaddedMp3)) { double seconds = 0; return mp3Without(*data, seconds); }

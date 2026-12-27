@@ -29,7 +29,7 @@ extension Finder {
                  })
         }
         return (all, unread)
-    }, file: { HVMFinder.file(of: $1, in: $0.path(percentEncoded: false)) })
+    }, file: { HVMFinder.file(of: $1, in: $0.path(percentEncoded: false), most: $2) })
 }
 
 /// A sound that lies in a game's folder, or inside one of its files.
@@ -37,7 +37,7 @@ struct SoundSource: Sendable {
     let file: URL
     let part: String?
     /// Off the main thread: it may have to be unpacked.
-    func data() -> Data? { part.map { HVMFinder.file(of: $0, in: file.path(percentEncoded: false)) } ?? (try? Data(contentsOf: file)) }
+    func data() -> Data? { part.map { HVMFinder.file(of: $0, in: file.path(percentEncoded: false), most: .max) } ?? (try? Data(contentsOf: file)) }
 }
 
 /// What the museum shows of one game, and what the player changes there.

@@ -234,7 +234,7 @@ struct MuseumTests {
                      find(.sound, "music.bank", "-w@0+1", "boss", "wav", seconds: 90), find(.picture, "pack.zip", "-z8@1+1", "gfx/Bird.png"), find(.picture, "pack.zip", "-z8@2+1", "gfx/bird@2x.png", side: 100),
                      find(.list, "pack.zip", "-z8@3+1", "gfx/bird.json", "json"), find(.picture, "pack.zip", "-z8@4+1", "gfx/my_font.png"),
                      find(.picture, "Data/mainData", "-p1@20+2", "glyphs", "texture", figures: [Figure(name: "letter_b", x: 1, y: 2, width: 30, height: 30)])]
-        let finder = Finder(look: { folder, files in asked.files = files; return (folder == game ? finds : [], 7) }, file: { file, part in
+        let finder = Finder(look: { folder, files in asked.files = files; return (folder == game ? finds : [], 7) }, file: { file, part, _ in
             file.lastPathComponent == "pack.zip" && part == "-z8@3+1" ? Data(#"{"frames": {"wing.png": {"frame": {"x":5,"y":6,"w":7,"h":8}}}}"#.utf8) : nil
         })
         let museum = GameMuseum.look(in: game, with: finder), pictures = museum.all(.picture)
@@ -256,13 +256,24 @@ struct MuseumTests {
         check(one(.picture, "Big").first.map { [$0.width, $0.height] } == [40, 30] && pictures.contains { $0.best.path == "a.ktx" && $0.width == 16 && $0.height == 8 } && pictures.contains { $0.best.path == "a.dds" && $0.width == 24 && $0.height == 12 }, "TGA, KTX and DDS files")
         let mix = museum.picturesToMix
         check(!mix.contains(where: \.isWriting) && !mix.contains { $0.kind == .picture && ["Player walk", "Bird", "Units"].contains($0.title) && $0.canChange && $0.best.part != "-z8@2+1" } && mix.contains { $0.title == "Coin" }, "what can be mixed up: no letters, and no sheets that have figures on them")
+        // One picture in two languages, with letters in one of them only: whichever comes first, both are left alone.
+        for (folder, first, second) in [("early", "de", "en"), ("late", "en", "de")] {
+            try put("\(folder)/\(first).lproj/atlas.png", png(64, 64)); try put("\(folder)/\(second).lproj/atlas.png", png(64, 64)); try put("\(folder)/en.lproj/atlas.fnt", large)
+            try put("\(folder)/de.lproj/plain.png", png(64, 64)); try put("\(folder)/en.lproj/plain.png", png(64, 64))
+        }
+        let spoken = GameMuseum.look(in: game)
+        func all(_ title: String) -> [Exhibit] { spoken.all(.picture).filter { $0.title == title } }
+        check(all("Atlas").count == 2 && all("Atlas").allSatisfy { $0.places.count == 2 && $0.isWriting } && all("Plain").count == 2 && all("Plain").allSatisfy { $0.places.count == 2 && !$0.isWriting }, "a picture is one of letters when it is that in one language")
+        check(!spoken.picturesToMix.contains { $0.title == "Atlas" } && spoken.picturesToMix.filter { $0.title == "Plain" }.count == 2, "and then it isn't mixed up with others")
         // An archive that says a few bytes are thousands of lists: not all of them are read, and none is kept.
-        let many = (0..<3000).map { find(.list, "pack.zip", "-z8@\($0 + 9)+1", "gfx/bird\($0).json", "json") } + [find(.picture, "pack.zip", "-z8@1+1", "gfx/Bird.png")]
+        // The lists in the game's folder take a little of it too.
         let nothing = Data(repeating: 32, count: 1 << 20), full = Data(("{\"meta\": {\"image\": \"bird.png\"}, \"frames\": {" + (0..<4000).map { "\"f\($0)\": {\"frame\": {\"x\":\($0),\"y\":6,\"w\":7,\"h\":8}}" }.joined(separator: ",") + "}}").utf8)
-        for (data, most) in [(nothing, GameMuseum.mostListed >> 20), (full, GameMuseum.mostFigures / 4000)] {
-            let read = Asked()
-            let found = GameMuseum.look(in: game, with: Finder(look: { _, _ in (many, 0) }, file: { _, part in read.files.append(part); return data })).all(.figure).filter { $0.best.path == "pack.zip" }
-            check(read.files.count == most && found.count == (data == full ? 4000 : 0), "read until it is enough: \(read.files.count) of 3000, \(found.count) figures")
+        for (data, most) in [(nothing, (GameMuseum.mostListed >> 20) - 1), (nil, (GameMuseum.mostListed >> 20) - 1), (full, GameMuseum.mostFigures / 4000)] {
+            var many = (0..<3000).map { find(.list, "pack.zip", "-z8@\($0 + 9)+1", "gfx/bird\($0).json", "json") }
+            for i in many.indices { many[i].bytes = data?.count ?? 1 << 20 }
+            let read = Asked(), size = many[0].bytes, all = many + [find(.picture, "pack.zip", "-z8@1+1", "gfx/Bird.png")]
+            let found = GameMuseum.look(in: game, with: Finder(look: { _, _ in (all, 0) }, file: { _, part, most in read.files.append(most == size ? part : "more than it says it has"); return data })).all(.figure).filter { $0.best.path == "pack.zip" }
+            check(read.files.count == most && !read.files.contains("more than it says it has") && found.count == (data == full ? 4000 : 0), "read until it is enough, also when nothing comes of it: \(read.files.count) of 3000, \(found.count) figures")
         }
         var fixed = GameMuseum()
         fixed.exhibits = [.picture: [walk[1]], .sound: [Exhibit(kind: .sound, title: "a", places: [.init(path: "x", part: "b", bytes: 1, isFixed: true)])]]

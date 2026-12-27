@@ -203,7 +203,7 @@ void supercell(const std::string& path, const std::string& file, bool hasRoom, L
                               : p[0] == 6 ? Pixels::GreyAlpha : p[0] == 10 ? Pixels::Grey : Pixels::None;
         const Piece piece{Wrap::Supercell, Piece::How::Pixels, int(pixels), int(w), int(h), (tag.kind == 27 || tag.kind == 28 || tag.kind == 29) ? 8 : 0, tag.at + 5, tag.in.size() - 5};
         const size_t whole = Graphics::sizeOf(piece.bare());
-        sizes.push_back({int(w), int(h)});
+        sizes.emplace_back();   // no figure lies on a texture that can't be shown, so none counts there
         found.emplace_back();
         if (!whole || whole > piece.size || std::min(w, h) < 8 || look.found.size() >= kMost) continue;
         Found one;
@@ -213,6 +213,7 @@ void supercell(const std::string& path, const std::string& file, bool hasRoom, L
         one.bytes = piece.size;
         one.width = int(w); one.height = int(h);
         one.isFixed = true;   // the file would have to be packed anew
+        sizes.back() = {int(w), int(h)};
         found.back() = look.found.size();
         look.found.push_back(std::move(one));
     }

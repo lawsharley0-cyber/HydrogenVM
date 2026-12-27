@@ -45,7 +45,7 @@ final class SaveEditorModel {
 
     func load() async {
         reads += 1
-        let turn = reads, home = save.home, huntFile = huntFile, store = app.modStore
+        let turn = reads, home = save.home, huntFile = save.numberSearch, store = app.modStore
         let (new, kept, places, modded) = await Task.detached(priority: .userInitiated) {
             let kept = SaveHunt.kept(in: huntFile, home: home)
             return (SaveValues.read(home: home), kept, kept?.found(home: home)?.count, store.moddedSave)
@@ -100,15 +100,10 @@ final class SaveEditorModel {
 
     // MARK: A number in files that only the game can read
 
-    /// Kept while the player plays, for each save.
-    private var huntFile: URL {
-        let name = app.recentsID(save).map { $0.isLetter || $0.isNumber || ".-_+".contains($0) ? String($0) : "_" }.joined()
-        return app.keptDir.appending(path: "Number searches/\(name).json", directoryHint: .notDirectory)
-    }
     private func show(_ new: SaveHunt?) { (hunt, places) = (new, new?.found(home: save.home)?.count) }
     private func keep(_ new: SaveHunt?) {
         show(new)
-        let file = huntFile
+        let file = save.numberSearch
         guard let new else { try? FileManager.default.removeItem(at: file); return }
         do { try new.keep(in: file) } catch {
             problem = Problem(title: "The app can't remember this number", text: "Leave this page open, or you have to start over with the search. \(error.localizedDescription)")
@@ -131,13 +126,12 @@ final class SaveEditorModel {
     }
     func change(foundTo number: Int) {
         guard let hunt else { return }
-        let save = save, record = huntFile
+        let save = save, record = save.numberSearch
         write { backUp in
-            try hunt.change(to: number, home: save.home, record: record, backUp: backUp) { files in try PlayerSaves.change(save) { try SaveFileStore.save(files) } }
-        } then: { [self] new in   // the search goes on from here
-            show(new)
+            let new = try hunt.change(to: number, home: save.home, record: record, backUp: backUp) { files in try PlayerSaves.change(save) { try SaveFileStore.save(files) } }
             try? new.keep(in: record)   // it knows both numbers already
-        }
+            return new
+        } then: { [self] new in show(new) }   // the search goes on from here
     }
 }
 

@@ -138,7 +138,11 @@ struct FileModelsTests {
         let all = SaveBackup.all(of: birds)
         check(all.count == 2 && all.contains { $0.name == "Before a restore" }, "a restore keeps what it replaced: \(all.map(\.name))")
         let safety = all.first { $0.name == "Before a restore" }!
+        // A number that was looked for in the save that goes says nothing about the one that comes.
+        try fm.createDirectory(at: birds.numberSearch.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: birds.numberSearch)
         try safety.restore(to: birds)
+        check(!fm.fileExists(atPath: birds.numberSearch.path), "a restore ends the search for a number")
         check(try Data(contentsOf: folder.appendingPathComponent("new.dat")) == Data("changed".utf8), "so a restore can be undone")
         try backup.rename(to: "Level 5", of: birds)
         check(SaveBackup.all(of: birds).contains { $0.name == "Level 5" }, "rename a backup")

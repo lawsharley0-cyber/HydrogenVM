@@ -16,8 +16,12 @@ struct GameSave: Hashable, Sendable {
     /// The achievements and high scores that were reached with this save.
     var trophies: URL { about.appendingPathComponent("trophies.plist") }
 
+    /// "Find it by its number" in the save editor. It is about this save as it is, and goes when another takes its place.
+    var numberSearch: URL { about.appendingPathComponent("number-search.json") }
+
     /// The game begins again. Its trophies stay: they are the player's.
     func startOver() throws {
+        try? FileManager.default.removeItem(at: numberSearch)
         try SaveSnapshotStore.reset(home: home)
         try? FileManager.default.removeItem(at: picture)
     }

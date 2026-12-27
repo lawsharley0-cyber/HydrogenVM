@@ -55,9 +55,9 @@ struct Finder: Sendable {
     }
     /// Looks into files below a folder. `unread`: sounds that are there in a packing that nobody here can read.
     var look: @Sendable (_ folder: URL, _ files: [String]) -> (finds: [Find], unread: Int)
-    /// A part as a file of its own.
-    var file: @Sendable (_ file: URL, _ part: String) -> Data?
-    static let none = Finder(look: { _, _ in ([], 0) }, file: { _, _ in nil })
+    /// A part as a file of its own. nil also for one that is longer than `most`.
+    var file: @Sendable (_ file: URL, _ part: String, _ most: Int) -> Data?
+    static let none = Finder(look: { _, _ in ([], 0) }, file: { _, _, _ in nil })
 }
 
 /// A game's pictures, figures, sounds and songs, found in its folder.
@@ -105,11 +105,11 @@ struct GameMuseum: Sendable {
     /// `finder` looks into the files that are something else, or nothing that its name would tell.
     static func look(in bundle: URL, with finder: Finder = .none) -> GameMuseum {
         var museum = GameMuseum()
-        var files: [(path: String, bytes: Int)] = [], lists: [String] = [], others: [String] = [], letters: Set<String> = []
+        var files: [(path: String, bytes: Int)] = [], lists: [(path: String, bytes: Int)] = [], others: [String] = [], letters: Set<String> = []
         FolderWalk.files(below: bundle, skipping: { ["_CodeSignature", "SC_Info", "META-INF"].contains($0) || ($0 as NSString).lastPathComponent.hasPrefix("._") }) { path, attributes in
             let kind = (path as NSString).pathExtension.lowercased(), bytes = (attributes[.size] as? NSNumber)?.intValue ?? 0
             if pictureKinds.contains(kind) || soundKinds.contains(kind) { files.append((path, bytes)) }
-            else if SpriteSheet.kinds.contains(kind), bytes < 4 << 20 { lists.append(path) }
+            else if SpriteSheet.kinds.contains(kind), bytes < 4 << 20 { lists.append((path, bytes)) }
             else if kind == "fnt" { letters.insert(stem(path)) }
             else if bytes >= 64, !otherKinds.contains(kind) { others.append(path) }
         }
@@ -138,15 +138,12 @@ struct GameMuseum: Sendable {
         }
         // Lists: some lie in the game's folder, others in its archives. A list says which figures lie on a picture beside it.
         // They are read one after the other at the end, when all the pictures are known.
-        var texts: [(path: String, kind: String, file: String, part: String)] = []
-        func text(_ file: String, _ part: String) -> Data? {
-            let url = bundle.appendingPathComponent(file)
-            return part.isEmpty ? try? Data(contentsOf: url, options: .mappedIfSafe) : finder.file(url, part)
-        }
+        var texts: [(path: String, kind: String, file: String, part: String, bytes: Int)] = []
+        func text(_ file: String) -> Data? { try? Data(contentsOf: bundle.appendingPathComponent(file), options: .mappedIfSafe) }
         for list in lists {
-            let kind = (list as NSString).pathExtension.lowercased()
-            let isOther = kind == "dat" && autoreleasepool { text(list, "").map { SpriteSheet.read($0, kind: kind).isEmpty } ?? true }
-            if isOther { others.append(list) } else { texts.append((list, kind, list, "")) }
+            let kind = (list.path as NSString).pathExtension.lowercased()
+            let isOther = kind == "dat" && autoreleasepool { text(list.path).map { SpriteSheet.read($0, kind: kind).isEmpty } ?? true }
+            if isOther { others.append(list.path) } else { texts.append((list.path, kind, list.path, "", list.bytes)) }
         }
         let inside = finder.look(bundle, others.sorted())
         museum.unread = inside.unread
@@ -157,7 +154,7 @@ struct GameMuseum: Sendable {
         for find in inside.finds {
             let logical = find.isEntry ? find.file + "/" + find.name : nil
             if find.kind == .list {
-                if let logical { texts.append((logical, find.type, find.file, find.part)) }
+                if let logical { texts.append((logical, find.type, find.file, find.part, find.bytes)) }
                 continue
             }
             let place = Exhibit.Place(path: find.file, part: find.part.isEmpty ? nil : find.part, bytes: find.bytes, type: find.type.isEmpty ? nil : find.type, isFixed: find.isFixed)
@@ -176,11 +173,13 @@ struct GameMuseum: Sendable {
             let isLetters = isWriting(logical ?? find.name)
             for figure in find.figures { figures.add(place, figure, name, isWriting: isLetters || isWriting(figure.name)) }
         }
-        var bytes = 0, count = 0   // a damaged archive can say that a few bytes are thousands of lists
-        for list in texts where bytes < mostListed && count < mostFigures {
+        // A damaged archive can say that a few bytes are thousands of lists. Each counts with the size that it says it has,
+        // whether it can be read or not, and isn't unpacked beyond that.
+        var bytes = 0, count = 0
+        for list in texts where count < mostFigures && list.bytes <= mostListed - bytes {
+            bytes += list.bytes
             autoreleasepool {
-                guard let data = text(list.file, list.part) else { return }
-                bytes += data.count
+                guard let data = list.part.isEmpty ? text(list.file) : finder.file(bundle.appendingPathComponent(list.file), list.part, list.bytes) else { return }
                 for sheet in SpriteSheet.read(data, kind: list.kind) {
                     guard let picture = Self.picture(of: sheet, list: list.path, among: sheets) else { continue }
                     let isLetters = isWriting(picture.path)
@@ -267,6 +266,8 @@ struct GameMuseum: Sendable {
             let isBetter = (area, place.bytes, old.best.path) > (oldArea, old.best.bytes, place.path)
             old.places.insert(place, at: isBetter ? 0 : old.places.count)
             if isBetter { (old.width, old.height, old.seconds) = (width, height, seconds) }
+            // Whoever changes it changes all of its places, and letters are left alone even when they are in one language's only.
+            old.isWriting = old.isWriting || isWriting
             byKey[key] = old
         }
         func exhibits(_ kind: Exhibit.Kind) -> [Exhibit] {

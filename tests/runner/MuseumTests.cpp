@@ -446,6 +446,8 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const Found *first = named(look, "art/one.png"), *second = named(look, "art/two.png"), *jump = named(look, "jump.wav"), *song = named(look, "song.mp3"), *plist = named(look, "art/one.plist");
         check(look.found.size() == 5 && first && second && jump && song && song->type == "mp3" && plist && plist->kind == Found::Kind::List && Museum::file(folder.at(*plist), plist->piece) == sheet,
               "an archive of the game's: its pictures, sounds and lists of figures");
+        const auto within = [&](const Found* f, size_t size) { return f && Museum::file(folder.at(*f), f->piece, size).size() == size && Museum::file(folder.at(*f), f->piece, size - 1).empty() && Museum::file(folder.at(*f), f->piece, 0).empty(); };
+        check(within(plist, sheet.size()) && within(jump, tone.size()) && within(song, mp3(20).size()), "and nothing that is longer than what there is room for, packed or not");
         check(song && shorter(*song), "a shorter song, with nothing of the old one behind it");
         const Graphics::Image flat = [] { Graphics::Image p; p.width = 32; p.height = 16; p.opaque = true; for (int i = 0; i < 512; ++i) for (const int v : {9, 200, 90, 255}) p.rgba.push_back(uint8_t(v)); return p; }();
         check(swaps(first, one, flat) && swaps(second, one, flat) && swapsSound(jump, 9000, quiet, 3000), "each can be changed");
@@ -866,6 +868,28 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
             const auto& on = look.found.at(0).figures;
             check(on.size() == 100000 && on[0].name == "many_1" && on[59999].name == "many_60000" && on[60000].name == "hero_1" && on[99999].name == "hero_40000", "a hundred thousand figures and no more, each with its name");
             check(look.found.size() == 2 && look.found[1].file == "more_tex.sc" && look.found[1].figures.empty(), "the next file's textures are found all the same");
+        }
+        // Figures on a texture that isn't there take no room from those that are.
+        {
+            Bytes texture;
+            texture.push_back(1); put(texture, 5); texture.push_back(10); put(texture, 512, 2); put(texture, 512, 2);
+            texture.push_back(1); put(texture, 5 + 64 * 64); texture.push_back(10); put(texture, 64, 2); put(texture, 64, 2); texture.resize(texture.size() + 64 * 64, 0x7F); put(texture, 0, 5);
+            const auto at = [](int i) { const int x = i % 400, y = i / 400; return Corners{{0, 0, x, y}, {160, 0, x + 8, y}, {160, 160, x + 8, y + 8}, {0, 160, x, y + 8}}; };
+            std::vector<Corners> gone;
+            for (int i = 0; i < 60000; ++i) gone.push_back(at(i));
+            Bytes own = shape(3, {upright});
+            own[4 + 5] = 1;   // which texture it lies on: the second one
+            Bytes sheet(17);
+            put(sheet, 1, 2); put(sheet, 10, 2); sheet.push_back(4); text(sheet, "hero");
+            tag(sheet, 2, shape(1, gone));
+            for (auto& corners : gone) for (auto& c : corners) c[3] += 150;
+            tag(sheet, 2, shape(2, gone)); tag(sheet, 2, own); tag(sheet, 3, clip(10, {3}, false)); put(sheet, 0, 5);
+            Bytes both(sheet.begin(), sheet.end() - 5); add(both, texture);
+            folder.write("half_tex.sc", texture); folder.write("half.sc", sheet); folder.write("one.sc", both);
+            for (const char* name : {"half_tex.sc", "one.sc"}) {
+                const auto look = Museum::look(folder.path, {name});
+                check(look.found.size() == 1 && look.found[0].width == 64 && look.found[0].figures.size() == 1 && look.found[0].figures[0].name == "hero", "a hundred thousand figures on a texture that isn't there take no room from the one that has its own");
+            }
         }
         // Very many names for one that shows very much: over in a moment.
         {
