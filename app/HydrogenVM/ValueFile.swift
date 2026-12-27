@@ -30,6 +30,13 @@ struct ValueFile: Sendable {
             guard short.contains("e"), number.isFinite else { return short }
             return abs(number) >= 1 ? String(format: "%.1f", number) : String(format: "%.17f", number).replacing(/0+$/, with: "")
         }
+        /// Whether this, read from a file, is what was to be written there: 5 and 5.0 are the same number.
+        @inline(never)
+        fileprivate func isRead(as wanted: Value) -> Bool {
+            if self == wanted { return true }
+            guard let number, let other = wanted.number else { return false }
+            return number == other
+        }
         /// The same kind as this one: a whole number stays whole.
         fileprivate func like(_ new: Value) -> Value? {
             switch (self, new) {
@@ -116,10 +123,17 @@ struct ValueFile: Sendable {
         // Read again. It has to be the same but for what was asked for.
         guard let after = ValueFile(new, type: type), after.entries.count == entries.count else { throw Failure.cannotChange }
         for (old, now) in zip(entries, after.entries) {
-            let wanted = if case .value(let value)? = places[old.place] { value } else { old.value }
-            guard now.value == wanted || (now.value.number != nil && now.value.number == wanted.number) else { throw Failure.cannotChange }
+            guard now.value.isRead(as: wanted(old, places)) else { throw Failure.cannotChange }
         }
         return new
+    }
+
+    // This and `isRead` are functions of their own, and stay so: with their lines in the loop above, the compiler of Xcode 26.6
+    // (Swift 6.3.3) crashes in its "CopyPropagation" when it builds the app for an iPhone.
+    @inline(never)
+    private func wanted(_ old: Entry, _ places: [Place: New]) -> Value {
+        if case .value(let value)? = places[old.place] { return value }
+        return old.value
     }
 
     private func changing(_ places: [Place: New]) throws -> Data {
