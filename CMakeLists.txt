@@ -168,6 +168,8 @@ add_executable(hvm_clash_tests tests/runner/ClashOfflineTests.cpp)
 target_link_libraries(hvm_clash_tests PRIVATE hvm_core)
 add_executable(hvm_clash_state_tests tests/runner/ClashStateTests.cpp)
 target_link_libraries(hvm_clash_state_tests PRIVATE hvm_core)
+add_executable(hvm_village_tests tests/runner/VillageOfflineTests.cpp)
+target_link_libraries(hvm_village_tests PRIVATE hvm_core)
 
 add_executable(hvm_machodump tests/runner/MachODump.cpp)
 target_link_libraries(hvm_machodump PRIVATE hvm_core)

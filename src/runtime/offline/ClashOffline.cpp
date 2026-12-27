@@ -1,47 +1,21 @@
 #include "ClashOffline.hpp"
 #include "ClashState.hpp"
 #include "ClashCsv.hpp"
+#include "LocalLink.hpp"
 #include "runtime/Process.hpp"
-#include "runtime/libc/HostCrypto.hpp"
-#include <arpa/inet.h>
-#include <sys/socket.h>
-#include <sys/file.h>
-#include <poll.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <atomic>
 #include <algorithm>
 #include <array>
 #include <ctime>
-#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <random>
 #include <stdexcept>
-#include <thread>
 #include <zlib.h>
 
 namespace Hydrogen::Runtime::Offline {
 namespace {
-constexpr size_t limit=1<<20;
-constexpr char key[]="fhsd6f86f67rt8fw78fw789we78r9789wer6renonce";
-struct Cipher {
-    HostCrypto::Cryptor* handle=nullptr;
-    Cipher() {
-        if(HostCrypto::create(HostCrypto::kEncrypt,HostCrypto::kRC4,0,
-            reinterpret_cast<const uint8_t*>(key),sizeof(key)-1,nullptr,&handle)!=0)throw std::runtime_error("Offline Clash: host RC4 unavailable");
-        try {apply(Bytes(key,key+sizeof(key)-1));}
-        catch(...) {HostCrypto::release(handle);handle=nullptr;throw;}
-    }
-    ~Cipher(){HostCrypto::release(handle);}
-    Bytes apply(const Bytes& input) {
-        Bytes out(input.size()+32);size_t moved=0;
-        if(HostCrypto::update(handle,input.data(),input.size(),out.data(),out.size(),&moved)!=0 || moved!=input.size())throw std::runtime_error("Offline Clash: cipher stream failed");
-        out.resize(moved);return out;
-    }
-};
 struct Reader {
     const Bytes& bytes;size_t pos=0;
     uint8_t byte(){if(pos>=bytes.size())throw std::runtime_error("Offline Clash: truncated message");return bytes[pos++];}
@@ -69,7 +43,8 @@ Bytes loginReply(const ClashProfile& p) {
     for(auto n:{1,0,0})clashVint(w,n);clashString(w,"");
     clashString(w,std::to_string(std::time(nullptr)));clashString(w,std::to_string(p.created));clashVint(w,0);return w;
 }
-void save(const std::filesystem::path& path,const ClashProfile& p) {
+constexpr size_t limit=1<<20;
+void save(const LocalSave& file,const ClashProfile& p) {
     auto value=Plist::Value::makeDict();
     value->set("format",Plist::Value::makeInt(4));value->set("token",Plist::Value::makeString(p.token));
     value->set("created",Plist::Value::makeInt(p.created));value->set("npcWins",Plist::Value::makeInt(p.npcWins));value->set("npcLosses",Plist::Value::makeInt(p.npcLosses));
@@ -88,16 +63,10 @@ void save(const std::filesystem::path& path,const ClashProfile& p) {
     value->set("pendingRewardKind",Plist::Value::makeInt(p.pendingRewardKind));
     value->set("rewardSerial",Plist::Value::makeInt(p.rewardSerial));
     value->set("clientExecutableSHA256",Plist::Value::makeString("3519d7954cb3dc16b9d7746cc5dbd2521d0209eea2bbc163f6ab7cdfa5e52397"));
-    auto text=Plist::toXml(*value);std::filesystem::create_directories(path.parent_path());
-    auto temp=path.string()+".tmp";int fd=::open(temp.c_str(),O_WRONLY|O_CREAT|O_EXCL,0600);
-    if(fd<0)throw std::runtime_error("Offline Clash: cannot create atomic save");
-    size_t at=0;bool ok=true;
-    while(at<text.size()){auto n=::write(fd,text.data()+at,text.size()-at);if(n<0 && errno==EINTR)continue;if(n<=0){ok=false;break;}at+=size_t(n);}
-    if(::fsync(fd)!=0)ok=false;if(::close(fd)!=0)ok=false;
-    if(!ok || ::rename(temp.c_str(),path.c_str())!=0){::unlink(temp.c_str());throw std::runtime_error("Offline Clash: atomic save failed");}
+    file.write(Plist::toXml(*value));
 }
-ClashProfile load(const std::filesystem::path& path) {
-    ClashProfile p;
+ClashProfile load(const LocalSave& file) {
+    ClashProfile p;const auto& path=file.path();
     if(std::filesystem::exists(path)) {
         if(std::filesystem::file_size(path)>3*limit)throw std::runtime_error("Offline Clash: oversized save");
         auto value=Plist::parseFile(path.string());
@@ -154,10 +123,10 @@ ClashProfile load(const std::filesystem::path& path) {
                     throw std::runtime_error("Offline Clash: reward journal has no complete source chest");
             }
         }
-        if(format<4)save(path,p);
+        if(format<4)save(file,p);
     } else {
         std::random_device random;constexpr char hex[]="0123456789abcdef";
-        for(int i=0;i<48;++i)p.token+=hex[random()&15];p.created=int32_t(std::time(nullptr));save(path,p);
+        for(int i=0;i<48;++i)p.token+=hex[random()&15];p.created=int32_t(std::time(nullptr));save(file,p);
     }
     return p;
 }
@@ -169,10 +138,10 @@ Bytes compressed(const Bytes& data) {
 }
 }
 struct ClashOffline::Impl {
-    Process& process;ClashFixtures fixtures;std::filesystem::path path;ClashProfile profile;
+    Process& process;ClashFixtures fixtures;LocalSave file;ClashProfile profile;
     std::unique_ptr<ClashCsvEngine> csvEngine;
-    std::mutex mutex,connectionMutex;std::atomic<bool> stopping{false};int active=-1;
-    int listener=-1,lockFile=-1;uint16_t boundPort=0;std::thread worker;bool rewardForPlayer=false;
+    std::mutex mutex;
+    std::unique_ptr<LocalServer> server;bool rewardForPlayer=false;
     uint32_t rewardAvatar=0,pendingBattleAvatar=0,scratch=0,stream=0;CPU::Cpu snapshotCpu;
     uint32_t endingBattle=0;
     bool pendingArenaBattle=false;
@@ -188,44 +157,25 @@ struct ClashOffline::Impl {
     uint32_t observedRewardCommand=0;
     bool pendingRewardApplied=false;
     std::chrono::steady_clock::time_point lastSnapshot{};
-    // Asked before each use: the game can put a link to another game's folder there while it runs.
-    void ownFolder() const {
-        const std::string file=path.string();
-        if(!process.makeFolder(path.parent_path().string()))throw std::runtime_error("Offline Clash: no folder for the save");
-        for(const char* end:{"",".tmp",".lock"})if(process.fenced(file+end)!=file+end)throw std::runtime_error("Offline Clash: the save is a link to another folder");
-    }
-    void save(const std::filesystem::path& to,const ClashProfile& p) const {ownFolder();Offline::save(to,p);}
     explicit Impl(Process& p):process(p),fixtures(p.config().bundlePath),
-        path(std::filesystem::path(p.config().homePath)/"Library/Application Support/HydrogenVM/ClashOffline.plist") {
-        struct Setup {
-            Impl& self;bool ready=false;
-            ~Setup(){if(!ready){if(self.listener>=0)::close(self.listener);if(self.lockFile>=0)::close(self.lockFile);}}
-        } setup{*this};
-        ownFolder();
-        lockFile=::open((path.string()+".lock").c_str(),O_RDWR|O_CREAT,0600);
-        if(lockFile<0 || ::flock(lockFile,LOCK_EX|LOCK_NB)!=0){if(lockFile>=0)::close(lockFile);lockFile=-1;throw std::runtime_error("Offline Clash: another session owns this save");}
-        // The exclusive lock makes an interrupted same-directory temporary ours
-        // to remove. The previous committed save is never replaced on failure.
-        ::unlink((path.string()+".tmp").c_str());
-        profile=load(path);
+        file(p,"ClashOffline.plist") {
+        profile=load(file);
         process.logf(LogLevel::Info,"Offline Clash: loaded saved progress wins=%d losses=%d",profile.npcWins,profile.npcLosses);
         if(!profile.nativeAvatar.empty()) {
             const auto native=inspectClashAvatar(profile.nativeAvatar);
             if(profile.trophies!=native.trophies || profile.arenaLevel!=native.arena) {
                 auto next=profile;next.trophies=native.trophies;next.arenaLevel=native.arena;
-                save(path,next);profile=std::move(next);
+                save(file,next);profile=std::move(next);
                 process.log(LogLevel::Info,"Offline Clash: reconciled metadata with the saved native score/arena");
             }
         }
         if(profile.pendingReward.empty() && !profile.nativeAvatar.empty()) {
             const auto corrected=withClashBattleProgress(profile.nativeAvatar,profile.chestCycleIndex);
             if(corrected!=profile.nativeAvatar) {
-                auto next=profile;next.nativeAvatar=corrected;save(path,next);profile=std::move(next);
+                auto next=profile;next.nativeAvatar=corrected;save(file,next);profile=std::move(next);
                 process.log(LogLevel::Info,"Offline Clash: reconciled native chest index with earned cycle; no historical crowns inferred");
             }
         }
-        // Confirm crypto availability before starting any guest connection.
-        Cipher check;
         const auto resDir = std::filesystem::path(p.config().bundlePath) / "res";
         if (std::filesystem::exists(resDir / "csv_logic/treasure_chests.csv")) {
             csvEngine = std::make_unique<ClashCsvEngine>(resDir);
@@ -233,17 +183,9 @@ struct ClashOffline::Impl {
             // banking its reward when no battle log was generated. Complete
             // that one outstanding transaction using the bundled chest order.
             if(profile.npcWins==profile.lastRewardedWin+1) {
-                auto next=profile;bankNpcChest(next);save(path,next);profile=std::move(next);
+                auto next=profile;bankNpcChest(next);save(file,next);profile=std::move(next);
             }
         }
-        listener=::socket(AF_INET,SOCK_STREAM,0);if(listener<0)throw std::runtime_error("Offline Clash: socket creation failed");
-        sockaddr_in address{};address.sin_family=AF_INET;address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-#if defined(__APPLE__)
-        address.sin_len=sizeof address;
-#endif
-        socklen_t length=sizeof address;
-        if(::bind(listener,reinterpret_cast<sockaddr*>(&address),length)!=0 || ::listen(listener,1)!=0 || ::getsockname(listener,reinterpret_cast<sockaddr*>(&address),&length)!=0){::close(listener);listener=-1;throw std::runtime_error("Offline Clash: localhost listener failed");}
-        boundPort=ntohs(address.sin_port);
         process.engine().observeEntry(0x1499c,[this](uint32_t,const CPU::Cpu& cpu){
             std::lock_guard lock(mutex);endingBattle=cpu.r[0];
         });
@@ -281,7 +223,7 @@ struct ClashOffline::Impl {
             if(rewardAvatar && process.image().entry) {
                 next.nativeAvatar=encodeNative(0,rewardAvatar).first;
             }
-            save(path,next);profile=next;process.logf(LogLevel::Info,"Offline Clash: native win and chest reward committed (trophies=%d, arena=%d)",next.trophies,next.arenaLevel);
+            save(file,next);profile=next;process.logf(LogLevel::Info,"Offline Clash: native win and chest reward committed (trophies=%d, arena=%d)",next.trophies,next.arenaLevel);
         });
         process.engine().observeEntry(0x1932c,[this](uint32_t,const CPU::Cpu& cpu){
             std::lock_guard lock(mutex);
@@ -330,11 +272,10 @@ struct ClashOffline::Impl {
             observedRewardCommand=0;
         });
         process.log(LogLevel::Info,"Offline Clash: phone-local first-NPC service started; earned rewards/chests remain experimental");
-        worker=std::thread([this]{serve();});
-        setup.ready=true;
+        server=std::make_unique<LocalServer>(process,"Offline Clash",[this](LocalServer::Link& link){session(link);});
     }
-    ~Impl(){stop();if(lockFile>=0)::close(lockFile);}
-    void stop(){if(stopping.exchange(true))return;::shutdown(listener,SHUT_RDWR);{std::lock_guard lock(connectionMutex);if(active>=0)::shutdown(active,SHUT_RDWR);}if(worker.joinable())worker.join();if(listener>=0)::close(listener);listener=-1;}
+    ~Impl(){stop();}
+    void stop(){if(server)server->stop();}
     ClashProfile snapshot(){std::lock_guard lock(mutex);return profile;}
     void bankNpcChest(ClashProfile& next) {
         if(!csvEngine || next.npcWins==next.lastRewardedWin)return;
@@ -374,7 +315,7 @@ struct ClashOffline::Impl {
         // On a real client the post-setter continuation commits the updated
         // native avatar and counters/reward together. Saving just the counters
         // here could leave an older avatar after interruption.
-        if(!process.image().entry && (!wins || next.lastRewardedWin==next.npcWins))save(path,next);
+        if(!process.image().entry && (!wins || next.lastRewardedWin==next.npcWins))save(file,next);
         pendingArenaBattle=profile.npcWins>=7;
         profile=next;pendingBattleAvatar=avatar;
         process.logf(LogLevel::Info,"Offline Clash: native NPC %s observed (%d, trophies=%d, arena=%d)%s",
@@ -419,7 +360,7 @@ struct ClashOffline::Impl {
             if(crowns<0 || crowns>3)throw std::runtime_error("Offline Clash: invalid native arena crowns");
         }
         next.nativeAvatar=withClashBattleProgress(next.nativeAvatar,next.chestCycleIndex,crowns);
-        save(path,next);profile=std::move(next);pendingBattleAvatar=0;
+        save(file,next);profile=std::move(next);pendingBattleAvatar=0;
         if(pendingArenaBattle)process.logf(LogLevel::Info,"Offline Clash: %d actual native arena crowns committed for home transfer",crowns);
         pendingArenaBattle=false;endingBattle=0;
         process.log(LogLevel::Info,"Offline Clash: native battle avatar and earned progress committed together");
@@ -485,7 +426,7 @@ struct ClashOffline::Impl {
                 if(next.rewardSerial>=1000000)throw std::runtime_error("Offline Clash: reward serial exhausted");
                 ++next.rewardSerial;next.pendingReward=encodeNativeReward(home,chest,0,kind);
                 next.pendingRewardSlot=-1;next.pendingRewardKind=kind;pendingRewardApplied=false;
-                save(path,next);profile=std::move(next);requestedChestId=-1;
+                save(file,next);profile=std::move(next);requestedChestId=-1;
                 process.logf(LogLevel::Info,"Offline Clash: native %s-chest reward journaled before delivery",kind==2?"free":"crown");
             }
             if(requestedChestId>=0 && profile.pendingReward.empty() && !profile.nativeHome.empty() && process.image().entry) {
@@ -508,7 +449,7 @@ struct ClashOffline::Impl {
                         next.nativeAvatar=Bytes(checkpoint.begin()+offset,checkpoint.end()-1);
                     }
                     ++next.rewardSerial;next.pendingReward=encodeNativeReward(home,chest,requestedChestId);next.pendingRewardSlot=i;next.pendingRewardKind=1;
-                    save(path,next);profile=std::move(next);requestedChestId=-1;requestedPaidClaim=false;
+                    save(file,next);profile=std::move(next);requestedChestId=-1;requestedPaidClaim=false;
                     process.log(LogLevel::Info,"Offline Clash: native chest reward journaled before delivery");break;
                 }
             }
@@ -540,49 +481,17 @@ struct ClashOffline::Impl {
             process.log(LogLevel::Info,"Offline Clash: native chest collection completed; checkpoint committed");
         }
         next.nativeAvatar=withClashBattleProgress(Bytes(bytes.begin()+offset,bytes.end()-1),next.chestCycleIndex);next.chests=view.chests;
-        save(path,next);profile=next;
+        save(file,next);profile=next;
     }
-    bool transfer(int fd,uint8_t* data,size_t size,bool write) {
-        size_t at=0;
-        while(at<size && !stopping) {
-            pollfd wait{fd,short(write?POLLOUT:POLLIN),0};const int ready=::poll(&wait,1,100);
-            if(ready<0 && errno==EINTR)continue;if(ready<0)return false;if(!ready)continue;
-#if defined(__APPLE__)
-            constexpr int flags=0;
-#else
-            constexpr int flags=MSG_NOSIGNAL;
-#endif
-            ssize_t n=write ? ::send(fd,data+at,size-at,flags) : ::recv(fd,data+at,size-at,0);
-            if(n<0 && (errno==EINTR || errno==EAGAIN || errno==EWOULDBLOCK))continue;
-            if(n<=0) {
-                process.logf(LogLevel::Info, "Offline Clash transfer %s n=%zd errno=%d at=%zu size=%zu", write?"write":"read", n, errno, at, size);
-                return false;
-            }
-            at+=size_t(n);
-        }
-        return at==size;
-    }
-    void session(int fd) {
-        Cipher incoming,outgoing;bool loggedIn=false;int32_t deliveredReward=-1;
-        auto send=[&](uint16_t kind,uint16_t version,const Bytes& body) {
-            auto encrypted=outgoing.apply(body);Bytes packet{uint8_t(kind>>8),uint8_t(kind),uint8_t(body.size()>>16),uint8_t(body.size()>>8),uint8_t(body.size()),uint8_t(version>>8),uint8_t(version)};
-            packet.insert(packet.end(),encrypted.begin(),encrypted.end());if(!transfer(fd,packet.data(),packet.size(),true))throw std::runtime_error("Offline Clash: disconnected while sending");
-        };
+    void session(LocalServer::Link& link) {
+        bool loggedIn=false;int32_t deliveredReward=-1;
+        auto send=[&](uint16_t kind,uint16_t version,const Bytes& body){link.send(kind,version,body);};
         auto sendHome=[&](const ClashProfile& state) {
             {std::lock_guard lock(mutex);deliveredHomeEpoch=state.homeSavedAt;awaitingHomeDecode=true;deliveredHome=0;homeClockLogic=0;battleSectorPending=false;}
             send(24101,0,fixtures.home(state));
         };
-        process.logf(LogLevel::Info, "Offline Clash session started fd=%d", fd);
-        while(!stopping) {
-            std::array<uint8_t,7> header{};
-            if(!transfer(fd,header.data(),header.size(),false)) {
-                process.log(LogLevel::Info, "Offline Clash transfer failed reading header");
-                return;
-            }
-            const uint16_t kind=uint16_t(header[0])<<8|header[1];const size_t size=size_t(header[2])<<16|size_t(header[3])<<8|header[4];
-            process.logf(LogLevel::Info, "Offline Clash received packet kind=%d size=%zu", kind, size);
-            if(size>limit)throw std::runtime_error("Offline Clash: oversized packet");
-            Bytes body(size);if(size && !transfer(fd,body.data(),size,false))return;body=incoming.apply(body);Reader r{body};
+        while(const auto message=link.receive()) {
+            const uint16_t kind=message->kind;const Bytes& body=message->body;Reader r{body};
             if(kind==10101) {
                 const int32_t high=r.integer(),low=r.integer();auto token=r.string();
                 if(r.v()!=2 || r.v()!=0 || r.v()!=1306)throw std::runtime_error("Offline Clash: unsupported wire version");
@@ -668,7 +577,7 @@ struct ClashOffline::Impl {
                                 if(cost)next.nativeAvatar=withClashMatchCost(next.nativeAvatar,cost);
                                 // Validate and encode the actual sector before committing the cost.
                                 sector=compressed(pvpMatch.sector(next));
-                                if(cost){save(path,next);profile=std::move(next);}
+                                if(cost){save(file,next);profile=std::move(next);}
                                 battleSectorPending=true;
                                 process.logf(LogLevel::Info,"Offline Clash: arena entry committed (cost=%d gold); abandoned matches retain their cost",cost);
                             }
@@ -710,23 +619,9 @@ struct ClashOffline::Impl {
             }
         }
     }
-    void serve() noexcept {
-        process.logf(LogLevel::Info, "Offline Clash listener running on port %d", boundPort);
-        while(!stopping) {
-            pollfd wait{listener,POLLIN,0};if(::poll(&wait,1,100)<=0)continue;
-            int fd=::accept(listener,nullptr,nullptr);if(fd<0)continue;
-            process.logf(LogLevel::Info, "Offline Clash accepted connection fd=%d", fd);
-#if defined(__APPLE__)
-            int enabled=1;if(::setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&enabled,sizeof enabled)!=0){::close(fd);continue;}
-#endif
-            {std::lock_guard lock(connectionMutex);active=fd;}
-            try{session(fd);}catch(const std::exception& error){if(!stopping)process.log(LogLevel::Error,error.what());}
-            {std::lock_guard lock(connectionMutex);active=-1;::close(fd);}
-        }
-    }
 };
 ClashOffline::ClashOffline(Process& p):impl_(std::make_unique<Impl>(p)){}
 ClashOffline::~ClashOffline()=default;
-uint16_t ClashOffline::port()const{return impl_->boundPort;}
+uint16_t ClashOffline::port()const{return impl_->server->port();}
 void ClashOffline::stop(){impl_->stop();}
 }
