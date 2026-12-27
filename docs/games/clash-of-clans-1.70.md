@@ -1,68 +1,9 @@
-# Clash of Clans 1.70: a private village
+# Clash of Clans 1.70 — Linux bench, 13 November 2026
 
-Playable on the Linux bench since 27 December 2026, without the internet. Supercell's server for this version is long gone.
-The app has a small one of its own (`src/runtime/offline/VillageOffline.*`), which runs inside the app and starts by itself
-with this game. Nothing has to be switched on, and "Allow internet" stays off.
+Blocked: the game needs Supercell's 2012 game server. A shared Security.framework
+fix is included so this and other apps get past `SecCertificateCreateWithData`.
 
-What follows it, from 13 November, is how the game got as far as its title picture.
-
-## How it works
-
-The village lives in the game. Building, training, fighting, loot, trophies and the campaign are all worked out by the
-program on the phone; the server of 2012 did the same sums again to catch cheats, and kept the result. So the service only
-has to keep the village and hand it back:
-
-- **It reads the village from the game.** When the player did something, and once more when they leave for a battle, the
-  service has the game write its village down in its own words: `LogicGameMode::saveToJSON` for the buildings and
-  `LogicClientAvatar::encode` for the player. No rule of the game is written a second time, so none can be wrong.
-- **It answers on the game's own connection.** `LocalLink.*` holds what this game and Clash Royale have in common: a port on
-  this device that nothing outside can reach, the packets, and a save that is replaced in one step.
-- **Time goes on.** The save has the time up to which the village has lived. The game gets the seconds since then and works
-  out what was built and mined. In fast forward a village is never saved in the future.
-- **It knows its game by the code** (SHA-256 of the section `__text`). Another version isn't touched, since the addresses
-  are those of 1.70. This version still has the names of all its functions, so each address can be checked against its name.
-
-The save is `Library/Application Support/HydrogenVM/ClashOfClans.plist` in the game's folder, so it is in every backup. One
-that can't be read stops the game with a message and stays as it is: no new village takes its place.
-
-## Who you fight
-
-- **The goblins' campaign** with all of its fifty villages, as it was.
-- **"Find a Match"** brings somebody else's village, but there is nobody else. It is one of the eight that came with the
-  game, one for each town hall, at times mirrored, with a name of our own ("Foxglove", "Old Oak") and loot that fits into its
-  storages. It costs the gold that it did, and has the "Next" button. Trophies are the game's own sum.
-- **Nobody attacks the player**, since nobody is there.
-
-## What stays empty
-
-Clans, chat, the lists of the best players, and friends. These need other people, and the service doesn't make them up: the
-pages open without an entry. Gems can't be bought, and there are no more of them than the game itself gives away.
-
-## Checked on the bench
-
-Played by hand, with the picture on the screen (`--input-file`, `--frame-file`):
-
-- the tutorial from its first word to its end, with the goblins' attack and a name of the player's choice
-- buildings, an upgrade of the town hall, resources, training; the same second at which a building is ready, before and
-  after a restart
-- twenty barbarians in training, the game closed, and an hour later (the save's time set back) they stood at the camp, and
-  the mines had filled up
-- two goblin villages with three stars, and what they had, back home and after a restart
-- "Find a Match" at town halls 2 and 8, "Next", the price, a battle with five kinds of troops, the way home
-- the largest village that the game has: about 9 ms for each time it is written down, at most every few seconds
-- the app in the background and back; a lost connection, "Try again", and nothing is missing
-
-`build/hvm_village_tests` has 40 checks without the game: small functions stand at the addresses of those that write a
-village down. `build/hvm_clash_tests` does the same for Clash Royale, which uses the same connection now.
-
-Not checked: an iPhone, and a village played over weeks.
-
-## Before that: 13 November 2026
-
-At that time the game was recorded as blocked, since it needs Supercell's 2012 game server. A shared Security.framework
-fix got this and other apps past `SecCertificateCreateWithData`.
-
-### IPA
+## IPA
 
 - Source: [Legacy Store app 529479190](https://legacystore.app/app/529479190),
   version 1.70, the 29.8 MB copy not marked Encrypted:
@@ -75,7 +16,7 @@ fix got this and other apps past `SecCertificateCreateWithData`.
 No existing PR or branch already covered this IPA. Work is on current main
 (`6917fc2`, including #445) in `codex/clash-of-clans-compat`.
 
-### First launch (unfixed main)
+## First launch (unfixed main)
 
 ```sh
 H=$(mktemp -d)
@@ -101,7 +42,7 @@ valid DER; the nil is a HydrogenVM bug, not a game bug. The game next calls
 `SecTrustCopyPublicKey`, `SecKeyGetBlockSize` and `SecKeyEncrypt` with
 `kSecPaddingNone`.
 
-### Fix
+## Fix
 
 `SecCertificateCreateWithData` parses a DER X.509 certificate and returns a
 real CF object (host Security.framework on Apple, OpenSSL on Linux). The rest of
@@ -120,7 +61,7 @@ from the emulator); a too-short raw-RSA buffer returns `errSecParam` (−50). Th
 test failed on unfixed main (`cert=0`, policy stub `−4`) and passes after the
 fix.
 
-### After the fix (60 s, fresh home, no `--internet`)
+## After the fix (60 s, fresh home, no `--internet`)
 
 The game no longer crashes. It presents the title art (barbarian, archer,
 Clash shield) and a "Connection error / Unable to connect with the server /
@@ -144,7 +85,7 @@ a 2012 client is not expected to complete login on today's protocol either.
 `--internet` is off by default and was not left on.
 
 
-### Recheck: existing Clash sandbox on main (#414, #391)
+## Recheck: existing Clash sandbox on main (#414, #391)
 
 Before leaving the blocked verdict, main was searched for a local server the
 1.70 client could be pointed at (`clash`, `9339`, `Titan`, `forge`, `sandbox`,
@@ -171,9 +112,9 @@ Before leaving the blocked verdict, main was searched for a local server the
 - The TLS bridge (#429) applies only to guest TCP port 443. Clash of Clans
   1.70 talks Titan TCP to port 9339.
 
-The blocked verdict stood until the service above was written.
+The blocked verdict stands.
 
-### Gates (Linux bench, this branch)
+## Gates (Linux bench, this branch)
 
 | Gate | Result |
 |---|---|
@@ -186,7 +127,7 @@ The blocked verdict stood until the service above was written.
 
 No baseline was weakened. Required CI on this commit has not been reported green.
 
-### Phone-only / not checked
+## Phone-only / not checked
 
 - No iPhone run. The Security path uses Security.framework on Apple (already
   linked) and should behave the same, but that is unconfirmed on device.

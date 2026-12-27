@@ -17,7 +17,6 @@ struct WhatsNew: Identifiable, Equatable {
             Item(icon: "shuffle", title: "Remix with everything", text: "Mix up the pictures as well as the sounds, or bring in those of your other games: one you choose, or a surprise."),
             Item(icon: "pencil.and.list.clipboard", title: "Save editor", text: "Coins, lives and levels by name: tap one, and choose what it should be. Can\u{2019}t find it? Tell the app the number you see, play on a little, and tell it again. Your save is backed up first."),
             Item(icon: "slider.horizontal.below.rectangle", title: "Game tweaks", text: "Stronger weapons, longer shields, or all of it mixed up, in games that keep these numbers in files that can be read. It is a mod, so you can switch it off."),
-            Item(icon: "flag.fill", title: "Clash of Clans is back", text: "Version 1.70 needed a server that is long gone. Now the app keeps your village: build, train, beat the goblins, and look for a match. You fight the villages that came with the game, since nobody else is there."),
         ]),
         WhatsNew(id: "2026-12-29", date: "Christmas 2026, part five", items: [
             Item(icon: "memorychip", title: "More room for games", text: "A game that you closed gives all its memory back now. Before, the third or fourth game of an evening could stop for no reason, and \u{201C}Change a number\u{201D} most of all."),

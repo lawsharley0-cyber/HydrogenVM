@@ -15,7 +15,6 @@
 #include <sstream>
 #include "audio/Audio.hpp"
 #include "offline/ClashOffline.hpp"
-#include "offline/VillageOffline.hpp"
 #include "loader/ElfLoader.hpp"
 #include "runtime/android/Android.hpp"
 #include <cstdarg>
@@ -738,13 +737,6 @@ void Process::load() {
         cfg_.loopbackAliases.push_back("game.clashroyaleapp.com");
         cfg_.loopbackPortOverrides[9339]=offline.port();
         onExit([&offline]{offline.stop();});
-    } else if (Offline::VillageOffline::knows(*this)) {
-        // Its server of 2012 is gone, so this is the only one it can have.
-        auto& village = service<Offline::VillageOffline>();
-        cfg_.loopbackNetwork = true;
-        cfg_.loopbackAliases.push_back("game.clashofclans.com");
-        cfg_.loopbackPortOverrides[9339] = village.port();
-        onExit([&village] { village.stop(); });
     }
 
     // Old (pre-dyld-info) binaries call through __DATA,__dyld.

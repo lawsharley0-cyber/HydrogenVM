@@ -1,7 +1,10 @@
 #include "runtime/offline/ClashOffline.hpp"
 #include "runtime/offline/ClashState.hpp"
 #include "runtime/Process.hpp"
-#include "OfflineClient.hpp"
+#include "runtime/libc/HostCrypto.hpp"
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
@@ -11,6 +14,34 @@ using namespace Hydrogen::Runtime;
 using namespace Hydrogen::Runtime::Offline;
 namespace fs=std::filesystem;
 namespace Plist=Hydrogen::Plist;
+struct ClientCipher {
+    HostCrypto::Cryptor* c=nullptr;
+    ClientCipher(){std::string key="fhsd6f86f67rt8fw78fw789we78r9789wer6renonce";if(HostCrypto::create(0,4,0,(const uint8_t*)key.data(),key.size(),nullptr,&c))throw std::runtime_error("RC4 unavailable");apply(Bytes(key.begin(),key.end()));}
+    ~ClientCipher(){HostCrypto::release(c);}
+    Bytes apply(const Bytes& in){Bytes out(in.size()+32);size_t n=0;if(HostCrypto::update(c,in.data(),in.size(),out.data(),out.size(),&n))throw std::runtime_error("cipher update");out.resize(n);return out;}
+};
+struct SocketPeer {
+    int fd=-1;ClientCipher outgoing,incoming;
+    explicit SocketPeer(uint16_t port) {
+        fd=::socket(AF_INET,SOCK_STREAM,0);timeval timeout{3,0};::setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof timeout);
+        sockaddr_in address{};address.sin_family=AF_INET;address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);address.sin_port=htons(port);
+#if defined(__APPLE__)
+        address.sin_len=sizeof address;
+#endif
+        if(::connect(fd,(sockaddr*)&address,sizeof address))throw std::runtime_error("journal client connect failed");
+    }
+    ~SocketPeer(){if(fd>=0)::close(fd);}
+    void send(uint16_t kind,const Bytes& body) {
+        auto encrypted=outgoing.apply(body);Bytes packet{uint8_t(kind>>8),uint8_t(kind),uint8_t(body.size()>>16),uint8_t(body.size()>>8),uint8_t(body.size()),0,0};
+        packet.insert(packet.end(),encrypted.begin(),encrypted.end());
+        if(::send(fd,packet.data(),packet.size(),0)!=ssize_t(packet.size()))throw std::runtime_error("journal client send failed");
+    }
+    std::pair<uint16_t,Bytes> receive() {
+        auto read=[&](uint8_t* data,size_t size){size_t n=0;while(n<size){auto got=::recv(fd,data+n,size-n,0);if(got<=0)throw std::runtime_error("journal client receive failed");n+=size_t(got);}};
+        uint8_t h[7];read(h,7);Bytes body(size_t(h[2])<<16|size_t(h[3])<<8|h[4]);read(body.data(),body.size());
+        return {uint16_t(uint16_t(h[0])<<8|h[1]),incoming.apply(body)};
+    }
+};
 int main() {
     if(!HostCrypto::available()){std::puts("SKIP host crypto unavailable");return 77;}
     const fs::path root=fs::temp_directory_path()/("hvm-clash-offline-test-"+std::to_string(::getpid()));
