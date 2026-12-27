@@ -118,6 +118,7 @@ jobs:
         run: |
           build/hvm_clash_state_tests > report/clash-state.txt
           build/hvm_clash_tests > report/clash-offline.txt
+          build/hvm_village_tests > report/village-offline.txt
       - name: Host AAC decoder comparison
         run: python3 tools/test_m4a_audio.py --hvm-tests build/hvm_tests --out report/m4a.json
       - name: Upload report and test apps
@@ -225,6 +226,7 @@ jobs:
           build/native-locale > report/locale-native.txt
           build/hvm_clash_state_tests > report/clash-state.txt
           build/hvm_clash_tests > report/clash-offline.txt
+          build/hvm_village_tests > report/village-offline.txt
           build/hvm_app_bundle_tests build/app-bundle-test-fixtures
           build/hvm run build/ios/TestLab.app --home build/apple-math-test -- --run TL-O > report/clash-math-abi.txt
           build/hvm run build/ios/TestLab.app --home build/apple-predicate-test -- --run TL-P > report/clash-predicate.txt
