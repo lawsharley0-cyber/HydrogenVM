@@ -16,8 +16,20 @@ struct GameSave: Hashable, Sendable {
     /// The achievements and high scores that were reached with this save.
     var trophies: URL { about.appendingPathComponent("trophies.plist") }
 
+    /// "Find it by its number" in the save editor. It is about this save as it is, and goes when another takes its place.
+    var numberSearch: URL { about.appendingPathComponent("number-search.json") }
+
+    /// Before another save comes. It says so when the search would still be there: then that save stays.
+    func forgetNumberSearch() throws {
+        guard unlink(numberSearch.path) != 0, errno != ENOENT else { return }
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: numberSearch.path])
+    }
+
     /// The game begins again. Its trophies stay: they are the player's.
     func startOver() throws {
+        SaveSnapshotStore.working.lock()
+        defer { SaveSnapshotStore.working.unlock() }
+        try forgetNumberSearch()
         try SaveSnapshotStore.reset(home: home)
         try? FileManager.default.removeItem(at: picture)
     }
@@ -51,6 +63,9 @@ enum SaveSnapshotStore {
         guard FileManager.default.fileExists(atPath: folder.path), !isLink(folder), let real = FolderWalk.path(of: folder.resolvingSymlinksInPath(), below: home) else { return [] }
         return real == gameData ? [gameData] : [gameData, real]
     }
+    /// What isn't in a full backup either. Whoever offers a file of a save to be changed leaves it out too: no backup would
+    /// bring back how it was.
+    static func leftOut(in home: URL) -> Set<String> { Set(gameDataPlaces(in: home)) }
     private static func isLink(_ url: URL) -> Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil }
 
     /// A folder or file that a game keeps outside Documents and Library, with a link there that leads to it.
@@ -123,7 +138,7 @@ enum SaveSnapshotStore {
         let fm = FileManager.default
         // A page can still show a save that was started over since. That is no empty save.
         guard fm.fileExists(atPath: home.path) else { throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: home.path]) }
-        let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: Set(gameDataPlaces(in: home)); case .saveOnly: notSaved(home: home) }
+        let leavingOut: Set<String> = switch kind { case .everything: []; case .backup: leftOut(in: home); case .saveOnly: notSaved(home: home) }
         let parent = destination.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         let stage = parent.appendingPathComponent(".snapshot-\(UUID().uuidString)")
@@ -259,8 +274,8 @@ enum SaveSnapshotStore {
     }
 
     /// Prepare every replacement first. Old folders remain available until all
-    /// replacements succeed, and are moved back if installation fails.
-    static func restore(snapshot: URL, home: URL) throws {
+    /// replacements succeed, and are moved back if installation fails. `each`: after every move, for the tests.
+    static func restore(snapshot: URL, home: URL, each: () -> Void = {}) throws {
         working.lock()
         defer { working.unlock() }
         let fm = FileManager.default
@@ -305,6 +320,14 @@ enum SaveSnapshotStore {
         // moved stay where they are, too, when the backup left them out.
         var all: [String] = roots
         for name in Set(places(in: home, leavingOut: Set(saveOnly ? Array(notSaved(home: home)) : gameDataPlaces(in: home))) + moved.map(\.real)).sorted() where !all.contains(where: { name == $0 || name.hasPrefix($0 + "/") }) { all.append(name) }
+        // The app can end between any two of them. So what says that there is half a change (see `changeSign`) goes when
+        // everything else is from the backup, and comes before everything else when the backup is of such a save.
+        func signed(_ home: URL) -> [String]? {
+            guard let sign = changeSign(in: home), fm.fileExists(atPath: home.appendingPathComponent(sign).path) else { return nil }
+            return ["Library"] + all.filter { $0 != "Library" && sign.hasPrefix($0 + "/") }   // that can lead there
+        }
+        if let first = signed(fresh) { all = first + all.filter { !first.contains($0) } }
+        else if let last = signed(home) { all = all.filter { !last.contains($0) } + last.reversed() }
         var movedOld: [String] = []
         var installed: [String] = []
         do {
@@ -315,11 +338,13 @@ enum SaveSnapshotStore {
                     try fm.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try fm.moveItem(at: target, to: kept)
                     movedOld.append(name)
+                    each()
                 }
                 let new = fresh.appendingPathComponent(name)
                 guard fm.fileExists(atPath: new.path) || isLink(new) else { continue }   // the backup is from before the game moved it
                 try fm.moveItem(at: new, to: target)
                 installed.append(name)
+                each()
             }
         } catch {
             let installError = error
@@ -341,8 +366,21 @@ enum SaveSnapshotStore {
     static func reset(home: URL) throws {
         working.lock()
         defer { working.unlock() }
-        let kept = gameDataPlaces(in: home)
-        for name in places(in: home) + ["tmp"] { try clear(name, in: home, keeping: kept) }
+        // What the game keeps elsewhere goes before the links that lead there. Without them, a second try after one that
+        // failed wouldn't find it any more.
+        let kept = gameDataPlaces(in: home), all = movedPlaces(in: home).map(\.real).reversed() + roots + ["tmp"]
+        // Last of all: when something else can't be removed, what is left is still a save with half a change.
+        if let sign = changeSign(in: home), FileManager.default.fileExists(atPath: home.appendingPathComponent(sign).path) {
+            for name in all { try clear(name, in: home, keeping: kept + [sign]) }
+        }
+        for name in all { try clear(name, in: home, keeping: kept) }
+    }
+
+    /// Where a save says what a change to it is about to do (see `SaveHunt.change`): in Library, or in the folder of the
+    /// game's that this leads to. It is there until the change is whole. A save that has only a part of it takes that along,
+    /// into every copy and back from there, and it ends with the save, not before. A name with a dot is in no list of files.
+    static func changeSign(in home: URL) -> String? {
+        FolderWalk.path(of: home.appendingPathComponent("Library").resolvingSymlinksInPath(), below: home).map { $0 + "/.number-change.json" }
     }
 
     /// Empties the folder at `path` except for what is in `keeping`. Where a game has put a link in a folder's place, it is

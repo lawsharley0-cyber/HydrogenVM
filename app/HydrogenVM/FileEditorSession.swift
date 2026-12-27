@@ -73,7 +73,7 @@ struct FileEditorControls: ViewModifier {
                     .font(.caption)
                     HStack(spacing: 12) {
                         Button("Revert", role: .destructive) { showingRevert = true }
-                            .buttonStyle(.bordered)
+                            .glassButton(.danger, height: 44)
                             .disabled(!document.dirty)
                         // These screens open after a game has stopped, but one that is slow to end is
                         // still in memory and can write its own save over this edit.
@@ -82,13 +82,11 @@ struct FileEditorControls: ViewModifier {
                             else { _ = commit() }
                         } label: {
                             Label("Save Changes", systemImage: "square.and.arrow.down.fill")
-                                .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .glassButton(.main, height: 44, isWide: true)
                         .accessibilityIdentifier("save-changes")
                         .disabled(!document.dirty || !document.ready)
                     }
-                    .controlSize(.large)
                 }
                 .padding(12)
                 .background(.bar)
@@ -151,7 +149,7 @@ struct FileEditorToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(id: "file-editor-close", placement: .topBarLeading) {
-            Button("Close") { document.requestClose?() }
+            Button("Close") { document.requestClose?() }.barButton()
                 .accessibilityIdentifier("editor-close")
         }
         ToolbarItemGroup(placement: .keyboard) {
@@ -183,12 +181,13 @@ private struct FileBackupHistoryView: View {
                         Text(date.formatted(date: .abbreviated, time: .standard)).font(.caption)
                         Spacer()
                         ShareLink(item: backup)
-                        Button("Restore") { selected = backup }.buttonStyle(.bordered)
+                        Button("Restore") { selected = backup }.glassButton(.white)
                     }
                 }
             }
+            .glossGround()
             .navigationTitle("Earlier Versions")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.barButton() } }
             .onAppear {
                 do { backups = try document.store.backups() } catch { self.error = error.localizedDescription }
             }

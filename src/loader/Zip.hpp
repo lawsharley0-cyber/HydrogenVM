@@ -13,7 +13,8 @@ struct ZipError : std::runtime_error { using std::runtime_error::runtime_error; 
 struct ZipEntry {
     std::string name;
     uint64_t compressedSize = 0, size = 0, localHeaderOffset = 0;
-    uint16_t method = 0;
+    uint64_t listedAt = 0;     // where the archive's list says all this
+    uint16_t method = 0, flags = 0;
     uint32_t crc32 = 0;
     uint32_t unixMode = 0;     // from external attributes, 0 if not a Unix archive
     bool isDirectory() const { return !name.empty() && name.back() == '/'; }
@@ -22,12 +23,15 @@ struct ZipEntry {
 
 class ZipReader {
 public:
-    explicit ZipReader(const std::string& path);
+    // `mostListed`: a list of its entries that is longer than this many bytes is refused, before memory is taken for it.
+    explicit ZipReader(const std::string& path, uint64_t mostListed = UINT64_MAX);
     ~ZipReader();
     ZipReader(const ZipReader&) = delete;
     ZipReader& operator=(const ZipReader&) = delete;
 
     const std::vector<ZipEntry>& entries() const { return entries_; }
+    // Where the first of the records starts that say where the list of the entries is.
+    uint64_t endsAt() const { return endsAt_; }
     const ZipEntry* find(const std::string& name) const;
     std::vector<uint8_t> read(const ZipEntry& e) const;
 
@@ -41,7 +45,7 @@ public:
 private:
     void readRaw(uint64_t off, void* dst, size_t n) const;
     std::FILE* f_ = nullptr;
-    uint64_t size_ = 0;
+    uint64_t size_ = 0, endsAt_ = 0;
     std::vector<ZipEntry> entries_;
 };
 

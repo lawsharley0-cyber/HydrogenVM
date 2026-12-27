@@ -118,7 +118,7 @@ struct ImprovementPackSettingsSection: View {
     @State private var statusMessage = ""
 
     var body: some View {
-        Section {
+        GlossSection {
             Toggle("Use signed improvement packs", isOn: $enabled)
             LabeledContent("Active pack", value: (enabled ? activeVersion : nil) ?? "Built-in tables")
             if activeVersion != nil {
@@ -129,7 +129,7 @@ struct ImprovementPackSettingsSection: View {
                 }
             }
             if !statusMessage.isEmpty {
-                Text(statusMessage).font(.footnote).foregroundStyle(.secondary)
+                Text(statusMessage).font(.old(13)).foregroundStyle(.secondary)
             }
         } header: {
             Text("Improvement packs")

@@ -19,6 +19,8 @@ struct Mod: Codable, Identifiable, Equatable, Sendable {
     var originals: [String: String]?
     /// A mod that "Remix" made: how.
     var remix: Remix?
+    /// A mod of "Game tweaks": what the player wants changed.
+    var tweaks: Tweaks?
 
     /// Everything in it is the player's own. What came as a .zip has a source of its own.
     var isOwnWork: Bool { changes != nil && (gamesOwn ?? [:]).isEmpty }
@@ -341,7 +343,10 @@ struct ModStore: Sendable {
         let original = GameFolder(bundle: bundle)
         for mod in mods where mod.isOn {
             if let versions = mod.versions, !versions.isEmpty, !versions.contains(original.version) { throw ModError.outdated(mod.info.name) }
-            if mod.remix != nil, let madeWith = mod.madeWith, madeWith != original.version { throw ModError.oldRemix(mod.info.name) }
+            if let madeWith = mod.madeWith, madeWith != original.version {
+                if mod.remix != nil { throw ModError.oldRemix(mod.info.name) }
+                if mod.tweaks != nil { throw ModError.oldTweaks(mod.info.name) }
+            }
             if Self.files(in: package(mod)).contains(where: original.isProtected) { throw ModError.outdated(mod.info.name) }
         }
         try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)

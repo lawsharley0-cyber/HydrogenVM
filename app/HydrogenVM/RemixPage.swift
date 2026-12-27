@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// "Remix": the app changes all of a game's pictures by itself, or mixes up its sounds. What comes out is a mod.
+/// "Remix": the app changes all of a game's pictures by itself, or mixes them and its sounds up, also with those of other
+/// games. What comes out is a mod.
 struct RemixPage: View {
     let model: MuseumModel
     @Environment(\.dismiss) private var dismiss
@@ -11,26 +12,29 @@ struct RemixPage: View {
 
     init(model: MuseumModel) {
         self.model = model
-        _chosen = State(initialValue: model.remix ?? .first(for: model.museum))
+        _chosen = State(initialValue: (model.remix ?? .first(for: model.museum)).from(MuseumModel.others(than: model.app).map(\.info.bundleIdentifier)).fitting(model.museum))
     }
 
     private var wanted: Remix { chosen.fitting(model.museum) }
+    private var others: [InstalledApp] { MuseumModel.others(than: model.app) }
+    private var picked: [String] { if case .games(let ids) = chosen.source { ids } else { [] } }
 
     var body: some View {
         NavigationStack {
             List {
                 if model.museum?.hasPictures == true {
-                    Section { Samples(model: model, look: chosen.look) }
+                    GlossSection { Samples(model: model, look: chosen.look) }
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     looks
                 }
-                if model.museum?.canMixSounds == true { sounds }
+                mixing
+                if chosen.isMixed, !others.isEmpty { sources }
                 make
             }
             .glossList()
             .navigationTitle("Remix")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(progress != nil) } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.barButton().disabled(progress != nil) } }
         }
         .interactiveDismissDisabled(progress != nil)
         .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -44,13 +48,13 @@ struct RemixPage: View {
     }
 
     private var looks: some View {
-        Section("Pictures") {
+        GlossSection("Pictures") {
             ForEach([nil] + Remix.Look.allCases.map(Optional.some), id: \.self) { look in
                 Button { chosen.look = look } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(look?.title ?? "As they are").foregroundStyle(Gloss.ink)
-                            if let look { Text(look.detail).font(.footnote).foregroundStyle(Gloss.inkSoft) }
+                            if let look { Text(look.detail).font(.old(13)).foregroundStyle(Gloss.inkSoft) }
                         }
                         Spacer()
                         if look == chosen.look { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Gloss.link) }
@@ -66,29 +70,89 @@ struct RemixPage: View {
         .listRowBackground(Gloss.card)
     }
 
-    private var sounds: some View {
-        Section {
-            Toggle("Mix up all sounds", isOn: $chosen.mixedSounds).accessibilityIdentifier("remix-sounds")
+    /// Others can give what this game has nothing like.
+    private var mixesPictures: Bool { model.museum?.canMixPictures == true || (model.museum?.hasPictures == true && !others.isEmpty) }
+    private var mixesSounds: Bool { model.museum?.canMixSounds == true || (model.museum?.hasSounds == true && !others.isEmpty) }
+
+    @ViewBuilder private var mixing: some View {
+        if mixesPictures || mixesSounds {
+            GlossSection {
+                if mixesPictures { Toggle("All pictures", isOn: Binding(get: { chosen.mixedPictures }, set: { chosen = chosen.mixing(pictures: $0, in: model.museum) })).accessibilityIdentifier("remix-pictures") }
+                if mixesSounds { Toggle("All sounds", isOn: Binding(get: { chosen.mixedSounds }, set: { chosen = chosen.mixing(sounds: $0, in: model.museum) })).accessibilityIdentifier("remix-sounds") }
+            } header: {
+                Text("Mix up")
+            } footer: {
+                Text("Pictures of about the same size and shape change places, and so do sounds that are about as long. Letters stay, so that you can still read them, and so does whatever is like nothing else.")
+            }
+            .disabled(progress != nil)
+            .listRowBackground(Gloss.card)
+        }
+    }
+
+    private var sources: some View {
+        GlossSection {
+            let own = chosen.withItsOwn(model.museum)
+            source("This game", withItsOwn(own), chosen.source == .thisGame, id: "own") { chosen = own }.disabled(!own.isMixed)
+            source("Surprise me", others.count == 1 ? "From \(others[0].title)" : "From up to \(MuseumModel.mostGames) games in your library, others each time", chosen.source == .library, id: "library") { chosen.source = .library }
+            if case .games = chosen.source {
+                source("Games I pick", picked.isEmpty ? "Choose at least one below" : "\(picked.count) chosen", true, id: "picked") {}
+                ForEach(others) { app in
+                    let id = app.info.bundleIdentifier, isOn = picked.contains(id)
+                    Button { chosen.source = .games(isOn ? picked.filter { $0 != id } : picked + [id]) } label: {
+                        Label(app.title, systemImage: isOn ? "checkmark.circle.fill" : "circle").foregroundStyle(Gloss.ink).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 16)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                    .accessibilityIdentifier("remix-game-\(app.title)")
+                }
+            } else {
+                source("Games I pick", "One or more of your other games", false, id: "picked") { chosen.source = .games([]) }
+            }
         } header: {
-            Text("Sounds")
+            Text("Where from?")
         } footer: {
-            Text("Sounds that are about as long change places, and songs do with songs. One that is like no other stays.")
+            Text("The other games are only read. Nothing in them changes.")
         }
         .disabled(progress != nil)
         .listRowBackground(Gloss.card)
     }
 
+    /// What comes out when nothing but the game's own things change places.
+    private func withItsOwn(_ own: Remix) -> String {
+        if !own.isMixed { return "It has nothing that could change places" }
+        if own.mixedPictures != chosen.mixedPictures { return "Only its sounds: no two of its pictures are alike enough" }
+        if own.mixedSounds != chosen.mixedSounds { return "Only its pictures: no two of its sounds are alike enough" }
+        return "Everything changes places within the game"
+    }
+    private func source(_ title: String, _ detail: String, _ isOn: Bool, id: String, choose: @escaping () -> Void) -> some View {
+        Button(action: choose) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(Gloss.ink)
+                    Text(detail).font(.old(13)).foregroundStyle(Gloss.inkSoft)
+                }
+                Spacer()
+                if isOn { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Gloss.link) }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier("remix-from-\(id)")
+    }
+
     private var make: some View {
-        Section {
+        GlossSection {
             if let progress {
                 TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-                    ProgressView(value: progress.value) { Text("Remixing…").foregroundStyle(Gloss.ink) }
+                    ProgressView(value: progress.value) { Text(progress.lookedAt.map { "Looking through \($0)…" } ?? "Remixing…").foregroundStyle(Gloss.ink) }
                 }
                 Button("Stop", role: .destructive) { progress.cancel() }.accessibilityIdentifier("remix-stop")
             } else {
                 Button(model.remix == nil ? "Make the remix" : "Make it again", systemImage: "wand.and.stars") { start(wanted) }
                     .fontWeight(.semibold)
-                    .disabled(wanted.isNothing || (wanted == model.remix && !wanted.mixedSounds))
+                    .disabled(wanted.isNothing || (wanted == model.remix && !wanted.isMixed) || (wanted.isMixed && wanted.source == .games([])))
                     .accessibilityIdentifier("remix-make")
                 if model.remix != nil {
                     Button("Take the remix off", role: .destructive) { start(Remix()) }.accessibilityIdentifier("remix-remove")
@@ -130,7 +194,7 @@ private struct Samples: View {
             }
             if stills.isEmpty {
                 if isDrawn {
-                    Text("This game's pictures can't be shown in advance.").font(.footnote).foregroundStyle(Gloss.inkSoft).frame(maxWidth: .infinity)
+                    Text("This game's pictures can't be shown in advance.").font(.old(13)).foregroundStyle(Gloss.inkSoft).frame(maxWidth: .infinity)
                 } else { ProgressView().frame(maxWidth: .infinity) }
             }
         }

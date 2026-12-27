@@ -30,7 +30,7 @@ struct ModInfo: Codable, Equatable, Sendable {
 }
 
 enum ModError: LocalizedError, Equatable {
-    case notAZip, damaged, unsafePath(String), tooLarge, program(String), wrongGame(String), wrongVersion(String), nothingFits, tooNew, outdated(String), oldRemix(String)
+    case notAZip, damaged, unsafePath(String), tooLarge, program(String), wrongGame(String), wrongVersion(String), nothingFits, tooNew, outdated(String), oldRemix(String), oldTweaks(String)
     case notAFile(String), playing, gone, gamesOwn(String)
 
     var errorDescription: String? {
@@ -47,6 +47,7 @@ enum ModError: LocalizedError, Equatable {
         case .tooNew: "This mod needs a newer version of HydrogenVM."
         case .outdated(let name): "\u{201C}\(name)\u{201D} was made for another version of this game. Switch it off to use the other mods."
         case .oldRemix(let name): "\u{201C}\(name)\u{201D} was made from an earlier version of this game. Make it again in the museum, or switch it off."
+        case .oldTweaks(let name): "\u{201C}\(name)\u{201D} was made from an earlier version of this game. Make it again under Game tweaks, or switch it off."
         case .notAFile(let path): "This mod puts a file where the game has a folder or a link (\(path))."
         case .gone: "This mod isn't there any more."
         case .gamesOwn(let name): "\u{201C}\(name)\u{201D} also holds art or sounds of the game itself: a figure lies on one sheet with many others, and a sound you swapped is one of the game's. Those aren't yours to give away. A mod made only of whole pictures and sounds of your own can be shared."

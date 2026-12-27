@@ -357,20 +357,17 @@ struct VirtualControllerTargetEditorOverlay: View {
                     Image(systemName: "hand.draw.fill")
                         .foregroundStyle(.cyan)
                     Text("Drag A/B/X/Y and Stick targets onto the game's buttons")
-                        .font(.caption.weight(.semibold))
+                        .font(.old(12, .semibold))
                         .foregroundStyle(.white)
                     Button("Done") {
                         onDone()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.blue)
-                    .controlSize(.small)
+                    .glassButton(.main)
                     .accessibilityIdentifier("virtual-controller-done-editing")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(.white.opacity(0.25), lineWidth: 1))
+                .glass(radius: 14)
                 .padding(.top, 16)
                 Spacer()
             }
@@ -451,7 +448,7 @@ struct VirtualControllerConfigSheet: View {
                     GlossCard {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Thumbstick mapping")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.old(15, .semibold))
                                 .foregroundStyle(Gloss.ink)
                             Picker("Thumbstick Mode", selection: $layout.thumbstickMode) {
                                 ForEach(VirtualThumbstickMode.allCases) { mode in
@@ -462,18 +459,18 @@ struct VirtualControllerConfigSheet: View {
 
                             if layout.thumbstickMode == .touchStick {
                                 Text("Drags a virtual finger around (\(Int(layout.stickCenter.u * 100))%, \(Int(layout.stickCenter.v * 100))%) on the game screen. You can drag the target directly over the game from the in-game controls.")
-                                    .font(.system(size: 12))
+                                    .font(.old(12))
                                     .foregroundStyle(Gloss.inkSoft)
                                 HStack {
-                                    Text("Stick Range").font(.system(size: 13, weight: .medium)).foregroundStyle(Gloss.ink)
+                                    Text("Stick Range").font(.old(13, .medium)).foregroundStyle(Gloss.ink)
                                     Slider(value: $layout.stickRadiusFraction, in: 0.06...0.28)
                                 }
                             } else {
                                 Text("Maps the left thumbstick to accelerometer tilt for racing and tilt-controlled games.")
-                                    .font(.system(size: 12))
+                                    .font(.old(12))
                                     .foregroundStyle(Gloss.inkSoft)
                                 HStack {
-                                    Text("Tilt Sensitivity").font(.system(size: 13, weight: .medium)).foregroundStyle(Gloss.ink)
+                                    Text("Tilt Sensitivity").font(.old(13, .medium)).foregroundStyle(Gloss.ink)
                                     Slider(value: $layout.tiltSensitivity, in: 0.25...1.2)
                                 }
                             }
@@ -509,7 +506,7 @@ struct VirtualControllerConfigSheet: View {
                     .padding(.bottom, 28)
                 }
             }
-            .background(LinenBackground())
+            .background { GroundView() }
             .navigationTitle("Controller Layout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -518,6 +515,7 @@ struct VirtualControllerConfigSheet: View {
                         layout.save(bundleID: bundleID)
                         dismiss()
                     }
+                    .barButton(.done)
                 }
             }
             .onChange(of: layout) { _, updated in

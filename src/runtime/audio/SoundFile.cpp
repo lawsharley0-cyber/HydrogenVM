@@ -21,13 +21,19 @@ Kind kindOf(const uint8_t* d, size_t n) {
     return Kind::Unknown;
 }
 
+// `from` and `rate`: samples a second, of the sound and of its file.
+int rateOf(int from, int rate) { return rate > 0 ? std::clamp(rate, 4000, 96000) : from; }
+size_t countOf(size_t frames, int from, int rate, int channels) {
+    return std::min<size_t>(size_t(std::ceil(double(frames) / (double(from) / rate))), 0x7FFFFF00u / size_t(channels * 2));
+}
+
 std::vector<uint8_t> plainFile(Kind kind, const DecodedAudio& sound, int rate, int channels) {
     const size_t frames = sound.stereoPcm.size() / 2;
     if (!frames || sound.silent || sound.sampleRate <= 0) return {};
-    rate = rate > 0 ? std::clamp(rate, 4000, 96000) : sound.sampleRate;
+    rate = rateOf(sound.sampleRate, rate);
     channels = std::clamp(channels > 0 ? channels : sound.channels, 1, 2);
     const double step = double(sound.sampleRate) / rate;
-    const size_t count = std::min<size_t>(size_t(std::ceil(double(frames) / step)), 0x7FFFFF00u / size_t(channels * 2)), bytes = count * size_t(channels) * 2;
+    const size_t count = countOf(frames, sound.sampleRate, rate, channels), bytes = count * size_t(channels) * 2;
     std::vector<uint8_t> out;
     out.reserve(96 + bytes);
     const bool bigFirst = kind != Kind::Wave;   // the header's numbers
@@ -76,6 +82,10 @@ std::vector<uint8_t> plainFile(Kind kind, const DecodedAudio& sound, int rate, i
 } // namespace
 
 std::vector<uint8_t> waveFile(const DecodedAudio& sound, int rate, int channels) { return plainFile(Kind::Wave, sound, rate, channels); }
+size_t waveFileSize(size_t frames, int from, int rate, int channels) {
+    channels = std::clamp(channels, 1, 2);
+    return frames && from > 0 ? 44 + countOf(frames, from, rateOf(from, rate), channels) * size_t(channels) * 2 : 0;
+}
 
 std::vector<uint8_t> soundLike(const uint8_t* original, size_t n, const uint8_t* made, size_t m) {
     if (!original || !made) return {};

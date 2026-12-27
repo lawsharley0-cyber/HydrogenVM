@@ -1,0 +1,209 @@
+import SwiftUI
+
+/// What a page lies on. Lists and cards are the same everywhere; the ground says which room it is.
+enum Ground {
+    /// Every ordinary page: the old pinstripes, dark ones in dark mode.
+    case stripes
+    /// The trophy room, the museum and the play diary.
+    case felt, wood, leather
+
+    /// Words that stand on it are light.
+    var isDark: Bool { self != .stripes }
+}
+
+extension EnvironmentValues {
+    @Entry var ground = Ground.stripes
+}
+
+/// The ground itself, over the whole screen.
+struct GroundView: View {
+    let ground: Ground
+    @Environment(\.colorScheme) private var scheme
+
+    init(_ ground: Ground = .stripes) { self.ground = ground }
+
+    private var surface: Surface {
+        switch ground {
+        case .stripes: scheme == .dark ? .nightStripes : .stripes
+        case .felt: .felt
+        case .wood: .wood
+        case .leather: .leather
+        }
+    }
+
+    var body: some View {
+        Image(uiImage: SurfaceImage.tile(surface)).resizable(resizingMode: .tile)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
+}
+
+/// Turns the numbers of Surfaces.swift into pictures, each of them once.
+enum SurfaceImage {
+    @MainActor private static var tiles: [Surface: UIImage] = [:]
+
+    @MainActor static func tile(_ surface: Surface) -> UIImage {
+        if let tile = tiles[surface] { return tile }
+        let tile = picture(surface.tile(scale: 3), scale: surface.isFine ? 3 : 2)
+        tiles[surface] = tile
+        return tile
+    }
+
+    nonisolated static func picture(_ pixels: Surface.Pixels, scale: CGFloat) -> UIImage {
+        guard let data = CGDataProvider(data: Data(pixels.bytes) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let image = CGImage(width: pixels.width, height: pixels.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: pixels.width * 4,
+                                  space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                  provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return UIImage() }
+        return UIImage(cgImage: image, scale: scale, orientation: .up)
+    }
+}
+
+// MARK: - Lists
+
+/// Words that stand on the ground itself take the colours for it: light ones on felt, wood, leather and wallpapers.
+private struct OnGround: ViewModifier {
+    @Environment(\.ground) private var ground
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View { content.environment(\.colorScheme, ground.isDark ? .dark : scheme) }
+}
+
+extension View {
+    func onGround() -> some View { modifier(OnGround()) }
+
+    /// Lists and forms on a ground, with the old switches, bold rows and blue values.
+    func glossList(_ ground: Ground = .stripes) -> some View {
+        toggleStyle(GlossSwitchStyle())
+            .labeledContentStyle(GlossValueStyle())
+            .font(.old(17, .bold))
+            .tint(Gloss.value)
+            .scrollContentBackground(.hidden)
+            .background { GroundView(ground) }
+            .environment(\.ground, ground)
+            .backName()
+    }
+
+    /// Only the ground, for the editors' lists: they are tables with type of their own.
+    func glossGround() -> some View { scrollContentBackground(.hidden).background { GroundView() }.backName() }
+
+    /// The old search bar over a page.
+    func glossSearch(_ text: Binding<String>, _ prompt: String) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) { GlossSearchBar(text: text, prompt: prompt) }
+    }
+}
+
+/// The words over a section of a list.
+struct GroundHeader<Words: View>: View {
+    let words: Words
+    var body: some View {
+        words.font(.old(17, .bold)).textCase(nil).foregroundStyle(Gloss.groundInk)
+            .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
+            .onGround()
+    }
+}
+
+/// The words under a section of a list.
+struct GroundFooter<Words: View>: View {
+    let words: Words
+    var body: some View {
+        words.font(.old(14)).foregroundStyle(Gloss.groundInk)
+            .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
+            .onGround()
+    }
+}
+
+/// `Section` with the old header and footer.
+struct GlossSection<Header: View, Content: View, Footer: View>: View {
+    private let header: Header, content: Content, footer: Footer
+
+    var body: some View {
+        Section { content } header: { header } footer: { footer }
+    }
+}
+
+extension GlossSection {
+    init<Over: View, Under: View>(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Over, @ViewBuilder footer: () -> Under)
+    where Header == GroundHeader<Over>, Footer == GroundFooter<Under> {
+        self.header = GroundHeader(words: header())
+        self.content = content()
+        self.footer = GroundFooter(words: footer())
+    }
+}
+extension GlossSection where Footer == EmptyView {
+    init<Over: View>(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Over) where Header == GroundHeader<Over> {
+        self.header = GroundHeader(words: header())
+        self.content = content()
+        footer = EmptyView()
+    }
+    init(_ title: String, @ViewBuilder content: () -> Content) where Header == GroundHeader<Text> {
+        header = GroundHeader(words: Text(title))
+        self.content = content()
+        footer = EmptyView()
+    }
+}
+extension GlossSection where Header == EmptyView {
+    init<Under: View>(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Under) where Footer == GroundFooter<Under> {
+        header = EmptyView()
+        self.content = content()
+        self.footer = GroundFooter(words: footer())
+    }
+}
+extension GlossSection where Header == EmptyView, Footer == EmptyView {
+    init(@ViewBuilder content: () -> Content) {
+        header = EmptyView()
+        self.content = content()
+        footer = EmptyView()
+    }
+}
+
+/// "Version   1.0": the name in black, what it is in blue.
+private struct GlossValueStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.label.foregroundStyle(Gloss.ink)
+            Spacer(minLength: 0)
+            configuration.content.font(.old(17)).foregroundStyle(Gloss.value).multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Searching
+
+/// A white pill on a pale bar, with "Cancel" beside it while it is in use.
+struct GlossSearchBar: View {
+    @Binding var text: String
+    let prompt: String
+    @FocusState private var isActive: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .bold)).foregroundStyle(Color(white: 0.45)).accessibilityHidden(true)
+                TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(Color(white: 0.45)))
+                    .font(.old(15)).foregroundStyle(.black).tint(Color(red: 0.2, green: 0.4, blue: 0.9))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
+                    .focused($isActive)
+                    .accessibilityAddTraits(.isSearchField)
+                if !text.isEmpty {
+                    Button("Clear text", systemImage: "xmark.circle.fill") { text = "" }
+                        .labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size: 15)).foregroundStyle(Color(white: 0.55))
+                }
+            }
+            .padding(.horizontal, 10).frame(height: 31)
+            .background {
+                Capsule().fill(.white.shadow(.inner(color: .black.opacity(0.35), radius: 1.5, y: 1.5)))
+                    .overlay { Capsule().strokeBorder(Color(red: 0.32, green: 0.39, blue: 0.50), lineWidth: 1) }
+            }
+            .contentShape(.capsule)
+            .onTapGesture { isActive = true }
+            if isActive {
+                Button("Cancel") { text = ""; isActive = false }.barButton().transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 8).frame(height: 44)
+        .background { LinearGradient(colors: GlossBars.searchBar(dark: scheme == .dark), startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .horizontal) }
+        .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.35)).frame(height: 1) }
+        .animation(.easeOut(duration: 0.2), value: isActive)
+    }
+}

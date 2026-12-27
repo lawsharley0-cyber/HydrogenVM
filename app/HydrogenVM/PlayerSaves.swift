@@ -23,13 +23,14 @@ struct PlayerSaves: Sendable {
     let folder: URL
 
     enum Trouble: LocalizedError, Equatable {
-        case noName, nameTaken(String), firstStays, playing(String)
+        case noName, nameTaken(String), firstStays, playing(String), inUse
         var errorDescription: String? {
             switch self {
             case .noName: "The save needs a name."
             case .nameTaken(let name): "There is already a save called \u{201C}\(name)\u{201D}."
             case .firstStays: "The game's first save can't be deleted. You can start it over with Reset."
             case .playing(let name): "\u{201C}\(name)\u{201D} is being played. Close the game first."
+            case .inUse: "The game is still open, or just closing, and would write its own save over this change. Nothing was changed. Close it, wait a moment and try again. If that doesn't help, close HydrogenVM and open it again."
             }
         }
     }
@@ -176,6 +177,14 @@ struct PlayerSaves: Sendable {
         playingLock.withLock {
             let left = (playing[save.home.path] ?? 0) - 1
             playing[save.home.path] = left > 0 ? left : nil
+        }
+    }
+    /// `work` on the files of a save that no game has: one that is played, or is still closing, would write its own over
+    /// them, or lose what it wrote last. No game starts with it until `work` is done, so that has to be short.
+    static func change<Made>(_ save: GameSave, _ work: () throws -> Made) throws -> Made {
+        try playingLock.withLock {
+            guard playing[save.home.path] == nil else { throw Trouble.inUse }
+            return try work()
         }
     }
 }

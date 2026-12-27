@@ -3,6 +3,10 @@ on:
   pull_request:
     paths: ['app/**', 'tools/tests/swift/**', 'tools/tests/swiftui/**', '.github/workflows/file-editor.yml']
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'For a quick look at some screens: "LibraryUITests/testRemix LibraryUITests/testTimeMachineAndTrophies". Empty: everything, as for a pull request'
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -34,6 +38,7 @@ jobs:
               exit 1
             }
       - name: Compile the walk's test app
+        id: walk
         if: ${{ !cancelled() }}
         run: |
           xcodegen --spec tools/tests/swiftui/project.yml --project tools/tests/swiftui
@@ -45,7 +50,11 @@ jobs:
               exit 1
             }
       - name: Exercise save and close flows on an iPhone simulator
+        # Also after a failed step above: the walk's findings are worth having at the same time.
+        if: ${{ !cancelled() && steps.walk.outcome == 'success' }}
         timeout-minutes: 40
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           set -o pipefail
           UDID=$(xcrun simctl list devices available -j | python3 -c '
@@ -81,8 +90,9 @@ jobs:
           # The dark screens need a simulator that is already dark, so that test runs by itself. Both
           # runs always happen: one failing doesn't hide the other.
           dark=SaveEditorUITests/LibraryUITests/testDarkAppearance
-          failed=0
-          ui_tests EditorUITests -skip-testing:"$dark" test || failed=1
+          failed=0 chosen=()
+          for name in $ONLY; do chosen+=("-only-testing:SaveEditorUITests/$name"); done
+          ui_tests EditorUITests ${chosen[@]+"${chosen[@]}"} -skip-testing:"$dark" test || failed=1
           xcrun simctl ui "$UDID" appearance dark
           ui_tests DarkUITests -only-testing:"$dark" test-without-building || failed=1
           grep -q "testDarkAppearance.*passed" build/file-editor/DarkUITests.log || failed=1
@@ -106,6 +116,7 @@ jobs:
   # Beside the walk and not before it: each takes about half an hour, and neither needs the other.
   crash-journal:
     name: crash journal
+    if: ${{ !inputs.only }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

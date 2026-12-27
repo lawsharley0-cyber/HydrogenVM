@@ -127,7 +127,7 @@ struct BackupFolderRows: View {
         }
         .accessibilityIdentifier("settings-backup-folder")
         if folder.name != nil {
-            Text(status).font(.footnote).foregroundStyle(folder.trouble == nil ? Gloss.inkSoft : Gloss.warn)
+            Text(status).font(.old(13)).foregroundStyle(folder.trouble == nil ? Gloss.inkSoft : Gloss.warn)
             Button("Stop copying", role: .destructive) { stopping = true }
                 .confirmationDialog("Stop copying backups?", isPresented: $stopping, titleVisibility: .visible) {
                     Button("Stop Copying", role: .destructive) { folder.stopUsing() }

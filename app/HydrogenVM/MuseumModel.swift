@@ -8,6 +8,38 @@ extension Exhibit.Place {
     }
 }
 
+extension HVMArt {
+    convenience init?(_ file: URL, _ place: Exhibit.Place) { self.init(path: file.path(percentEncoded: false), piece: place.part) }
+    /// What to put in the place of the old one. nil: it can't be written there.
+    var made: Workshop.Made? { patches.map(Workshop.Made.init) ?? file.map(Workshop.Made.file) }
+}
+
+extension Workshop.Made {
+    init(_ patches: [HVMPatch]) { self = .patches(patches.map { .init(at: $0.at, bytes: $0.bytes) }) }
+}
+
+extension Finder {
+    /// The app's own, which knows how Unity, archives and sound banks are made.
+    static let engine = Finder(look: { folder, files in
+        var unread = 0
+        let all = HVMFinder.finds(in: folder.path(percentEncoded: false), files: files, unread: &unread).map { one in
+            Find(kind: one.kind == .sound ? .sound : one.kind == .list ? .list : .picture, file: one.file, part: one.piece, name: one.name, type: one.type, bytes: one.bytes,
+                 width: one.width, height: one.height, seconds: one.seconds, isFixed: one.isFixed, figures: one.figures.map {
+                     Figure(name: $0.name, x: $0.place.x, y: $0.place.y, width: $0.place.width, height: $0.place.height, turn: Figure.Turn(rawValue: $0.place.turn) ?? .none)
+                 })
+        }
+        return (all, unread)
+    }, file: { HVMFinder.file(of: $1, in: $0.path(percentEncoded: false), most: $2) })
+}
+
+/// A sound that lies in a game's folder, or inside one of its files.
+struct SoundSource: Sendable {
+    let file: URL
+    let part: String?
+    /// Off the main thread: it may have to be unpacked.
+    func data() -> Data? { part.map { HVMFinder.file(of: $0, in: file.path(percentEncoded: false), most: .max) } ?? (try? Data(contentsOf: file)) }
+}
+
 /// What the museum shows of one game, and what the player changes there.
 @MainActor
 @Observable
@@ -34,8 +66,10 @@ final class MuseumModel {
     func load() async {
         guard museum == nil else { return }
         let bundle = app.bundleDir
-        museum = await Task.detached(priority: .userInitiated) { GameMuseum.look(in: bundle) }.value
+        museum = await Task.detached(priority: .userInitiated) { GameMuseum.look(in: bundle, with: .engine) }.value
     }
+    /// What was unpacked for the player to look at goes.
+    func close() { Task { await pictures.close() } }
 
     /// Mods can change on their own page too.
     func reload() async {
@@ -52,6 +86,8 @@ final class MuseumModel {
 
     func isMine(_ exhibit: Exhibit) -> Bool { exhibit.places.contains(where: changes.has) }
     func file(_ exhibit: Exhibit) -> URL { changes.file(exhibit.best.path) }
+    func sound(_ exhibit: Exhibit) -> SoundSource { SoundSource(file: file(exhibit), part: exhibit.best.part) }
+    func originalSound(_ exhibit: Exhibit) -> SoundSource { SoundSource(file: original(exhibit), part: exhibit.best.part) }
     /// The game's own, whatever the player has put there.
     func original(_ exhibit: Exhibit) -> URL { changes.bundle.appendingPathComponent(exhibit.best.path) }
 
@@ -74,9 +110,9 @@ final class MuseumModel {
     func put(_ photo: Still, on exhibit: Exhibit, fill: Bool) async -> String? {
         await perform { workshop in
             try workshop.change(exhibit.places) { file, places in
-                guard let art = HVMArt(path: file.path(percentEncoded: false)) else { return nil }
+                guard let art = HVMArt(file, places[0]) else { return nil }
                 for place in places where !art.put(photo.image, at: place.art, fill: fill) { return nil }
-                return art.file
+                return art.made
             }
         }
     }
@@ -84,9 +120,11 @@ final class MuseumModel {
     func undo(_ exhibit: Exhibit) async -> String? {
         await perform { workshop in
             try workshop.undo(exhibit.places) { own, original, places in
-                guard let art = HVMArt(path: own.path(percentEncoded: false)), let old = HVMArt(path: original.path(percentEncoded: false)) else { return nil }
+                // All of a part: just as it lies in the game.
+                if let part = places[0].part, places[0].figure == nil { return HVMFinder.patches(toRestore: part, from: original.path(percentEncoded: false)).map(Workshop.Made.init) }
+                guard let art = HVMArt(own, places[0]), let old = HVMArt(original, places[0]) else { return nil }
                 for place in places where !art.putBack(from: old, at: place.art) { return nil }
-                return art.file
+                return art.made
             }
         }
     }
@@ -96,29 +134,70 @@ final class MuseumModel {
     /// `made`: any sound file. The game gets one of the kind it has there. `isGames`: another one of its own.
     func put(_ made: Data, on exhibit: Exhibit, isGames: Bool) async -> String? {
         await perform { workshop in
-            try workshop.change(exhibit.places, isGames: isGames) { file, _ in try SoundFiles.make(made, like: file) }
+            try workshop.change(exhibit.places, isGames: isGames) { file, places in try SoundFiles.make(made, for: places[0], in: file) }
         }
     }
 
     // MARK: Remix
 
+    /// The games to take pictures and sounds from.
+    static func others(than app: InstalledApp) -> [InstalledApp] { LibraryStore.shared.apps.filter { $0.id != app.id } }
+
     func make(_ remix: Remix, telling progress: RemixProgress) async -> String? {
         guard let museum else { return nil }
-        return await perform { workshop in
-            try workshop.remix(remix, of: museum, convert: { file, look in
-                guard let art = HVMArt(path: file.path(percentEncoded: false)), art.remix(look.rawValue) else { return nil }
-                return art.file
-            }, progress: progress.report)
+        var others: [Remix.Game] = []
+        if remix.isMixed, remix.source != .thisGame {
+            let all = Self.others(than: app)
+            let chosen: [InstalledApp] = if case .games(let ids) = remix.source { all.filter { ids.contains($0.info.bundleIdentifier) } } else { Array(all.shuffled().prefix(Self.mostGames)) }
+            for one in chosen {
+                progress.isLooking(in: one.title)
+                let bundle = one.bundleDir
+                others.append((bundle, await Task.detached(priority: .userInitiated) { GameMuseum.look(in: bundle, with: .engine) }.value))
+                if progress.isOver { return "" }
+            }
+            progress.isLooking(in: nil)
+            guard others.contains(where: { !$0.museum.isEmpty }) else { return "Nothing was found in \(chosen.isEmpty ? "your library" : "the other games") that could be put in here." }
+        }
+        return await perform { [others] workshop in
+            try workshop.remix(remix, of: museum, from: others, with: Self.hands, progress: progress.report)
+            HVMFinder.forget()
         }
     }
+    /// So many of the library's are looked through for one remix.
+    static let mostGames = 4
+
+    nonisolated private static let hands = Workshop.Hands(paint: { file, repaint, look in
+        guard let art = HVMArt(file, repaint.sheet) else { return nil }
+        var drawn = 0
+        // Each of the others is opened once.
+        for (from, puts) in Dictionary(grouping: repaint.puts, by: { Remix.Loan(bundle: $0.from.bundle, place: $0.from.place.sheet) }) {
+            autoreleasepool {
+                guard let other = HVMArt(from.bundle.appendingPathComponent(from.place.path), from.place) else { return }
+                for put in puts {
+                    var place = repaint.sheet
+                    place.figure = put.figure
+                    // A figure stays whole, and a picture fills its place.
+                    if art.put(from: other, there: put.from.place.art, at: place.art, fill: put.figure == nil) { drawn += 1 }
+                }
+            }
+        }
+        if let look { guard art.remix(look.rawValue) else { return nil } } else if drawn == 0 { return nil }
+        return art.made
+    }, sound: { file, place, loan in
+        SoundSource(file: loan.bundle.appendingPathComponent(loan.place.path), part: loan.place.part).data().flatMap { try? SoundFiles.make($0, for: place, in: file) }
+    })
 }
 
 /// How far a remix is, and whether the player still wants it. Several threads tell.
 final class RemixProgress: @unchecked Sendable {
     private let lock = NSLock()
-    private var done = 0.0, isCancelled = false
+    private var done = 0.0, isCancelled = false, game: String?
 
     var value: Double { lock.withLock { done } }
+    var isOver: Bool { lock.withLock { isCancelled } }
+    /// The other game that is being looked through.
+    var lookedAt: String? { lock.withLock { game } }
+    func isLooking(in game: String?) { lock.withLock { self.game = game } }
     func cancel() { lock.withLock { isCancelled = true } }
     func report(_ value: Double) -> Bool {
         lock.withLock {
@@ -132,48 +211,53 @@ final class RemixProgress: @unchecked Sendable {
 /// the figures on one sheet are shown together.
 actor MuseumPictures {
     private final class Drawn { let still: Still; init(_ still: Still) { self.still = still } }
-    private var open: [(path: String, art: HVMArt?)] = []
+    private var open: [(name: String, art: HVMArt?)] = []
     private let drawn = NSCache<NSString, Drawn>()
 
     func picture(_ file: URL, _ place: Exhibit.Place, longest: Int) -> Still? {
         let path = file.path(percentEncoded: false), key = "\(path)#\(Workshop.key(place))#\(longest)" as NSString
         if let old = drawn.object(forKey: key) { return old.still }
         // It has left the screen while it waited for its turn.
-        guard !Task.isCancelled, let still = art(path)?.picture(at: place.art, longest: longest).map(Still.init) else { return nil }
+        guard !Task.isCancelled, let still = art(file, place)?.picture(at: place.art, longest: longest).map(Still.init) else { return nil }
         drawn.setObject(Drawn(still), forKey: key, cost: still.image.bytesPerRow * still.image.height)
         return still
     }
 
-    private func art(_ path: String) -> HVMArt? {
-        if let index = open.firstIndex(where: { $0.path == path }) {
+    private func art(_ file: URL, _ place: Exhibit.Place) -> HVMArt? {
+        let name = file.path(percentEncoded: false) + "#" + Workshop.key(place.sheet)
+        if let index = open.firstIndex(where: { $0.name == name }) {
             open.append(open.remove(at: index))
             return open.last?.art
         }
         if open.count > 1 { open.removeFirst() }
-        let art = HVMArt(path: path)
-        open.append((path, art))
+        let art = HVMArt(file, place)
+        open.append((name, art))
         return art
     }
 
     /// How `photo` would look there.
     func trial(_ photo: Still, on file: URL, _ place: Exhibit.Place, fill: Bool) -> Still? {
-        guard let art = HVMArt(path: file.path(percentEncoded: false)), art.put(photo.image, at: place.art, fill: fill) else { return nil }
+        guard let art = HVMArt(file, place), art.put(photo.image, at: place.art, fill: fill) else { return nil }
         return art.picture(at: place.art, longest: 1024).map(Still.init)
     }
 
     /// How it looks remixed. The whole sheet is changed, as in the remix itself.
     func remixed(_ file: URL, _ place: Exhibit.Place, _ look: Remix.Look?, longest: Int) -> Still? {
         guard let look else { return picture(file, place, longest: longest) }
-        guard !Task.isCancelled, let art = HVMArt(path: file.path(percentEncoded: false)), art.remix(look.rawValue) else { return nil }
+        guard !Task.isCancelled, let art = HVMArt(file, place), art.remix(look.rawValue) else { return nil }
         return art.picture(at: place.art, longest: longest).map(Still.init)
     }
 
-    /// Whether this file can be written again.
-    func canChange(_ file: URL) -> Bool { art(file.path(percentEncoded: false))?.file != nil }
+    /// Whether this one can be written again. The engine has said so already of what lies inside a file.
+    func canChange(_ file: URL, _ place: Exhibit.Place) -> Bool { place.part == nil ? art(file, place)?.file != nil : !place.isFixed }
 
     func forget() {
-        open = []
+        close()
         drawn.removeAllObjects()
+    }
+    func close() {
+        open = []
+        HVMFinder.forget()
     }
 }
 
@@ -188,21 +272,21 @@ final class SoundPlayer {
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    func play(_ id: String, _ file: URL) { play([(id, file)]) }
+    func play(_ id: String, _ sound: SoundSource) { play([(id, sound)]) }
     func play(_ data: Data, as id: String) {
         stop()
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers)
         task = Task { await listen(try? AVAudioPlayer(data: data), id); finish() }
     }
 
-    func play(_ sounds: [(id: String, file: URL)]) {
+    func play(_ sounds: [(id: String, source: SoundSource)]) {
         stop()
         isPlayingAll = sounds.count > 1
         // A game sets it again when it starts.
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers)
         task = Task {
             for sound in sounds {
-                await listen(await Self.player(sound.file), sound.id)
+                await listen(await Self.player(sound.source), sound.id)
                 if Task.isCancelled { return }
             }
             finish()
@@ -210,10 +294,12 @@ final class SoundPlayer {
     }
 
     /// iOS plays most of them from the file; the engine reads the others, such as .ogg.
-    private static func player(_ file: URL) async -> AVAudioPlayer? {
-        if let player = try? AVAudioPlayer(contentsOf: file) { return player }
-        let path = file.path(percentEncoded: false)
-        let wave = await Task.detached(priority: .userInitiated) { HVMEngine.wave(ofSoundAt: path) }.value
+    private static func player(_ sound: SoundSource) async -> AVAudioPlayer? {
+        if sound.part == nil, let player = try? AVAudioPlayer(contentsOf: sound.file) { return player }
+        let data = await Task.detached(priority: .userInitiated) { sound.data() }.value
+        guard let data else { return nil }
+        if let player = try? AVAudioPlayer(data: data) { return player }
+        let wave = await Task.detached(priority: .userInitiated) { HVMEngine.wave(ofSound: data) }.value
         return wave.flatMap { try? AVAudioPlayer(data: $0) }
     }
 

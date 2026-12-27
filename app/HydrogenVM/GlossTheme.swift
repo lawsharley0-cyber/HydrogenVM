@@ -1,19 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// The "Gloss" look: iPhone OS 6, toned down. Glossy blue-grey bars, a quiet linen
-/// ground, grouped cards and one glossy action color. The gloss stays on bars and
-/// buttons; body text is plain system type so long lists stay easy to read.
+/// The look of iPhone OS 6, drawn anew: glossy bars (GlossBars.swift), pinstripes, linen, felt, wood and leather
+/// (GlossGround.swift), white cards with bold names, and one glossy colour for what to do next.
 ///
 /// Every color has a light and a dark version and follows the phone's appearance
-/// (Settings → Display & Brightness): dark mode is slate bars over a charcoal linen with
+/// (Settings → Display & Brightness): dark mode is slate bars over charcoal pinstripes with
 /// dark cards and light text, so nothing is ever dark-on-dark or light-on-light.
 enum Gloss {
     /// A color that resolves for the current appearance.
     static func adaptive(_ light: UIColor, _ dark: UIColor) -> UIColor {
         UIColor { $0.userInterfaceStyle == .dark ? dark : light }
     }
-    private static func rgb(_ hex: UInt32) -> UIColor {
+    static func rgb(_ hex: UInt32) -> UIColor {
         UIColor(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
                 blue: CGFloat(hex & 0xff) / 255, alpha: 1)
     }
@@ -21,114 +20,44 @@ enum Gloss {
         Color(uiColor: adaptive(rgb(light), rgb(dark)))
     }
 
-    // Bar gradient stops, light and dark.
-    static let barLight: [UIColor] = [rgb(0x8fa4bd), rgb(0x6d84a2), rgb(0x637b9a), rgb(0x566f8f)]
-    static let barDark: [UIColor] = [rgb(0x46566c), rgb(0x34425a), rgb(0x2c394d), rgb(0x232e3f)]
-    static let barEdge = adaptive(rgb(0x3f5574), rgb(0x0f151d))
-    static let barMid = adaptive(rgb(0x6d84a2), rgb(0x3f5170))
-
-    static let linen = color(0xe6e8ec, 0x16181c)
-    static let card = color(0xffffff, 0x24272d)
-    static let cardEdge = color(0xb8bec8, 0x3a3f48)
-    static let rowRule = color(0xe1e4e9, 0x33373e)
-    static let ink = color(0x2b3138, 0xe9ecf0)
+    static let card = color(0xffffff, 0x262a31)
+    static let cardEdge = color(0xa6abb3, 0x05070a)
+    static let rowRule = color(0xd6d9de, 0x363b44)
+    static let ink = color(0x22272e, 0xe9ecf0)
     static let inkSoft = color(0x5f6b7a, 0xa3adba)
-    static let sectionInk = color(0x4c5868, 0x9ba6b4)
+    /// Words on the ground itself, outside of a card.
+    static let groundInk = color(Surface.Ink.day, Surface.Ink.night)
+    static let groundWarn = color(Surface.Ink.dayWarning, Surface.Ink.nightWarning)
     static let link = color(0x2f5f9e, 0x80b3f5)
+    /// What a row is set to.
+    static let value = color(0x385487, 0x8fb4ee)
     static let ok = color(0x2f7a3e, 0x5cc26f)
     static let warn = color(0x9a5a00, 0xe5a445)
     static let bad = color(0xb0332b, 0xf26b5f)
-    /// The one-pixel emboss under text on the linen: a highlight in light mode, a shadow in dark.
-    static let emboss = Color(uiColor: adaptive(.white, UIColor.black.withAlphaComponent(0.6)))
+    /// The one-pixel edge under words on the ground: a highlight in light mode, a shadow in dark.
+    static let emboss = Color(uiColor: adaptive(UIColor.white.withAlphaComponent(0.85), UIColor.black.withAlphaComponent(0.65)))
     /// Chevrons and other quiet glyphs.
-    static let chevron = color(0x999999, 0x6c727b)
-
-    /// Bars and the tab bar, through UIKit appearance so native navigation keeps working
-    /// (back swipe, large-title collapse, accessibility sizes).
-    @MainActor static func installAppearance() {
-        let bar = UINavigationBarAppearance()
-        bar.configureWithOpaqueBackground()
-        bar.backgroundImage = adaptiveImage(light: verticalGradient(barLight, stops: [0, 0.5, 0.5, 1]),
-                                            dark: verticalGradient(barDark, stops: [0, 0.5, 0.5, 1]))
-        bar.shadowColor = barEdge
-        let titleShadow = NSShadow()
-        titleShadow.shadowColor = UIColor.black.withAlphaComponent(0.4)
-        titleShadow.shadowOffset = CGSize(width: 0, height: -1)
-        bar.titleTextAttributes = [.foregroundColor: UIColor.white, .shadow: titleShadow,
-                                   .font: UIFont.systemFont(ofSize: 18, weight: .bold)]
-        bar.largeTitleTextAttributes = [.foregroundColor: UIColor.white, .shadow: titleShadow]
-        let item = UIBarButtonItemAppearance()
-        item.normal.titleTextAttributes = [.foregroundColor: UIColor.white, .shadow: titleShadow]
-        bar.buttonAppearance = item
-        bar.backButtonAppearance = item
-        UINavigationBar.appearance().standardAppearance = bar
-        UINavigationBar.appearance().scrollEdgeAppearance = bar
-        UINavigationBar.appearance().compactAppearance = bar
-        UINavigationBar.appearance().tintColor = .white
-
-        // iOS draws the tab bar as light or dark glass, so only the selected tab gets a colour of ours.
-        let tab = UITabBarAppearance()
-        let selected = adaptive(rgb(0x2f5f9e), rgb(0x80b3f5))                              // same as `link`
-        for layout in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
-            layout.selected.iconColor = selected
-            layout.selected.titleTextAttributes = [.foregroundColor: selected]
-        }
-        UITabBar.appearance().standardAppearance = tab
-        UITabBar.appearance().scrollEdgeAppearance = tab
-
-        UISegmentedControl.appearance().selectedSegmentTintColor = barMid
-        UISegmentedControl.appearance().setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
-    }
-
-    /// The linen weave as a 3x3-point tile: the ground color, a light hairline along the top and
-    /// a dark one down the left, drawn in that order (the vertical line on top).
-    @MainActor static func linenTile(dark: Bool) -> UIImage {
-        if let tile = linenTiles[dark] { return tile }
-        let size = CGSize(width: 3, height: 3)
-        let tile = UIGraphicsImageRenderer(size: size).image { ctx in
-            (dark ? rgb(0x16181c) : rgb(0xe6e8ec)).setFill()
-            ctx.fill(CGRect(origin: .zero, size: size))
-            UIColor.white.withAlphaComponent(dark ? 0.025 : 0.35).setFill()
-            ctx.cgContext.fill(CGRect(x: 0, y: 0, width: 3, height: 1))
-            UIColor.black.withAlphaComponent(dark ? 0.18 : 0.025).setFill()
-            ctx.cgContext.fill(CGRect(x: 0, y: 0, width: 1, height: 3))
-        }
-        linenTiles[dark] = tile
-        return tile
-    }
-    @MainActor private static var linenTiles: [Bool: UIImage] = [:]
-
-    /// One image with a light and a dark version; UIKit picks the one for the current appearance
-    /// and switches when it changes.
-    static func adaptiveImage(light: UIImage, dark: UIImage) -> UIImage {
-        let asset = UIImageAsset()
-        asset.register(light, with: UITraitCollection(userInterfaceStyle: .light))
-        asset.register(dark, with: UITraitCollection(userInterfaceStyle: .dark))
-        return asset.image(with: UITraitCollection(userInterfaceStyle: .light))
-    }
-
-    /// A 1-pt-wide gradient strip; UIKit stretches it across the bar.
-    static func verticalGradient(_ colors: [UIColor], stops: [CGFloat]) -> UIImage {
-        let size = CGSize(width: 1, height: 64)
-        return UIGraphicsImageRenderer(size: size).image { ctx in
-            let cg = colors.map(\.cgColor) as CFArray
-            guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cg, locations: stops) else { return }
-            ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
-        }.resizableImage(withCapInsets: .zero, resizingMode: .stretch)
-    }
+    static let chevron = color(0x858b94, 0x6c727b)
 }
 
-/// The quiet linen ground: two faint hairline weaves over a light grey.
-struct LinenBackground: View {
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        // One 3-point tile, repeated: the same weave as drawing every hairline, without
-        // hundreds of fills on each redraw.
-        Rectangle()
-            .fill(ImagePaint(image: Image(uiImage: Gloss.linenTile(dark: scheme == .dark)), scale: 1))
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
+/// The type of that time. It is on every iPhone.
+extension UIFont {
+    static func old(_ size: CGFloat, bold: Bool = false) -> UIFont {
+        UIFont(name: bold ? "HelveticaNeue-Bold" : "HelveticaNeue", size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : .regular)
     }
+}
+extension Font {
+    private static func face(_ weight: Weight) -> String {
+        switch weight {
+        case .semibold, .bold, .heavy, .black: "HelveticaNeue-Bold"
+        case .medium: "HelveticaNeue-Medium"
+        default: "HelveticaNeue"
+        }
+    }
+    /// It grows with the text size that the player has chosen for the phone.
+    static func old(_ size: CGFloat, _ weight: Weight = .regular) -> Font { custom(face(weight), size: size, relativeTo: size < 15 ? .footnote : .body) }
+    /// It doesn't: for places with no room for more.
+    static func old(fixed size: CGFloat, _ weight: Weight = .regular) -> Font { custom(face(weight), fixedSize: size) }
 }
 
 /// Glossy pill buttons: a light top half over a darker bottom half, an inner highlight and
@@ -161,7 +90,7 @@ struct GlossButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let c = colors
         return configuration.label
-            .font(.system(size: kind == .green ? 18 : 15, weight: .bold))
+            .font(.old(kind == .green ? 19 : 15, .bold))
             .foregroundStyle(c.text)
             .shadow(color: kind == .plain ? Gloss.emboss : .black.opacity(0.35), radius: 0, x: 0, y: kind == .plain ? 1 : -1)
             .frame(maxWidth: .infinity, minHeight: height)
@@ -183,19 +112,19 @@ struct GlossButtonStyle: ButtonStyle {
     }
 }
 
-/// A section label over a card, embossed against the linen.
+/// A section label over a card, pressed into the ground.
 struct GlossSectionLabel: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Gloss.sectionInk)
+            .font(.old(17, .bold))
+            .foregroundStyle(Gloss.groundInk)
             .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
+            .padding(.top, 18)
+            .padding(.bottom, 7)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -205,9 +134,12 @@ struct GlossCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(Gloss.card, in: .rect(cornerRadius: 10, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Gloss.card)
+                    .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
+            }
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Gloss.cardEdge, lineWidth: 1))
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
     }
 }
 
@@ -252,7 +184,7 @@ struct GlossIcon: View {
                 ZStack {
                     LinearGradient(colors: [tint.0, tint.1], startPoint: .top, endPoint: .bottom)
                     Text(initials)
-                        .font(.system(size: size * 0.36, weight: .bold))
+                        .font(.old(fixed: size * 0.36, .bold))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.3), radius: 0, x: 0, y: -1)
                 }
@@ -260,15 +192,20 @@ struct GlossIcon: View {
         }
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: radius, style: .continuous))
-        .overlay(alignment: .top) {
-            // The old icon gloss: a soft highlight over the top half.
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.04)], startPoint: .top, endPoint: .center))
-                .frame(height: size / 2)
-                .clipShape(.rect(topLeadingRadius: radius, topTrailingRadius: radius))
+        .overlay {
+            // The old shine: the edge of a large ball of light that lies over the upper half.
+            Ellipse()
+                .fill(LinearGradient(colors: [.white.opacity(0.62), .white.opacity(0.10)], startPoint: .center, endPoint: .bottom))
+                .frame(width: size * 1.8, height: size * 1.5)
+                .offset(y: -size * 0.78)
                 .allowsHitTesting(false)
         }
-        .shadow(color: .black.opacity(0.35), radius: 1.5, x: 0, y: 1)
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
+        }
+        .clipShape(.rect(cornerRadius: radius, style: .continuous))
+        .shadow(color: .black.opacity(0.5), radius: size * 0.035, x: 0, y: size * 0.03)
         .accessibilityHidden(true)
         .task(id: path) {
             guard let path, AppIcon.cached(path) == nil else { return }
@@ -285,8 +222,8 @@ struct GlossToggleRow: View {
     var body: some View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Gloss.ink)
-                Text(hint).font(.system(size: 12)).foregroundStyle(Gloss.inkSoft).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.old(16, .bold)).foregroundStyle(Gloss.ink)
+                Text(hint).font(.old(13)).foregroundStyle(Gloss.inkSoft).fixedSize(horizontal: false, vertical: true)
             }
         }
         .toggleStyle(GlossSwitchStyle())
@@ -307,9 +244,9 @@ struct GlossLinkLabel: View {
         HStack(spacing: 12) {
             Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(tint).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(tint == Gloss.link ? Gloss.ink : tint)
+                Text(title).font(.old(16, .bold)).foregroundStyle(tint == Gloss.link ? Gloss.ink : tint)
                 if let detail {
-                    Text(detail).font(.system(size: 12)).foregroundStyle(Gloss.inkSoft).multilineTextAlignment(.leading)
+                    Text(detail).font(.old(13)).foregroundStyle(Gloss.inkSoft).multilineTextAlignment(.leading)
                 }
             }
             Spacer()
@@ -342,16 +279,10 @@ struct GlossFootnote: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text)
-            .font(.system(size: 12)).foregroundStyle(Gloss.inkSoft)
+            .font(.old(14)).foregroundStyle(Gloss.groundInk)
+            .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24).padding(.top, 6)
-    }
-}
-
-/// Native grouped lists and forms on the linen ground.
-extension View {
-    func glossList() -> some View {
-        scrollContentBackground(.hidden).background(LinenBackground())
+            .padding(.horizontal, 22).padding(.top, 7)
     }
 }
 
@@ -361,7 +292,7 @@ struct GlossSwitchStyle: ToggleStyle {
         HStack(spacing: 12) {
             configuration.label
             Spacer(minLength: 8)
-            GlossSwitch(isOn: configuration.isOn) { configuration.isOn.toggle() }
+            GlossSwitch(isOn: configuration.isOn) { configuration.isOn.toggle() }.accessibilityHidden(true)   // the row says it
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
@@ -397,7 +328,7 @@ private struct GlossSwitch: View {
                     .overlay(Capsule().strokeBorder(.black.opacity(0.3), lineWidth: 1))
                     .overlay(alignment: isOn ? .leading : .trailing) {
                         Text(isOn ? "ON" : "OFF")
-                            .font(.system(size: 14, weight: .heavy))
+                            .font(.old(fixed: 15, .bold))
                             .foregroundStyle(isOn ? Color.white : (scheme == .dark ? Color(white: 0.75) : Color(white: 0.42)))
                             .shadow(color: isOn ? .black.opacity(0.3) : Gloss.emboss, radius: 0, x: 0, y: isOn ? -1 : 1)
                             .padding(.horizontal, isOn ? 12 : 9)
@@ -422,11 +353,11 @@ struct GlossStatusPill: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(text).font(.system(size: 11, weight: .bold)).foregroundStyle(color)
+            Text(text).font(.old(fixed: 11, .bold)).foregroundStyle(color)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(color.opacity(0.12), in: .capsule)
+        .background(Gloss.card, in: .capsule)
         .overlay(Capsule().strokeBorder(color.opacity(0.4), lineWidth: 1))
     }
 }

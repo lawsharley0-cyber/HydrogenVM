@@ -132,13 +132,9 @@ struct SaveThatButton: View {
     var body: some View {
         Button(action: clips.save) {
             Label(label.text, systemImage: label.symbol)
-                .font(.caption.weight(.medium))
                 .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
-        .tint(clips.state == .saved ? .green : .accentColor)
-        .controlSize(.small)
+        .glassButton(clips.state == .saved ? .go : .plain, isWide: true)
         .disabled(clips.state != .ready)
         .accessibilityIdentifier("player-save-that")
     }

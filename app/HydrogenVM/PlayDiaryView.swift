@@ -18,7 +18,7 @@ struct PlayDiaryView: View {
             if !diary.visits.isEmpty { week; numbers; games; years }
             settings
         }
-        .glossList()
+        .glossList(.leather)
         .navigationTitle("Play diary")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -52,8 +52,8 @@ struct PlayDiaryView: View {
     // MARK: Sections
 
     private var nothing: some View {
-        Section {
-            ContentUnavailableView("Nothing here yet", systemImage: "book.closed", description: Text("Play something, and come back."))
+        GlossSection {
+            ContentUnavailableView("Nothing here yet", systemImage: "book.closed", description: Text("Play something, and come back.")).onGround()
         }
         .listRowBackground(Color.clear)
     }
@@ -61,11 +61,11 @@ struct PlayDiaryView: View {
     private var week: some View {
         let days = diary.lastDays(7), most = days.max { $0.seconds < $1.seconds }, total = days.reduce(0) { $0 + $1.seconds }
         let shown = days.first { $0.date == day } ?? most
-        return Section {
+        return GlossSection {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(total > 0 ? PlayDiary.text(total) : "No games").font(.system(size: 34, weight: .semibold)).foregroundStyle(Gloss.ink)
-                    Text("in the last 7 days").font(.subheadline).foregroundStyle(Gloss.inkSoft)
+                    Text(total > 0 ? PlayDiary.text(total) : "No games").font(.old(34, .semibold)).foregroundStyle(Gloss.ink)
+                    Text("in the last 7 days").font(.old(15)).foregroundStyle(Gloss.inkSoft)
                 }
                 HStack(alignment: .bottom, spacing: 0) {
                     ForEach(days) { one in
@@ -81,7 +81,7 @@ struct PlayDiaryView: View {
 
     private var numbers: some View {
         let streak = diary.streaks(), all = diary.games.reduce(0) { $0 + $1.seconds }
-        return Section {
+        return GlossSection {
             LabeledContent("Days in a row") { Text(streak.now == streak.best ? "\(streak.now)" : "\(streak.now), best \(streak.best)") }
                 .accessibilityIdentifier("diary-streak")
             LabeledContent("In all", value: PlayDiary.text(all))
@@ -93,16 +93,16 @@ struct PlayDiaryView: View {
     }
 
     private var games: some View {
-        Section("Games") {
+        GlossSection("Games") {
             ForEach(diary.games) { game in
                 HStack(spacing: 12) {
                     GlossIcon(path: Self.icon(game.id), title: game.title, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(game.title).foregroundStyle(Gloss.ink).lineLimit(1)
-                        Text("\(game.visits) time\(game.visits == 1 ? "" : "s"), last \(game.last.formatted(.relative(presentation: .named)))").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                        Text("\(game.visits) time\(game.visits == 1 ? "" : "s"), last \(game.last.formatted(.relative(presentation: .named)))").font(.old(13)).foregroundStyle(Gloss.inkSoft)
                     }
                     Spacer(minLength: 8)
-                    Text(PlayDiary.text(game.seconds)).font(.subheadline.monospacedDigit()).foregroundStyle(Gloss.ink)
+                    Text(PlayDiary.text(game.seconds)).font(.old(15).monospacedDigit()).foregroundStyle(Gloss.ink)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("diary-game-\(game.id)")
@@ -113,7 +113,7 @@ struct PlayDiaryView: View {
     }
 
     private var years: some View {
-        Section {
+        GlossSection {
             ForEach(diary.years(), id: \.self) { year in
                 if let one = diary.year(year) {
                     NavigationLink { YearPage(year: one) } label: { Label("Your \(String(year)) in games", systemImage: "sparkles").foregroundStyle(Gloss.ink) }
@@ -125,7 +125,7 @@ struct PlayDiaryView: View {
     }
 
     private var settings: some View {
-        Section {
+        GlossSection {
             Toggle("Keep a diary", isOn: Binding { !isOff } set: { isOff = !$0 }).accessibilityIdentifier("diary-keep")
             if isThere { Button("Clear the diary…", role: .destructive) { isClearing = true }.accessibilityIdentifier("diary-clear") }
         } footer: {
@@ -148,20 +148,21 @@ private struct DayBar: View {
     var body: some View {
         VStack(spacing: 6) {
             UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
-                .fill(Gloss.link)
-                .frame(width: 22, height: day.seconds > 0 ? max(Self.height * part, 3) : 0)
+                .fill(LinearGradient(stops: [.init(color: Color(red: 0.24, green: 0.42, blue: 0.68), location: 0), .init(color: Color(red: 0.42, green: 0.61, blue: 0.86), location: 0.4),
+                                             .init(color: Color(red: 0.20, green: 0.37, blue: 0.63), location: 1)], startPoint: .leading, endPoint: .trailing))
+                .frame(width: 24, height: day.seconds > 0 ? max(Self.height * part, 3) : 0)
                 .overlay(alignment: .top) {
                     // Above the bar, and wider than it: the days stay the same distance apart. It takes no height, and what is in
                     // it stands on its bottom: on the bar's upper end.
                     if isShown {
-                        Text(PlayDiary.text(day.seconds)).font(.caption.weight(.semibold)).foregroundStyle(Gloss.ink).fixedSize()
+                        Text(PlayDiary.text(day.seconds)).font(.old(12, .semibold)).foregroundStyle(Gloss.ink).fixedSize()
                             .padding(.bottom, 3).frame(height: 0, alignment: .bottom)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.height + 20, alignment: .bottom)
             .overlay(alignment: .bottom) { Rectangle().fill(Gloss.rowRule).frame(height: 1) }
-            Text(day.date.formatted(.dateTime.weekday(.abbreviated))).font(.caption2).foregroundStyle(Gloss.inkSoft)
+            Text(day.date.formatted(.dateTime.weekday(.abbreviated))).font(.old(11)).foregroundStyle(Gloss.inkSoft)
         }
         .contentShape(.rect)
         .accessibilityElement()
@@ -189,7 +190,7 @@ private struct YearPage: View {
                 .buttonStyle(GlossButtonStyle(kind: .blue)).padding(.horizontal, 20).padding(.bottom, 24)
                 .accessibilityIdentifier("year-share")
         }
-        .background(LinenBackground())
+        .background { GroundView(.leather) }
         .navigationTitle("Your \(String(year.year))")
         .navigationBarTitleDisplayMode(.inline)
         .shareSheet($sent)
@@ -210,8 +211,8 @@ private struct YearCard: View {
 
     private func fact(_ number: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(number).font(.system(size: 20, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
-            Text(text).font(.system(size: 12)).opacity(0.8).lineLimit(3)
+            Text(number).font(.old(20, .bold)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(text).font(.old(12)).opacity(0.8).lineLimit(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -219,9 +220,9 @@ private struct YearCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("My \(String(year.year)) in games").font(.system(size: 17, weight: .semibold)).opacity(0.85)
-                Text(PlayDiary.text(year.seconds)).font(.system(size: 50, weight: .bold)).lineLimit(1).minimumScaleFactor(0.5)
-                Text("most of it \(year.hours.title)").font(.system(size: 15)).opacity(0.85)
+                Text("My \(String(year.year)) in games").font(.old(17, .semibold)).opacity(0.85)
+                Text(PlayDiary.text(year.seconds)).font(.old(50, .bold)).lineLimit(1).minimumScaleFactor(0.5)
+                Text("most of it \(year.hours.title)").font(.old(15)).opacity(0.85)
             }
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(year.games.prefix(Self.most).enumerated()), id: \.element.id) { index, game in
@@ -230,7 +231,7 @@ private struct YearCard: View {
                             if index < icons.count, let icon = icons[index] { Image(uiImage: icon).resizable() } else { Image(systemName: "gamecontroller.fill").resizable().scaledToFit().padding(8).background(.white.opacity(0.2)) }
                         }
                         .frame(width: 38, height: 38).clipShape(.rect(cornerRadius: 9, style: .continuous))
-                        Text(game.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                        Text(game.title).font(.old(16, .semibold)).lineLimit(1)
                         Spacer(minLength: 6)
                         Text(PlayDiary.text(game.seconds)).font(.system(size: 15).monospacedDigit()).fixedSize()
                     }
@@ -241,7 +242,7 @@ private struct YearCard: View {
                 fact("\(year.bestStreak)", year.bestStreak == 1 ? "day in a row" : "days in a row")
                 fact(PlayDiary.text(year.longest.seconds), "at one go, \(year.longest.title)")
             }
-            Text("HydrogenVM").font(.system(size: 12, weight: .semibold)).opacity(0.6)
+            Text("HydrogenVM").font(.old(12, .semibold)).opacity(0.6)
         }
         .foregroundStyle(.white)
         .padding(24)

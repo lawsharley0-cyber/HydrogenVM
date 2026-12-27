@@ -113,8 +113,9 @@ struct FileEditorDestinationView: View {
                 .disabled(document.dirty || !document.ready)
             ShareLink(item: item.url)
         } label: {
-            Label("File options", systemImage: "ellipsis.circle")
+            Label("File options", systemImage: "ellipsis").labelStyle(.iconOnly)
         }
+        .barMenu()
         .accessibilityIdentifier("file-options")
     }
 }
@@ -128,8 +129,7 @@ struct EditorTools<Tools: View>: ViewModifier {
                 tools
                 Spacer(minLength: 0)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .menuStyle(.button).glassButton(.white)
             .padding(.horizontal).padding(.vertical, 6)
             .background(.bar)
         }
@@ -191,7 +191,7 @@ private struct MediaPreviewView: View {
 private struct PreviewCloseButton: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     func body(content: Content) -> some View {
-        content.toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } } }
+        content.toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() }.barButton() } }
     }
 }
 
@@ -415,6 +415,7 @@ struct KeyValueEditorView: View {
                         document.markChanged()
                     }
                 }
+                .glossGround()
                 .searchable(text: $searchText, prompt: "Filter keys or values…")
             }
         }
@@ -693,6 +694,7 @@ private struct JSONContainerListView: View {
                 }
             }
         }
+        .glossGround()
         .searchable(text: $searchText, prompt: "Search JSON keys…")
         .modifier(ContainerBar(title: node.key, isEmbedded: isEmbedded))
         .alert("New JSON Key", isPresented: $addingKey) {
@@ -934,6 +936,7 @@ struct SQLiteEditorView: View {
                         deleteRows(at: offsets)
                     }
                 }
+                .glossGround()
                 .searchable(text: $searchText, prompt: "Search rows in \(selectedTable)…")
             }
         }
@@ -967,16 +970,18 @@ struct SQLiteEditorView: View {
                         }
                     }
                 }
+                .glossGround()
                 .navigationTitle("SQLite Console")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { showingSQLConsole = false }
+                        Button("Close") { showingSQLConsole = false }.barButton()
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Execute") {
                             executeCustomSQL(customSQL)
                             showingSQLConsole = false
                         }
+                        .barButton(.done)
                     }
                 }
             }
@@ -1000,12 +1005,13 @@ struct SQLiteEditorView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { editingCell = nil }
+                        Button("Cancel") { editingCell = nil }.barButton()
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Update") {
                             if updateCell(ctx: ctx, newText: editCellText) { editingCell = nil }
                         }
+                        .barButton(.done)
                     }
                 }
             }
@@ -1433,6 +1439,7 @@ private struct KeyedArchiveObjectsView: View {
                 }
             }
         }
+        .glossGround()
         .searchable(text: $searchText, prompt: "Search classes, keys, or values…")
     }
 
@@ -1498,6 +1505,7 @@ private struct PlistContainerView: View {
                 }
             }
         }
+        .glossGround()
         .searchable(text: $searchText, prompt: "Filter keys…")
         .modifier(ContainerBar(title: node.key, isEmbedded: isEmbedded))
         .alert("Add Key", isPresented: $addingKey) {

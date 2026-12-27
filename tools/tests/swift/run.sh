@@ -23,26 +23,30 @@ if [ "$(uname)" = Linux ]; then
   mkdir -p "$OUT/private"; ln -sfn "$(cd "$OUT/private" && pwd)" "$OUT/tmp"; PLACE=$(cd "$OUT" && pwd)/tmp
 fi
 
+RULES="ValueFile SaveCompression GameValues GameTweaks"   # a mod can be one of game tweaks
 sources() {   # what each test needs beside itself
   case $1 in
     saves) echo SavesTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ModPackage ZipWriter SavePackage PlayerSaves BackupCopies ;;
     files) echo FileModelsTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ;;
-    mods) echo ModTests ModPackage ModStore SaveSnapshotStore ZipWriter Workshop GameMuseum SpriteSheet ;;
-    workshop) echo WorkshopTests Workshop Recording GameMuseum SpriteSheet ModPackage ModStore SaveSnapshotStore ZipWriter ;;
+    mods) echo ModTests ModPackage ModStore SaveSnapshotStore ZipWriter Workshop GameMuseum SpriteSheet $RULES ;;
+    workshop) echo WorkshopTests Workshop Recording GameMuseum SpriteSheet ModPackage ModStore SaveSnapshotStore ZipWriter $RULES ;;
     settings) echo PlaySettingsTests PlaySettings ;;
     player) echo PlayerTests PlayerGeometry PlayerActivity PlayerOverlay PlayerTools ScreenNumber PhotoFrame OutgoingFile HomeScreenLink ;;
     diary) echo DiaryTests PlayDiary ;;
     numbers) echo NumberTests ScreenNumber ;;
+    values) echo ValueTests ValueFile SaveCompression ;;
+    rules) echo GameValueTests $RULES SaveValues FileSwap FileModels SaveCatalog SaveSnapshotStore ConsoleReport ModPackage ModStore ZipWriter Workshop GameMuseum SpriteSheet ;;
     enhance) echo EnhanceTests Enhance PlaySettings ;;
     museum) echo MuseumTests SpriteSheet GameMuseum SaveSnapshotStore ;;
+    surfaces) echo SurfaceTests Surfaces ;;
     recent) echo RecentSaveFilesTests RecentSaveFiles ;;
     batch) echo BatchSelectionTests BatchSelection BatchSnapshot ;;
-    editor) echo SaveFileStoreTests SaveFileStore SaveCompression SaveTextCodec SQLiteEditStore SaveSnapshotStore SaveConfigLine JSONSaveDocument PlistSaveDocument ;;
+    editor) echo SaveFileStoreTests SaveFileStore FileSwap SaveCompression SaveTextCodec SQLiteEditStore SaveSnapshotStore SaveConfigLine JSONSaveDocument PlistSaveDocument ;;
     *) return 1 ;;
   esac
 }
 
-all="saves files mods settings player numbers diary recent batch museum workshop enhance"
+all="saves files mods settings player numbers values rules diary recent batch museum workshop surfaces enhance"
 [ "$(uname)" = Darwin ] && all="$all editor"   # the editors use Apple's SQLite module
 names=${*:-$all}
 build() {

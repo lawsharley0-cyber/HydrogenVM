@@ -74,6 +74,14 @@ def art(bundle):
     (bundle / "Jump.wav").write_bytes(beep(0.3, 660))
     (bundle / "Crash.wav").write_bytes(beep(0.5, 110))
     (bundle / "Theme.wav").write_bytes(beep(21, 220))
+    # And its rules, for the game tweaks.
+    (bundle / "planes.csv").write_text("name,speed,damage,price\nRed Baron,120,5,100\nBlue Bird,90,2,40\n")
+
+
+def pack(bundle):
+    """The same kind of things, all in one file as most games keep them: a picture and two sounds, and nothing says so."""
+    ship = png(64, lambda x, y: (240, 240, 240, 255) if abs(x - 32) < y / 3 else (0, 0, 0, 0))
+    (bundle / "World.dat").write_bytes(b"WORLD\1\0\0" + b"\0" * 56 + ship + bytes(-len(ship) % 16) + beep(0.6, 440) + beep(0.4, 220) + b"the end." * 8)
 
 
 def game(apps, bundle_id, name, wide, icon, devices=(1,), languages=()):
@@ -96,8 +104,9 @@ def main(documents):
     apps = Path(documents) / "Apps"
     home = game(apps, "test.hydrogenvm.skyracer", "Sky Racer", False, sky, devices=(1, 2), languages=("en", "de", "ja"))
     art(home / "SkyRacer.app")
-    game(apps, "test.hydrogenvm.blockquest", "Block Quest", True, blocks)
-    game(apps, "test.hydrogenvm.cavediver", "Cave Diver", False, cave)   # the one a test deletes
+    pack(game(apps, "test.hydrogenvm.blockquest", "Block Quest", True, blocks) / "BlockQuest.app")
+    diver = game(apps, "test.hydrogenvm.cavediver", "Cave Diver", False, cave)   # the one a test deletes
+    (diver / "CaveDiver.app" / "animals.csv").write_text("name,damage\nBat,2\nBear,8\n")
     saves = home / "Documents" / "slots"
     saves.mkdir(parents=True)
     (saves / "slot1.json").write_text('{"level": 7, "coins": 1250}')
@@ -105,6 +114,8 @@ def main(documents):
     preferences = home / "Library" / "Preferences"
     preferences.mkdir(parents=True)
     (preferences / "test.hydrogenvm.skyracer.plist").write_bytes(plistlib.dumps({"music": True}))
+    # A save that only the game can read: 4210 is in it twice, once as the best lap.
+    (home / "Documents" / "laps.dat").write_bytes(b"LAPS" + struct.pack("<iif", 4210, 77, 4210.0) + bytes(range(1, 60)))
     # A mod that was added and is still off, as ModStore.swift keeps it.
     kept = Path(documents).parent / "Library/Application Support/HydrogenVM/Games" / home.name
     mods = kept / "Mods"
@@ -112,6 +123,13 @@ def main(documents):
     package.mkdir(parents=True)
     (package / "Icon.png").write_bytes(png(114, cave))
     mod = {"id": "NIGHT", "info": {"name": "Night sky", "author": "HydrogenVM", "version": "1.0"}, "isOn": False, "files": 1}
+    (mods / "list.json").write_text(json.dumps({"mods": [mod]}))
+    # Game tweaks for the version before this one.
+    tweaks = {"kinds": {"damage": {"times": {"_0": 2}}}, "families": {}, "single": {}, "seed": 1}
+    mod = {"id": "OLD", "info": {"name": "Tweaks: Damage ×2"}, "isOn": True, "files": 1, "madeWith": "1.3", "tweaks": tweaks}
+    mods = kept.parent / diver.name / "Mods"
+    (mods / "packages" / "OLD").mkdir(parents=True)
+    (mods / "packages" / "OLD" / "animals.csv").write_text("name,damage\nBat,4\nBear,16\n")
     (mods / "list.json").write_text(json.dumps({"mods": [mod]}))
     # What it told the emulator about achievements and scores, as Trophies.cpp keeps it.
     day = datetime(2026, 12, 1, 18, 30)

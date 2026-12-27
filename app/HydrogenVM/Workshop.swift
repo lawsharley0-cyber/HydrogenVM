@@ -1,6 +1,6 @@
 import Foundation
 
-/// How "Remix" changes a game's pictures. The maths is the engine's (runtime/graphics/ArtFile.hpp).
+/// How "Remix" changes a game's pictures and sounds. The maths of the looks is the engine's (runtime/graphics/ArtFile.hpp).
 struct Remix: Codable, Equatable, Sendable {
     enum Look: String, Codable, CaseIterable, Identifiable, Sendable {
         case night, grey, comic, bigPixels = "big-pixels", otherColors = "other-colors"
@@ -24,32 +24,182 @@ struct Remix: Codable, Equatable, Sendable {
             }
         }
     }
+    /// Where mixed-up pictures and sounds come from.
+    enum Source: Codable, Hashable, Sendable {
+        case thisGame
+        /// By their bundle identifiers.
+        case games([String])
+        /// A few of the library's, others each time.
+        case library
+    }
     var look: Look?
     var mixedSounds = false
+    var mixedPictures = false
+    var source = Source.thisGame
 
-    var isNothing: Bool { look == nil && !mixedSounds }
+    var isMixed: Bool { mixedSounds || mixedPictures }
+    var isNothing: Bool { look == nil && !isMixed }
+
+    init(look: Look? = nil, mixedSounds: Bool = false, mixedPictures: Bool = false, source: Source = .thisGame) {
+        (self.look, self.mixedSounds, self.mixedPictures, self.source) = (look, mixedSounds, mixedPictures, source)
+    }
+    /// Lists from before there were other games to take from say nothing about them.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        look = try values.decodeIfPresent(Look.self, forKey: .look)
+        mixedSounds = try values.decodeIfPresent(Bool.self, forKey: .mixedSounds) ?? false
+        mixedPictures = try values.decodeIfPresent(Bool.self, forKey: .mixedPictures) ?? false
+        source = try values.decodeIfPresent(Source.self, forKey: .source) ?? .thisGame
+    }
 
     /// Where the page begins. Moonlight says best what a remix is, but not to a game that only has sounds.
     static func first(for museum: GameMuseum?) -> Remix { Remix(look: museum?.hasPictures == true ? .night : nil) }
+    /// With what the library has now: a game that others gave something to can be the only one left.
+    func from(_ others: [String]) -> Remix {
+        var new = self
+        if case .games(let ids) = source { new.source = .games(ids.filter(others.contains)) }
+        if others.isEmpty { new.source = .thisGame }
+        return new
+    }
     /// Without what this game has nothing of.
     func fitting(_ museum: GameMuseum?) -> Remix {
-        Remix(look: museum?.hasPictures == true ? look : nil, mixedSounds: mixedSounds && museum?.canMixSounds == true)
+        let isOwn = source == .thisGame
+        return Remix(look: museum?.hasPictures == true ? look : nil,
+                     mixedSounds: mixedSounds && (isOwn ? museum?.canMixSounds : museum?.hasSounds) == true,
+                     mixedPictures: mixedPictures && (isOwn ? museum?.canMixPictures : museum?.hasPictures) == true, source: source)
     }
-    var name: String { [look?.title, mixedSounds ? "Mixed-up sounds" : nil].compactMap { $0 }.joined(separator: ", ") }
+    /// What is left of it with nothing but the game's own things: some games have too few that are alike.
+    func withItsOwn(_ museum: GameMuseum?) -> Remix {
+        var new = self
+        new.source = .thisGame
+        return new.fitting(museum)
+    }
+    /// Switched on or off. What this game can't mix by itself comes from others then: a switch that is on does something.
+    func mixing(pictures: Bool? = nil, sounds: Bool? = nil, in museum: GameMuseum?) -> Remix {
+        var new = self
+        new.mixedPictures = pictures ?? mixedPictures
+        new.mixedSounds = sounds ?? mixedSounds
+        let own = new.withItsOwn(museum)
+        if source == .thisGame, (new.mixedPictures, new.mixedSounds) != (own.mixedPictures, own.mixedSounds) { new.source = .library }
+        return new
+    }
+    var name: String {
+        let mixed = mixedSounds && mixedPictures ? "Mixed-up pictures and sounds" : mixedPictures ? "Mixed-up pictures" : mixedSounds ? "Mixed-up sounds" : nil
+        return [look?.title, mixed.map { $0 + (source == .thisGame ? "" : " from other games") }].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// A picture or a sound of a game that is put into another place. Every game is only read.
+    struct Loan: Hashable, Sendable { var bundle: URL; var place: Exhibit.Place }
+    /// What is drawn over a picture, or over the figures on it.
+    struct Repaint: Equatable, Sendable {
+        /// `figure`: which one is drawn over. nil: all of the picture.
+        struct Put: Equatable, Sendable { var figure: Figure?; var from: Loan }
+        var sheet: Exhibit.Place
+        var puts: [Put]
+    }
+    typealias Game = (bundle: URL, museum: GameMuseum)
 
     /// Which sound is heard in the place of which: every sound that has another like it gets one, and never its own.
     /// Songs only change places with songs, and a sound with one that is about as long: ten seconds of thunder for each step
     /// that somebody walks would be no fun, and more sounds at once than a game can play.
-    static func mixed<R: RandomNumberGenerator>(_ museum: GameMuseum, using random: inout R) -> [String: String] {
-        var result: [String: String] = [:]
+    static func mixed<R: RandomNumberGenerator>(_ museum: GameMuseum, using random: inout R) -> [Exhibit.Place: Exhibit.Place] {
+        var result: [Exhibit.Place: Exhibit.Place] = [:]
         for alike in museum.soundsToMix {
             let order = alike.shuffled(using: &random)
             for (index, sound) in order.enumerated() {
-                // In every language and size the same new one.
-                for place in sound.places { result[place.path] = order[(index + 1) % order.count].best.path }
+                // In every language and size the same new one, but inside a file only one that there is room for.
+                for place in sound.places where !place.isFixed {
+                    result[place] = (1..<order.count).lazy.map { order[(index + $0) % order.count].best }.first(where: place.hasRoom)
+                }
             }
         }
         return result
+    }
+
+    /// The same with the sounds of other games: any that is about as long, and that can be made into one as the game has there.
+    static func borrowed<R: RandomNumberGenerator>(_ museum: GameMuseum, from others: [Game], using random: inout R) -> [Exhibit.Place: Loan] {
+        var result: [Exhibit.Place: Loan] = [:]
+        for kind in [Exhibit.Kind.sound, .song] {
+            let all = others.flatMap { game in game.museum.all(kind).map { (seconds: $0.seconds ?? 0, loan: Loan(bundle: game.bundle, place: $0.best)) } }.sorted { $0.seconds < $1.seconds }
+            guard !all.isEmpty else { continue }
+            for sound in museum.all(kind) {
+                let seconds = sound.seconds ?? 0
+                for place in sound.places where !place.isFixed {
+                    for (times, more) in [(2.0, 0.3), (4.0, 0.6)] {
+                        let first = all.partitioningIndex { $0.seconds >= (seconds - more) / times }, end = all.partitioningIndex { $0.seconds > seconds * times + more }
+                        let fitting = all[first..<max(first, end)].filter { place.hasRoom(for: $0.loan.place) && (place.takesAnySound || $0.loan.place.fileKind == place.fileKind) }
+                        if let one = fitting.randomElement(using: &random) { result[place] = one.loan; break }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /// Which picture is seen in the place of which. Figures get other figures, or pictures, of about the same shape and size; a
+    /// sheet stays where it is, or a game would show slices of it. `others` empty: the game's own.
+    static func shuffled<R: RandomNumberGenerator>(_ game: Game, from others: [Game] = [], using random: inout R) -> [Repaint] {
+        var pool = Shapes(others.isEmpty ? [game] : others), result: [Repaint] = []
+        for (sheet, targets) in Dictionary(grouping: game.museum.picturesToMix.flatMap { one in one.places.filter { !$0.isFixed }.map { ($0, one) } }, by: \.0.sheet).sorted(by: { ($0.key.path, $0.key.part ?? "") < ($1.key.path, $1.key.part ?? "") }) {
+            // To open a sheet takes a moment. Figures that lie together come from a few of them.
+            var near = targets.count > 8 ? pool.some(6, using: &random) : nil
+            let puts = targets.compactMap { place, one -> Repaint.Put? in
+                let own = Loan(bundle: game.bundle, place: one.best)
+                return (near?.like(one, but: own, using: &random) ?? pool.like(one, but: own, using: &random)).map { Repaint.Put(figure: place.figure, from: $0) }
+            }
+            near = nil
+            if !puts.isEmpty { result.append(Repaint(sheet: sheet, puts: puts)) }
+        }
+        return result
+    }
+
+    /// Whether any of the game's pictures finds another one like it. Nearly always one of the first does.
+    static func canShuffle(_ museum: GameMuseum) -> Bool {
+        let all = museum.picturesToMix, bundle = URL(fileURLWithPath: "/")
+        var random = SystemRandomNumberGenerator()
+        return [40, all.count].contains { count in
+            var some = GameMuseum()
+            some.exhibits = [.picture: Array(all.prefix(count))]
+            var pool = Shapes([(bundle, some)])
+            return all.prefix(count).contains { $0.canChange && pool.like($0, but: Loan(bundle: bundle, place: $0.best), using: &random) != nil }
+        }
+    }
+
+    /// Pictures by their shape and size, to find one like another.
+    private struct Shapes {
+        private struct Shape: Hashable { var side: Int, tall: Int }
+        private var byShape: [Shape: [Loan]] = [:]
+        private var bySheet: [[(Shape, Loan)]] = []
+
+        init(_ games: [Game]) {
+            var sheets: [Loan: [(Shape, Loan)]] = [:]
+            for game in games {
+                for one in game.museum.picturesToMix {
+                    let shape = Self.shape(one), loan = Loan(bundle: game.bundle, place: one.best)
+                    byShape[shape, default: []].append(loan)
+                    sheets[Loan(bundle: game.bundle, place: one.best.sheet), default: []].append((shape, loan))
+                }
+            }
+            bySheet = Array(sheets.values)
+        }
+        private init(_ sheets: [[(Shape, Loan)]]) { for (shape, loan) in sheets.joined() { byShape[shape, default: []].append(loan) } }
+        func some<R: RandomNumberGenerator>(_ count: Int, using random: inout R) -> Shapes { Shapes((0..<count).compactMap { _ in bySheet.randomElement(using: &random) }) }
+
+        /// Each step is twice as large, or about 1.6 times as wide. Of some files only the engine knows the size: those are alike.
+        private static func shape(_ one: Exhibit) -> Shape {
+            guard let width = one.width, let height = one.height, width > 0, height > 0 else { return Shape(side: -1, tall: 0) }
+            return Shape(side: Int((log2(Double(width * height)) / 2).rounded()), tall: Int((log2(Double(height) / Double(width)) * 1.5).rounded()))
+        }
+        mutating func like<R: RandomNumberGenerator>(_ one: Exhibit, but own: Loan, using random: inout R) -> Loan? {
+            let shape = Self.shape(one)
+            for (side, tall) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                guard let all = byShape[Shape(side: shape.side + side, tall: shape.tall + tall)], shape.side >= 0 || (side, tall) == (0, 0) else { continue }
+                // Itself is one of them at the most.
+                for _ in 0..<4 { if let loan = all.randomElement(using: &random), loan != own { return loan } }
+                if let loan = all.first(where: { $0 != own }) { return loan }
+            }
+            return nil
+        }
     }
 
     /// Groups of sounds that are about as long. One that is like no other is alone, and stays where it is.
@@ -76,14 +226,31 @@ struct Remix: Codable, Equatable, Sendable {
     }
 }
 
+extension Exhibit.Place {
+    /// Any sound can be made into one of this kind. Nothing here writes the others, and inside a file only plain ones.
+    var takesAnySound: Bool { part == nil ? !["mp3", "ogg"].contains(fileKind) : fileKind == "wav" }
+    /// Inside a file, nothing may get longer. Plain sounds are cut to what there is room for.
+    func hasRoom(for sound: Exhibit.Place) -> Bool { part == nil || fileKind == "wav" || sound.bytes <= bytes }
+}
+
 extension GameMuseum {
     /// Sounds that can change places with each other: songs only do with songs, and all only with their own kind of file.
     var soundsToMix: [[Exhibit]] {
         [Exhibit.Kind.sound, .song].flatMap { kind in
-            Dictionary(grouping: all(kind), by: \.best.fileKind).sorted { $0.key < $1.key }.flatMap { Remix.alike($0.value) }.filter { $0.count > 1 }
+            Dictionary(grouping: all(kind), by: \.best.fileKind).sorted { $0.key < $1.key }.flatMap { Remix.alike($0.value) }.filter { $0.count > 1 && $0.contains(where: \.canChange) }
         }
     }
     var canMixSounds: Bool { !soundsToMix.isEmpty }
+    var canMixPictures: Bool { Remix.canShuffle(self) }
+}
+
+private extension Array {
+    /// The first index for which it holds. It has to be so for all after that.
+    func partitioningIndex(_ holds: (Element) -> Bool) -> Int {
+        var low = 0, high = count
+        while low < high { let middle = (low + high) / 2; if holds(self[middle]) { high = middle } else { low = middle + 1 } }
+        return low
+    }
 }
 
 /// Changes the player makes to a game in the museum. They are a mod like any other: "My mod" can be switched off, moved,
@@ -92,8 +259,17 @@ struct Workshop: Sendable {
     let store: ModStore
 
     private var mine: Mod? { store.mods.first { $0.changes != nil } }
-    /// Which thing in a file: a figure on a sheet, or all of it.
-    static func key(_ place: Exhibit.Place) -> String { place.figure.map { "\($0.name)/\($0.x)/\($0.y)" } ?? "" }
+    /// Which thing in a file: a figure on a sheet, or all of it. For a part of a file that comes first, with a mark after it that
+    /// no name has.
+    static func key(_ place: Exhibit.Place) -> String { sheet(place) + (place.figure.map { "\($0.name)/\($0.x)/\($0.y)" } ?? "") }
+    private static func sheet(_ place: Exhibit.Place) -> String { place.part.map { $0 + mark } ?? "" }
+    private static func sheet(of key: String) -> String { key.range(of: mark).map { String(key[..<$0.upperBound]) } ?? "" }
+    private static let mark = "\u{1F}"
+    /// Without the keys, and without the figures on those of them that are a whole sheet.
+    private static func without(_ keys: [String], _ all: [String]) -> [String] {
+        let gone = Set(keys)
+        return all.filter { !gone.contains($0) && !gone.contains(sheet(of: $0)) }
+    }
 
     /// What the museum shows: which files the player has changed, and where those are.
     struct Changes: Equatable, Sendable {
@@ -103,7 +279,7 @@ struct Workshop: Sendable {
         /// The player's version of a file, or the game's own.
         func file(_ path: String) -> URL { (changes[path] == nil ? bundle : package ?? bundle).appendingPathComponent(path) }
         /// Changed itself: not the sheet it lies on because of another figure.
-        func has(_ place: Exhibit.Place) -> Bool { changes[place.path]?.contains { $0 == Workshop.key(place) || $0.isEmpty } ?? false }
+        func has(_ place: Exhibit.Place) -> Bool { changes[place.path]?.contains { $0 == Workshop.key(place) || $0 == Workshop.key(place.sheet) } ?? false }
         var isEmpty: Bool { changes.isEmpty }
     }
     var changes: Changes {
@@ -111,59 +287,92 @@ struct Workshop: Sendable {
         return Changes(changes: mod?.changes ?? [:], package: mod.map(store.package), bundle: store.bundle)
     }
 
-    /// Puts new files in the place of the game's: `make` gets what is there now, the player's version or the game's own, and
-    /// answers the new file, or nil when this one can't be changed. `places` are what the change is about. `isGames`: what is
-    /// put there is the game's own too, from another place.
-    func change(_ places: [Exhibit.Place], isGames: Bool = false, make: (URL, [Exhibit.Place]) throws -> Data?) throws {
+    /// What goes in the place of something: a new file, or bytes to write over a copy of the old one, which may be large.
+    enum Made: Equatable, Sendable {
+        struct Patch: Equatable, Sendable { var at: UInt64; var bytes: Data }
+        case file(Data), patches([Patch])
+
+        /// `original`: what the patches are for, when `url` isn't there yet.
+        fileprivate func put(at url: URL, over original: URL) throws {
+            let fm = FileManager.default
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            switch self {
+            case .file(let data): try data.write(to: url)
+            case .patches(let patches):
+                // A copy costs no storage on iOS: the two share all that is the same.
+                if !fm.fileExists(atPath: url.path) {
+                    try fm.copyItem(at: original, to: url)
+                    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+                }
+                let handle = try FileHandle(forUpdating: url)
+                defer { try? handle.close() }
+                let size = try handle.seekToEnd()
+                for patch in patches {
+                    guard patch.at <= size, UInt64(patch.bytes.count) <= size - patch.at else { throw WorkshopError.cannotChange }
+                    try handle.seek(toOffset: patch.at)
+                    try handle.write(contentsOf: patch.bytes)
+                }
+            }
+        }
+    }
+
+    /// Changes the game's files: `make` gets what is there now, the player's version or the game's own, and answers what to put
+    /// there, or nil when this one can't be changed. `places` are what the change is about; `make` gets those of one sheet at a
+    /// time. `isGames`: what is put there is the game's own too, from another place.
+    func change(_ places: [Exhibit.Place], isGames: Bool = false, make: (URL, [Exhibit.Place]) throws -> Made?) throws {
         try edit { folder, changes, gamesOwn in
             var done = 0
-            for (path, places) in Self.byPath(places) {
-                let own = folder.appendingPathComponent(path), has = changes[path] != nil
-                guard let data = try make(has ? own : store.bundle.appendingPathComponent(path), places) else { continue }
-                try FileManager.default.createDirectory(at: own.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: own)
+            // A copy that can only be looked at, in an archive for example, is no reason to leave the others as they are.
+            for places in Self.bySheet(places.filter { !$0.isFixed }) {
+                let path = places[0].path, own = folder.appendingPathComponent(path), original = store.bundle.appendingPathComponent(path), has = changes[path] != nil
+                guard let made = try make(has ? own : original, places) else { continue }
+                try made.put(at: own, over: original)
                 let keys = places.map(Self.key)
                 // A new figure on the game's sheet leaves all the others there. A whole new file leaves nothing.
-                let left = keys.contains("") ? [] : has ? gamesOwn[path] ?? [] : [""], games = left.filter { !keys.contains($0) } + (isGames ? keys : [])
+                let left = keys.contains("") ? [] : has ? gamesOwn[path] ?? [] : [""], games = Self.without(keys, left) + (isGames ? keys : [])
                 gamesOwn[path] = games.isEmpty ? nil : games
-                changes[path] = keys.contains("") ? [""] : (changes[path] ?? []).filter { !keys.contains($0) } + keys
+                changes[path] = keys.contains("") ? [""] : Self.without(keys, changes[path] ?? []) + keys
                 done += 1
             }
             guard done > 0 else { throw WorkshopError.cannotChange }
         }
     }
 
-    /// Back to the game's own. A file with other changes on it stays; `restore` puts the old figures back on it: it gets the
+    /// Back to the game's own. A file with other changes on it stays; `restore` puts the old things back in it: it gets the
     /// player's file, the game's own, and the places. What is the game's already, because another page was faster, is left alone.
-    func undo(_ places: [Exhibit.Place], restore: (URL, URL, [Exhibit.Place]) throws -> Data?) throws {
+    func undo(_ places: [Exhibit.Place], restore: (URL, URL, [Exhibit.Place]) throws -> Made?) throws {
         struct NothingToDo: Error {}
         do { try edit { folder, changes, gamesOwn in
             var done = 0
-            for (path, places) in Self.byPath(places) {
-                guard let before = changes[path] else { continue }
+            for places in Self.bySheet(places) {
+                let path = places[0].path, sheet = Self.sheet(places[0])
+                guard let before = changes[path], before.contains(where: { Self.sheet(of: $0) == sheet }) else { continue }
                 // On a whole new sheet some figures can be the game's again.
-                let places = places.filter { let key = Self.key($0); return key.isEmpty || before.contains(key) || (before.contains("") && gamesOwn[path]?.contains(key) != true) }
+                let places = places.filter { let key = Self.key($0); return key == sheet || before.contains(key) || (before.contains(sheet) && gamesOwn[path]?.contains(key) != true) }
                 let keys = places.map(Self.key)
                 guard !keys.isEmpty else { continue }
                 done += 1
-                let left = before.filter { !keys.contains($0) }, own = folder.appendingPathComponent(path)
-                if left.isEmpty || keys.contains("") {
+                let left = Self.without(keys, before), own = folder.appendingPathComponent(path)
+                if left.isEmpty {
                     changes[path] = nil
                     gamesOwn[path] = nil
                     try FileManager.default.removeItem(at: own)
                 } else {
-                    guard let data = try restore(own, store.bundle.appendingPathComponent(path), places) else { throw WorkshopError.cannotChange }
-                    try data.write(to: own)
+                    // The last one on a sheet: then all of that is the game's own again.
+                    let isLast = !left.contains { Self.sheet(of: $0) == sheet }
+                    guard let made = try restore(own, store.bundle.appendingPathComponent(path), isLast ? [places[0].sheet] : places) else { throw WorkshopError.cannotChange }
+                    try made.put(at: own, over: own)
                     changes[path] = left
-                    gamesOwn[path] = (gamesOwn[path] ?? []).filter { !keys.contains($0) } + keys
+                    gamesOwn[path] = Self.without(isLast ? [sheet] : keys, gamesOwn[path] ?? []) + (isLast ? [] : keys)
                 }
             }
             guard done > 0 else { throw NothingToDo() }
         } } catch is NothingToDo {}
     }
 
-    private static func byPath(_ places: [Exhibit.Place]) -> [(String, [Exhibit.Place])] {
-        Dictionary(grouping: places, by: \.path).sorted { $0.key < $1.key }
+    /// All that lie on one picture together, as it is written as a whole.
+    private static func bySheet(_ places: [Exhibit.Place]) -> [[Exhibit.Place]] {
+        Dictionary(grouping: places) { $0.path + mark + sheet($0) }.sorted { $0.key < $1.key }.map(\.value)
     }
 
     private func edit(_ work: (URL, inout [String: [String]], inout [String: [String]]) throws -> Void) throws {
@@ -186,64 +395,103 @@ struct Workshop: Sendable {
         }
     }
 
+    /// What the engine does while a remix is made. Both are called from several threads, get the game's own file, and answer
+    /// what to put there, or nil when it stays as it is.
+    struct Hands: Sendable {
+        /// Draws others over a picture or the figures on it, and gives all of it a look.
+        var paint: @Sendable (URL, Remix.Repaint, Remix.Look?) -> Made?
+        var sound: @Sendable (URL, Exhibit.Place, Remix.Loan) -> Made?
+    }
+
     /// Makes the remix, in the place of an earlier one. It is the first mod in the list, so whatever else is changed shows.
-    /// `convert` answers a picture's file in the new look, or nil when it stays as it is; it is called from several threads.
-    /// `progress` gets 0...1 and answers whether to go on.
-    func remix(_ remix: Remix, of museum: GameMuseum, convert: @escaping @Sendable (URL, Remix.Look) -> Data?, progress: @escaping @Sendable (Double) -> Bool) throws {
+    /// `others`: the games to take from, which are only read; none: the game itself. `progress` gets 0...1 and answers whether
+    /// to go on.
+    func remix(_ remix: Remix, of museum: GameMuseum, from others: [Remix.Game] = [], with hands: Hands, progress: @escaping @Sendable (Double) -> Bool) throws {
         var random = SystemRandomNumberGenerator()
-        let sounds = remix.mixedSounds ? Remix.mixed(museum, using: &random) : [:]
         let bundle = store.bundle
-        try store.make(replacing: { $0.remix != nil }, atTop: true, goOn: { progress(1) }) { folder, old in
+        var jobs: [Job] = []
+        if remix.mixedSounds {
+            let sounds = others.isEmpty ? Remix.mixed(museum, using: &random).mapValues { Remix.Loan(bundle: bundle, place: $0) } : Remix.borrowed(museum, from: others, using: &random)
+            jobs += sounds.map { Job.sound($0.key, $0.value) }
+        }
+        var pictures: [Exhibit.Place: Remix.Repaint] = [:]
+        if remix.mixedPictures { for one in Remix.shuffled((bundle, museum), from: others, using: &random) { pictures[one.sheet] = one } }
+        if remix.look != nil {
+            for place in (museum.all(.picture) + museum.all(.figure)).flatMap(\.places) where !place.isFixed && pictures[place.sheet] == nil { pictures[place.sheet] = Remix.Repaint(sheet: place.sheet, puts: []) }
+        }
+        jobs += pictures.values.map(Job.picture)
+        jobs.sort { ($0.packed, $0.name) < ($1.packed, $1.name) }
+        try store.make(replacing: { $0.remix != nil }, atTop: true, goOn: { progress(1) }) { [jobs] folder, old in
             let fm = FileManager.default
             // Nothing of the earlier one is used.
             try fm.removeItem(at: folder)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             guard !remix.isNothing else { return nil }
-            @Sendable func place(_ path: String) throws -> URL {
-                let url = folder.appendingPathComponent(path)
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                return url
-            }
-            for (path, other) in sounds { try fm.copyItem(at: bundle.appendingPathComponent(other), to: place(path)) }
-            if let look = remix.look {
-                let paths = Set((museum.all(.picture) + museum.all(.figure)).flatMap { $0.places.map(\.path) }).sorted()
-                let work = Work(paths)
-                // No more at once than there are fast processors on a phone: a large sheet needs 64 MB while it is changed.
-                DispatchQueue.concurrentPerform(iterations: 2) { _ in
-                    while let path = work.next(progress) {
-                        autoreleasepool {
-                            guard let data = convert(bundle.appendingPathComponent(path), look) else { return }
-                            work.failing { try data.write(to: place(path)) }
+            let work = Work(jobs)
+            // No more at once than there are fast processors on a phone: a large sheet needs 64 MB while it is changed.
+            DispatchQueue.concurrentPerform(iterations: 2) { _ in
+                while let job = work.next(progress) {
+                    autoreleasepool {
+                        let place = job.place, original = bundle.appendingPathComponent(place.path), new = folder.appendingPathComponent(place.path)
+                        if case .sound(_, let loan) = job, loan.place.part == nil, place.part == nil, loan.bundle == bundle || !place.takesAnySound {
+                            // As it is. A copy costs no storage on iOS.
+                            work.failing {
+                                try FileManager.default.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+                                try FileManager.default.copyItem(at: loan.bundle.appendingPathComponent(loan.place.path), to: new)
+                            }
+                            return
                         }
+                        let made = switch job {
+                        case .picture(let repaint): hands.paint(original, repaint, remix.look)
+                        case .sound(let place, let loan): hands.sound(original, place, loan)
+                        }
+                        if let made { work.failing { try made.put(at: new, over: original) } }
                     }
                 }
-                if let error = work.error { throw error }
-                if work.changed == 0, sounds.isEmpty { throw WorkshopError.nothingToRemix }
-            } else if sounds.isEmpty { throw WorkshopError.nothingToRemix }
+            }
+            if let error = work.error { throw error }
+            if work.changed == 0 { throw WorkshopError.nothingToRemix }
             guard progress(1) else { throw CancellationError() }
             return Mod(id: "", info: ModInfo(name: "Remix: " + remix.name), versions: nil, isOn: true, files: 0, madeWith: GameFolder.version(of: bundle), remix: remix)
         }
     }
 
-    /// The pictures still to do, for the threads that do them.
+    private enum Job: Sendable {
+        case picture(Remix.Repaint), sound(Exhibit.Place, Remix.Loan)
+        var place: Exhibit.Place { switch self { case .picture(let one): one.sheet; case .sound(let place, _): place } }
+        var name: String { place.path + mark + (place.part ?? "") }
+        /// The packed file that what goes there comes out of. To unpack it takes a moment, and only the last one stays open: all
+        /// that is in the same one is done together.
+        var packed: String {
+            let from = switch self { case .picture(let one): one.puts.first?.from; case .sound(_, let loan): loan }
+            guard let from, let wrap = from.place.part?.first, "bs".contains(wrap) else { return "" }
+            return from.bundle.path + "/" + from.place.path
+        }
+    }
+
+    /// What is still to do, for the threads that do it.
     private final class Work: @unchecked Sendable {
         private let lock = NSLock()
-        private let paths: [String]
+        private let jobs: [Job]
         private var index = 0
         private(set) var changed = 0
         private(set) var error: (any Error)?
-        init(_ paths: [String]) { self.paths = paths }
+        init(_ jobs: [Job]) { self.jobs = jobs }
 
-        func next(_ progress: (Double) -> Bool) -> String? {
+        func next(_ progress: (Double) -> Bool) -> Job? {
             lock.withLock {
-                guard error == nil, index < paths.count else { return nil }
-                guard progress(Double(index) / Double(paths.count)) else { error = CancellationError(); return nil }
+                guard error == nil, index < jobs.count else { return nil }
+                guard progress(Double(index) / Double(jobs.count)) else { error = CancellationError(); return nil }
                 index += 1
-                return paths[index - 1]
+                return jobs[index - 1]
             }
         }
+        /// One at a time: two can change parts of one file.
         func failing(_ write: () throws -> Void) {
-            do { try write(); lock.withLock { changed += 1 } } catch { lock.withLock { self.error = self.error ?? error } }
+            lock.withLock {
+                guard error == nil else { return }
+                do { try write(); changed += 1 } catch { self.error = error }
+            }
         }
     }
 }
@@ -252,11 +500,14 @@ enum WorkshopError: LocalizedError, Equatable {
     case cannotChange, nothingToRemix, noSound
     /// The game's sound is packed, and the new one isn't of the same kind.
     case needs(kind: String)
+    /// It lies inside a file, where there is no room for more.
+    case tooLong
     var errorDescription: String? {
         switch self {
         case .cannotChange: "This one is packed in a way that can't be written again, so it can only be looked at."
         case .nothingToRemix: "Nothing was found in this game that can be remixed."
         case .needs(let kind): "The game's own sound is a .\(kind) file, and it may read it with code of its own. So only another .\(kind) file can take its place."
+        case .tooLong: "The game keeps this sound inside a larger file, with no room for a longer one. Try a shorter file, or one with fewer kilobits a second."
         case .noSound: "There is no sound in this file that can be read."
         }
     }

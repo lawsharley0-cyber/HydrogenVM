@@ -121,16 +121,16 @@ struct BinaryEditorView: View {
                                 Button("New Scan") {
                                     runBinarySearch(isNextScan: false)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .glassButton(.main)
                             } else {
                                 Button("New Scan") {
                                     runBinarySearch(isNextScan: false)
                                 }
-                                .buttonStyle(.bordered)
+                                .glassButton(.white)
                                 Button("Next Scan") {
                                     runBinarySearch(isNextScan: true)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .glassButton(.main)
                             }
                         }
                     }
@@ -143,7 +143,7 @@ struct BinaryEditorView: View {
                                 Button("Replace All") {
                                     replaceAllMatches()
                                 }
-                                .buttonStyle(.bordered)
+                                .glassButton(.white)
                             }
                         }
 
@@ -166,10 +166,11 @@ struct BinaryEditorView: View {
                         }
                     }
                 }
+                .glossGround()
                 .navigationTitle("Binary Cheat / Value Scanner")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { showingScanner = false }
+                        Button("Close") { showingScanner = false }.barButton()
                     }
                 }
             }

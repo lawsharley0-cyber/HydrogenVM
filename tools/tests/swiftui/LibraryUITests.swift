@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Walks through the real app, not a stand-in: library, game page, Files and Settings.
@@ -267,6 +268,31 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sound-undo"].waitForNonExistence(timeout: 15))
     }
 
+    /// Most games keep their pictures and sounds in one large file. The museum finds them in there, and changes them there.
+    func testAMuseumInsideOneFile() {
+        openGame("Block Quest")
+        let museum = app.buttons["game-museum"]
+        scroll(to: museum)
+        museum.tap()
+        XCTAssertTrue(app.buttons["museum-World"].waitForExistence(timeout: 10), "A picture that no file name speaks of.")
+        shot("Museum, inside a larger file")
+        app.buttons["Sounds"].tap()
+        let sound = app.buttons["museum-World 1"]
+        XCTAssertTrue(sound.waitForExistence(timeout: 5))
+        sound.tap()
+        XCTAssertTrue(app.buttons["sound-swap"].waitForExistence(timeout: 5))
+        app.buttons["sound-swap"].tap()
+        XCTAssertTrue(app.buttons["sound-other-World 2"].waitForExistence(timeout: 5))
+        app.buttons["sound-other-World 2"].tap()
+        XCTAssertTrue(app.buttons["sound-use"].waitForExistence(timeout: 5))
+        app.buttons["sound-use"].tap()
+        let undo = app.buttons["sound-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 15), "It lies in the large file now.")
+        shot("Workshop, a sound inside a larger file")
+        undo.tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 15))
+    }
+
     func testRemix() {
         openGame("Sky Racer")
         app.buttons["game-museum"].tap()
@@ -276,6 +302,16 @@ final class LibraryUITests: XCTestCase {
         scroll(to: app.buttons["remix-comic"])
         app.buttons["remix-comic"].tap()
         shot("Remix, comic")
+        // The planes give way to a picture of the other game.
+        let list = app.collectionViews.firstMatch, mixed = app.switches["remix-pictures"].firstMatch
+        scroll(to: mixed, in: list)
+        mixed.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(mixed.comesTo("1"))
+        for choice in ["remix-from-picked", "remix-game-Block Quest"] {
+            scroll(to: app.buttons[choice], in: list)
+            app.buttons[choice].tap()
+        }
+        shot("Remix, from another game")
         let make = app.buttons["remix-make"]
         scroll(to: make)
         make.tap()
@@ -284,7 +320,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["museum-remix"].waitForExistence(timeout: 5))
         back()
         app.buttons["game-mods"].tap()
-        XCTAssertTrue(app.switches["mod-switch-Remix: Comic"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["mod-switch-Remix: Comic, Mixed-up pictures from other games"].waitForExistence(timeout: 5))
         shot("A remix among the mods")
         back()
         // And off again.
@@ -297,14 +333,134 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
     }
 
+    // MARK: Save editor and tweaks
+
+    /// Coins with a tap, and back again, with the save as it was among the backups.
+    func testTheSaveEditor() {
+        openGame("Sky Racer")
+        app.buttons["game-save-editor"].tap()
+        let coins = value("Coins")
+        XCTAssertTrue(coins.waitForExistence(timeout: 10))
+        shot("Save editor")
+        coins.tap()
+        let field = app.textFields["value-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        shot("Save editor, another number")
+        app.buttons["value-idea-999,999"].tap()
+        app.buttons["value-change"].tap()
+        XCTAssertTrue(app.staticTexts["Was 1,250"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["999,999"].exists)
+        shot("Save editor, changed")
+        app.buttons["value-undo-Coins"].tap()
+        XCTAssertTrue(app.staticTexts["Was 1,250"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["1,250"].exists)
+        // A switch in the preferences
+        app.buttons["save-file-test.hydrogenvm.skyracer.plist"].tap()
+        XCTAssertTrue(value("Music").waitForExistence(timeout: 5))
+        shot("Save editor, one file")
+        back()
+        back()
+        openFiles()
+        XCTAssertTrue(anything("Before editing").waitForExistence(timeout: 10))
+    }
+
+    /// A number in a file that only the game can read: the first step.
+    func testFindingANumberInASave() {
+        openGame("Sky Racer")
+        app.buttons["game-save-editor"].tap()
+        let hunt = app.buttons["save-hunt"]
+        XCTAssertTrue(value("Coins").waitForExistence(timeout: 10))
+        scroll(to: hunt)
+        hunt.tap()
+        let field = app.textFields["hunt-number"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("4210")
+        app.buttons["hunt-look"].tap()
+        XCTAssertTrue(app.buttons["hunt-over"].waitForExistence(timeout: 10))
+        shot("Save editor, a number to find")
+        app.buttons["hunt-over"].tap()
+        XCTAssertTrue(app.buttons["hunt-over"].waitForNonExistence(timeout: 5))
+        app.buttons["Done"].firstMatch.tap()
+    }
+
+    /// Twice the damage is a mod, and gone again.
+    func testGameTweaks() {
+        openGame("Sky Racer")
+        let row = app.buttons["game-tweaks"]
+        scroll(to: row)
+        row.tap()
+        let damage = app.buttons["tweak-damage"]
+        XCTAssertTrue(damage.waitForExistence(timeout: 10))
+        damage.tap()
+        app.buttons["×2"].tap()
+        shot("Game tweaks")
+        let list = app.collectionViews.firstMatch, make = app.buttons["tweaks-make"]
+        scroll(to: app.buttons["tweaks-fine-damage"], in: list)
+        app.buttons["tweaks-fine-damage"].tap()
+        app.buttons["tweaks-family-Damage"].tap()
+        XCTAssertTrue(app.buttons["tweak-value-Red baron"].waitForExistence(timeout: 5))
+        shot("Game tweaks, one by one")
+        back()
+        back()
+        scroll(to: make, in: list)
+        make.tap()
+        XCTAssertTrue(app.alerts["The tweaks are on"].waitForExistence(timeout: 30))
+        app.alerts.buttons["OK"].tap()
+        back()
+        app.buttons["game-mods"].tap()
+        XCTAssertTrue(app.switches["mod-switch-Tweaks: Damage ×2"].waitForExistence(timeout: 5))
+        back()
+        scroll(to: row)
+        row.tap()
+        let remove = app.buttons["tweaks-remove"]
+        XCTAssertTrue(damage.waitForExistence(timeout: 10))
+        scroll(to: remove, in: list)
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
+    }
+
+    /// The game was updated since its tweaks were made: the same ones can be made again. It is the game that
+    /// `testDeletingAGameAsksFirst` deletes later on.
+    func testAnUpdateAsksForTheTweaksAgain() {
+        openGame("Cave Diver")
+        let mods = app.buttons["game-mods"]
+        XCTAssertTrue(mods.waitForExistence(timeout: 5))
+        XCTAssertTrue(mods.label.contains("the game changed"), mods.label)
+        mods.tap()
+        let again = app.buttons["Switch the mods on again"]
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        again.tap()
+        let notice = app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Make it again under Game tweaks")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 30), "It says what to do.")
+        shot("Mods after an update of the game")
+        app.alerts.buttons["OK"].tap()
+        let row = app.buttons["mods-tweaks"], make = app.buttons["tweaks-make"]
+        scroll(to: row, in: app.collectionViews.firstMatch)
+        row.tap()
+        XCTAssertTrue(app.buttons["tweak-damage"].waitForExistence(timeout: 10))
+        scroll(to: make, in: app.collectionViews.firstMatch)
+        XCTAssertEqual(make.label, "Make them again")
+        XCTAssertTrue(make.isEnabled)
+        shot("Game tweaks after an update of the game")
+        make.tap()
+        XCTAssertTrue(app.alerts["The tweaks are on"].waitForExistence(timeout: 30))
+        app.alerts.buttons["OK"].tap()
+        let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == false"), object: make)
+        XCTAssertEqual(XCTWaiter().wait(for: [isOff], timeout: 5), .completed, "They fit the game now.")
+    }
+
     // MARK: Library and game page
 
     func testLibraryLeadsToTheGamePageAndItsFiles() {
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
         XCTAssertTrue(button("Block Quest").exists)
         shot("Library")
+        XCTAssertTrue(clockIsWhite(), "The bar under it is dark.")
         openGame("Sky Racer")
         XCTAssertTrue(app.buttons["Play"].isEnabled)
+        XCTAssertTrue(clockIsWhite(), "The bar under it is dark.")
+        XCTAssertGreaterThan(app.buttons["BackButton"].firstMatch.frame.width, 60, "It says where it leads.")
         XCTAssertTrue(app.staticTexts["To pause or quit, hold three fingers on the screen for a moment."].exists)
         shot("Game page")
         app.swipeUp()
@@ -312,6 +468,7 @@ final class LibraryUITests: XCTestCase {
         app.swipeDown()
         openFiles()
         shot("Files")
+        XCTAssertGreaterThan(app.buttons["BackButton"].firstMatch.frame.width, 60, "It says where it leads.")
         XCTAssertTrue(isListed("slot1.json"))
         XCTAssertTrue(isListed("test.hydrogenvm.skyracer.plist"))
         back()
@@ -352,11 +509,14 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.switches["Retry crashed games in Safe Mode"].exists)
         shot("Settings")
+        XCTAssertTrue(clockIsWhite(), "The bar under it is dark.")
         XCTAssertTrue(app.switches["settings-save-that"].exists)
         app.swipeUp()
         XCTAssertTrue(app.buttons["settings-backup-folder"].waitForExistence(timeout: 5))
         shot("Settings, lower part")
-        app.buttons["Problem reports"].tap()
+        let reports = app.buttons["Problem reports"]
+        scroll(to: reports)
+        reports.tap()
         XCTAssertTrue(app.navigationBars["Problem reports"].waitForExistence(timeout: 5))
         shot("Problem reports")
         back()
@@ -364,10 +524,31 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.switches["Continue past missing functions"].waitForExistence(timeout: 5))
         shot("Advanced")
         back()
+        scroll(to: app.buttons["Check this iPhone"])
         app.buttons["Check this iPhone"].tap()
         XCTAssertTrue(app.buttons["Run self-test"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Library"].tap()
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 5))
+    }
+
+    func testTheWallpaperChanges() {
+        XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
+        app.tabBars.buttons["Settings"].tap()
+        let row = app.buttons["settings-wallpaper"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let rain = app.buttons["wallpaper-rain"]
+        XCTAssertTrue(rain.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["wallpaper-linen"].isSelected)
+        rain.tap()
+        XCTAssertTrue(rain.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        shot("Wallpapers")
+        back()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Rain"), row.label)
+        app.tabBars.buttons["Library"].tap()
+        XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 5))
+        shot("Home screen with rain")
     }
 
     // MARK: Files
@@ -435,10 +616,10 @@ final class LibraryUITests: XCTestCase {
         app.buttons["Select"].tap()
         XCTAssertTrue(app.buttons["Select all"].waitForExistence(timeout: 5))
         app.buttons["Select all"].tap()
-        XCTAssertTrue(app.navigationBars["2 selected"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["3 selected"].waitForExistence(timeout: 5))
         shot("Selecting")
         app.buttons["Delete"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Delete 2 Items"].waitForExistence(timeout: 5), "Deleting several asks first.")
+        XCTAssertTrue(app.buttons["Delete 3 Items"].waitForExistence(timeout: 5), "Deleting several asks first.")
     }
 
     func testFindingAndEditingAFile() {
@@ -517,6 +698,9 @@ final class LibraryUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    /// A row of the save editor, by its own mark: what it says are several texts.
+    private func value(_ name: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: "value-" + name).firstMatch }
+
     /// A row on this page or further down: a list only has the rows that show.
     private func isListed(_ name: String) -> Bool {
         if button(name).waitForExistence(timeout: 5) { return true }
@@ -565,6 +749,22 @@ final class LibraryUITests: XCTestCase {
     }
 
     private func back() { app.buttons["BackButton"].firstMatch.tap() }
+
+    /// More white than black where the clock is.
+    private func clockIsWhite() -> Bool {
+        guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return false }
+        let all = CGSize(width: screen.width, height: screen.height)
+        guard let part = screen.cropping(to: CGRect(x: all.width * 0.13, y: all.height * 0.015, width: all.width * 0.12, height: all.height * 0.032)) else { return false }
+        let wide = part.width, high = part.height
+        var greys = [UInt8](repeating: 128, count: wide * high)
+        let isDrawn = greys.withUnsafeMutableBytes { bytes in
+            guard let paper = CGContext(data: bytes.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide,
+                                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            paper.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: high))
+            return true
+        }
+        return isDrawn && greys.count(where: { $0 > 225 }) > greys.count(where: { $0 < 30 })
+    }
 
     private func shot(_ name: String) {
         let picture = XCTAttachment(screenshot: app.screenshot())

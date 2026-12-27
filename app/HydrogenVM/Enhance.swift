@@ -381,14 +381,15 @@ extension Enhancement {
             let current: Enhancement? = read(key, defaults)
             guard current == nil else { continue }
             var kept: Enhancement?
-            // Last of all: if the app is closed in the middle, the next start does it again.
+            // Last of all. If the app is closed in the middle, the next start has the first version's record, or one to finish.
             defer { write(kept, key, defaults) }
             guard let first: First = read(key, defaults) else { continue }
             let id = String(key.dropFirst(prefix.count)), now = now(id)
             guard now.scale == first.setup.scale, now.fills == first.setup.fills, now.sharp == first.setup.sharp else { continue }
             // It knew nothing of the frame rate, so that stays.
             let before = Setup(scale: first.before.scale, fills: first.before.fills, sharp: first.before.sharp, unlocked: now.unlocked)
-            if first.ending == .best { kept = Enhancement(finished: now, before: before) } else { restore(before, id) }
+            let done = Enhancement(finished: now, before: before)
+            if first.ending == .best { kept = done } else { done.undo(id, defaults: defaults) { restore($0, id) } }
         }
     }
 

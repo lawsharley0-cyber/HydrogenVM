@@ -11,6 +11,9 @@
 #include <functional>
 #include <string>
 #include <zlib.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 using namespace Hydrogen::Graphics;
 
@@ -249,6 +252,9 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         check(all, "PNGs of every small size, interlaced or not");
         // The most memory at one time since it was last asked, in KB. Linux keeps the books.
         const auto most = [](bool startOver) -> long {
+#ifdef __GLIBC__
+            if (startOver) ::malloc_trim(0);   // what earlier checks let go would be taken again unseen
+#endif
             if (startOver) { FILE* f = std::fopen("/proc/self/clear_refs", "w"); if (!f) return -1; std::fputs("5", f); if (std::fclose(f)) return -1; }
             long kb = -1;
             char line[128];
@@ -282,7 +288,7 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
             check(!p && none < 16 << 10, passes ? "nor an interlaced one" : "nor one with two megabytes of nothing");
         }
     }
-    // ---- Compressed textures are read, and never written.
+    // ---- Compressed textures, read and written.
     {
         // A block of ETC1 with both halves the same grey: base 4 bits a colour (8, 8, 8), smallest steps.
         const Bytes block{0x88, 0x88, 0x88, 0x00, 0, 0, 0, 0};
@@ -292,13 +298,142 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         pkm.insert(pkm.end(), block.begin(), block.end());
         const auto q = read(pkm);
         check(q && q->width == 3 && q->height == 2, "a PKM file, as large as the picture and not as its blocks");
-        check(encodeLike(pkm.data(), pkm.size(), *q).empty(), "a compressed texture is left alone");
+        const Image red = filled(3, 2, [](int, int) { return Rgba{255, 0, 0, 255}; });
+        const Bytes reds = encodeLike(pkm.data(), pkm.size(), red);
+        check(reds.size() == pkm.size() && !std::memcmp(reds.data(), pkm.data(), 16) && read(reds) && same(*read(reds), red, 8), "and another picture in it");
         Bytes tc;
         for (int i = 0; i < 4; ++i) { le(tc, 0); le(tc, 0xFFFFFFFE); }   // PVRTC, 8 x 8: both colours white, solid
         const auto r = read(pvr2(8, 8, 0x19, tc));
         check(r && r->width == 8 && near(at(*r, 3, 3), {255, 255, 255, 255}, 8), "PVRTC in a PVR file");
         const auto clear = read(pvr2(8, 8, 0x8019, Bytes(32))), solid = read(pvr2(8, 8, 0x19, Bytes(32)));
         check(clear && !clear->opaque && at(*clear, 3, 3)[3] == 0 && solid && solid->opaque, "with holes, if the file says that it may have some");
+    }
+    // ---- The other files that textures come in.
+    {
+        const auto colour = [](int x, int y) { return Rgba{x * 60, y * 120, (x + y) % 2 * 255, 255}; };
+        const Image was = filled(4, 2, colour), next = filled(4, 2, [&](int x, int y) { return colour(3 - x, 1 - y); });
+        const auto rows = [&](std::initializer_list<int> order, bool fromBelow) {
+            Bytes d;
+            for (int y = 0; y < 2; ++y) for (int x = 0; x < 4; ++x) for (const int c : order) d.push_back(uint8_t(colour(x, fromBelow ? 1 - y : y)[size_t(c)]));
+            return d;
+        };
+        const auto works = [&](const Bytes& file) {
+            const auto p = read(file);
+            const Bytes other = encodeLike(file.data(), file.size(), next);
+            return p && same(*p, was) && encodeLike(file.data(), file.size(), *p) == file && other.size() == file.size() && read(other) && same(*read(other), next);
+        };
+        Bytes ktx{0xAB, 'K', 'T', 'X', ' ', '1', '1', 0xBB, '\r', '\n', 0x1A, '\n'};
+        for (const uint32_t v : {0x04030201u, 0x1401u, 1u, 0x1908u, 0x8058u, 0x1908u, 4u, 2u, 0u, 0u, 1u, 1u, 0u, 32u}) le(ktx, v);
+        const Bytes rgba = rows({0, 1, 2, 3}, false), bgra = rows({2, 1, 0, 3}, false);
+        ktx.insert(ktx.end(), rgba.begin(), rgba.end());
+        check(works(ktx), "a KTX file");
+        Bytes dds{'D', 'D', 'S', ' '};
+        for (const uint32_t v : {124u, 0x100Fu, 2u, 4u, 16u, 0u, 1u}) le(dds, v);
+        dds.resize(76);
+        for (const uint32_t v : {32u, 0x41u, 0u, 32u, 0xFF0000u, 0xFF00u, 0xFFu, 0xFF000000u, 0x1000u}) le(dds, v);
+        dds.resize(128);
+        dds.insert(dds.end(), bgra.begin(), bgra.end());
+        check(works(dds), "a DDS file");
+        const auto tga = [&](int kind, bool fromBelow, const Bytes& data) {
+            Bytes out{0, 0, uint8_t(kind), 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 2, 0, 24, uint8_t(fromBelow ? 0 : 0x20)};
+            out.insert(out.end(), data.begin(), data.end());
+            return out;
+        };
+        check(works(tga(2, false, rows({2, 1, 0}, false))) && works(tga(2, true, rows({2, 1, 0}, true))), "a TGA file, its first or its last row first");
+        Bytes runs{7};   // eight pixels one by one
+        const Bytes bgr = rows({2, 1, 0}, true);
+        runs.insert(runs.end(), bgr.begin(), bgr.end());
+        const Bytes packed = tga(10, true, runs), again = read(packed) ? encodeLike(packed.data(), packed.size(), next) : Bytes{};
+        check(read(packed) && same(*read(packed), was) && read(again) && same(*read(again), next), "and one that is packed as runs");
+        const auto big = textureAt(ktx.data(), ktx.size());
+        check(big && big->width == 4 && big->height == 2 && big->bytes == ktx.size() && !textureAt(ktx.data(), 60) && !textureAt(rgba.data(), rgba.size()), "how long such a file is");
+        // Sixteen bits a pixel, the last of them for a hole.
+        Bytes holes{0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 16, 0x21, 0x00, 0xFC, 0x00, 0x7C};
+        const auto hole = read(holes);
+        check(hole && !hole->opaque && at(*hole, 0, 0)[0] == 255 && at(*hole, 0, 0)[3] == 255 && at(*hole, 1, 0)[3] == 0 && encodeLike(holes.data(), 20, *hole).empty(), "a TGA file with holes");
+        holes.resize(20); holes[12] = 1;   // the solid one alone, back as it was
+        check(read(holes) && encodeLike(holes.data(), holes.size(), *read(holes)) == holes, "and what is solid in it stays so");
+        // Several layers, one behind the other: only the first is read, and none is changed.
+        Bytes deep = dds;
+        deep[114] |= 0x20;
+        check(read(deep) && encodeLike(deep.data(), deep.size(), next).empty(), "a DDS file with several layers isn't written over");
+    }
+    // ---- KTX files with smaller versions: as many as they say, each with its length before it, and rows filled up to four bytes.
+    {
+        const auto made = [](uint32_t format, int bytes, int side, uint32_t versions, uint8_t with) {
+            Bytes out{0xAB, 'K', 'T', 'X', ' ', '1', '1', 0xBB, '\r', '\n', 0x1A, '\n'};
+            for (const uint32_t v : {0x04030201u, 0x1401u, 1u, format, 0x8058u, format, uint32_t(side), uint32_t(side), 0u, 0u, 1u, versions, 0u}) le(out, v);
+            for (uint32_t i = 0; i < versions; ++i, side = std::max(1, side / 2)) {
+                const uint32_t row = uint32_t(side * bytes + 3) / 4 * 4;
+                le(out, row * uint32_t(side));
+                for (int y = 0; y < side; ++y) for (uint32_t x = 0; x < row; ++x) out.push_back(x < uint32_t(side * bytes) ? with : 0);
+            }
+            return out;
+        };
+        const auto changes = [&](Bytes file, int side, uint8_t to) {   // with another file right behind it
+            const size_t own = file.size();
+            const auto said = textureAt(file.data(), own);
+            file.insert(file.end(), 200, 0x77);
+            const auto size = textureAt(file.data(), file.size());
+            const Bytes out = encodeLike(file.data(), file.size(), filled(side, side, [&](int, int) { return Rgba{to, to, to, 255}; }));
+            return said && said->bytes == own && size && size->bytes == own && out.size() == file.size() && std::count(out.begin() + std::ptrdiff_t(own), out.end(), 0x77) == 200 ? Bytes(out.begin(), out.begin() + std::ptrdiff_t(own)) : Bytes{};
+        };
+        check(changes(made(0x1907, 3, 8, 4, 40), 8, 90) == made(0x1907, 3, 8, 4, 90), "a KTX file with all of its smaller versions, and nothing behind it");
+        check(changes(made(0x1909, 1, 8, 2, 40), 8, 90) == made(0x1909, 1, 8, 2, 90), "one with only two of them");
+        check(changes(made(0x1907, 3, 6, 1, 40), 6, 90) == made(0x1907, 3, 6, 1, 90) && read(made(0x1907, 3, 6, 1, 40)) && at(*read(made(0x1907, 3, 6, 1, 40)), 5, 5)[0] == 40, "and one whose rows are filled up");
+    }
+    // ---- Bare pixels in every kind that can be written, with their smaller versions.
+    {
+        const Image was = filled(32, 32, [](int x, int y) { return Rgba{x * 8, 200 - y * 4, 90, 255}; });
+        const Image next = filled(32, 32, [](int x, int y) { return Rgba{40 + y * 5, x * 3, 180 - x * 2, 255}; });
+        bool all = true, versions = true;
+        for (int i = 1; i <= int(Pixels::AtcAlpha); ++i) {
+            const Pixels pixels = Pixels(i);
+            if (pixels == Pixels::Atc || pixels == Pixels::AtcAlpha || pixels == Pixels::Etc2Holes) continue;   // these are only read
+            size_t whole = 0;
+            for (int side = 32; side; side /= 2) whole += sizeOf({side, side, pixels, false});
+            const Bytes empty(whole);
+            const Bare what{32, 32, pixels, true};
+            const Bytes a = encodeBare(what, empty.data(), empty.size(), was), b = a.empty() ? a : encodeBare(what, a.data(), a.size(), next);
+            const bool isGrey = pixels == Pixels::Grey || pixels == Pixels::GreyAlpha || pixels == Pixels::Alpha;
+            const auto p = decodeBare(what, a.data(), a.size()), q = decodeBare(what, b.data(), b.size());
+            const auto far = [](const Image& one, const Image& two) { long sum = 0; for (size_t k = 0; k < one.rgba.size(); ++k) sum += std::abs(int(one.rgba[k]) - int(two.rgba[k])); return double(sum) / double(one.rgba.size()); };
+            const bool works = a.size() == whole && b.size() == whole && p && q && (isGrey || (far(*p, was) < 9 && far(*q, next) < 9));
+            if (!works) std::printf("       pixels %d: %zu of %zu bytes, off by %.1f and %.1f\n", i, a.size(), whole, p ? far(*p, was) : -1., q ? far(*q, next) : -1.);
+            all = all && works;
+            // The next smaller version is the same picture.
+            const size_t first = sizeOf({32, 32, pixels, false});
+            const auto half = decodeBare({16, 16, pixels, false}, b.data() + first, b.size() - first);
+            const Image small = filled(16, 16, [&](int x, int y) { return at(next, x * 2, y * 2); });
+            versions = versions && half && (isGrey || far(*half, small) < 14);
+        }
+        check(all, "bare pixels of every kind take another picture");
+        check(versions, "and so do their smaller versions");
+        // One figure on a sheet is changed: the squares around it stay as the game's makers packed them, in the smaller versions too.
+        bool rest = true;
+        for (const Pixels pixels : {Pixels::Etc1, Pixels::Etc2Alpha, Pixels::Dxt1, Pixels::Dxt3, Pixels::Dxt5}) {
+            const Bare what{32, 32, pixels, true};
+            const size_t first = sizeOf({32, 32, pixels, false}), second = sizeOf({16, 16, pixels, false}), square = first / 64;
+            // Not as this writer would pack anything: each square is off by a little.
+            Bytes old(first + second + sizeOf({8, 8, pixels, false}) + 3 * square);
+            old = encodeBare(what, old.data(), old.size(), was);
+            for (size_t i = square - 1; i < old.size(); i += square) old[i] ^= 0x5A;
+            Image sheet = *decodeBare(what, old.data(), old.size());
+            const Image untouched = sheet;
+            for (int y = 9; y < 15; ++y) for (int x = 17; x < 23; ++x) { uint8_t* c = &sheet.rgba[size_t(y * 32 + x) * 4]; c[0] = 250; c[1] = 20; c[2] = 10; c[3] = 255; }
+            const Bytes made = encodeBare(what, old.data(), old.size(), sheet);
+            size_t others = 0, changed = 0, smaller = 0;
+            for (size_t i = 0; i < 64 && made.size() == old.size(); ++i) {
+                const bool isFigure = i / 8 >= 2 && i / 8 < 4 && i % 8 >= 4 && i % 8 < 6, isSame = !std::memcmp(&made[i * square], &old[i * square], square);
+                (isFigure ? changed : others) += isFigure ? !isSame : isSame;
+            }
+            for (size_t i = 0; i < 16 && made.size() == old.size(); ++i) smaller += !std::memcmp(&made[first + i * square], &old[first + i * square], square);
+            const bool works = changed == 4 && others == 60 && smaller >= 7 && smaller < 16 && encodeBare(what, old.data(), old.size(), untouched) == old;
+            if (!works) std::printf("       pixels %d: %zu squares are new, %zu of 60 stayed, and %zu of 16 in the smaller version\n", int(pixels), changed, others, smaller);
+            rest = rest && works;
+        }
+        check(rest, "of a packed sheet only the squares that show something new are packed again");
+        check(encodeBare({30, 32, Pixels::Pvrtc4, false}, was.rgba.data(), was.rgba.size(), was).empty() && !sizeOf({0, 4, Pixels::Rgba8888, false}) && !decodeBare({32, 32, Pixels::Rgba8888, false}, was.rgba.data(), 100), "but not those that can't be");
     }
     // ---- Packed.
     {

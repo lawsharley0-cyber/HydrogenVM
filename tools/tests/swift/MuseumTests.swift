@@ -209,8 +209,74 @@ struct MuseumTests {
         check(figures[0].title == "Coin" && figures[0].best.path == "art/units.pvr" && figures[0].width == 10 && figures[0].height == 20, "a figure on a texture, though the list names a .png")
         check(figures[1].title == "Owl" && figures[1].best.path == "art/bigbird.png", "a list that writes the picture's name in other letters: \(figures[1].best.path)")
         check(museum.all(.sound).map(\.title) == ["Click"] && museum.all(.song).map(\.title) == ["Theme"], "sounds and songs")
-        check(!museum.isUnity && !museum.isEmpty && Set(Exhibit.Kind.allCases.flatMap { museum.all($0) }.map(\.id)).count == 9, "each has a name of its own")
-        try put("Data/mainData", Data())
-        check(GameMuseum.look(in: game).isUnity, "a game made with Unity")
+        check(!museum.isEmpty && museum.unread == 0 && Set(Exhibit.Kind.allCases.flatMap { museum.all($0) }.map(\.id)).count == 9, "each has a name of its own")
+        check(pictures.allSatisfy(\.canChange) && museum.hasPictures, "all of them can be changed")
+        try inside(game, put)
+    }
+
+    /// What the engine finds in other files, of which it tells here what it likes.
+    static func inside(_ game: URL, _ put: (String, Data) throws -> Void) throws {
+        final class Asked: @unchecked Sendable { var files: [String] = [] }
+        let asked = Asked(), large = Data(count: 100)
+        for name in ["Data/mainData", "pack.zip", "art.bin", "music.bank", "odd.PNG", "small.bin", "level.dat", "text.json", "a.ttf"] { try put(name, large) }
+        try put("letters.png", png(64, 64)); try put("letters.fnt", large); try put("big.TGA", { var d = Data(count: 100); (d[2], d[12], d[14], d[16]) = (10, 40, 30, 32); return d }())
+        try put("a.ktx", { var d = Data([0xAB]) + Data("KTX 11".utf8) + Data(count: 90); (d[36], d[40]) = (16, 8); return d }()); try put("a.dds", { var d = Data("DDS ".utf8) + Data(count: 90); (d[12], d[16]) = (12, 24); return d }())
+        try put("tiny.bin", Data(count: 10))
+        // Letters that are cut out by a list, and not by a .fnt: on a sheet of their own, and among other figures.
+        try put("menu_font.png", png(64, 64)); try put("menu_font.json", Data(#"{"frames": {"A.png": {"frame": {"x":0,"y":0,"w":30,"h":30}}}}"#.utf8))
+        try put("panel.png", png(64, 64)); try put("panel.json", Data(#"{"frames": {"digits_7.png": {"frame": {"x":0,"y":0,"w":30,"h":30}}, "shield.png": {"frame": {"x":32,"y":0,"w":30,"h":30}}}}"#.utf8))
+        func find(_ kind: Finder.Find.Kind, _ file: String, _ part: String, _ name: String = "", _ type: String = "png", side: Int = 50, seconds: Double = 0, isFixed: Bool = false, figures: [Figure] = []) -> Finder.Find {
+            Finder.Find(kind: kind, file: file, part: part, name: name, type: type, bytes: 9, width: side, height: side, seconds: seconds, isFixed: isFixed, figures: figures)
+        }
+        let coin = Figure(name: "coin", x: 1, y: 2, width: 9, height: 9), other = Figure(name: "coin", x: 20, y: 2, width: 9, height: 9), dot = Figure(name: "dot", x: 1, y: 1, width: 2, height: 2)
+        let finds = [find(.picture, "Data/mainData", "-p1@1+2", "player_walk", "texture", figures: [coin, other, dot]), find(.picture, "Data/mainData", "-p1@9+2", "player_walk", "texture", isFixed: true),
+                     find(.picture, "art.bin", "-f@0+5"), find(.picture, "art.bin", "-f@5+5"), find(.sound, "art.bin", "-f@10+5", "", "mp3", seconds: 3), find(.picture, "odd.PNG", "", "", "png"), find(.picture, "small.bin", "-f@0+1", side: 5),
+                     find(.sound, "music.bank", "-w@0+1", "boss", "wav", seconds: 90), find(.picture, "pack.zip", "-z8@1+1", "gfx/Bird.png"), find(.picture, "pack.zip", "-z8@2+1", "gfx/bird@2x.png", side: 100),
+                     find(.list, "pack.zip", "-z8@3+1", "gfx/bird.json", "json"), find(.picture, "pack.zip", "-z8@4+1", "gfx/my_font.png"),
+                     find(.picture, "Data/mainData", "-p1@20+2", "glyphs", "texture", figures: [Figure(name: "letter_b", x: 1, y: 2, width: 30, height: 30)])]
+        let finder = Finder(look: { folder, files in asked.files = files; return (folder == game ? finds : [], 7) }, file: { file, part, _ in
+            file.lastPathComponent == "pack.zip" && part == "-z8@3+1" ? Data(#"{"frames": {"wing.png": {"frame": {"x":5,"y":6,"w":7,"h":8}}}}"#.utf8) : nil
+        })
+        let museum = GameMuseum.look(in: game, with: finder), pictures = museum.all(.picture)
+        check(asked.files == ["Data/mainData", "art.bin", "level.dat", "music.bank", "odd.PNG", "pack.zip", "secret.png", "small.bin"], "the engine looks into every file that isn't what its name says, or says nothing: \(asked.files)")
+        check(museum.unread == 7, "sounds that nobody can read are counted")
+        func one(_ kind: Exhibit.Kind, _ title: String) -> [Exhibit] { museum.all(kind).filter { $0.title == title } }
+        let walk = one(.picture, "Player walk")
+        check(walk.count == 2 && walk.map(\.canChange) == [true, false] && walk[0].best.part == "-p1@1+2" && walk[0].best.fileKind == "texture" && Set(walk.map(\.id)).count == 2, "two parts of a file with one name are two things, and one can only be looked at")
+        check(one(.figure, "Coin").filter { $0.best.path == "Data/mainData" }.map(\.best.figure) == [coin, other] && one(.figure, "Dot").isEmpty, "both its figures with one name, but no dots")
+        check(one(.picture, "Art 1").first?.best.part == "-f@0+5" && one(.picture, "Art 2").first?.best.part == "-f@5+5" && one(.sound, "Art").first?.best.fileKind == "mp3", "what has no name is counted by its file, or called like it when it is alone")
+        check(one(.picture, "Odd").first?.best.part == nil && one(.picture, "Odd").count == 1 && one(.picture, "Small").isEmpty, "a file as a whole; and nothing too small")
+        check(one(.song, "Boss").count == 1 && one(.sound, "Boss").isEmpty, "a long sound is a song there too")
+        let bird = one(.picture, "Bird")
+        check(bird.count == 1 && bird[0].places.map(\.part) == ["-z8@2+1", "-z8@1+1"] && bird[0].width == 100, "in an archive, one picture in two sizes is one")
+        let wing = one(.figure, "Wing")
+        check(wing.count == 1 && wing[0].best.path == "pack.zip" && wing[0].best.part == "-z8@1+1" && wing[0].best.figure?.x == 5, "a list in an archive belongs to the picture beside it there")
+        check(one(.picture, "My font").first?.isWriting == true && one(.picture, "Letters").first?.isWriting == true && !bird[0].isWriting, "letters are known by their name, or by the list beside them")
+        check(["A", "Digits 7", "Letter b"].map { one(.figure, $0).first?.isWriting } == [true, true, true] && one(.figure, "Shield").first?.isWriting == false, "and so are those that a list cuts out")
+        check(one(.picture, "Big").first.map { [$0.width, $0.height] } == [40, 30] && pictures.contains { $0.best.path == "a.ktx" && $0.width == 16 && $0.height == 8 } && pictures.contains { $0.best.path == "a.dds" && $0.width == 24 && $0.height == 12 }, "TGA, KTX and DDS files")
+        let mix = museum.picturesToMix
+        check(!mix.contains(where: \.isWriting) && !mix.contains { $0.kind == .picture && ["Player walk", "Bird", "Units"].contains($0.title) && $0.canChange && $0.best.part != "-z8@2+1" } && mix.contains { $0.title == "Coin" }, "what can be mixed up: no letters, and no sheets that have figures on them")
+        // One picture in two languages, with letters in one of them only: whichever comes first, both are left alone.
+        for (folder, first, second) in [("early", "de", "en"), ("late", "en", "de")] {
+            try put("\(folder)/\(first).lproj/atlas.png", png(64, 64)); try put("\(folder)/\(second).lproj/atlas.png", png(64, 64)); try put("\(folder)/en.lproj/atlas.fnt", large)
+            try put("\(folder)/de.lproj/plain.png", png(64, 64)); try put("\(folder)/en.lproj/plain.png", png(64, 64))
+        }
+        let spoken = GameMuseum.look(in: game)
+        func all(_ title: String) -> [Exhibit] { spoken.all(.picture).filter { $0.title == title } }
+        check(all("Atlas").count == 2 && all("Atlas").allSatisfy { $0.places.count == 2 && $0.isWriting } && all("Plain").count == 2 && all("Plain").allSatisfy { $0.places.count == 2 && !$0.isWriting }, "a picture is one of letters when it is that in one language")
+        check(!spoken.picturesToMix.contains { $0.title == "Atlas" } && spoken.picturesToMix.filter { $0.title == "Plain" }.count == 2, "and then it isn't mixed up with others")
+        // An archive that says a few bytes are thousands of lists: not all of them are read, and none is kept.
+        // The lists in the game's folder take a little of it too.
+        let nothing = Data(repeating: 32, count: 1 << 20), full = Data(("{\"meta\": {\"image\": \"bird.png\"}, \"frames\": {" + (0..<4000).map { "\"f\($0)\": {\"frame\": {\"x\":\($0),\"y\":6,\"w\":7,\"h\":8}}" }.joined(separator: ",") + "}}").utf8)
+        for (data, most) in [(nothing, (GameMuseum.mostListed >> 20) - 1), (nil, (GameMuseum.mostListed >> 20) - 1), (full, GameMuseum.mostFigures / 4000)] {
+            var many = (0..<3000).map { find(.list, "pack.zip", "-z8@\($0 + 9)+1", "gfx/bird\($0).json", "json") }
+            for i in many.indices { many[i].bytes = data?.count ?? 1 << 20 }
+            let read = Asked(), size = many[0].bytes, all = many + [find(.picture, "pack.zip", "-z8@1+1", "gfx/Bird.png")]
+            let found = GameMuseum.look(in: game, with: Finder(look: { _, _ in (all, 0) }, file: { _, part, most in read.files.append(most == size ? part : "more than it says it has"); return data })).all(.figure).filter { $0.best.path == "pack.zip" }
+            check(read.files.count == most && !read.files.contains("more than it says it has") && found.count == (data == full ? 4000 : 0), "read until it is enough, also when nothing comes of it: \(read.files.count) of 3000, \(found.count) figures")
+        }
+        var fixed = GameMuseum()
+        fixed.exhibits = [.picture: [walk[1]], .sound: [Exhibit(kind: .sound, title: "a", places: [.init(path: "x", part: "b", bytes: 1, isFixed: true)])]]
+        check(!fixed.isEmpty && !fixed.hasPictures && !fixed.hasSounds && fixed.samples(3).isEmpty, "a museum of things that can only be looked at")
     }
 }

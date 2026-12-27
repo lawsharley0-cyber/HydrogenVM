@@ -39,9 +39,10 @@ struct BatchTestView: View {
                         }
                         dismiss()
                     }
+                    .barButton()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         if !runner.results.isEmpty {
                             Button {
                                 prepareShareItems()
@@ -114,9 +115,7 @@ struct BatchTestView: View {
                 Button("Cancel", role: .destructive) {
                     runner.cancel()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .controlSize(.small)
+                .glassButton(.danger)
             }
 
             ProgressView(value: Double(runner.currentIndex), total: Double(max(1, runner.targets.count)))
@@ -165,14 +164,13 @@ struct BatchTestView: View {
                     Button("Resume Interrupted Session") {
                         runner.resumePendingSession(allApps: installedApps)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.orange)
+                    .glassButton(.stop, height: 44)
                 }
 
                 Button("Configure & Start Batch Test") {
                     showOptionsSheet = true
                 }
-                .buttonStyle(.borderedProminent)
+                .glassButton(.main, height: 44)
             }
         }
     }
@@ -386,7 +384,7 @@ struct BatchTestView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showOptionsSheet = false }
+                    Button("Done") { showOptionsSheet = false }.barButton(.done)
                 }
             }
         }
@@ -609,6 +607,7 @@ private struct BatchGamePicker: View {
                 Text("\(chosen.count) selected")
             }
         }
+        .glossGround()
         .searchable(text: $search, prompt: "Find a game")
         .navigationTitle("Games to Test")
         .navigationBarTitleDisplayMode(.inline)
@@ -620,6 +619,7 @@ private struct BatchGamePicker: View {
                 } label: {
                     Image(systemName: "checklist")
                 }
+                .barMenu()
             }
         }
     }

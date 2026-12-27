@@ -10,6 +10,7 @@ enum LibrarySettings {
 /// Everything that holds for all games, in one place. What belongs to one game is on its page.
 struct SettingsView: View {
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
+    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.linen.rawValue
     @AppStorage(LibrarySettings.keepOriginalsKey) private var keepOriginals = true
     /// Default display mode for games that have no setting of their own (PlayerSettings).
     @AppStorage(PlayerSettings.scaleModeKey) private var scaleMode = PlayerScaleMode.fit.rawValue
@@ -21,23 +22,31 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                librarySection
-                playingSection
-                savesSection
-                ImprovementPackSettingsSection()
-                moreSection
+                Group {
+                    librarySection
+                    playingSection
+                    savesSection
+                    ImprovementPackSettingsSection()
+                    moreSection
+                }
+                .listRowBackground(Gloss.card)
             }
             .glossList()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
         }
+        .statusStrip()
     }
 
     private var librarySection: some View {
-        Section {
+        GlossSection {
             Picker("Show games as", selection: $layout) {
                 Text("Icons").tag("icons")
                 Text("List").tag("list")
+            }
+            if layout == "icons" {
+                NavigationLink { WallpaperPage() } label: { LabeledContent("Wallpaper", value: WallpaperPage.title(wallpaper)) }
+                    .accessibilityIdentifier("settings-wallpaper")
             }
             Toggle("Keep imported files", isOn: $keepOriginals)
         } header: {
@@ -48,7 +57,7 @@ struct SettingsView: View {
     }
 
     private var playingSection: some View {
-        Section {
+        GlossSection {
             Picker("Display mode", selection: $scaleMode) {
                 ForEach(PlayerScaleMode.allCases) { Text($0.rawValue).tag($0.rawValue) }
             }
@@ -64,7 +73,7 @@ struct SettingsView: View {
     }
 
     private var savesSection: some View {
-        Section {
+        GlossSection {
             Toggle("Back up saves automatically", isOn: $autoBackup)
             BackupFolderRows()
         } header: {
@@ -75,10 +84,10 @@ struct SettingsView: View {
     }
 
     private var moreSection: some View {
-        Section {
+        GlossSection {
             NavigationLink("What's new") { WhatsNewView() }
             NavigationLink("Problem reports") {
-                Form { ProblemReportSettings() }
+                Form { ProblemReportSettings().listRowBackground(Gloss.card) }
                     .glossList()
                     .navigationTitle("Problem reports")
                     .navigationBarTitleDisplayMode(.inline)
@@ -107,26 +116,30 @@ private struct AdvancedSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Continue past missing functions", isOn: $keepGoing)
-            } footer: {
-                Text("A game that needs something HydrogenVM doesn't have yet carries on instead of stopping. It may misbehave later.")
-            }
-            Section {
-                Toggle("Name freed objects", isOn: $zombies)
-            } footer: {
-                Text("For crash reports: says which object was used after it was gone. Games run slower and use more memory.")
-            }
-            Section {
-                Button("Test all games…") { testingAllGames = true }
-            } footer: {
-                Text("Starts every game for a few seconds and lists which ones run.")
-            }
+            Group { sections }.listRowBackground(Gloss.card)
         }
         .glossList()
         .navigationTitle("Advanced")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $testingAllGames) { BatchTestView(installedApps: LibraryStore.shared.apps) }
+    }
+
+    @ViewBuilder private var sections: some View {
+        GlossSection {
+            Toggle("Continue past missing functions", isOn: $keepGoing)
+        } footer: {
+            Text("A game that needs something HydrogenVM doesn't have yet carries on instead of stopping. It may misbehave later.")
+        }
+        GlossSection {
+            Toggle("Name freed objects", isOn: $zombies)
+        } footer: {
+            Text("For crash reports: says which object was used after it was gone. Games run slower and use more memory.")
+        }
+        GlossSection {
+            Button("Test all games…") { testingAllGames = true }
+        } footer: {
+            Text("Starts every game for a few seconds and lists which ones run.")
+        }
     }
 }
 
@@ -134,13 +147,13 @@ private struct AdvancedSettingsView: View {
 private struct ThanksView: View {
     var body: some View {
         List {
-            Section("AMD FidelityFX Super Resolution 1.0") {
-                Text("\u{201C}Sharper 2D\u{201D} enlarges the picture with AMD's method, written anew for this app.").foregroundStyle(Gloss.ink)
-                Text(Self.mit).font(.caption).foregroundStyle(Gloss.inkSoft).textSelection(.enabled)
+            GlossSection("AMD FidelityFX Super Resolution 1.0") {
+                Text("\u{201C}Sharper 2D\u{201D} enlarges the picture with AMD's method, written anew for this app.").font(.old(15)).foregroundStyle(Gloss.ink)
+                Text(Self.mit).font(.old(12)).foregroundStyle(Gloss.inkSoft).textSelection(.enabled)
             }
             .listRowBackground(Gloss.card)
-            Section("Pictures, letters and sounds") {
-                Text("stb_image, stb_truetype and stb_vorbis by Sean Barrett and others, dr_wav by David Reid, and minimp3 by lieff. All three gave their work to the public domain.")
+            GlossSection("Pictures, letters and sounds") {
+                Text("stb_image, stb_truetype and stb_vorbis by Sean Barrett and others, dr_wav by David Reid, and minimp3 by lieff. All three gave their work to the public domain.").font(.old(15))
                     .foregroundStyle(Gloss.ink)
             }
             .listRowBackground(Gloss.card)

@@ -22,7 +22,7 @@ struct NumberPage: View {
                     ScrollView { panel(isLow: page.size.height < 480).padding(16) }
                         .scrollBounceBehavior(.basedOnSize)
                         .frame(maxWidth: isWide ? min(380, page.size.width * 0.5) : .infinity, maxHeight: isWide ? .infinity : min(460, page.size.height * 0.62))
-                        .background(Color(white: 0.09))
+                        .nightGround()
                 }
             }
         }
@@ -42,20 +42,16 @@ struct NumberPage: View {
     // MARK: Parts
 
     private var bar: some View {
-        HStack(spacing: 16) {
-            Button("Back to the game", systemImage: "xmark", action: close).labelStyle(.iconOnly)
+        GlassBar(title: "Change a number") {
+            Button("Back to the game", systemImage: "xmark", action: close).labelStyle(.iconOnly).barButton()
                 .accessibilityIdentifier("number-close")
-            Text("Change a number").font(.headline)
-            Spacer()
+        } trailing: {
             if hunt.isUnderway {
-                Button("Start over") { hunter.startOver() }
-                    .font(.subheadline)
+                Button("Start over") { hunter.startOver() }.barButton()
                     .disabled(hunter.isBusy)
                     .accessibilityIdentifier("number-start-over")
             }
         }
-        .font(.body.weight(.semibold))
-        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
     private var takesTaps: Bool { hunt.step == .ask || hunt.step == .again }
@@ -78,7 +74,7 @@ struct NumberPage: View {
                 .overlay(alignment: .bottom) {
                     if hunter.isReading, takesTaps {
                         Label { Text("Looking for numbers\u{2026}") } icon: { ProgressView().controlSize(.small).tint(.white) }
-                            .font(.caption).padding(.horizontal, 12).padding(.vertical, 6)
+                            .font(.old(13)).padding(.horizontal, 12).padding(.vertical, 6)
                             .background(.black.opacity(0.7), in: .capsule)
                             .padding(8)
                     }
@@ -117,10 +113,10 @@ struct NumberPage: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 if let stage = hunt.stage, !isLow {
-                    Text("Step \(stage) of 3").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
+                    Text("Step \(stage) of 3").font(.old(13, .bold)).foregroundStyle(.white.opacity(0.6))
                 }
-                Text(hunt.title(hunter.numbers)).font(.headline).accessibilityIdentifier("number-title")
-                Text(hunt.hint(hasPicture: hunter.picture != nil)).font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                Text(hunt.title(hunter.numbers)).font(.old(18, .bold)).accessibilityIdentifier("number-title")
+                Text(hunt.hint(hasPicture: hunter.picture != nil)).font(.old(15)).foregroundStyle(.white.opacity(0.75))
             }
             .fixedSize(horizontal: false, vertical: true)
             if isMissed { remark("The app can\u{2019}t read a number there. Type it.", isGood: false) }
@@ -165,12 +161,13 @@ struct NumberPage: View {
         let isSearch = takesTaps
         return HStack(spacing: 10) {
             Text(hunter.pad.text.isEmpty ? "0" : hunter.pad.shown)
-                .font(.title2.weight(.semibold).monospacedDigit())
+                .font(.old(24, .bold).monospacedDigit())
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .opacity(hunter.pad.text.isEmpty ? 0.3 : 1)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 12).frame(height: 46)
-                .background(Color.white.opacity(0.1), in: .rect(cornerRadius: 10))
+                .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 7))
+                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.22), lineWidth: 1) }
                 .accessibilityLabel("Number")
                 .accessibilityValue(hunter.pad.shown)
                 .accessibilityIdentifier("number-entry")
@@ -178,9 +175,9 @@ struct NumberPage: View {
                 Group {
                     if hunter.isBusy { ProgressView().tint(.white) } else { Text(isSearch ? "Find" : "Change") }
                 }
-                .font(.body.weight(.semibold)).frame(width: 74, height: 32)
+                .font(.old(17, .bold)).frame(width: 70)
             }
-            .buttonStyle(.borderedProminent)
+            .glassButton(.main, height: 46)
             .disabled(hunter.pad.number == nil || hunter.isBusy)
             .accessibilityIdentifier("number-go")
         }
@@ -195,12 +192,8 @@ struct NumberPage: View {
                             Group {
                                 if key == NumberPad.back { Image(systemName: "delete.left") } else { Text(String(key)) }
                             }
-                            .font(.title3.weight(.medium))
-                            .frame(maxWidth: .infinity).frame(height: isLow ? 36 : 44)
-                            .background(Color.white.opacity(key.isNumber ? 0.18 : 0.08), in: .rect(cornerRadius: 9))
-                            .contentShape(.rect)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassKeyStyle(isNumber: key.isNumber, height: isLow ? 36 : 44))
                         .accessibilityLabel(Self.spoken(key))
                         .accessibilityIdentifier("number-key-\(key == NumberPad.back ? "back" : String(key))")
                     }
@@ -243,7 +236,7 @@ struct NumberPage: View {
 
     private var changed: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Numbers you changed").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
+            Text("Numbers you changed").font(.old(13, .bold)).foregroundStyle(.white.opacity(0.6))
             ForEach(hunter.numbers) { row($0) }
             if hunter.numbers.contains(where: { !$0.isLost }) { small("The lock keeps a number as it is, whatever happens in the game. The screen may show that one step later.") }
         }
@@ -252,8 +245,8 @@ struct NumberPage: View {
     private func row(_ one: FoundNumber) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(one.name).font(.caption).foregroundStyle(.white.opacity(0.75))
-                if one.isLost { Text("Gone from the game").font(.subheadline) } else { Text(one.shown).font(.body.weight(.semibold).monospacedDigit()) }
+                Text(one.name).font(.old(13)).foregroundStyle(.white.opacity(0.75))
+                if one.isLost { Text("Gone from the game").font(.old(15)) } else { Text(one.shown).font(.old(17, .bold).monospacedDigit()) }
             }
             .lineLimit(1).minimumScaleFactor(0.7)
             .accessibilityElement(children: .combine)
@@ -268,7 +261,7 @@ struct NumberPage: View {
                 .accessibilityValue(one.isKept ? "On" : "Off")
                 .accessibilityIdentifier("number-keep-\(one.id)")
                 Button("Change") { hunter.edit(one.id) }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .glassButton()
                     .accessibilityIdentifier("number-edit-\(one.id)")
             }
             Menu {
@@ -291,7 +284,7 @@ struct NumberPage: View {
     private func names(_ id: Int) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Text("It\u{2019}s my").font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                Text("It\u{2019}s my").font(.old(15)).foregroundStyle(.white.opacity(0.75))
                 ForEach(FoundNumber.names, id: \.self) { name in
                     chip(name, isOn: hunter.numbers.first { $0.id == id }?.name == name) { hunter.rename(id, name) }
                         .accessibilityIdentifier("number-name-\(name)")
@@ -304,26 +297,23 @@ struct NumberPage: View {
 
     private func chip(_ text: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(text, action: action)
-            .font(.subheadline.weight(.medium))
             .lineLimit(1).minimumScaleFactor(0.7)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .foregroundStyle(isOn ? .black : .white)
-            .background(isOn ? Color.white : Color.white.opacity(0.14), in: .capsule)
+            .glassChip(isOn: isOn)
             .accessibilityAddTraits(isOn ? .isSelected : [])
     }
-    @ViewBuilder private func wide(_ title: String, _ symbol: String, _ id: String, isMain: Bool = false, action: @escaping () -> Void) -> some View {
-        let button = Button(action: action) { Label(title, systemImage: symbol).frame(maxWidth: .infinity) }
-            .controlSize(.large).disabled(hunter.isBusy).accessibilityIdentifier(id)
-        if isMain { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
+    private func wide(_ title: String, _ symbol: String, _ id: String, isMain: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(title, systemImage: symbol).font(.old(17, .bold)) }
+            .glassButton(isMain ? .main : .plain, height: 48, isWide: true)
+            .disabled(hunter.isBusy).accessibilityIdentifier(id)
     }
     private func small(_ text: String) -> some View {
-        Text(text).font(.footnote).foregroundStyle(.white.opacity(0.6)).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(.old(14)).foregroundStyle(.white.opacity(0.6)).fixedSize(horizontal: false, vertical: true)
     }
     private func remark(_ text: String, isGood: Bool) -> some View {
         Label { Text(text) } icon: {
             Image(systemName: isGood ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(isGood ? .green : .yellow).accessibilityHidden(true)
         }
-            .font(.subheadline)
+            .font(.old(15))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("number-note")

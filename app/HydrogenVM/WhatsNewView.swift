@@ -11,6 +11,13 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2026-12-30", date: "Christmas 2026, part six", items: [
+            Item(icon: "square.grid.3x3.fill", title: "The look of 2012", text: "Glossy bars, linen, wood and felt, as on the phones that these games were made for, and blue glass for the controls over a game. Rain or a night sky behind your games? Choose a wallpaper in Settings, or take a photo of yours."),
+            Item(icon: "building.columns", title: "A bigger museum", text: "It now looks inside the large files that many games pack their pictures and sounds into, and into Unity games too."),
+            Item(icon: "shuffle", title: "Remix with everything", text: "Mix up the pictures as well as the sounds, or bring in those of your other games: one you choose, or a surprise."),
+            Item(icon: "pencil.and.list.clipboard", title: "Save editor", text: "Coins, lives and levels by name: tap one, and choose what it should be. Can\u{2019}t find it? Tell the app the number you see, play on a little, and tell it again. Your save is backed up first."),
+            Item(icon: "slider.horizontal.below.rectangle", title: "Game tweaks", text: "Stronger weapons, longer shields, or all of it mixed up, in games that keep these numbers in files that can be read. It is a mod, so you can switch it off."),
+        ]),
         WhatsNew(id: "2026-12-29", date: "Christmas 2026, part five", items: [
             Item(icon: "memorychip", title: "More room for games", text: "A game that you closed gives all its memory back now. Before, the third or fourth game of an evening could stop for no reason, and \u{201C}Change a number\u{201D} most of all."),
             Item(icon: "sparkles", title: "Enhance for me, made again", text: "Speed comes first. You get a sharp picture right away, and after a good round the app asks if you want more: 60 pictures a second, an even sharper one, or the whole screen. Didn\u{2019}t like it? It goes back."),
@@ -67,12 +74,12 @@ struct WhatsNewView: View {
     var body: some View {
         List {
             ForEach(WhatsNew.all) { update in
-                Section(update.date) {
+                GlossSection(update.date) {
                     ForEach(update.items) { item in
                         Label {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(item.title).fontWeight(.semibold).foregroundStyle(Gloss.ink)
-                                Text(item.text).font(.subheadline).foregroundStyle(Gloss.inkSoft)
+                                Text(item.title).foregroundStyle(Gloss.ink)
+                                Text(item.text).font(.old(14)).foregroundStyle(Gloss.inkSoft)
                             }
                         } icon: { Image(systemName: item.icon).foregroundStyle(Gloss.link) }
                         .padding(.vertical, 4)
@@ -93,7 +100,7 @@ struct WhatsNewSheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            WhatsNewView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            WhatsNewView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.barButton(.done) } }
         }
     }
 }

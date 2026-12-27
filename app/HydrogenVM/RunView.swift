@@ -1133,14 +1133,13 @@ private struct TrophyBanner: View {
                 .font(.title3)
                 .foregroundStyle(news.isAchievement ? Color(red: 0.98, green: 0.79, blue: 0.27) : .white)
             VStack(alignment: .leading, spacing: 1) {
-                Text(news.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if !news.message.isEmpty { Text(news.message).font(.caption).opacity(0.85).lineLimit(2) }
+                Text(news.title).font(.old(16, .bold)).lineLimit(1)
+                if !news.message.isEmpty { Text(news.message).font(.old(13)).opacity(0.85).lineLimit(2) }
             }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 18).padding(.vertical, 10)
-        .background(.black.opacity(0.75), in: .capsule)
-        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1))
+        .glass(radius: 14)
         .frame(maxWidth: 420)
     }
 }
@@ -1165,11 +1164,11 @@ private struct SpeedText: View {
     var body: some View {
         HStack(spacing: 4) {
             Text("\(model.fps) FPS")
-                .font(.caption2.monospacedDigit().weight(.bold))
+                .font(.old(12, .bold).monospacedDigit())
                 .foregroundStyle(model.fps >= 30 ? .green : .yellow)
             if showsFrameTime, model.frameTimeP95 > 0 {
                 Text("(\(String(format: "%.1f", model.frameTimeP95))ms)")
-                    .font(.caption2.monospacedDigit())
+                    .font(.old(12).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
         }
@@ -1296,7 +1295,7 @@ struct RunView: View {
                     if !model.closing && !model.hasPicture && model.running && model.movie == nil {
                         VStack(spacing: 12) {
                             ProgressView().tint(.white)
-                            Text("Starting \(app.title)…").foregroundStyle(.white.opacity(0.8)).font(.callout)
+                            Text("Starting \(app.title)…").foregroundStyle(.white.opacity(0.8)).font(.old(16))
                         }
                     }
                     // A video the game plays (logo, intro, loading movie), over the game picture.
@@ -1312,10 +1311,10 @@ struct RunView: View {
                     if model.closing {
                         VStack(spacing: 12) {
                             ProgressView().tint(.white)
-                            Text("Saving \(app.title)…").foregroundStyle(.white).font(.callout)
+                            Text("Saving \(app.title)…").foregroundStyle(.white).font(.old(16, .bold))
                             if isSlowToClose {
                                 Button("Close now") { model.closeNow() }
-                                    .buttonStyle(.bordered).tint(.white)
+                                    .glassButton(height: 40)
                                     .accessibilityHint("Ends the game without waiting for it any longer")
                                     .accessibilityIdentifier("player-close-now")
                             }
@@ -1327,7 +1326,7 @@ struct RunView: View {
                         }
                         .onDisappear { isSlowToClose = false }
                         .padding(20)
-                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+                        .glass(radius: 14)
                     }
                     if let phone { EarlyScreenGrid(pixelsPerPoint: phone.pixelsPerPoint) }
                 }
@@ -1479,8 +1478,8 @@ struct RunView: View {
                     FloatingTool("Speed", value: GameSpeed.spoken(model.slowedSpeed ?? model.speed.now), tool: GameSpeed.tool, usual: GameSpeed.usualPlace,
                                  bundleID: app.info.bundleIdentifier, screen: geo.size, button: $model.speed.button) {
                         VStack(spacing: 0) {
-                            Text(GameSpeed.title(model.speed.chosen)).font(.title3.weight(.bold))
-                            if let slowed = model.slowedSpeed { Text(GameSpeed.title(slowed)).font(.caption2.weight(.semibold)) }
+                            Text(GameSpeed.title(model.speed.chosen)).font(.old(fixed: 19, .bold))
+                            if let slowed = model.slowedSpeed { Text(GameSpeed.title(slowed)).font(.old(12, .bold)) }
                         }
                     }
                 }
@@ -1494,7 +1493,7 @@ struct RunView: View {
                 if model.numbers.hunt.isUnderway {
                     FloatingTool("Change a number", value: "", tool: NumberHunt.tool, usual: NumberHunt.usualPlace,
                                  bundleID: app.info.bundleIdentifier, screen: geo.size, button: $numberButton, opens: { model.openNumbers() }) {
-                        Text(verbatim: "123").font(.headline.weight(.bold)).minimumScaleFactor(0.7).lineLimit(1)
+                        Text(verbatim: "123").font(.old(fixed: 17, .bold)).minimumScaleFactor(0.7).lineLimit(1)
                     }
                 }
             }
@@ -1514,7 +1513,7 @@ struct RunView: View {
         overlay.minimize()
     }
 
-    // MARK: - Floating Glassmorphic In-Game HUD Pill
+    // MARK: - The controls over the game
 
     private var virtualScreenControls: some View {
         let _ = virtualTick
@@ -1522,13 +1521,13 @@ struct RunView: View {
         return Group {
             Toggle(isOn: Binding(get: { GuestScreenSettings.virtualScreen(bundleID: bundleID) },
                                  set: { GuestScreenSettings.setVirtualScreen($0, bundleID: bundleID); virtualTick += 1 })) {
-                Text("Fill the screen: taller game screen shaped like this iPhone (next launch)").font(.caption)
+                Text("Fill the screen: taller game screen shaped like this iPhone (next launch)").font(.old(13))
             }
             .accessibilityIdentifier("player-virtual-screen")
             if GuestScreenSettings.virtualScreen(bundleID: bundleID) {
                 Toggle(isOn: Binding(get: { GuestScreenSettings.safeArea(bundleID: bundleID) },
                                      set: { GuestScreenSettings.setSafeArea($0, bundleID: bundleID); virtualTick += 1 })) {
-                    Text("Keep the game's UI out of the notch and home bar (approximate)").font(.caption)
+                    Text("Keep the game's UI out of the notch and home bar (approximate)").font(.old(13))
                 }
                 .accessibilityIdentifier("player-safe-area")
                 Picker("Result", selection: Binding(get: { GuestScreenSettings.record(bundleID: bundleID) },
@@ -1538,7 +1537,7 @@ struct RunView: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("player-virtual-screen-record")
                 Text("Mark a game Broken and it goes back to the normal screen.")
-                    .font(.caption2).foregroundStyle(Self.noteInk)
+                    .font(.old(12)).foregroundStyle(Self.noteInk)
             }
         }
     }
@@ -1560,14 +1559,14 @@ struct RunView: View {
                 overlay.minimize()
                 model.openNumbers()
             } label: {
-                Label("Change a number: coins, lives\u{2026}", systemImage: "textformat.123").font(.caption.weight(.medium)).frame(maxWidth: .infinity)
+                Label("Change a number: coins, lives\u{2026}", systemImage: "textformat.123")
             }
-            .buttonStyle(.bordered).controlSize(.small)
+            .glassButton(isWide: true)
             .disabled(!model.running || model.closing)
             .accessibilityIdentifier("player-numbers")
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Speed").font(.caption.weight(.semibold))
+                Text("Speed").font(.old(13, .bold))
                 Picker("Speed", selection: Binding { model.speed.chosen } set: { model.speed.choose($0) }) {
                     ForEach(GameSpeed.choices, id: \.self) { Text(GameSpeed.title($0)).accessibilityLabel(GameSpeed.spoken($0)).tag($0) }
                 }
@@ -1580,7 +1579,7 @@ struct RunView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Helping finger").font(.caption.weight(.semibold))
+                Text("Helping finger").font(.old(13, .bold))
                 Picker("Helping finger", selection: Binding { model.finger.mode } set: { mode in
                     var finger = model.finger
                     finger.mode = mode
@@ -1593,7 +1592,7 @@ struct RunView: View {
                 .accessibilityIdentifier("player-finger")
                 if model.finger.hasButton {
                     Button("Choose another spot", systemImage: "scope", action: chooseSpot)
-                        .font(.caption).buttonStyle(.bordered).controlSize(.small)
+                        .glassButton()
                         .accessibilityIdentifier("player-finger-again")
                 } else {
                     note("Holds one spot of the game for you, or taps it ten times a second.")
@@ -1604,17 +1603,16 @@ struct RunView: View {
         }
     }
 
-    /// Not .secondary: on this glass that takes the colors of the game behind it, down to not being there at all.
     private static let noteInk = Color.white.opacity(0.85)
     private func note(_ text: String) -> some View {
-        Text(text).font(.caption2).foregroundStyle(Self.noteInk).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(.old(12)).foregroundStyle(Self.noteInk).fixedSize(horizontal: false, vertical: true)
     }
 
     private var controllerControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: $model.controllerLayout.enabled) {
                 Text("On-screen controller")
-                    .font(.caption)
+                    .font(.old(13))
             }
             .accessibilityIdentifier("player-virtual-controller")
 
@@ -1636,10 +1634,8 @@ struct RunView: View {
                 } label: {
                     Label(editingControllerTargets ? "Finish Editing Targets" : "Adjust Button Targets on Screen",
                           systemImage: "hand.draw")
-                        .font(.caption)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .glassButton()
                 .accessibilityIdentifier("player-virtual-controller-targets")
             }
         }
@@ -1649,16 +1645,16 @@ struct RunView: View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: Binding(get: { !softwareRenderer }, set: { softwareRenderer = !$0 })) {
                 Text("GPU rendering for this game (next launch)")
-                    .font(.caption)
+                    .font(.old(13))
             }
             .accessibilityIdentifier("player-gpu-rendering")
 
             Toggle(isOn: $allowInternet) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Allow internet for this game (next launch)")
-                        .font(.caption)
+                        .font(.old(13))
                     Text("Lets it reach its own servers, e.g. to download levels.")
-                        .font(.caption2).foregroundStyle(Self.noteInk)
+                        .font(.old(12)).foregroundStyle(Self.noteInk)
                 }
             }
             .accessibilityIdentifier("player-allow-internet")
@@ -1666,9 +1662,9 @@ struct RunView: View {
             Toggle(isOn: $unlockFrameRate) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Unlock frame rate (experimental, next launch)")
-                        .font(.caption)
+                        .font(.old(13))
                     Text("Runs games capped at 30 fps at 60. A game that counts frames instead of time may run too fast.")
-                        .font(.caption2).foregroundStyle(Self.noteInk)
+                        .font(.old(12)).foregroundStyle(Self.noteInk)
                 }
             }
             .accessibilityIdentifier("player-unlock-frame-rate")
@@ -1682,9 +1678,9 @@ struct RunView: View {
             Toggle(isOn: $higherResolution) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Higher resolution (next launch)")
-                        .font(.caption)
+                        .font(.old(13))
                     Text("Draws the game's 3D at up to 3x the pixels. Needs GPU rendering.")
-                        .font(.caption2).foregroundStyle(Self.noteInk)
+                        .font(.old(12)).foregroundStyle(Self.noteInk)
                 }
             }
             .accessibilityIdentifier("player-higher-resolution")
@@ -1725,7 +1721,7 @@ struct RunView: View {
             }
             if effectiveScaleMode.extendsBars {
                 Text("The bars show a blurred, dimmed copy of the frame.")
-                    .font(.caption2).foregroundStyle(Self.noteInk)
+                    .font(.old(12)).foregroundStyle(Self.noteInk)
             }
 
             Picker("Interpolation", selection: $filterSetting) {
@@ -1742,7 +1738,7 @@ struct RunView: View {
     @ViewBuilder private var soundLevels: some View {
         if model.mixesItsSound {
             Text("This game mixes its sound by itself, so its music and effects can't be set apart.")
-                .font(.caption2).foregroundStyle(Self.noteInk)
+                .font(.old(12)).foregroundStyle(Self.noteInk)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             VStack(spacing: 2) {
@@ -1750,7 +1746,7 @@ struct RunView: View {
                 level("burst", "Effects", Binding { model.effectLevel } set: { model.setEffectLevel($0) })
                 if model.otherMusicPlays {
                     Text("You're listening to something else, so the game's own music is silent.")
-                        .font(.caption2).foregroundStyle(Self.noteInk)
+                        .font(.old(12)).foregroundStyle(Self.noteInk)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -1761,7 +1757,7 @@ struct RunView: View {
     private func level(_ symbol: String, _ name: String, _ value: Binding<Double>) -> some View {
         HStack(spacing: 12) {
             Image(systemName: symbol).frame(width: 44).accessibilityHidden(true)
-            Text(name).font(.caption).frame(width: 48, alignment: .leading).accessibilityHidden(true)
+            Text(name).font(.old(13)).frame(width: 48, alignment: .leading).accessibilityHidden(true)
             Slider(value: value, in: 0...1)
                 .accessibilityLabel(name)
                 .accessibilityIdentifier("player-level-\(name.lowercased())")
@@ -1782,10 +1778,11 @@ struct RunView: View {
                     // Header Bar with Title, FPS & Frame Time, Collapse Button
                     HStack(spacing: 8) {
                         Image(systemName: "gamecontroller.fill")
-                            .foregroundStyle(.tint)
-                        Text(app.title)
-                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
+                        Text(app.title)
+                            .font(.old(16, .bold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.6), radius: 0, x: 0, y: -1)
                             .lineLimit(1)
 
                         Spacer(minLength: 8)
@@ -1822,11 +1819,8 @@ struct RunView: View {
                         } label: {
                             Label(model.activity.userPaused ? "Resume" : "Pause",
                                   systemImage: model.activity.userPaused ? "play.fill" : "pause.fill")
-                                .font(.caption.weight(.medium))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(model.activity.userPaused ? .green : .orange)
-                        .controlSize(.small)
+                        .glassButton(model.activity.userPaused ? .go : .stop)
                         .disabled(!model.running || model.closing)
                         .accessibilityIdentifier("player-pause")
 
@@ -1835,10 +1829,8 @@ struct RunView: View {
                                 model.pressBackButton()
                             } label: {
                                 Label("Back", systemImage: "arrow.uturn.backward")
-                                    .font(.caption.weight(.medium))
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .glassButton()
                             .disabled(!model.running || model.closing)
                             .accessibilityIdentifier("player-android-back")
                         }
@@ -1856,20 +1848,17 @@ struct RunView: View {
                         } label: {
                             Label("Turn the picture", systemImage: effectiveOrientation.landscape ? "rectangle.landscape.rotate" : "rectangle.portrait.rotate")
                                 .labelStyle(.iconOnly)
-                                .font(.caption.weight(.semibold))
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .glassButton()
                         .accessibilityValue(effectiveOrientation.landscape ? "Landscape" : "Portrait")
                         .accessibilityIdentifier("player-turn")
 
                         Spacer()
 
                         Button { noPhoto = !model.openPhoto() } label: {
-                            Label("Photo mode", systemImage: "camera.fill").labelStyle(.iconOnly).font(.caption.weight(.semibold))
+                            Label("Photo mode", systemImage: "camera.fill").labelStyle(.iconOnly)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .glassButton()
                         .disabled(!model.running || model.closing)
                         .accessibilityIdentifier("player-photo")
 
@@ -1879,11 +1868,8 @@ struct RunView: View {
                         } label: {
                             Label("Save, Stop & Inspect Files", systemImage: "folder.fill")
                                 .labelStyle(.iconOnly)
-                                .font(.caption.weight(.semibold))
                         }
-                        .buttonStyle(.bordered)
-                        .tint(.blue)
-                        .controlSize(.small)
+                        .glassButton()
                         .disabled(model.closing)
                         .accessibilityLabel("Save, Stop & Inspect Files")
                         .accessibilityIdentifier("player-inspect")
@@ -1943,12 +1929,8 @@ struct RunView: View {
                 }
                 .padding(14)
                 .frame(maxWidth: 360)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(.white.opacity(0.2), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.4), radius: 12, x: 0, y: 6)
+                .toggleStyle(GlossSwitchStyle())
+                .glass()
                 .transition(PlayerControlsTransition())
             } else {
                 // Minimized HUD Pill Handle
@@ -1960,14 +1942,14 @@ struct RunView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.caption.weight(.bold))
+                            .font(.old(13, .bold))
                             .foregroundStyle(.white)
 
                         SpeedText(model: model)
 
                         if model.speed.now != 1 {
                             Text(GameSpeed.title(model.speed.now))
-                                .font(.caption2.weight(.bold))
+                                .font(.old(12, .bold))
                                 .foregroundStyle(.yellow)
                         }
 
@@ -1982,11 +1964,7 @@ struct RunView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(
-                        Capsule().stroke(.white.opacity(0.25), lineWidth: 1)
-                    )
-                    .shadow(color: .black.opacity(0.3), radius: 6, x: 0, y: 3)
+                    .glass(radius: 15)
                 }
                 .buttonStyle(.plain)
                 .fixedSize()

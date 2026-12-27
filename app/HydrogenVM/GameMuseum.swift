@@ -6,9 +6,17 @@ struct Exhibit: Identifiable, Hashable, Sendable {
     /// One file that holds it, and where in the file for a figure on a sheet.
     struct Place: Hashable, Sendable {
         var path: String
+        /// Which part of the file it is, in the engine's words. nil: all of it.
+        var part: String?
         var figure: Figure?
         var bytes: Int
-        var fileKind: String { (path as NSString).pathExtension.lowercased() }
+        /// "png", "mp3", when the file's name doesn't say it. "texture": bare pixels.
+        var type: String?
+        /// It can be looked at, but not changed.
+        var isFixed = false
+        var fileKind: String { type ?? (path as NSString).pathExtension.lowercased() }
+        /// All of what a figure lies on.
+        var sheet: Place { var sheet = self; sheet.figure = nil; return sheet }
     }
 
     let kind: Kind
@@ -18,76 +26,178 @@ struct Exhibit: Identifiable, Hashable, Sendable {
     /// In pixels, when the start of the file says so.
     var width: Int?, height: Int?
     var seconds: Double?
+    /// Letters and digits: whoever mixes pictures up leaves them, or nothing can be read any more.
+    var isWriting = false
 
     var best: Place { places[0] }
-    var id: String { "\(kind.rawValue)/\(best.path)" + (best.figure.map { "#\($0.name)/\($0.x)/\($0.y)" } ?? "") }
+    var id: String { "\(kind.rawValue)/\(best.path)" + (best.part.map { "|" + $0 } ?? "") + (best.figure.map { "#\($0.name)/\($0.x)/\($0.y)" } ?? "") }
+    /// Whether anything of it can be changed.
+    var canChange: Bool { places.contains { !$0.isFixed } }
+}
+
+/// What the engine finds inside files whose names don't say what they are: a Unity game's, archives, sound banks and so on
+/// (runtime/museum/Museum.hpp). The app's own is `Finder.engine`; the tests bring theirs.
+struct Finder: Sendable {
+    struct Find: Sendable {
+        enum Kind: Sendable { case picture, sound, list }
+        var kind: Kind
+        var file: String
+        /// Which part of the file. Empty: all of it.
+        var part = ""
+        /// Its makers' name for it, or empty.
+        var name = "", type = ""
+        var bytes = 0, width = 0, height = 0
+        var seconds = 0.0
+        var isFixed = false
+        var figures: [Figure] = []
+        /// A file in an archive, whose name says where it is in there.
+        var isEntry: Bool { part.dropFirst().first == "z" }
+    }
+    /// Looks into files below a folder. `unread`: sounds that are there in a packing that nobody here can read.
+    var look: @Sendable (_ folder: URL, _ files: [String]) -> (finds: [Find], unread: Int)
+    /// A part as a file of its own. nil also for one that is longer than `most`.
+    var file: @Sendable (_ file: URL, _ part: String, _ most: Int) -> Data?
+    static let none = Finder(look: { _, _ in ([], 0) }, file: { _, _, _ in nil })
 }
 
 /// A game's pictures, figures, sounds and songs, found in its folder.
 struct GameMuseum: Sendable {
     var exhibits: [Exhibit.Kind: [Exhibit]] = [:]
-    /// Made with Unity, which packs pictures and sounds into files that can't be opened here.
-    var isUnity = false
+    /// Sounds that are there, but packed in a way that can't be read here.
+    var unread = 0
 
     func all(_ kind: Exhibit.Kind) -> [Exhibit] { exhibits[kind] ?? [] }
     var isEmpty: Bool { exhibits.values.allSatisfy(\.isEmpty) }
-    var hasPictures: Bool { !all(.picture).isEmpty || !all(.figure).isEmpty }
+    /// Any that can be changed.
+    var hasPictures: Bool { [Exhibit.Kind.picture, .figure].contains { all($0).contains(where: \.canChange) } }
+
+    var hasSounds: Bool { [Exhibit.Kind.sound, .song].contains { all($0).contains(where: \.canChange) } }
+
+    /// Figures, and pictures that are no sheets of figures. Letters are left alone.
+    var picturesToMix: [Exhibit] {
+        let figures = all(.figure).filter { !$0.isWriting }, sheets = Set(all(.figure).flatMap { $0.places.map(\.sheet) })
+        return figures + all(.picture).filter { one in !one.isWriting && !one.places.contains { sheets.contains($0) } }
+    }
 
     /// A few to show what a remix does: large ones, each from another file as long as there are enough, figures first.
     func samples(_ count: Int) -> [Exhibit] {
         func area(_ one: Exhibit) -> Int { (one.width ?? 0) * (one.height ?? 0) }
         // Larger than this it is a background or a whole sheet.
-        let all = [Exhibit.Kind.figure, .picture].flatMap { self.all($0).filter { (24...700).contains(min($0.width ?? 0, $0.height ?? 0)) }.sorted { (area($0), $1.id) > (area($1), $0.id) } }
-        var files: Set<String> = [], first: [Exhibit] = [], rest: [Exhibit] = []
-        for one in all { if files.insert(one.best.path).inserted { first.append(one) } else { rest.append(one) } }
+        let all = [Exhibit.Kind.figure, .picture].flatMap { self.all($0).filter { $0.canChange && (24...700).contains(min($0.width ?? 0, $0.height ?? 0)) }.sorted { (area($0), $1.id) > (area($1), $0.id) } }
+        var files: Set<Exhibit.Place> = [], first: [Exhibit] = [], rest: [Exhibit] = []
+        for one in all { if files.insert(one.best.sheet).inserted { first.append(one) } else { rest.append(one) } }
         return Array((first + rest).prefix(count))
     }
 
-    static let pictureKinds: Set<String> = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "pvr", "ccz", "gz", "pkm"]
+    static let pictureKinds: Set<String> = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "pvr", "ccz", "gz", "pkm", "ktx", "dds", "tga"]
     static let soundKinds: Set<String> = ["wav", "caf", "aif", "aiff", "mp3", "m4a", "aac", "ogg"]
     /// From this many seconds a sound counts as a song.
     static let songSeconds = 20.0
+    /// What is read of all lists in bytes, and figures that are taken from them. No such game has this many.
+    static let mostListed = 256 << 20, mostFigures = 100_000
 
-    static func look(in bundle: URL) -> GameMuseum {
+    /// Texts and programs, in which nobody has to look for pictures.
+    private static let otherKinds: Set<String> = ["plist", "json", "xml", "atlas", "txt", "strings", "nib", "html", "css", "js", "fnt", "ttf", "otf", "mp4", "m4v", "mov", "dex", "so", "dylib"]
+
+    /// A picture that figures may lie on. `path`: also that of a file in an archive, as if the archive were a folder.
+    private typealias Sheet = (place: Exhibit.Place, path: String)
+
+    /// `finder` looks into the files that are something else, or nothing that its name would tell.
+    static func look(in bundle: URL, with finder: Finder = .none) -> GameMuseum {
         var museum = GameMuseum()
-        var files: [(path: String, bytes: Int)] = [], lists: [String] = []
+        var files: [(path: String, bytes: Int)] = [], lists: [(path: String, bytes: Int)] = [], others: [String] = [], letters: Set<String> = []
         FolderWalk.files(below: bundle, skipping: { ["_CodeSignature", "SC_Info", "META-INF"].contains($0) || ($0 as NSString).lastPathComponent.hasPrefix("._") }) { path, attributes in
             let kind = (path as NSString).pathExtension.lowercased(), bytes = (attributes[.size] as? NSNumber)?.intValue ?? 0
-            let name = (path as NSString).lastPathComponent
-            if name == "mainData" || name == "globalgamemanagers" || name == "data.unity3d" { museum.isUnity = true }
             if pictureKinds.contains(kind) || soundKinds.contains(kind) { files.append((path, bytes)) }
-            else if SpriteSheet.kinds.contains(kind), bytes < 4 << 20 { lists.append(path) }
+            else if SpriteSheet.kinds.contains(kind), bytes < 4 << 20 { lists.append((path, bytes)) }
+            else if kind == "fnt" { letters.insert(stem(path)) }
+            else if bytes >= 64, !otherKinds.contains(kind) { others.append(path) }
         }
         var pictures = Groups(), figures = Groups(), sounds = Groups(), songs = Groups()
-        var sheets: [String: (path: String, bytes: Int)] = [:]   // each picture by its path in lower case
+        var sheets: [String: Sheet] = [:]   // each picture by its path in lower case
+        func isWriting(_ path: String) -> Bool {
+            let name = (path as NSString).lastPathComponent.lowercased()
+            return letters.contains(stem(path)) || ["font", "glyph", "letters", "digits", "alphabet"].contains { name.contains($0) }
+        }
+        func add(_ sound: Exhibit.Place, name: Name, seconds: Double) {
+            if seconds >= songSeconds { songs.add(sound, name, seconds: seconds) } else { sounds.add(sound, name, seconds: seconds) }
+        }
         for file in files {
             let kind = (file.path as NSString).pathExtension.lowercased()
-            let start = Self.start(of: bundle.appendingPathComponent(file.path))
+            let start = Self.start(of: bundle.appendingPathComponent(file.path)), place = Exhibit.Place(path: file.path, bytes: file.bytes)
             if pictureKinds.contains(kind) {
-                guard let size = PictureHead.read(start) else { continue }
-                sheets[file.path.lowercased()] = file
+                guard let size = PictureHead.read(start, kind: kind) else { others.append(file.path); continue }
+                sheets[file.path.lowercased()] = (place, file.path)
                 // Lines and dots that a game stretches are nothing to look at.
                 if let width = size.width, let height = size.height, min(width, height) < 8 { continue }
-                pictures.add(.init(path: file.path, bytes: file.bytes), width: size.width, height: size.height)
+                pictures.add(place, .file(file.path), width: size.width, height: size.height, isWriting: isWriting(file.path))
             } else {
-                guard let seconds = SoundHead.seconds(start, bytes: file.bytes, kind: kind) else { continue }
-                if seconds >= songSeconds { songs.add(.init(path: file.path, bytes: file.bytes), seconds: seconds) }
-                else { sounds.add(.init(path: file.path, bytes: file.bytes), seconds: seconds) }
+                guard let seconds = SoundHead.seconds(start, bytes: file.bytes, kind: kind) else { others.append(file.path); continue }
+                add(place, name: .file(file.path), seconds: seconds)
             }
         }
+        // Lists: some lie in the game's folder, others in its archives. A list says which figures lie on a picture beside it.
+        // They are read one after the other at the end, when all the pictures are known.
+        var texts: [(path: String, kind: String, file: String, part: String, bytes: Int)] = []
+        func text(_ file: String) -> Data? { try? Data(contentsOf: bundle.appendingPathComponent(file), options: .mappedIfSafe) }
         for list in lists {
-            guard let data = try? Data(contentsOf: bundle.appendingPathComponent(list), options: .mappedIfSafe) else { continue }
-            for sheet in SpriteSheet.read(data, kind: (list as NSString).pathExtension.lowercased()) {
-                guard let picture = Self.picture(of: sheet, list: list, among: sheets) else { continue }
-                for figure in sheet.figures where min(figure.width, figure.height) >= 4 {
-                    let turned = figure.turn != .none
-                    figures.add(.init(path: picture.path, figure: figure, bytes: picture.bytes),
-                                width: turned ? figure.height : figure.width, height: turned ? figure.width : figure.height)
+            let kind = (list.path as NSString).pathExtension.lowercased()
+            let isOther = kind == "dat" && autoreleasepool { text(list.path).map { SpriteSheet.read($0, kind: kind).isEmpty } ?? true }
+            if isOther { others.append(list.path) } else { texts.append((list.path, kind, list.path, "", list.bytes)) }
+        }
+        let inside = finder.look(bundle, others.sorted())
+        museum.unread = inside.unread
+        // Without a name of their own they are counted: "Level data 1", "Level data 2".
+        var nameless: [String: Int] = [:], counted: [String: Int] = [:]
+        func group(_ find: Finder.Find) -> String { (find.kind == .picture ? "p" : find.seconds >= songSeconds ? "m" : "s") + find.file }
+        for find in inside.finds where find.name.isEmpty && find.kind != .list { nameless[group(find), default: 0] += 1 }
+        for find in inside.finds {
+            let logical = find.isEntry ? find.file + "/" + find.name : nil
+            if find.kind == .list {
+                if let logical { texts.append((logical, find.type, find.file, find.part, find.bytes)) }
+                continue
+            }
+            let place = Exhibit.Place(path: find.file, part: find.part.isEmpty ? nil : find.part, bytes: find.bytes, type: find.type.isEmpty ? nil : find.type, isFixed: find.isFixed)
+            var name = Name.part(find.name)
+            if let logical { name = .file(logical) } else if find.name.isEmpty {
+                let number = counted[group(find), default: 0] + 1
+                counted[group(find)] = number
+                let file = (find.file as NSString).deletingPathExtension
+                name = nameless[group(find)] == 1 ? .part(file) : .numbered(file, number)
+            }
+            if find.kind == .sound { add(place, name: name, seconds: find.seconds); continue }
+            if let logical { sheets[logical.lowercased()] = (place, logical) }
+            if min(find.width, find.height) >= 8 {
+                pictures.add(place, name, width: find.width, height: find.height, isWriting: isWriting(logical ?? find.name))
+            }
+            let isLetters = isWriting(logical ?? find.name)
+            for figure in find.figures { figures.add(place, figure, name, isWriting: isLetters || isWriting(figure.name)) }
+        }
+        // A damaged archive can say that a few bytes are thousands of lists. Each counts with the size that it says it has,
+        // whether it can be read or not, and isn't unpacked beyond that.
+        var bytes = 0, count = 0
+        for list in texts where count < mostFigures && list.bytes <= mostListed - bytes {
+            bytes += list.bytes
+            autoreleasepool {
+                guard let data = list.part.isEmpty ? text(list.file) : finder.file(bundle.appendingPathComponent(list.file), list.part, list.bytes) else { return }
+                for sheet in SpriteSheet.read(data, kind: list.kind) {
+                    guard let picture = Self.picture(of: sheet, list: list.path, among: sheets) else { continue }
+                    let isLetters = isWriting(picture.path)
+                    let some = sheet.figures.prefix(mostFigures - count)
+                    count += some.count
+                    for figure in some { figures.add(picture.place, figure, .file(picture.path), isWriting: isLetters || isWriting(figure.name)) }
                 }
             }
         }
         museum.exhibits = [.picture: pictures.exhibits(.picture), .figure: figures.exhibits(.figure), .sound: sounds.exhibits(.sound), .song: songs.exhibits(.song)]
         return museum
+    }
+
+    /// Without what says which kind of file it is, in lower case.
+    private static func stem(_ path: String) -> String {
+        var path = path.lowercased()
+        repeat { path = (path as NSString).deletingPathExtension } while pictureKinds.contains((path as NSString).pathExtension)
+        return path
     }
 
     private static func start(of file: URL) -> Data {
@@ -98,9 +208,9 @@ struct GameMuseum: Sendable {
 
     /// The file that a list belongs to: the one it names, else the one with the list's own name. A list may name the .png
     /// that the game's makers turned into a .pvr later, or write its name in other letters than the file has.
-    private static func picture(of sheet: SpriteSheet, list: String, among pictures: [String: (path: String, bytes: Int)]) -> (path: String, bytes: Int)? {
+    private static func picture(of sheet: SpriteSheet, list: String, among pictures: [String: Sheet]) -> Sheet? {
         let folder = (list as NSString).deletingLastPathComponent
-        func found(_ name: String) -> (path: String, bytes: Int)? {
+        func found(_ name: String) -> Sheet? {
             pictures[(folder.isEmpty ? name : folder + "/" + name).lowercased()]
         }
         func stem(_ name: String) -> String {
@@ -111,21 +221,44 @@ struct GameMuseum: Sendable {
         let own = ((list as NSString).lastPathComponent as NSString).deletingPathExtension
         for name in [sheet.picture, sheet.picture.map { ($0 as NSString).lastPathComponent }].compactMap({ $0 }) { if let file = found(name) { return file } }
         for stem in [own, sheet.picture.map { stem(($0 as NSString).lastPathComponent) }].compactMap({ $0 }) {
-            for kind in ["png", "pvr", "pvr.ccz", "pvr.gz", "jpg", "webp", "pkm", "gif"] { if let file = found(stem + "." + kind) { return file } }
+            for kind in ["png", "pvr", "pvr.ccz", "pvr.gz", "jpg", "webp", "pkm", "ktx", "dds", "tga", "gif"] { if let file = found(stem + "." + kind) { return file } }
         }
         return nil
     }
 
     // MARK: The same thing in several files
 
+    /// What something is called: by its file, which may be one of several for the same thing; by its makers, somewhere in a
+    /// file; or by its number there.
+    private enum Name { case file(String), part(String), numbered(String, Int) }
+
     private struct Groups {
         private var byKey: [String: Exhibit] = [:]
 
-        mutating func add(_ place: Exhibit.Place, width: Int? = nil, height: Int? = nil, seconds: Double? = nil) {
-            let name = place.figure?.name ?? (place.path as NSString).lastPathComponent
-            let key = GameMuseum.key(place.path) + "#" + (place.figure.map { GameMuseum.key($0.name) } ?? "")
+        /// A figure on a sheet.
+        mutating func add(_ sheet: Exhibit.Place, _ figure: Figure, _ name: Name, isWriting: Bool = false) {
+            guard min(figure.width, figure.height) >= 4 else { return }
+            var place = sheet
+            place.figure = figure
+            let turned = figure.turn != .none
+            let key = if case .file(let path) = name { GameMuseum.key(path) + "#" + GameMuseum.key(figure.name) }
+                      // In a part of a file two figures can have one name.
+                      else { "\(sheet.path)|\(sheet.part ?? "")#\(figure.name)/\(figure.x)/\(figure.y)" }
+            add(place, key: key, title: GameMuseum.title(figure.name), width: turned ? figure.height : figure.width, height: turned ? figure.width : figure.height, isWriting: isWriting)
+        }
+        mutating func add(_ place: Exhibit.Place, _ name: Name, width: Int? = nil, height: Int? = nil, seconds: Double? = nil, isWriting: Bool = false) {
+            // Two parts of a file are two things, whatever they are called.
+            let part = "\(place.path)|\(place.part ?? "")"
+            let (key, title) = switch name {
+            case .file(let path): (GameMuseum.key(path), GameMuseum.title(path))
+            case .part(let name): (part, GameMuseum.title(name))
+            case .numbered(let file, let number): (part, GameMuseum.title(file) + " \(number)")
+            }
+            add(place, key: key, title: title, width: width, height: height, seconds: seconds, isWriting: isWriting)
+        }
+        private mutating func add(_ place: Exhibit.Place, key: String, title: String, width: Int?, height: Int?, seconds: Double? = nil, isWriting: Bool) {
             guard var old = byKey[key] else {
-                byKey[key] = Exhibit(kind: .picture, title: GameMuseum.title(name), places: [place], width: width, height: height, seconds: seconds)
+                byKey[key] = Exhibit(kind: .picture, title: title, places: [place], width: width, height: height, seconds: seconds, isWriting: isWriting)
                 return
             }
             // The larger one is the one to look at. Which comes first in the folder is chance.
@@ -133,10 +266,12 @@ struct GameMuseum: Sendable {
             let isBetter = (area, place.bytes, old.best.path) > (oldArea, old.best.bytes, place.path)
             old.places.insert(place, at: isBetter ? 0 : old.places.count)
             if isBetter { (old.width, old.height, old.seconds) = (width, height, seconds) }
+            // Whoever changes it changes all of its places, and letters are left alone even when they are in one language's only.
+            old.isWriting = old.isWriting || isWriting
             byKey[key] = old
         }
         func exhibits(_ kind: Exhibit.Kind) -> [Exhibit] {
-            byKey.values.map { Exhibit(kind: kind, title: $0.title, places: $0.places, width: $0.width, height: $0.height, seconds: $0.seconds) }
+            byKey.values.map { Exhibit(kind: kind, title: $0.title, places: $0.places, width: $0.width, height: $0.height, seconds: $0.seconds, isWriting: $0.isWriting) }
                 .sorted { ($0.title.lowercased(), $0.id).0 == ($1.title.lowercased(), $1.id).0 ? $0.id < $1.id : $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
     }
@@ -190,15 +325,26 @@ struct GameMuseum: Sendable {
     }
 }
 
+#if !canImport(ObjectiveC)
+private func autoreleasepool<Made>(_ work: () -> Made) -> Made { work() }   // the tests also run on Linux
+#endif
+
 /// What the first bytes of a picture say. nil: it is none, or the game has made it unreadable for others.
 enum PictureHead {
     /// No picture has more pixels a side. A file can say anything, and two such numbers are multiplied later.
     static let longest = 16_384
 
-    static func read(_ data: Data) -> (width: Int?, height: Int?)? {
-        guard let size = said(data) else { return nil }
+    /// `kind`: the file's extension. A .tga has no mark of its own.
+    static func read(_ data: Data, kind: String = "") -> (width: Int?, height: Int?)? {
+        guard let size = said(data) ?? (kind == "tga" ? targa(data) : nil) else { return nil }
         for side in [size.width, size.height].compactMap({ $0 }) where !(1...longest).contains(side) { return nil }
         return size
+    }
+
+    private static func targa(_ data: Data) -> (width: Int?, height: Int?)? {
+        let bytes = [UInt8](data.prefix(18))
+        guard bytes.count == 18, bytes[1] == 0, [2, 3, 10, 11].contains(bytes[2]), [8, 16, 24, 32].contains(bytes[16]) else { return nil }
+        return (Int(bytes[12]) | Int(bytes[13]) << 8, Int(bytes[14]) | Int(bytes[15]) << 8)
     }
 
     private static func said(_ data: Data) -> (width: Int?, height: Int?)? {
@@ -214,6 +360,8 @@ enum PictureHead {
         }
         if bytes.count >= 52, starts("PVR!", at: 44) { return (le(8), le(4)) }
         if bytes.count >= 52, starts("PVR"), bytes[3] == 3 { return (le(28), le(24)) }
+        if bytes.count >= 48, bytes[0] == 0xAB, starts("KTX 11", at: 1) { return (le(36), le(40)) }
+        if starts("DDS ") { return (le(16), le(12)) }
         if starts("PKM ") { return (be(12, 2), be(14, 2)) }
         if starts("GIF8") { return (Int(bytes[6]) | Int(bytes[7]) << 8, Int(bytes[8]) | Int(bytes[9]) << 8) }
         if (bytes[0] == 0xFF && bytes[1] == 0xD8) || starts("BM") || (starts("RIFF") && starts("WEBP", at: 8)) || starts("CCZ!") || (bytes[0] == 0x1F && bytes[1] == 0x8B) { return (nil, nil) }
@@ -223,6 +371,15 @@ enum PictureHead {
 
 /// How long a sound is, from its first bytes; for packed ones a guess from the size. nil: it is none.
 enum SoundHead {
+    /// By what it begins with, not by its name.
+    static func kind(_ data: Data) -> String? {
+        let bytes = [UInt8](data.prefix(12))
+        func starts(_ text: String, at: Int = 0) -> Bool { bytes.dropFirst(at).starts(with: Array(text.utf8)) }
+        for (mark, kind) in ["RIFF": "wav", "caff": "caf", "FORM": "aif", "OggS": "ogg", "ID3": "mp3"] where starts(mark) { return kind }
+        if starts("ftyp", at: 4) { return "m4a" }
+        return bytes.count > 1 && bytes[0] == 0xFF && bytes[1] & 0xE6 == 0xE2 ? "mp3" : nil
+    }
+
     static func seconds(_ data: Data, bytes total: Int, kind: String) -> Double? {
         let bytes = [UInt8](data)
         func le(_ at: Int, _ count: Int) -> Int { (0..<count).reduce(0) { $0 | Int(bytes[at + $1]) << (8 * $1) } }

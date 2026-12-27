@@ -73,7 +73,7 @@ struct ModsView: View {
     }
 
     private var updatedSection: some View {
-        Section {
+        GlossSection {
             Button("Switch the mods on again") { model.rebuild() }
         } footer: {
             Text("The game was updated, or its files were edited, so it runs without mods for now.")
@@ -82,7 +82,7 @@ struct ModsView: View {
     }
 
     private var modsSection: some View {
-        Section {
+        GlossSection {
             ForEach(model.mods) { mod in
                 ModRow(mod: mod, isFirst: mod.id == model.mods.first?.id, isLast: mod.id == model.mods.last?.id,
                        model: model, share: { share(mod) }, remove: { removing = mod })
@@ -97,11 +97,11 @@ struct ModsView: View {
     }
 
     private var conflictSection: some View {
-        Section {
+        GlossSection {
             ForEach(model.conflicts.prefix(5), id: \.path) { conflict in
                 VStack(alignment: .leading, spacing: 2) {
                     Text((conflict.path as NSString).lastPathComponent).foregroundStyle(Gloss.ink)
-                    Text("From \u{201C}\(conflict.mods.last ?? "")\u{201D}").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                    Text("From \u{201C}\(conflict.mods.last ?? "")\u{201D}").font(.old(13)).foregroundStyle(Gloss.inkSoft)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -114,7 +114,7 @@ struct ModsView: View {
     }
 
     private var saveSection: some View {
-        Section {
+        GlossSection {
             NavigationLink(value: LibraryRoute.moddedFiles(app)) { Text("Modded files and backups") }
                 .accessibilityIdentifier("mods-files")
             Button("Start the modded save over…", role: .destructive) { restarting = true }
@@ -124,16 +124,23 @@ struct ModsView: View {
     }
 
     private var helpSection: some View {
-        Section {
+        GlossSection {
             NavigationLink(value: LibraryRoute.museum(app)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Open the game museum").foregroundStyle(Gloss.ink)
-                    Text("Tap a picture or a sound, and put in your own. Or let Remix change them all.").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                    Text("Tap a picture or a sound, and put in your own. Or let Remix change them all.").font(.old(13)).foregroundStyle(Gloss.inkSoft)
                 }
             }
             .accessibilityIdentifier("mods-museum")
+            NavigationLink(value: LibraryRoute.tweaks(app)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tweak the rules").foregroundStyle(Gloss.ink)
+                    Text("How hard things hit, how fast they are, and what they cost.").font(.old(13)).foregroundStyle(Gloss.inkSoft)
+                }
+            }
+            .accessibilityIdentifier("mods-tweaks")
             Text("A mod is a .zip with pictures, sounds or other files that have the same names as the game's own. To see those names, open Files & Saves, then Game contents.")
-                .font(.footnote)
+                .font(.old(13))
                 .foregroundStyle(Gloss.inkSoft)
         } header: {
             Text("Make your own")
@@ -161,9 +168,9 @@ private struct ModRow: View {
             Toggle(isOn: Binding(get: { mod.isOn }, set: { model.setOn($0, mod) })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(mod.info.name).foregroundStyle(Gloss.ink).lineLimit(2)
-                    Text(detail).font(.footnote).foregroundStyle(Gloss.inkSoft)
+                    Text(detail).font(.old(13)).foregroundStyle(Gloss.inkSoft)
                     if model.outgrown.contains(mod.id) {
-                        Text("Some of it doesn't fit the updated game and is left out. You can put it in again in the museum; your next change there removes the old one for good.").font(.footnote).foregroundStyle(Gloss.inkSoft)
+                        Text("Some of it doesn't fit the updated game and is left out. You can put it in again in the museum; your next change there removes the old one for good.").font(.old(13)).foregroundStyle(Gloss.inkSoft)
                     }
                 }
             }
@@ -188,7 +195,7 @@ private struct ModsWorking: View {
     var body: some View {
         HStack(spacing: 10) {
             ProgressView()
-            Text(text).font(.subheadline.weight(.semibold))
+            Text(text).font(.old(15, .semibold))
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.regularMaterial, in: .capsule)

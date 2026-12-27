@@ -623,7 +623,7 @@ void w_makeKeyAndVisible(Ctx& x, id self, SEL s) {
     // iOS turns a shown window's controller that refuses the current orientation right away,
     // before the app's next line: cocos2d builds its first scene from the view's size just
     // after makeKeyAndVisible, and Forlorn's title was laid out upright when turned later.
-    rotateLegacyControllers(x, "window shown", true);
+    rotateLegacyControllers(x, "window shown", LegacyTurn::RefusedOnly);
 }
 void w_setHidden(Ctx& x, id self, SEL s, bool h) { v_setHidden(x, self, s, h); setVisible(x, self, !h); }
 bool w_isKey(Ctx& x, id self, SEL) { return V(x, self).isKey; }
@@ -1136,7 +1136,7 @@ static bool turnToSupported(Ctx& x, id vc, const char* cause) {
 // willAnimateRotationToInterfaceOrientation:duration: and didRotateFromInterfaceOrientation:.
 // Unity 3.x (Bad Piggies) adds its controller's view this way and takes its orientation
 // from those callbacks; without them it drew landscape scenes unrotated in portrait.
-void rotateLegacyControllers(Ctx& x, const char* cause, bool refusedOnly) {
+void rotateLegacyControllers(Ctx& x, const char* cause, LegacyTurn which) {
     auto& u = ui(x);
     // An app built for iPhone OS 2 turns its own picture: its view stays portrait and it draws
     // rotated (PvZ reads the status bar orientation and rotates in OpenGL). UIKit only began
@@ -1153,17 +1153,21 @@ void rotateLegacyControllers(Ctx& x, const char* cause, bool refusedOnly) {
         // A controller already laid out for this orientation is asked once whether it accepts
         // it at all: one that refuses portrait is turned to an orientation it accepts.
         const bool settled = VC(x, vc).legacyOrientation == o;
-        if (settled ? VC(x, vc).legacyAsked : refusedOnly) continue;
+        if (settled ? VC(x, vc).legacyAsked : which == LegacyTurn::RefusedOnly) continue;
         VC(x, vc).legacyAsked = true;
         // A view the app has already turned itself (a transform, or landscape-shaped bounds for
         // a landscape orientation) is left as it is. Turning it again showed the whole game
         // sideways, and nothing turned it back (a view that became the window's first subview
-        // while Minecraft PE's keyboard was up).
+        // while Minecraft PE's keyboard was up). At launch the shape alone says nothing: a view made
+        // 480x320 for a portrait window is still to be turned, or a third of it lies outside the
+        // screen (Clash of Clans 1.70).
         {
             const LayerData& l = layerData(x, viewLayer(x, view));
+            const LayerData& around = layerData(x, viewLayer(x, win));
             const bool landscape = o == 3 || o == 4;
+            const bool toTurn = which == LegacyTurn::Launch && around.bounds.h > around.bounds.w + 0.5f;
             const bool turned = std::fabs(l.transform.m11 - 1.0f) > 1e-4f || std::fabs(l.transform.m12) > 1e-4f ||
-                                (landscape && l.bounds.w > l.bounds.h + 0.5f);
+                                (landscape && !toTurn && l.bounds.w > l.bounds.h + 0.5f);
             if (turned) {
                 x.proc.logf(LogLevel::Info, "Orientation: %s keeps its own layout for %s (%s)", rt(x).objectClassName(vc).c_str(), orientationName(o), cause);
                 VC(x, vc).legacyOrientation = o;

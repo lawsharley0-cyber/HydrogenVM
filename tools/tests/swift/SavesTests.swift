@@ -198,15 +198,18 @@ struct SavesTests {
     static func lastSaved() throws {
         let now = Date(), home = game("times").home
         func shown() -> String? { SaveCatalog.savedText(SaveCatalog.lastSaved(in: SaveCatalog.scan(home: home), now: now), now: now) }
+        func hasSave() -> Bool { SaveCatalog.hasSave(in: SaveCatalog.scan(home: home)) }
         check(shown() == nil, "a game that never saved says nothing")
         try put("x", home.appendingPathComponent("Library/hvm-keychain.plist"), age: 1)
-        check(shown() == nil, "nor one that only has the emulator's own files")
+        check(shown() == nil && !hasSave(), "nor one that only has the emulator's own files")
+        // From a phone whose clock was ahead: nothing to say about when, but a save.
+        try put("x", home.appendingPathComponent("Documents/future.sav"), age: -86_400)
+        check(shown() == nil && hasSave(), "a save of tomorrow is one")
         try put("x", home.appendingPathComponent("Documents/a.sav"), age: 3 * 86_400 + 5)
         check(shown() == "Saved 3 days ago", "the time of a save")
         try put("x", home.appendingPathComponent("Library/Preferences/p.plist"), age: 125)
         check(shown() == "Saved 2 minutes ago", "the newest counts, also if it is a setting")
         try put("x", home.appendingPathComponent("Library/Caches/c.dat"), age: 1)
-        try put("x", home.appendingPathComponent("Documents/future.sav"), age: -86_400)
         check(shown() == "Saved 2 minutes ago", "caches don't count, and a date in the future says nothing")
         let words: [(TimeInterval, String)] = [(-30, "just now"), (59, "just now"), (60, "1 minute ago"), (3599, "59 minutes ago"), (3600, "1 hour ago"), (86_399, "23 hours ago"),
             (86_400, "1 day ago"), (29 * 86_400, "29 days ago"), (30 * 86_400, "1 month ago"), (364 * 86_400, "12 months ago"), (366 * 86_400, "1 year ago"), (800 * 86_400, "2 years ago")]
@@ -232,8 +235,20 @@ struct SavesTests {
         check(!isThere(save.picture), "a backup without one leaves none that shows something else")
         try put("picture 3", save.picture)
         try put("scores", save.trophies)
+        try put("{}", save.numberSearch)
         try save.startOver()
         check(!isThere(save.picture) && !isThere(sav) && text(save.trophies) == "scores", "a game that starts over has no picture, and keeps its trophies")
+        check(!isThere(save.numberSearch), "and what was looked for in the old save is forgotten")
+        // It can't be: whoever comes to the new save would go on with it. So the old one stays.
+        try put("9", sav)
+        let last = try SaveBackup.create(of: save)
+        try put("10", sav)
+        try put("in its way", save.numberSearch.appendingPathComponent("file"))
+        check((try? save.startOver()) == nil && text(sav) == "10", "a search that stays keeps the save from starting over")
+        check((try? last.restore(to: save, keepingCurrent: false)) == nil && text(sav) == "10", "and a backup from taking its place")
+        try FileManager.default.removeItem(at: save.numberSearch)
+        try last.restore(to: save, keepingCurrent: false)
+        check(text(sav) == "9", "until it is out of the way")
     }
 
     // MARK: A save for each player
@@ -271,8 +286,27 @@ struct SavesTests {
         check(store.startCurrent().save == ben.save && PlayerSaves.started(ben.save), "the game starts with who is next")
         PlayerSaves.ended(ben.save)
         check(trouble { try store.delete(ben) } as? PlayerSaves.Trouble == .playing("Ben") && isThere(ben.save.home), "one that is played stays")
+        check(trouble { try PlayerSaves.change(ben.save) { check(false, "the game has it") } } as? PlayerSaves.Trouble == .inUse, "and nobody changes its files")
+        check(try PlayerSaves.change(anna.save) { "changed" } == "changed", "those of another one are free")
         PlayerSaves.ended(ben.save)
         check(trouble { try store.delete(store.all[0]) } as? PlayerSaves.Trouble == .firstStays, "and so does the first")
+        // A game that is started in the middle of a change gets the save when that is done.
+        final class Order: @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var all: [String] = []
+            func add(_ one: String) { lock.withLock { all.append(one) } }
+        }
+        let order = Order(), ready = DispatchSemaphore(value: 0), begun = DispatchGroup()
+        try PlayerSaves.change(ben.save) {
+            DispatchQueue.global().async(group: begun) { ready.signal(); PlayerSaves.started(ben.save); order.add("played") }
+            ready.wait()
+            usleep(100_000)
+            order.add("changed")
+        }
+        begun.wait()
+        check(order.all == ["changed", "played"], "no game starts with a save that is half changed: \(order.all)")
+        PlayerSaves.ended(ben.save)
+        check(trouble { try PlayerSaves.change(ben.save) { throw CocoaError(.fileWriteOutOfSpace) } } is CocoaError && trouble { try PlayerSaves.change(ben.save) {} } == nil, "a change that fails doesn't keep it")
         try store.delete(ben)
         check(store.all.map(\.name) == ["Me", "Anna"] && !isThere(ben.save.home) && all(first.home) == before, "the others can go")
         check(try fm.contentsOfDirectory(atPath: store.folder.path).allSatisfy { !$0.hasPrefix(".") }, "and leave nothing behind")

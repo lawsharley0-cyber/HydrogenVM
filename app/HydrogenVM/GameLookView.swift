@@ -36,7 +36,7 @@ struct GameLookView: View {
                 choices
             }
         }
-        .background { LinenBackground().ignoresSafeArea() }
+        .background { GroundView() }
         .navigationTitle("Sharper and looks")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: Wanted(sharp: sharp, look: look)) { await draw() }
@@ -45,21 +45,21 @@ struct GameLookView: View {
     private var choices: some View {
         List {
             if noPicture {
-                Section { Text("Play the game once, and you can compare here.").font(.footnote).foregroundStyle(Gloss.inkSoft) }
+                GlossSection { Text("Play the game once, and you can compare here.").font(.old(13)).foregroundStyle(Gloss.inkSoft) }
                     .listRowBackground(Gloss.card)
             }
-            Section {
+            GlossSection {
                 Toggle(isOn: $sharp) {
                     Text("Sharper 2D").foregroundStyle(Gloss.ink)
                     Text("Old games were drawn for a small screen. Their edges are followed when the picture grows, so they stay crisp.")
-                        .font(.footnote).foregroundStyle(Gloss.inkSoft)
+                        .font(.old(13)).foregroundStyle(Gloss.inkSoft)
                 }
                 .accessibilityIdentifier("look-sharp")
             }
             .listRowBackground(Gloss.card)
-            Section("Look") { rows(PictureLook.allCases.filter { !$0.helpsToSee }) }
+            GlossSection("Look") { rows(PictureLook.allCases.filter { !$0.helpsToSee }) }
                 .listRowBackground(Gloss.card)
-            Section {
+            GlossSection {
                 rows(PictureLook.allCases.filter(\.helpsToSee))
             } header: { Text("For color-blind players") } footer: { Text(footnote) }
             .listRowBackground(Gloss.card)
@@ -79,7 +79,7 @@ struct GameLookView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(one.title).foregroundStyle(Gloss.ink)
-                        Text(one.detail).font(.footnote).foregroundStyle(Gloss.inkSoft)
+                        Text(one.detail).font(.old(13)).foregroundStyle(Gloss.inkSoft)
                     }
                     Spacer()
                     if one.rawValue == look { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Gloss.link) }
@@ -144,7 +144,7 @@ private struct BeforeAndAfter: View {
     }
 
     private func label(_ text: String) -> some View {
-        Text(text).font(.caption.weight(.semibold)).foregroundStyle(.white)
+        Text(text).font(.old(12, .semibold)).foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.55), in: .capsule).padding(8)
             .allowsHitTesting(false)
     }

@@ -22,7 +22,8 @@ struct SoundPage: View {
         /// Another sound of the same game, and not the player's own.
         var isGames = false
     }
-    private var kind: String { (exhibit.best.path as NSString).pathExtension.lowercased() }
+    private var kind: String { exhibit.best.fileKind }
+    private var takesAny: Bool { exhibit.best.takesAnySound }
 
     var body: some View {
         NavigationStack {
@@ -34,7 +35,7 @@ struct SoundPage: View {
             .navigationTitle(exhibit.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.barButton() }
             }
             .overlay { if isBusy { ProgressView().controlSize(.large).padding(24).background(.regularMaterial, in: .rect(cornerRadius: 16)) } }
             .disabled(isBusy)
@@ -54,10 +55,10 @@ struct SoundPage: View {
     // MARK: Sections
 
     private var listen: some View {
-        Section {
-            listenRow(model.isMine(exhibit) ? "Yours, in the game now" : "In the game now", "now") { player.play("now", model.file(exhibit)) }
+        GlossSection {
+            listenRow(model.isMine(exhibit) ? "Yours, in the game now" : "In the game now", "now") { player.play("now", model.sound(exhibit)) }
             if model.isMine(exhibit) {
-                listenRow("The game's own", "own") { player.play("own", model.original(exhibit)) }
+                listenRow("The game's own", "own") { player.play("own", model.originalSound(exhibit)) }
                 Button("Back to the game's own", systemImage: "arrow.uturn.backward") { work { await model.undo(exhibit) } }
                     .accessibilityIdentifier("sound-undo")
             }
@@ -75,13 +76,18 @@ struct SoundPage: View {
         .accessibilityIdentifier("sound-listen-\(id)")
     }
 
-    private var sources: some View {
-        Section {
-            if SoundFiles.takesAny(kind) {
+    @ViewBuilder private var sources: some View {
+        if exhibit.canChange { choices } else {
+            GlossSection { Text("This one is packed in a way that can't be written again, so it can only be listened to.").font(.old(15)).foregroundStyle(Gloss.inkSoft) }.listRowBackground(Gloss.card)
+        }
+    }
+    private var choices: some View {
+        GlossSection {
+            if takesAny {
                 Button("Record your own", systemImage: "mic.fill") { player.stop(); Task { await recorder.start() } }
                     .accessibilityIdentifier("sound-record")
             }
-            Button(SoundFiles.takesAny(kind) ? "Choose a sound file…" : "Choose an .\(kind) file…", systemImage: "folder") { player.stop(); choosing = true }
+            Button(takesAny ? "Choose a sound file…" : "Choose an .\(kind) file…", systemImage: "folder") { player.stop(); choosing = true }
                 .accessibilityIdentifier("sound-choose")
             Button("Another sound from this game…", systemImage: "shuffle") { player.stop(); swapping = true }
                 .accessibilityIdentifier("sound-swap")
@@ -92,19 +98,21 @@ struct SoundPage: View {
                 Text("HydrogenVM may not use the microphone. You can allow it in the Settings app, under Privacy & Security, then Microphone.")
             } else if recorder.hasFailed {
                 Text("The microphone can't be used right now. Another app may have it.")
-            } else if !SoundFiles.takesAny(kind) {
-                Text("The game's own sound is an .\(kind) file, and it may read it with code of its own. So only another .\(kind) file can take its place, and a recording can't yet.")
+            } else if !takesAny {
+                Text("The game's own sound is an .\(kind) file, and it may read it with code of its own. So only another .\(kind) file can take its place, and a recording can't yet." + (exhibit.best.part == nil ? "" : " It lies inside a larger file, so it can't be a longer one."))
+            } else if exhibit.best.part != nil {
+                Text("It lies inside a larger file. Yours is cut off softly where the game's own ends.")
             }
         }
         .listRowBackground(Gloss.card)
     }
 
     private var recording: some View {
-        Section {
+        GlossSection {
             HStack(spacing: 14) {
                 Image(systemName: "waveform").foregroundStyle(Gloss.bad).symbolEffect(.variableColor.iterative)
                 ProgressView(value: recorder.level).tint(Gloss.bad).accessibilityHidden(true)
-                Text(Duration.seconds(recorder.seconds).formatted(.time(pattern: .minuteSecond))).font(.body.monospacedDigit()).foregroundStyle(Gloss.ink)
+                Text(Duration.seconds(recorder.seconds).formatted(.time(pattern: .minuteSecond))).font(.old(17).monospacedDigit()).foregroundStyle(Gloss.ink)
             }
             Button("Stop", systemImage: "stop.fill") { recorder.stop() }.accessibilityIdentifier("sound-stop")
         } header: {
@@ -116,7 +124,7 @@ struct SoundPage: View {
     }
 
     private func offer(_ made: Made) -> some View {
-        Section(made.title) {
+        GlossSection(made.title) {
             Button { player.playing == "made" ? player.stop() : player.play(made.data, as: "made") } label: {
                 Label("Listen to it", systemImage: player.playing == "made" ? "stop.circle.fill" : "play.circle.fill")
             }
@@ -155,8 +163,13 @@ struct SoundPage: View {
     }
 
     private func swap(_ other: Exhibit) {
-        guard let data = try? Data(contentsOf: model.original(other)) else { problem = "This sound can't be opened."; return }
-        made = Made(title: other.title, data: data, isGames: true)
+        let source = model.originalSound(other)
+        isBusy = true
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { source.data() }.value
+            isBusy = false
+            if let data { made = Made(title: other.title, data: data, isGames: true) } else { problem = "This sound can't be opened." }
+        }
     }
 
     private func takeRecording() {
@@ -180,9 +193,9 @@ private struct OtherSounds: View {
     @State private var query = ""
 
     private var others: [Exhibit] {
-        let kind = (exhibit.best.path as NSString).pathExtension.lowercased(), any = SoundFiles.takesAny(kind)
+        let place = exhibit.best
         return [Exhibit.Kind.sound, .song].flatMap { model.museum?.all($0) ?? [] }.filter { one in
-            one.id != exhibit.id && (any || (one.best.path as NSString).pathExtension.lowercased() == kind)
+            one.id != exhibit.id && (place.takesAnySound || one.best.fileKind == place.fileKind) && place.hasRoom(for: one.best)
                 && (query.isEmpty || one.title.localizedCaseInsensitiveContains(query))
         }
     }
@@ -191,7 +204,7 @@ private struct OtherSounds: View {
         NavigationStack {
             List(others) { one in
                 HStack(spacing: 12) {
-                    Button { player.playing == one.id ? player.stop() : player.play(one.id, model.original(one)) } label: {
+                    Button { player.playing == one.id ? player.stop() : player.play(one.id, model.originalSound(one)) } label: {
                         Image(systemName: player.playing == one.id ? "stop.circle.fill" : "play.circle.fill").font(.title2).foregroundStyle(Gloss.link)
                             .frame(width: 40, height: 40).contentShape(.rect)
                     }
@@ -206,11 +219,11 @@ private struct OtherSounds: View {
                 .listRowBackground(Gloss.card)
             }
             .glossList()
-            .searchable(text: $query, prompt: "Find by name")
+            .glossSearch($query, "Find by name")
             .overlay { if others.isEmpty { ContentUnavailableView("No other sounds", systemImage: "speaker.slash") } }
             .navigationTitle("Another sound")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.barButton() } }
         }
         .onDisappear { player.stop() }
     }
@@ -293,11 +306,22 @@ final class SoundRecorder {
 
 /// Brings a sound into the kind of file that a game has there.
 enum SoundFiles {
-    /// Plain sounds are written by the engine, and AAC by iOS. Nothing here writes the others.
-    static func takesAny(_ kind: String) -> Bool { !["mp3", "ogg"].contains(kind) }
+    /// Plain sounds are written by the engine, and AAC by iOS. Nothing here writes the others (`Exhibit.Place.takesAnySound`).
+    static func make(_ made: Data, for place: Exhibit.Place, in file: URL) throws -> Workshop.Made {
+        guard let part = place.part else { return .file(try make(made, like: file, kind: place.fileKind)) }
+        let path = file.path(percentEncoded: false)
+        func put(_ sound: Data?) -> Workshop.Made? { sound.flatMap { HVMFinder.patches(for: $0, of: part, in: path) }.map(Workshop.Made.init) }
+        if let made = put(made) { return made }
+        guard !place.takesAnySound else {
+            // iOS reads more kinds than the engine does.
+            guard let made = put(wave(made)) else { throw WorkshopError.noSound }
+            return made
+        }
+        throw SoundHead.kind(made) == place.fileKind ? WorkshopError.tooLong : .needs(kind: place.fileKind)
+    }
 
-    static func make(_ made: Data, like original: URL) throws -> Data {
-        let path = original.path(percentEncoded: false), kind = original.pathExtension.lowercased()
+    private static func make(_ made: Data, like original: URL, kind: String) throws -> Data {
+        let path = original.path(percentEncoded: false)
         if let file = HVMEngine.sound(likeFileAt: path, from: made) { return file }
         // iOS reads more kinds than the engine does.
         guard let wave = wave(made) else { throw WorkshopError.noSound }

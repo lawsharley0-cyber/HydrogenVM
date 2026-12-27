@@ -35,6 +35,8 @@ final class BackupFolder {
 
 @main
 struct EditorHarness: App {
+    init() { GlossBars.installSegments() }   // as in the app, whose bars LibraryUITests sees
+
     var body: some Scene {
         WindowGroup {
             if ProcessInfo.processInfo.environment["PLAYER_COUNTER_TEST"] == "1" {

@@ -16,7 +16,7 @@ struct TrophiesView: View {
 
     var body: some View {
         List {
-            Section {
+            GlossSection {
                 Toggle("Keep trophies and scores", isOn: $keeps)
                     .accessibilityIdentifier("trophies-keep")
             } footer: {
@@ -27,7 +27,7 @@ struct TrophiesView: View {
             if let trophies, !trophies.scores.isEmpty { scores(trophies.scores) }
             if let trophies, trophies.achievements.isEmpty && trophies.scores.isEmpty { nothing }
         }
-        .glossList()
+        .glossList(.felt)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: LibraryStore.shared.savesChanged) { await load() }
@@ -35,7 +35,7 @@ struct TrophiesView: View {
 
     private func achievements(_ all: [HVMAchievement]) -> some View {
         let done = all.filter { $0.earned != nil }.count
-        return Section(done == 0 ? "Achievements" : "Achievements, \(done) earned") {
+        return GlossSection(done == 0 ? "Achievements" : "Achievements, \(done) earned") {
             ForEach(all, id: \.identifier) { one in
                 HStack(spacing: 12) {
                     Image(systemName: one.earned == nil ? "circle.dotted" : "trophy.fill")
@@ -43,13 +43,13 @@ struct TrophiesView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(one.name).foregroundStyle(Gloss.ink)
                         if let earned = one.earned {
-                            Text(earned.formatted(date: .abbreviated, time: .omitted)).font(.footnote).foregroundStyle(Gloss.inkSoft)
+                            Text(earned.formatted(date: .abbreviated, time: .omitted)).font(.old(13)).foregroundStyle(Gloss.inkSoft)
                         } else {
                             ProgressView(value: one.percent, total: 100).tint(Gloss.link)
                         }
                     }
                     Spacer(minLength: 0)
-                    if one.earned == nil { Text("\(Int(one.percent)) %").font(.footnote.monospacedDigit()).foregroundStyle(Gloss.inkSoft) }
+                    if one.earned == nil { Text("\(Int(one.percent)) %").font(.old(13).monospacedDigit()).foregroundStyle(Gloss.inkSoft) }
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -58,15 +58,15 @@ struct TrophiesView: View {
     }
 
     private func scores(_ all: [HVMHighScore]) -> some View {
-        Section {
+        GlossSection {
             ForEach(all, id: \.identifier) { one in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(one.name).foregroundStyle(Gloss.ink)
-                        Text(Self.detail(one)).font(.footnote).foregroundStyle(Gloss.inkSoft)
+                        Text(Self.detail(one)).font(.old(13)).foregroundStyle(Gloss.inkSoft)
                     }
                     Spacer(minLength: 8)
-                    Text(one.highest.formatted()).font(.title3.monospacedDigit().weight(.semibold)).foregroundStyle(Gloss.ink)
+                    Text(one.highest.formatted()).font(.old(20, .semibold).monospacedDigit()).foregroundStyle(Gloss.ink)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -84,7 +84,7 @@ struct TrophiesView: View {
     }
 
     private var nothing: some View {
-        Section {
+        GlossSection {
             Text(keeps ? "Nothing yet. Play \(app.title), and what it sends shows up here. Not every game has trophies." : "Nothing yet.")
                 .foregroundStyle(Gloss.inkSoft)
         }

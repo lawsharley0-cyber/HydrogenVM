@@ -21,6 +21,7 @@
 #include "runtime/gl/HostGL.hpp"
 #include "runtime/graphics/ArtFile.hpp"
 #include "runtime/graphics/Graphics.hpp"
+#include "runtime/museum/Museum.hpp"
 #include "runtime/Trophies.hpp"
 #include "runtime/uikit/UIKit.hpp"
 #include "selftest/SelfTest.hpp"
@@ -32,10 +33,13 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace RT = Hydrogen::Runtime;
 namespace G = Hydrogen::Graphics;
+namespace M = Hydrogen::Museum;
 
 // An image of the picture's own, to be released by the caller.
 static CGImageRef newImage(const RT::Pixels &picture) {
@@ -739,12 +743,110 @@ void setMicrophone(const std::shared_ptr<SessionCore> &core, bool on) {
 
 // ---------------------------------------------------------- a game's art ---
 
+@implementation HVMFigure
+- (instancetype)initWithFigure:(const M::Figure &)f {
+    if ((self = [super init])) {
+        _name = str(f.name);
+        _place = HVMArtPlace{f.place.x, f.place.y, f.place.w, f.place.h, f.place.turn};
+    }
+    return self;
+}
+@end
+
+@implementation HVMFind
+- (instancetype)initWithFound:(const M::Found &)f file:(NSString *)file {
+    if ((self = [super init])) {
+        _kind = f.kind == M::Found::Kind::Sound ? HVMFindKindSound : f.kind == M::Found::Kind::List ? HVMFindKindList : HVMFindKindPicture;
+        _file = file;
+        _piece = str(f.piece);
+        _name = str(f.name);
+        _type = str(f.type);
+        _bytes = NSInteger(std::min<uint64_t>(f.bytes, INT64_MAX));
+        _width = f.width;
+        _height = f.height;
+        _seconds = f.seconds;
+        _isFixed = f.isFixed;
+        NSMutableArray<HVMFigure *> *figures = [NSMutableArray arrayWithCapacity:f.figures.size()];
+        for (const auto &one : f.figures) [figures addObject:[[HVMFigure alloc] initWithFigure:one]];
+        _figures = figures;
+    }
+    return self;
+}
+@end
+
+@implementation HVMPatch
+- (instancetype)initWithPatch:(const M::Patch &)p {
+    if ((self = [super init])) {
+        _at = p.at;
+        _bytes = [NSData dataWithBytes:p.bytes.data() length:p.bytes.size()];
+    }
+    return self;
+}
+@end
+
+static NSArray<HVMPatch *> *patchesOf(const std::vector<M::Patch> &patches) {
+    if (patches.empty()) return nil;
+    NSMutableArray<HVMPatch *> *all = [NSMutableArray arrayWithCapacity:patches.size()];
+    for (const auto &one : patches) [all addObject:[[HVMPatch alloc] initWithPatch:one]];
+    return all;
+}
+
+@implementation HVMFinder
++ (NSArray<HVMFind *> *)findsInFolder:(NSString *)folder files:(NSArray<NSString *> *)files unread:(NSInteger *)unread {
+    NSMutableArray<HVMFind *> *finds = [NSMutableArray array];
+    *unread = 0;
+    try {
+        // Names go out as they came in: the engine's own text can differ from Swift's in how an accent is written.
+        std::vector<std::string> paths;
+        std::unordered_map<std::string, NSString *> names;
+        for (NSString *file in files) {
+            const char *path = file.fileSystemRepresentation;
+            if (!path) continue;
+            paths.emplace_back(path);
+            names[path] = file;
+        }
+        const M::Look look = M::look(folder.fileSystemRepresentation, paths);
+        *unread = look.unread;
+        for (const auto &one : look.found) {
+            const auto name = names.find(one.file);
+            [finds addObject:[[HVMFind alloc] initWithFound:one file:name == names.end() ? str(one.file) : name->second]];
+        }
+    } catch (const std::exception &e) { NSLog(@"HydrogenVM: the museum's search stopped: %s", e.what()); }
+    return finds;
+}
++ (NSData *)fileOfPiece:(NSString *)piece inFileAtPath:(NSString *)path most:(NSInteger)most {
+    try {
+        const auto bytes = M::file(path.fileSystemRepresentation, piece.UTF8String, most > 0 ? static_cast<size_t>(most) : 0);
+        return bytes.empty() ? nil : [NSData dataWithBytes:bytes.data() length:bytes.size()];
+    } catch (const std::exception &) { return nil; }
+}
++ (NSArray<HVMPatch *> *)patchesForSound:(NSData *)sound ofPiece:(NSString *)piece inFileAtPath:(NSString *)path {
+    try {
+        const std::span<const uint8_t> bytes(static_cast<const uint8_t *>(sound.bytes), static_cast<size_t>(sound.length));
+        return patchesOf(M::put(path.fileSystemRepresentation, piece.UTF8String, bytes));
+    } catch (const std::exception &) { return nil; }
+}
++ (NSArray<HVMPatch *> *)patchesToRestorePiece:(NSString *)piece fromFileAtPath:(NSString *)path {
+    try { return patchesOf(M::asItIs(path.fileSystemRepresentation, piece.UTF8String)); } catch (const std::exception &) { return nil; }
+}
++ (void)forget { M::forget(); }
+@end
+
 @implementation HVMArt {
     NSData *_original;
     std::shared_ptr<G::Image> _image;
+    // Of a piece, which has no `_original`: the file may be far larger than what is changed in it.
+    std::string _path, _piece;
 }
-- (instancetype)initWithPath:(NSString *)path {
+- (instancetype)initWithPath:(NSString *)path { return [self initWithPath:path piece:nil]; }
+- (instancetype)initWithPath:(NSString *)path piece:(NSString *)piece {
     if ((self = [super init])) {
+        if (piece.length) {
+            _path = path.fileSystemRepresentation;
+            _piece = piece.UTF8String;
+            try { if (const auto image = M::picture(_path, _piece)) _image = std::make_shared<G::Image>(*image); } catch (const std::exception &) {}
+            return _image ? self : nil;
+        }
         _original = [NSData dataWithContentsOfFile:path];
         if (!_original.length) return nil;
         // A picture may be shared by whoever asked for it before; this one is changed.
@@ -776,13 +878,22 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     const auto old = G::cutOut(*original->_image, artPlace(place, *original->_image));
     return old && G::putInto(*_image, artPlace(place, *_image), *old, true);
 }
+- (BOOL)putFrom:(HVMArt *)other there:(HVMArtPlace)there at:(HVMArtPlace)place fill:(BOOL)fill {
+    const auto one = there.width ? G::cutOut(*other->_image, artPlace(there, *other->_image)) : G::ImagePtr(other->_image);
+    return one && G::putInto(*_image, artPlace(place, *_image), *one, fill);
+}
 - (BOOL)remix:(NSString *)name {
     G::Remix how;
     if (!G::remixNamed(name.UTF8String ?: "", how)) return NO;
     G::remix(*_image, how);
     return YES;
 }
+- (NSArray<HVMPatch *> *)patches {
+    if (_piece.empty()) return nil;
+    try { return patchesOf(M::put(_path, _piece, *_image)); } catch (const std::exception &) { return nil; }
+}
 - (NSData *)file {
+    if (!_original) return nil;
     const auto bytes = G::encodeLike(static_cast<const uint8_t *>(_original.bytes), _original.length, *_image);
     return bytes.empty() ? nil : [NSData dataWithBytes:bytes.data() length:bytes.size()];
 }
@@ -1622,8 +1733,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     return img && img->width > 0 && img->height > 0 ? newImage(*img) : nullptr;
 }
 
-+ (NSData *)waveFromSoundAtPath:(NSString *)path {
-    NSData *file = [NSData dataWithContentsOfFile:path];
++ (NSData *)waveFromSound:(NSData *)file {
     if (!file.length) return nil;
     const auto wave = RT::Audio::waveFile(RT::Audio::decode(static_cast<const uint8_t *>(file.bytes), file.length));
     return wave.empty() ? nil : [NSData dataWithBytes:wave.data() length:wave.size()];

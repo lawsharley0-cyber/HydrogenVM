@@ -25,4 +25,8 @@ std::optional<size_t> compressedTextureSize(uint32_t format, int width, int heig
 std::optional<DecodedTexture> decodeCompressedTexture(uint32_t format, int width, int height,
                                                       std::span<const uint8_t> data);
 
+// A picture (straight RGBA8, in source row order) in one of the formats that games ship: PVRTC1 (powers of two only), ETC1
+// (0x9274, no alpha), ETC2 with alpha (0x9278) and DXT. Empty: any other. TextureEncoders.cpp.
+std::vector<uint8_t> encodeCompressedTexture(uint32_t format, int width, int height, std::span<const uint8_t> rgba);
+
 } // namespace Hydrogen::Graphics
