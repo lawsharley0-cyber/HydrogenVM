@@ -698,9 +698,10 @@ void javaGames(const Check& check) {
     fs::remove(place);
     fs::create_directories(place / "in the way");
     const Result half = g.paused([&] { return g.p.numbers().putBack(both); });
+    const bool isPlayers = bank() == "98765";
     fs::remove_all(place);
     const Result all = g.paused([&] { return g.p.numbers().putBack(both); });
-    check(half.answer == Answer::Partly && all.answer == Answer::Done && g.get<int32_t>(part + 8) == 6425 && bank() == "6575" && saved().find("6575") != std::string::npos,
+    check(half.answer == Answer::Partly && isPlayers && all.answer == Answer::Done && g.get<int32_t>(part + 8) == 6425 && bank() == "6575" && saved().find("6575") != std::string::npos,
           "numbers: another try saves what wasn't saved the first time");
 }
 
@@ -892,6 +893,20 @@ void keepsPositions(const Check& check) {
     insert(before, 3);
     check(g.change(5000).answer == Answer::None && at(before, 1) == 6355, "numbers: nor the new one, when the game goes on before the player types it");
 
+    // What isn't there any more doesn't come back when the list is as long as before. The number is somewhere else, too.
+    const uint32_t shifted = listOf({6351, 900}), alsoThere = g.block();
+    g.put<int32_t>(alsoThere, 6351);
+    find(6351);
+    const int both = g.change(5000).id;
+    hold(both);
+    g.send(shifted, "removeObjectAtIndex:", {0});
+    g.picture();
+    g.send(shifted, "addObject:", {g.number(1)});
+    g.put<int32_t>(alsoThere, 4990);
+    g.picture();
+    check(at(shifted, 0) == 900 && g.get<int32_t>(alsoThere) == 5000 && g.list().at(0).held, "numbers: nor when the list is as long as before again");
+    g.p.numbers().forget(both);
+
     // The game saves such a list with its settings, inside of another one.
     const uint32_t defaults = g.send(g.r.getClass("NSUserDefaults"), "standardUserDefaults"), key = g.string("Runs of Someone");
     const auto save = [&](std::initializer_list<int> all) {
@@ -908,6 +923,18 @@ void keepsPositions(const Check& check) {
     save({3, 7, 5000});
     g.picture();
     check(three && isKept && saved(1) == 7 && saved(2) == 5000, "numbers: nor in a list of the settings");
+    g.p.numbers().forget(three);
+    // 1 list with 2 in it, then 4100 lists with 1 in the first.
+    save({6356, 7});
+    find(6356);
+    const int nested = g.change(5000).id;
+    hold(nested);
+    const uint32_t many = g.send(g.send(g.r.getClass("NSMutableArray"), "alloc"), "init");
+    const uint32_t single = listOf({4990}), none = listOf({});
+    for (int i = 0; i < 4100; ++i) g.send(many, "addObject:", {i ? none : single});
+    g.send(defaults, "setObject:forKey:", {many, key});
+    g.picture();
+    check(nested && saved(0) == 4990, "numbers: nor when both of the lists have another length");
     // The log goes out with a report. A game may name its settings as it likes, by the player for one.
     check(!log.empty() && std::none_of(log.begin(), log.end(), [](const std::string& line) { return line.find("Someone") != std::string::npos; }), "numbers: the log doesn't say what the game calls its places");
 }
@@ -1216,23 +1243,67 @@ void signsAndLimits(const Check& check) {
     l.p.mem().protect(its, 8192, Memory::kProtRW);
     check(objectIsHeld && objectIsThere && back(inObject) == Answer::Done && l.get<int32_t>(object + 400) == 4577, "numbers: nor an object that nobody may read for a while");
     l.p.numbers().forget(inObject);
+    // Only that: the number itself could be written, but nobody knows whose it is by now.
+    l.put<int32_t>(object + 400, 1);
+    l.put<int32_t>(its + 8192 + 400, 4597);
+    l.p.numbers().startOver();
+    l.find(4597);
+    const int farther = l.change(5004).id;
+    l.paused([&] { return l.p.numbers().hold(farther, true); });
+    l.p.mem().protect(its, 4096, Memory::kProtNone);
+    l.put<int32_t>(its + 8192 + 400, 4990);
+    l.picture();
+    const bool waits = l.list().at(0).held && !l.list().at(0).lost && l.get<int32_t>(its + 8192 + 400) == 4990;
+    l.p.mem().protect(its, 4096, Memory::kProtRW);
+    l.picture();
+    const bool goesOn = l.get<int32_t>(its + 8192 + 400) == 5004;
+    l.p.mem().protect(its, 4096, Memory::kProtNone);
+    const bool leftAlone = back(farther) == Answer::Partly && l.get<int32_t>(its + 8192 + 400) == 5004;
+    l.p.mem().protect(its, 4096, Memory::kProtRW);
+    check(waits && goesOn && leftAlone && back(farther) == Answer::Done && l.get<int32_t>(its + 8192 + 400) == 4597, "numbers: nor one whose object can't be told for a while");
+    l.p.numbers().forget(farther);
+    // Or its class is locked. That one given back: then it can't be such an object any more.
+    l.put<int32_t>(its + 8192 + 400, 4617);
+    l.p.numbers().startOver();
+    l.find(4617);
+    const int classLocked = l.change(5006).id;
+    lock(true);
+    const bool stillIs = !l.list().at(0).lost && back(classLocked) == Answer::Partly;
+    lock(false);
+    check(stillIs && !l.list().at(0).lost && l.get<int32_t>(its + 8192 + 400) == 5006, "numbers: nor one whose class can't be told for a while");
+    // What isn't an object may begin with anything, also with something that looks like the address of a locked page.
+    const uint32_t plain = l.block();
+    l.put<uint32_t>(plain, page);
+    l.put<int32_t>(plain + 8, 4607);
+    lock(true);
+    l.p.numbers().startOver();
+    l.find(4607);
+    const int inPlain = l.change(5005).id;
+    l.paused([&] { return l.p.numbers().hold(inPlain, true); });
+    l.put<int32_t>(plain + 8, 4990);
+    l.picture();
+    const bool isHeldThere = l.get<int32_t>(plain + 8) == 5005 && !l.list().at(0).lost;
+    check(isHeldThere && back(inPlain) == Answer::Done && l.get<int32_t>(plain + 8) == 4607, "numbers: what a piece begins with may point into locked memory");
+    lock(false);
+    l.p.numbers().forget(inPlain);
     l.put<int32_t>(page + 8, 4587);
     l.p.numbers().startOver();
     l.find(4587);
     const int given = l.change(5003).id;
     l.p.mem().unmap(page, 4096);
-    check(l.list().at(0).lost && back(given) == Answer::None, "numbers: what the game has given back is gone, not locked");
+    check(l.list().at(0).lost && l.list().at(1).lost && back(given) == Answer::None && back(classLocked) == Answer::None, "numbers: what the game has given back is gone, not locked");
 
     // A place that takes no number for a moment.
     Game h("partly");
     static double kept[2];
-    static bool takes;
+    static bool takes, isThere;
     kept[0] = kept[1] = 4567;
-    takes = true;
+    takes = isThere = true;
     h.p.numbers().add({"test", false,
         [](Ctx&, const NumberStore::Wanted& wanted, std::vector<NumberStore::Spot>& out) { for (int i = 0; i < 2; ++i) if (wanted(kept[i], true)) out.push_back({0, std::to_string(i), kept[i], true, 0, {}}); },
         [](Ctx&, const NumberStore::Spot& spot, NumberStore::Do what, double to) -> std::optional<double> {
             double& at = kept[std::stoi(spot.key)];
+            if (!isThere && &at == &kept[1]) return std::nullopt;
             if (what == NumberStore::Do::Read) return at;
             if (!takes && &at == &kept[1]) return std::nullopt;
             return at = to;
@@ -1248,6 +1319,79 @@ void signsAndLimits(const Check& check) {
     const bool isLeft = kept[0] == 4567 && kept[1] == 5000;
     const Result whole = h.paused([&] { return h.p.numbers().putBack(id); });
     check(isKnown && isLeft && whole.answer == Answer::Done && kept[0] == 4567 && kept[1] == 4567 && !h.list()[0].held, "numbers: put back in part can be tried again");
+    h.p.numbers().forget(id);
+    const auto begin = [&](bool both, double to = 5000) {
+        kept[0] = kept[1] = 4567;
+        h.p.numbers().startOver();
+        h.find(4567);
+        takes = both;
+        const int id = h.change(to).id;
+        takes = true;
+        return id;
+    };
+    const auto undo = [&](int id) { return h.paused([&] { return h.p.numbers().putBack(id); }).answer; };
+    // The game earns 10. Then the first try, and the game spends 7 of what is back.
+    const int earned = begin(true);
+    kept[0] = kept[1] = 5010;
+    takes = false;
+    const bool firstTry = undo(earned) == Answer::Partly && kept[0] == 4567 && kept[1] == 5010;
+    takes = true;
+    kept[0] = 4560;
+    check(firstTry && undo(earned) == Answer::Done && kept[0] == 4560 && kept[1] == 4567, "numbers: the next try does what is left, and only that");
+    const Result anew = h.paused([&] { return h.p.numbers().putBack(earned); });
+    check(anew.answer == Answer::Done && anew.places == 2 && kept[0] == 4567, "numbers: and once it's done, it can be put back anew");
+    h.p.numbers().forget(earned);
+    // The two are close to each other. Or what is left goes away: then there's nothing left to do.
+    const int close = begin(true, 4600);
+    takes = false;
+    undo(close);
+    takes = true;
+    kept[0] = 4560;
+    const bool isClose = undo(close) == Answer::Done && kept[0] == 4560 && kept[1] == 4567;
+    h.p.numbers().forget(close);
+    const int goes = begin(true);
+    takes = false;
+    undo(goes);
+    isThere = false;
+    const Result rest = h.paused([&] { return h.p.numbers().putBack(goes); });
+    takes = isThere = true;
+    h.p.numbers().forget(goes);
+    check(isClose && rest.answer == Answer::Done && rest.places == 1, "numbers: also when they are close to each other, or what's left goes away");
+    // Another number instead of the next try: then all of it is the player's again.
+    const int instead = begin(true);
+    takes = false;
+    undo(instead);
+    takes = true;
+    h.paused([&] { return h.p.numbers().set(instead, 6000); });
+    const bool isAgain = kept[0] == 6000 && kept[1] == 6000;
+    check(isAgain && undo(instead) == Answer::Done && kept[0] == 4567 && kept[1] == 4567, "numbers: or it's changed again, and all of it can be put back");
+    h.p.numbers().forget(instead);
+    // Or it's held at that point, as what is left of it.
+    const int less = begin(true, 100);
+    kept[0] = kept[1] = 110;
+    takes = false;
+    undo(less);
+    takes = true;
+    h.paused([&] { return h.p.numbers().hold(less, true); });
+    h.picture();
+    const bool isHeldAgain = kept[0] == 110 && kept[1] == 110;
+    check(isHeldAgain && undo(less) == Answer::Done && kept[0] == 4567 && kept[1] == 4567, "numbers: or it's held, and all of it can be put back");
+    h.p.numbers().forget(less);
+    // One that never took the player's number has nothing to be put back. Once it's held, it may have.
+    const int one = begin(false);
+    kept[0] = kept[1] = 4560;
+    const bool isOnlyOne = undo(one) == Answer::Done && kept[0] == 4567 && kept[1] == 4560;
+    h.p.numbers().forget(one);
+    const int later = begin(false);
+    const bool isShown = h.list().at(0).value == 5000;
+    h.paused([&] { return h.p.numbers().hold(later, true); });
+    h.picture();
+    const bool isTaken = kept[0] == 5000 && kept[1] == 5000;
+    check(isOnlyOne && isTaken && undo(later) == Answer::Done && kept[0] == 4567 && kept[1] == 4567, "numbers: only what the player's number was in is put back");
+    h.p.numbers().forget(later);
+    const int again = begin(false);
+    h.paused([&] { return h.p.numbers().set(again, 6000); });
+    check(isShown && kept[0] == 6000 && kept[1] == 6000, "numbers: and one that didn't take it has no say in what the number is, but gets the next one");
 }
 
 int runNumberTests(const Check& check) {

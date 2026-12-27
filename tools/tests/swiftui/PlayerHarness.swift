@@ -205,7 +205,11 @@ final class HVMSession {
         then(coinsBefore.map { [HVMFoundNumber(identifier: 1, value: coins, before: $0, held: keeps, lost: false)] } ?? [])
     }
     func setNumber(_ identifier: Int, to value: Double, then: @escaping (HVMNumberAnswer) -> Void) {
-        answer(then) { game in game.coins = value; return HVMNumberAnswer(kind: .done, places: 2, identifier: 1) }
+        answer(then) { game in
+            guard value < 1_000_000 else { return HVMNumberAnswer(kind: .tooBig, most: 999_999) }
+            game.coins = value
+            return HVMNumberAnswer(kind: .done, places: 2, identifier: 1)
+        }
     }
     func putNumberBack(_ identifier: Int, then: @escaping (HVMNumberAnswer) -> Void) {
         answer(then) { game in
@@ -217,7 +221,7 @@ final class HVMSession {
     func holdNumber(_ identifier: Int, on: Bool, then: @escaping (HVMNumberAnswer) -> Void) {
         answer(then) { game in game.keeps = on; return HVMNumberAnswer(kind: .done, places: 2, identifier: 1) }
     }
-    func forgetNumber(_ identifier: Int) { coinsBefore = nil }
+    func forgetNumber(_ identifier: Int) { (coinsBefore, keeps) = (nil, false) }
     private(set) var submittedPhotos: [(id: UInt64, data: Data?)] = []
     var screenSize = CGSize(width: 320, height: 480)
     var interfaceOrientation = 1

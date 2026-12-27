@@ -105,12 +105,14 @@ How the engine finds it (`src/runtime/NumberFinder.*`):
   fit is refused with the largest one that does. Memory that the game gave back is never written to, not even when the
   same address is in use again for something else (`Heap::track`, and `GuestArena::track` for whole pages). One thing nobody
   tells: some games share out parts of a large piece by themselves. There, only the beginning of an object shows that it
-  became something else. And a place in a list is a position: once the list is longer or shorter and something else stands
-  there, the number counts as gone from it. Found again, it can be changed again.
+  became something else. And a place in a list is a position: once the list is longer or shorter and another number stands
+  there, the number counts as gone from it, for good. Found again, it can be changed again. (Another one that is just the
+  same at that moment can't be told from it.)
 - **Put back means as it was.** A setting that the player's change made is gone again, and a number that a game keeps as
   text gets its own text back, unless the game keeps it as a number by now. What is put back in a game's settings is saved
   right away. If a place doesn't take it, can't be read for now, can't keep it as it was, or can't be saved, the page says
-  so, and the number stays on the list for another try. It is no longer locked then.
+  so, and the number stays on the list for another try. It is no longer locked then. The next try does only what is left:
+  what is back is the game's again. A place that never took the player's number is left as it is.
 - **What it can't do.** A Java game's boxed numbers and hash maps, and numbers that a game scrambles in a way of its own.
   Nor a total that a game adds up anew with every picture: the score in Angry Birds 1.0 is the sum of what the blocks, the
   pigs and the birds that are left gave (`updateScore` in its script). After "No, put it back" the page says so. The high

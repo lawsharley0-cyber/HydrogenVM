@@ -1332,7 +1332,7 @@ void offerNumbers(Process& p) {
             const size_t i = std::stoul(spot.key);
             return d && i < d->items.size() ? numberIn(x, d->items[i], what, to) : std::nullopt;
         },
-        [](Ctx& x, const NumberStore::Spot& spot) { const ArrayData* d = ad(x, spot.holder); return d ? d->items.size() : 0; }});
+        [](Ctx& x, const NumberStore::Spot& spot) { const ArrayData* d = ad(x, spot.holder); return std::vector{d ? d->items.size() : size_t(0)}; }});
 }
 } // namespace
 

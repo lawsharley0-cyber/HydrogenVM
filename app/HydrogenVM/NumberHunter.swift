@@ -141,14 +141,14 @@ final class NumberHunter {
         _ = await ask { session.holdNumber(id, on: on, then: $0) }
         await refresh()
     }
-    /// true: nothing of the change is left.
+    /// true: nothing of the change is left, and it's still the same game.
     @discardableResult func putBack(_ id: Int) async -> Bool {
         guard let session, !isBusy else { return false }
         let answer = await ask { session.putNumberBack(id, then: $0) }
         guard self.session === session else { return false }
         hunt.putBack(name(id), answer)
         await refresh()
-        return answer.isUndone
+        return answer.isUndone && self.session === session
     }
     func forget(_ id: Int) {
         session?.forgetNumber(id)

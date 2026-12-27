@@ -376,14 +376,14 @@ PV withNumber(const PV& v, const std::string& name, const std::string& place, co
     return nullptr;
 }
 // How long the lists on the way to `place` are.
-size_t listsAt(const PV& v, const std::string& name, const std::string& place) {
+void listsAt(const PV& v, const std::string& name, const std::string& place, std::vector<size_t>& out) {
     const auto leads = [&](const std::string& inside) { return place == inside || place.starts_with(inside + "/"); };
-    if (!v) return 0;
+    if (!v) return;
+    if (!v->array.empty()) out.push_back(v->array.size());
     for (size_t i = 0; i < v->array.size(); ++i)
-        if (const std::string inside = name + "/" + std::to_string(i); leads(inside)) return v->array.size() + 4099 * listsAt(v->array[i], inside, place);
+        if (const std::string inside = name + "/" + std::to_string(i); leads(inside)) return listsAt(v->array[i], inside, place, out);
     for (const auto& [key, in] : v->dict)
-        if (const std::string inside = name + "/" + placeOf(key); leads(inside)) return listsAt(in, inside, place);
-    return 0;
+        if (const std::string inside = name + "/" + placeOf(key); leads(inside)) return listsAt(in, inside, place, out);
 }
 // The setting that has the place in it, with the lock held: the game's own, or else what it said is there without. Neither: no name.
 struct Setting { std::string key; PV value; bool isOwn = false; };
@@ -450,7 +450,9 @@ void registerDefaults(Process& p, ObjC::Runtime& r) {
             auto& d = D(x);
             std::lock_guard<std::mutex> lk(d.mu);
             const Setting in = settingWith(d, spot.key);
-            return listsAt(in.value, placeOf(in.key), spot.key);
+            std::vector<size_t> all;
+            listsAt(in.value, placeOf(in.key), spot.key, all);
+            return all;
         }});
     ObjC::ClassBuilder ud = r.defineClass("NSUserDefaults", "NSObject");
     d.cls = ud.cls();

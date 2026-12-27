@@ -41,7 +41,7 @@ struct NumberStore {
     bool byKey = false;        // a new holder with the same key is the same place: games copy their lists when they save
     std::function<void(Ctx&, const Wanted&, std::vector<Spot>&)> find;                              // adds the wanted ones
     std::function<std::optional<double>(Ctx&, const Spot&, Do what, double to)> at;                 // what is there then. Nothing if that place is gone or can't have the number
-    std::function<size_t(Ctx&, const Spot&)> length;   // where a place is a position in a list: how long that is. Optional
+    std::function<std::vector<size_t>(Ctx&, const Spot&)> lengths;   // where a place is a position in a list: how long that is, and each around it. Optional
 };
 
 // Number objects (NSNumber). The memory has their addresses, and a game puts another object there when the number changes.
@@ -116,15 +116,19 @@ private:
         uint32_t head = 0;                // what that begins with, if that says whose it is
         size_t store = 0;
         NumberStore::Spot spot;
-        mutable size_t length = 0;        // of the list that it's a position in, and what stood there at the last look
+        mutable std::vector<size_t> lengths;   // of the lists that it's a position in, and what stood there at the last look
         mutable std::optional<double> last;
+        mutable bool isGone = false;      // something else stood there once: it doesn't come back
         double before = 0;
+        bool isChanged = false;           // the player's number was in it
+        bool isSettled = false;           // the first try to put back is done with it, but not with all of them
         bool minus = false;               // the last number that the player put there is below zero
     };
     struct Found {
         int id = 0;
         double scale = 1, value = 0, before = 0;
         bool held = false;
+        size_t back = 0;                  // so many are, but not all of them
         std::vector<Place> places;
     };
 
@@ -154,18 +158,19 @@ private:
     size_t count() const;
     std::vector<Place> places(Ctx& x) const;
     static uint32_t widthOf(Kind k);
-    uint32_t headOf(uint32_t block, uint32_t addr) const;
+    std::optional<uint32_t> headOf(uint32_t block, uint32_t addr) const;   // nothing: nobody may read that for now
     bool settle(Ctx& x, Place& place) const;      // finds out what it is in. false: in nothing that is in use
     bool isThere(Ctx& x, const Place& place) const;   // still in that
-    bool isLocked(const Place& place) const;      // the game lets nobody read there for now
+    bool isLocked(const Place& place) const;      // the game lets nobody read there for now, or not what it's in
     static bool hasSign(const Place& place, double scale);
     std::optional<double> read(Ctx& x, const Place& place, double scale) const;
     bool write(Ctx& x, const Place& place, double scale, double value, bool back) const;
     struct Room { double least = 0, most = 0; };
     static Room room(const Place& place, double scale);
     static Room room(const std::vector<Place>& places, double scale);
-    double valueOf(Ctx& x, const Found& f, bool& lost) const;
+    double valueOf(Ctx& x, const Found& f, bool& lost, bool toPutBack = false) const;
     enum class Put { First, Again, Back };
+    static void settleNone(Found& f);            // the next try to put back begins anew
     Result put(Ctx& x, Found& f, double to, Put how);
     Result paused(const std::function<Result(Ctx&)>& work);
     void countHeld();
