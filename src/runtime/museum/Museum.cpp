@@ -45,7 +45,8 @@ Found foundOf(const Measured& m, const std::string& file) {
 void carve(std::span<const uint8_t> d, const std::string& file, Look& look) {
     static const auto starts = [] { std::array<bool, 256> s{}; for (const uint8_t c : {0x89, 0xFF, int('G'), int('R'), int('O'), int('c'), int('F'), int('I'), int('P'), 0xAB, int('D')}) s[c] = true; return s; }();
     const uint8_t* p = d.data();
-    for (size_t at = 0; at + 16 <= d.size() && look.found.size() < kMost;) {
+    Steps steps = Steps::of(d.size());
+    for (size_t at = 0; at + 16 <= d.size() && look.found.size() < kMost && !steps.isOver();) {
         if (!starts[p[at]]) { ++at; continue; }
         const uint32_t word = le32(p + at);
         size_t from = at;
@@ -58,14 +59,14 @@ void carve(std::span<const uint8_t> d, const std::string& file, Look& look) {
                 if (p[at] == 0xFF ? !((word & 0xFFFFFF) == 0xFFD8FF || ((p[at + 1] & 0xE6) == 0xE2 && (p[at + 2] >> 4) % 15 && (p[at + 2] & 12) != 12)) : (word & 0xFFFFFF) != 0x334449) { ++at; continue; }
         }
         if (isBank) {
-            if (auto bank = soundBank(d.subspan(at), at, file, Wrap::None)) {
+            if (auto bank = soundBank(d.subspan(at), at, file, Wrap::None, steps)) {
                 look.unread += bank->unread;
                 for (Found& one : bank->found) if (one.seconds >= 0.03) look.found.push_back(std::move(one));
                 at += size_t(std::max<uint64_t>(bank->bytes, 1));
             } else ++at;
             continue;
         }
-        const auto m = measure(d.subspan(from));
+        const auto m = measure(d.subspan(from), steps);
         if (!m || !m->bytes) { ++at; continue; }
         if (isWorth(*m)) {
             Found one = foundOf(*m, file);
@@ -121,9 +122,13 @@ std::optional<uint64_t> saysBehind(const Loader::ZipEntry& e, std::span<const ui
     return std::nullopt;
 }
 
+// The list of what is in an archive of a game's is much shorter than this. One that says more isn't taken into memory.
+constexpr uint64_t kMostListed = 16u << 20;
+
 bool archive(const std::string& path, std::span<const uint8_t> d, const std::string& file, Look& look) {
     try {
-        const Loader::ZipReader zip(path);
+        const Loader::ZipReader zip(path, kMostListed);
+        Steps steps(uint64_t(d.size()) * 16 + (64u << 20));   // bytes to unpack: a few entries can say they are very much, or all be the same one
         for (const auto& e : zip.entries()) {
             if (look.found.size() >= kMost) break;
             if (e.isDirectory() || e.isSymlink() || !e.size || e.size > 64u << 20 || (e.method != 0 && e.method != 8) || (e.method == 0 && e.compressedSize != e.size)) continue;
@@ -137,6 +142,7 @@ bool archive(const std::string& path, std::span<const uint8_t> d, const std::str
             Found one;
             // Its first bytes say whether the rest is worth unpacking.
             if (start.size() >= 16 && start[0] && (std::strchr("\x89\xFFGROcFIP\xAB""D4", start[0]) || !std::memcmp(&start[4], "ftyp", 4))) {
+                if (!steps.take(e.size)) break;
                 Bytes all(size_t(e.size));
                 if (e.method) { if (!inflated(packed, all) || all.size() != e.size) continue; } else all.assign(packed.begin(), packed.end());
                 const auto m = measure(all);
@@ -263,7 +269,7 @@ std::optional<Says> entrySays(const std::string& path, const Piece& piece) {
     if (!in) return std::nullopt;
     const auto d = in->all();
     try {
-        const Loader::ZipReader zip(path);
+        const Loader::ZipReader zip(path, kMostListed);
         for (const auto& e : zip.entries()) {
             if (startOf(e, d) != piece.at || e.listedAt < piece.at) continue;
             const auto behind = saysBehind(e, d, piece.at);

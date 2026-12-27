@@ -29,7 +29,7 @@ bool safeRelative(const std::string& p) {
 
 } // namespace
 
-ZipReader::ZipReader(const std::string& path) {
+ZipReader::ZipReader(const std::string& path, uint64_t mostListed) {
     f_ = std::fopen(path.c_str(), "rb");
     if (!f_) throw ZipError("can't open " + path);
     // The reader owns the file only after parsing succeeds. In particular,
@@ -62,6 +62,7 @@ ZipReader::ZipReader(const std::string& path) {
         cdOff = le<uint64_t>(rec + 48);
     }
     if (cdOff > size_ || cdSize > size_ - cdOff) throw ZipError("central directory out of range");
+    if (cdSize > mostListed) throw ZipError("central directory too long");
     std::vector<uint8_t> cd(static_cast<size_t>(cdSize));
     readRaw(cdOff, cd.data(), cd.size());
     size_t p = 0;

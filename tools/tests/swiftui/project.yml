@@ -55,6 +55,7 @@ targets:
       - ../../../app/HydrogenVM/BinaryEditor.swift
       - ../../../app/HydrogenVM/FileEditorSession.swift
       - ../../../app/HydrogenVM/SaveFileStore.swift
+      - ../../../app/HydrogenVM/FileSwap.swift
       - ../../../app/HydrogenVM/SaveTextCodec.swift
       - ../../../app/HydrogenVM/SaveCompression.swift
       - ../../../app/HydrogenVM/SaveSnapshotStore.swift

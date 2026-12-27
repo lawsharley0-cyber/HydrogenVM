@@ -132,6 +132,8 @@ struct SaveHunt: Codable, Equatable, Sendable {
     }
     private(set) var spots: [Spot] = []
     private(set) var numbers: [Int] = []
+    /// The number that is just being written into the places: they have it, or still the last one.
+    private(set) var next: Int?
 
     /// More places than this, and the number is one that is everywhere.
     static let most = 20_000
@@ -149,7 +151,10 @@ struct SaveHunt: Codable, Equatable, Sendable {
     /// A packed file is searched as what is in it. nil also for one that can't be unpacked: whatever looks like a number in
     /// there is chance, and a change to it would cost the save.
     private static func open(_ url: URL) -> (bytes: [UInt8], format: SaveCompressionFormat?)? {
-        guard let data = try? Data(contentsOf: url), data.count <= SaveValues.largest else { return nil }
+        (try? Data(contentsOf: url)).flatMap(unpacked)
+    }
+    private static func unpacked(_ data: Data) -> (bytes: [UInt8], format: SaveCompressionFormat?)? {
+        guard data.count <= SaveValues.largest else { return nil }
         guard SaveCompressionFormat.detect(data) != .none else { return ([UInt8](data), nil) }
         return SaveCompressionFormat.decompress(data, most: 32 << 20).map { ([UInt8]($0.0), $0.1) }
     }
@@ -209,13 +214,19 @@ struct SaveHunt: Codable, Equatable, Sendable {
         }
     }
 
-    /// The files with another number in the places that were found. nil for one that has no room for it.
-    func changing(to number: Int, home: URL) throws -> [(file: URL, old: Data, new: Data)] {
-        guard let last = numbers.last else { return [] }
-        return try Dictionary(grouping: found(home: home) ?? [], by: \.file).sorted { $0.key < $1.key }.map { file, spots in
-            let url = home.appendingPathComponent(file), old = try Data(contentsOf: url)
-            guard case (var bytes, let format)? = Self.open(url) else { throw SaveValues.Failure.gone }
-            let places = spots.compactMap { spot in spot.place(in: bytes.count).map { ($0, spot.form) } }.sorted { $0.0 > $1.0 }
+    /// The files with another number in every place that has the last one. A file or a place that is gone, or one that has no
+    /// room for the number, and there is nothing to write at all.
+    func changing(to number: Int, home: URL) throws -> [FileSwap.Change] {
+        guard let last = numbers.last, numbers.count > 1 else { return [] }
+        guard number != last else { throw Trouble.same }
+        return try Dictionary(grouping: spots, by: \.file).sorted { $0.key < $1.key }.map { file, spots in
+            let url = home.appendingPathComponent(file)
+            guard let old = try? Data(contentsOf: url), case (var bytes, let format)? = Self.unpacked(old) else { throw SaveValues.Failure.gone }
+            // Most are there twice, counted from the start and from the end.
+            let places = try Dictionary(spots.map { spot in
+                guard let at = spot.place(in: bytes.count) else { throw SaveValues.Failure.gone }
+                return (at, spot.form)
+            }) { first, _ in first }
             for (at, form) in places {
                 guard let was = form.bytes(last), let new = form.bytes(number) else { throw SaveValues.Failure.cannotChange }
                 guard form.stands(was, at: at, in: bytes) else { throw SaveValues.Failure.gone }
@@ -223,18 +234,35 @@ struct SaveHunt: Codable, Equatable, Sendable {
                 guard new.count == was.count else { throw SaveValues.Failure.digits(was.count) }
                 bytes.replaceSubrange(at..<(at + was.count), with: new)
             }
-            return (url, old, try format.map { try SaveCompressionFormat.encode(Data(bytes), format: $0) } ?? Data(bytes))
+            return .init(file: url, old: old, new: try format.map { try SaveCompressionFormat.encode(Data(bytes), format: $0) } ?? Data(bytes))
         }
     }
 
-    /// All of the files, or none: if one can't be written, those before it get back what they had.
-    static func write(_ files: [(file: URL, old: Data, new: Data)], with save: (_ file: URL, _ old: Data, _ new: Data) throws -> Void) throws {
-        for (index, one) in files.enumerated() {
-            do { try save(one.file, one.old, one.new) } catch {
-                for done in files[..<index].reversed() { try? save(done.file, done.new, done.old) }
-                throw error
-            }
-        }
+    /// Another number in all of its places, and the search that goes on from it. `record`, where the search is kept, says
+    /// first what is about to be done: whenever the app ends, `kept` knows the number that is there.
+    func change(to number: Int, home: URL, record: URL, backUp: () throws -> Void, save: ([FileSwap.Change]) throws -> Void) throws -> SaveHunt {
+        let files = try changing(to: number, home: home)
+        try backUp()
+        var going = self
+        going.next = number
+        try going.keep(in: record)
+        try save(files)
+        return going.settled(home: home)
+    }
+    func keep(in record: URL) throws {
+        try FileManager.default.createDirectory(at: record.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: record, options: .atomic)
+    }
+    static func kept(in record: URL, home: URL) -> SaveHunt? {
+        (try? Data(contentsOf: record)).flatMap { try? JSONDecoder().decode(SaveHunt.self, from: $0) }?.settled(home: home)
+    }
+    /// Which of the two it is when a change was under way.
+    private func settled(home: URL) -> SaveHunt {
+        guard let next else { return self }
+        var last = self
+        last.next = nil
+        guard let new = try? last.narrowed(next, home: home), new.spots.count == spots.count else { return last }
+        return new
     }
 }
 private extension SaveHunt.Spot {

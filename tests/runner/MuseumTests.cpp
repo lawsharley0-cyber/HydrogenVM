@@ -18,6 +18,9 @@
 #include <string>
 #include <unistd.h>
 #include <zlib.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 using namespace Hydrogen;
 using Museum::Found;
@@ -244,7 +247,12 @@ size_t mostMemory() {
     for (std::string line; std::getline(f, line);) if (line.starts_with("VmHWM:")) return size_t(std::strtoull(line.c_str() + 6, nullptr, 10)) >> 10;
     return 0;
 }
-bool forget() { std::ofstream f("/proc/self/clear_refs"); return bool(f << 5 << std::flush); }
+bool forget() {
+#ifdef __GLIBC__
+    ::malloc_trim(0);   // what earlier checks let go would be taken again unseen
+#endif
+    std::ofstream f("/proc/self/clear_refs"); return bool(f << 5 << std::flush);
+}
 
 const Found* named(const Museum::Look& look, const std::string& name) { for (const Found& f : look.found) if (f.name == name) return &f; return nullptr; }
 
@@ -521,6 +529,168 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         const auto more = Museum::look(folder.path, {"picture.bin", "noise.bin", "gone.bin"});
         check(more.found.size() == 1 && more.found[0].piece.empty() && more.found[0].file == "picture.bin", "a picture with another name is one, and noise is nothing");
     }
+    // ---- Files made to be read over and over: thousands of things that each go on to the end of the file, or are all the same
+    // bytes. What is really there is found, and it is over in a moment.
+    const auto soon = [&](const std::vector<std::string>& names, const char* what, const std::function<bool(const Museum::Look&)>& isRight) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto look = Museum::look(folder.path, names);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        check(isRight(look) && seconds < 4, (std::string(what) + ", in " + std::to_string(seconds) + " s").c_str());
+        for (const auto& name : names) fs::remove(folder.path + "/" + name);
+    };
+    {
+        // Each starts like a file of its kind, and its parts lead from one to the next.
+        const auto chained = [&](const char* what, const std::function<void(Bytes&)>& unit, size_t times = 131072) {
+            Bytes d(16, 1), each;
+            add(d, png);
+            unit(each);
+            for (size_t i = 0; i < times; ++i) add(d, each);
+            folder.write("made.dat", d);
+            soon({"made.dat"}, what, [](const Museum::Look& look) { return look.found.size() == 1 && look.found[0].type == "png"; });
+        };
+        chained("a hundred thousand beginnings of a .png", [](Bytes& d) { text(d, "\x89PNG\r\n\x1A\n"); put(d, 20, 4, true); text(d, "IHDR"); put(d, 8, 4, true); put(d, 8, 4, true); d.resize(32, 1); });
+        chained("of a .gif", [](Bytes& d) { text(d, "GIF89a"); d.resize(13); text(d, "!"); d.push_back(0xFE); d.push_back(31); d.resize(32, 1); });
+        chained("of a .wav", [](Bytes& d) { text(d, "RIFF"); put(d, 99); text(d, "WAVEjunk"); put(d, 24); d.resize(32, 1); });
+        chained("of an .ogg", [](Bytes& d) { text(d, "OggS"); d.push_back(0); d.push_back(2); d.resize(26); d.push_back(1); d.push_back(36); text(d, "\x01vorbis"); d.resize(64); });
+        chained("of a .caf", [](Bytes& d) { text(d, "caff"); put(d, 1, 2, true); put(d, 0, 2); text(d, "desc"); put(d, 52, 8, true); d.resize(64, 1); });
+        chained("of an .aif", [](Bytes& d) { text(d, "FORM"); put(d, 0); text(d, "AIFFjunk"); put(d, 24, 4, true); d.resize(32, 1); });
+        {
+            constexpr uint32_t kTimes = 100000, kFar = kTimes * 10;   // each says that its sound starts behind all of them, and there is nothing
+            Bytes d(16, 1);
+            add(d, png);
+            for (uint32_t i = 0; i < kTimes; ++i) { text(d, "ID3"); put(d, 3, 3); for (const int by : {21, 14, 7, 0}) d.push_back(uint8_t(kFar >> by & 127)); }
+            d.resize(d.size() + (4u << 20));
+            folder.write("made.dat", d);
+            soon({"made.dat"}, "of an .mp3", [](const Museum::Look& look) { return look.found.size() == 1; });
+        }
+        {
+            // Banks of 65,536 sounds whose heads are the banks behind them. The last head is none.
+            Bytes d(16, 1);
+            add(d, png);
+            for (int all = 0; all < 24; ++all) {
+                constexpr uint32_t kTimes = 8000;
+                for (uint32_t i = 0; i < kTimes; ++i) {
+                    const size_t start = d.size();
+                    const uint32_t behind = (kTimes - i) * 64 - 60;
+                    text(d, "FSB5");
+                    for (const uint32_t v : {1u, behind / 8 + 2, behind + 16, 0u, 0u, 2u}) put(d, v);
+                    d.resize(start + 64);
+                    d[start + 4] = 0; d[start + 16] = 0;
+                }
+                put(d, 1, 8); put(d, 0xFFFFFFFE); put(d, 0);
+            }
+            folder.write("made.dat", d);
+            soon({"made.dat"}, "of a sound bank", [](const Museum::Look& look) { return !look.found.empty() && look.found[0].type == "png"; });
+        }
+        {
+            // One bank: every other sound of it is all of its data.
+            const Bytes song = mp3(20000);
+            constexpr uint32_t kTimes = 65536;
+            Bytes d;
+            text(d, "FSB5");
+            for (const size_t v : {size_t(1), size_t(kTimes), size_t(kTimes * 8), size_t(0), song.size() / 16 * 16, size_t(11)}) put(d, v);
+            d.resize(60);
+            for (uint32_t i = 0; i < kTimes; ++i) put(d, uint64_t(8) << 1 | uint64_t(i % 2 ? song.size() / 16 : 0) << 6 | uint64_t(1152) << 34, 8);
+            add(d, song);
+            folder.write("made.fsb", d);
+            soon({"made.fsb"}, "a bank whose sounds are all the same one", [](const Museum::Look& look) { return !look.found.empty() && look.found[0].type == "mp3" && look.found.size() < 100; });
+        }
+        {
+            // An archive in which all entries are one: four megabytes that start like a picture.
+            Bytes d, list, much(4u << 20, 7);
+            std::copy(png.begin(), png.begin() + 8, much.begin());
+            const auto entry = [&](const std::string& name, const Bytes& in, size_t at, bool isNew) {
+                Bytes same;
+                put(same, 20, 2); put(same, 0, 4); put(same, 0); put(same, ::crc32(0, in.data(), uInt(in.size()))); put(same, in.size()); put(same, in.size()); put(same, name.size(), 2); put(same, 0, 2);
+                if (isNew) { put(d, 0x04034B50); add(d, same); text(d, name); add(d, in); }
+                put(list, 0x02014B50); put(list, 20, 2); add(list, same); put(list, 0, 2); put(list, 0, 2); put(list, 0, 2); put(list, 0); put(list, at); text(list, name);
+            };
+            entry("one.png", png, 0, true);
+            const size_t at = d.size();
+            for (int i = 0; i < 30000; ++i) entry("all.png", much, at, !i);
+            const size_t listed = d.size();
+            add(d, list);
+            put(d, 0x06054B50); put(d, 0); put(d, 30001, 2); put(d, 30001, 2); put(d, list.size()); put(d, listed); put(d, 0, 2);
+            folder.write("made.zip", d);
+            soon({"made.zip"}, "an archive whose files are all the same one", [](const Museum::Look& look) { return look.found.size() == 1 && look.found[0].name == "one.png"; });
+        }
+        {
+            // An archive with a list of seventeen megabytes: it isn't taken into memory. What lies in the archive as it is, is found all the same.
+            Bytes d, list;
+            for (int i = 0; i < 280; ++i) {
+                Bytes same;
+                put(same, 20, 2); put(same, 0, 4); put(same, 0); put(same, ::crc32(0, png.data(), uInt(png.size()))); put(same, png.size()); put(same, png.size()); put(same, 5, 2); put(same, 0, 2);
+                if (!i) { put(d, 0x04034B50); add(d, same); text(d, "a.png"); add(d, png); }
+                put(list, 0x02014B50); put(list, 20, 2); add(list, same); put(list, 60000, 2); put(list, 0, 2); put(list, 0, 2); put(list, 0); put(list, 0); text(list, "a.png");
+                list.resize(list.size() + 60000, ' ');
+            }
+            const size_t listed = d.size();
+            add(d, list);
+            put(d, 0x06054B50); put(d, 0); put(d, 280, 2); put(d, 280, 2); put(d, list.size()); put(d, listed); put(d, 0, 2);
+            folder.write("long.zip", d);
+            bool isRead = false, isRefused = false;
+            try { isRead = Loader::ZipReader(folder.path + "/long.zip").entries().size() == 280; } catch (const Loader::ZipError&) {}
+            try { const Loader::ZipReader zip(folder.path + "/long.zip", list.size() - 1); } catch (const Loader::ZipError&) { isRefused = true; }
+            check(isRead && isRefused, "an archive's list can be too long for who reads it");
+            soon({"long.zip"}, "and is for the museum", [](const Museum::Look& look) { return look.found.size() == 1 && look.found[0].piece.starts_with("-f"); });
+        }
+        {
+            // Unity's: twenty thousand sounds that are the same four megabytes, and as many figures on as many textures with one number.
+            const Bytes song = mp3(10000);
+            Unity u{9, "4.6.9f1", false, {}};
+            for (int i = 0; i < 20000; ++i) {
+                Bytes clip;
+                u.counted(clip, "song");
+                for (const int v : {5, 14, 1, 1}) u.number(clip, uint32_t(v));
+                u.number(clip, song.size()); u.number(clip, 0);
+                u.objects.push_back({83, i, clip});
+            }
+            folder.write("made.assets", u.file()); folder.write("made.assets.resS", song);
+            soon({"made.assets", "made.assets.resS"}, "thousands of sounds that are the same one", [](const Museum::Look& look) { return !look.found.empty() && look.found[0].name == "song" && look.found.size() < 100; });
+            u.objects.clear();
+            const Bytes texture = texture4(u, "sheet", painted(8, 8, 0)), sprite = sprite4(u, "coin", 1, 0, 0, 8, 4);
+            for (int i = 0; i < 40000; ++i) u.objects.push_back({28, 1, texture});
+            for (int i = 0; i < 40000; ++i) u.objects.push_back({213, 1, sprite});
+            folder.write("made.assets", u.file());
+            soon({"made.assets"}, "thousands of textures with one number", [](const Museum::Look& look) { return look.found.size() == 40000 && look.found[0].figures.size() == 40000; });
+        }
+        {
+            // A bundle of twelve blocks that are eight megabytes each when they are unpacked, and sounds that lie in one after the other.
+            constexpr size_t kBlock = 8u << 20;
+            const auto zeros = [](size_t n) {   // one, the same again and again, and five at the end
+                Bytes out{0x1F, 0, 1, 0};
+                size_t left = n - 6 - 19;
+                for (; left >= 255; left -= 255) out.push_back(255);
+                out.push_back(uint8_t(left)); out.push_back(0x50); out.resize(out.size() + 5);
+                return out;
+            };
+            Unity u{17, "5.6.4p1", false, {}};
+            for (int i = 0; i < 6000; ++i) {
+                Bytes clip;
+                u.counted(clip, "hit");
+                for (const int v : {0, 1, 22050, 16}) u.number(clip, uint32_t(v));
+                real(clip, 0.5f);
+                for (int j = 0; j < 4; ++j) u.number(clip, 0);
+                u.counted(clip, "archive:/CAB-1/CAB-1.resource"); u.number(clip, uint64_t(i % 12) * kBlock + 64, 8); u.number(clip, 64, 8); u.number(clip, 1);
+                u.objects.push_back({83, i + 1, clip});
+            }
+            const Bytes file = u.file(), block = zeros(kBlock);
+            Bytes list(16), d;
+            put(list, 13, 4, true);
+            put(list, file.size(), 4, true); put(list, file.size(), 4, true); put(list, 0, 2, true);
+            for (int i = 0; i < 12; ++i) { put(list, kBlock, 4, true); put(list, block.size(), 4, true); put(list, 3, 2, true); }
+            put(list, 2, 4, true);
+            put(list, 0, 8, true); put(list, file.size(), 8, true); put(list, 4, 4, true); text(list, "CAB-1", true);
+            put(list, file.size(), 8, true); put(list, 12 * kBlock, 8, true); put(list, 0, 4, true); text(list, "CAB-1.resource", true);
+            text(d, "UnityFS", true); put(d, 6, 4, true); text(d, "5.x.x", true); text(d, "5.6.4p1", true);
+            put(d, 0, 8, true); put(d, list.size(), 4, true); put(d, list.size(), 4, true); put(d, 0x40, 4, true);
+            add(d, list); add(d, file);
+            for (int i = 0; i < 12; ++i) add(d, block);
+            folder.write("made.unity3d", d);
+            soon({"made.unity3d"}, "a bundle whose sounds lie in one block after the other", [](const Museum::Look& look) { return look.found.empty() && look.unread > 12; });
+            Museum::forget();
+        }
+    }
     // ---- FMOD's sound banks.
     for (const char version : {'3', '4'}) {
         const std::string name = std::string("sounds") + version + ".fsb";
@@ -610,6 +780,16 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
             const auto start = std::chrono::steady_clock::now();
             const auto it = Museum::look(folder.path, {"ui.sc", "ui_tex.sc"});
             check(it.found.size() == 1 && it.found[0].figures.size() == 1 && it.found[0].figures[0].name == "ab" && std::chrono::steady_clock::now() - start < std::chrono::seconds(4), "thirty thousand names for one thing");
+            // One shape again and again: the last one counts, once.
+            many.assign(19, 0);
+            for (int i = 0; i < 30000; ++i) tag(many, 2, shape(1, i < 29999 ? std::vector<Corners>{} : std::vector<Corners>(30000, upright)));
+            put(many, 0, 5);
+            folder.write("ui.sc", many);
+            soon({"ui.sc"}, "thirty thousand shapes with one number", [](const Museum::Look& look) { return look.found.empty(); });
+            folder.write("ui.sc", many);
+            keep("ui_tex.sc", sc);
+            soon({"ui.sc", "ui_tex.sc"}, "and with their texture", [](const Museum::Look& look) { return look.found.size() == 1 && look.found[0].figures.size() == 1; });
+            keep("ui_tex.sc", sc);
             Bytes head{'S', 'C'}; put(head, 4, 4, true); put(head, 64, 4, true); head.resize(64);
             folder.write("ui.sc", head);
             check(Museum::look(folder.path, {"ui.sc"}).found.empty(), "a head that is longer than its file");

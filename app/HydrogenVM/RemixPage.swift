@@ -12,7 +12,7 @@ struct RemixPage: View {
 
     init(model: MuseumModel) {
         self.model = model
-        _chosen = State(initialValue: (model.remix ?? .first(for: model.museum)).from(MuseumModel.others(than: model.app).map(\.info.bundleIdentifier)))
+        _chosen = State(initialValue: (model.remix ?? .first(for: model.museum)).from(MuseumModel.others(than: model.app).map(\.info.bundleIdentifier)).fitting(model.museum))
     }
 
     private var wanted: Remix { chosen.fitting(model.museum) }
@@ -77,8 +77,8 @@ struct RemixPage: View {
     @ViewBuilder private var mixing: some View {
         if mixesPictures || mixesSounds {
             GlossSection {
-                if mixesPictures { Toggle("All pictures", isOn: $chosen.mixedPictures).accessibilityIdentifier("remix-pictures") }
-                if mixesSounds { Toggle("All sounds", isOn: $chosen.mixedSounds).accessibilityIdentifier("remix-sounds") }
+                if mixesPictures { Toggle("All pictures", isOn: Binding(get: { chosen.mixedPictures }, set: { chosen = chosen.mixing(pictures: $0, in: model.museum) })).accessibilityIdentifier("remix-pictures") }
+                if mixesSounds { Toggle("All sounds", isOn: Binding(get: { chosen.mixedSounds }, set: { chosen = chosen.mixing(sounds: $0, in: model.museum) })).accessibilityIdentifier("remix-sounds") }
             } header: {
                 Text("Mix up")
             } footer: {
@@ -91,7 +91,8 @@ struct RemixPage: View {
 
     private var sources: some View {
         GlossSection {
-            source("This game", "Everything changes places within the game", chosen.source == .thisGame, id: "own") { chosen.source = .thisGame }
+            let own = chosen.withItsOwn(model.museum)
+            source("This game", withItsOwn(own), chosen.source == .thisGame, id: "own") { chosen = own }.disabled(!own.isMixed)
             source("Surprise me", others.count == 1 ? "From \(others[0].title)" : "From up to \(MuseumModel.mostGames) games in your library, others each time", chosen.source == .library, id: "library") { chosen.source = .library }
             if case .games = chosen.source {
                 source("Games I pick", picked.isEmpty ? "Choose at least one below" : "\(picked.count) chosen", true, id: "picked") {}
@@ -117,6 +118,13 @@ struct RemixPage: View {
         .listRowBackground(Gloss.card)
     }
 
+    /// What comes out when nothing but the game's own things change places.
+    private func withItsOwn(_ own: Remix) -> String {
+        if !own.isMixed { return "It has nothing that could change places" }
+        if own.mixedPictures != chosen.mixedPictures { return "Only its sounds: no two of its pictures are alike enough" }
+        if own.mixedSounds != chosen.mixedSounds { return "Only its pictures: no two of its sounds are alike enough" }
+        return "Everything changes places within the game"
+    }
     private func source(_ title: String, _ detail: String, _ isOn: Bool, id: String, choose: @escaping () -> Void) -> some View {
         Button(action: choose) {
             HStack {

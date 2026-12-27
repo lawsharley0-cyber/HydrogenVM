@@ -14,7 +14,7 @@ enum class Codec { Pcm8, Pcm16, Ima, Mp3, Other };
 
 // One sound of `bytes` bytes at `from` in the bank, which starts at `at` in the file.
 void add(Bank& bank, std::span<const uint8_t> d, uint64_t at, uint64_t from, uint64_t bytes, Codec codec, uint32_t samples, uint32_t rate, uint32_t channels, std::string name,
-         const std::string& file, Wrap wrap) {
+         const std::string& file, Wrap wrap, Steps& steps) {
     if (!bytes || from > d.size() || bytes > d.size() - from) return;
     Found one;
     one.kind = Found::Kind::Sound;
@@ -22,6 +22,7 @@ void add(Bank& bank, std::span<const uint8_t> d, uint64_t at, uint64_t from, uin
     one.name = std::move(name);
     Piece piece{wrap, Piece::How::Samples, 0, int(std::min(rate, 400000u)), int(channels), 0, at + from, bytes};
     if (codec == Codec::Mp3) {
+        if (!steps.take(bytes)) return;   // the sounds of a bank needn't lie one after the other
         // The frames may stand at round places, with nothing between them: then it is no .mp3 for others.
         const auto part = d.subspan(size_t(from), size_t(bytes));
         const auto whole = measure(part);
@@ -54,7 +55,7 @@ void add(Bank& bank, std::span<const uint8_t> d, uint64_t at, uint64_t from, uin
 }
 } // namespace
 
-std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std::string& file, Wrap wrap) {
+std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std::string& file, Wrap wrap, Steps& steps) {
     if (d.size() < 64 || std::memcmp(d.data(), "FSB", 3)) return std::nullopt;
     Bank bank;
     if (d[3] == '5') {
@@ -66,13 +67,13 @@ std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std
         std::vector<Sound> list;
         uint64_t place = head;
         for (uint32_t i = 0; i < count; ++i) {
-            if (place + 8 > head + heads) return std::nullopt;
+            if (place + 8 > head + heads || !steps.take()) return std::nullopt;
             const uint64_t v = uint64_t(le32(&d[size_t(place) + 4])) << 32 | le32(&d[size_t(place)]);
             place += 8;
             static constexpr uint32_t kRates[16] = {4000, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000};
             Sound one{(v >> 6 & 0xFFFFFFF) * 16, uint32_t(v >> 34), kRates[v >> 1 & 15], uint32_t(v >> 5 & 1) + 1};
             for (bool more = v & 1; more;) {
-                if (place + 4 > head + heads) return std::nullopt;
+                if (place + 4 > head + heads || !steps.take()) return std::nullopt;
                 const uint32_t w = le32(&d[size_t(place)]), size = w >> 1 & 0xFFFFFF, kind = w >> 25;
                 place += 4;
                 if (place + size > head + heads) return std::nullopt;
@@ -91,7 +92,7 @@ std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std
                 const uint64_t from = head + heads, text = from + le32(&d[size_t(from + i * 4)]);
                 for (uint64_t c = text; c < from + names && d[size_t(c)] && name.size() < 120; ++c) name.push_back(char(d[size_t(c)]));
             }
-            add(bank, d, at, sounds + list[i].from, end - list[i].from, codec, list[i].samples, list[i].rate, list[i].channels, name, file, wrap);
+            add(bank, d, at, sounds + list[i].from, end - list[i].from, codec, list[i].samples, list[i].rate, list[i].channels, name, file, wrap, steps);
         }
         bank.bytes = sounds + data;
         return bank;
@@ -104,6 +105,7 @@ std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std
     std::vector<Sound> list;
     uint64_t place = head;
     for (uint32_t i = 0; i < count; ++i) {
+        if (!steps.take()) return std::nullopt;
         // "Short heads": the first is whole, the others say only how long theirs is.
         if (i && mode & 2) {
             if (place + 8 > sounds) return std::nullopt;
@@ -133,7 +135,7 @@ std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std
     for (const Sound& s : list) {
         const Codec codec = s.mode & 0x200 ? Codec::Mp3 : s.mode & 0x400000 ? Codec::Ima : s.mode & 0x1F802C00 ? Codec::Other : s.mode & 0x10 ? Codec::Pcm16 : s.mode & 8 ? Codec::Pcm8 : Codec::Other;
         if (from + s.bytes > sounds + data) break;
-        add(bank, d, at, from, s.bytes, codec, s.samples, s.rate, s.channels, s.name, file, wrap);
+        add(bank, d, at, from, s.bytes, codec, s.samples, s.rate, s.channels, s.name, file, wrap, steps);
         from += (uint64_t(s.bytes) + round - 1) / round * round;
     }
     bank.bytes = sounds + data;

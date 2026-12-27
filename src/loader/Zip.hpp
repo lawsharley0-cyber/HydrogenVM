@@ -23,7 +23,8 @@ struct ZipEntry {
 
 class ZipReader {
 public:
-    explicit ZipReader(const std::string& path);
+    // `mostListed`: a list of its entries that is longer than this many bytes is refused, before memory is taken for it.
+    explicit ZipReader(const std::string& path, uint64_t mostListed = UINT64_MAX);
     ~ZipReader();
     ZipReader(const ZipReader&) = delete;
     ZipReader& operator=(const ZipReader&) = delete;

@@ -76,7 +76,7 @@ final class SaveEditorModel {
         reads += 1
         let turn = reads, home = save.home, huntFile = huntFile, store = app.modStore
         let (new, kept, places, modded) = await Task.detached(priority: .userInitiated) {
-            let kept = (try? Data(contentsOf: huntFile)).flatMap { try? JSONDecoder().decode(SaveHunt.self, from: $0) }
+            let kept = SaveHunt.kept(in: huntFile, home: home)
             return (SaveValues.read(home: home), kept, kept?.found(home: home)?.count, store.moddedSave)
         }.value
         guard turn == reads else { return }
@@ -132,12 +132,14 @@ final class SaveEditorModel {
         let name = app.recentsID(save).map { $0.isLetter || $0.isNumber || ".-_+".contains($0) ? String($0) : "_" }.joined()
         return app.keptDir.appending(path: "Number searches/\(name).json", directoryHint: .notDirectory)
     }
+    private func show(_ new: SaveHunt?) { (hunt, places) = (new, new?.found(home: save.home)?.count) }
     private func keep(_ new: SaveHunt?) {
-        (hunt, places) = (new, new?.found(home: save.home)?.count)
+        show(new)
         let file = huntFile
         guard let new else { try? FileManager.default.removeItem(at: file); return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(new).write(to: file, options: .atomic)
+        do { try new.keep(in: file) } catch {
+            problem = Problem(title: "The app can't remember this number", text: "Leave this page open, or you have to start over with the search. \(error.localizedDescription)")
+        }
     }
     func forgetHunt() { keep(nil) }
 
@@ -156,18 +158,12 @@ final class SaveEditorModel {
     }
     func change(foundTo number: Int) {
         guard let hunt else { return }
-        let home = save.home
+        let home = save.home, record = huntFile
         write { backUp in
-            let files = try hunt.changing(to: number, home: home)
-            try backUp()
-            try SaveHunt.write(files) { url, old, new in
-                let store = SaveFileStore(url: url)
-                guard try store.load() == old else { throw SaveValues.Failure.gone }
-                try store.save(new)
-            }
-        } then: { [self] in
-            // The next number is this one: the search goes on from here.
-            keep((try? hunt.narrowed(number, home: home)) ?? nil)
+            try hunt.change(to: number, home: home, record: record, backUp: backUp) { try SaveFileStore.save($0) }
+        } then: { [self] new in   // the search goes on from here
+            show(new)
+            try? new.keep(in: record)   // it knows both numbers already
         }
     }
 }

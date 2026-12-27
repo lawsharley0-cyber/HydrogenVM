@@ -68,6 +68,21 @@ struct Remix: Codable, Equatable, Sendable {
                      mixedSounds: mixedSounds && (isOwn ? museum?.canMixSounds : museum?.hasSounds) == true,
                      mixedPictures: mixedPictures && (isOwn ? museum?.canMixPictures : museum?.hasPictures) == true, source: source)
     }
+    /// What is left of it with nothing but the game's own things: some games have too few that are alike.
+    func withItsOwn(_ museum: GameMuseum?) -> Remix {
+        var new = self
+        new.source = .thisGame
+        return new.fitting(museum)
+    }
+    /// Switched on or off. What this game can't mix by itself comes from others then: a switch that is on does something.
+    func mixing(pictures: Bool? = nil, sounds: Bool? = nil, in museum: GameMuseum?) -> Remix {
+        var new = self
+        new.mixedPictures = pictures ?? mixedPictures
+        new.mixedSounds = sounds ?? mixedSounds
+        let own = new.withItsOwn(museum)
+        if source == .thisGame, (new.mixedPictures, new.mixedSounds) != (own.mixedPictures, own.mixedSounds) { new.source = .library }
+        return new
+    }
     var name: String {
         let mixed = mixedSounds && mixedPictures ? "Mixed-up pictures and sounds" : mixedPictures ? "Mixed-up pictures" : mixedSounds ? "Mixed-up sounds" : nil
         return [look?.title, mixed.map { $0 + (source == .thisGame ? "" : " from other games") }].compactMap { $0 }.joined(separator: ", ")
@@ -136,6 +151,18 @@ struct Remix: Codable, Equatable, Sendable {
             if !puts.isEmpty { result.append(Repaint(sheet: sheet, puts: puts)) }
         }
         return result
+    }
+
+    /// Whether any of the game's pictures finds another one like it. Nearly always one of the first does.
+    static func canShuffle(_ museum: GameMuseum) -> Bool {
+        let all = museum.picturesToMix, bundle = URL(fileURLWithPath: "/")
+        var random = SystemRandomNumberGenerator()
+        return [40, all.count].contains { count in
+            var some = GameMuseum()
+            some.exhibits = [.picture: Array(all.prefix(count))]
+            var pool = Shapes([(bundle, some)])
+            return all.prefix(count).contains { $0.canChange && pool.like($0, but: Loan(bundle: bundle, place: $0.best), using: &random) != nil }
+        }
     }
 
     /// Pictures by their shape and size, to find one like another.
@@ -214,6 +241,7 @@ extension GameMuseum {
         }
     }
     var canMixSounds: Bool { !soundsToMix.isEmpty }
+    var canMixPictures: Bool { Remix.canShuffle(self) }
 }
 
 private extension Array {
@@ -294,7 +322,8 @@ struct Workshop: Sendable {
     func change(_ places: [Exhibit.Place], isGames: Bool = false, make: (URL, [Exhibit.Place]) throws -> Made?) throws {
         try edit { folder, changes, gamesOwn in
             var done = 0
-            for places in Self.bySheet(places) {
+            // A copy that can only be looked at, in an archive for example, is no reason to leave the others as they are.
+            for places in Self.bySheet(places.filter { !$0.isFixed }) {
                 let path = places[0].path, own = folder.appendingPathComponent(path), original = store.bundle.appendingPathComponent(path), has = changes[path] != nil
                 guard let made = try make(has ? own : original, places) else { continue }
                 try made.put(at: own, over: original)

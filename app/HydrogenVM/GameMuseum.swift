@@ -78,10 +78,6 @@ struct GameMuseum: Sendable {
         let figures = all(.figure).filter { !$0.isWriting }, sheets = Set(all(.figure).flatMap { $0.places.map(\.sheet) })
         return figures + all(.picture).filter { one in !one.isWriting && !one.places.contains { sheets.contains($0) } }
     }
-    var canMixPictures: Bool {
-        let all = picturesToMix
-        return all.count > 1 && all.contains(where: \.canChange)
-    }
 
     /// A few to show what a remix does: large ones, each from another file as long as there are enough, figures first.
     func samples(_ count: Int) -> [Exhibit] {

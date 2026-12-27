@@ -11,6 +11,9 @@
 #include <functional>
 #include <string>
 #include <zlib.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 using namespace Hydrogen::Graphics;
 
@@ -249,6 +252,9 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         check(all, "PNGs of every small size, interlaced or not");
         // The most memory at one time since it was last asked, in KB. Linux keeps the books.
         const auto most = [](bool startOver) -> long {
+#ifdef __GLIBC__
+            if (startOver) ::malloc_trim(0);   // what earlier checks let go would be taken again unseen
+#endif
             if (startOver) { FILE* f = std::fopen("/proc/self/clear_refs", "w"); if (!f) return -1; std::fputs("5", f); if (std::fclose(f)) return -1; }
             long kb = -1;
             char line[128];

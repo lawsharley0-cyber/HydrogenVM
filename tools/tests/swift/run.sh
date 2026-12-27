@@ -35,13 +35,13 @@ sources() {   # what each test needs beside itself
     diary) echo DiaryTests PlayDiary ;;
     numbers) echo NumberTests ScreenNumber ;;
     values) echo ValueTests ValueFile SaveCompression ;;
-    rules) echo GameValueTests $RULES SaveValues FileModels SaveCatalog SaveSnapshotStore ConsoleReport ModPackage ModStore ZipWriter Workshop GameMuseum SpriteSheet ;;
+    rules) echo GameValueTests $RULES SaveValues FileSwap FileModels SaveCatalog SaveSnapshotStore ConsoleReport ModPackage ModStore ZipWriter Workshop GameMuseum SpriteSheet ;;
     enhance) echo EnhanceTests Enhance PlaySettings ;;
     museum) echo MuseumTests SpriteSheet GameMuseum SaveSnapshotStore ;;
     surfaces) echo SurfaceTests Surfaces ;;
     recent) echo RecentSaveFilesTests RecentSaveFiles ;;
     batch) echo BatchSelectionTests BatchSelection BatchSnapshot ;;
-    editor) echo SaveFileStoreTests SaveFileStore SaveCompression SaveTextCodec SQLiteEditStore SaveSnapshotStore SaveConfigLine JSONSaveDocument PlistSaveDocument ;;
+    editor) echo SaveFileStoreTests SaveFileStore FileSwap SaveCompression SaveTextCodec SQLiteEditStore SaveSnapshotStore SaveConfigLine JSONSaveDocument PlistSaveDocument ;;
     *) return 1 ;;
   esac
 }

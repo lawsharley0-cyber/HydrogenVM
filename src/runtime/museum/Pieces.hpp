@@ -17,6 +17,7 @@ public:
     virtual std::vector<File> files() { return {}; }                           // in a bundle
     // Where in the file itself this part lies, if it does as it is.
     virtual std::optional<uint64_t> plainAt(uint64_t, uint64_t) const { return std::nullopt; }
+    virtual uint64_t unpackedSoFar() const { return 0; }                       // bytes, those that were let go again too
     std::vector<uint8_t> some(uint64_t at, size_t n) {   // as much as there is
         std::vector<uint8_t> out;
         if (at < size()) read(at, size_t(std::min<uint64_t>(n, size() - at)), out);
@@ -51,6 +52,19 @@ struct Piece {
     Graphics::Bare bare() const { return {b, c, Graphics::Pixels(a), bool(d & 1)}; }
 };
 
+// How much a file may ask for before the search in it ends. What is really there is read once, so it always gets by; damaged
+// or made for it, a file can say the same few bytes belong to thousands of things, which would then all be read.
+class Steps {
+public:
+    explicit Steps(uint64_t left) : left_(left) {}
+    static Steps of(uint64_t size) { return Steps(size * 4 + (1u << 20)); }
+    // false: that was too much, and all that follows is too.
+    bool take(uint64_t n = 1) { if (n > left_) { left_ = 0; return false; } left_ -= n; return true; }
+    bool isOver() const { return !left_; }
+private:
+    uint64_t left_;
+};
+
 // An ordinary file that starts at `d`, and how long it is there.
 struct Measured {
     Found::Kind kind = Found::Kind::Picture;
@@ -59,13 +73,14 @@ struct Measured {
     int width = 0, height = 0;
     double seconds = 0;
 };
-std::optional<Measured> measure(std::span<const uint8_t> d);
+std::optional<Measured> measure(std::span<const uint8_t> d, Steps& steps);
+inline std::optional<Measured> measure(std::span<const uint8_t> d) { Steps steps = Steps::of(d.size()); return measure(d, steps); }
 // The frames of an .mp3 that stand at round places with nothing between them, one right after the other.
 std::vector<uint8_t> mp3Without(std::span<const uint8_t> d, double& seconds);
 
 // One file each. `found` gets what is in it.
 struct Bank { std::vector<Found> found; int unread = 0; uint64_t bytes = 0; };
-std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std::string& file, Wrap wrap);   // FMOD's
+std::optional<Bank> soundBank(std::span<const uint8_t> d, uint64_t at, const std::string& file, Wrap wrap, Steps& steps);   // FMOD's
 
 // Supercell's .sc: textures, and which figures lie on them.
 void supercell(const std::string& path, const std::string& file, Look& look);

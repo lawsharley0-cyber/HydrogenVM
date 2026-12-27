@@ -59,18 +59,36 @@ final class SaveFileStore {
         }
         guard try Data(contentsOf: url) == revision else { throw Failure.changedOnDisk }
         if bytes == revision { return }
-        let fm = FileManager.default
-        let directory = backupDirectory
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let backup = directory.appendingPathComponent("\(UUID().uuidString).bak")
-        try revision.write(to: backup, options: .atomic)
+        let backup = try backUp(revision)
         // Recheck after backup creation, before replacing the destination.
         guard try Data(contentsOf: url) == revision else { throw Failure.changedOnDisk }
         try bytes.write(to: url, options: .atomic)
         guard try Data(contentsOf: url) == bytes else { throw Failure.verificationFailed }
         self.revision = bytes
-        // Backup retention is best effort only after a verified commit.
-        let backups = (try? fm.contentsOfDirectory(at: directory,
+        trimBackups(keeping: backup)
+    }
+
+    /// Several files that belong together: all of them, or none (see `FileSwap`).
+    static func save(_ files: [FileSwap.Change], backupRoot: URL? = nil) throws {
+        let stores = files.map { SaveFileStore(url: $0.file, backupRoot: backupRoot) }
+        for (store, one) in zip(stores, files) { guard try store.load() == one.old else { throw FileSwap.Trouble.changedOnDisk } }
+        let backups = try zip(stores, files).map { try $0.backUp($1.old) }
+        if let root = stores.first?.backupRoot { try FileSwap.perform(files, staging: root.appendingPathComponent("Underway", isDirectory: true)) }
+        for (store, backup) in zip(stores, backups) { store.trimBackups(keeping: backup) }
+    }
+
+    private func backUp(_ bytes: Data) throws -> URL {
+        let directory = backupDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let backup = directory.appendingPathComponent("\(UUID().uuidString).bak")
+        try bytes.write(to: backup, options: .atomic)
+        return backup
+    }
+
+    /// Backup retention is best effort only after a verified commit.
+    private func trimBackups(keeping backup: URL) {
+        let fm = FileManager.default
+        let backups = (try? fm.contentsOfDirectory(at: backupDirectory,
             includingPropertiesForKeys: [.creationDateKey])) ?? []
         let ordered = backups.filter { $0.pathExtension == "bak" }.sorted {
             ((try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) >

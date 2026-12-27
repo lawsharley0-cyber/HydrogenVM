@@ -258,6 +258,6 @@ struct MuseumTests {
         check(!mix.contains(where: \.isWriting) && !mix.contains { $0.kind == .picture && ["Player walk", "Bird", "Units"].contains($0.title) && $0.canChange && $0.best.part != "-z8@2+1" } && mix.contains { $0.title == "Coin" }, "what can be mixed up: no letters, and no sheets that have figures on them")
         var fixed = GameMuseum()
         fixed.exhibits = [.picture: [walk[1]], .sound: [Exhibit(kind: .sound, title: "a", places: [.init(path: "x", part: "b", bytes: 1, isFixed: true)])]]
-        check(!fixed.isEmpty && !fixed.hasPictures && !fixed.hasSounds && !fixed.canMixPictures && fixed.samples(3).isEmpty, "a museum of things that can only be looked at")
+        check(!fixed.isEmpty && !fixed.hasPictures && !fixed.hasSounds && fixed.samples(3).isEmpty, "a museum of things that can only be looked at")
     }
 }

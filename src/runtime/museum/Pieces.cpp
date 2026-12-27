@@ -111,15 +111,22 @@ class Bundle final : public Contents {
 public:
     static std::unique_ptr<Bundle> open(std::unique_ptr<Mapped> file) {
         auto it = std::unique_ptr<Bundle>(new Bundle(std::move(file)));
-        return it->start() ? std::move(it) : nullptr;
+        if (!it->start()) return nullptr;
+        uint64_t to = 0;
+        for (size_t i = it->blocks_.size(); i--;) {
+            Block& b = it->blocks_[i];
+            const bool isPlain = b.how == 0 && b.packed == b.size;
+            b.plainTo = isPlain ? to ? to : b.from + b.size : 0;
+            to = b.plainTo;
+        }
+        return it;
     }
     uint64_t size() const override { return size_; }
     bool read(uint64_t at, size_t n, std::vector<uint8_t>& out) override {
         if (at > size_ || n > size_ - at) return false;
         out.clear();
         out.reserve(n);
-        size_t i = size_t(std::upper_bound(blocks_.begin(), blocks_.end(), at, [](uint64_t v, const Block& b) { return v < b.from; }) - blocks_.begin()) - 1;
-        for (; out.size() < n && i < blocks_.size(); ++i) {
+        for (size_t i = blockAt(at); out.size() < n && i < blocks_.size(); ++i) {
             const auto* block = unpacked(i);
             if (!block) return false;
             const size_t skip = size_t(at - blocks_[i].from), take = std::min(n - out.size(), block->size() - skip);
@@ -130,16 +137,15 @@ public:
     }
     std::vector<File> files() override { return files_; }
     std::optional<uint64_t> plainAt(uint64_t at, uint64_t n) const override {
-        std::optional<uint64_t> found;
-        for (const Block& b : blocks_) {   // they lie one after the other in the file too
-            if (b.from + b.size <= at || b.from >= at + n) continue;
-            if (b.how != 0) return std::nullopt;
-            if (at >= b.from) found = b.packedAt + (at - b.from);
-        }
-        return found;
+        if (!n || at >= size_ || n > size_ - at) return std::nullopt;
+        const Block& b = blocks_[blockAt(at)];   // the plain ones lie one after the other in the file too
+        return b.plainTo >= at + n ? std::optional(b.packedAt + (at - b.from)) : std::nullopt;
     }
+    uint64_t unpackedSoFar() const override { return unpacked_; }
 private:
-    struct Block { uint64_t from = 0, size = 0, packedAt = 0, packed = 0; int how = 0; bool sizeFollows = false; };
+    // `plainTo`: up to where everything from here on lies in the file as it is.
+    struct Block { uint64_t from = 0, size = 0, packedAt = 0, packed = 0; int how = 0; bool sizeFollows = false; uint64_t plainTo = 0; };
+    size_t blockAt(uint64_t at) const { return size_t(std::upper_bound(blocks_.begin(), blocks_.end(), at, [](uint64_t v, const Block& b) { return v < b.from; }) - blocks_.begin()) - 1; }
     explicit Bundle(std::unique_ptr<Mapped> file) : file_(std::move(file)) {}
 
     static bool unpack(std::span<const uint8_t> in, uint64_t size, int how, bool sizeFollows, std::vector<uint8_t>& out) {
@@ -157,6 +163,7 @@ private:
         std::vector<uint8_t> out;
         if (!unpack(file_->all().subspan(size_t(b.packedAt), size_t(b.packed)), b.size, b.how, b.sizeFollows, out)) return nullptr;
         keptBytes_ += out.size();
+        unpacked_ += out.size();
         kept_.emplace_back(i, std::move(out));
         return &kept_.back().second;
     }
@@ -238,7 +245,7 @@ private:
     std::unique_ptr<Mapped> file_;
     std::vector<Block> blocks_;
     std::deque<std::pair<size_t, std::vector<uint8_t>>> kept_;
-    uint64_t keptBytes_ = 0;
+    uint64_t keptBytes_ = 0, unpacked_ = 0;
     std::vector<File> files_;
     uint64_t size_ = 0;
 };
@@ -281,10 +288,10 @@ std::optional<Measured> picture(const char* type, uint64_t bytes, uint32_t width
     if (!width || !height || width > 16384 || height > 16384) return std::nullopt;
     return Measured{Found::Kind::Picture, type, bytes, int(width), int(height), 0};
 }
-std::optional<Measured> png(std::span<const uint8_t> d) {
+std::optional<Measured> png(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 57 || !is(&d[0], "\x89PNG\r\n\x1A\n", 8)) return std::nullopt;
     uint32_t width = 0, height = 0;
-    for (size_t at = 8; at + 12 <= d.size();) {
+    for (size_t at = 8; at + 12 <= d.size() && steps.take();) {
         const uint32_t length = be32(&d[at]);
         if (length > d.size() - at - 12) return std::nullopt;
         if (is(&d[at + 4], "IHDR") && length >= 13) { width = be32(&d[at + 8]); height = be32(&d[at + 12]); }
@@ -294,10 +301,10 @@ std::optional<Measured> png(std::span<const uint8_t> d) {
     }
     return std::nullopt;
 }
-std::optional<Measured> jpeg(std::span<const uint8_t> d) {
+std::optional<Measured> jpeg(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 64 || d[0] != 0xFF || d[1] != 0xD8 || d[2] != 0xFF) return std::nullopt;
     uint32_t width = 0, height = 0;
-    for (size_t at = 2; at + 2 <= d.size();) {
+    for (size_t at = 2; at + 2 <= d.size() && steps.take();) {
         if (d[at] != 0xFF) return std::nullopt;
         const uint8_t kind = d[at + 1];
         if (kind == 0xFF) { ++at; continue; }
@@ -311,20 +318,20 @@ std::optional<Measured> jpeg(std::span<const uint8_t> d) {
         // The picture itself, up to the next mark that is none of its own.
         while (at + 1 < d.size() && !(d[at] == 0xFF && d[at + 1] && !(d[at + 1] >= 0xD0 && d[at + 1] <= 0xD7))) {
             const auto* next = static_cast<const uint8_t*>(std::memchr(&d[at + 1], 0xFF, d.size() - at - 1));
-            if (!next) return std::nullopt;
+            if (!steps.take((next ? size_t(next - d.data()) : d.size()) - at) || !next) return std::nullopt;
             at = size_t(next - d.data());
         }
     }
     return std::nullopt;
 }
-std::optional<Measured> gif(std::span<const uint8_t> d) {
+std::optional<Measured> gif(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 14 || (!is(&d[0], "GIF87a", 6) && !is(&d[0], "GIF89a", 6))) return std::nullopt;
     size_t at = 13 + (d[10] & 0x80 ? size_t(3) << ((d[10] & 7) + 1) : 0);
     const auto blocks = [&] {
-        while (at < d.size() && d[at]) at += 1 + size_t(d[at]);
-        return ++at <= d.size();
+        while (at < d.size() && d[at] && steps.take()) at += 1 + size_t(d[at]);
+        return !steps.isOver() && ++at <= d.size();
     };
-    while (at < d.size()) {
+    while (at < d.size() && steps.take()) {
         const uint8_t kind = d[at++];
         if (kind == 0x3B) return picture("gif", at, le16(&d[6]), le16(&d[8]));
         if (kind == 0x21) { ++at; if (!blocks()) return std::nullopt; continue; }
@@ -334,7 +341,7 @@ std::optional<Measured> gif(std::span<const uint8_t> d) {
     }
     return std::nullopt;
 }
-std::optional<Measured> riff(std::span<const uint8_t> d) {
+std::optional<Measured> riff(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 44 || !is(&d[0], "RIFF")) return std::nullopt;
     const uint64_t whole = 8 + uint64_t(le32(&d[4])) + (le32(&d[4]) & 1);
     if (is(&d[8], "WEBP")) {
@@ -347,7 +354,7 @@ std::optional<Measured> riff(std::span<const uint8_t> d) {
     }
     if (!is(&d[8], "WAVE")) return std::nullopt;
     uint32_t rate = 0;
-    for (uint64_t at = 12; at + 8 <= d.size();) {
+    for (uint64_t at = 12; at + 8 <= d.size() && steps.take();) {
         const uint32_t length = le32(&d[size_t(at) + 4]);
         if (is(&d[size_t(at)], "fmt ") && length >= 16 && at + 24 <= d.size()) rate = le32(&d[size_t(at) + 16]);
         if (is(&d[size_t(at)], "data")) {
@@ -361,12 +368,12 @@ std::optional<Measured> riff(std::span<const uint8_t> d) {
     }
     return std::nullopt;
 }
-std::optional<Measured> ogg(std::span<const uint8_t> d) {
+std::optional<Measured> ogg(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 58 || !is(&d[0], "OggS") || d[4] || !(d[5] & 2) || !is(&d[28], "\x01vorbis", 7)) return std::nullopt;
     const uint32_t rate = le32(&d[40]), serial = le32(&d[14]);
     uint64_t samples = 0;
     size_t at = 0;
-    while (at + 27 <= d.size() && is(&d[at], "OggS") && le32(&d[at + 14]) == serial) {
+    while (at + 27 <= d.size() && steps.take() && is(&d[at], "OggS") && le32(&d[at + 14]) == serial) {
         size_t length = 27 + size_t(d[at + 26]);
         if (length > d.size() - at) break;
         for (size_t i = 0; i < d[at + 26]; ++i) length += d[at + 27 + i];
@@ -380,13 +387,13 @@ std::optional<Measured> ogg(std::span<const uint8_t> d) {
     if (!rate || !at) return std::nullopt;
     return Measured{Found::Kind::Sound, "ogg", at, 0, 0, double(samples) / rate};
 }
-std::optional<Measured> caf(std::span<const uint8_t> d) {
+std::optional<Measured> caf(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 64 || !is(&d[0], "caff") || be16(&d[4]) != 1 || !is(&d[8], "desc")) return std::nullopt;
     const double rate = std::bit_cast<double>(be64(&d[20]));
     const uint32_t packet = be32(&d[36]), frames = be32(&d[40]);
     uint64_t data = 0, at = 8;
     double count = 0;
-    while (at + 12 <= d.size()) {
+    while (at + 12 <= d.size() && steps.take()) {
         const uint8_t* c = &d[size_t(at)];
         if (!std::all_of(c, c + 4, [](uint8_t v) { return v >= 0x20 && v < 0x7F; })) break;
         uint64_t length = be64(c + 4);
@@ -402,12 +409,12 @@ std::optional<Measured> caf(std::span<const uint8_t> d) {
     if (packet && frames) count = double(data) / packet * frames;
     return Measured{Found::Kind::Sound, "caf", at, 0, 0, count > 0 ? count / rate : double(data) / 16000};
 }
-std::optional<Measured> aiff(std::span<const uint8_t> d) {
+std::optional<Measured> aiff(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 54 || !is(&d[0], "FORM") || (!is(&d[8], "AIFF") && !is(&d[8], "AIFC"))) return std::nullopt;
     const uint64_t whole = 8 + uint64_t(be32(&d[4]));
-    if (whole > d.size() + 1) return std::nullopt;
+    if (whole < 54 || whole > d.size() + 1) return std::nullopt;
     double seconds = double(whole) / 176400;
-    for (uint64_t at = 12; at + 26 <= d.size(); at += 8 + (uint64_t(be32(&d[size_t(at) + 4])) + 1) / 2 * 2) {
+    for (uint64_t at = 12; at + 26 <= std::min<uint64_t>(whole, d.size()) && steps.take(); at += 8 + (uint64_t(be32(&d[size_t(at) + 4])) + 1) / 2 * 2) {
         if (!is(&d[size_t(at)], "COMM")) continue;
         const uint8_t* c = &d[size_t(at) + 8];
         const double rate = std::ldexp(double(be64(c + 10)), int(be16(c + 8) & 0x7FFF) - 16383 - 63);
@@ -428,18 +435,18 @@ size_t mp3Frame(const uint8_t* p, double& seconds) {
     seconds += double(samples) / hertz;
     return size_t(samples / 8 * bits / hertz + (p[2] >> 1 & 1));
 }
-std::optional<Measured> mp3(std::span<const uint8_t> d) {
+std::optional<Measured> mp3(std::span<const uint8_t> d, Steps& steps) {
     size_t at = 0;
     if (d.size() > 10 && is(&d[0], "ID3", 3)) {
         if (d[3] > 4 || (d[6] | d[7] | d[8] | d[9]) & 0x80) return std::nullopt;
         at = 10 + (size_t(d[6]) << 21 | size_t(d[7]) << 14 | size_t(d[8]) << 7 | d[9]);
         if (at > d.size()) return std::nullopt;
-        while (at < d.size() && !d[at]) ++at;
+        while (at < d.size() && !d[at] && steps.take()) ++at;
     }
     double seconds = 0;
     int frames = 0;
     const uint8_t* first = at + 4 <= d.size() ? &d[at] : nullptr;
-    while (at + 4 <= d.size()) {
+    while (at + 4 <= d.size() && steps.take()) {
         const uint8_t* p = &d[at];
         // All frames of a sound are of one version and speed.
         if (((p[1] ^ first[1]) & 0xFE) || ((p[2] ^ first[2]) & 0x0C)) break;
@@ -453,10 +460,10 @@ std::optional<Measured> mp3(std::span<const uint8_t> d) {
     if (d.size() - at >= 128 && is(&d[at], "TAG", 3)) at += 128;
     return Measured{Found::Kind::Sound, "mp3", at, 0, 0, seconds};
 }
-std::optional<Measured> m4a(std::span<const uint8_t> d) {
+std::optional<Measured> m4a(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 32 || !is(&d[4], "ftypM4A ", 8)) return std::nullopt;
     uint64_t at = 0;
-    while (at + 8 <= d.size()) {
+    while (at + 8 <= d.size() && steps.take()) {
         const uint8_t* c = &d[size_t(at)];
         const uint64_t length = be32(c);
         if (length < 8 || length > d.size() - at || !std::all_of(c + 4, c + 8, [](uint8_t v) { return v >= 0x20 && v < 0x7F; })) break;
@@ -480,25 +487,32 @@ std::vector<uint8_t> mp3Without(std::span<const uint8_t> d, double& seconds) {
     return out;
 }
 
-std::optional<Measured> measure(std::span<const uint8_t> d) {
+namespace {
+std::optional<Measured> byItsStart(std::span<const uint8_t> d, Steps& steps) {
     if (d.size() < 16) return std::nullopt;
     switch (d[0]) {
-        case 0x89: return png(d);
-        case 0xFF: return d[1] == 0xD8 ? jpeg(d) : mp3(d);
-        case 'G': return gif(d);
-        case 'R': return riff(d);
-        case 'O': return ogg(d);
-        case 'c': return caf(d);
-        case 'F': return aiff(d);
-        case 'I': return mp3(d);
+        case 0x89: return png(d, steps);
+        case 0xFF: return d[1] == 0xD8 ? jpeg(d, steps) : mp3(d, steps);
+        case 'G': return gif(d, steps);
+        case 'R': return riff(d, steps);
+        case 'O': return ogg(d, steps);
+        case 'c': return caf(d, steps);
+        case 'F': return aiff(d, steps);
+        case 'I': return mp3(d, steps);
         default: break;
     }
-    if (is(&d[4], "ftyp")) return m4a(d);
+    if (is(&d[4], "ftyp")) return m4a(d, steps);
     if (const auto t = Graphics::textureAt(d.data(), d.size())) {
         const char* type = d[0] == 'D' ? "dds" : d[0] == 0xAB ? "ktx" : d[1] == 'K' ? "pkm" : "pvr";
         return picture(type, t->bytes, uint32_t(t->width), uint32_t(t->height));
     }
     return std::nullopt;
+}
+} // namespace
+
+std::optional<Measured> measure(std::span<const uint8_t> d, Steps& steps) {
+    const auto said = byItsStart(d, steps);
+    return steps.isOver() ? std::nullopt : said;   // it wasn't followed to its end
 }
 
 } // namespace Hydrogen::Museum

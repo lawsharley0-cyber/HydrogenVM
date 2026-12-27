@@ -210,6 +210,16 @@ struct WorkshopTests {
         for (what, made) in [("behind the end", Workshop.Made.patches([.init(at: 18, bytes: Data("long".utf8))])), ("far behind it", .patches([.init(at: 1 << 40, bytes: Data("x".utf8))]))] {
             check(failure { try workshop.change([a]) { _, _ in made } } as? WorkshopError == .cannotChange && store.mods == before && fm.text(store.bundle.appendingPathComponent("level0")) == start, "nothing is written \(what) of a file")
         }
+        // The same picture in an archive, where it can only be looked at: the others change all the same.
+        let fixed = Exhibit.Place(path: "sky.png", part: "-z@0+1", bytes: 1, isFixed: true)
+        try workshop.change([fixed, a], make: { _, places in
+            guard !places.contains(fixed) else { throw WorkshopError.tooLong }
+            return .patches([.init(at: 4, bytes: Data("both".utf8))])
+        })
+        check(played() == "....bothBBBBcccc...." && !workshop.changes.has(fixed), "one that is fixed is left out")
+        check(failure { try workshop.change([fixed]) { _, _ in .file(Data()) } } as? WorkshopError == .cannotChange, "and alone it can't be changed")
+        try workshop.undo([a], restore: back)
+        check(store.mods == before, "as before")
         try fm.all.setAttributes([.posixPermissions: 0o444], ofItemAtPath: store.bundle.appendingPathComponent("level0").path)
         try workshop.change([a], make: put("1234"))
         check(played() == "....1234BBBBcccc....", "a game's file that may only be read")
@@ -325,6 +335,22 @@ struct WorkshopTests {
         var lonely = GameMuseum()
         lonely.exhibits = [.picture: [one(.picture, whole("a.png"))], .sound: [one(.sound, whole("a.wav"))]]
         check(Remix(mixedSounds: true, mixedPictures: true).fitting(lonely).isNothing && Remix(mixedSounds: true, mixedPictures: true, source: .library).fitting(lonely) == Remix(mixedSounds: true, mixedPictures: true, source: .library), "a single picture can't change places, but can be another game's")
+        // Two that are nothing alike, and two of which only one can change.
+        for (other, can) in [(one(.picture, whole("b.png"), 1000, tall: 100), false), (one(.picture, part(2, "texture", isFixed: true)), true)] {
+            var two = GameMuseum()
+            two.exhibits = [.picture: [one(.picture, whole("a.png")), other]]
+            check(two.canMixPictures == can && Remix.shuffled((own.bundle, two), using: &random).isEmpty != can, "whether two pictures can change places: \(can)")
+        }
+        friend.exhibits[.picture] = [one(.picture, part(7, "texture", isFixed: true)), one(.picture, part(8, "texture", isFixed: true))]
+        check(!friend.canMixPictures && zoo.canMixPictures && museum.canMixPictures, "nor can two that are fixed")
+        // A switch that is on does something: what the game can't mix by itself comes from others, and "This game" says what is left.
+        check(Remix().mixing(pictures: true, in: museum) == Remix(mixedPictures: true) && Remix().mixing(pictures: true, in: lonely) == Remix(mixedPictures: true, source: .library), "switched on, for a game that can do it and for one that can't")
+        check(Remix(mixedPictures: true, source: .games(["a"])).mixing(sounds: true, in: lonely).source == .games(["a"]) && Remix(mixedPictures: true, source: .library).mixing(pictures: false, in: lonely) == Remix(source: .library), "a choice that was made stays")
+        var half = lonely
+        half.exhibits[.sound] = [one(.sound, whole("a.wav"), seconds: 1), one(.sound, whole("b.wav"), seconds: 1)]
+        let both = Remix(look: .night, mixedSounds: true).mixing(pictures: true, in: half)
+        check(both == Remix(look: .night, mixedSounds: true, mixedPictures: true, source: .library) && both.withItsOwn(half) == Remix(look: .night, mixedSounds: true) && !both.withItsOwn(lonely).isMixed, "one of the two is left with the game's own")
+        for remix in [Remix().mixing(pictures: true, in: lonely), both, both.withItsOwn(half)] { check([lonely, half].contains { remix.fitting($0) == remix }, "what the switches say is what is made") }
         let taken = Remix(look: .comic, mixedPictures: true, source: .games(["a", "b"]))
         check(taken.from(["b", "c"]) == Remix(look: .comic, mixedPictures: true, source: .games(["b"])) && taken.from(["c"]).source == .games([]) && Remix(source: .library).from(["c"]).source == .library, "games that are gone since")
         check(taken.from([]) == Remix(look: .comic, mixedPictures: true) && Remix(source: .library).from([]).source == .thisGame, "the only game left has itself to take from")

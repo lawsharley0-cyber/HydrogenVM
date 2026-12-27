@@ -133,7 +133,7 @@ std::vector<std::vector<Figure>> figures(const Sheets& all, const std::vector<Si
     for (const Tag& tag : all.tags) {
         if (tag.in.size() < 5) continue;
         const int id = int(le16(tag.in.data()));
-        if (tag.kind == 2 || tag.kind == 18) { shapes[id] = places(tag, sizes); order.push_back(id); }
+        if (tag.kind == 2 || tag.kind == 18) { if (shapes.insert_or_assign(id, places(tag, sizes)).second) order.push_back(id); }
         else if (tag.kind == 3 || tag.kind == 10 || tag.kind == 12 || tag.kind == 14 || tag.kind == 35) clips[id] = children(tag);
     }
     // Each shape's name: what all named clips that show it have in common.

@@ -29,7 +29,7 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         names()
         try save()
         try hunt()
-        together()
+        try together()
         try rules()
         try mod()
         print("rules: \(checks) checks passed")
@@ -142,17 +142,74 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
     }
 
     /// A number that is in several files changes in all of them, or in none.
-    static func together() {
-        let names = ["a", "b", "c"], files = names.map { (file: URL(fileURLWithPath: "/" + $0), old: Data([1]), new: Data([2])) }
-        var disk = Dictionary(uniqueKeysWithValues: files.map { ($0.file, $0.old) })
-        func save(_ file: URL, _ old: Data, _ new: Data) throws {
-            guard disk[file] == old else { throw SaveValues.Failure.gone }
-            disk[file] = new
+    static func together() throws {
+        let home = place.appendingPathComponent("together", isDirectory: true), staging = place.appendingPathComponent("Underway", isDirectory: true)
+        let files = ["a", "b", "c"].map { home.appendingPathComponent($0 + ".dat") }, old = Data([1, 1]), new = Data([2])
+        func start() throws -> [FileSwap.Change] {
+            try files.map { file in
+                try put(old, file.lastPathComponent, in: home)
+                try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)
+                return .init(file: file, old: old, new: new)
+            }
         }
-        check(problem { try SaveHunt.write(files, with: save) } == "none" && disk.values.allSatisfy { $0 == Data([2]) }, "all of them")
-        for file in files { disk[file.file] = file.old }
-        disk[files[2].file] = Data([9])
-        check(problem { try SaveHunt.write(files, with: save) }.contains("written this file again") && files.map { disk[$0.file]! } == [Data([1]), Data([1]), Data([9])], "or none")
+        func now() throws -> [Data] { try files.map { try Data(contentsOf: $0) } }
+        /// With the phone's storage full from the first move on: nothing can be written, and the moves in `fails` don't work.
+        func swap(_ changes: [FileSwap.Change], fails: Set<Int> = []) -> String {
+            var moves = 0
+            return problem {
+                try FileSwap.perform(changes, staging: staging) { from, to in
+                    moves += 1
+                    if fails.contains(moves) { throw CocoaError(.fileWriteOutOfSpace) }
+                    try FileSwap.move(from, to)
+                }
+            }
+        }
+        check(try swap(start()) == "none" && now() == [new, new, new], "all of them")
+        check(try files.allSatisfy { try FileManager.default.attributesOfItem(atPath: $0.path)[.posixPermissions] as? Int == 0o640 }, "who may read them stays as it was")
+        check(!FileManager.default.fileExists(atPath: staging.path), "nothing is left lying about")
+        for last in 1...3 {
+            let said = try swap(start(), fails: [last])
+            check(try said != "none" && now() == [old, old, old], "or none: the move of file \(last) fails")
+        }
+        // Even the way back can fail. Then the player hears of which file.
+        let said = try swap(start(), fails: [3, 5])
+        check(try said.contains("a.dat couldn't be put back") && said.contains("Before editing") && now() == [new, old, old], "a file that couldn't be put back is named: \(said)")
+        var changes = try start()
+        try Data([9]).write(to: files[2])
+        check(try swap(changes).contains("has written its save again") && now() == [old, old, Data([9])], "the game wrote one of them meanwhile")
+        changes = try start()
+        try FileManager.default.removeItem(at: files[1])
+        check(swap(changes) != "none" && (try? Data(contentsOf: files[0])) == old, "or one is gone")
+        // No room for the copies: before anything has changed.
+        try Data().write(to: staging)
+        check(try problem { try FileSwap.perform(start(), staging: staging.appendingPathComponent("no", isDirectory: true)) } != "none" && now() == [old, old, old], "no room, no change")
+        try FileManager.default.removeItem(at: staging)
+
+        // The number that is found, in two files.
+        let own = place.appendingPathComponent("two", isDirectory: true), record = place.appendingPathComponent("searches/two.json")
+        func write(_ number: Int) throws -> [URL] { try ["one.dat", "two.dat"].map { try put(Data("SAVE coins=\(number);".utf8), $0, in: own); return own.appendingPathComponent($0) } }
+        func coins() -> [String] { ["one.dat", "two.dat"].map { (try? String(contentsOf: own.appendingPathComponent($0), encoding: .utf8)) ?? "gone" } }
+        let first = try SaveHunt.start(350, in: write(350), home: own)
+        _ = try write(420)
+        let hunt = try first.narrowed(420, home: own)
+        try hunt.keep(in: record)
+        check(SaveHunt.kept(in: record, home: own) == hunt, "it is kept while the player plays")
+        check(problem { _ = try hunt.change(to: 420, home: own, record: record, backUp: {}, save: { _ in check(false, "nothing to write") }) }.contains("same number"), "the same number is no change")
+        // One of the files is gone, or can't be read: nothing is written, not even into the other one.
+        for damage in [nil, Data([0x1F, 0x8B, 8, 0])] {
+            if let damage { try damage.write(to: own.appendingPathComponent("two.dat")) } else { try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat")) }
+            check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: { check(false, "no backup of it") }, save: { _ in check(false, "nor a change") }) }.contains("written this file again"), "a file that can't be opened any more is no reason to change the others")
+            _ = try write(420)
+        }
+        // The search can't be written down: nothing changes.
+        let blocked = own.appendingPathComponent("one.dat/hunt.json")
+        check(problem { _ = try hunt.change(to: 999, home: own, record: blocked, backUp: {}, save: { _ in check(false, "it wouldn't be known any more") }) } != "none", "first the search is kept, then the number changes")
+        // The change fails: the search goes on from the last number.
+        check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { _ in throw CocoaError(.fileWriteOutOfSpace) }) } != "none" && SaveHunt.kept(in: record, home: own) == hunt, "a change that failed")
+        // And the app ends right after it: the next time, the search goes on from the new one.
+        let changed = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { try FileSwap.perform($0, staging: staging) })
+        check(coins() == ["SAVE coins=999;", "SAVE coins=999;"] && changed.numbers == [350, 420, 999] && changed.next == nil, "a change in both")
+        check(SaveHunt.kept(in: record, home: own) == changed, "the new number is known although nobody wrote it down after the change")
     }
 
     static let weapons = "name,damage,price,reload\nstring,int,int,float\nSword,5,100,0.5\nAxe,1,20,1.5\nStick,0,0,0\n"

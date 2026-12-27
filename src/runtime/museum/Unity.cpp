@@ -12,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <sys/stat.h>
 #include <tuple>
 
@@ -241,10 +242,11 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
     const auto head = headOf(in, from, size);
     if (!head) return false;
     // Another file of the same game, or of the same bundle, that data lies in.
-    struct Source { std::string file; Wrap wrap; uint64_t from = 0, size = 0; std::unique_ptr<Contents> own; Contents* in = nullptr; };
-    std::vector<std::pair<std::string, Source>> sources;
-    const auto source = [&](const std::string& said) -> Source& {
-        for (auto& [key, one] : sources) if (key == said) return one;
+    struct Source { std::string file; Wrap wrap; uint64_t from = 0, size = 0; std::unique_ptr<Contents> own; Contents* in = nullptr; Steps steps = Steps::of(0); };
+    std::map<std::string, Source> sources;
+    const auto source = [&](const std::string& said) -> Source* {
+        if (const auto it = sources.find(said); it != sources.end()) return &it->second;
+        if (sources.size() >= 64) return nullptr;   // one or two are usual
         Source one{file, wrap, 0, 0, nullptr, nullptr};
         const std::string last = lastPart(said);
         for (const auto& other : files_) if (wrap == Wrap::Bundle && lower(other.name) == lower(last)) { one.from = other.at; one.size = other.size; one.in = &in; }
@@ -255,14 +257,17 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
             one.in = one.own.get();
             one.size = one.in ? one.in->size() : 0;
         }
-        return sources.emplace_back(said, std::move(one)).second;
+        one.steps = Steps::of(one.size);
+        return &sources.emplace(said, std::move(one)).first->second;
     };
     const std::string key = lower(wrap == Wrap::Bundle ? name : file.size() > 7 && wrap == Wrap::Joined ? file.substr(0, file.size() - 7) : file);
     std::vector<uint8_t> d;
+    Steps steps = Steps::of(size);   // bytes read here: many objects may say they are the same ones
     for (const Object& o : head->objects) {
         if (o.kind != 28 && o.kind != 83 && o.kind != 213 && o.kind != 49) continue;
-        const uint64_t start = from + o.at;
-        if (!in.read(start, size_t(std::min<uint64_t>(o.size, o.kind == 213 ? 1u << 20 : 1536)), d)) continue;
+        const uint64_t start = from + o.at, most = std::min<uint64_t>(o.size, o.kind == 213 ? 1u << 20 : 1536);
+        if (!steps.take(most) || in.unpackedSoFar() > in.size() * 8 + (64u << 20)) break;
+        if (!in.read(start, size_t(most), d)) continue;
         if (o.kind == 213) {
             if (auto s = spriteOf(d, head->big, head->version)) {
                 std::string on = key, bundle = wrap == Wrap::Bundle ? file : "";
@@ -281,7 +286,7 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
         if (!r.ok) continue;
         // Where the data lies: here, with its length before it and nothing behind it, or in a file that is named at the end.
         std::optional<Piece> piece;
-        const Source* where = nullptr;
+        Source* where = nullptr;
         Source here{file, wrap, from, size, nullptr, &in};
         const auto embedded = [&](size_t least, uint64_t behind) {
             for (size_t p = least; p + 4 <= d.size() && p < least + 200; p += 4) {
@@ -299,10 +304,10 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
             return false;
         };
         const auto elsewhere = [&](const std::string& said, uint64_t at, uint64_t n) {
-            Source& s = source(said);
-            if (!s.in || !n || at > s.size || n > s.size - at) return false;
-            piece = Piece{s.wrap, Piece::How::File, 0, 0, 0, 0, s.from + at, n};
-            where = &s;
+            Source* s = source(said);
+            if (!s || !s->in || !n || at > s->size || n > s->size - at) return false;
+            piece = Piece{s->wrap, Piece::How::File, 0, 0, 0, 0, s->from + at, n};
+            where = s;
             return true;
         };
         const size_t after = r.at;
@@ -360,8 +365,9 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
             }
             if (!piece) continue;
             std::vector<uint8_t> data;
-            if (piece->size > 128u << 20 || !where->in->read(piece->at, size_t(piece->size), data)) continue;
-            if (auto bank = soundBank(data, piece->at, where->file, where->wrap)) {
+            if (piece->size > 128u << 20 || !(where == &here ? steps : where->steps).take(piece->size) || !where->in->read(piece->at, size_t(piece->size), data)) continue;
+            Steps inside = Steps::of(data.size());
+            if (auto bank = soundBank(data, piece->at, where->file, where->wrap, inside)) {
                 look_.unread += bank->unread;
                 for (Found& one : bank->found) {
                     if (bank->found.size() == 1 || one.name.empty()) one.name = found.name;
@@ -385,7 +391,7 @@ bool Unity::assets(Contents& in, uint64_t from, uint64_t size, const std::string
             const auto start16 = in.some(piece->at, 16);
             if (start16.size() < 16 || !std::strchr("\x89\xFFGROcFI", start16[0]) || !start16[0]) continue;
             std::vector<uint8_t> data;
-            if (piece->size > 64u << 20 || !in.read(piece->at, size_t(piece->size), data)) continue;
+            if (piece->size > 64u << 20 || !steps.take(piece->size) || !in.read(piece->at, size_t(piece->size), data)) continue;
             const auto measured = measure(data);
             if (!measured) continue;
             found.kind = measured->kind;
@@ -440,21 +446,23 @@ bool Unity::add(const std::string& file) {
     if (!in) return false;
     hasAny_ = true;
     files_ = in->files();
-    for (const auto& one : files_) if (one.at <= in->size() && one.size <= in->size() - one.at) assets(*in, one.at, one.size, file, one.name, Wrap::Bundle);
+    Steps steps = Steps::of(in->size());
+    for (const auto& one : files_) if (one.at <= in->size() && one.size <= in->size() - one.at && steps.take(one.size)) assets(*in, one.at, one.size, file, one.name, Wrap::Bundle);
     files_.clear();
     return true;
 }
 
 Look Unity::finish() {
-    std::sort(textures_.begin(), textures_.end(), [](const Texture& a, const Texture& b) { return std::tie(a.file, a.id) < std::tie(b.file, b.id); });
+    std::sort(textures_.begin(), textures_.end(), [](const Texture& a, const Texture& b) { return std::tie(a.file, a.id, a.bundle, a.index) < std::tie(b.file, b.id, b.bundle, b.index); });
     for (const Sprite& s : sprites_) {
         // Files in several bundles can have the same name: the one in its own bundle is meant, or the only one there is.
-        const auto first = std::lower_bound(textures_.begin(), textures_.end(), s, [](const Texture& a, const Sprite& b) { return std::tie(a.file, a.id) < std::tie(b.file, b.id); });
-        auto last = first;
-        while (last != textures_.end() && last->file == s.file && last->id == s.id) ++last;
-        auto it = std::find_if(first, last, [&](const Texture& t) { return t.bundle == s.bundle; });
-        if (it == last && s.isElsewhere && last - first == 1) it = first;
-        if (it == last) continue;
+        const auto isIt = [&](auto i) { return i != textures_.end() && i->file == s.file && i->id == s.id; };
+        auto it = std::lower_bound(textures_.begin(), textures_.end(), s, [](const Texture& a, const Sprite& b) { return std::tie(a.file, a.id, a.bundle) < std::tie(b.file, b.id, b.bundle); });
+        if (!isIt(it) || it->bundle != s.bundle) {
+            if (!s.isElsewhere) continue;
+            it = std::lower_bound(textures_.begin(), textures_.end(), s, [](const Texture& a, const Sprite& b) { return std::tie(a.file, a.id) < std::tie(b.file, b.id); });
+            if (!isIt(it) || isIt(it + 1)) continue;
+        }
         Found& on = look_.found[it->index];
         const int x = int(std::lround(s.x)), w = int(std::lround(s.w)), h = int(std::lround(s.h)), y = on.height - int(std::lround(s.y)) - h;
         if (x + w > on.width || y < 0) continue;

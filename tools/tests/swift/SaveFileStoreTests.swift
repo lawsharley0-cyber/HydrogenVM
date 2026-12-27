@@ -57,6 +57,15 @@ struct SaveFileStoreTests {
         try linked.save(updated)
         try expect(Data(contentsOf: file) == updated, "symlink saves target")
         try expect(fm.destinationOfSymbolicLink(atPath: link.path) == file.path, "symlink preserved")
+        // Two files that change together, each with a backup of its own.
+        let backups = root.appendingPathComponent("backups"), pair = [FileSwap.Change(file: file, old: updated, new: original), .init(file: otherFile, old: Data([1]), new: updated)]
+        try SaveFileStore.save(pair, backupRoot: backups)
+        try expect(Data(contentsOf: file) == original && Data(contentsOf: otherFile) == updated, "two files at once")
+        try expect(other.backups().map { try Data(contentsOf: $0) } == [Data([1])] && store.backups().count == 10, "a backup of each")
+        try expect(!fm.fileExists(atPath: backups.appendingPathComponent("Underway").path), "nothing else is left there")
+        try rejects("one of two changed on disk") { try SaveFileStore.save(pair, backupRoot: backups) }
+        try expect(Data(contentsOf: file) == original && Data(contentsOf: otherFile) == updated, "neither of them changes")
+        try updated.write(to: file)
         try fm.removeItem(at: file)
         try rejects("deleted target") { try linked.save(original) }
         try expect(!fm.fileExists(atPath: file.path), "deleted target is not recreated")
