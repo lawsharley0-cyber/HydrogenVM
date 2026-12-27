@@ -794,7 +794,7 @@ private:
     std::mutex exitMu_;
     std::atomic<bool> exiting_{false};
     int exitCode_ = 0;
-    bool crashed_ = false;
+    std::atomic<bool> crashed_{false};   // the app asks for it while the game runs
     std::function<bool(Ctx&, const std::exception&)> hostErrorHook_;
     std::shared_ptr<Audio::Mixer> mixer_;
     mutable std::mutex glErrorMu_;

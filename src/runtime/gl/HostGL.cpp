@@ -1900,6 +1900,49 @@ void hg_glResolveMultisampleFramebufferAPPLE(Ctx& x) {
     hc->fn.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, kColorBufferBit, kNearest);
 }
 
+// A picture with several samples for each pixel can only be copied at the size it has (OpenGL ES 3.0, 4.3.3). When the two
+// sides have different factors, it first becomes a plain picture of that size, and that one is copied. False: it has one
+// sample, or is a texture, and the driver can do it at once.
+bool blitsInTwoSteps(HostContext* hc, const std::array<int32_t, 4>& from, const std::array<int32_t, 4>& to, uint32_t filter) {
+    const auto& f = hc->fn;
+    if (!f.glGetFramebufferAttachmentParameteriv || !f.glGetRenderbufferParameteriv || !f.glBindRenderbuffer || !f.glBindFramebuffer || !f.glRenderbufferStorage ||
+        !f.glFramebufferRenderbuffer || !f.glGenFramebuffers || !f.glGenRenderbuffers || !f.glDeleteFramebuffers || !f.glDeleteRenderbuffers || !f.glBlitFramebuffer) return false;
+    GuestErrorScope quiet(hc);
+    const uint32_t read = uint32_t(hgGetInt(hc, kReadFramebufferBinding)), draw = uint32_t(hgGetInt(hc, kDrawFramebufferBinding)), bound = uint32_t(hgGetInt(hc, kRenderbufferBinding));
+    int32_t type = 0, name = 0, samples = 0, format = 0;
+    if (read) f.glGetFramebufferAttachmentParameteriv(kReadFramebuffer, kColorAttachment0, kFbAttachmentObjectType, &type);
+    if (uint32_t(type) != kRenderbuffer) return false;
+    f.glGetFramebufferAttachmentParameteriv(kReadFramebuffer, kColorAttachment0, kFbAttachmentObjectName, &name);
+    f.glBindRenderbuffer(kRenderbuffer, uint32_t(name));
+    f.glGetRenderbufferParameteriv(kRenderbuffer, 0x8CAB /*RENDERBUFFER_SAMPLES*/, &samples);
+    f.glGetRenderbufferParameteriv(kRenderbuffer, kRenderbufferInternalFormat, &format);
+    const int32_t w = std::abs(from[2] - from[0]), h = std::abs(from[3] - from[1]);
+    const bool needed = samples > 0 && w > 0 && h > 0;
+    if (needed) {
+        uint32_t plain = 0, between = 0;
+        f.glGenRenderbuffers(1, &plain);
+        f.glBindRenderbuffer(kRenderbuffer, plain);
+        f.glRenderbufferStorage(kRenderbuffer, uint32_t(format), w, h);
+        f.glGenFramebuffers(1, &between);
+        f.glBindFramebuffer(kDrawFramebuffer, between);
+        f.glFramebufferRenderbuffer(kDrawFramebuffer, kColorAttachment0, kRenderbuffer, plain);
+        // The game's scissor box is about where its own copy goes, not about this one.
+        const bool cuts = f.glIsEnabled && f.glDisable && f.glEnable && f.glIsEnabled(0x0C11 /*SCISSOR_TEST*/);
+        const int32_t left = std::min(from[0], from[2]), low = std::min(from[1], from[3]);
+        if (cuts) f.glDisable(0x0C11);
+        f.glBlitFramebuffer(left, low, left + w, low + h, 0, 0, w, h, kColorBufferBit, kNearest);
+        if (cuts) f.glEnable(0x0C11);
+        f.glBindFramebuffer(kReadFramebuffer, between);
+        f.glBindFramebuffer(kDrawFramebuffer, draw);
+        f.glBlitFramebuffer(from[0] - left, from[1] - low, from[2] - left, from[3] - low, to[0], to[1], to[2], to[3], kColorBufferBit, filter);
+        f.glBindFramebuffer(kReadFramebuffer, read);
+        f.glDeleteFramebuffers(1, &between);
+        f.glDeleteRenderbuffers(1, &plain);
+    }
+    f.glBindRenderbuffer(kRenderbuffer, bound);
+    return needed;
+}
+
 // A copy from one framebuffer to another. Both sides have a factor of their own, as in copyScaled().
 void hg_glBlitFramebuffer(Ctx& x, int32_t fromX0, int32_t fromY0, int32_t fromX1, int32_t fromY1, int32_t toX0, int32_t toY0, int32_t toX1, int32_t toY1,
                           uint32_t mask, uint32_t filter) {
@@ -1907,6 +1950,11 @@ void hg_glBlitFramebuffer(Ctx& x, int32_t fromX0, int32_t fromY0, int32_t fromX1
     if (hc && (mask & kColorBufferBit)) readsPicture(hc);
     const bool larger = hc && resolutionFactor(x.proc) > 1;
     const int from = larger ? currentFramebufferScale(x.proc, hc, true) : 1, to = larger ? currentFramebufferScale(x.proc, hc) : 1;
+    if (from != to && (mask & kColorBufferBit) &&
+        blitsInTwoSteps(hc, {fromX0 * from, fromY0 * from, fromX1 * from, fromY1 * from}, {toX0 * to, toY0 * to, toX1 * to, toY1 * to}, filter)) {
+        mask &= ~kColorBufferBit;
+        if (!mask) return;
+    }
     hg_glBlitFramebufferGenerated(x, fromX0 * from, fromY0 * from, fromX1 * from, fromY1 * from, toX0 * to, toY0 * to, toX1 * to, toY1 * to, mask, filter);
 }
 

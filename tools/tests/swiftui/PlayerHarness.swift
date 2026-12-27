@@ -229,6 +229,7 @@ final class HVMSession {
     var frameTimeP95Milliseconds = 4.2
     var framesPresented: UInt64 = 0
     let drawnScale = 1
+    let hasCrashed = false
     var outputVolume: Float = 1 { didSet { PlayerProbe.shared.volume = outputVolume } }
     private var activeFingers: Set<UInt> = []
     init(bundlePath: String, homePath: String) { PlayerProbe.shared.session = self }

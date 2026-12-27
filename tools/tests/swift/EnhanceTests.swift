@@ -25,6 +25,7 @@ struct EnhanceTests {
         every()
         meanwhile()
         kept()
+        order()
         firstVersion()
         print("enhance: \(checks) checks passed")
     }
@@ -349,6 +350,18 @@ struct EnhanceTests {
         for question in [Question.looksRight, .offer(.sharper), .offer(.smoother), .offer(.fuller), .result(.sharper), .result(.smoother), .result(.fuller)] {
             check(question.title.hasSuffix("?") && question.message(Setup(scale: 2)).count > 60 && question.no.hasPrefix("No") && question.yes != question.no, "\(question) is a whole question")
         }
+    }
+
+    /// Which of the two is written first.
+    static func order() {
+        func order(_ new: Setup, after now: Setup) -> String {
+            var out = ""
+            Enhancement.keep(new, after: now) { out += "r" } settings: { out += "s" }
+            return out
+        }
+        check(order(Setup(scale: 3, unlocked: true), after: Setup(scale: 3)) == "rs", "a try is written down before it begins")
+        check(order(Setup(scale: 3), after: Setup(scale: 3, unlocked: true)) == "sr", "one that is taken back is gone first")
+        check(order(Setup(scale: 2, sharp: true), after: Setup(scale: 3, sharp: true)) == "sr" && order(Setup(scale: 1, fills: true), after: Setup(scale: 3)) == "rs", "so is a picture that is too much")
     }
 
     /// What the version of December 2026 kept: it had turned the full screen on by itself.

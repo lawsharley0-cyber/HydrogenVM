@@ -268,8 +268,7 @@ void twoErrors(const Check& check) {
     std::string signature;
     p.onBeforeInitializers([&](CPU::Cpu&) {
         const uint32_t thread = p.startThread(fails, 0, 64u << 10, false);
-        p.joinThread(thread, nullptr);
-        until([&] { return p.stopping(); });
+        until([&] { return p.crashed() && p.stopping() && p.findThread(thread)->finished.load(); });   // joining it would end this one too
         signature = p.crashSignature();
         throw std::runtime_error("the second one");
     });

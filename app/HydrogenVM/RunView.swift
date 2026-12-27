@@ -512,7 +512,7 @@ final class RunModel {
         }
         // The bridge delivers every callback on the main queue.
         s.onTextInput = { [weak self] request in
-            MainActor.assumeIsolated { self?.keyboard = request.active ? request : nil }
+            MainActor.assumeIsolated { if let self { self.keyboard = request.active && !self.closing ? request : nil } }
         }
         s.onDocumentPicker = { [weak self] request in
             MainActor.assumeIsolated {
@@ -698,6 +698,8 @@ final class RunModel {
     /// "Enhance for me" learns from this visit.
     private func enhance(crashed: Bool) {
         let id = app.info.bundleIdentifier
+        // Safe Mode held the game at its own frame rate, so this visit says nothing about the unlocked one.
+        let meter = activeFallback == "frame-rate-cap" && setup.unlocked ? PictureMeter() : meter
         enhancement?.ended(meter, drawn: drawnScale, crashed: crashed, now: Enhancement.valid(id))?.use(for: id)
         if enhancement?.isTrying != true, !crashed { Enhancement.note(meter, with: setup, id) }
         enhancement = nil
@@ -883,8 +885,10 @@ final class RunModel {
         guard running, !closing else { return }
         cancelActiveTouches()
         virtualController?.disconnect()
-        userStopped = true
+        // A game that stands still because it has crashed isn't closed by the player: what happened is shown, and it counts.
+        userStopped = !(session?.hasCrashed ?? false)
         closing = true
+        keyboard = nil   // it would lie over "Close now"
         applySpeed()
         stopSensors()
         haptics.stop()

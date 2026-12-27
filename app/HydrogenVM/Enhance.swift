@@ -320,6 +320,13 @@ extension Enhancement {
     static func load(_ bundleID: String, defaults: UserDefaults = .standard) -> Enhancement? { read(key(bundleID), defaults) }
     static func save(_ one: Enhancement?, _ bundleID: String, defaults: UserDefaults = .standard) { write(one, key(bundleID), defaults) }
 
+    /// Keeps the record and the settings that belong to it. If the phone goes dark between the two, the player has the lesser
+    /// picture of both, and a record that doesn't fit counts for nothing.
+    static func keep(_ new: Setup, after now: Setup, record: () -> Void, settings: () -> Void) {
+        let takesAway = new.scale <= now.scale && (now.fills || !new.fills) && (now.sharp || !new.sharp) && (now.unlocked || !new.unlocked)
+        if takesAway { settings(); record() } else { record(); settings() }
+    }
+
     /// How the game ran on a visit without a search, for one that begins later.
     static func note(_ meter: PictureMeter, with setup: Setup, _ bundleID: String, defaults: UserDefaults = .standard) {
         guard meter.hasEnough else { return }

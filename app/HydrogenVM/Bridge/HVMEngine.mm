@@ -1263,6 +1263,12 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     return p && _core->ready ? RT::HostGL::drawnScale(*p) : 0;
 }
 
+- (BOOL)hasCrashed {
+    std::shared_ptr<RT::Process> p;
+    { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }
+    return p && p->crashed() && !p->closedLate();
+}
+
 - (uint64_t)framesPresented {
     std::shared_ptr<RT::Process> p;
     { std::lock_guard<std::mutex> lk(_core->mu); p = _core->proc; }

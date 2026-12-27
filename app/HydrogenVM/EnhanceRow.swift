@@ -23,8 +23,7 @@ extension Enhancement {
 
     /// Keeps it, and the next start goes by it.
     @MainActor func use(for bundleID: String) {
-        Self.save(self, bundleID)
-        Self.use(setup, bundleID)
+        Self.keep(setup, after: Self.current(bundleID)) { Self.save(self, bundleID) } settings: { Self.use(setup, bundleID) }
     }
 }
 

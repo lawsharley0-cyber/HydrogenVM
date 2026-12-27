@@ -298,6 +298,8 @@ typedef NS_ENUM(NSInteger, HVMNumberAnswerKind) {
 @property (nonatomic, readonly) uint64_t framesPresented;
 /// How many times its own size the game is drawn in at the moment (`resolutionScale` is the most). 0: it has drawn nothing with the graphics chip yet.
 @property (nonatomic, readonly) NSInteger drawnScale;
+/// It has stopped with an error, and `onExit` tells that as soon as its files are closed.
+@property (nonatomic, readonly) BOOL hasCrashed;
 /// Test counters while the game runs (empty before it starts and after it ends):
 /// audioFramesRendered, audibleFrames, musicFrames, effectFrames, musicVoices,
 /// effectVoices, finishedMixVoices (the game mixes its sound itself, so music and effects can't be told apart), audioPeak (0...1, the game's own volume, before outputVolume),
