@@ -232,8 +232,8 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
 
         // The number that is found, in two files.
         let own = place.appendingPathComponent("two", isDirectory: true), record = place.appendingPathComponent("searches/two.json")
-        func write(_ number: Int) throws -> [URL] { try ["one.dat", "two.dat"].map { try put(Data("SAVE coins=\(number);".utf8), $0, in: own); return own.appendingPathComponent($0) } }
-        func coins() -> [String] { ["one.dat", "two.dat"].map { (try? String(contentsOf: own.appendingPathComponent($0), encoding: .utf8)) ?? "gone" } }
+        func write(_ number: Int) throws -> [URL] { try ["Documents/one.dat", "Documents/two.dat"].map { try put(Data("SAVE coins=\(number);".utf8), $0, in: own); return own.appendingPathComponent($0) } }
+        func coins() -> [String] { ["Documents/one.dat", "Documents/two.dat"].map { (try? String(contentsOf: own.appendingPathComponent($0), encoding: .utf8)) ?? "gone" } }
         let first = try SaveHunt.start(350, in: write(350), home: own)
         _ = try write(420)
         let hunt = try first.narrowed(420, home: own)
@@ -242,17 +242,17 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(problem { _ = try hunt.change(to: 420, home: own, record: record, backUp: {}, save: { _ in check(false, "nothing to write") }) }.contains("same number"), "the same number is no change")
         // One of the files is gone, or can't be read: nothing is written, not even into the other one.
         for damage in [nil, Data([0x1F, 0x8B, 8, 0])] {
-            if let damage { try damage.write(to: own.appendingPathComponent("two.dat")) } else { try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat")) }
+            if let damage { try damage.write(to: own.appendingPathComponent("Documents/two.dat")) } else { try FileManager.default.removeItem(at: own.appendingPathComponent("Documents/two.dat")) }
             check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: { check(false, "no backup of it") }, save: { _ in check(false, "nor a change") }) }.contains("written this file again"), "a file that can't be opened any more is no reason to change the others")
             _ = try write(420)
         }
         // Or a link to another game's save that has the same number in it.
         let apart = place.appendingPathComponent("another/two.dat")
         try put(Data("SAVE coins=420;".utf8), "another/two.dat", in: place)
-        try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat"))
-        try FileManager.default.createSymbolicLink(at: own.appendingPathComponent("two.dat"), withDestinationURL: apart)
+        try FileManager.default.removeItem(at: own.appendingPathComponent("Documents/two.dat"))
+        try FileManager.default.createSymbolicLink(at: own.appendingPathComponent("Documents/two.dat"), withDestinationURL: apart)
         check(problem { _ = try hunt.change(to: 999, home: own, record: record, backUp: {}, save: { _ in check(false, "that is no file of this save") }) }.contains("written this file again") && text(apart) == "SAVE coins=420;", "nor one that has become a link")
-        try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat"))
+        try FileManager.default.removeItem(at: own.appendingPathComponent("Documents/two.dat"))
         _ = try write(420)
         // The search can't be written down: nothing changes.
         let searches = record.deletingLastPathComponent()
@@ -279,20 +279,20 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(problem { _ = try hunt.change(to: 777, home: own, record: record, backUp: {}, save: { _ in check(false, "nor from there") }) }.contains("Another save"), "nor by a page that still shows it as it was")
         // And the other file can't be looked at just then, or not at that place: nobody knows what is in it.
         for damage in [nil, Data([0x1F, 0x8B, 8, 0]), Data()] {
-            if let damage { try damage.write(to: own.appendingPathComponent("two.dat")) } else { try FileManager.default.removeItem(at: own.appendingPathComponent("two.dat")) }
+            if let damage { try damage.write(to: own.appendingPathComponent("Documents/two.dat")) } else { try FileManager.default.removeItem(at: own.appendingPathComponent("Documents/two.dat")) }
             check(SaveHunt.kept(in: record, home: own) == cut, "a file that can't be read isn't left out of the search")
         }
         // The one with the old number can be read, and the other one can't: the new number may be in there. Unless it is gone.
         _ = try write(420)
-        try Data([0x1F, 0x8B, 8, 0]).write(to: own.appendingPathComponent("one.dat"))
+        try Data([0x1F, 0x8B, 8, 0]).write(to: own.appendingPathComponent("Documents/one.dat"))
         check(SaveHunt.kept(in: record, home: own) == cut, "nor is it taken for one with the old number")
-        try FileManager.default.removeItem(at: own.appendingPathComponent("one.dat"))
+        try FileManager.default.removeItem(at: own.appendingPathComponent("Documents/one.dat"))
         check(SaveHunt.kept(in: record, home: own) == hunt, "nothing of the change is left when its file is gone")
         // The game writes its own number over it. The search goes on, in both files.
         _ = try write(1005)
         check(SaveHunt.kept(in: record, home: own) == hunt, "it ends when the game has written over it")
         let healed = try SaveHunt.look(for: 1005, in: [], home: own, record: record)
-        check(try healed.numbers == [350, 420, 1005] && healed.changing(to: 7777, home: own).map(\.path) == ["one.dat", "two.dat"] && SaveHunt.kept(in: record, home: own) == healed, "and from there the search goes on, in both files")
+        check(try healed.numbers == [350, 420, 1005] && healed.changing(to: 7777, home: own).map(\.path) == ["Documents/one.dat", "Documents/two.dat"] && SaveHunt.kept(in: record, home: own) == healed, "and from there the search goes on, in both files")
 
         // What the player types counts for the search that is kept, and not for one that a page still shows.
         try FileManager.default.removeItem(at: record)
@@ -307,13 +307,13 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         try FileManager.default.removeItem(at: searches)
         // 420 fits two ways to write a number, and 90,001 only the longer one.
         func plain(_ number: Int32) -> Data { withUnsafeBytes(of: number.littleEndian) { Data($0) } + Data("the end".utf8) }
-        func alone(_ number: Int32) throws -> [URL] { try put(plain(number), "alone.dat", in: own); return [own.appendingPathComponent("alone.dat")] }
+        func alone(_ number: Int32) throws -> [URL] { try put(plain(number), "Documents/alone.dat", in: own); return [own.appendingPathComponent("Documents/alone.dat")] }
         let short = try SaveHunt.start(350, in: alone(350), home: own)
         _ = try alone(420)
         let shorter = try short.narrowed(420, home: own)
         try shorter.keep(in: record)
         let long = try shorter.change(to: 90_001, home: own, record: record, backUp: {}, save: { try FileSwap.perform($0, staging: staging) })
-        check(try Data(contentsOf: own.appendingPathComponent("alone.dat")) == plain(90_001) && long.numbers == [350, 420, 90_001] && SaveHunt.kept(in: record, home: own) == long, "from a number that is short to one that is long: \(long.numbers)")
+        check(try Data(contentsOf: own.appendingPathComponent("Documents/alone.dat")) == plain(90_001) && long.numbers == [350, 420, 90_001] && SaveHunt.kept(in: record, home: own) == long, "from a number that is short to one that is long: \(long.numbers)")
         check(try long.changing(to: 12, home: own).map(\.new) == [plain(12)], "and on from there")
         // The game writes 66,535 while a 999 is on its way there. The first half of that is a 999 too, but not the one.
         _ = try alone(420)
@@ -322,10 +322,23 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         check(problem { _ = try half.change(to: 999, home: own, record: record, backUp: {}, save: { _ in _ = try alone(66_535); throw FileSwap.Trouble.overwritten }) }.contains("in the same moment") && SaveHunt.kept(in: record, home: own) == half, "a number is only there when all of it is")
         // The modded game starts over: a new save in another folder, with the same files.
         let renewed = place.appendingPathComponent("two, once more", isDirectory: true)
-        try put(plain(420), "alone.dat", in: renewed)
+        try put(plain(420), "Documents/alone.dat", in: renewed)
         _ = try alone(420)
         try half.keep(in: record)
         check(SaveHunt.kept(in: record, home: own) == half && SaveHunt.kept(in: record, home: renewed) == nil, "a search ends with the save it was in")
+
+        // A save that the game keeps elsewhere, with a link to it. The link goes and the file stays: it is no part of the save any more.
+        let moving = place.appendingPathComponent("moving", isDirectory: true), link = moving.appendingPathComponent("Documents/worlds")
+        func outside(_ number: Int32) throws -> [URL] { try put(plain(number), "Elsewhere/alone.dat", in: moving); return [moving.appendingPathComponent("Elsewhere/alone.dat")] }
+        _ = try outside(350)
+        try put("x", "Documents/other.txt", in: moving)
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "../Elsewhere")
+        let far = try SaveHunt.start(350, in: SaveValues.read(home: moving).unread, home: moving)
+        _ = try outside(420)
+        let there = try far.narrowed(420, home: moving)
+        check(try there.changing(to: 999, home: moving).map(\.path) == ["Elsewhere/alone.dat"], "a save that the game keeps elsewhere")
+        try FileManager.default.removeItem(at: link)
+        check(problem { _ = try there.changing(to: 999, home: moving) }.contains("written this file again") && problem { _ = try far.narrowed(420, home: moving) }.contains("isn't in this save"), "and not any more when it doesn't belong to the game's save")
     }
 
     static let weapons = "name,damage,price,reload\nstring,int,int,float\nSword,5,100,0.5\nAxe,1,20,1.5\nStick,0,0,0\n"

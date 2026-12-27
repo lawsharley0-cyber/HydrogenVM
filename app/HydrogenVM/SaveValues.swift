@@ -37,14 +37,18 @@ struct SaveValues: Sendable {
     func all(_ isWanted: (GameValue) -> Bool) -> [Found] { files.flatMap { file in file.values.filter(isWanted).map { Found(file: file, value: $0) } } }
 
     static let largest = 8 << 20
+    /// The save's files as they are now, without what Safari's part in the game, its last screen and advertising leave there.
+    static func entries(home: URL) -> [SaveEntry] {
+        SaveCatalog.scan(home: home).filter { entry in
+            let places = entry.folder.split(separator: "/").map(String.init), name = entry.item.url.lastPathComponent
+            if entry.group == .secure || name.hasPrefix("com.apple") || places.contains(where: ["Cookies", "WebKit", "Saved Application State", "SplashBoard", "HTTPStorages"].contains) { return false }
+            return !(places + [name]).contains { name in ["localytics", "flurry", "crashlytics", "chartboost", "tapjoy", "mixpanel", "burstly"].contains { name.localizedCaseInsensitiveContains($0) } }
+        }
+    }
     static func read(home: URL) -> SaveValues {
         var all = SaveValues()
-        for entry in SaveCatalog.scan(home: home) where entry.group != .secure {
-            let url = entry.item.url, places = entry.folder.split(separator: "/")
-            // Of Safari's part in the game, of its last screen, and of advertising.
-            if places.contains(where: { ["Cookies", "WebKit", "Saved Application State", "SplashBoard", "HTTPStorages"].contains(String($0)) }) || url.lastPathComponent.hasPrefix("com.apple") { continue }
-            if (places.map(String.init) + [url.lastPathComponent]).contains(where: { name in ["localytics", "flurry", "crashlytics", "chartboost", "tapjoy", "mixpanel", "burstly"].contains { name.localizedCaseInsensitiveContains($0) } }) { continue }
-            let size = entry.item.size
+        for entry in entries(home: home) {
+            let url = entry.item.url, size = entry.item.size
             guard size > 1, size <= Self.largest, let data = try? Data(contentsOf: url) else { continue }
             guard let values = values(data, type: url.pathExtension) else {
                 all.unread.append(url)
@@ -195,11 +199,14 @@ struct SaveHunt: Codable, Equatable, Sendable {
     private func opened(_ home: URL) -> [String: [UInt8]] {
         Dictionary(uniqueKeysWithValues: Set(spots.map(\.file)).compactMap { file in Self.open(file, home).map { (file, $0.bytes) } })
     }
+    /// The game can throw a file out of its save and leave it lying around: a link that led there is gone, for example.
+    private static func files(of home: URL) -> Set<String> { Set(SaveValues.entries(home: home).compactMap { FolderWalk.path(of: $0.item.url, below: home) }) }
     /// A later number: only the places that have it now.
     func narrowed(_ number: Int, home: URL) throws -> SaveHunt {
         // The places with the old number would drop out, and the next change would leave them behind.
         guard !isCutShort else { throw Trouble.cutShort }
-        return try narrowed(number, in: opened(home))
+        let own = Self.files(of: home)
+        return try narrowed(number, in: opened(home).filter { own.contains($0.key) })
     }
     private func narrowed(_ number: Int, in files: [String: [UInt8]]) throws -> SaveHunt {
         guard number != numbers.last else { throw Trouble.same }
@@ -251,6 +258,8 @@ struct SaveHunt: Codable, Equatable, Sendable {
         guard !isCutShort else { throw Trouble.cutShort }
         guard let last = numbers.last, numbers.count > 1 else { return [] }
         guard number != last else { throw Trouble.same }
+        let own = Self.files(of: home)
+        guard spots.allSatisfy({ own.contains($0.file) }) else { throw SaveValues.Failure.gone }
         return try Dictionary(grouping: spots, by: \.file).sorted { $0.key < $1.key }.map { file, spots in
             guard case (var bytes, let format, let old)? = Self.open(file, home) else { throw SaveValues.Failure.gone }
             guard let places = Self.places(spots, in: bytes.count) else { throw SaveValues.Failure.gone }
