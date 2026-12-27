@@ -100,9 +100,11 @@ struct Enhancement: Codable, Equatable, Sendable {
         case settles(Ending, Setup)
         case offers(Extra)
         /// `from`: what it goes back to.
-        case tries(Extra, from: Setup)
-        case asks(Extra, from: Setup)
+        case tries(Extra, from: Kept)
+        case asks(Extra, from: Kept)
     }
+    /// Settings that went well, and how smooth the game was with them.
+    private struct Kept: Codable, Equatable, Sendable { let setup: Setup; let fine: PictureMeter.Speed? }
     private var extras: [Extra] = []
     /// One that this phone was too slow for.
     private(set) var tooMuch: Extra?
@@ -171,7 +173,7 @@ struct Enhancement: Codable, Equatable, Sendable {
         guard isTrying else { return }
         switch stage {
         case .picture, .settles: looksWrong()
-        case .tries(_, let from), .asks(_, let from): (setup, stage) = (from, .picture); offerNext()
+        case .tries(_, let from), .asks(_, let from): goBack(to: from)
         case .offers: return   // it had run well with this already
         }
     }
@@ -185,7 +187,7 @@ struct Enhancement: Codable, Equatable, Sendable {
             setup = last
             if end == .best { offerNext() } else { ending = end }
         case (.offers(let extra), .right):
-            let from = setup
+            let from = Kept(setup: setup, fine: fine)
             switch extra {
             case .sharper: setup.scale = 3
             case .smoother: setup.unlocked = true
@@ -193,7 +195,7 @@ struct Enhancement: Codable, Equatable, Sendable {
             }
             stage = .tries(extra, from: from)
         case (.offers, .wrong), (.asks, .right): offerNext()
-        case (.asks(_, let from), .wrong): setup = from; offerNext()
+        case (.asks(_, let from), .wrong): goBack(to: from)
         }
     }
 
@@ -243,7 +245,7 @@ struct Enhancement: Codable, Equatable, Sendable {
         }
     }
 
-    private mutating func tried(_ extra: Extra, _ from: Setup, _ speed: PictureMeter.Speed) {
+    private mutating func tried(_ extra: Extra, _ from: Kept, _ speed: PictureMeter.Speed) {
         let score = score(speed)
         // A game that has settled for a little less than 60 doesn't have to do better with the next one.
         let enough = extra == .smoother ? (setup.scale == 1 ? Self.worthIt : Self.smooth) : min(Self.smooth, fine.map { self.score($0) - Self.better } ?? 1)
@@ -252,7 +254,11 @@ struct Enhancement: Codable, Equatable, Sendable {
         if extra == .smoother, setup.scale > 1 { setup.scale = 1; return }
         if extra == .sharper, setup.scale > 2 { setup.scale = 2; return }
         tooMuch = extra
-        setup = from
+        goBack(to: from)
+    }
+
+    private mutating func goBack(to kept: Kept) {
+        (setup, fine, stage) = (kept.setup, kept.fine, .picture)
         offerNext()
     }
 
@@ -331,19 +337,23 @@ extension Enhancement {
     }
 
     /// The first version (December 2026) turned the full screen on without asking, and it left slow games with nine times as
-    /// much to draw. What it had not finished well goes back to what the player had. `restore` gets that.
-    static func takeBackFirstVersion(defaults: UserDefaults = .standard, restore: (_ before: Setup, _ bundleID: String) -> Void) {
+    /// much to draw. What it had not finished well goes back to what the player had, and `restore` gets that. Not where the
+    /// player has moved a switch since: then it is as they want it. `now`: the settings as they are.
+    static func takeBackFirstVersion(defaults: UserDefaults = .standard, now: (_ bundleID: String) -> Setup, restore: (_ before: Setup, _ bundleID: String) -> Void) {
         struct First: Decodable {
             struct Setup: Decodable { let scale: Int, fills: Bool, sharp: Bool }
-            let before: Setup, ending: Ending?
+            let setup: Setup, before: Setup, ending: Ending?
         }
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
             let current: Enhancement? = read(key, defaults)
             guard current == nil else { continue }
-            let first: First? = read(key, defaults), id = String(key.dropFirst(prefix.count))
-            defaults.removeObject(forKey: key)
-            guard let first, first.ending != .best else { continue }
-            restore(Setup(scale: first.before.scale, fills: first.before.fills, sharp: first.before.sharp), id)
+            // Last of all: if the app is closed in the middle, the next start does it again.
+            defer { defaults.removeObject(forKey: key) }
+            guard let first: First = read(key, defaults), first.ending != .best else { continue }
+            let id = String(key.dropFirst(prefix.count)), now = now(id)
+            guard now.scale == first.setup.scale, now.fills == first.setup.fills, now.sharp == first.setup.sharp else { continue }
+            // It knew nothing of the frame rate, so that stays.
+            restore(Setup(scale: first.before.scale, fills: first.before.fills, sharp: first.before.sharp, unlocked: now.unlocked), id)
         }
     }
 

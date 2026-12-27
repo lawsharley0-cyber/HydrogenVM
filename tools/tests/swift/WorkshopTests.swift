@@ -163,12 +163,18 @@ struct WorkshopTests {
             func lasting(_ seconds: [Double?]) -> [Exhibit] { seconds.enumerated().map { Exhibit(kind: .sound, title: "\($0)", places: [.init(path: "\($0).wav", bytes: 1)], seconds: $1) } }
             func lengths(_ seconds: [Double?]) -> [[Double]] { Remix.alike(lasting(seconds)).map { $0.map { $0.seconds ?? 0 }.sorted() } }
             check(lengths([5, 0.2, 9, 0.1, 0.5, 6]) == [[0.1, 0.2, 0.5], [5, 6, 9]], "sounds that are about as long: \(lengths([5, 0.2, 9, 0.1, 0.5, 6]))")
-            check(lengths([0.1, 0.2, 9]) == [[0.1, 0.2, 9]] && lengths([0.1, 8, 9]) == [[0.1, 8, 9]] && lengths([0.1, 3, 20]) == [[0.1, 3, 20]] && lengths([1, 1, 3, 9, 9]) == [[1, 1, 3], [9, 9]], "none is left alone")
+            check(lengths([0.1, 0.2, 9]) == [[0.1, 0.2], [9]] && lengths([0.1, 10]) == [[0.1], [10]] && lengths([0.1, 3, 20]) == [[0.1], [3], [20]], "one that is like no other stays alone")
+            check(lengths([1, 1, 3, 9, 9]) == [[1, 1, 3], [9, 9]] && lengths([1, 3, 3]) == [[1, 3, 3]] && lengths([1, 4]) == [[1, 4]], "and goes along where it isn't much shorter or longer")
+            check(lengths([1, .infinity]) == [[1], [.infinity]] && lengths([.infinity, .infinity, 2]) == [[2], [.infinity, .infinity]], "a file that says it never ends is no trouble")
             check(lengths([nil, nil, nil]) == [[0, 0, 0]] && lengths([2]) == [[2]] && lengths([]) == [], "also when nothing says how long they are")
             var random = SystemRandomNumberGenerator()
             for _ in 0..<50 {
-                let some = lasting((0..<Int.random(in: 2...30, using: &random)).map { _ in Double.random(in: 0.01...20, using: &random) })
-                check(Remix.alike(some).allSatisfy { $0.count > 1 } && Remix.alike(some).flatMap { $0 }.count == some.count, "each has one to change with")
+                let some = lasting((0..<Int.random(in: 2...30, using: &random)).map { _ in Double.random(in: 0.01...20, using: &random) }), groups = Remix.alike(some)
+                check(groups.flatMap { $0 }.count == some.count && groups.allSatisfy { $0.last!.seconds! <= $0[0].seconds! * 9 + 2 }, "each is in one group, with none that is far longer")
+                var museum = GameMuseum()
+                museum.exhibits = [.sound: some]
+                let mixed = Remix.mixed(museum, using: &random)
+                check(mixed.count == groups.reduce(0) { $0 + ($1.count > 1 ? $1.count : 0) } && mixed.isEmpty != museum.canMixSounds && mixed.allSatisfy { $0 != $1 }, "and who is alone stays")
             }
         }
 

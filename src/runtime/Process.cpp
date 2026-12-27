@@ -419,6 +419,8 @@ void Process::requestGracefulStop(double timeout) {
                                                        : "The app stopped responding and never took the stop request; stopping it");
                 {
                     std::lock_guard<std::mutex> lk(exitMu_);
+                    // It crashed before that, and is only slow to end: that is what the player gets to know.
+                    if (crashed_) { requestStop(); return; }
                     crashed_ = true;
                     closedLate_ = true;
                     crashReport_ = stopDelivered() ? "The game did not finish saving before the watchdog stopped it."
@@ -2163,13 +2165,12 @@ int Process::run() {
     } catch (const std::exception& e) {
         if (!exiting_) {
             try { flushGuestStdio(*this); } catch (...) {}
+            std::lock_guard<std::mutex> lk(exitMu_);   // the watchdog of closing the game may be about to write its own report
             crashed_ = true;
             if (crashReport_.empty()) crashReport_ = std::string("HydrogenVM error: ") + e.what();   // else its own report came first, and got stuck
             // Without memory the rest may fail too. The game's settings are still to be written then, and its memory given back.
-            try {
-                log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")");
-                captureCrash(c, "hle-exception", e.what());
-            } catch (...) {}
+            try { captureCrash(c, "hle-exception", e.what()); } catch (...) {}
+            try { log(LogLevel::Error, crashReport_ + " (" + memoryNote() + ")"); } catch (...) {}
         }
     }
     // However it ended: a save that the game wrote and didn't close yet is a save all the same.

@@ -232,6 +232,15 @@ struct EnhanceTests {
         var stopped = new(fill: true)
         after(&stopped, 60, .right); stopped.answer(.right); stopped.crashed()
         check(stopped.ending == .best && !stopped.setup.fills, "a crash is an answer too")
+        // What it was with something that the player didn't like says nothing about the next one: 51 are too few after 55.
+        var picky = new(before: unlocked, unlock: true, fill: true)
+        after(&picky, 55, .right); picky.answer(.right); after(&picky, 53, .wrong)
+        check(picky.question == .offer(.fuller) && picky.setup == Setup(sharp: true, unlocked: true), "sharper looked wrong, and there is one more")
+        var broken = picky
+        picky.answer(.right); after(&picky, 51)
+        check(picky.ending == .best && picky.tooMuch == .fuller && !picky.setup.fills, "it has to be as good as what is kept")
+        broken.answer(.right); after(&broken, 53)
+        check(broken.question == .result(.fuller), "and 53 are")
         // A game that has settled for 45 isn't measured by 60 with the next one.
         var slowly = new(unlock: true, fill: true)
         after(&slowly, 30, .right); slowly.answer(.right); after(&slowly, 40); after(&slowly, 45, .right)
@@ -350,15 +359,19 @@ struct EnhanceTests {
             defaults.set(Data(text.utf8), forKey: PlaySettings.key(.enhance, id))
         }
         let all = "{\"scale\":3,\"fills\":true,\"sharp\":true}"
-        keep("goat", all, "notThePicture"); keep("trying", all, nil); keep("fine", all, "best")
+        keep("goat", all, "notThePicture"); keep("trying", all, nil); keep("fine", all, "best"); keep("moved", all, nil); keep("quick", all, nil)
+        func now(_ id: String) -> Setup { Setup(scale: 3, fills: id != "moved", sharp: true, unlocked: id == "quick") }
         defaults.set(Data("no".utf8), forKey: PlaySettings.key(.enhance, "broken"))
         Enhancement.save(new(), "new", defaults: defaults)
         var back: [String: Setup] = [:]
-        Enhancement.takeBackFirstVersion(defaults: defaults) { back[$1] = $0 }
-        check(back == ["goat": Setup(), "trying": Setup()], "what wasn't good goes back to what the player had: \(back)")
+        Enhancement.takeBackFirstVersion(defaults: defaults, now: now) {
+            back[$1] = $0
+            check(defaults.data(forKey: PlaySettings.key(.enhance, $1)) != nil, "it is forgotten when it is done, not before")
+        }
+        check(back == ["goat": Setup(), "trying": Setup(), "quick": Setup(unlocked: true)], "what wasn't good goes back to what the player had: \(back)")
         check(Enhancement.load("new", defaults: defaults) == new(), "a new one stays")
         back = [:]
-        Enhancement.takeBackFirstVersion(defaults: defaults) { back[$1] = $0 }
+        Enhancement.takeBackFirstVersion(defaults: defaults, now: now) { back[$1] = $0 }
         check(back.isEmpty, "once")
     }
 }

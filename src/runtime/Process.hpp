@@ -624,8 +624,11 @@ public:
     void injectTouch(TouchPhase phase, float x, float y, uint32_t fingerId) {
         if (!touchHandler_) return;
         noteInput(SessionEvent::input(SessionEvent::Kind::Touch, int(phase), fingerId, x, y));
+        if (phase != TouchPhase::Moved) lastTouchNs_ = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         touchHandler_(phase, x, y, fingerId);
     }
+    // When a finger last came down or went up, by the phone's own clock.
+    int64_t lastTouchNs() const { return lastTouchNs_.load(std::memory_order_relaxed); }
     void setAcceleration(float x, float y, float z) {
         if (!accelHandler_) return;
         noteInput(SessionEvent::input(SessionEvent::Kind::Accel, 0, 0, x, y, z));
@@ -785,6 +788,7 @@ private:
     // exit
     struct AtExit { uint32_t fn, arg; bool hasArg; };
     std::vector<AtExit> atExit_;
+    std::atomic<int64_t> lastTouchNs_{INT64_MIN / 2};
     std::mutex exitMu_;
     std::atomic<bool> exiting_{false};
     int exitCode_ = 0;

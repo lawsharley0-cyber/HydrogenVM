@@ -18,6 +18,7 @@
 #include <iterator>
 #include <mutex>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,6 +33,16 @@ using namespace Hydrogen::Runtime;
 namespace {
 
 using Check = std::function<void(bool, const char*)>;
+
+// Waits for something that is about to happen, and not forever.
+template <class Is> bool until(const Is& is) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!is()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    return true;
+}
 
 struct Game {
     Process p;
@@ -73,8 +84,8 @@ void semaphores(const Check& check) {
             got = uint32_t(x.proc.callGuest(x.cpu, *x.proc.lookupSymbol("_dispatch_semaphore_wait"), {semaphore, uint32_t(due), uint32_t(due >> 32)}));
         });
         const uint32_t thread = g.p.startThread(fn, 0, 64u << 10, false);
-        while (!waits) std::this_thread::yield();
-        std::this_thread::sleep_for(std::chrono::milliseconds(4));   // it is in there now
+        // It says so once it is in the list of those who wait.
+        until([&] { const GuestThread* t = waits ? g.p.findThread(thread) : nullptr; const char* in = t ? t->blockedIn.load() : nullptr; return in && !std::strcmp(in, "dispatch_semaphore_wait"); });
         if (g.call("_dispatch_semaphore_signal", {semaphore}) == 0) ++unknown;
         if (g.call("_dispatch_semaphore_wait", {semaphore, 0, 0}) == 0) ++stolen;
         else if (g.p.joinThread(thread, nullptr) && got == 0) { ++woken; continue; }
@@ -125,7 +136,7 @@ void search(const Check& check) {
     const size_t before = inMemory();
     size_t found = 0, looked = 0;
     for (uint64_t at = kAt; at < kAt + uint64_t(kSize);)
-        at = mem.nextWritable(at, 256u << 10, [&](uint32_t, const uint8_t* bytes, uint32_t size, uint32_t) {
+        at = mem.nextWritable(at, 256u << 10, [&](uint32_t, const uint8_t* bytes, uint32_t size, Memory::GuestArena::After) {
             looked += size;
             for (uint32_t i = 0; i + 4 <= size; i += 4) { uint32_t v; std::memcpy(&v, bytes + i, 4); found += v == 0x5A17C0DE; }
         });
@@ -153,8 +164,10 @@ void stalls(const Check& check) {
     m.blockedSinceMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     Process::StallWatch* w = Process::newStallWatch();
     p.checkStall(*w);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    m.blockedSinceMs -= 6000;
+    const GuestThread* busy = p.findThread(thread);
+    const uint64_t before = busy ? busy->cpu.insn_count.load() : 0;
+    const bool runs = busy && until([&] { return busy->cpu.insn_count != before; });
+    m.blockedSinceMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() - 6000;
     p.checkStall(*w);
     m.blockedIn = nullptr;
     p.mem().write<uint32_t>(stop, 1);
@@ -166,7 +179,7 @@ void stalls(const Check& check) {
     const bool said = logged.find("Stall: the main thread has waited 6.") != std::string::npos && logged.find(" s in dispatch_semaphore_wait (0x10b36a00)") != std::string::npos && at != std::string::npos &&
                       logged.find(inSpins, at) != std::string::npos;
     if (!said) std::printf("%s", logged.c_str());
-    check(said && goesOn, "phone reports: what a busy thread is doing while the game waits for it, and it goes on");
+    check(runs && said && goesOn, "phone reports: what a busy thread is doing while the game waits for it, and it goes on");
 }
 
 // With no memory left the report itself can fail. The reason is known, the game's settings are written, and nothing escapes.
@@ -183,8 +196,22 @@ void withoutMemory(const Check& check) {
     p.onBeforeInitializers([](CPU::Cpu&) { throw std::bad_alloc(); });
     int code = 0;
     try { code = p.run(); } catch (...) { escaped = true; }
+    check(p.crashBundle().find("hle-exception") != std::string::npos, "phone reports: and its report says what kind of end it was, also when the log had no room for it");
     check(!escaped && closed && code == -1 && p.crashed() && p.crashReport().find("bad_alloc") != std::string::npos && logged.find(" MB in use") != std::string::npos,
           "phone reports: a game that ran out of memory says so, and is closed in order");
+}
+
+// The player closes a game that has crashed already and only takes long to end. The crash is what counts, and not the wait.
+void crashThenSlow(const Check& check) {
+    Process p(Game::config("slow"));
+    p.setLifecycleHandler([](Process::Lifecycle) {});
+    p.onExit([&] {
+        p.requestGracefulStop(0.05);
+        until([&] { return p.stopping(); });
+    });
+    p.onBeforeInitializers([](CPU::Cpu&) { throw std::runtime_error("the real reason"); });
+    p.run();
+    check(p.crashed() && !p.closedLate() && p.crashReport().find("the real reason") != std::string::npos, "phone reports: a crash stays a crash when the game is closed while it ends");
 }
 
 // "error loading the texture" is all that a game says.
@@ -205,6 +232,7 @@ void missingPictures(const Check& check) {
 int runPhoneReportTests(const Check& check) {
     stalls(check);
     withoutMemory(check);
+    crashThenSlow(check);
     missingPictures(check);
     semaphores(check);
     screens(check);

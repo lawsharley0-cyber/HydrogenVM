@@ -583,6 +583,7 @@ final class RunModel {
                 }
                 self.endBackgroundTask()
                 self.memoryTimer?.invalidate()
+                // Some games crash whenever they close, whatever their picture is. What the player saw until then counts.
                 self.enhance(crashed: crash != nil && !self.userStopped)
                 if let crash {
                     var fields = self.session?.crashBundle.flatMap { $0.data(using: .utf8) }

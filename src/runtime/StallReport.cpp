@@ -280,6 +280,9 @@ void Process::checkStall(StallWatch& w, const char* snapshot) {
             Still(CPU::Engine& e, CPU::Cpu& c) : engine(e), cpu(c) { engine.suspend(cpu); }
             ~Still() { engine.resume(cpu); }
         } still(engine(), r.t->cpu);
+        // It may be in a function of ours, which changes its registers when it likes. On its way back it stops.
+        for (int i = 0; i < 100 && !r.t->cpu.parked && !stopping(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+        if (!r.t->cpu.parked || stopping()) continue;
         out << who << backtrace(r.t->cpu, 12);
     }
     std::string text = out.str();

@@ -1,4 +1,5 @@
 #include "GuestArena.hpp"
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <csignal>
 #include <mutex>
@@ -413,7 +414,7 @@ bool GuestArena::copyOut(uint32_t addr, void* dst, size_t bytes, uint8_t prot) c
     std::memcpy(dst, base_ + uint64_t(addr), bytes);
     return true;
 }
-uint64_t GuestArena::nextWritable(uint64_t from, uint32_t limit, const std::function<void(uint32_t, const uint8_t*, uint32_t, uint32_t)>& look) const {
+uint64_t GuestArena::nextWritable(uint64_t from, uint32_t limit, const std::function<void(uint32_t, const uint8_t*, uint32_t, After)>& look) const {
     constexpr uint8_t kBoth = kProtRead | kProtWrite;
     const auto open = [&](uint64_t page) { return (prot_[page] & kBoth) == kBoth; };
     std::lock_guard<std::mutex> lk(mu_);
@@ -424,15 +425,21 @@ uint64_t GuestArena::nextWritable(uint64_t from, uint32_t limit, const std::func
     while (page < kGuestPageCount && page - first < most && open(page)) ++page;
     // The phone knows its own pages, each of which has a few of the guest's.
     const uint64_t each = host_page_ >> kGuestPageShift, firstHost = first / each, lastHost = std::min<uint64_t>(page, kGuestPageCount - 1) / each;   // with the one after it
+    bool knows = host_page_ == uint64_t(sysconf(_SC_PAGESIZE));
 #if defined(__APPLE__)
     std::vector<char> known(lastHost - firstHost + 1);
     constexpr int kUsed = MINCORE_INCORE | MINCORE_PAGED_OUT;
+    knows = knows && ::mincore(base_ + firstHost * host_page_, known.size() * size_t(host_page_), known.data()) == 0;
 #else
-    std::vector<unsigned char> known(lastHost - firstHost + 1);
-    constexpr int kUsed = 1;
+    // mincore() doesn't tell here whether a page was never used or was only moved out of the way.
+    std::vector<uint64_t> known(lastHost - firstHost + 1);
+    constexpr uint64_t kUsed = uint64_t(3) << 62;   // in memory, or swapped
+    if (const int map = knows ? ::open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC) : -1; map >= 0) {
+        const size_t bytes = known.size() * sizeof known[0];
+        knows = ::pread(map, known.data(), bytes, off_t((uint64_t(uintptr_t(base_)) / host_page_ + firstHost) * sizeof known[0])) == ssize_t(bytes);
+        ::close(map);
+    } else knows = false;
 #endif
-    const bool knows = host_page_ == uint64_t(sysconf(_SC_PAGESIZE)) &&
-                       ::mincore(base_ + firstHost * host_page_, known.size() * size_t(host_page_), known.data()) == 0;
     const auto used = [&](uint64_t p) { return !knows || (known[p / each - firstHost] & kUsed) != 0; };
     uint64_t begin = first;
     while (begin < page && !used(begin)) ++begin;
@@ -440,7 +447,7 @@ uint64_t GuestArena::nextWritable(uint64_t from, uint32_t limit, const std::func
     uint64_t end = begin;
     while (end < page && used(end)) ++end;
     const uint32_t addr = uint32_t(begin << kGuestPageShift);
-    look(addr, base_ + addr, uint32_t((end - begin) << kGuestPageShift), end < kGuestPageCount && open(end) && used(end) ? 7 : 0);
+    look(addr, base_ + addr, uint32_t((end - begin) << kGuestPageShift), end == kGuestPageCount || !open(end) ? After::Nothing : used(end) ? After::Bytes : After::Zeros);
     return end << kGuestPageShift;
 }
 bool GuestArena::copyInWritable(uint32_t addr, const void* src, size_t bytes, uint32_t& fault) noexcept {

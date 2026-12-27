@@ -424,6 +424,20 @@ void contexts(const Check& check) {
         p->destroyContext(game);
         check(b.alive.empty() && !b.held(), "and nothing is left behind there");
     }
+    {   // The game makes its screen as large as the display: nothing is left to finish, and what that took is given back.
+        bool desktop = false, handled = false;
+        b = {};
+        auto p = finishingPlatform(inner, {Look::None, true}, 1206);
+        void* game = p->createContext(2, nullptr, desktop);
+        p->makeCurrent(game);
+        b.bound = 55;
+        p->drawableStorage(game, 7, 320, 480, handled);
+        const bool shown = p->presentDirect(game, 7);
+        const size_t finished = b.held();
+        p->drawableStorage(game, 7, 1206, 1809, handled);
+        check(shown && b.current == game && b.held() + 5 == finished, "a picture that needs no finishing any more gives back what it took");
+        p->destroyContext(game);
+    }
     {   // A driver that refuses the shaders: better the game as it is than a black screen.
         b = {};
         b.refuseShaders = true;

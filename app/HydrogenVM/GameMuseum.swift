@@ -32,13 +32,6 @@ struct GameMuseum: Sendable {
     func all(_ kind: Exhibit.Kind) -> [Exhibit] { exhibits[kind] ?? [] }
     var isEmpty: Bool { exhibits.values.allSatisfy(\.isEmpty) }
     var hasPictures: Bool { !all(.picture).isEmpty || !all(.figure).isEmpty }
-    /// Whether two can change places: songs only do with songs, and all only with their own kind of file.
-    var canMixSounds: Bool {
-        [all(.sound), all(.song)].contains { sounds in
-            var kinds = Set<String>()
-            return sounds.contains { !kinds.insert($0.best.fileKind).inserted }
-        }
-    }
 
     /// A few to show what a remix does: large ones, each from another file as long as there are enough, figures first.
     func samples(_ count: Int) -> [Exhibit] {
@@ -246,7 +239,7 @@ enum SoundHead {
         }
         if starts("caff"), bytes.count >= 52, starts("desc", at: 8) {
             let rate = Double(bitPattern: UInt64(be(20, 4)) << 32 | UInt64(be(24, 4))), packet = be(36, 4), frames = be(40, 4)
-            if packet > 0, frames > 0, rate.isFinite, rate > 0 { return Double(total) / Double(packet) * Double(frames) / rate }
+            if packet > 0, frames > 0, rate.isFinite, rate >= 1 { return Double(total) / Double(packet) * Double(frames) / rate }
         }
         if starts("FORM") { return Double(total) / 176_400 }   // AIFF: as on a CD
         guard starts("caff") || starts("OggS") || starts("ID3") || (bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0) || starts("ftyp", at: 4) else { return nil }

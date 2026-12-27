@@ -19,7 +19,7 @@ extension Enhancement {
     }
 
     /// Call once, when the app starts.
-    @MainActor static func takeBackFirstVersion() { takeBackFirstVersion { use($0, $1) } }
+    @MainActor static func takeBackFirstVersion() { takeBackFirstVersion(now: { current($0) }, restore: { use($0, $1) }) }
 
     /// Keeps it, and the next start goes by it.
     @MainActor func use(for bundleID: String) {

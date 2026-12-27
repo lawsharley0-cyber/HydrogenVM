@@ -110,6 +110,9 @@ public:
             if (const auto it = studio->screens.find(layer); it != studio->screens.end()) {   // it was a smaller one before
                 studio->unused.push_back(std::move(it->second));
                 studio->screens.erase(it);
+                // Now: there may never be another picture to finish. If this can't be done here, it waits for one all the same.
+                if (inner_->makeCurrent(studio->context)) dropUnused(*studio);
+                inner_->makeCurrent(context);
             }
             std::lock_guard<std::mutex> lk(mu_);
             if (Placed& p = placed_[layer]; std::exchange(p.factor, 1) != 1 && p.known) place(layer, p);
@@ -334,6 +337,11 @@ private:
         s.ready = false;
     }
 
+    static void dropUnused(Studio& studio) {
+        for (Screen& old : studio.unused) drop(studio.gl, old);
+        studio.unused.clear();
+    }
+
     bool prepare(Studio& studio, uint32_t layer, Screen& s) {
         if (s.ready) return true;
         const Gl& gl = studio.gl;
@@ -378,8 +386,7 @@ private:
 
     bool draw(Studio& studio, uint32_t layer, Screen& s, uint32_t gameBuffer) {
         const Gl& gl = studio.gl;
-        for (Screen& old : studio.unused) drop(gl, old);
-        studio.unused.clear();
+        dropUnused(studio);
         if (!prepare(studio, layer, s)) return false;
         const int w = s.width * s.factor, h = s.height * s.factor;
 

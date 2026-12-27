@@ -47,7 +47,8 @@ struct HostContext {
     uint64_t retireId = 0;               // unique per retirement (set under State::mu); never reused, unlike addresses
     std::atomic<bool> retired{false};   // its sharegroup was destroyed; the owning thread must drop it
     uint32_t guestContext = 0, guestSharegroup = 0;
-    uint32_t boundFbo = 0;
+    uint32_t boundFbo = 0;        // the one that is drawn into
+    bool readsOtherFbo = false;   // another one is bound for reading (APPLE_framebuffer_multisample, OpenGL ES 3)
     uint32_t currentProgram = 0;
     Fns fn;
     uint32_t readFbo = 0;    // scratch FBO for read-backs

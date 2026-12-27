@@ -313,6 +313,21 @@ void everywhereAndNowhere(const Check& check) {
 
 // ------------------------------------------------------------------------ outside of memory ---
 
+// A game asks for more memory than it uses. A number of eight bytes whose upper half is zero may end in a page that was never
+// written, and it is still one of eight bytes: it can become a larger one.
+void atTheEndOfWhatIsUsed(const Check& check) {
+    Game g("untouched");
+    const uint32_t base = 0x00400000, page = 16384, at = base + page - 4;
+    g.p.mem().map(base, 4 * page, Memory::kProtRW);
+    g.put<uint32_t>(at, 3000000000u);
+    const auto found = g.find(3e9);
+    g.put<uint32_t>(at, 3000000100u);
+    const auto again = g.find(3000000100.0);
+    const auto changed = g.change(5e9);
+    check(found.answer != Answer::None && again.answer != Answer::None && changed.answer == Answer::Done && g.get<uint64_t>(at) == 5000000000ull,
+          "change a number: one that ends in memory the game never used");
+}
+
 void objectsAndSettings(const Check& check) {
     Game g("objects");
     const uint32_t defaults = g.send(g.r.getClass("NSUserDefaults"), "standardUserDefaults");
@@ -1399,6 +1414,7 @@ int runNumberTests(const Check& check) {
     whatTheScreenShows(check);
     whatIsLeftAlone(check);
     everywhereAndNowhere(check);
+    atTheEndOfWhatIsUsed(check);
     signsAndLimits(check);
     objectsAndSettings(check);
     javaGames(check);

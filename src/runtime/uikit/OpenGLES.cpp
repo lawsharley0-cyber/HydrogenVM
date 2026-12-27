@@ -796,7 +796,10 @@ bool ctx_renderbufferStorage(Ctx& x, id self, SEL, uint32_t target, id drawable)
             w = std::max(1, int(std::round(bw * scale)));
             h = std::max(1, int(std::round(bh * scale)));
         }
-        const bool ok = HostGL::renderbufferStorageFromDrawable(x.proc, self, drawable, w, h);
+        bool keeps = false;
+        if (const auto* layer = drawable ? rt(x).hostIf<EAGLLayerData>(drawable) : nullptr; layer && layer->drawableProperties)
+            if (const id kept = Foundation::dictGet(x, layer->drawableProperties, "kEAGLDrawablePropertyRetainedBacking")) keeps = rt(x).send(x.cpu, kept, "boolValue") & 0xFF;
+        const bool ok = HostGL::renderbufferStorageFromDrawable(x.proc, self, drawable, w, h, keeps);
         HostGL::afterDrawableStorage(x);
         return ok;
     }

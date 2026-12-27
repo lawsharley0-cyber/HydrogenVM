@@ -150,13 +150,18 @@ bool NumberFinder::everywhere(Ctx& x, const Range& range) {
     GuestArena& mem = p_.mem();
     bool overflow = false;
     for (uint64_t at = 0; at < GuestArena::kHleBase && !overflow;) {
-        at = mem.nextWritable(at, 256u << 10, [&](uint32_t addr, const uint8_t* bytes, uint32_t size, uint32_t after) {
-            // `after` bytes behind these can be read too: a pair of words may begin here and end there.
-            const uint32_t words = size / 4, wides = (size + after - 4) / 4;
+        at = mem.nextWritable(at, 256u << 10, [&](uint32_t addr, const uint8_t* bytes, uint32_t size, GuestArena::After after) {
+            // A pair of words may begin here and end in what follows.
+            const uint32_t words = size / 4, wides = after == GuestArena::After::Bytes ? words : words - 1;
+            if (i64 && after == GuestArena::After::Zeros) {   // the upper half of a small one was never written
+                uint32_t last[2] = {};
+                std::memcpy(last, bytes + size - 4, 4);
+                look<uint64_t>(reinterpret_cast<const uint8_t*>(last), addr + size - 4, 1, 4, among(*i64), hits_[kInt64]);
+            }
             if (i32) look<uint32_t>(bytes, addr, words, 4, among(*i32), hits_[kInt32]);
-            if (i64) look<uint64_t>(bytes, addr, std::min(words, wides), 4, among(*i64), hits_[kInt64]);
+            if (i64) look<uint64_t>(bytes, addr, wides, 4, among(*i64), hits_[kInt64]);
             if (onFloat) look<float>(bytes, addr, words, 4, wantedFloat, hits_[kFloat]);
-            look<double>(bytes, addr, std::min(words, wides), 4, wantedDouble, hits_[kDouble]);
+            look<double>(bytes, addr, wides, 4, wantedDouble, hits_[kDouble]);
             if (on16) look<uint16_t>(bytes, addr, size / 2, 2, among(*i16), hits_[kInt16]);
             if (on8) look<uint8_t>(bytes, addr, size, 1, among(*i8), hits_[kInt8]);
             if (!objects.empty()) {
@@ -165,10 +170,10 @@ bool NumberFinder::everywhere(Ctx& x, const Range& range) {
             }
             // Against cheats, some games keep a number as a key and the number mixed with that key, side by side.
             if (i32) {
-                look<Pair>(bytes, addr, std::min(words, wides), 4, [match = among(*i32)](Pair v) { return unsigned(match(v[0] ^ v[1])) & unsigned(v[0] > kKeyed) & unsigned(v[1] > kKeyed); },
+                look<Pair>(bytes, addr, wides, 4, [match = among(*i32)](Pair v) { return unsigned(match(v[0] ^ v[1])) & unsigned(v[0] > kKeyed) & unsigned(v[1] > kKeyed); },
                            hits_[kHiddenInt]);
             }
-            if (onHidden) look<Pair>(bytes, addr, std::min(words, wides), 4, [&](Pair v) {
+            if (onHidden) look<Pair>(bytes, addr, wides, 4, [&](Pair v) {
                 return wantedFloat(std::bit_cast<float>(v[0] ^ v[1])) & unsigned(v[0] > kKeyed) & unsigned(v[1] > kKeyed) & unsigned(v[0] != v[1]);
             }, hits_[kHiddenFloat]);
             overflow = tooMany();
@@ -501,7 +506,7 @@ NumberFinder::Result NumberFinder::find(Shown shown) {
         struct Told {
             Process& p;
             const char* what;
-            ~Told() { p.logf(LogLevel::Info, "Numbers: %s (%s)", what, memoryNote().c_str()); }
+            ~Told() { try { p.logf(LogLevel::Info, "Numbers: %s (%s)", what, memoryNote().c_str()); } catch (...) {} }   // there may be no memory left for it
         } told{p_, first ? "looked everywhere" : "looked again"};
         if (first && !everywhere(x, range)) {
             hits_ = {};
