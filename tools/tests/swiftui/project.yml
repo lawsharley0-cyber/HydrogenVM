@@ -49,6 +49,7 @@ targets:
       - ../../../app/HydrogenVM/GameDocumentPicker.swift
       - ../../../app/HydrogenVM/GlossTheme.swift
       - ../../../app/HydrogenVM/GlossBars.swift
+      - ../../../app/HydrogenVM/StatusBar6.swift
       - ../../../app/HydrogenVM/GlossGround.swift
       - ../../../app/HydrogenVM/GlossGlass.swift
       - ../../../app/HydrogenVM/Surfaces.swift
