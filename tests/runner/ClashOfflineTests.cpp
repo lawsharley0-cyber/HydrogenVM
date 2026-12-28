@@ -409,13 +409,12 @@ int main() {
             ProcessConfig plain;plain.homePath=(root/"guest-home").string();
             Process process(plain);
             auto info=Plist::Value::makeDict();info->set("CFBundleIdentifier",Plist::Value::makeString(game));process.setInfoPlist(info);
-            process.mem().map(0x803000,0x1000,Memory::kProtRW|Memory::kProtExec);
+            process.mem().map(0x803000,0x1000,Hydrogen::Memory::kProtRW|Hydrogen::Memory::kProtExec);
             process.mem().copyIn(0x8035b8,look,sizeof look);process.mem().write<uint16_t>(0x8035ba,second);
-            process.mem().write<uint16_t>(0x8035be,0xd101);   // bne past the 7: r0 stays what it was
             const uint32_t ui=screen?process.heap().allocZeroed(0x40):0;
             const bool mended=mendClashGuest(process);
-            CPU::Cpu cpu;cpu.r[CPU::kSP]=process.heap().allocZeroed(256)+256;
-            try{return (process.engine().callGuest(cpu,0x8035b9,{ui})==7?7:1)+(mended?10:0);}catch(const CPU::GuestFault&){return -1;}
+            Hydrogen::CPU::Cpu cpu;cpu.r[Hydrogen::CPU::kSP]=process.heap().allocZeroed(256)+256;
+            try{return (process.engine().callGuest(cpu,0x8035b9,{ui})==7?7:1)+(mended?10:0);}catch(const Hydrogen::CPU::GuestFault&){return -1;}
         };
         check(run("com.hydrogenvm.clashroyale.guestdev",false,0x6a81)==11,"an older guest without a home screen has nothing to save, and goes on");
         check(run("com.hydrogenvm.clashroyale.guestdev",true,0x6a81)==17,"a home screen that is there is looked at as before");
