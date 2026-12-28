@@ -305,11 +305,12 @@ final class LibraryUITests: XCTestCase {
         make.tap()
         XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
         app.alerts["The remix is ready"].buttons.firstMatch.tap()
-        if !code.waitForExistence(timeout: 3) { openRow("game-remix") }
-        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        XCTAssertTrue(comic.waitForNonExistence(timeout: 5), "The page closes when the remix is ready, and the museum is behind it.")
+        app.buttons["museum-remix"].tap()
+        XCTAssertTrue(comic.waitForExistence(timeout: 10))
+        bring(code)
         let letters = code.label
         XCTAssertEqual(letters.count, 11, letters)
-        bring(code)
         shot("Remix code")
         func type(_ text: String) {
             bring(enter)
@@ -802,9 +803,10 @@ final class LibraryUITests: XCTestCase {
         bring(row)
         row.tap()
     }
+    /// A long page makes its rows only when they come into sight: one that isn't there yet is further down.
     private func bring(_ row: XCUIElement) {
-        for _ in 0..<12 where !row.isHittable {
-            let isAbove = row.frame.midY < app.frame.midY
+        for _ in 0..<12 where !(row.exists && row.isHittable) {
+            let isAbove = row.exists && row.frame.midY < app.frame.midY
             drag(app, from: CGVector(dx: 0.5, dy: isAbove ? 0.4 : 0.6), to: CGVector(dx: 0.5, dy: isAbove ? 0.65 : 0.35))
         }
     }

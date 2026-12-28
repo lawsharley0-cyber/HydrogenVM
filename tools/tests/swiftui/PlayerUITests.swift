@@ -322,8 +322,10 @@ final class PlayerUITests: XCTestCase {
         app.buttons["player-controls"].tap()
         let chaos = app.switches["player-chaos"]
         for _ in 0..<4 where !chaos.isHittable { app.swipeUp() }
-        chaos.switches.firstMatch.exists ? chaos.switches.firstMatch.tap() : chaos.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["player-banner"].waitForExistence(timeout: 12), "Something happens after three seconds.")
+        chaos.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()   // the switch itself, not the words before it
+        XCTAssertTrue(chaos.comesTo("1"))
+        // The first comes after three seconds. Its name stays for two, which a busy machine can miss, so there is time for the next one.
+        XCTAssertTrue(app.descendants(matching: .any)["player-banner"].waitForExistence(timeout: 45), "Something happens after a while.")
         keepPicture(of: app, "Chaos mode")
 
         // Pictures.

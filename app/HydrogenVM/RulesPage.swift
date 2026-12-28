@@ -307,12 +307,12 @@ struct MomentFields: View {
     }
 
     var body: some View {
-        Picker("What happens", selection: Binding { kind } set: { set($0, rule: nil) }) {
+        GlossChoiceRow(title: "What happens", shown: title(kind), choice: Binding { kind } set: { set($0, rule: nil) }) {
             ForEach(Kind.allCases.filter { !rules.isEmpty || $0 == .trophy || $0 == .minutes }, id: \.self) { Text(title($0)).tag($0) }
         }
         .accessibilityIdentifier("moment-kind")
         if let rule = moment.rule {
-            Picker("Which number", selection: Binding { rule } set: { set(kind, rule: $0) }) { ForEach(rules) { Text($0.name).tag($0.id) } }
+            NumberChoice(rules: rules, rule: Binding { rule } set: { set(kind, rule: $0) })
         }
         if [.below, .reaches, .minutes].contains(kind) {
             HStack {
@@ -333,8 +333,17 @@ struct EffectFields: View {
     @Binding var effect: PlayEffect
     @Binding var seconds: Int
     var body: some View {
-        Picker("Effect", selection: $effect) { ForEach(PlayEffect.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) } }
-        Picker("For", selection: $seconds) { ForEach(PlayDeed.seconds, id: \.self) { Text("\($0) seconds").tag($0) } }
+        GlossChoiceRow(title: "Effect", shown: effect.title, symbol: effect.symbol, choice: $effect) { ForEach(PlayEffect.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) } }
+        GlossChoiceRow(title: "For", shown: "\(seconds) seconds", choice: $seconds) { ForEach(PlayDeed.seconds, id: \.self) { Text("\($0) seconds").tag($0) } }
+    }
+}
+
+/// Which of the numbers that the player has rules for.
+struct NumberChoice: View {
+    let rules: [GameRule]
+    @Binding var rule: Int
+    var body: some View {
+        GlossChoiceRow(title: "Which number", shown: rules.first { $0.id == rule }?.name ?? "Choose", choice: $rule) { ForEach(rules) { Text($0.name).tag($0.id) } }
     }
 }
 
@@ -388,7 +397,7 @@ private struct HappeningEditor: View {
             case .say(let text): TextField("What it says", text: Binding { text } set: { put(.say(String($0.prefix(60))), index) }).accessibilityIdentifier("deed-say")
             case .sound: Label("Your own sound", systemImage: "waveform")
             case .give(let rule, let much):
-                Picker("Which number", selection: Binding { rule } set: { put(.give(rule: $0, much), index) }) { ForEach(rules) { Text($0.name).tag($0.id) } }
+                NumberChoice(rules: rules, rule: Binding { rule } set: { put(.give(rule: $0, much), index) })
                 AmountField(amount: Binding { much } set: { put(.give(rule: rule, $0), index) })
             }
         }

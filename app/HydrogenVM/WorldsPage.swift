@@ -85,14 +85,14 @@ private struct WorldEditor: View {
             GlossSection {
                 game("Game", Binding { link.to } set: { link.to = $0; if link.reward.rule != nil { link.reward = .effect(.rainbow, seconds: 20) } })
                 if let first = to.first {
-                    Picker("Present", selection: Binding { link.reward.rule != nil } set: { link.reward = $0 ? .give(rule: first.id, 100) : .effect(.rainbow, seconds: 20) }) {
+                    GlossChoiceRow(title: "Present", shown: link.reward.rule == nil ? "A surprise" : "More of a number", choice: Binding { link.reward.rule != nil } set: { link.reward = $0 ? .give(rule: first.id, 100) : .effect(.rainbow, seconds: 20) }) {
                         Text("More of a number").tag(true)
                         Text("A surprise").tag(false)
                     }
                 }
                 switch link.reward {
                 case .give(let rule, let much):
-                    Picker("Which number", selection: Binding { rule } set: { link.reward = .give(rule: $0, much) }) { ForEach(to) { Text($0.name).tag($0.id) } }
+                    NumberChoice(rules: to, rule: Binding { rule } set: { link.reward = .give(rule: $0, much) })
                     AmountField(amount: Binding { much } set: { link.reward = .give(rule: rule, $0) })
                 case .effect(let effect, let seconds):
                     EffectFields(effect: Binding { effect } set: { link.reward = .effect($0, seconds: seconds) }, seconds: Binding { seconds } set: { link.reward = .effect(effect, seconds: $0) })
@@ -109,6 +109,6 @@ private struct WorldEditor: View {
         }
     }
     private func game(_ title: String, _ chosen: Binding<String>) -> some View {
-        Picker(title, selection: chosen) { ForEach(games) { Text($0.title).tag($0.info.bundleIdentifier) } }
+        GlossChoiceRow(title: title, shown: games.first { $0.info.bundleIdentifier == chosen.wrappedValue }?.title ?? "Choose", choice: chosen) { ForEach(games) { Text($0.title).tag($0.info.bundleIdentifier) } }
     }
 }

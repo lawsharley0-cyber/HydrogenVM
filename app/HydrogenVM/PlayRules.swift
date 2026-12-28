@@ -239,7 +239,7 @@ struct PlayRuleStore: Sendable {
     private func safe(_ game: String) -> String {
         let usual = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._".utf8), dot = UInt8(ascii: ".")
         return game.utf8.enumerated().map { index, byte in
-            usual.contains(byte) && !(index == 0 && byte == dot) ? String(UnicodeScalar(byte)) : "%" + String(byte, radix: 16)
+            usual.contains(byte) && !(index == 0 && byte == dot) ? String(UnicodeScalar(byte)) : (byte < 16 ? "%0" : "%") + String(byte, radix: 16)
         }.joined()
     }
     private func file(_ game: String) -> URL { folder.appending(path: safe(game) + ".json") }

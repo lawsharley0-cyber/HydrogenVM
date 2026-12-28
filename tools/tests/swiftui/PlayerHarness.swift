@@ -419,6 +419,7 @@ struct PlayerHarness: View {
                     VStack(alignment: .leading) {
                         Text(PlayerProbe.shared.lifecycle).accessibilityIdentifier("probe-lifecycle")
                         Text(verbatim: String(format: "%g", PlayerProbe.shared.coins)).accessibilityIdentifier("probe-coins")
+                        Text(verbatim: PlayerProbe.shared.speeds.map { String(format: "%g", $0) }.joined(separator: " ")).accessibilityIdentifier("probe-speeds")
                     }
                     .font(.system(size: 9)).foregroundStyle(.white).allowsHitTesting(false)
                 }
