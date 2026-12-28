@@ -1,46 +1,46 @@
-# HydrogenVM report — 1171d74
+# HydrogenVM report — 9f28936
 
-2026-12-28T00:07:07+00:00 · AMD EPYC 7763 64-Core Processor (x86_64, Linux 7.0.0-1020-azure)
+2026-12-28T03:44:02+00:00 · Intel(R) Xeon(R) 6975P-C (x86_64, Linux 7.0.0-1018-aws)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 555.1s |
-| tools | 1 | 0 | 0 | 6.7s |
-| cpu | 15 | 0 | 0 | 0.7s |
-| ios | 6 | 0 | 0 | 2.3s |
-| bench | 5 | 0 | 0 | 25.0s |
+| build | 1 | 0 | 0 | 335.2s |
+| tools | 1 | 0 | 0 | 5.3s |
+| cpu | 15 | 0 | 0 | 0.4s |
+| ios | 6 | 0 | 0 | 2.2s |
+| bench | 5 | 0 | 0 | 18.7s |
 
 ## Speed
 
-CoreMark **1692.3** iterations/s (565.2 guest MIPS)
+CoreMark **2799.6** iterations/s (936.3 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **117.5%** | 705 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **88.1%** | 705 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **70.5%** | 564 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **37.2%** | 484 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **194.4%** | 1166 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **145.8%** | 1166 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **116.6%** | 933 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **61.5%** | 800 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 472 MIPS, ctests_arm 493 MIPS, ftests_vfp_thumb_softfp 464 MIPS, ftests_neon_thumb 428 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 647 MIPS, ctests_arm 681 MIPS, ftests_vfp_thumb_softfp 732 MIPS, ftests_neon_thumb 724 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
 | CTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | CTestLegacy | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
-| BinPlist | 0.07s | 0 | 0.00 ms | 0.00 ms | 0 |
+| BinPlist | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | ObjCTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
-| FoundationTest | 0.67s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.04s | 61 | 0.43 ms | 9.66 ms | 0 |
+| FoundationTest | 0.66s | 0 | 0.00 ms | 0.00 ms | 0 |
+| UIKitTest | 1.03s | 61 | 0.22 ms | 4.09 ms | 0 |
 
-## Problems (47)
+## Problems (48)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 37.2% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 61.5% of iPhone 5 single-core speed (goal: 100%)
 
-### Warnings (46)
+### Warnings (47)
 
 - **build / compiler**: src/loader/MachO.cpp:213:31: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
 - **build / compiler**: src/runtime/android/JavaServices.cpp:324:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
@@ -63,12 +63,13 @@ Raw interpreter speed (CPU test programs): ctests_thumb 472 MIPS, ctests_arm 493
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:80:20: warning: unused variable 'kCurrentProgram' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:81:20: warning: unused variable 'kFramebuffer' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:81:43: warning: unused variable 'kRenderbuffer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:46:20: warning: unused variable 'kVertexArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:46:50: warning: unused variable 'kNormalArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:46:80: warning: unused variable 'kColorArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:47:20: warning: unused variable 'kTexCoordArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:47:52: warning: unused variable 'kPointSizeArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:564:16: warning: unused function 'hgGetIntFwd' [-Wunused-function]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:40:44: warning: unused variable 'kPackAlignment' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:48:20: warning: unused variable 'kVertexArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:48:50: warning: unused variable 'kNormalArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:48:80: warning: unused variable 'kColorArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:49:20: warning: unused variable 'kTexCoordArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:49:52: warning: unused variable 'kPointSizeArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:616:16: warning: unused function 'hgGetIntFwd' [-Wunused-function]
 - **build / compiler**: src/runtime/graphics/Text.cpp:69:133: warning: '&&' within '||' [-Wlogical-op-parentheses]
 - **build / compiler**: src/runtime/libc/LibStdcxx.cpp:38:40: warning: unused variable 'kBinary' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/libc/LibStdcxxStreams.cpp:102:35: warning: unused variable 'kIosSize' [-Wunused-const-variable]
@@ -87,5 +88,5 @@ Raw interpreter speed (CPU test programs): ctests_thumb 472 MIPS, ctests_arm 493
 - **build / compiler**: src/runtime/uikit/UIControls.cpp:14:60: warning: unused variable 'kP' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/uikit/UIControls.cpp:17:4: warning: unused function 'allocInit' [-Wunused-function]
 - **build / compiler**: src/runtime/uikit/UIView.cpp:14:17: warning: unused variable 'kPi' [-Wunused-const-variable]
-- **build / compiler**: tests/runner/TestRunner.cpp:14200:29: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
+- **build / compiler**: tests/runner/TestRunner.cpp:14202:29: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
 
