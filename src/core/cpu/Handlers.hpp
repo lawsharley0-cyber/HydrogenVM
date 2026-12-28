@@ -23,6 +23,9 @@ namespace Hydrogen::CPU {
 const Op* hvmEnterBlock(Cpu* c, uint32_t key);   // lookup-or-decode; nullptr => stop
 void   hvmCallHle(Cpu* c, uint32_t index);
 bool   hvmFastHle(Cpu* c, uint32_t index);   // Engine::tryFastHle
+void   hvmStoreWatched(Cpu* c, uint32_t pc);
+void   hvmBeforeSite(Cpu* c, const Op* op);
+void   hvmAfterSite(Cpu* c);
 void   hvmObserveEntry(Cpu* c, uint32_t address);
 
 #define HVM_H(name) inline HVM_HOT_ABI void name(Cpu* c, const Op* op, uint8_t* m)
@@ -121,6 +124,10 @@ inline uint32_t shiftImmDyn(uint32_t v, uint32_t type, uint32_t n, uint32_t cin)
 // --------------------------------------------------------- control / misc ---
 
 HVM_H(H_Nop) { HVM_NEXT(); }
+HVM_H(H_StoreWatched) { hvmStoreWatched(c, op->imm); HVM_NEXT(); }
+HVM_H(H_StoreQuiet) { HVM_NEXT(); }   // the same while nothing is watched
+HVM_H(H_BeforeSite) { hvmBeforeSite(c, op); HVM_NEXT(); }
+HVM_H(H_AfterSite) { hvmAfterSite(c); HVM_NEXT(); }
 HVM_H(H_ObserveEntry) {
     hvmObserveEntry(c, op->imm);
     if (c->exit != Exit::None) return;

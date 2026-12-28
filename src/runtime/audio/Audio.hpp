@@ -7,6 +7,7 @@
 // thread (an AVAudioSourceNode on iOS). Every voice resamples on its own, so
 // sounds at different rates, pitches and volumes overlap freely.
 #pragma once
+#include "SoundEffect.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -151,6 +152,7 @@ public:
     bool otherMusic() const { return otherMusic_.load(std::memory_order_relaxed); }
     // Slow motion and fast forward: everything plays that much slower or faster, and deeper or higher, as on a tape.
     void setSpeed(double times) { speed_.store(float(times), std::memory_order_relaxed); }
+    void setEffect(SoundEffect::Kind kind) { effect_.set(kind); }   // over all of it (SoundEffect.hpp)
     void setAllPaused(bool paused);   // app in the background: silence everything, keep positions
     void stopAll();
 
@@ -220,6 +222,7 @@ private:
     float limiter_ = 1.0f;   // bus limiter gain, 1 = no reduction; guarded by mu_
     std::atomic<bool> allPaused_{false}, otherMusic_{false};
     std::atomic<float> speed_{1};
+    SoundEffect effect_;
     struct Level { float now = 1, wanted = 1; };
     Level musicLevel_, effectLevel_;   // the player's; guarded by mu_
     Stats stats_;   // guarded by mu_

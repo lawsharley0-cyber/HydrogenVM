@@ -165,7 +165,7 @@ struct SaveHunt: Codable, Equatable, Sendable {
             case .nowhere: "That number isn't in this save as it stands. The game may not have saved yet, or it hides its numbers."
             case .same: "That is the same number as last time. Play until it has changed, and close the game so that it saves."
             case .overlap: "Two of the places share a part, so one of them isn't your number. Play until it has changed, and look again."
-            case .cutShort: "The last change was cut short, and only a part of the save has the new number. Go back to the backup \u{201C}Before editing\u{201D} under Files & Saves first."
+            case .cutShort: "The last change was cut short, and only a part of the save has the new number. Go back to the backup \u{201C}Before editing\u{201D} of this save first."
             case .replaced: "Another save has taken the place of the one you looked in. Nothing was changed. Look for the number again."
             }
         }

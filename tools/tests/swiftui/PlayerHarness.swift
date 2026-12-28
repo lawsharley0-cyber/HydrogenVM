@@ -106,6 +106,17 @@ struct HVMFoundNumber {
     let identifier: Int, value: Double, before: Double, held: Bool, lost: Bool
 }
 
+enum HVMRuleFit { case yes, ourOwn, several, nowhere, everyone }
+struct HVMRuleClue {
+    let fit: HVMRuleFit, rule: [String: Any], down: Int, up: Int, before: Double, after: Double
+}
+struct HVMRuleEvent {
+    let rule: Int, before: Double, after: Double, gift: Bool
+}
+struct HVMCaughtPicture {
+    let key: String, width: Int, height: Int, onScreen: Bool, swapped: Bool, small: CGImage?
+}
+
 struct HVMMovieRequest {
     let active: Bool
     let requestId: UInt64
@@ -176,7 +187,48 @@ final class HVMSession {
     }
     /// PLAYER_NUMBERS_TEST=1: a game with 350 coins on its screen. Each tap on it costs 30.
     static let hasCoins = ProcessInfo.processInfo.environment["PLAYER_NUMBERS_TEST"] == "1"
-    private var coins = 350.0 { didSet { PlayerProbe.shared.coins = coins } }
+    private var coins = 350.0 {
+        didSet {
+            PlayerProbe.shared.coins = coins
+            guard coins != oldValue else { return }
+            hunted.append((oldValue, coins))
+            ruleEvents += rules.map { HVMRuleEvent(rule: $0, before: oldValue, after: coins, gift: false) }
+        }
+    }
+    // The rule hunter: one line of the game takes the coins away.
+    private var hunted: [(before: Double, after: Double)] = [], rules: [Int] = [], ruleEvents: [HVMRuleEvent] = []
+    var firstRules: [[String: Any]] = []
+    let strangeRules: [NSNumber] = []
+    func huntRule(of identifier: Int, then: @escaping (HVMNumberAnswer) -> Void) { answer(then) { game in game.hunted = []; return HVMNumberAnswer(kind: .done, places: 1) } }
+    func takeRuleClues(then: @escaping ([HVMRuleClue]) -> Void) {
+        let line: [String: Any] = ["program": "Game", "line": NSNumber(value: 4097), "code": "00ff00ff00ff00ff", "skip": NSNumber(value: 0), "size": NSNumber(value: 4),
+                                   "fraction": NSNumber(value: false), "scale": NSNumber(value: 1.0), "most": NSNumber(value: 30.0)]
+        then(hunted.last.map { [HVMRuleClue(fit: .yes, rule: line, down: hunted.count, up: 0, before: $0.before, after: $0.after)] } ?? [])
+    }
+    func setRules(_ all: [[String: Any]], then: @escaping ([NSNumber]) -> Void) { rules = all.compactMap { $0["id"] as? Int }; then([]) }
+    func give(toRule rule: Int, amount: Double) {}
+    func takeRuleEvents() -> [HVMRuleEvent] { defer { ruleEvents = [] }; return ruleEvents }
+    // Catch pictures: six colours. One that has a file of the player's is swapped.
+    var pictureFolder: String?
+    var screenEffect: String?
+    var soundEffect: String?
+    private static let colours: [UIColor] = [.systemRed, .systemGreen, .systemBlue, .systemOrange, .systemPurple, .systemTeal]
+    private func drawn(_ index: Int) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { Self.colours[index].setFill(); $0.cgContext.fillEllipse(in: CGRect(x: 4, y: 4, width: 56, height: 56)) }
+    }
+    func watchPictures() {}
+    func lookAtPictures(then: @escaping ([HVMCaughtPicture]) -> Void) {
+        then(Self.colours.indices.map { index in
+            let mine = UIImage(contentsOfFile: (pictureFolder ?? "") + "/colour\(index).png")
+            return HVMCaughtPicture(key: "colour\(index)", width: 64, height: 64, onScreen: index < 4, swapped: mine != nil, small: (mine ?? drawn(index)).cgImage)
+        })
+    }
+    func savePicture(_ key: String, then: @escaping (Bool) -> Void) {
+        guard let pictureFolder, let index = key.last?.wholeNumberValue else { return then(false) }
+        try? FileManager.default.createDirectory(atPath: pictureFolder, withIntermediateDirectories: true)
+        then((try? drawn(index).pngData()?.write(to: URL(filePath: pictureFolder + "/" + key + "-was.png"))) != nil)
+    }
+    func reloadPictures(then: @escaping (Int) -> Void) { then(1) }
     private var searches = 0, keeps = false, coinsBefore: Double?
     /// One moment later, and only while the game is paused, as the engine does it.
     private func answer(_ then: @escaping (HVMNumberAnswer) -> Void, _ work: @escaping (HVMSession) -> HVMNumberAnswer) {
@@ -367,6 +419,7 @@ struct PlayerHarness: View {
                     VStack(alignment: .leading) {
                         Text(PlayerProbe.shared.lifecycle).accessibilityIdentifier("probe-lifecycle")
                         Text(verbatim: String(format: "%g", PlayerProbe.shared.coins)).accessibilityIdentifier("probe-coins")
+                        Text(verbatim: PlayerProbe.shared.speeds.map { String(format: "%g", $0) }.joined(separator: " ")).accessibilityIdentifier("probe-speeds")
                     }
                     .font(.system(size: 9)).foregroundStyle(.white).allowsHitTesting(false)
                 }

@@ -17,6 +17,7 @@ struct ZipEntry {
     uint16_t method = 0, flags = 0;
     uint32_t crc32 = 0;
     uint32_t unixMode = 0;     // from external attributes, 0 if not a Unix archive
+    bool isLong = false;       // a size or its place is too large for the list, and stands in the extra data
     bool isDirectory() const { return !name.empty() && name.back() == '/'; }
     bool isSymlink() const { return (unixMode & 0170000) == 0120000; }
 };
@@ -32,6 +33,7 @@ public:
     const std::vector<ZipEntry>& entries() const { return entries_; }
     // Where the first of the records starts that say where the list of the entries is.
     uint64_t endsAt() const { return endsAt_; }
+    uint64_t endsUntil() const { return endsUntil_; }   // without the comment
     const ZipEntry* find(const std::string& name) const;
     std::vector<uint8_t> read(const ZipEntry& e) const;
 
@@ -45,7 +47,7 @@ public:
 private:
     void readRaw(uint64_t off, void* dst, size_t n) const;
     std::FILE* f_ = nullptr;
-    uint64_t size_ = 0, endsAt_ = 0;
+    uint64_t size_ = 0, endsAt_ = 0, endsUntil_ = 0;
     std::vector<ZipEntry> entries_;
 };
 

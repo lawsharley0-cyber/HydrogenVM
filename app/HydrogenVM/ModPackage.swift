@@ -242,6 +242,11 @@ struct GameFolder {
     private static func version(_ info: [String: Any]?) -> String { info?["CFBundleShortVersionString"] as? String ?? info?["CFBundleVersion"] as? String ?? "" }
     /// Without looking at all the game's files.
     static func version(of bundle: URL) -> String { version(info(bundle)) }
+    /// Which game, and which one of its versions.
+    static func edition(of bundle: URL) -> String {
+        let info = info(bundle)
+        return ["CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion"].map { info?[$0] as? String ?? "" }.joined(separator: "/")
+    }
 
     /// The same path in the game; else, for a .zip that is only loose files, the one file with that
     /// name. `named`: the mod says with a mod.json which game it is for, so it may also add files.

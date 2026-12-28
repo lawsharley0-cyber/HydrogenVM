@@ -14,11 +14,14 @@
 #include "runtime/MemoryDiagnostics.hpp"
 #include "runtime/Process.hpp"
 #include "runtime/NumberFinder.hpp"
+#include "runtime/NumberRules.hpp"
 #include "runtime/compat/Profiles.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/audio/SoundFile.hpp"
 #include "runtime/gl/Finish.hpp"
 #include "runtime/gl/HostGL.hpp"
+#include "runtime/gl/PictureCatcher.hpp"
+#include "runtime/gl/ScreenEffect.hpp"
 #include "runtime/graphics/ArtFile.hpp"
 #include "runtime/graphics/Graphics.hpp"
 #include "runtime/museum/Museum.hpp"
@@ -227,6 +230,107 @@ static NSString *str(const std::string &s) {
         _lost = number.lost;
     }
     return self;
+}
+@end
+
+// Between a rule and the dictionary that GameRule.swift keeps in a file.
+static NSDictionary<NSString *, id> *dictionaryOf(const RT::NumberRule &r) {
+    return @{@"program" : str(r.program), @"line" : @(r.line), @"code" : [NSString stringWithFormat:@"%016llx", (unsigned long long)r.code],
+             @"skip" : @(r.skip), @"size" : @(r.size), @"fraction" : @(r.fraction), @"scale" : @(r.scale), @"most" : @(r.most)};
+}
+static std::vector<RT::NumberRule> rulesOf(NSArray<NSDictionary<NSString *, id> *> *all) {
+    std::vector<RT::NumberRule> rules;
+    for (NSDictionary<NSString *, id> *d in all) {
+        NSString *program = d[@"program"], *code = d[@"code"];
+        if (![program isKindOfClass:NSString.class] || ![code isKindOfClass:NSString.class]) continue;
+        const auto number = [d](NSString *key) { id v = d[key]; return [v isKindOfClass:NSNumber.class] ? [v doubleValue] : 0.0; };
+        RT::NumberRule r;
+        r.id = int(number(@"id"));
+        r.program = program.UTF8String ?: "";
+        r.line = uint32_t(number(@"line"));
+        r.code = std::strtoull(code.UTF8String ?: "", nullptr, 16);
+        r.skip = uint8_t(std::clamp(number(@"skip"), 0.0, 255.0));
+        r.size = uint8_t(std::clamp(number(@"size"), 0.0, 8.0));
+        r.fraction = number(@"fraction") != 0;
+        r.scale = number(@"scale");
+        r.most = number(@"most");
+        r.way = int(std::clamp(number(@"way"), -1.0, 1.0));
+        r.does = RT::NumberRule::Does(int(std::clamp(number(@"does"), 0.0, 2.0)));
+        r.amount = number(@"amount");
+        rules.push_back(std::move(r));
+    }
+    return rules;
+}
+
+@interface HVMRuleClue ()
+- (instancetype)initWith:(const RT::NumberRules::Clue &)clue;
+@end
+@implementation HVMRuleClue
+- (instancetype)initWith:(const RT::NumberRules::Clue &)clue {
+    if ((self = [super init])) {
+        switch (clue.fits) {
+        case RT::NumberRules::Fits::Yes: _fit = HVMRuleFitYes; break;
+        case RT::NumberRules::Fits::OurOwn: _fit = HVMRuleFitOurOwn; break;
+        case RT::NumberRules::Fits::Several: _fit = HVMRuleFitSeveral; break;
+        case RT::NumberRules::Fits::Nowhere: _fit = HVMRuleFitNowhere; break;
+        case RT::NumberRules::Fits::Everyone: _fit = HVMRuleFitEveryone; break;
+        }
+        _rule = dictionaryOf(clue.rule);
+        _name = str(clue.name);
+        _down = clue.down;
+        _up = clue.up;
+        _before = clue.before;
+        _after = clue.after;
+    }
+    return self;
+}
+@end
+
+@interface HVMRuleEvent ()
+- (instancetype)initWith:(const RT::NumberRules::Event &)event;
+@end
+@implementation HVMRuleEvent
+- (instancetype)initWith:(const RT::NumberRules::Event &)event {
+    if ((self = [super init])) {
+        _rule = event.rule;
+        _before = event.before;
+        _after = event.after;
+        _gift = event.gift;
+    }
+    return self;
+}
+@end
+
+namespace { CGImageRef newImage(const G::Image &picture); }
+@interface HVMCaughtPicture ()
+- (instancetype)initWith:(const RT::PictureCatcher::Caught &)caught;
+@end
+@implementation HVMCaughtPicture
+- (instancetype)initWith:(const RT::PictureCatcher::Caught &)caught {
+    if ((self = [super init])) {
+        _key = str(caught.key);
+        _width = caught.width;
+        _height = caught.height;
+        _onScreen = caught.onScreen;
+        _swapped = caught.swapped;
+        if (!caught.small.empty()) {   // with what is seen through, as CoreGraphics wants it
+            G::Image image;
+            image.width = caught.small.width;
+            image.height = caught.small.height;
+            image.rgba = caught.small.rgba;
+            auto &c = image.rgba;
+            bool straight = false;
+            for (size_t i = 0; i + 3 < c.size() && !straight; i += 4) straight = std::max({c[i], c[i + 1], c[i + 2]}) > c[i + 3];
+            for (size_t i = 0; straight && i + 3 < c.size(); i += 4) {
+                for (size_t k = 0; k < 3; ++k) c[i + k] = uint8_t(c[i + k] * c[i + 3] / 255);
+            }
+            _small = newImage(image);
+        }
+    }
+    return self;
+}
+- (void)dealloc {
+    if (_small) CGImageRelease(_small);
 }
 @end
 
@@ -941,6 +1045,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         _useBlockCache = YES;
         _resolutionScale = 1;
         _look = @"";
+        _firstRules = @[];
         _musicLevel = 1;
         _effectLevel = 1;
     }
@@ -976,6 +1081,8 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     const int64_t clockShiftSeconds = _clockShiftSeconds;
     const std::string language = _language.UTF8String ?: "", trophyFile = _trophyFile.fileSystemRepresentation ?: "", playerName = _playerName.UTF8String ?: "";
     const bool tabletVersion = _tabletVersion, vibrates = _onVibrate != nil;
+    const auto numberRules = rulesOf(_firstRules);
+    const std::string pictureFolder = _pictureFolder.fileSystemRepresentation ?: "";
 
     auto flushLogs = [core, weakSelf]() {
         std::vector<std::pair<std::string, RT::LogLevel>> batch;
@@ -1049,6 +1156,8 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         cfg.tabletVersion = tabletVersion;
         cfg.trophyFile = trophyFile;
         cfg.playerName = playerName;
+        cfg.numberRules = numberRules;
+        cfg.pictureSwaps = pictureFolder;
         if (vibrates)
             cfg.vibrate = [weakSelf](const RT::Vibration &v) {
                 HVMVibration *vibration = [[HVMVibration alloc] initWith:v];
@@ -1467,6 +1576,104 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
 }
 - (void)forgetNumber:(NSInteger)identifier {
     [self withNumbers:^(RT::NumberFinder *finder) { if (finder) finder->forget(int(identifier)); }];
+}
+
+- (void)withGame:(void (^)(RT::Process *game))work {
+    auto core = _core;
+    dispatch_async(numberQueue(), ^{
+        std::shared_ptr<RT::Process> p;
+        { std::lock_guard<std::mutex> lk(core->mu); p = core->proc; }
+        work(core->ready ? p.get() : nullptr);
+    });
+}
+- (void)huntRuleOf:(NSInteger)identifier then:(void (^)(HVMNumberAnswer *))then {
+    [self withGame:^(RT::Process *game) {
+        RT::NumberFinder::Result result;
+        if (game) result.answer = game->rules().hunt(int(identifier));
+        HVMNumberAnswer *answer = [[HVMNumberAnswer alloc] initWith:result];
+        dispatch_async(dispatch_get_main_queue(), ^{ then(answer); });
+    }];
+}
+- (void)takeRuleClues:(void (^)(NSArray<HVMRuleClue *> *))then {
+    [self withGame:^(RT::Process *game) {
+        NSMutableArray<HVMRuleClue *> *all = [NSMutableArray array];
+        if (game) {
+            for (const auto &clue : game->rules().clues()) [all addObject:[[HVMRuleClue alloc] initWith:clue]];
+            game->rules().stopHunt();
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ then(all); });
+    }];
+}
+- (void)setRules:(NSArray<NSDictionary<NSString *, id> *> *)rules then:(void (^)(NSArray<NSNumber *> *))then {
+    [self withGame:^(RT::Process *game) {
+        NSMutableArray<NSNumber *> *strangers = [NSMutableArray array];
+        if (game) {
+            for (const int one : game->rules().set(rulesOf(rules))) [strangers addObject:@(one)];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ then(strangers); });
+    }];
+}
+- (std::shared_ptr<RT::Process>)runningGame {
+    std::lock_guard<std::mutex> lk(_core->mu);
+    return _core->ready ? _core->proc : nullptr;
+}
+- (NSArray<NSNumber *> *)strangeRules {
+    NSMutableArray<NSNumber *> *all = [NSMutableArray array];
+    if (const auto p = [self runningGame]) {
+        for (const int one : p->rules().strangers()) [all addObject:@(one)];
+    }
+    return all;
+}
+- (void)giveToRule:(NSInteger)rule amount:(double)amount {
+    if (const auto p = [self runningGame]) p->rules().give(int(rule), amount);
+}
+- (NSArray<HVMRuleEvent *> *)takeRuleEvents {
+    NSMutableArray<HVMRuleEvent *> *all = [NSMutableArray array];
+    if (const auto p = [self runningGame]) {
+        for (const auto &event : p->rules().events()) [all addObject:[[HVMRuleEvent alloc] initWith:event]];
+    }
+    return all;
+}
+- (NSDictionary<NSNumber *, NSNumber *> *)rulePlaces {
+    NSMutableDictionary<NSNumber *, NSNumber *> *all = [NSMutableDictionary dictionary];
+    if (const auto p = [self runningGame]) {
+        for (const auto &use : p->rules().uses()) all[@(use.rule)] = @(use.places);
+    }
+    return all;
+}
+
+- (void)watchPictures {
+    if (const auto p = [self runningGame]) p->pictures().watch();
+}
+- (void)lookAtPictures:(void (^)(NSArray<HVMCaughtPicture *> *))then {
+    [self withGame:^(RT::Process *game) {
+        NSMutableArray<HVMCaughtPicture *> *all = [NSMutableArray array];
+        if (game) {
+            for (const auto &one : game->pictures().look()) [all addObject:[[HVMCaughtPicture alloc] initWith:one]];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ then(all); });
+    }];
+}
+- (void)savePicture:(NSString *)key then:(void (^)(BOOL))then {
+    [self withGame:^(RT::Process *game) {
+        const BOOL done = game && game->pictures().save(key.UTF8String ?: "");
+        dispatch_async(dispatch_get_main_queue(), ^{ then(done); });
+    }];
+}
+- (void)reloadPictures:(void (^)(NSInteger))then {
+    [self withGame:^(RT::Process *game) {
+        const auto changed = NSInteger(game ? game->pictures().reload() : 0);
+        dispatch_async(dispatch_get_main_queue(), ^{ then(changed); });
+    }];
+}
+
+- (void)setScreenEffect:(NSString *)name {
+    _screenEffect = [name copy];
+    if (const auto p = [self runningGame]) p->effects().set(RT::screenEffectNamed(name.UTF8String ?: ""));
+}
+- (void)setSoundEffect:(NSString *)name {
+    _soundEffect = [name copy];
+    if (const auto p = [self runningGame]) p->mixer().setEffect(RT::Audio::SoundEffect::named(name.UTF8String ?: ""));
 }
 
 - (void)keepNextFrame {

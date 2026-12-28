@@ -1,6 +1,8 @@
 // HydrogenVM — OpenGL ES forwarded to the host GPU. See HostGL.hpp.
 #include "runtime/gl/HostGL.hpp"
 #include "runtime/gl/MobileShaderSource.hpp"
+#include "runtime/gl/PictureCatcher.hpp"
+#include "runtime/gl/ScreenEffect.hpp"
 #include "runtime/gl/HostGLInternal.hpp"
 #include "runtime/MemoryDiagnostics.hpp"
 #include "runtime/Process.hpp"
@@ -316,8 +318,55 @@ std::unique_ptr<HostContext> makeContext(Process& p, int api, uint32_t guestCont
 
 } // namespace
 
+std::unique_ptr<HostContext> openOwnContext(Process& p, uint32_t guestSharegroup) {
+    State& st = S(p);
+    auto own = std::make_unique<HostContext>();
+    void* shared = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(st.mu);
+        const auto root = st.shareRoot.find(guestSharegroup);
+        if (!st.platform || root == st.shareRoot.end()) return nullptr;
+        shared = root->second->handle;
+        own->api = root->second->gles1 ? 2 : root->second->api;
+    }
+    own->guestSharegroup = guestSharegroup;
+    own->handle = st.platform->createContext(own->api, shared, own->desktop);
+    if (!own->handle) return nullptr;
+    bool ready = false;
+    useOwnContext(p, *own, [&] { loadFns(*st.platform, *own); ready = true; });
+    if (ready) return own;
+    closeOwnContext(p, *own);
+    return nullptr;
+}
+bool useOwnContext(Process& p, HostContext& own, const std::function<void()>& work) {
+    State& st = S(p);
+    discardExpiredBinding();
+    struct Back {   // also when `work` runs out of memory
+        State& st;
+        ~Back() { st.platform->makeCurrent(tls.ctx ? tls.ctx->handle : nullptr); }
+    } back{st};
+    const bool ready = st.platform->makeCurrent(own.handle);
+    if (ready) work();
+    return ready;
+}
+void closeOwnContext(Process& p, HostContext& own) {
+    if (own.handle) S(p).platform->destroyContext(own.handle);
+    own.handle = nullptr;
+}
+bool inOwnContext(Process& p, uint32_t guestSharegroup, const std::function<void(HostContext&)>& work) {
+    const auto own = openOwnContext(p, guestSharegroup);
+    if (!own) return false;
+    struct Close {
+        Process& p;
+        HostContext& own;
+        ~Close() { closeOwnContext(p, own); }
+    } close{p, *own};
+    return useOwnContext(p, *own, [&] { work(*own); if (own->fn.glFinish) own->fn.glFinish(); });
+}
+
 void sharegroupDestroy(Process& p, uint32_t guestSharegroup) {
     State& st = S(p);
+    bool ownGoes = false;
     const uint32_t self = p.currentThread().id;
     std::vector<std::pair<uint64_t, uint32_t>> retiredHere;   // (retirement id, owner thread) retired by this call
     {
@@ -325,6 +374,7 @@ void sharegroupDestroy(Process& p, uint32_t guestSharegroup) {
     for (const auto& kv : st.contexts) {
         if (kv.second && kv.second->guestSharegroup == guestSharegroup) return;   // a context still uses the group
     }
+    ownGoes = true;
     st.shareRoot.erase(guestSharegroup);
     for (auto it = st.workers.begin(); it != st.workers.end();) {
         if (uint32_t(it->first) != guestSharegroup) { ++it; continue; }
@@ -347,6 +397,7 @@ void sharegroupDestroy(Process& p, uint32_t guestSharegroup) {
         }
     }
     }
+    if (ownGoes) { p.effects().forget(guestSharegroup); p.pictures().forget(guestSharegroup); }
     if (retiredHere.empty()) return;
     // Workers of other threads are retired above; if an owner has already exited (its exit hook ran before
     // the retirement), nobody will drop them: take a fresh snapshot (outside st.mu, to keep the lock order
@@ -378,6 +429,7 @@ void processEnd(Process& p) {
     discardExpiredBinding();
     State& st = S(p);
     if (!st.platform) return;   // it never drew anything with the graphics chip
+    p.effects().forget();
     if (tls.proc == &p) {
         if (tls.ctx) st.platform->makeCurrent(nullptr);
         tls = {};
@@ -566,41 +618,6 @@ static int32_t hgGetIntFwd(HostContext* hc, uint32_t pname) {
     if (hc && hc->fn.glGetIntegerv) hc->fn.glGetIntegerv(pname, v);
     return v[0];
 }
-static int32_t hgGetInt(HostContext* hc, uint32_t pname) {
-    int32_t v[4] = {};
-    if (hc && hc->fn.glGetIntegerv) hc->fn.glGetIntegerv(pname, v);
-    return v[0];
-}
-// How a game packs the pixels it reads: longer rows, rows and pixels to skip, a buffer object to read into. That holds for
-// its own reads. Ours go to memory of exactly the picture's size, and with these left on the chip writes past its end, so
-// while a TightPack lives they are off. ES 1 and 2 know only the alignment: they leave the other answers as they were, and
-// raise an error. Make one inside a GuestErrorScope, never with one of its own: that would keep an error of ours for the game.
-struct TightRows {
-    uint32_t names[4], target;
-    int32_t tight[4], was[4], buffer = 0;
-    HostContext* hc;
-    TightRows(HostContext* c, uint32_t alignment, uint32_t rowLength, uint32_t bufferTarget, uint32_t bufferBinding, int32_t align)
-        : names{alignment, rowLength, rowLength + 1, rowLength + 2}, target(bufferTarget), tight{align, 0, 0, 0}, was{align, 0, 0, 0}, hc(c) {   // ..., skip rows, skip pixels
-        if (!hc || !hc->fn.glGetIntegerv || !hc->fn.glPixelStorei) return;
-        for (int i = 0; i < 4; ++i) {
-            hc->fn.glGetIntegerv(names[i], &was[i]);
-            if (was[i] < 0 || (i == 0 && was[i] == 0)) was[i] = tight[i];   // no answer: nothing to put back
-            if (was[i] != tight[i]) hc->fn.glPixelStorei(names[i], tight[i]);
-        }
-        if (hc->fn.glBindBuffer) hc->fn.glGetIntegerv(bufferBinding, &buffer);
-        if (buffer) hc->fn.glBindBuffer(target, 0);
-    }
-    ~TightRows() {
-        for (int i = 0; i < 4; ++i) if (was[i] != tight[i]) hc->fn.glPixelStorei(names[i], was[i]);
-        if (buffer) hc->fn.glBindBuffer(target, uint32_t(buffer));
-    }
-    TightRows(const TightRows&) = delete;
-    TightRows& operator=(const TightRows&) = delete;
-};
-struct TightPack : TightRows { explicit TightPack(HostContext* c) : TightRows(c, kPackAlignment, 0x0D02, 0x88EB, 0x88ED, 4) {} };
-// The same for what we hand over, one byte after the other.
-struct TightUnpack : TightRows { explicit TightUnpack(HostContext* c) : TightRows(c, 0x0CF5, 0x0CF2, 0x88EC, 0x88EF, 1) {} };
-
 // A gl*Pointer argument is an offset into the bound GL_ARRAY_BUFFER, or a guest address.
 const void* hgArrayPtr(Ctx& x, GuestPtr g) {
     HostContext* hc = hgCurrent(x);
@@ -642,6 +659,7 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #define hg_glCopyTexImage2D hg_glCopyTexImage2DGenerated
 #define hg_glCopyTexSubImage2D hg_glCopyTexSubImage2DGenerated
 #define hg_glDeleteTextures hg_glDeleteTexturesGenerated
+#define hg_glBindTexture hg_glBindTextureGenerated
 #define hg_glTexStorage2DEXT hg_glTexStorage2DEXTGenerated
 #define hg_glBlitFramebuffer hg_glBlitFramebufferGenerated
 #define hg_glDeleteFramebuffers hg_glDeleteFramebuffersGenerated
@@ -668,6 +686,11 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #undef hg_glCopyTexImage2D
 #undef hg_glCopyTexSubImage2D
 #undef hg_glDeleteTextures
+#undef hg_glBindTexture
+void hg_glBindTexture(Ctx& x, uint32_t target, uint32_t texture) {
+    if (x.proc.pictures().watching() && target == 0x0DE1) if (HostContext* hc = hgCurrent(x)) x.proc.pictures().binds(hc->guestSharegroup, texture);
+    hg_glBindTextureGenerated(x, target, texture);
+}
 #undef hg_glTexStorage2DEXT
 #undef hg_glBlitFramebuffer
 #undef hg_glDeleteFramebuffers
@@ -817,6 +840,8 @@ void forgetTexture(Process& p, HostContext* hc, uint32_t texture) {
     st.textures.erase(key2(hc->guestSharegroup, texture));
 }
 void hg_glDeleteTextures(Ctx& x, int32_t n, GuestPtr names) {
+    if (HostContext* hc = hgCurrent(x); hc && names)
+        for (int32_t i = 0; i < n; ++i) x.proc.pictures().deletes(hc->guestSharegroup, x.mem.read<uint32_t>(names + uint32_t(i) * 4));
     if (HostContext* hc = hgCurrent(x); hc && resolutionFactor(x.proc) > 1 && names)
         for (int32_t i = 0; i < n; ++i) forgetTexture(x.proc, hc, x.mem.read<uint32_t>(names + uint32_t(i) * 4));
     hg_glDeleteTexturesGenerated(x, n, names);
@@ -1255,10 +1280,27 @@ std::optional<CompressedTextureSupport> compressedTextureSupport(Ctx& x, uint32_
 
 static bool isPvrtc(uint32_t f) { return f >= kPvrtcRgb4 && f <= kPvrtcRgba2; }
 
+// "Catch pictures" (PictureCatcher.hpp). True: the texture has the player's picture now, and the game's isn't needed.
+static bool catches(Ctx& x, HostContext* hc, uint32_t target, int32_t level, int32_t width, int32_t height, uint32_t internalformat, uint32_t format, uint32_t type,
+                    size_t bytes, GuestPtr data, bool part = false, bool whole = false) {
+    if (target != 0x0DE1 || level < 0 || width <= 0 || height <= 0) return false;
+    const uint32_t name = uint32_t(hgGetInt(hc, 0x8069));   // TEXTURE_BINDING_2D
+    if (!name) return false;
+    PictureCatcher::Upload up{level, width, height, internalformat, format, type, nullptr, bytes};
+    if (format) {
+        const int pixel = pixelBytes(format, type);
+        const int32_t align = std::max(1, hgGetInt(hc, 0x0CF5));
+        const size_t row = (size_t(width) * size_t(pixel) + size_t(align) - 1) / size_t(align) * size_t(align);
+        up.bytes = pixel ? row * size_t(height - 1) + size_t(width) * size_t(pixel) : 0;   // 0: numbers and depths, no picture
+    }
+    if (data && up.bytes && !(hc->api == 3 && hgGetInt(hc, 0x88EF))) up.data = static_cast<const uint8_t*>(x.mem.host(data));
+    return part ? x.proc.pictures().uploadsPart(hc, name, whole, up) : x.proc.pictures().uploads(hc, name, up);
+}
 void hg_glCompressedTexImage2D(Ctx& x, uint32_t target, int32_t level, uint32_t internalformat, int32_t width, int32_t height,
                                int32_t border, int32_t imageSize, GuestPtr data) {
     HG_BEGIN(glCompressedTexImage2D)
     if (target == 0x0DE1 && level == 0 && resolutionFactor(x.proc) > 1) forgetTexture(x.proc, hc, uint32_t(hgGetInt(hc, 0x8069)));
+    if (catches(x, hc, target, level, width, height, internalformat, 0, 0, size_t(std::max(imageSize, 0)), data)) return;
     if (isPvrtc(internalformat) && !hostHasCompressedFormat(hc, internalformat) && hc->fn.glTexImage2D) {
         const bool twoBpp = internalformat == kPvrtcRgb2 || internalformat == kPvrtcRgba2;
         const bool alpha = internalformat == kPvrtcRgba4 || internalformat == kPvrtcRgba2;
@@ -1273,6 +1315,7 @@ void hg_glCompressedTexImage2D(Ctx& x, uint32_t target, int32_t level, uint32_t 
 void hg_glCompressedTexSubImage2D(Ctx& x, uint32_t target, int32_t level, int32_t xo, int32_t yo, int32_t width, int32_t height,
                                   uint32_t format, int32_t imageSize, GuestPtr data) {
     HG_BEGIN(glCompressedTexSubImage2D)
+    if (catches(x, hc, target, level, width, height, format, 0, 0, size_t(std::max(imageSize, 0)), data, true, xo == 0 && yo == 0)) return;
     if (isPvrtc(format) && !hostHasCompressedFormat(hc, format) && hc->fn.glTexSubImage2D) {
         const bool twoBpp = format == kPvrtcRgb2 || format == kPvrtcRgba2;
         const bool alpha = format == kPvrtcRgba4 || format == kPvrtcRgba2;
@@ -1299,6 +1342,7 @@ void hg_glTexImage2D(Ctx& x, uint32_t target, int32_t level, int32_t internalfor
             st.textures[key2(hc->guestSharegroup, tex)] = {width, height, internalformat, format, type, 1, !pixels};
         }
     }
+    if (!remakingTexture && catches(x, hc, target, level, width, height, uint32_t(internalformat), format, type, 0, pixels)) return;
     // Formats an iOS 5-9 driver took by their ES 2 names and a newer driver may refuse. The call
     // is made as the guest made it; if the driver refuses, it is made again in the form below.
     //  - Depth textures (OES_depth_texture, OES_packed_depth_stencil): the sized format.
@@ -1404,6 +1448,7 @@ bool enlargesPart(Ctx& x, HostContext* hc, uint32_t name, int32_t xo, int32_t yo
 void hg_glTexSubImage2D(Ctx& x, uint32_t target, int32_t level, int32_t xo, int32_t yo, int32_t width, int32_t height,
                         uint32_t format, uint32_t type, GuestPtr pixels) {
     HG_BEGIN(glTexSubImage2D)
+    if (catches(x, hc, target, level, width, height, 0, format, type, 0, pixels, true, xo == 0 && yo == 0)) return;
     if (target == 0x0DE1 && resolutionFactor(x.proc) > 1) {
         const uint32_t name = uint32_t(hgGetInt(hc, 0x8069));
         noLongerBlank(x.proc, hc, name);
@@ -2407,6 +2452,7 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
     HostContext* hc = contextFor(p, guestContext);
     if (!hc) return false;
     if (tls.ctx != hc) bind(p, hc);
+    p.pictures().framed(hc);
     const bool leftOut = std::exchange(hc->leftOut, false);
     hc->leavesOutFbo = 0;
     if (const int64_t begun = std::exchange(hc->begunNs, 0); begun && !leftOut) {
@@ -2448,6 +2494,7 @@ bool presentRenderbuffer(Process& p, uint32_t guestContext, uint32_t& layer, int
         pf.glPresents++;
         if (!frameDraws) pf.glEmptyPresents++;
     }
+    p.effects().draw(hc, rbName, d.width, d.height);
     layer = d.layer;
     width = d.width;
     height = d.height;

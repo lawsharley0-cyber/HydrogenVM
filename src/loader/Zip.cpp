@@ -51,6 +51,7 @@ ZipReader::ZipReader(const std::string& path, uint64_t mostListed) {
     uint64_t cdSize = le<uint32_t>(&buf[eocd + 12]);
     uint64_t cdOff = le<uint32_t>(&buf[eocd + 16]);
     endsAt_ = size_ - tail + eocd;
+    endsUntil_ = endsAt_ + 22;
 
     // Zip64 locator immediately precedes the EOCD.
     if ((count == 0xFFFF || cdOff == 0xFFFFFFFFu) && eocd >= 20 && le<uint32_t>(&buf[eocd - 20]) == 0x07064B50u) {
@@ -89,6 +90,7 @@ ZipReader::ZipReader(const std::string& path, uint64_t mostListed) {
         const size_t xend = x + extraLen;
         const bool needsZip64 = e.size == 0xFFFFFFFFu || e.compressedSize == 0xFFFFFFFFu ||
                                 e.localHeaderOffset == 0xFFFFFFFFu;
+        e.isLong = needsZip64;
         bool sawZip64 = false;
         while (x < xend) {
             if (xend - x < 4) throw ZipError("truncated extra field header in " + e.name);

@@ -22,6 +22,7 @@ struct InstalledApp {
 @Observable @MainActor
 final class LibraryStore {
     static let shared = LibraryStore()
+    let apps: [InstalledApp] = []
     var savesChanged = 0
 }
 

@@ -71,6 +71,7 @@ struct GameDetailView: View {
                 header
                 playButton
                 filesCard
+                creatorCard
                 pictureCard
                 worldCard
                 controlsCard
@@ -208,24 +209,6 @@ struct GameDetailView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-save-editor")
             GlossRule()
-            NavigationLink(value: LibraryRoute.mods(app)) {
-                GlossLinkLabel(title: "Mods", systemImage: "paintbrush", detail: modsDetail)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("game-mods")
-            GlossRule()
-            NavigationLink(value: LibraryRoute.museum(app)) {
-                GlossLinkLabel(title: "Game museum", systemImage: "building.columns", detail: "Look at its pictures, hear its songs, put in your own")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("game-museum")
-            GlossRule()
-            NavigationLink(value: LibraryRoute.tweaks(app)) {
-                GlossLinkLabel(title: "Game tweaks", systemImage: "slider.horizontal.3", detail: "Stronger weapons, higher jumps, lower prices")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("game-tweaks")
-            GlossRule()
             NavigationLink(value: LibraryRoute.trophies(app)) {
                 GlossLinkLabel(title: "Trophies", systemImage: "trophy", detail: trophies ? "Achievements and high scores" : "Off. Keep achievements and high scores")
             }
@@ -233,6 +216,48 @@ struct GameDetailView: View {
             .accessibilityIdentifier("game-trophies")
         }
         .padding(.top, 14)
+    }
+
+    /// Everything that changes the game itself. All of it ends up among the mods, which the last row switches on and off.
+    @ViewBuilder private var creatorCard: some View {
+        GlossSectionLabel("Mod creator")
+        GlossCard {
+            NavigationLink(value: LibraryRoute.museum(app)) {
+                GlossLinkLabel(title: "Game museum", systemImage: "building.columns", detail: "Look at its pictures, hear its songs, put in your own")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-museum")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.remix(app)) {
+                GlossLinkLabel(title: "Remix", systemImage: "shuffle", detail: "Change all pictures and sounds at once")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-remix")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.tweaks(app)) {
+                GlossLinkLabel(title: "Game tweaks", systemImage: "slider.horizontal.3", detail: "Stronger weapons, higher jumps, lower prices")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-tweaks")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.rules(app)) {
+                GlossLinkLabel(title: "My rules", systemImage: "scope", detail: "When my health drops: slow motion")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-rules")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.worlds(app)) {
+                GlossLinkLabel(title: "Worlds that connect", systemImage: "gift", detail: "A deed here, a present in another game")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-worlds")
+            GlossRule()
+            NavigationLink(value: LibraryRoute.mods(app)) {
+                GlossLinkLabel(title: "Mods", systemImage: "paintbrush", detail: modsDetail)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("game-mods")
+        }
     }
 
     @ViewBuilder private var pictureCard: some View {

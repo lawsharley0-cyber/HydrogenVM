@@ -36,12 +36,14 @@ struct Remix: Codable, Equatable, Sendable {
     var mixedSounds = false
     var mixedPictures = false
     var source = Source.thisGame
+    /// The same one mixes the same things in the same way: see RemixCode.
+    var seed: UInt32?
 
     var isMixed: Bool { mixedSounds || mixedPictures }
     var isNothing: Bool { look == nil && !isMixed }
 
-    init(look: Look? = nil, mixedSounds: Bool = false, mixedPictures: Bool = false, source: Source = .thisGame) {
-        (self.look, self.mixedSounds, self.mixedPictures, self.source) = (look, mixedSounds, mixedPictures, source)
+    init(look: Look? = nil, mixedSounds: Bool = false, mixedPictures: Bool = false, source: Source = .thisGame, seed: UInt32? = nil) {
+        (self.look, self.mixedSounds, self.mixedPictures, self.source, self.seed) = (look, mixedSounds, mixedPictures, source, seed)
     }
     /// Lists from before there were other games to take from say nothing about them.
     init(from decoder: any Decoder) throws {
@@ -50,6 +52,7 @@ struct Remix: Codable, Equatable, Sendable {
         mixedSounds = try values.decodeIfPresent(Bool.self, forKey: .mixedSounds) ?? false
         mixedPictures = try values.decodeIfPresent(Bool.self, forKey: .mixedPictures) ?? false
         source = try values.decodeIfPresent(Source.self, forKey: .source) ?? .thisGame
+        seed = try values.decodeIfPresent(UInt32.self, forKey: .seed)
     }
 
     /// Where the page begins. Moonlight says best what a remix is, but not to a game that only has sounds.
@@ -66,7 +69,7 @@ struct Remix: Codable, Equatable, Sendable {
         let isOwn = source == .thisGame
         return Remix(look: museum?.hasPictures == true ? look : nil,
                      mixedSounds: mixedSounds && (isOwn ? museum?.canMixSounds : museum?.hasSounds) == true,
-                     mixedPictures: mixedPictures && (isOwn ? museum?.canMixPictures : museum?.hasPictures) == true, source: source)
+                     mixedPictures: mixedPictures && (isOwn ? museum?.canMixPictures : museum?.hasPictures) == true, source: source, seed: seed)
     }
     /// What is left of it with nothing but the game's own things: some games have too few that are alike.
     func withItsOwn(_ museum: GameMuseum?) -> Remix {
@@ -180,7 +183,8 @@ struct Remix: Codable, Equatable, Sendable {
                     sheets[Loan(bundle: game.bundle, place: one.best.sheet), default: []].append((shape, loan))
                 }
             }
-            bySheet = Array(sheets.values)
+            // In an order that is the same on every phone.
+            bySheet = sheets.sorted { ($0.key.bundle.path, $0.key.place.path, $0.key.place.part ?? "") < ($1.key.bundle.path, $1.key.place.path, $1.key.place.part ?? "") }.map(\.value)
         }
         private init(_ sheets: [[(Shape, Loan)]]) { for (shape, loan) in sheets.joined() { byShape[shape, default: []].append(loan) } }
         func some<R: RandomNumberGenerator>(_ count: Int, using random: inout R) -> Shapes { Shapes((0..<count).compactMap { _ in bySheet.randomElement(using: &random) }) }
@@ -234,6 +238,12 @@ extension Exhibit.Place {
 }
 
 extension GameMuseum {
+    /// The lists go by the player's alphabet. A remix has to come out the same in every language.
+    var inOneOrder: GameMuseum {
+        var new = self
+        new.exhibits = exhibits.mapValues { $0.sorted { $0.id < $1.id } }
+        return new
+    }
     /// Sounds that can change places with each other: songs only do with songs, and all only with their own kind of file.
     var soundsToMix: [[Exhibit]] {
         [Exhibit.Kind.sound, .song].flatMap { kind in
@@ -407,8 +417,8 @@ struct Workshop: Sendable {
     /// `others`: the games to take from, which are only read; none: the game itself. `progress` gets 0...1 and answers whether
     /// to go on.
     func remix(_ remix: Remix, of museum: GameMuseum, from others: [Remix.Game] = [], with hands: Hands, progress: @escaping @Sendable (Double) -> Bool) throws {
-        var random = SystemRandomNumberGenerator()
-        let bundle = store.bundle
+        var random = SeededRandom(UInt64(remix.seed ?? Remix.newSeed))
+        let bundle = store.bundle, museum = museum.inOneOrder
         var jobs: [Job] = []
         if remix.mixedSounds {
             let sounds = others.isEmpty ? Remix.mixed(museum, using: &random).mapValues { Remix.Loan(bundle: bundle, place: $0) } : Remix.borrowed(museum, from: others, using: &random)

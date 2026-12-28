@@ -13,8 +13,11 @@ enum LibraryRoute: Hashable {
     case look(InstalledApp)
     case trophies(InstalledApp)
     case museum(InstalledApp)
+    case remix(InstalledApp)
     case saveEditor(InstalledApp)
     case tweaks(InstalledApp)
+    case rules(InstalledApp)
+    case worlds(InstalledApp)
     case diary
 }
 
@@ -175,10 +178,16 @@ struct LibraryView: View {
             TrophiesView(app: app)
         case .museum(let app):
             MuseumView(app: app)
+        case .remix(let app):
+            MuseumView(app: app, remixes: true)
         case .saveEditor(let app):
             SaveEditorPage(app: app)
         case .tweaks(let app):
             TweaksPage(app: app)
+        case .rules(let app):
+            RulesPage(game: app.info.bundleIdentifier)
+        case .worlds(let app):
+            WorldsPage(app: app)
         case .diary:
             PlayDiaryView()
         }

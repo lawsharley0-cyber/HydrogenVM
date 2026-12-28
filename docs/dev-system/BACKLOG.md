@@ -414,6 +414,19 @@ UI and real cooldown expiry are unqualified.
 Post-training names, arena deck/AI variation/research and original daily shop
 remain next in the owner's order. See LOCAL_CLANS for save/version limits.
 
+## Left over from the review of the rules, caught pictures and the offline village (#634, December 28)
+
+Small or rare, none of them seen in a game yet:
+
+- `NumberFinder`/`NumberRules`: unsigned bytes over 127 and halfwords over 32767 are clamped as signed ones.
+- `NumberRules`: a store that moves its address afterwards, together with another thread's change, can pass as a match.
+- `VillageOffline`: up to half a second before the game closes isn't kept, and a last save that fails is only in the log.
+- `PictureCatcher`: its own program isn't deleted when the work throws; a mip level that was uploaded without data isn't
+  replaced; mipmaps that the game makes stay old when it turns the filter on after a picture was swapped.
+- `PlayDirector`: the player isn't told when a present can't be saved after several tries, and hears of one that failed.
+- The walk's stand-in app for the player has iOS 26's glass bars, on which our small buttons show as "…". The real app
+  doesn't: `UIDesignRequiresCompatibility` is in its Info.plist, and could be in the stand-in's.
+
 ## BADLAND 1.0 startup (Codex, November 12)
 
 P1, Group D, [#423](https://github.com/lawsharley0-cyber/HydrogenVM/issues/423): Crashlytics startup calls the missing NSString range-to-byte conversion method before presenting a frame. Implement shared conversion semantics with fail-before runtime/Test Lab coverage, then continue the owner-requested Linux playability loop. Fixture SHA-256 `bd67dbc3af4c67190f5b87887773535619343c922101807e08df8d616c3866c1`; private files stay outside Git. No playability claim yet.

@@ -128,3 +128,72 @@ struct HelpingFingerSpot: View {
         }
     }
 }
+
+// MARK: Chaos mode and the player's own rules
+
+/// Upside down, shaking, tiny. The view that takes the touches is turned with the picture, so everything is where it is seen.
+/// Always the same views: another one would need another picture of the game.
+struct EffectPose: ViewModifier {
+    let play: PlayDirector
+    let area: CGSize
+    @State private var time = 0.0
+
+    func body(content: Content) -> some View {
+        let effect = play.shown.first { $0.kind == .place }, pose = RunningEffects.pose(effect, at: time)
+        content
+            .scaleEffect(x: pose.width, y: pose.height)
+            .rotationEffect(.degrees(pose.turn))
+            .offset(x: pose.x * area.width, y: pose.y * area.height)
+            .animation(.spring(response: 0.5, dampingFraction: 0.75), value: effect)
+            .task(id: effect) { await tick($time, for: effect) }
+    }
+}
+
+/// All dark, but for a light that wanders over the game.
+struct LightsOut: View {
+    let play: PlayDirector
+    @State private var time = 0.0
+    private var effect: PlayEffect? { play.shown.first { $0.kind == .cover } }
+
+    var body: some View {
+        GeometryReader { space in
+            if effect == .torch {
+                let light = RunningEffects.light(at: time), radius = min(space.size.width, space.size.height) * 0.3
+                RadialGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.6), .init(color: .black.opacity(0.96), location: 1)],
+                               center: UnitPoint(x: light.x, y: light.y), startRadius: 0, endRadius: radius)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: effect) { await tick($time, for: effect) }
+    }
+}
+
+@MainActor private func tick(_ time: Binding<Double>, for effect: PlayEffect?) async {
+    time.wrappedValue = 0
+    guard effect?.moves == true else { return }
+    let began = ProcessInfo.processInfo.systemUptime
+    while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(16))
+        time.wrappedValue = ProcessInfo.processInfo.systemUptime - began
+    }
+}
+
+struct PlayBanner: View {
+    let play: PlayDirector
+    var body: some View {
+        ZStack {
+            if let banner = play.banner {
+                Label(banner.text, systemImage: banner.symbol)
+                    .font(.old(20, .bold)).foregroundStyle(.white).multilineTextAlignment(.center)
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .glass(radius: 14)
+                    .id(banner.id)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .accessibilityIdentifier("player-banner")
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.65), value: play.banner?.id)
+        .allowsHitTesting(false)
+    }
+}

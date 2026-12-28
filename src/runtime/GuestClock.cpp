@@ -134,7 +134,7 @@ double SpeedGovernor::count(int64_t phoneNs, Thread by, bool tick) {
     // The fastest at which this many frames would have been enough.
     const auto enoughFor = [gone](uint32_t frames, double needed) {
         const double each = double(frames) * 1e9 / double(gone);
-        return std::max(each / needed, std::min(each / kStillFine, kFineUpTo));
+        return std::max({each / needed, std::min(each / kStillFine, kFineUpTo), std::min(each / kFilmLike, kFilmLikeUpTo)});
     };
     double possible = ticks_ ? enoughFor(ticks_, kTicksNeeded) : enoughFor(shown_ + shownElsewhere_, kShownNeeded);
     // The main loop has it easy in a game that draws on another thread: that one has to keep up too, and most of all when it

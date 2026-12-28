@@ -34,6 +34,8 @@ final class LibraryUITests: XCTestCase {
         let mods = app.buttons["game-mods"]
         XCTAssertTrue(mods.waitForExistence(timeout: 5))
         XCTAssertTrue(mods.label.contains("1 added, all off"), mods.label)
+        bring(mods)
+        shot("Mod creator")
         mods.tap()
         let night = app.switches["mod-switch-Night sky"].firstMatch
         XCTAssertTrue(night.waitForExistence(timeout: 5))
@@ -54,7 +56,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(night.waitForExistence(timeout: 5))
         back()
         XCTAssertTrue(app.buttons["game-mods"].label.contains("1 of 1 on"), app.buttons["game-mods"].label)
-        app.buttons["game-mods"].tap()
+        openRow("game-mods")
         night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         XCTAssertTrue(night.comesTo("0"))
     }
@@ -218,7 +220,7 @@ final class LibraryUITests: XCTestCase {
 
     func testMuseumAndWorkshop() {
         openGame("Sky Racer")
-        app.buttons["game-museum"].tap()
+        openRow("game-museum")
         let red = app.buttons["museum-Red plane"]
         XCTAssertTrue(red.waitForExistence(timeout: 10), "Figures are cut out of their sheet.")
         XCTAssertTrue(app.buttons["museum-Blue plane"].exists)
@@ -251,7 +253,7 @@ final class LibraryUITests: XCTestCase {
         app.buttons["Done"].tap()
         XCTAssertTrue(anything("Yours").waitForExistence(timeout: 5))
         back()
-        app.buttons["game-mods"].tap()
+        openRow("game-mods")
         XCTAssertTrue(app.switches["mod-switch-My mod"].waitForExistence(timeout: 5), "What is made in the workshop is a mod.")
         shot("My mod")
         app.buttons["More for My mod"].tap()
@@ -259,7 +261,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.alerts["This one can't be shared"].waitForExistence(timeout: 5), "The crash is the game's own sound.")
         app.alerts.buttons["OK"].tap()
         back()
-        app.buttons["game-museum"].tap()
+        openRow("game-museum")
         XCTAssertTrue(app.buttons["Sounds"].waitForExistence(timeout: 10))
         app.buttons["Sounds"].tap()
         app.buttons["museum-Jump"].tap()
@@ -271,9 +273,7 @@ final class LibraryUITests: XCTestCase {
     /// Most games keep their pictures and sounds in one large file. The museum finds them in there, and changes them there.
     func testAMuseumInsideOneFile() {
         openGame("Block Quest")
-        let museum = app.buttons["game-museum"]
-        scroll(to: museum)
-        museum.tap()
+        openRow("game-museum")
         XCTAssertTrue(app.buttons["museum-World"].waitForExistence(timeout: 10), "A picture that no file name speaks of.")
         shot("Museum, inside a larger file")
         app.buttons["Sounds"].tap()
@@ -293,9 +293,83 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(undo.waitForNonExistence(timeout: 15))
     }
 
+    /// A remix has ten letters that make it again, and nonsense is refused.
+    func testRemixCodes() {
+        openGame("Sky Racer")
+        openRow("game-remix")
+        let comic = app.buttons["remix-comic"], make = app.buttons["remix-make"], code = app.staticTexts["remix-code"], enter = app.buttons["remix-type-code"]
+        XCTAssertTrue(comic.waitForExistence(timeout: 10))
+        bring(comic)
+        comic.tap()
+        bring(make)
+        make.tap()
+        XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
+        app.alerts["The remix is ready"].buttons.firstMatch.tap()
+        XCTAssertTrue(comic.waitForNonExistence(timeout: 5), "The page closes when the remix is ready, and the museum is behind it.")
+        app.buttons["museum-remix"].tap()
+        XCTAssertTrue(comic.waitForExistence(timeout: 10))
+        bring(code)
+        let letters = code.label
+        XCTAssertEqual(letters.count, 11, letters)
+        shot("Remix code")
+        func type(_ text: String) {
+            bring(enter)
+            enter.tap()
+            let field = app.alerts["Remix code"].textFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            if let old = field.value as? String, old.contains("AAAA") { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
+            field.typeText(text)
+            app.alerts["Remix code"].buttons["Make it"].tap()
+        }
+        type("AAAAA-AAAAA")
+        let ok = app.alerts.buttons["OK"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 5))
+        ok.tap()
+        type(letters)
+        XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
+        app.alerts["The remix is ready"].buttons.firstMatch.tap()
+        // Off again: with a mod on, the game has another save, and the tests after this one look at the normal one.
+        XCTAssertTrue(comic.waitForNonExistence(timeout: 5))
+        app.buttons["museum-remix"].tap()
+        XCTAssertTrue(comic.waitForExistence(timeout: 10))
+        let remove = app.buttons["remix-remove"]
+        bring(remove)
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
+    }
+
+    /// The player's own rules, and what one game gives another, before any number was caught. That takes two games that run, so
+    /// it comes before `testDeletingAGameAsksFirst`.
+    func testConnectedWorldsAndRules() {
+        openGame("Sky Racer")
+        openRow("game-rules")
+        let add = app.buttons["rules-add-happening"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        shot("My rules, on the game's page")
+        bring(add)
+        add.tap()
+        let use = app.buttons["happening-save"]
+        XCTAssertTrue(use.waitForExistence(timeout: 5))
+        shot("When this, then that, on the game's page")
+        use.tap()
+        XCTAssertTrue(app.switches["rules-happening"].waitForExistence(timeout: 5))
+        back()
+        openRow("game-worlds")
+        let link = app.buttons["worlds-add"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let done = app.buttons["world-save"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        shot("Worlds that connect")
+        done.tap()
+        XCTAssertTrue(app.switches["worlds-link"].waitForExistence(timeout: 5))
+        shot("Worlds that connect, one link")
+    }
+
     func testRemix() {
         openGame("Sky Racer")
-        app.buttons["game-museum"].tap()
+        openRow("game-museum")
         XCTAssertTrue(app.buttons["museum-remix"].waitForExistence(timeout: 10))
         app.buttons["museum-remix"].tap()
         XCTAssertTrue(app.buttons["remix-comic"].waitForExistence(timeout: 5))
@@ -319,13 +393,12 @@ final class LibraryUITests: XCTestCase {
         app.alerts.buttons["OK"].tap()
         XCTAssertTrue(app.buttons["museum-remix"].waitForExistence(timeout: 5))
         back()
-        app.buttons["game-mods"].tap()
+        openRow("game-mods")
         XCTAssertTrue(app.switches["mod-switch-Remix: Comic, Mixed-up pictures from other games"].waitForExistence(timeout: 5))
         shot("A remix among the mods")
         back()
-        // And off again.
-        app.buttons["game-museum"].tap()
-        app.buttons["museum-remix"].tap()
+        // And off again. Its button on the game's page leads straight to it.
+        openRow("game-remix")
         let remove = app.buttons["remix-remove"]
         XCTAssertTrue(app.buttons["remix-none"].waitForExistence(timeout: 10))
         scroll(to: remove)
@@ -387,9 +460,7 @@ final class LibraryUITests: XCTestCase {
     /// Twice the damage is a mod, and gone again.
     func testGameTweaks() {
         openGame("Sky Racer")
-        let row = app.buttons["game-tweaks"]
-        scroll(to: row)
-        row.tap()
+        openRow("game-tweaks")
         let damage = app.buttons["tweak-damage"]
         XCTAssertTrue(damage.waitForExistence(timeout: 10))
         damage.tap()
@@ -408,11 +479,10 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.alerts["The tweaks are on"].waitForExistence(timeout: 30))
         app.alerts.buttons["OK"].tap()
         back()
-        app.buttons["game-mods"].tap()
+        openRow("game-mods")
         XCTAssertTrue(app.switches["mod-switch-Tweaks: Damage ×2"].waitForExistence(timeout: 5))
         back()
-        scroll(to: row)
-        row.tap()
+        openRow("game-tweaks")
         let remove = app.buttons["tweaks-remove"]
         XCTAssertTrue(damage.waitForExistence(timeout: 10))
         scroll(to: remove, in: list)
@@ -427,7 +497,7 @@ final class LibraryUITests: XCTestCase {
         let mods = app.buttons["game-mods"]
         XCTAssertTrue(mods.waitForExistence(timeout: 5))
         XCTAssertTrue(mods.label.contains("the game changed"), mods.label)
-        mods.tap()
+        openRow("game-mods")
         let again = app.buttons["Switch the mods on again"]
         XCTAssertTrue(again.waitForExistence(timeout: 5))
         again.tap()
@@ -733,6 +803,21 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(button(name).waitForExistence(timeout: 15))
         button(name).tap()
         XCTAssertTrue(app.buttons["game-files"].waitForExistence(timeout: 5))
+    }
+
+    /// A row on the game's page, wherever it is: the page may have been left further down.
+    private func openRow(_ id: String) {
+        let row = app.buttons[id]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        bring(row)
+        row.tap()
+    }
+    /// A long page makes its rows only when they come into sight: one that isn't there yet is further down.
+    private func bring(_ row: XCUIElement) {
+        for _ in 0..<12 where !(row.exists && row.isHittable) {
+            let isAbove = row.exists && row.frame.midY < app.frame.midY
+            drag(app, from: CGVector(dx: 0.5, dy: isAbove ? 0.4 : 0.6), to: CGVector(dx: 0.5, dy: isAbove ? 0.65 : 0.35))
+        }
     }
 
     private func openFiles() {

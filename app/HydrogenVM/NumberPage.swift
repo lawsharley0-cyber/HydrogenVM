@@ -5,6 +5,9 @@ import SwiftUI
 struct NumberPage: View {
     let hunter: NumberHunter
     let close: () -> Void
+    /// The rule hunter: which line of the game changes this number? 0: the one that is looked for. Answers with why not.
+    let huntRule: (Int, String) async -> String?
+    @State private var ruleProblem: String?
     @State private var isMissed = false
     @State private var renamed: Int?
     @State private var draft = ""
@@ -36,6 +39,7 @@ struct NumberPage: View {
             Button("OK") { if let renamed { hunter.rename(renamed, draft) } }
             Button("Cancel", role: .cancel) {}
         }
+        .alert("No rule for this one", isPresented: Binding(get: { ruleProblem != nil }, set: { if !$0 { ruleProblem = nil } })) { Button("OK", role: .cancel) {} } message: { Text(ruleProblem ?? "") }
         .accessibilityAddTraits(.isModal)
     }
 
@@ -136,6 +140,8 @@ struct NumberPage: View {
             case .choose:
                 if hunt.places > 1 { small("It\u{2019}s in \(hunt.places.formatted()) places, and all of them change. Not sure? Do another round.") }
                 wide("Another round", "arrow.triangle.2.circlepath", "number-more-rounds") { hunter.moreRounds() }
+                wide("Change its rule", "scope", "number-rule") { rule(0, "Number") }
+                small("Its rule is what the game does to it: how much a hit takes, how much a coin gives. The game goes on, and you let the number change once or twice.")
             case .look(let id):
                 wide("Back to the game", "gamecontroller.fill", "number-play", isMain: true, action: close)
                 names(id)
@@ -269,6 +275,7 @@ struct NumberPage: View {
                     Button("Put back \(ScreenNumber.text(one.before, isTime: one.isTime))", systemImage: "arrow.uturn.backward") { Task { await hunter.putBack(one.id) } }
                 }
                 Button("Name\u{2026}", systemImage: "pencil") { draft = one.name; renamed = one.id }
+                if !one.isLost { Button("Change its rule\u{2026}", systemImage: "scope") { rule(one.id, one.name) } }
                 Button("Take it off the list", systemImage: "trash", role: .destructive) { hunter.forget(one.id) }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 36, height: 40).contentShape(.rect)
@@ -280,6 +287,8 @@ struct NumberPage: View {
         .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4)
         .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 10))
     }
+
+    private func rule(_ id: Int, _ name: String) { Task { ruleProblem = await huntRule(id, name) } }
 
     private func names(_ id: Int) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {

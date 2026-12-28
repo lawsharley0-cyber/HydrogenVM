@@ -23,7 +23,7 @@ if [ "$(uname)" = Linux ]; then
   mkdir -p "$OUT/private"; ln -sfn "$(cd "$OUT/private" && pwd)" "$OUT/tmp"; PLACE=$(cd "$OUT" && pwd)/tmp
 fi
 
-RULES="ValueFile SaveCompression GameValues GameTweaks"   # a mod can be one of game tweaks
+RULES="ValueFile SaveCompression GameValues GameTweaks PlayEffect RemixCode"   # a mod can be one of game tweaks
 sources() {   # what each test needs beside itself
   case $1 in
     saves) echo SavesTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ModPackage ZipWriter SavePackage PlayerSaves BackupCopies ;;
@@ -36,6 +36,7 @@ sources() {   # what each test needs beside itself
     numbers) echo NumberTests ScreenNumber ;;
     values) echo ValueTests ValueFile SaveCompression ;;
     rules) echo GameValueTests $RULES SaveValues FileSwap FileModels SaveCatalog SaveSnapshotStore ConsoleReport ModPackage ModStore ZipWriter Workshop GameMuseum SpriteSheet ;;
+    playrules) echo PlayRuleTests PlayRules PlayEffect ;;
     enhance) echo EnhanceTests Enhance PlaySettings ;;
     museum) echo MuseumTests SpriteSheet GameMuseum SaveSnapshotStore ;;
     surfaces) echo SurfaceTests Surfaces ;;
@@ -46,7 +47,7 @@ sources() {   # what each test needs beside itself
   esac
 }
 
-all="saves files mods settings player numbers values rules diary recent batch museum workshop surfaces enhance"
+all="saves files mods settings player numbers values rules playrules diary recent batch museum workshop surfaces enhance"
 [ "$(uname)" = Darwin ] && all="$all editor"   # the editors use Apple's SQLite module
 names=${*:-$all}
 build() {

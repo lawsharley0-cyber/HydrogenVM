@@ -273,6 +273,34 @@ struct GlossLinkRow: View {
     }
 }
 
+/// A row with one choice out of several. iOS measures the words of its own such rows with other type, and cuts some of them
+/// in the middle though there is room.
+struct GlossChoiceRow<Choice: Hashable, Choices: View>: View {
+    let title: String
+    let shown: String
+    var symbol: String? = nil
+    @Binding var choice: Choice
+    @ViewBuilder let choices: Choices
+    var body: some View {
+        Menu {
+            Picker(title, selection: $choice) { choices }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title).foregroundStyle(Gloss.ink)
+                Spacer(minLength: 12)
+                Group {
+                    if let symbol { Image(systemName: symbol) }
+                    Text(shown).multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+                .font(.old(17)).foregroundStyle(Gloss.link)
+            }
+            .contentShape(.rect)
+        }
+        .accessibilityLabel(title).accessibilityValue(shown)
+    }
+}
+
 /// A line of explanation under a card or a button.
 struct GlossFootnote: View {
     let text: String

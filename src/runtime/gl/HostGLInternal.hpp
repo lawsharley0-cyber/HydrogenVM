@@ -3,6 +3,7 @@
 #include "runtime/gl/HostGL.hpp"
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 
@@ -99,6 +100,48 @@ struct GuestErrorScope {
     GuestErrorScope(const GuestErrorScope&) = delete;
     GuestErrorScope& operator=(const GuestErrorScope&) = delete;
 };
+inline int32_t hgGetInt(HostContext* hc, uint32_t pname) {
+    int32_t v[4] = {};
+    if (hc && hc->fn.glGetIntegerv) hc->fn.glGetIntegerv(pname, v);
+    return v[0];
+}
+// How a game packs the pixels it reads: longer rows, rows and pixels to skip, a buffer object to read into. That holds for
+// its own reads. Ours go to memory of exactly the picture's size, and with these left on the chip writes past its end, so
+// while a TightPack lives they are off. ES 1 and 2 know only the alignment: they leave the other answers as they were, and
+// raise an error. Make one inside a GuestErrorScope, never with one of its own: that would keep an error of ours for the game.
+struct TightRows {
+    uint32_t names[4], target;
+    int32_t tight[4], was[4], buffer = 0;
+    HostContext* hc;
+    TightRows(HostContext* c, uint32_t alignment, uint32_t rowLength, uint32_t bufferTarget, uint32_t bufferBinding, int32_t align)
+        : names{alignment, rowLength, rowLength + 1, rowLength + 2}, target(bufferTarget), tight{align, 0, 0, 0}, was{align, 0, 0, 0}, hc(c) {   // ..., skip rows, skip pixels
+        if (!hc || !hc->fn.glGetIntegerv || !hc->fn.glPixelStorei) return;
+        for (int i = 0; i < 4; ++i) {
+            hc->fn.glGetIntegerv(names[i], &was[i]);
+            if (was[i] < 0 || (i == 0 && was[i] == 0)) was[i] = tight[i];   // no answer: nothing to put back
+            if (was[i] != tight[i]) hc->fn.glPixelStorei(names[i], tight[i]);
+        }
+        if (hc->fn.glBindBuffer) hc->fn.glGetIntegerv(bufferBinding, &buffer);
+        if (buffer) hc->fn.glBindBuffer(target, 0);
+    }
+    ~TightRows() {
+        for (int i = 0; i < 4; ++i) if (was[i] != tight[i]) hc->fn.glPixelStorei(names[i], was[i]);
+        if (buffer) hc->fn.glBindBuffer(target, uint32_t(buffer));
+    }
+    TightRows(const TightRows&) = delete;
+    TightRows& operator=(const TightRows&) = delete;
+};
+struct TightPack : TightRows { explicit TightPack(HostContext* c) : TightRows(c, 0x0D05 /*PACK_ALIGNMENT*/, 0x0D02, 0x88EB, 0x88ED, 4) {} };
+// The same for what we hand over, one byte after the other.
+struct TightUnpack : TightRows { explicit TightUnpack(HostContext* c) : TightRows(c, 0x0CF5, 0x0CF2, 0x88EC, 0x88EF, 1) {} };
+
+// Does `work` in a context of our own that shares the game's textures with it, so nothing that the game set is touched.
+// The calling thread gets its context back. False: this driver has none for that.
+bool inOwnContext(Process& p, uint32_t guestSharegroup, const std::function<void(HostContext&)>& work);
+// The same in steps, for one that is used with each picture. Nothing: this driver has none for that.
+std::unique_ptr<HostContext> openOwnContext(Process& p, uint32_t guestSharegroup);
+bool useOwnContext(Process& p, HostContext& own, const std::function<void()>& work);
+void closeOwnContext(Process& p, HostContext& own);
 
 // The host context current on the calling thread (null if none).
 HostContext* currentHostContext();

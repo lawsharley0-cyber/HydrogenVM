@@ -218,6 +218,39 @@ typedef NS_ENUM(NSInteger, HVMNumberAnswerKind) {
     HVMNumberAnswerKindNotNow,       // only while the game is paused
     HVMNumberAnswerKindPartly,       // put back, but not everywhere: it can be tried again
 };
+/// Why a line of the game can have a rule of the player's, or not (runtime/NumberRules.hpp).
+typedef NS_ENUM(NSInteger, HVMRuleFit) {
+    HVMRuleFitYes,
+    HVMRuleFitOurOwn,     // no line of the game did it, but a function of the system
+    HVMRuleFitSeveral,    // that line writes more than one number at once
+    HVMRuleFitNowhere,    // it is in no file of the game
+    HVMRuleFitEveryone,   // it runs all the time for everything: a game made of scripts
+};
+@interface HVMRuleClue : NSObject
+@property (nonatomic, readonly) HVMRuleFit fit;
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, id> *rule;
+@property (nonatomic, readonly, copy) NSString *name;
+@property (nonatomic, readonly) NSInteger down;
+@property (nonatomic, readonly) NSInteger up;
+@property (nonatomic, readonly) double before;
+@property (nonatomic, readonly) double after;
+@end
+@interface HVMRuleEvent : NSObject
+@property (nonatomic, readonly) NSInteger rule;
+@property (nonatomic, readonly) double before;
+@property (nonatomic, readonly) double after;
+/// What was given to it is in there now.
+@property (nonatomic, readonly) BOOL gift;
+@end
+@interface HVMCaughtPicture : NSObject
+@property (nonatomic, readonly, copy) NSString *key;
+@property (nonatomic, readonly) NSInteger width;
+@property (nonatomic, readonly) NSInteger height;
+@property (nonatomic, readonly) BOOL onScreen;
+@property (nonatomic, readonly) BOOL swapped;
+@property (nonatomic, readonly, nullable) CGImageRef small;
+@end
+
 @interface HVMNumberAnswer : NSObject
 @property (nonatomic, readonly) HVMNumberAnswerKind kind;
 @property (nonatomic, readonly) NSInteger places;
@@ -336,6 +369,41 @@ typedef NS_ENUM(NSInteger, HVMNumberAnswerKind) {
 /// Whenever the game changes it, it gets its value back.
 - (void)holdNumber:(NSInteger)identifier on:(BOOL)on then:(void (^)(HVMNumberAnswer *answer))then NS_SWIFT_NAME(holdNumber(_:on:then:));
 - (void)forgetNumber:(NSInteger)identifier;
+
+/// "Rule hunter" (runtime/NumberRules.hpp). A rule is a dictionary of what GameRule.swift keeps in its file. These answer on
+/// the main thread, and only while the game is paused; the three without `then` work at any time.
+/// `identifier`: a number of listNumbers, or 0 for what the search is left with. From then on the game is watched while it goes on.
+- (void)huntRuleOf:(NSInteger)identifier then:(void (^)(HVMNumberAnswer *answer))then NS_SWIFT_NAME(huntRule(of:then:));
+/// Ends the hunt. The best line first.
+- (void)takeRuleClues:(void (^)(NSArray<HVMRuleClue *> *clues))then NS_SWIFT_NAME(takeRuleClues(then:));
+/// All rules of the game at once. Answers with the identifiers of those that don't fit this version of it.
+- (void)setRules:(NSArray<NSDictionary<NSString *, id> *> *)rules then:(void (^)(NSArray<NSNumber *> *strangers))then NS_SWIFT_NAME(setRules(_:then:));
+/// Those of the last setRules, or of firstRules, that don't fit this version of the game. At any time.
+@property (nonatomic, readonly) NSArray<NSNumber *> *strangeRules;
+/// The next time the game changes the number of this rule, it gets this much more.
+- (void)giveToRule:(NSInteger)rule amount:(double)amount NS_SWIFT_NAME(give(toRule:amount:));
+/// What the rules saw since the last call.
+- (NSArray<HVMRuleEvent *> *)takeRuleEvents;
+/// On how many of the game's numbers a rule acted so far: enemies may share a line with the player.
+- (NSDictionary<NSNumber *, NSNumber *> *)rulePlaces;
+/// The rules from the start of the game on.
+@property (nonatomic, copy) NSArray<NSDictionary<NSString *, id> *> *firstRules;
+
+/// "Catch pictures" (runtime/gl/PictureCatcher.hpp). The folder with the player's pictures; set before start.
+@property (nonatomic, copy, nullable) NSString *pictureFolder;
+/// What the game draws from now on counts as "on the screen".
+- (void)watchPictures;
+/// While the game is paused, answered on the main thread.
+- (void)lookAtPictures:(void (^)(NSArray<HVMCaughtPicture *> *pictures))then NS_SWIFT_NAME(lookAtPictures(then:));
+/// Writes the game's own picture into the folder.
+- (void)savePicture:(NSString *)key then:(void (^)(BOOL done))then NS_SWIFT_NAME(savePicture(_:then:));
+/// The files in the folder changed.
+- (void)reloadPictures:(void (^)(NSInteger changed))then NS_SWIFT_NAME(reloadPictures(then:));
+
+/// What chaos mode and the player's own rules do for a while: see runtime/gl/ScreenEffect.hpp and audio/SoundEffect.hpp for
+/// the names. nil: the game as it is.
+@property (nonatomic, copy, nullable) NSString *screenEffect;
+@property (nonatomic, copy, nullable) NSString *soundEffect;
 @property (nonatomic, copy, nullable) void (^onLog)(NSString *line, HVMLogLevel level);
 /// exitCode is the guest's exit status; crashReport is non-nil when it crashed (or failed to load).
 @property (nonatomic, copy, nullable) void (^onExit)(NSInteger exitCode, NSString *_Nullable crashReport);

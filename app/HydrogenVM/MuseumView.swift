@@ -10,10 +10,13 @@ struct MuseumView: View {
     @State private var query = ""
     @State private var opened: Exhibit?
     @State private var remixing = false
+    /// The player came for Remix: it opens by itself, once there is something to remix.
+    @State private var remixes: Bool
 
-    init(app: InstalledApp) {
+    init(app: InstalledApp, remixes: Bool = false) {
         self.app = app
         _model = State(initialValue: MuseumModel(app: app))
+        _remixes = State(initialValue: remixes)
     }
 
     var body: some View {
@@ -37,7 +40,12 @@ struct MuseumView: View {
                 }
             }
         }
-        .task { await model.load() }
+        .task {
+            await model.load()
+            guard remixes, let museum = model.museum else { return }
+            remixes = false
+            remixing = !museum.isEmpty
+        }
         .onAppear { Task { await model.reload() } }
         .onDisappear { player.stop(); model.close() }
         .sheet(item: $opened) { exhibit in
