@@ -845,11 +845,14 @@ final class LibraryUITests: XCTestCase {
 
     private func back() { app.buttons["BackButton"].firstMatch.tap() }
 
-    /// More white than black where the clock is.
+    /// White digits on black in the middle of the custom status strip.
     private func clockIsWhite() -> Bool {
         guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return false }
-        let all = CGSize(width: screen.width, height: screen.height)
-        guard let part = screen.cropping(to: CGRect(x: all.width * 0.13, y: all.height * 0.015, width: all.width * 0.12, height: all.height * 0.032)) else { return false }
+        let strip = app.descendants(matching: .any)["device-status"].firstMatch
+        guard strip.exists else { return false }
+        let scale = CGFloat(screen.width) / app.frame.width
+        let clock = CGRect(x: strip.frame.midX - 34, y: strip.frame.minY, width: 68, height: strip.frame.height)
+        guard let part = screen.cropping(to: clock.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return false }
         let wide = part.width, high = part.height
         var greys = [UInt8](repeating: 128, count: wide * high)
         let isDrawn = greys.withUnsafeMutableBytes { bytes in
@@ -858,7 +861,7 @@ final class LibraryUITests: XCTestCase {
             paper.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: high))
             return true
         }
-        return isDrawn && greys.count(where: { $0 > 225 }) > greys.count(where: { $0 < 30 })
+        return isDrawn && greys.count(where: { $0 > 225 }) > 10 && greys.count(where: { $0 < 30 }) > greys.count / 2
     }
 
     private func shot(_ name: String) {

@@ -44,6 +44,7 @@ struct StatusBar6: View {
             .foregroundStyle(.white).padding(.horizontal, 8).frame(height: 20)
             .background(Color.black.ignoresSafeArea(edges: .top))
             .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("device-status")
             .accessibilityLabel([time, connection, level.map { "Battery \($0) percent" } ?? "",
                                  charging ? "Charging" : ""].filter { !$0.isEmpty }.joined(separator: ", "))
         }
