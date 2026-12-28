@@ -70,7 +70,7 @@ struct WallpaperView: View {
 
 /// Settings, Wallpaper: each of them as a small phone.
 struct WallpaperPage: View {
-    @AppStorage(Wallpaper.key) private var name = Wallpaper.linen.rawValue
+    @AppStorage(Wallpaper.key) private var name = Wallpaper.ocean.rawValue
     @State private var picked: PhotosPickerItem?
     @State private var isBusy = false
     @State private var hasFailed = false
@@ -90,7 +90,7 @@ struct WallpaperPage: View {
             .buttonStyle(GlossButtonStyle(kind: .blue)).disabled(isBusy)
             .padding(.horizontal, 16).padding(.top, 24)
             .accessibilityIdentifier("wallpaper-choose")
-            GlossFootnote("The app draws the four itself. A photo of yours is copied into the app, and it stays on this iPhone.").padding(.bottom, 24)
+            GlossFootnote("The app draws these wallpapers itself. A photo of yours is copied into the app, and it stays on this iPhone.").padding(.bottom, 24)
         }
         .background { GroundView() }
         .navigationTitle("Wallpaper")

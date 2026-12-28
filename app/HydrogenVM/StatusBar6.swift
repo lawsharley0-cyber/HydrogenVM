@@ -42,7 +42,10 @@ struct StatusBar6: View {
             .overlay { Text(time) }
             .font(.system(size: 12, weight: .bold).monospacedDigit())
             .foregroundStyle(.white).padding(.horizontal, 8).frame(height: 20)
-            .background(Color.black.ignoresSafeArea(edges: .top))
+            .background {
+                LinearGradient(colors: [Color(white: 0.18), Color(white: 0.025)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: [.top, .horizontal])
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("device-status")
             .accessibilityLabel([time, connection, level.map { "Battery \($0) percent" } ?? "",

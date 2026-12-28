@@ -10,7 +10,7 @@ enum LibrarySettings {
 /// Everything that holds for all games, in one place. What belongs to one game is on its page.
 struct SettingsView: View {
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
-    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.linen.rawValue
+    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.ocean.rawValue
     @AppStorage(LibrarySettings.keepOriginalsKey) private var keepOriginals = true
     /// Default display mode for games that have no setting of their own (PlayerSettings).
     @AppStorage(PlayerSettings.scaleModeKey) private var scaleMode = PlayerScaleMode.fit.rawValue

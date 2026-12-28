@@ -251,7 +251,11 @@ extension View {
     func barMenu() -> some View { menuStyle(.button).buttonStyle(GlossBarButtonStyle()) }
 
     func statusStrip() -> some View {
-        safeAreaInset(edge: .top, spacing: 0) { StatusBar6() }.statusBarHidden()
+        VStack(spacing: 0) {
+            StatusBar6()
+            self.frame(maxHeight: .infinity)
+        }
+        .statusBarHidden()
     }
 
     /// The bars change with light and dark mode.

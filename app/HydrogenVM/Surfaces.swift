@@ -153,12 +153,13 @@ enum Surface: String, CaseIterable, Sendable {
 
 /// What the Home screen's icons lie on.
 enum Wallpaper: String, CaseIterable, Identifiable, Sendable {
-    case linen, rain, stars, wood
+    case ocean, linen, rain, stars, wood
     static let key = "library.wallpaper"
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .ocean: "Ocean"
         case .linen: "Linen"
         case .rain: "Rain"
         case .stars: "Night sky"
@@ -171,12 +172,38 @@ enum Wallpaper: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .linen: .linen
         case .wood: .wood
-        case .rain, .stars: nil
+        case .ocean, .rain, .stars: nil
         }
     }
 
     func picture(width: Int, height: Int) -> Surface.Pixels {
-        self == .rain ? Self.rain(width, height) : Self.stars(width, height)
+        if self == .ocean { return Self.ocean(width, height) }
+        return self == .rain ? Self.rain(width, height) : Self.stars(width, height)
+    }
+
+    /// Long, wind-blown reflections with more visible ripples toward the foreground.
+    private static func ocean(_ width: Int, _ height: Int) -> Surface.Pixels {
+        var out = Surface.Pixels(width: width, height: height)
+        var chance = Chance(seed: 61)
+        let water = Field(side: 512, step: 8, &chance)
+        let glints = Field(side: 512, step: 4, &chance)
+        for y in 0..<height {
+            let depth = Double(y) / Double(max(1, height - 1))
+            let base = depth < 0.36
+                ? Shade(0xa5c3df).mixed(with: Shade(0x467da8), depth / 0.36)
+                : Shade(0x467da8).mixed(with: Shade(0x06141f), (depth - 0.36) / 0.64)
+            let row = Int(490 * log(1 + 2.6 * depth))
+            for x in 0..<width {
+                let u = Double(x) / Double(width)
+                let col = Int(36 * u)
+                let bend = Int(2 * sin(4 * u + depth * 18) + sin(9 * u - depth * 27))
+                let swell = water.at(col, (row + bend + 512) % 512)
+                let ripple = glints.at(col * 3, (row * 2 + bend + 512) % 512)
+                let light = (swell * 0.12 + ripple * 0.04) * (0.5 + 0.4 * sin(depth * .pi))
+                out.set(x, y, base.lit(light - 0.09 * abs(u - 0.5)))
+            }
+        }
+        return out
     }
 
     /// Drops of water on a blue pane: dark at the top, light at the bottom, with a small shine.

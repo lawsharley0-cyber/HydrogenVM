@@ -37,7 +37,7 @@ struct HydrogenVMApp: App {
     var body: some Scene {
         WindowGroup {
             TabView(selection: $page) {
-                Tab(value: Page.library) { LibraryView() } label: { tab("Library", "square.grid.2x2.fill", .library) }
+                Tab(value: Page.library) { LibraryView(openSettings: { page = .settings }) } label: { tab("Library", "square.grid.2x2.fill", .library) }
                 Tab(value: Page.settings) { SettingsView() } label: { tab("Settings", "gearshape.fill", .settings) }
             }
             .glossBars()
