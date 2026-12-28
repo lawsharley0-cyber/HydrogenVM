@@ -16,6 +16,16 @@ final class LibraryUITests: XCTestCase {
         app.launch()
     }
 
+    func testHomePages() {
+        XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["Page 2 of 2"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        shot("Second home page")
+        openGame("Zone 19")
+        back()
+        XCTAssertTrue(button("Zone 19").waitForExistence(timeout: 5))
+    }
+
     func testWhatsNewShowsOnceAfterAnUpdate() {
         app.terminate()
         app.launchArguments = ["-whatsNew.seen", "2000-01-01"]

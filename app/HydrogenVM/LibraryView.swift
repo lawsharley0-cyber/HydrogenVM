@@ -77,7 +77,6 @@ struct LibraryView: View {
                     }
                 }
         }
-        .statusStrip()
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: LibraryStore.importContentTypes,
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { urls.forEach { store.importIPA(at: $0) } }
@@ -226,8 +225,8 @@ struct LibraryView: View {
         }
     }
 
-    private func row(_ app: InstalledApp, tile: Bool) -> some View {
-        LibraryAppRow(app: app, tile: tile, isNew: dates.isNew(app) && !recentRaw.split(separator: "\n").contains { $0 == app.info.bundleIdentifier }, saved: SaveCatalog.savedText(dates.last[app.id])) {
+    private func row(_ app: InstalledApp, tile: Bool, size: CGFloat = 60) -> some View {
+        LibraryAppRow(app: app, tile: tile, iconSize: size, isNew: dates.isNew(app) && !recentRaw.split(separator: "\n").contains { $0 == app.info.bundleIdentifier }, saved: SaveCatalog.savedText(dates.last[app.id])) {
             play(app)
         } open: {
             path.append(LibraryRoute.game(app))
@@ -288,31 +287,65 @@ struct LibraryView: View {
         .overlay { noMatch }
     }
 
-    /// The library as an iPhone OS 6 Home screen: icons in rows, then the recently played shelf.
+    @State private var homePage = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var iconGrid: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                importBanner.padding(.top, 10)
-                filterPicker
-                    .padding(.horizontal, 12)
-                    .padding(.top, 12)
-                if !shownApps.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 20) {
-                        ForEach(shownApps) { app in row(app, tile: true) }
+        let apps = shownApps
+        let pages = HomePages.split(apps)
+        let recent = RecentlyPlayed.apps(recentRaw, from: apps)
+        return VStack(spacing: 0) {
+            importBanner
+            filterPicker.padding(.horizontal, 12)
+            if pages.isEmpty {
+                Color.clear.overlay { noMatch.environment(\.colorScheme, .dark) }
+            } else {
+                TabView(selection: $homePage) {
+                    ForEach(pages.indices, id: \.self) { index in
+                        homeGrid(pages[index]).tag(index)
                     }
-                    .padding(.horizontal, 10).padding(.top, 20)
-                    if shownApps.contains(where: { !$0.info.runnable }) { LibraryLegend().padding(.top, 18) }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                if pages.count > 1 {
+                    HStack(spacing: 0) {
+                        ForEach(pages.indices, id: \.self) { index in
+                            if abs(index - homePage) <= 4 {
+                                Button {
+                                    withAnimation(reduceMotion ? nil : .easeInOut) { homePage = index }
+                                } label: {
+                                    Circle().fill(.white.opacity(homePage == index ? 1 : 0.45))
+                                        .frame(width: 7, height: 7).frame(width: 26, height: 26)
+                                        .contentShape(.rect)
+                                }
+                                .accessibilityLabel("Page \(index + 1) of \(pages.count)")
+                                .accessibilityAddTraits(homePage == index ? .isSelected : [])
+                            }
+                        }
+                    }
+                }
+                if apps.contains(where: { !$0.info.runnable }) { LibraryLegend() }
+                if !recent.isEmpty && query.isEmpty { RecentShelf(apps: recent, play: play) }
             }
-            .padding(.bottom, 16)
         }
+        .onChange(of: pages.count) { _, count in homePage = HomePages.valid(homePage, count: count) }
+        .onChange(of: query) { homePage = 0 }
+        .onChange(of: filter) { homePage = 0 }
         .background { WallpaperView(name: wallpaper).ignoresSafeArea() }
-        .overlay { noMatch.environment(\.colorScheme, .dark) }
-        .safeAreaInset(edge: .bottom) {
-            let recent = RecentlyPlayed.apps(recentRaw, from: shownApps)
-            if !recent.isEmpty && query.isEmpty {
-                RecentShelf(apps: recent, play: play)
+    }
+
+    private func homeGrid(_ games: ArraySlice<InstalledApp>) -> some View {
+        GeometryReader { geometry in
+            let height = max(62, (geometry.size.height - 20) / CGFloat(HomePages.rows))
+            let size = min(60, height - 26, geometry.size.width / 4 - 24)
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: HomePages.columns), spacing: 0) {
+                    ForEach(games) { app in
+                        row(app, tile: true, size: size).frame(height: height)
+                    }
+                }
+                .padding(10)
             }
+            .scrollBounceBehavior(.always)
         }
     }
 
@@ -440,6 +473,7 @@ private struct LibraryAppRow: View {
     let app: InstalledApp
     /// Drawn as a Home-screen icon (the icon layout) instead of a list row.
     let tile: Bool
+    let iconSize: CGFloat
     let isNew: Bool
     /// "Saved 2 minutes ago"
     let saved: String?
@@ -454,7 +488,7 @@ private struct LibraryAppRow: View {
     var body: some View {
         Button(action: open) {
             if tile {
-                LibraryTile(app: app, isNew: isNew)
+                LibraryTile(app: app, iconSize: iconSize, isNew: isNew)
             } else {
                 AppRow(app: app, play: app.info.runnable ? play : nil, saved: saved)
             }

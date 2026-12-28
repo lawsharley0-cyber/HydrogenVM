@@ -35,7 +35,6 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .statusStrip()
     }
 
     private var librarySection: some View {

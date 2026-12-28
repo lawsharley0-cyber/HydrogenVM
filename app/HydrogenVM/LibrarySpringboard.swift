@@ -81,7 +81,7 @@ struct LibraryTile: View {
                 .overlay(alignment: .topTrailing) { if !app.info.runnable { IconBadge().offset(x: 9, y: -9) } }
             IconName(text: app.title).frame(maxWidth: iconSize + 20)
         }
-        .frame(minWidth: 76, minHeight: iconSize + 24)
+        .frame(maxWidth: .infinity, minHeight: iconSize + 24)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(app.title), \(status.text)")

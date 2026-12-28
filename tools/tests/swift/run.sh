@@ -26,6 +26,7 @@ fi
 RULES="ValueFile SaveCompression GameValues GameTweaks PlayEffect RemixCode"   # a mod can be one of game tweaks
 sources() {   # what each test needs beside itself
   case $1 in
+    pages) echo HomePagesTests HomePages ;;
     saves) echo SavesTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ModPackage ZipWriter SavePackage PlayerSaves BackupCopies ;;
     files) echo FileModelsTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ;;
     mods) echo ModTests ModPackage ModStore SaveSnapshotStore ZipWriter Workshop GameMuseum SpriteSheet $RULES ;;
@@ -47,7 +48,7 @@ sources() {   # what each test needs beside itself
   esac
 }
 
-all="saves files mods settings player numbers values rules playrules diary recent batch museum workshop surfaces enhance"
+all="pages saves files mods settings player numbers values rules playrules diary recent batch museum workshop surfaces enhance"
 [ "$(uname)" = Darwin ] && all="$all editor"   # the editors use Apple's SQLite module
 names=${*:-$all}
 build() {
