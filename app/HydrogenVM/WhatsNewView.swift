@@ -12,7 +12,7 @@ struct WhatsNew: Identifiable, Equatable {
 
     static let all: [WhatsNew] = [
         WhatsNew(id: "2027-01-03", date: "Improvement packs", items: [
-            Item(icon: "shippingbox", title: "Preview a signed pack", text: "Open a pack in Settings to see which games get new picture settings. You can roll back at any time."),
+            Item(icon: "shippingbox", title: "Community improvement packs", text: "Open a community pack in Settings to preview rendering, resolution and control changes for your games. You can roll back at any time."),
         ]),
         WhatsNew(id: "2027-01-02", date: "Home screen", items: [
             Item(icon: "square.grid.3x3.fill", title: "Swipe between pages", text: "Each page holds 20 games. Your recent games stay on the shelf. The black bar shows the time, connection and battery."),

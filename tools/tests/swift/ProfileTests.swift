@@ -1,35 +1,43 @@
 import Foundation
 
-// pack_sign.py sample with café and 1.0. Only the throwaway public key is retained.
 @main enum ProfileTests {
     static func main() throws {
-        let bytes = Data(#"{"format": "hydrogenvm-improvement-pack", "algorithm": "ed25519", "payload": "eyJub3RlIjoiY2FmXHUwMGU5IiwicGFja192ZXJzaW9uIjoiMTAiLCJyYXRpbyI6MS4wLCJzY2hlbWFfdmVyc2lvbiI6MSwic2VjdGlvbnMiOnsiY29tcGF0X3Byb2ZpbGVzIjp7InRlc3QuZXhhbXBsZSI6eyJzaGFycDJEIjp0cnVlfX19fQ==", "signature": "MGbLVXjqqBHN5qMyFV3uOLbUO3Y5xIZVJrV1vi89LJveCnWnW0o9pb1APvCVti2jYjtpKGzFJDbaw9G69pbxDg=="}"#.utf8)
-        let key = Data(base64Encoded: "51KVF+IC4hYhHuNJhBPMW8bF1P6njrwROkmFChe3Fkw=")!
-        #if canImport(CryptoKit)
-        let pack = try SignedProfile.verify(bytes, key: key)
-        #else
-        // Linux exercises the decoder and checks exact signed bytes. Apple verifies with CryptoKit.
-        let pack = try SignedProfile.decode(bytes) { _, raw in
-            String(decoding: raw, as: UTF8.self).contains(#"caf\u00e9","pack_version":"10","ratio":1.0"#)
+        func read(_ settings: String, id: String = "community", version: Int = 2) throws -> CommunityPack {
+            let json = #"{"id":"\#(id)","version":\#(version),"games":{"test.game":\#(settings)}}"#
+            return try CommunityPack.decode(Data(json.utf8))
         }
-        precondition(key.count == 32)
-        #endif
-        precondition(pack.games == ["test.example": true])
-        try pack.checkUpgrade(from: 9)
-        precondition((try? pack.checkUpgrade(from: 10)) == nil)
-        precondition((try? pack.checkUpgrade(from: 11)) == nil)
-        precondition((try? SignedProfile.decode(bytes) { _, _ in false }) == nil)
-        precondition((try? SignedProfile.decode(Data(count: SignedProfile.limit + 1)) { _, _ in true }) == nil)
-        var envelope = try JSONDecoder().decode([String: String].self, from: bytes)
-        for unsupported in [#"{"other":{}}"#, #"{"compat_profiles":{"test":{"internet":true}}}"#] {
-            let payload = #"{"schema_version":1,"pack_version":"11","sections":\#(unsupported)}"#
-            envelope["payload"] = Data(payload.utf8).base64EncodedString()
-            let altered = try JSONEncoder().encode(envelope)
-            precondition((try? SignedProfile.decode(altered) { _, _ in true }) == nil)
-            #if canImport(CryptoKit)
-            precondition((try? SignedProfile.verify(altered, key: key)) == nil)
-            #endif
+        let example = try CommunityPack.read(from: URL(fileURLWithPath: "docs/example.hvmp.json"))
+        precondition(example.games["test.hydrogenvm.skyracer"]?.controls?["A"] == [0.85, 0.75])
+        let pack = try read(#"{"softwareRenderer":true,"higherResolution":false,"sharp2D":true,"controls":{"A":[0.8,0.72],"Stick":[0.2,0.6]}}"#)
+        let profile = pack.games["test.game"]!
+        precondition(profile.controls?["A"] == [0.8,0.72] && profile.softwareRenderer == true)
+        precondition(profile.sharp2D == true && profile.higherResolution == false && profile.summary.count == 5)
+        let restored = try CommunityPack.decode(JSONEncoder().encode(pack))
+        precondition(restored.games["test.game"]?.summary == profile.summary)
+        let simple = #"{"sharp2D":true}"#
+        try pack.checkUpgrade(from: read(simple, version: 1))
+        try pack.checkUpgrade(from: read(simple, id: "other", version: 10))
+        precondition((try? pack.checkUpgrade(from: pack)) == nil)
+        precondition((try? pack.checkUpgrade(from: read(simple, version: 3))) == nil)
+        precondition((try? read(simple, version: 0)) == nil)
+        precondition((try? read(simple, id: "../bad")) == nil)
+        precondition((try? CommunityPack.decode(Data(count: CommunityPack.limit + 1))) == nil)
+        for bad in ["{}", #"{"internet":true,"sharp2D":false}"#, #"{"controls":{}}"#,
+                    #"{"controls":{"Start":[0.1,0.2]}}"#, #"{"controls":{"A":[0.1]}}"#,
+                    #"{"controls":{"A":[0.1,2]}}"#, #"{"softwareRenderer":1}"#, #"{"sharp2D":"yes"}"#,
+                    #"{"sharp2D":true,"save":"file"}"#, #"{"higherResolution":false,"code":null}"#] {
+            precondition((try? read(bad)) == nil, bad)
         }
-        print("Signed profile tests passed")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("active.hvmp.json")
+        try pack.write(to: file, replacing: nil)
+        let old = try read(simple, version: 1)
+        precondition((try? old.write(to: file, replacing: pack)) == nil)
+        let saved = try CommunityPack.read(from: file)
+        precondition(saved.version == 2 && saved.games["test.game"]?.controls == profile.controls)
+        try FileManager.default.removeItem(at: file)
+        precondition((try? CommunityPack.read(from: file)) == nil)
+        print("Community pack tests passed")
     }
 }

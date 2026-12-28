@@ -26,7 +26,7 @@ fi
 RULES="ValueFile SaveCompression GameValues GameTweaks PlayEffect RemixCode"   # a mod can be one of game tweaks
 sources() {   # what each test needs beside itself
   case $1 in
-    profiles) echo ProfileTests SignedProfile ;;
+    profiles) echo ProfileTests CommunityPack ;;
     pages) echo HomePagesTests HomePages ;;
     saves) echo SavesTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ModPackage ZipWriter SavePackage PlayerSaves BackupCopies ;;
     files) echo FileModelsTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ;;

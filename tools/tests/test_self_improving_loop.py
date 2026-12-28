@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import copy
 import json
 import sys
@@ -103,8 +102,7 @@ class SelfImprovingLoopTests(unittest.TestCase):
 
             # 2. Tampered payload is strictly refused
             tampered = copy.deepcopy(signed)
-            payload["sections"]["placeholders"][0]["return"] = 1
-            tampered["payload"] = base64.b64encode(pack_sign.canonical_payload_bytes(payload)).decode()
+            tampered["payload"]["sections"]["placeholders"][0]["return"] = 1
             ok_tamper, _ = pack_sign.verify_pack(tampered, pub)
             self.assertFalse(ok_tamper)
 

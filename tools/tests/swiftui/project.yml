@@ -81,7 +81,7 @@ targets:
       - ../../../app/HydrogenVM/PlayerSaves.swift
       - ../../../app/HydrogenVM/BackupCopies.swift
       - ../../../app/HydrogenVM/PlaySettings.swift
-      - ../../../app/HydrogenVM/SignedProfile.swift
+      - ../../../app/HydrogenVM/CommunityPack.swift
       - ../../../app/HydrogenVM/ImprovementPackStore.swift
       - ../../../app/HydrogenVM/Enhance.swift
       - ../../../app/HydrogenVM/EnhanceRow.swift

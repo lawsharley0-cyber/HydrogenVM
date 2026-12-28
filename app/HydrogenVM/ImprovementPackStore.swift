@@ -6,40 +6,34 @@ enum ImprovementPackStore {
     static let enabledKey = "hvm.improvementPacks.enabled"
     private static let file = URL.applicationSupportDirectory
         .appending(path: "HydrogenVM/ImprovementPacks/active-pack.hvmp.json")
-    private static let installed = Mutex<SignedProfile?>(try? read(file))
+    private static let installed = Mutex<CommunityPack?>(try? read(file))
 
-    static var active: SignedProfile? { installed.withLock { $0 } }
+    static var active: CommunityPack? { installed.withLock { $0 } }
 
-    static func sharp(_ id: String) -> Bool {
-        guard UserDefaults.standard.object(forKey: enabledKey) as? Bool != false else { return false }
-        return active?.games[id] ?? false
+    static func profile(_ id: String) -> CommunityPack.Profile? {
+        guard UserDefaults.standard.object(forKey: enabledKey) as? Bool != false else { return nil }
+        return active?.games[id]
     }
 
-    private static func read(_ url: URL) throws -> SignedProfile {
-        guard let raw = Bundle.main.object(forInfoDictionaryKey: "PackPublicKey") as? String,
-              let key = Data(base64Encoded: raw), key.count == 32
-        else { throw SignedProfile.Refusal("This build has no pack signing key. Update HydrogenVM to use packs.") }
+    static func sharp(_ id: String) -> Bool { profile(id)?.sharp2D ?? false }
+
+    private static func read(_ url: URL) throws -> CommunityPack {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let bytes = try handle.read(upToCount: SignedProfile.limit + 1) ?? Data()
-        return try SignedProfile.verify(bytes, key: key)
+        return try CommunityPack.read(from: url)
     }
 
-    static func preview(_ url: URL) throws -> SignedProfile {
+    static func preview(_ url: URL) throws -> CommunityPack {
         guard url.lastPathComponent.lowercased().hasSuffix(".hvmp.json") else {
-            throw SignedProfile.Refusal("Choose a .hvmp.json file.")
+            throw CommunityPack.Refusal("Choose a .hvmp.json file.")
         }
         let candidate = try read(url)
-        try candidate.checkUpgrade(from: active?.version)
+        try candidate.checkUpgrade(from: active)
         return candidate
     }
 
-    @MainActor static func install(_ candidate: SignedProfile) throws {
-        try candidate.checkUpgrade(from: active?.version)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try candidate.bytes.write(to: file, options: .atomic)
+    @MainActor static func install(_ candidate: CommunityPack) throws {
+        try candidate.write(to: file, replacing: active)
         installed.withLock { $0 = candidate }
     }
 
@@ -50,7 +44,7 @@ enum ImprovementPackStore {
 }
 
 @MainActor @Observable final class PackImport {
-    var preview: SignedProfile?
+    var preview: CommunityPack?
     var error: String?
     var installed = ImprovementPackStore.active
 
@@ -67,8 +61,8 @@ struct ImprovementPackSettingsSection: View {
 
     var body: some View {
         GlossSection {
-            Toggle("Use signed improvement packs", isOn: $enabled)
-            LabeledContent("Active pack", value: enabled ? packs.installed.map { String($0.version) } ?? "Built-in tables" : "Built-in tables")
+            Toggle("Use community packs", isOn: $enabled)
+            LabeledContent("Active pack", value: enabled ? packs.installed.map { "\($0.id) v\($0.version)" } ?? "Built-in tables" : "Built-in tables")
             Button("Open improvement pack…") { picking = true }
                 .fileImporter(isPresented: $picking, allowedContentTypes: [.json]) { packs.open($0) }
             if packs.installed != nil {
@@ -82,26 +76,38 @@ struct ImprovementPackSettingsSection: View {
         } header: {
             Text("Improvement packs")
         } footer: {
-            Text("Open a signed .hvmp.json file to preview picture settings for the next launch. Your own choices always win.")
+            Text("Anyone can make a .hvmp.json file. Preview its settings before installing. Your saved choices take priority when you next start a game.")
         }
     }
 }
 
 struct PackReview: View {
-    let candidate: SignedProfile
+    let candidate: CommunityPack
     @Environment(PackImport.self) private var packs
     @AppStorage(ImprovementPackStore.enabledKey) private var enabled = true
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Sharper 2D defaults") {
+                Section {
+                    Text("Anyone can make a pack. HydrogenVM checks its settings but cannot verify the author.")
+                    if let current = packs.installed {
+                        Text("Replaces \(current.id) v\(current.version). Rollback restores the built-in settings.")
+                    }
+                    Text("Your saved settings win. Control mappings only apply when you turn on the virtual controller.")
+                }
+                Section("Game defaults") {
                     ForEach(candidate.games.keys.sorted(), id: \.self) { id in
-                        LabeledContent(id, value: candidate.games[id] == true ? "On" : "Off")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(id).bold()
+                            ForEach(candidate.games[id]?.summary ?? [], id: \.self) { row in
+                                Text(row).font(.subheadline)
+                            }
+                        }
                     }
                 }
             }
-            .navigationTitle("Pack \(candidate.version)")
+            .navigationTitle("\(candidate.id) v\(candidate.version)")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { packs.preview = nil } }
                 ToolbarItem(placement: .confirmationAction) {

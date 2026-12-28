@@ -102,7 +102,7 @@ def sign_pack(payload: dict[str, Any], private_pem: Path) -> dict[str, Any]:
     return {
         "format": "hydrogenvm-improvement-pack",
         "algorithm": "ed25519",
-        "payload": base64.b64encode(raw).decode("ascii"),
+        "payload": payload,
         "signature": sig_b64,
     }
 
@@ -117,11 +117,7 @@ def verify_pack(envelope: dict[str, Any], public_pem: Path) -> tuple[bool, str]:
     sig_b64 = envelope.get("signature")
     if not isinstance(sig_b64, str) or not sig_b64.strip():
         return False, "missing signature"
-    try:
-        raw = base64.b64decode(envelope["payload"], validate=True)
-        payload = json.loads(raw)
-    except (ValueError, KeyError, TypeError):
-        return False, "invalid encoded payload"
+    payload = envelope.get("payload")
     errs = validate_payload(payload)
     if errs:
         return False, "invalid payload: " + "; ".join(errs)
@@ -131,6 +127,7 @@ def verify_pack(envelope: dict[str, Any], public_pem: Path) -> tuple[bool, str]:
     except Exception:
         return False, "malformed base64 signature"
 
+    raw = canonical_payload_bytes(payload)
     with tempfile.TemporaryDirectory() as td:
         msg_path = Path(td) / "payload.bin"
         sig_path = Path(td) / "payload.sig"
@@ -179,8 +176,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "keygen":
         generate_ed25519_keypair(args.private, args.public)
-        der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", str(args.public), "-outform", "DER"])
-        print("PackPublicKey:", base64.b64encode(der[-32:]).decode("ascii"))
         print(f"Generated Ed25519 keypair: {args.private}, {args.public}")
         return 0
     if args.cmd == "sign":

@@ -79,7 +79,13 @@ final class RunModel {
     @ObservationIgnored private var activeTouches: [Int: CGPoint] = [:]
     var controllerLayout: VirtualControllerLayout {
         didSet {
-            controllerLayout.save(bundleID: app.info.bundleIdentifier)
+            var previous = oldValue
+            previous.enabled = controllerLayout.enabled
+            if previous == controllerLayout {
+                VirtualControllerLayout.setEnabled(controllerLayout.enabled, bundleID: app.info.bundleIdentifier)
+            } else {
+                controllerLayout.save(bundleID: app.info.bundleIdentifier)
+            }
             syncVirtualController()
         }
     }
@@ -814,7 +820,8 @@ final class RunModel {
     nonisolated static func softwareRendering(for bundleID: String) -> Bool {
         let d = UserDefaults.standard
         if d.object(forKey: softwareRenderingKey(bundleID)) != nil { return d.bool(forKey: softwareRenderingKey(bundleID)) }
-        return d.bool(forKey: "softwareRenderer")
+        return (d.object(forKey: "softwareRenderer") as? Bool)
+            ?? ImprovementPackStore.profile(bundleID)?.softwareRenderer ?? false
     }
 
     /// Per-game "Allow internet" switch; key "internet.<bundle id>", off unless the player turns it on.
@@ -825,7 +832,8 @@ final class RunModel {
     /// Per-game "Higher resolution": draw the game's picture at up to 3x (just enough for this display).
     nonisolated static func higherResolutionKey(_ bundleID: String) -> String { "higherResolution.\(bundleID)" }
     nonisolated static func higherResolution(for bundleID: String) -> Bool {
-        UserDefaults.standard.bool(forKey: higherResolutionKey(bundleID))
+        (UserDefaults.standard.object(forKey: higherResolutionKey(bundleID)) as? Bool)
+            ?? ImprovementPackStore.profile(bundleID)?.higherResolution ?? false
     }
     nonisolated static func unlocksFrameRate(for bundleID: String) -> Bool {
         UserDefaults.standard.bool(forKey: unlockFPSKey(bundleID))
@@ -1273,7 +1281,7 @@ struct RunView: View {
                                        RunModel.softwareRenderingKey(app.info.bundleIdentifier))
         _allowInternet = AppStorage(wrappedValue: false, RunModel.internetKey(app.info.bundleIdentifier))
         _unlockFrameRate = AppStorage(wrappedValue: false, RunModel.unlockFPSKey(app.info.bundleIdentifier))
-        _higherResolution = AppStorage(wrappedValue: false, RunModel.higherResolutionKey(app.info.bundleIdentifier))
+        _higherResolution = AppStorage(wrappedValue: RunModel.higherResolution(for: app.info.bundleIdentifier), RunModel.higherResolutionKey(app.info.bundleIdentifier))
         _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: app.info.bundleIdentifier))
         _scaleSetting = AppStorage(PlayerSettings.perGameKey(PlayerSettings.scaleModeKey, bundleID: app.info.bundleIdentifier))
         _cropFocusSetting = AppStorage(wrappedValue: PlayerSettings.cropFocus(bundleID: app.info.bundleIdentifier).rawValue,

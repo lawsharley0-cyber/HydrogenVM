@@ -49,7 +49,7 @@ struct GameDetailView: View {
         _model = State(initialValue: GameFilesModel(save: app.save, bundle: app.bundleDir))
         _allowInternet = AppStorage(wrappedValue: false, RunModel.internetKey(id))
         _unlockFrameRate = AppStorage(wrappedValue: false, RunModel.unlockFPSKey(id))
-        _higherResolution = AppStorage(wrappedValue: false, RunModel.higherResolutionKey(id))
+        _higherResolution = AppStorage(wrappedValue: RunModel.higherResolution(for: id), RunModel.higherResolutionKey(id))
         _fillScreen = State(initialValue: GuestScreenSettings.virtualScreen(bundleID: id))
         _fastLaunchCache = AppStorage(wrappedValue: true, RunModel.fastLaunchCacheKey(id))
         _softwareRenderer = AppStorage(wrappedValue: RunModel.softwareRendering(for: id), RunModel.softwareRenderingKey(id))
