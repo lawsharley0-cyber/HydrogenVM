@@ -70,7 +70,7 @@ final class NumberHunter {
             if isMeant { choose(spot) }
         }
     }
-    private func choose(_ spot: NumberSpot) {
+    func choose(_ spot: NumberSpot) {
         chosen = spot
         pad.fill(spot.number.text)
     }

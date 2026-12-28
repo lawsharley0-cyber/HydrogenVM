@@ -14,7 +14,7 @@ owner has played with rounds 1 to 4 on a phone; what came of it is under [round 
 - **Saves:** a save for each player, backups by hand and automatic ones, with a picture; swapping saves; a folder that
   gets a copy of every backup; an easy save editor, and one for every file with a value scanner.
 - **Making things:** the **Mod creator** on a game's page: the game museum with its workshop, Remix and its codes, game
-  tweaks, the player's own rules, and worlds that connect. While playing: catch pictures, and the rule hunter.
+  tweaks and captured textures. While playing, Catch pictures can save textures and Game tweaks can capture behavior.
 - **More:** the play diary, mods, trophies and scores, Home Screen icons, a per-game internet switch, stand-ins for some closed game
   servers, and Test All Games. Quick save has engine code (E4) but no button.
 
@@ -168,11 +168,11 @@ be read. All of it stays on this iPhone.
 |---|---|
 | **Catch pictures** | From the first look on, the engine remembers each picture that the game hands to the graphics chip, by a fingerprint of its pixels (`PictureCatcher.cpp`). The player's own one goes to the chip in its place, now and at every start. Pictures that a game changes all the time, or draws with its own program, can't be caught |
 | **Remix codes** | Ten letters: the look, what is mixed, the number that chance starts from, a mark of the game and its version, and a check (`RemixCode.swift`). The friend's app makes the remix from the friend's own copy, so nothing of the game is shared. A remix with other games' art has no code |
-| **Rule hunter** | It starts from a number that "Change a number" has. While the game goes on, the engine sees which line of the program writes there (`NumberRules.cpp`), and the player says which change was meant. The rule is the emulator's: whenever that line writes, the change is halved, doubled, turned round or left out. No byte of the program is touched, a rule knows its line by a check of the code around it, and it is off in a game that may use the internet |
-| **When this, then that** | Moments (below, reaches, goes down, goes up, a trophy, minutes played) and deeds (an effect, a buzz, words on the screen, a sound of the player's, a gift to another rule), in `PlayRules.swift` |
-| **Worlds that connect** | The same moments. The gift waits in a parcel until the other game is played, and is handed over at the first number that its rule writes |
+| **Focused remix** | Match characters, scenery and other recognized roles by name, shape and size. Music and effects use separate pools. The workshop converts compatible formats and leaves unsupported assets alone. |
+| **Captured textures** | Tap Add to museum in Catch pictures. The museum keeps up to 512 textures or 128 MB per game locally. Replacements made from the gallery apply on the next launch. |
+| **Live game tweaks** | Open Game tweaks in the player controls. Tap a detected number or enter it, play until it changes, then confirm the new value. Choose Capture behavior, repeat the action and use the floating scope to review and adjust the change. Tweaks are offline only. |
 
-What the rule hunter can't do:
+Limits of live game tweaks
 
 - **Enemies may share a line with the player.** Then a rule for "damage" holds for both. The page says so when it sees it.
 - **Games that run scripts** (Lua, Flash) write every number with the same few lines, and some games hide theirs. There is no
@@ -182,7 +182,7 @@ What the rule hunter can't do:
 - **The game is slower while the hunt goes on.** Afterwards it isn't.
 - **It isn't for purchases.** Nothing here looks at a price or a licence.
 
-Next steps: rewards that go into a save, and sharing a rule as a few letters.
+Earlier saved numeric tweaks remain available. Automated actions and cross-game rewards no longer run.
 
 ## Open ideas
 

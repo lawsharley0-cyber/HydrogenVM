@@ -10,11 +10,14 @@ struct MuseumView: View {
     @State private var query = ""
     @State private var opened: Exhibit?
     @State private var remixing = false
+    @State private var captured = false
+    @State private var galleryHunter: PictureHunter
     /// The player came for Remix: it opens by itself, once there is something to remix.
     @State private var remixes: Bool
 
     init(app: InstalledApp, remixes: Bool = false) {
         self.app = app
+        _galleryHunter = State(initialValue: PictureHunter(game: app.info.bundleIdentifier))
         _model = State(initialValue: MuseumModel(app: app))
         _remixes = State(initialValue: remixes)
     }
@@ -27,6 +30,12 @@ struct MuseumView: View {
                 ProgressView("Looking through the game…").frame(maxWidth: .infinity, maxHeight: .infinity).onGround()
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            Button("Captured textures", systemImage: "photo.stack") { player.stop(); captured = true }
+                .buttonStyle(GlossButtonStyle(kind: .blue, height: 40))
+                .padding(.horizontal, 16).padding(.vertical, 6).accessibilityIdentifier("museum-captured")
+        }
+        .sheet(isPresented: $captured) { CatchPage(hunter: galleryHunter) { captured = false } }
         .background { GroundView(.wood) }
         .backName()
         .environment(\.ground, .wood)

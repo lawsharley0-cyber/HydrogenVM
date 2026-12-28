@@ -146,6 +146,21 @@ struct GameMuseum: Sendable {
             if isOther { others.append(list.path) } else { texts.append((list.path, kind, list.path, "", list.bytes)) }
         }
         let inside = finder.look(bundle, others.sorted())
+        // Some engines rename loose textures and audio. Only inspect headers the archive
+        // reader did not identify, and never mistake a whole gzip container for an image.
+        let handled = Set(inside.finds.map(\.file))
+        for path in others where !handled.contains(path) {
+            let file = bundle.appendingPathComponent(path)
+            let header = start(of: file)
+            guard let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }
+            if let size = PictureHead.read(header), let w = size.width, let h = size.height, min(w,h) >= 8 {
+                let place = Exhibit.Place(path: path, bytes: bytes)
+                pictures.add(place, .file(path), width: w, height: h, isWriting: isWriting(path))
+                sheets[path.lowercased()] = (place, path)
+            } else if let kind = SoundHead.kind(header), let seconds = SoundHead.seconds(header, bytes: bytes, kind: kind) {
+                add(Exhibit.Place(path: path, bytes: bytes, type: kind), name: .file(path), seconds: seconds)
+            }
+        }
         museum.unread = inside.unread
         // Without a name of their own they are counted: "Level data 1", "Level data 2".
         var nameless: [String: Int] = [:], counted: [String: Int] = [:]

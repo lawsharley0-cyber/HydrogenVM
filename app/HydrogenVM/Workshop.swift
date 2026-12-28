@@ -33,6 +33,7 @@ struct Remix: Codable, Equatable, Sendable {
         case library
     }
     var look: Look?
+    var focused = false
     var mixedSounds = false
     var mixedPictures = false
     var source = Source.thisGame
@@ -42,13 +43,15 @@ struct Remix: Codable, Equatable, Sendable {
     var isMixed: Bool { mixedSounds || mixedPictures }
     var isNothing: Bool { look == nil && !isMixed }
 
-    init(look: Look? = nil, mixedSounds: Bool = false, mixedPictures: Bool = false, source: Source = .thisGame, seed: UInt32? = nil) {
+    init(look: Look? = nil, mixedSounds: Bool = false, mixedPictures: Bool = false, source: Source = .thisGame, seed: UInt32? = nil, focused: Bool = false) {
+        self.focused = focused
         (self.look, self.mixedSounds, self.mixedPictures, self.source, self.seed) = (look, mixedSounds, mixedPictures, source, seed)
     }
     /// Lists from before there were other games to take from say nothing about them.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         look = try values.decodeIfPresent(Look.self, forKey: .look)
+        focused = try values.decodeIfPresent(Bool.self, forKey: .focused) ?? false
         mixedSounds = try values.decodeIfPresent(Bool.self, forKey: .mixedSounds) ?? false
         mixedPictures = try values.decodeIfPresent(Bool.self, forKey: .mixedPictures) ?? false
         source = try values.decodeIfPresent(Source.self, forKey: .source) ?? .thisGame
@@ -68,8 +71,8 @@ struct Remix: Codable, Equatable, Sendable {
     func fitting(_ museum: GameMuseum?) -> Remix {
         let isOwn = source == .thisGame
         return Remix(look: museum?.hasPictures == true ? look : nil,
-                     mixedSounds: mixedSounds && (isOwn ? museum?.canMixSounds : museum?.hasSounds) == true,
-                     mixedPictures: mixedPictures && (isOwn ? museum?.canMixPictures : museum?.hasPictures) == true, source: source, seed: seed)
+                     mixedSounds: mixedSounds && (isOwn ? museum?.canMixSounds(focused: focused) : museum?.hasSounds) == true,
+                     mixedPictures: mixedPictures && (isOwn ? museum?.canMixPictures(focused: focused) : museum?.hasPictures) == true, source: source, seed: seed, focused: focused)
     }
     /// What is left of it with nothing but the game's own things: some games have too few that are alike.
     func withItsOwn(_ museum: GameMuseum?) -> Remix {
@@ -88,7 +91,7 @@ struct Remix: Codable, Equatable, Sendable {
     }
     var name: String {
         let mixed = mixedSounds && mixedPictures ? "Mixed-up pictures and sounds" : mixedPictures ? "Mixed-up pictures" : mixedSounds ? "Mixed-up sounds" : nil
-        return [look?.title, mixed.map { $0 + (source == .thisGame ? "" : " from other games") }].compactMap { $0 }.joined(separator: ", ")
+        return [look?.title, mixed.map { (focused ? "Focused " : "") + $0 + (source == .thisGame ? "" : " from other games") }].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// A picture or a sound of a game that is put into another place. Every game is only read.
@@ -101,6 +104,73 @@ struct Remix: Codable, Equatable, Sendable {
         var puts: [Put]
     }
     typealias Game = (bundle: URL, museum: GameMuseum)
+
+    // A named sprite takes precedence over the name of its atlas. Unknowns stay put.
+    static func role(_ item: Exhibit) -> String? {
+        let audio = item.kind == .song || item.kind == .sound
+        let groups = audio ? audioRoles : imageRoles
+        let fields = [item.best.figure?.name, item.title, item.best.path].compactMap { $0 }
+        for field in audio ? [fields.joined(separator: " ")] : fields {
+            var separated = ""
+            for letter in field {
+                if letter.isUppercase && separated.last?.isLowercase == true { separated.append(" ") }
+                separated.append(letter)
+            }
+            let words = separated.lowercased().split { !$0.isLetter }
+            for (role, names) in groups where words.contains(where: { names.contains(String($0)) }) { return role }
+        }
+        if audio { return item.kind == .song ? "music" : "effect" }
+        return nil
+    }
+
+    private static let imageRoles: [(String, Set<String>)] = [
+        ("interface", ["hud","ui","button","buttons","icon","icons","menu","panel","cursor","btn"]),
+        ("character", ["hero","heroes","character","characters","player","players","npc","npcs","enemy","enemies","avatar","skin","skins","mob","mobs","monster","zombie","boss","villager","steve","alex","creeper","skeleton","pig","cow","sheep"]),
+        ("terrain", ["terrain","block","blocks","tile","tiles","grass","dirt","stone","sand","ground","floor","wall"]),
+        ("background", ["bg","sky","background","backgrounds","cloud","clouds","backdrop"]),
+        ("item", ["item","items","pickup","coin","coins","gem","powerup","food"]),
+        ("weapon", ["weapon","weapons","sword","gun","axe","bow","pickaxe"]),
+        ("particle", ["fx","particle","particles","spark","explosion","smoke"])
+    ]
+    private static let audioRoles: [(String, Set<String>)] = [
+        ("voice", ["voice","voices","dialog","dialogue","speech","talk","vo"]),
+        ("music", ["music","bgm","song","songs","theme","soundtrack","ost","track","melody"]),
+        ("steps", ["step","steps","footstep","footsteps","walk"]),
+        ("impact", ["hit","hurt","damage","impact","punch","attack"]),
+        ("interface", ["click","menu","button","ui","tap"]),
+        ("ambient", ["ambient","ambience","wind","rain"]),
+    ]
+
+    static func focusedSounds<R: RandomNumberGenerator>(_ game: Game, from others: [Game], firstOnly: Bool = false, using random: inout R) -> [Exhibit.Place: Loan] {
+        var result: [Exhibit.Place: Loan] = [:]
+        let sources = others.isEmpty ? [game] : others
+        let pool = sources.flatMap { source in
+            (source.museum.all(.song) + source.museum.all(.sound)).map { (source.bundle, $0) }
+        }
+        let groups = Dictionary(grouping: pool) { role($0.1) }.mapValues { group in
+            group.sorted { ($0.1.seconds ?? 0) < ($1.1.seconds ?? 0) }
+        }
+        for item in game.museum.all(.song) + game.museum.all(.sound) {
+            let category = role(item)
+            guard let choices = groups[category], !choices.isEmpty else { continue }
+            let seconds = item.seconds ?? 0
+            let low = category == "music" ? 0 : choices.partitioningIndex { ($0.1.seconds ?? 0) * 2 + 0.3 >= seconds }
+            let high = category == "music" ? choices.count : choices.partitioningIndex { ($0.1.seconds ?? 0) > seconds * 2 + 0.3 }
+            guard low < high else { continue }
+            let start = Int.random(in: 0..<(high - low), using: &random)
+            for target in item.places where !target.isFixed {
+                for offset in 0..<(high - low) {
+                    let (bundle, donor) = choices[low + (start + offset) % (high - low)]
+                    guard bundle != game.bundle || donor.id != item.id else { continue }
+                    guard let source = donor.places.first(where: { target.hasRoom(for: $0) && (target.takesAnySound || $0.fileKind == target.fileKind) }) else { continue }
+                    result[target] = Loan(bundle: bundle, place: source)
+                    if firstOnly { return result }
+                    break
+                }
+            }
+        }
+        return result
+    }
 
     /// Which sound is heard in the place of which: every sound that has another like it gets one, and never its own.
     /// Songs only change places with songs, and a sound with one that is about as long: ten seconds of thunder for each step
@@ -141,11 +211,11 @@ struct Remix: Codable, Equatable, Sendable {
 
     /// Which picture is seen in the place of which. Figures get other figures, or pictures, of about the same shape and size; a
     /// sheet stays where it is, or a game would show slices of it. `others` empty: the game's own.
-    static func shuffled<R: RandomNumberGenerator>(_ game: Game, from others: [Game] = [], using random: inout R) -> [Repaint] {
-        var pool = Shapes(others.isEmpty ? [game] : others), result: [Repaint] = []
+    static func shuffled<R: RandomNumberGenerator>(_ game: Game, from others: [Game] = [], focused: Bool = false, using random: inout R) -> [Repaint] {
+        var pool = Shapes(others.isEmpty ? [game] : others, focused: focused), result: [Repaint] = []
         for (sheet, targets) in Dictionary(grouping: game.museum.picturesToMix.flatMap { one in one.places.filter { !$0.isFixed }.map { ($0, one) } }, by: \.0.sheet).sorted(by: { ($0.key.path, $0.key.part ?? "") < ($1.key.path, $1.key.part ?? "") }) {
             // To open a sheet takes a moment. Figures that lie together come from a few of them.
-            var near = targets.count > 8 ? pool.some(6, using: &random) : nil
+            var near = !focused && targets.count > 8 ? pool.some(6, using: &random) : nil
             let puts = targets.compactMap { place, one -> Repaint.Put? in
                 let own = Loan(bundle: game.bundle, place: one.best)
                 return (near?.like(one, but: own, using: &random) ?? pool.like(one, but: own, using: &random)).map { Repaint.Put(figure: place.figure, from: $0) }
@@ -157,28 +227,32 @@ struct Remix: Codable, Equatable, Sendable {
     }
 
     /// Whether any of the game's pictures finds another one like it. Nearly always one of the first does.
-    static func canShuffle(_ museum: GameMuseum) -> Bool {
+    static func canShuffle(_ museum: GameMuseum, focused: Bool = false) -> Bool {
         let all = museum.picturesToMix, bundle = URL(fileURLWithPath: "/")
         var random = SystemRandomNumberGenerator()
         return [40, all.count].contains { count in
             var some = GameMuseum()
             some.exhibits = [.picture: Array(all.prefix(count))]
-            var pool = Shapes([(bundle, some)])
+            var pool = Shapes([(bundle, some)], focused: focused)
             return all.prefix(count).contains { $0.canChange && pool.like($0, but: Loan(bundle: bundle, place: $0.best), using: &random) != nil }
         }
     }
 
     /// Pictures by their shape and size, to find one like another.
     private struct Shapes {
-        private struct Shape: Hashable { var side: Int, tall: Int }
+        private struct Shape: Hashable { var side: Int, tall: Int; var role: String? }
+        private var focused = false
         private var byShape: [Shape: [Loan]] = [:]
         private var bySheet: [[(Shape, Loan)]] = []
 
-        init(_ games: [Game]) {
+        init(_ games: [Game], focused: Bool = false) {
+            self.focused = focused
             var sheets: [Loan: [(Shape, Loan)]] = [:]
             for game in games {
                 for one in game.museum.picturesToMix {
-                    let shape = Self.shape(one), loan = Loan(bundle: game.bundle, place: one.best)
+                    var shape = Self.shape(one)
+                    if focused { guard let group = Remix.role(one) else { continue }; shape.role = group }
+                    let loan = Loan(bundle: game.bundle, place: one.best)
                     byShape[shape, default: []].append(loan)
                     sheets[Loan(bundle: game.bundle, place: one.best.sheet), default: []].append((shape, loan))
                 }
@@ -195,9 +269,10 @@ struct Remix: Codable, Equatable, Sendable {
             return Shape(side: Int((log2(Double(width * height)) / 2).rounded()), tall: Int((log2(Double(height) / Double(width)) * 1.5).rounded()))
         }
         mutating func like<R: RandomNumberGenerator>(_ one: Exhibit, but own: Loan, using random: inout R) -> Loan? {
-            let shape = Self.shape(one)
+            var shape = Self.shape(one)
+            if focused { guard let group = Remix.role(one) else { return nil }; shape.role = group }
             for (side, tall) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-                guard let all = byShape[Shape(side: shape.side + side, tall: shape.tall + tall)], shape.side >= 0 || (side, tall) == (0, 0) else { continue }
+                guard let all = byShape[Shape(side: shape.side + side, tall: shape.tall + tall, role: shape.role)], shape.side >= 0 || (side, tall) == (0, 0) else { continue }
                 // Itself is one of them at the most.
                 for _ in 0..<4 { if let loan = all.randomElement(using: &random), loan != own { return loan } }
                 if let loan = all.first(where: { $0 != own }) { return loan }
@@ -250,7 +325,13 @@ extension GameMuseum {
             Dictionary(grouping: all(kind), by: \.best.fileKind).sorted { $0.key < $1.key }.flatMap { Remix.alike($0.value) }.filter { $0.count > 1 && $0.contains(where: \.canChange) }
         }
     }
+    func canMixSounds(focused: Bool) -> Bool {
+        if !focused { return canMixSounds }
+        var random = SeededRandom(1)
+        return !Remix.focusedSounds((URL(fileURLWithPath: "/"), self), from: [], firstOnly: true, using: &random).isEmpty
+    }
     var canMixSounds: Bool { !soundsToMix.isEmpty }
+    func canMixPictures(focused: Bool) -> Bool { Remix.canShuffle(self, focused: focused) }
     var canMixPictures: Bool { Remix.canShuffle(self) }
 }
 
@@ -421,11 +502,12 @@ struct Workshop: Sendable {
         let bundle = store.bundle, museum = museum.inOneOrder
         var jobs: [Job] = []
         if remix.mixedSounds {
-            let sounds = others.isEmpty ? Remix.mixed(museum, using: &random).mapValues { Remix.Loan(bundle: bundle, place: $0) } : Remix.borrowed(museum, from: others, using: &random)
+            let sounds = remix.focused ? Remix.focusedSounds((bundle, museum), from: others, using: &random) : others.isEmpty ? Remix.mixed(museum, using: &random).mapValues { Remix.Loan(bundle: bundle, place: $0) } : Remix.borrowed(museum, from: others, using: &random)
             jobs += sounds.map { Job.sound($0.key, $0.value) }
         }
         var pictures: [Exhibit.Place: Remix.Repaint] = [:]
-        if remix.mixedPictures { for one in Remix.shuffled((bundle, museum), from: others, using: &random) { pictures[one.sheet] = one } }
+        if remix.mixedPictures { for one in Remix.shuffled((bundle, museum), from: others, focused: remix.focused, using: &random) { pictures[one.sheet] = one } }
+        if remix.focused && remix.isMixed && jobs.isEmpty && pictures.isEmpty { throw WorkshopError.nothingToRemix }
         if remix.look != nil {
             for place in (museum.all(.picture) + museum.all(.figure)).flatMap(\.places) where !place.isFixed && pictures[place.sheet] == nil { pictures[place.sheet] = Remix.Repaint(sheet: place.sheet, puts: []) }
         }
@@ -443,7 +525,7 @@ struct Workshop: Sendable {
                 while let job = work.next(progress) {
                     autoreleasepool {
                         let place = job.place, original = bundle.appendingPathComponent(place.path), new = folder.appendingPathComponent(place.path)
-                        if case .sound(_, let loan) = job, loan.place.part == nil, place.part == nil, loan.bundle == bundle || !place.takesAnySound {
+                        if case .sound(_, let loan) = job, loan.place.part == nil, place.part == nil, loan.place.fileKind == place.fileKind, loan.bundle == bundle || !place.takesAnySound {
                             // As it is. A copy costs no storage on iOS.
                             work.failing {
                                 try FileManager.default.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)

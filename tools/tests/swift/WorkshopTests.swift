@@ -30,6 +30,20 @@ struct WorkshopTests {
             return bundle
         }
         let mine = try game("a", "com.a", "1.0"), friends = try game("b", "com.a", "1.0"), newer = try game("c", "com.a", "1.1"), other = try game("d", "com.d", "1.0")
+        var fixtures = GameMuseum()
+        fixtures.exhibits[.picture] = ["HeroIdle.png", "characters/A.png", "hud/icon.png", "unknown.png"].map {
+            Exhibit(kind: .picture, title: $0, places: [.init(path: $0, bytes: 512)], width: 64, height: 64)
+        }
+        fixtures.exhibits[.sound] = ["music/menu.wav", "theme.caf", "step.wav"].map {
+            Exhibit(kind: .sound, title: $0, places: [.init(path: $0, bytes: 128)], seconds: 3)
+        }
+        var rng = SeededRandom(7)
+        let swaps = Remix.shuffled((mine, fixtures), focused: true, using: &rng)
+        check(swaps.count == 2 && swaps.allSatisfy { ["HeroIdle.png","characters/A.png"].contains($0.sheet.path) }, "only character pairs")
+        let loans = Remix.focusedSounds((mine, fixtures), from: [], using: &rng)
+        check(loans.count == 2 && loans.allSatisfy { $0.key.fileKind != $0.value.place.fileKind }, "music uses convertible formats, skips footsteps")
+        let focused = Remix(mixedSounds: true, mixedPictures: true, seed: 12, focused: true)
+        check(RemixCode(text: RemixCode(focused, for: mine)!.text)?.remix == focused, "focused code round trip")
         var good = true, texts: Set<String> = []
         for look in [nil] + Remix.Look.allCases.map(Optional.some) {
             for (pictures, sounds) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -449,6 +463,15 @@ struct WorkshopTests {
                 check(mixed.count == groups.reduce(0) { $0 + ($1.count > 1 ? $1.count : 0) } && mixed.isEmpty != museum.canMixSounds && mixed.allSatisfy { $0 != $1 }, "and who is alone stays")
             }
         }
+
+        var music = GameMuseum()
+        music.exhibits = [.song: [one(.song, "only.caf"), one(.song, "LOUD.WAV")]]
+        let hands = Workshop.Hands(paint: { _, _, _ in nil }, sound: { _, place, loan in
+            .file(Data("\(loan.place.fileKind) to \(place.fileKind)".utf8))
+        })
+        try workshop.remix(Remix(mixedSounds: true, focused: true), of: music, with: hands) { _ in true }
+        check(played("only.caf") == "wav to caf" && played("LOUD.WAV") == "caf to wav", "convert even within the same game")
+        try workshop.remix(Remix(), of: music, with: hands) { _ in true }
 
         // A change of the player's own first.
         try workshop.changing([.init(path: "a.png", bytes: 1)]) { _, _ in Data("mine".utf8) }

@@ -210,7 +210,7 @@ struct NumberAnswer: Equatable, Sendable {
 
 /// A number that the player changed. It can be changed again, put back, or kept as it is.
 struct FoundNumber: Identifiable, Equatable, Sendable {
-    static let names = ["Coins", "Gems", "Lives", "Energy", "Points"]
+    static let names = ["Coins", "Gems", "Lives", "Energy", "Points", "Health", "Speed", "Ammo"]
     let id: Int
     var name: String
     var value: Double

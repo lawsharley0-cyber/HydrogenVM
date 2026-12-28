@@ -240,18 +240,6 @@ struct GameDetailView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-tweaks")
             GlossRule()
-            NavigationLink(value: LibraryRoute.rules(app)) {
-                GlossLinkLabel(title: "My rules", systemImage: "scope", detail: "When my health drops: slow motion")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("game-rules")
-            GlossRule()
-            NavigationLink(value: LibraryRoute.worlds(app)) {
-                GlossLinkLabel(title: "Worlds that connect", systemImage: "gift", detail: "A deed here, a present in another game")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("game-worlds")
-            GlossRule()
             NavigationLink(value: LibraryRoute.mods(app)) {
                 GlossLinkLabel(title: "Mods", systemImage: "paintbrush", detail: modsDetail)
             }

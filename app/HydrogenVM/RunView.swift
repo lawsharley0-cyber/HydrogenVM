@@ -103,7 +103,7 @@ final class RunModel {
     /// comes back.
     private func applySpeed() {
         guard let session else { return }
-        let wanted = running && !closing && activity.acceptsInput ? min(max(speed.now * play.effects.speed, GameSpeed.choices[0]), GameSpeed.choices.last!) : 1
+        let wanted = running && !closing && activity.acceptsInput ? min(max(speed.now, GameSpeed.choices[0]), GameSpeed.choices.last!) : 1
         if session.speed != wanted { session.speed = wanted }
     }
 
@@ -161,7 +161,7 @@ final class RunModel {
         case nil: break
         }
         if inputEnabled && !motion.isAccelerometerActive { startSensors() }
-        if inputEnabled { play.pass() } else { play.paused() }
+        if inputEnabled { play.pass() }
         applySpeed()
         syncVirtualController()
     }
@@ -213,8 +213,6 @@ final class RunModel {
         self.finger = HelpingFinger.load(app.info.bundleIdentifier)
         play = PlayDirector(game: app.info.bundleIdentifier)
         catcher = PictureHunter(game: app.info.bundleIdentifier)
-        play.speedChanged = { [weak self] in self?.applySpeed() }
-        play.buzz = { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
     }
 
     /// CI hook: HVM_AUTORUN=<bundle id> launches that app at startup (see LibraryView);
@@ -315,7 +313,7 @@ final class RunModel {
     func controlsClosed() {
         hasControls = false
         clips.letGo()
-        if !activity.userPaused, !opensNumbers { moment = nil }
+        if !activity.userPaused, !opensNumbers, !opensPage { moment = nil }
     }
     /// The game went on after a pause: with the controls still open, this is the moment for the next photo.
     private func refreshMoment() {
@@ -325,7 +323,7 @@ final class RunModel {
     // MARK: Change a number
 
     let numbers = NumberHunter()
-    /// The player's rules and presents from other games.
+    /// Live tweaks for the current game.
     let play: PlayDirector
     let catcher: PictureHunter
     /// The page is open, and the game waits meanwhile.
@@ -360,14 +358,24 @@ final class RunModel {
     // MARK: Rules and pictures
 
     /// A page over the game, which waits meanwhile.
-    enum PlayPage { case rules, pictures }
+    enum PlayPage { case tweaks, pictures }
     private(set) var page: PlayPage?
     @ObservationIgnored private var pausedForPage = false
     @ObservationIgnored private var opensPage = false
 
     func open(_ next: PlayPage) {
         guard running, !closing, !changesNumbers, !opensNumbers, !opensPage, page == nil, photo == nil else { return }
-        guard next == .pictures, !activity.userPaused else { return show(next) }
+        guard !activity.userPaused else { return show(next) }
+        if next == .tweaks {
+            opensPage = true
+            moment = nil
+            takePicture(.forNumbers) { [weak self, weak game = session] in
+                guard let self, self.session === game else { return }
+                self.opensPage = false
+                if self.running, !self.closing { self.show(.tweaks) }
+            }
+            return
+        }
         // What the game draws with in the next moment is what is on the screen.
         opensPage = true
         session?.watchPictures()
@@ -383,6 +391,16 @@ final class RunModel {
         pausedForPage = !activity.userPaused
         if pausedForPage { togglePause() }
         if next == .pictures { Task { await catcher.look() } }
+        else if !play.isHunting { numbers.opened(with: uprightMoment) }
+    }
+
+    // Hand off the existing paused frame without resuming between the two tools.
+    func captureValue(_ spot: NumberSpot?) {
+        if let spot { numbers.choose(spot) }
+        pausedForNumbers = pausedForPage
+        pausedForPage = false
+        page = nil
+        changesNumbers = true
     }
     func closePage() {
         page = nil
@@ -392,6 +410,7 @@ final class RunModel {
     /// From "Change a number": the game goes on, and the engine looks what changes it.
     func hunt(_ id: Int, name: String) async -> String? {
         if let problem = await play.startHunt(of: id, name: name) { return problem }
+        numbers.startOver()
         closeNumbers()
         return nil
     }
@@ -429,7 +448,7 @@ final class RunModel {
                 try? await Task.sleep(for: .milliseconds(20))
                 let told = GuestOrientation(rawValue: session.interfaceOrientation) ?? orientation   // once: the game may turn at any time
                 guard let picture = session.newStillPicture(withOverlay: overlay, orientation: told.rawValue, longSide: longSide) else { continue }
-                if isMoment, hasControls || opensNumbers { moment = (Still(image: picture), told) }
+                if isMoment, hasControls || opensNumbers || opensPage { moment = (Still(image: picture), told) }
                 // A save that is being deleted would come back as a folder with only this in it.
                 guard PlayerSaves.started(save) else { break }
                 // Waited for: the page behind the game looks at the picture as soon as the game has ended.
@@ -521,7 +540,6 @@ final class RunModel {
         s.onTrophy = { [weak self] title, message, achievement in
             MainActor.assumeIsolated {
                 self?.show(TrophyNews(title: title, message: message, isAchievement: achievement))
-                if achievement { self?.play.trophy() }
             }
         }
         s.keepGoing = keepGoing
@@ -747,7 +765,7 @@ final class RunModel {
                 self.fps = presented >= self.lastPresented ? max(Int(presented - self.lastPresented), self.frameCount) : self.frameCount
                 self.lastPresented = presented
                 self.frameCount = 0
-                self.meter.add(frames: self.fps, isPlaying: self.inputEnabled && self.speed.now == 1 && self.play.effects.speed == 1 && self.keyboard == nil && self.photoPicker == nil && self.documentPicker == nil)
+                self.meter.add(frames: self.fps, isPlaying: self.inputEnabled && self.speed.now == 1 && self.keyboard == nil && self.photoPicker == nil && self.documentPicker == nil)
                 // On the GPU path onFrame rarely fires, so follow the guest's
                 // orientation here too (landscape games rotate at startup).
                 self.syncOrientation()
@@ -1344,8 +1362,6 @@ struct RunView: View {
                                    focus: focusPoint) { phase, point, finger in
                         model.touch(phase, at: point, finger: finger)
                     }
-                    .modifier(EffectPose(play: model.play, area: area.size))
-                    LightsOut(play: model.play)
                     if editingControllerTargets {
                         VirtualControllerTargetEditorOverlay(
                             layout: $model.controllerLayout,
@@ -1443,7 +1459,6 @@ struct RunView: View {
             }
         }
         .animation(.easeOut(duration: 0.3), value: model.trophies.first?.id)
-        .overlay(alignment: .top) { PlayBanner(play: model.play).padding(.top, model.trophies.isEmpty ? 20 : 90).padding(.horizontal, 20) }
         .overlay(alignment: .topTrailing) {
             if showsControls {
                 floatingHUDPill
@@ -1457,7 +1472,10 @@ struct RunView: View {
             if let photo = model.photo { PhotoPage(app: app, game: photo) { model.closePhoto() } }
             if model.changesNumbers { NumberPage(hunter: model.numbers, close: { model.closeNumbers() }) { await model.hunt($0, name: $1) } }
             switch model.page {
-            case .rules: NavigationStack { RulesPage(game: app.info.bundleIdentifier, director: model.play) { model.closePage() } }
+            case .tweaks: NavigationStack {
+                LiveTweaksPage(director: model.play, numbers: model.numbers,
+                               capture: model.captureValue, close: model.closePage)
+            }
             case .pictures: CatchPage(hunter: model.catcher) { model.closePage() }
             case nil: EmptyView()
             }
@@ -1561,8 +1579,8 @@ struct RunView: View {
                     }
                 }
                 if model.play.isHunting {
-                    FloatingTool("My rules", value: "Looking at what changes the number", tool: "rules", usual: NumberHunt.usualPlace,
-                                 bundleID: app.info.bundleIdentifier, screen: geo.size, button: $numberButton, opens: { model.open(.rules) }) {
+                    FloatingTool("Game tweaks", value: "Looking at what changes the number", tool: "rules", usual: NumberHunt.usualPlace,
+                                 bundleID: app.info.bundleIdentifier, screen: geo.size, button: $numberButton, opens: { model.open(.tweaks) }) {
                         Image(systemName: "scope").font(.title3)
                     }
                 } else if model.numbers.hunt.isUnderway {
@@ -1651,10 +1669,10 @@ struct RunView: View {
                 Button {
                     hudExpanded = false
                     overlay.minimize()
-                    model.open(.rules)
-                } label: { Label("My rules", systemImage: "scope") }
+                    model.open(.tweaks)
+                } label: { Label("Game tweaks", systemImage: "scope") }
                 .glassButton(isWide: true)
-                .accessibilityIdentifier("player-rules")
+                .accessibilityIdentifier("player-tweaks")
             }
             .disabled(!model.running || model.closing)
 

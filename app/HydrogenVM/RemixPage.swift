@@ -29,6 +29,20 @@ struct RemixPage: View {
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     looks
                 }
+                GlossSection {
+                    Picker("Matching", selection: $chosen.focused) {
+                        Text("Random").tag(false)
+                        Text("Focused").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("remix-matching")
+                    .disabled(progress != nil)
+                    .onChange(of: chosen.focused) { _, _ in
+                        chosen = chosen.fitting(model.museum)
+                    }
+                } header: { Text("Matching") } footer: {
+                    Text(chosen.focused ? "Match by name and type. Characters swap with characters, music with music. Unsupported formats and unrecognized pictures stay in place." : "Shuffle by shape and duration.")
+                }
                 mixing
                 if chosen.isMixed, !others.isEmpty { sources }
                 make
@@ -74,8 +88,8 @@ struct RemixPage: View {
     }
 
     /// Others can give what this game has nothing like.
-    private var mixesPictures: Bool { model.museum?.canMixPictures == true || (model.museum?.hasPictures == true && !others.isEmpty) }
-    private var mixesSounds: Bool { model.museum?.canMixSounds == true || (model.museum?.hasSounds == true && !others.isEmpty) }
+    private var mixesPictures: Bool { model.museum?.canMixPictures(focused: chosen.focused) == true || (model.museum?.hasPictures == true && !others.isEmpty) }
+    private var mixesSounds: Bool { model.museum?.canMixSounds(focused: chosen.focused) == true || (model.museum?.hasSounds == true && !others.isEmpty) }
 
     @ViewBuilder private var mixing: some View {
         if mixesPictures || mixesSounds {
@@ -85,7 +99,7 @@ struct RemixPage: View {
             } header: {
                 Text("Mix up")
             } footer: {
-                Text("Pictures of about the same size and shape change places, and so do sounds that are about as long. Letters stay, so that you can still read them, and so does whatever is like nothing else.")
+                Text(chosen.focused ? "Only compatible matches are swapped. Supported sound and picture formats are converted automatically." : "Pictures of about the same size and shape change places, and so do sounds that are about as long. Letters stay, so that you can still read them, and so does whatever is like nothing else.")
             }
             .disabled(progress != nil)
             .listRowBackground(Gloss.card)

@@ -356,32 +356,22 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
     }
 
-    /// The player's own rules, and what one game gives another, before any number was caught. That takes two games that run, so
-    /// it comes before `testDeletingAGameAsksFirst`.
-    func testConnectedWorldsAndRules() {
+    func testCapturedTexturesAndFocusedRemix() {
         openGame("Sky Racer")
-        openRow("game-rules")
-        let add = app.buttons["rules-add-happening"]
-        XCTAssertTrue(add.waitForExistence(timeout: 5))
-        shot("My rules, on the game's page")
-        bring(add)
-        add.tap()
-        let use = app.buttons["happening-save"]
-        XCTAssertTrue(use.waitForExistence(timeout: 5))
-        shot("When this, then that, on the game's page")
-        use.tap()
-        XCTAssertTrue(app.switches["rules-happening"].waitForExistence(timeout: 5))
-        back()
-        openRow("game-worlds")
-        let link = app.buttons["worlds-add"]
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
-        link.tap()
-        let done = app.buttons["world-save"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        shot("Worlds that connect")
-        done.tap()
-        XCTAssertTrue(app.switches["worlds-link"].waitForExistence(timeout: 5))
-        shot("Worlds that connect, one link")
+        openRow("game-museum")
+        let gallery = app.buttons["museum-captured"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
+        gallery.tap()
+        XCTAssertTrue(app.navigationBars["Captured textures"].waitForExistence(timeout: 5))
+        app.buttons["catch-close"].tap()
+        let remix = app.buttons["museum-remix"]
+        XCTAssertTrue(remix.waitForExistence(timeout: 10))
+        remix.tap()
+        let focused = app.buttons["Focused"]
+        bring(focused)
+        focused.tap()
+        XCTAssertTrue(focused.isSelected)
+        shot("Focused remix")
     }
 
     func testRemix() {

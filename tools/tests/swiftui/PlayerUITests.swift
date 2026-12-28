@@ -264,14 +264,20 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(button.waitForNonExistence(timeout: 5), "No search is under way.")
     }
 
-    /// The rule hunter finds what takes the coins, a rule of the player's answers with slow motion, and a
-    /// picture of the running game changes.
+    /// Capture a changing coin count, save a tweak and keep textures in the museum.
     @MainActor
-    func testRulesAndCaughtPictures() {
+    func testLiveTweaksAndCaughtPictures() {
         let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
         let game = app.otherElements["player-viewport"], state = app.staticTexts["probe-lifecycle"], title = app.staticTexts["number-title"]
         func spend() { game.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap() }
-        openNumbers(in: app)
+        app.buttons["player-controls"].tap()
+        let live = app.buttons["player-tweaks"]
+        XCTAssertTrue(live.waitForExistence(timeout: 5))
+        live.tap()
+        let capture = app.buttons["tweaks-capture"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 8))
+        capture.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
         type("350", in: app)
         app.buttons["number-go"].tap()
         app.buttons["number-play"].tap()
@@ -291,32 +297,24 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(hunter.waitForExistence(timeout: 5))
         spend()
         wait(app.staticTexts["probe-coins"], label: "290")
-        keepPicture(of: app, "Rule hunter, 1: back in the game")
+        keepPicture(of: app, "Game tweaks, 1: back in the game")
         hunter.tap()
         let clue = app.buttons["rules-clue-0"]
         XCTAssertTrue(clue.waitForExistence(timeout: 5))
         wait(state, label: "paused")
-        keepPicture(of: app, "Rule hunter, 2: what changes it")
+        keepPicture(of: app, "Game tweaks, 2: what changes it")
         clue.tap()
         XCTAssertTrue(app.buttons["rule-save"].waitForExistence(timeout: 5))
-        keepPicture(of: app, "Rule hunter, 3: what it should do")
+        keepPicture(of: app, "Game tweaks, 3: what it should do")
         app.buttons["rule-save"].tap()
         let made = app.switches["rules-rule-1"]
         XCTAssertTrue(made.waitForExistence(timeout: 5))
 
-        // When it goes down: slow motion. That is what the page suggests.
-        let add = app.buttons["rules-add-happening"]
-        for _ in 0..<4 where !add.isHittable { app.swipeUp() }
-        add.tap()
-        XCTAssertTrue(app.buttons["happening-save"].waitForExistence(timeout: 5))
-        keepPicture(of: app, "When this, then that")
-        app.buttons["happening-save"].tap()
-        XCTAssertTrue(app.switches["rules-happening"].waitForExistence(timeout: 5))
-        keepPicture(of: app, "My rules")
+        keepPicture(of: app, "Captured behavior")
         app.buttons["rules-close"].tap()
         wait(state, label: "active")
         spend()
-        wait(app.staticTexts["probe-speeds"], until: "label CONTAINS %@", "0.5")
+        wait(app.staticTexts["probe-coins"], label: "260")
 
         app.buttons["player-controls"].tap()
         // Pictures.
@@ -327,6 +325,8 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(caught.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(caught.count, 6)
         keepPicture(of: app, "Catch pictures")
+        app.buttons["catch-keep"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'kept in the museum'")).firstMatch.waitForExistence(timeout: 10))
         caught.firstMatch.tap()
         let other = app.buttons["caught-other"]
         XCTAssertTrue(other.waitForExistence(timeout: 5))

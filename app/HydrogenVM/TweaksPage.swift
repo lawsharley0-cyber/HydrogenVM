@@ -133,8 +133,8 @@ struct TweaksPage: View {
 
     private var nothing: some View {
         GlossSection {
-            Text("No rules were found").font(.old(17, .bold)).foregroundStyle(Gloss.ink)
-            Text("\(model.app.title) keeps its numbers inside its program, or packed in a way that the app can't read yet. While you play, \u{201C}Change a number\u{201D} in the game's controls may still get you there.").font(.old(15)).foregroundStyle(Gloss.inkSoft)
+            Text("No editable files found").font(.old(17, .bold)).foregroundStyle(Gloss.ink)
+            Text("\(model.app.title) keeps its numbers inside its program, or packed in a way that the app can't read yet. Open Game tweaks in the controls while playing to capture a changing number instead.").font(.old(15)).foregroundStyle(Gloss.inkSoft)
         }
         .listRowBackground(Gloss.card)
     }
