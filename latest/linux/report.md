@@ -1,29 +1,29 @@
 # HydrogenVM report — 9f28936
 
-2026-12-28T03:44:02+00:00 · Intel(R) Xeon(R) 6975P-C (x86_64, Linux 7.0.0-1018-aws)
+2026-12-28T20:15:43+00:00 · AMD EPYC 9V45 96-Core Processor (x86_64, Linux 7.0.0-1020-azure)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 335.2s |
-| tools | 1 | 0 | 0 | 5.3s |
-| cpu | 15 | 0 | 0 | 0.4s |
+| build | 1 | 0 | 0 | 374.9s |
+| tools | 1 | 0 | 0 | 6.2s |
+| cpu | 15 | 0 | 0 | 0.6s |
 | ios | 6 | 0 | 0 | 2.2s |
-| bench | 5 | 0 | 0 | 18.7s |
+| bench | 5 | 0 | 0 | 17.0s |
 
 ## Speed
 
-CoreMark **2799.6** iterations/s (936.3 guest MIPS)
+CoreMark **3094.1** iterations/s (1033.2 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **194.4%** | 1166 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **145.8%** | 1166 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **116.6%** | 933 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **61.5%** | 800 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **214.9%** | 1289 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **161.1%** | 1289 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **128.9%** | 1031 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **68.0%** | 884 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 647 MIPS, ctests_arm 681 MIPS, ftests_vfp_thumb_softfp 732 MIPS, ftests_neon_thumb 724 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 814 MIPS, ctests_arm 924 MIPS, ftests_vfp_thumb_softfp 821 MIPS, ftests_neon_thumb 770 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
@@ -32,13 +32,13 @@ Raw interpreter speed (CPU test programs): ctests_thumb 647 MIPS, ctests_arm 681
 | BinPlist | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | ObjCTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | FoundationTest | 0.66s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.03s | 61 | 0.22 ms | 4.09 ms | 0 |
+| UIKitTest | 1.03s | 61 | 0.23 ms | 4.15 ms | 0 |
 
 ## Problems (48)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 61.5% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 68.0% of iPhone 5 single-core speed (goal: 100%)
 
 ### Warnings (47)
 
