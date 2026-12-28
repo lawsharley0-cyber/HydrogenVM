@@ -18,8 +18,15 @@ final class LibraryUITests: XCTestCase {
 
     func testHomePages() {
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
+        let dock = app.buttons["dock-import"]
+        XCTAssertTrue(dock.isHittable)
+        XCTAssertTrue(app.buttons["dock-settings"].isHittable)
+        XCTAssertFalse(app.tabBars.firstMatch.exists && app.tabBars.firstMatch.isHittable)
+        let position = dock.frame
+        shot("Ocean home screen")
         app.swipeLeft()
         XCTAssertTrue(app.buttons["Page 2 of 2"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertEqual(dock.frame, position)
         shot("Second home page")
         openGame("Zone 19")
         back()
@@ -585,7 +592,8 @@ final class LibraryUITests: XCTestCase {
     }
 
     func testSettingsHoldsEverythingForAllGames() {
-        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.buttons["dock-settings"].waitForExistence(timeout: 15))
+        app.buttons["dock-settings"].tap()
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.switches["Retry crashed games in Safe Mode"].exists)
         shot("Settings")
@@ -613,13 +621,13 @@ final class LibraryUITests: XCTestCase {
 
     func testTheWallpaperChanges() {
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
-        app.tabBars.buttons["Settings"].tap()
+        app.buttons["dock-settings"].tap()
         let row = app.buttons["settings-wallpaper"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
         let rain = app.buttons["wallpaper-rain"]
         XCTAssertTrue(rain.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["wallpaper-linen"].isSelected)
+        XCTAssertTrue(app.buttons["wallpaper-ocean"].isSelected)
         rain.tap()
         XCTAssertTrue(rain.wait(for: \.isSelected, toEqual: true, timeout: 5))
         shot("Wallpapers")

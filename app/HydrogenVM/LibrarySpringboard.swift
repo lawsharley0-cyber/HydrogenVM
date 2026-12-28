@@ -28,10 +28,10 @@ enum RecentlyPlayed {
 private struct IconName: View {
     let text: String
     var body: some View {
-        Text(text).font(.old(fixed: 11, .bold)).foregroundStyle(.white)
+        Text(text).font(.old(fixed: 12, .bold)).foregroundStyle(.white)
             .shadow(color: .black.opacity(0.9), radius: 1, x: 0, y: 1)
             .shadow(color: .black.opacity(0.5), radius: 3, x: 0, y: 1)
-            .lineLimit(1).truncationMode(.tail)
+            .lineLimit(1).minimumScaleFactor(0.82).truncationMode(.tail)
     }
 }
 
@@ -102,42 +102,72 @@ struct LibraryLegend: View {
     }
 }
 
-/// The glass shelf along the bottom, with the games played last standing on it. A tap plays one.
-struct RecentShelf: View {
-    let apps: [InstalledApp]
+/// A fixed dock. Before the first launch the play menu offers installed games.
+struct HomeDock: View {
+    let games: [InstalledApp]
+    let recent: [InstalledApp]
     let play: (InstalledApp) -> Void
-    private static let icon: CGFloat = 58
+    let add, diary, settings: () -> Void
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @ScaledMetric private var standardSize: CGFloat = 64
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 0) {
-            ForEach(apps) { app in
-                Button { play(app) } label: { standing(app) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Play \(app.title)")
-                    .frame(maxWidth: .infinity)
+        HStack(spacing: 0) {
+            Button(action: add) { tile("Import", "plus", .green, Color(red: 0.04, green: 0.56, blue: 0.06)) }
+                .accessibilityIdentifier("dock-import")
+            Button(action: diary) { tile("Play Diary", "book.fill", .cyan, .blue) }
+                .accessibilityIdentifier("library-diary")
+            Menu {
+                ForEach(recent.isEmpty ? games : recent) { game in
+                    Button(game.title) { play(game) }
+                }
+            } label: {
+                tile(recent.isEmpty ? "Play" : "Recent", "play.fill", .orange, .red)
             }
+            .disabled(games.isEmpty && recent.isEmpty)
+            .accessibilityIdentifier("dock-play")
+            Button(action: settings) { tile("Settings", "gearshape.fill", Color(white: 0.72), Color(white: 0.21)) }
+                .accessibilityIdentifier("dock-settings")
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 7)
-        .background(alignment: .bottom) { GlassShelf().frame(height: 50) }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .padding(.bottom, 5)
+        .background(alignment: .bottom) { GlassShelf().frame(height: verticalSize == .compact ? 36 : 49) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Recently played")
     }
 
-    /// The icon with its mirror image in the glass, and its name over that.
-    private func standing(_ app: InstalledApp) -> some View {
-        let icon = GlossIcon(path: app.info.iconPath, title: app.title, size: Self.icon)
+    private func tile(_ title: String, _ symbol: String, _ top: Color, _ bottom: Color) -> some View {
+        let size: CGFloat = verticalSize == .compact ? 40 : min(68, standardSize)
+        let shape = RoundedRectangle(cornerRadius: size * 0.21, style: .continuous)
+        let icon = shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+            .overlay {
+                Image(systemName: symbol).font(.system(size: size * 0.58, weight: .bold))
+                    .foregroundStyle(.white).shadow(color: .black.opacity(0.45), radius: 1, y: 2)
+            }
+            .overlay {
+                Ellipse().fill(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.1)],
+                                              startPoint: .center, endPoint: .bottom))
+                    .frame(width: size * 1.8, height: size * 1.5).offset(y: -size * 0.76)
+            }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.45), lineWidth: 0.8) }
+            .frame(width: size, height: size)
         return VStack(spacing: 4) {
-            icon
-            IconName(text: app.title).frame(maxWidth: Self.icon + 22)
-                .background(alignment: .top) {
-                    icon.scaleEffect(y: -1).frame(height: Self.icon)
-                        .mask(alignment: .top) { LinearGradient(colors: [.black.opacity(0.38), .clear], startPoint: .top, endPoint: .bottom).frame(height: 19) }
-                        .frame(height: 0, alignment: .top)
-                        .offset(y: -3)
+            icon.shadow(color: .black.opacity(0.65), radius: 2, y: 2)
+                .overlay(alignment: .bottom) {
+                    icon.scaleEffect(y: -1)
+                        .mask(LinearGradient(colors: [.white.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 24).frame(maxHeight: .infinity, alignment: .top))
+                        .offset(y: size + 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
+            IconName(text: title)
         }
+        .frame(maxWidth: .infinity)
         .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
     }
 }
 
@@ -157,7 +187,7 @@ private struct GlassShelf: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Pane().fill(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.42)], startPoint: .top, endPoint: .bottom))
+            Pane().fill(LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0.49), .white.opacity(0.31)], startPoint: .top, endPoint: .bottom))
                 .overlay { Pane().stroke(.white.opacity(0.35), lineWidth: 0.5) }
             Rectangle().fill(LinearGradient(colors: [.white.opacity(0.85), .white.opacity(0.35)], startPoint: .top, endPoint: .bottom)).frame(height: 3)
         }

@@ -38,6 +38,10 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
 /// The installed games: tap one for its page, hold it for a menu, or start one from the shelf of
 /// recently played games. The settings for all games are in the Settings tab.
 struct LibraryView: View {
+    let openSettings: () -> Void
+    @State private var searching = false
+    private var onHome: Bool { layout == "icons" && path.isEmpty && !store.apps.isEmpty }
+
     @State private var store = LibraryStore.shared
     /// A `hydrogenvm://run/<id>` link (Home Screen icon) waiting to be opened.
     @State private var router = LaunchRouter.shared
@@ -55,7 +59,7 @@ struct LibraryView: View {
     @AppStorage(WhatsNew.seenKey) private var whatsNewSeen = ""
     @State private var showingWhatsNew = false
     @State private var dates = SaveDates()
-    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.linen.rawValue
+    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.ocean.rawValue
 
     // One property per part: a single long body is too much for the Swift type checker.
     var body: some View {
@@ -64,6 +68,7 @@ struct LibraryView: View {
                 .backName()
                 .navigationTitle("HydrogenVM")
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar(onHome ? .hidden : .automatic, for: .navigationBar, .tabBar)
                 .navigationDestination(for: LibraryRoute.self, destination: destination)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -137,9 +142,8 @@ struct LibraryView: View {
             emptyLibrary
         } else {
             Group {
-                if layout == "icons" { iconGrid } else { gameList }
+                if layout == "icons" { iconGrid } else { gameList.glossSearch($query, "Find a game") }
             }
-            .glossSearch($query, "Find a game")
             .autocorrectionDisabled()
             .refreshable { store.refresh() }
         }
@@ -293,9 +297,13 @@ struct LibraryView: View {
     private var iconGrid: some View {
         let apps = shownApps
         let pages = HomePages.split(apps)
-        let recent = RecentlyPlayed.apps(recentRaw, from: apps)
+        let playable = store.apps.filter { $0.info.runnable }
+        let recent = RecentlyPlayed.apps(recentRaw, from: playable)
         return VStack(spacing: 0) {
             importBanner
+            if searching {
+                GlossSearchBar(text: $query, prompt: "Find a game")
+            }
             filterPicker.padding(.horizontal, 12)
             if pages.isEmpty {
                 Color.clear.overlay { noMatch.environment(\.colorScheme, .dark) }
@@ -306,26 +314,34 @@ struct LibraryView: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                if pages.count > 1 {
-                    HStack(spacing: 0) {
-                        ForEach(pages.indices, id: \.self) { index in
-                            if abs(index - homePage) <= 4 {
-                                Button {
-                                    withAnimation(reduceMotion ? nil : .easeInOut) { homePage = index }
-                                } label: {
-                                    Circle().fill(.white.opacity(homePage == index ? 1 : 0.45))
-                                        .frame(width: 7, height: 7).frame(width: 26, height: 26)
-                                        .contentShape(.rect)
-                                }
-                                .accessibilityLabel("Page \(index + 1) of \(pages.count)")
-                                .accessibilityAddTraits(homePage == index ? .isSelected : [])
-                            }
+            }
+            HStack(spacing: 0) {
+                Button {
+                    searching.toggle()
+                    if !searching { query = "" }
+                } label: {
+                    Image(systemName: searching ? "xmark.circle.fill" : "magnifyingglass")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 34, height: 38).contentShape(.rect)
+                }
+                .accessibilityLabel(searching ? "Close search" : "Find a game")
+                ForEach(pages.indices, id: \.self) { index in
+                    if abs(index - homePage) <= 4 {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut) { homePage = index }
+                        } label: {
+                            Circle().fill(.white.opacity(homePage == index ? 1 : 0.45))
+                                .frame(width: 7, height: 7).frame(width: 20, height: 38)
+                                .contentShape(.rect)
                         }
+                        .accessibilityLabel("Page \(index + 1) of \(pages.count)")
+                        .accessibilityAddTraits(homePage == index ? .isSelected : [])
                     }
                 }
-                if apps.contains(where: { !$0.info.runnable }) { LibraryLegend() }
-                if !recent.isEmpty && query.isEmpty { RecentShelf(apps: recent, play: play) }
             }
+            if apps.contains(where: { !$0.info.runnable }) { LibraryLegend().padding(.bottom, 5) }
+            HomeDock(games: playable, recent: recent, play: play, add: { pickingFile = true },
+                     diary: { path.append(LibraryRoute.diary) }, settings: openSettings)
         }
         .onChange(of: pages.count) { _, count in homePage = HomePages.valid(homePage, count: count) }
         .onChange(of: query) { homePage = 0 }
@@ -336,14 +352,14 @@ struct LibraryView: View {
     private func homeGrid(_ games: ArraySlice<InstalledApp>) -> some View {
         GeometryReader { geometry in
             let height = max(62, (geometry.size.height - 20) / CGFloat(HomePages.rows))
-            let size = min(60, height - 26, geometry.size.width / 4 - 24)
+            let size = max(36, min(72, height - 27, geometry.size.width * 0.18))
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: HomePages.columns), spacing: 0) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: HomePages.columns), spacing: 0) {
                     ForEach(games) { app in
                         row(app, tile: true, size: size).frame(height: height)
                     }
                 }
-                .padding(10)
+                .padding(.horizontal, 6).padding(.vertical, 10)
             }
             .scrollBounceBehavior(.always)
         }
