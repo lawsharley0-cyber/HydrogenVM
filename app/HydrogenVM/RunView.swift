@@ -319,7 +319,7 @@ final class RunModel {
     // MARK: Change a number
 
     let numbers = NumberHunter()
-    /// Chaos mode, the player's rules, and presents from other games.
+    /// The player's rules and presents from other games.
     let play: PlayDirector
     let catcher: PictureHunter
     /// The page is open, and the game waits meanwhile.
@@ -1649,18 +1649,6 @@ struct RunView: View {
                 .accessibilityIdentifier("player-rules")
             }
             .disabled(!model.running || model.closing)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: Binding { model.play.isChaos } set: { model.play.setChaos(on: $0) }) { Text("Chaos mode").font(.old(13, .bold)) }
-                    .accessibilityIdentifier("player-chaos")
-                if model.play.isChaos {
-                    Picker("Something else every", selection: Binding { model.play.chaosEvery } set: { model.play.setChaos(every: $0) }) {
-                        ForEach(ChaosMode.choices, id: \.self) { Text("\($0) s").accessibilityLabel("\($0) seconds").tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                note("Something else every few seconds: upside down, slow motion, giant pixels, squeaky voices\u{2026}")
-            }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Speed").font(.old(13, .bold))

@@ -129,7 +129,7 @@ struct HelpingFingerSpot: View {
     }
 }
 
-// MARK: Chaos mode and the player's own rules
+// MARK: The player's own rules
 
 /// Upside down, shaking, tiny. The view that takes the touches is turned with the picture, so everything is where it is seen.
 /// Always the same views: another one would need another picture of the game.

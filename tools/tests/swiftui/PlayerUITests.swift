@@ -264,10 +264,10 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(button.waitForNonExistence(timeout: 5), "No search is under way.")
     }
 
-    /// The rule hunter finds what takes the coins, a rule of the player's answers with slow motion, chaos mode surprises, and a
+    /// The rule hunter finds what takes the coins, a rule of the player's answers with slow motion, and a
     /// picture of the running game changes.
     @MainActor
-    func testRulesChaosAndCaughtPictures() {
+    func testRulesAndCaughtPictures() {
         let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
         let game = app.otherElements["player-viewport"], state = app.staticTexts["probe-lifecycle"], title = app.staticTexts["number-title"]
         func spend() { game.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap() }
@@ -318,16 +318,7 @@ final class PlayerUITests: XCTestCase {
         spend()
         wait(app.staticTexts["probe-speeds"], until: "label CONTAINS %@", "0.5")
 
-        // Chaos.
         app.buttons["player-controls"].tap()
-        let chaos = app.switches["player-chaos"]
-        for _ in 0..<4 where !chaos.isHittable { app.swipeUp() }
-        chaos.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()   // the switch itself, not the words before it
-        XCTAssertTrue(chaos.comesTo("1"))
-        // The first comes after three seconds. Its name stays for two, which a busy machine can miss, so there is time for the next one.
-        XCTAssertTrue(app.descendants(matching: .any)["player-banner"].waitForExistence(timeout: 45), "Something happens after a while.")
-        keepPicture(of: app, "Chaos mode")
-
         // Pictures.
         let pictures = app.buttons["player-catch"]
         for _ in 0..<4 where !pictures.isHittable { app.swipeDown() }

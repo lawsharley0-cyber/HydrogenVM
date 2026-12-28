@@ -400,7 +400,7 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 /// The files in the folder changed.
 - (void)reloadPictures:(void (^)(NSInteger changed))then NS_SWIFT_NAME(reloadPictures(then:));
 
-/// What chaos mode and the player's own rules do for a while: see runtime/gl/ScreenEffect.hpp and audio/SoundEffect.hpp for
+/// What the player's own rules do for a while: see runtime/gl/ScreenEffect.hpp and audio/SoundEffect.hpp for
 /// the names. nil: the game as it is.
 @property (nonatomic, copy, nullable) NSString *screenEffect;
 @property (nonatomic, copy, nullable) NSString *soundEffect;

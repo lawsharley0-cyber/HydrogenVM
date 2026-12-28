@@ -20,7 +20,6 @@ struct WhatsNew: Identifiable, Equatable {
         ]),
         WhatsNew(id: "2026-12-31", date: "Christmas 2026, part seven", items: [
             Item(icon: "photo.on.rectangle.angled", title: "Catch pictures", text: "Play until you see something you want to change, open the controls and tap \u{201C}Catch pictures\u{201D}. Everything the game has drawn is there: tap one, and put in a photo or another picture of the game. It works in games that the museum can\u{2019}t open, too."),
-            Item(icon: "dice", title: "Chaos mode", text: "Something else every 30 seconds: upside down, giant pixels, slow motion, squeaky voices, lights out. In almost any game. It is in the controls while you play."),
             Item(icon: "keyboard", title: "Remix codes", text: "Ten letters say how your remix was made. A friend with the same version of the game types them in, and plays the very same one."),
             Item(icon: "scope", title: "Rule hunter", text: "Got a number with \u{201C}Change a number\u{201D}? Tap \u{201C}Change its rule\u{201D} and play on. The app finds what takes it away or adds to it: half the damage, five times the coins, or none at all. It stays that way next time."),
             Item(icon: "arrow.triangle.branch", title: "When this, then that", text: "When my health drops below 20: slow motion, and my own scream. Put it together from blocks, under \u{201C}My rules\u{201D}."),
