@@ -35,6 +35,7 @@ constexpr uint32_t kArm[] = {
     0xE5902000, 0xE1520001, 0xC0422001, 0xC5802000,   // 0x80 cond:  ldr r2,[r0]; cmp r2,r1; subgt r2,r2,r1; strgt r2,[r0]
     0xE12FFF1E, 0xE1A00000, 0xE1A00000, 0xE1A00000,   //             bx lr
     0xE4902000, 0xE0422001, 0xE5202000, 0xE12FFF1E,   // 0xA0 (writeback forms are checked by storeForm alone)
+    0xE5902000, 0xE0422001, 0xE4802004, 0xE12FFF1E,   // 0xB0 step:  ldr r2,[r0]; sub r2,r2,r1; str r2,[r0],#4; bx lr
 };
 constexpr uint32_t kThumb = 0x200;
 constexpr uint16_t kThumbCode[] = {
@@ -61,6 +62,7 @@ struct Game {
         mine = p.heap().allocZeroed(64);
         enemy = p.heap().allocZeroed(64);
         label = p.heap().allocZeroed(64);
+        p.perf().notePresented();   // it is on the screen
         if (!rules.empty()) set(std::move(rules));
     }
     ~Game() { std::error_code ec; fs::remove_all(home, ec); }
@@ -286,6 +288,47 @@ void copies(const Check& check) {
     check(load.get<int32_t>(load.mine) == 1440, "rules: a saved number that is loaded isn't doubled");
     load.call(0x10, load.mine, 5);
     check(load.get<int32_t>(load.mine) == 1450, "rules: and what is earned is");
+
+    Game few("few");
+    few.p.perf().framesPresented = 0;
+    few.set({coins});
+    few.call(0x10, few.mine, 3);
+    check(few.get<int32_t>(few.mine) == 3, "rules: nor is a small one, which a game loads before it shows anything");
+    few.p.perf().framesPresented = 1;
+    few.call(0x10, few.mine, 3);
+    check(few.get<int32_t>(few.mine) == 9, "rules: from then on the rule counts");
+
+    // Everything after a present, before anybody asks.
+    few.p.rules().events();
+    few.p.rules().give(1, 50);
+    for (int i = 0; i < 400; ++i) few.call(0x10, few.mine, 1);
+    const auto events = few.p.rules().events();
+    check(events.size() <= NumberRules::kMostEvents && std::ranges::count_if(events, [](const auto& e) { return e.gift; }) == 1, "rules: that a present has arrived isn't lost among many changes");
+
+    // Half of one: there is no 99.5 in a whole number.
+    NumberRule half = coins;
+    half.does = Does::Times; half.amount = 0.5; half.way = 0;
+    few.set({half});
+    few.put<int32_t>(few.mine, 99);
+    few.p.rules().events();
+    few.call(0x10, few.mine, 1);
+    const auto last = few.p.rules().events();
+    check(last.size() == 1 && last[0].after == few.get<int32_t>(few.mine), "rules: what is told is what the game has");
+
+    // Another thread's line ran just when the number changed.
+    Game two("two");
+    two.put<int32_t>(two.mine, 8080);
+    two.huntAt(8080);
+    two.cpu.r[0] = two.enemy;
+    two.p.rules().watchedChanged(two.cpu, kCode + 0x08, 0, 8080, 8070);
+    clues = two.clues();
+    check(clues.size() == 1 && clues[0].fits != Fits::Yes, "rules: a line that writes somewhere else gets no rule");
+    // str r2,[r0],#4 has moved its register on already.
+    two.put<int32_t>(two.mine, 8181);
+    two.huntAt(8181);
+    two.call(0xB0, two.mine, 1);
+    clues = two.clues();
+    check(clues.size() == 1 && clues[0].fits == Fits::Yes && clues[0].rule.line == 0xB8, "rules: one that steps on afterwards does");
 
     // A script engine: one line for all of a game's numbers.
     Game script("script");

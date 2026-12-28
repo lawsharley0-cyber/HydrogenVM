@@ -235,8 +235,13 @@ struct PlayRuleStore: Sendable {
         self.folder = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "HydrogenVM/PlayRules", directoryHint: .isDirectory)
     }
 
-    /// A bundle identifier is a file's name nearly always. A slash in one must not lead anywhere else.
-    private func safe(_ game: String) -> String { String(game.map { $0.isLetter || $0.isNumber || "-._".contains($0) ? $0 : "_" }.drop { $0 == "." }) }
+    /// A bundle identifier is a file's name nearly always. A slash in one must not lead anywhere else, and no two games share one.
+    private func safe(_ game: String) -> String {
+        let usual = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._".utf8), dot = UInt8(ascii: ".")
+        return game.utf8.enumerated().map { index, byte in
+            usual.contains(byte) && !(index == 0 && byte == dot) ? String(UnicodeScalar(byte)) : "%" + String(byte, radix: 16)
+        }.joined()
+    }
     private func file(_ game: String) -> URL { folder.appending(path: safe(game) + ".json") }
     private var map: URL { folder.appending(path: "worlds.map") }
     /// The player's own sounds and pictures for this game.

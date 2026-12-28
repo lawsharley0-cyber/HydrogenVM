@@ -39,6 +39,9 @@ final class PlayDirector {
     @ObservationIgnored var buzz: () -> Void = {}
     @ObservationIgnored private let store = PlayRuleStore()
     @ObservationIgnored private var worlds = WorldMap()
+    /// Presents that the game has, and that couldn't be crossed out yet: there was no room on the device.
+    @ObservationIgnored private var taken: Set<UUID> = []
+    @ObservationIgnored private var crossedOut = 0.0
     /// What waits for something: the player's own by their id, and those that reward in another game.
     private enum Name: Hashable { case happening(UUID), link(UUID) }
     @ObservationIgnored private var watch = MomentWatch<Name>()
@@ -62,7 +65,7 @@ final class PlayDirector {
     func begin(_ session: HVMSession) {
         self.session = session
         book = store.book(game)
-        worlds = store.worlds()
+        try? changeWorlds()
         chaos = ChaosMode(every: chaos.every)
         effects = RunningEffects()
         (hunt, strangers, banner, words, hasOpened, lastPass) = (.none, [], nil, [], false, nil)
@@ -97,6 +100,7 @@ final class PlayDirector {
         }
         happen(watch.pass(seconds))
         apply()
+        if !taken.isEmpty, now - crossedOut > 5 { crossedOut = now; try? changeWorlds() }
         wordsLeft -= seconds
         if wordsLeft <= 0 {
             if let (text, symbol) = words.first {
@@ -130,11 +134,10 @@ final class PlayDirector {
             case .happening(let id): for deed in book.happenings.first(where: { $0.id == id })?.then ?? [] { perform(deed) }
             case .link(let id):
                 guard let link = worlds.links.first(where: { $0.id == id }) else { continue }
-                // Another part of the app may have changed them meanwhile.
-                worlds = store.worlds()
-                worlds.send(link)
-                try? store.save(worlds)
-                show("A present is on its way to \(Self.title(link.to))", "gift.fill")
+                do {
+                    try changeWorlds { $0.send(link) }
+                    show("A present is on its way to \(Self.title(link.to))", "gift.fill")
+                } catch { show("No room on this device for a present", "exclamationmark.triangle.fill") }
             }
         }
     }
@@ -184,9 +187,17 @@ final class PlayDirector {
         show("Your present is in the game!", "gift.fill")
     }
     private func take(_ ids: Set<UUID>) {
-        worlds = store.worlds()
-        worlds.opened(ids)
-        try? store.save(worlds)
+        taken.formUnion(ids)
+        try? changeWorlds()
+    }
+    /// Another part of the app may have changed them meanwhile. What couldn't be crossed out is with the next time.
+    private func changeWorlds(_ change: (inout WorldMap) -> Void = { _ in }) throws {
+        let kept = store.worlds()
+        worlds = kept
+        worlds.opened(taken)
+        change(&worlds)
+        if worlds != kept { try store.save(worlds) }
+        taken = []
     }
     static func title(_ game: String) -> String { LibraryStore.shared.apps.first { $0.info.bundleIdentifier == game }?.title ?? "another game" }
 
@@ -205,22 +216,23 @@ final class PlayDirector {
 
     // MARK: Rules
 
-    /// Only while the game waits. `book` comes from the page.
-    func change(_ book: PlayBook) {
+    /// Only while the game waits. `book` comes from the page. Throws when it couldn't be kept: then it is only for this time, and
+    /// the next change tries again with all of it.
+    func change(_ book: PlayBook) throws {
         let isNew = book.rules != self.book.rules
         let gone = Set(self.book.rules.map(\.id)).subtracting(book.rules.map(\.id))
         self.book = book
-        try? store.save(book, game)
-        if !gone.isEmpty {
-            worlds = store.worlds()
-            for rule in gone { worlds.forget(game: game, rule: rule) }
-            try? store.save(worlds)
+        let isKept = Result {
+            try store.save(book, game)
+            if !gone.isEmpty { try changeWorlds { for rule in gone { $0.forget(game: game, rule: rule) } } }
         }
         watchAgain()
-        guard isNew, let session else { return }
-        session.setRules(book.rules.map(\.dictionary)) { [weak self] strangers in
-            MainActor.assumeIsolated { self?.strangers = Set(strangers.map(\.intValue)) }
+        if isNew, let session {
+            session.setRules(book.rules.map(\.dictionary)) { [weak self] strangers in
+                MainActor.assumeIsolated { self?.strangers = Set(strangers.map(\.intValue)) }
+            }
         }
+        try isKept.get()
     }
     /// From now on the engine looks which line of the game changes this number. nil: it does, else why not.
     func startHunt(of id: Int, name: String) async -> String? {

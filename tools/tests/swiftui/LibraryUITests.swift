@@ -329,8 +329,9 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
     }
 
-    /// The player's own rules, and what one game gives another, before any number was caught.
-    func testRulesAndWorlds() {
+    /// The player's own rules, and what one game gives another, before any number was caught. That takes two games that run, so
+    /// it comes before `testDeletingAGameAsksFirst`.
+    func testConnectedWorldsAndRules() {
         openGame("Sky Racer")
         openRow("game-rules")
         let add = app.buttons["rules-add-happening"]

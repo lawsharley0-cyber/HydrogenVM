@@ -57,6 +57,7 @@ public:
     void binds(uint32_t sharegroup, uint32_t texture);
     bool watching() const { return watching_.load(std::memory_order_relaxed); }
     void deletes(uint32_t sharegroup, uint32_t texture);
+    void forget(uint32_t sharegroup);                    // all of its textures are gone
     void framed(HostGL::HostContext* hc);   // the game showed a picture
 
 private:

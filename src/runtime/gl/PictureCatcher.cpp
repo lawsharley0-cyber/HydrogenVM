@@ -11,6 +11,8 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <sstream>
+#include <utility>
 
 namespace fs = std::filesystem;
 namespace Hydrogen::Runtime {
@@ -67,6 +69,17 @@ bool isPremultiplied(const std::vector<uint8_t>& rgba) {
     }
     return sees;
 }
+bool keep(const fs::path& to, const void* data, size_t size) {   // all of it or nothing
+    fs::path next = to;
+    next += ".new";
+    std::ofstream file(next, std::ios::binary);
+    file.write(static_cast<const char*>(data), std::streamsize(size));
+    file.close();
+    std::error_code ec;
+    if (file) { fs::rename(next, to, ec); if (!ec) return true; }
+    fs::remove(next, ec);
+    return false;
+}
 bool isKey(const std::string& name) {
     return name.size() > 17 && name[16] == '-' && std::all_of(name.begin(), name.begin() + 16, [](char c) { return std::isxdigit(uint8_t(c)); });
 }
@@ -100,9 +113,7 @@ bool PictureCatcher::uploads(HostContext* hc, uint32_t name, const Upload& up, i
         t.shown = 0;
     }
     t.context = hc->guestContext; t.name = name;
-    if (t.changing || !up.data || !up.bytes || up.width < 4 || up.height < 4) {
-        if (t.level[0] || !t.shown || !up.level) return false;
-    }
+    if (t.changing || !up.data || !up.bytes || (!up.level && (up.width < 4 || up.height < 4))) return false;
     t.level[level] = contentOf(up.data, up.bytes, up.width, up.height);
     if (up.level && t.shown) {   // the smaller sizes of a picture that isn't the game's any more
         for (const auto& [id, swap] : swaps_) if (swap->stamp == t.shown) {
@@ -153,6 +164,11 @@ void PictureCatcher::deletes(uint32_t sharegroup, uint32_t texture) {
     textures_.erase(uint64_t(sharegroup) << 32 | texture);
 }
 
+void PictureCatcher::forget(uint32_t sharegroup) {
+    std::lock_guard lk(mu_);
+    std::erase_if(textures_, [&](const auto& one) { return uint32_t(one.first >> 32) == sharegroup; });
+}
+
 // A game that draws everything with one texture never binds it anew. So what it holds is on the screen as well, and since a
 // context sees what another one put into a texture only then, that is done here.
 void PictureCatcher::framed(HostContext* hc) {
@@ -189,7 +205,14 @@ bool PictureCatcher::inOwnContext(const std::function<void(HostContext&)>& work)
     { std::lock_guard lk(mu_); for (const auto& [at, t] : textures_) ++groups[uint32_t(at >> 32)]; }
     bool any = false;
     for (const auto& [group, n] : groups) {
-        any |= HostGL::inOwnContext(p_, group, [&](HostContext& own) { own.guestSharegroup = group; work(own); });
+        any |= HostGL::inOwnContext(p_, group, [&](HostContext& own) {
+            own.guestSharegroup = group;
+            work(own);
+            if (const uint32_t program = std::exchange(own.currentProgram, 0)) {   // the game's textures keep it alive otherwise
+                own.fn.glUseProgram(0);
+                own.fn.glDeleteProgram(program);
+            }
+        });
     }
     return any;
 }
@@ -215,12 +238,13 @@ Pixels PictureCatcher::read(HostContext& own, const Texture& t, int width, int h
             gl.glShaderSource(shader, 1, &source, nullptr);
             gl.glCompileShader(shader);
             gl.glAttachShader(program, shader);
+            gl.glDeleteShader(shader);   // with the program
         }
         gl.glBindAttribLocation(program, 0, "corner");
         gl.glLinkProgram(program);
         int32_t linked = 0;
         gl.glGetProgramiv(program, 0x8B82, &linked);
-        if (!linked) return out;
+        if (!linked) { gl.glDeleteProgram(program); return out; }
         own.currentProgram = program;
         gl.glUseProgram(program);
     }
@@ -325,13 +349,14 @@ bool PictureCatcher::save(const std::string& key) {
                 for (size_t i = 0; i + 3 < image.rgba.size(); i += 4) for (size_t c = 0; c < 3; ++c) image.rgba[i + c] = uint8_t((image.rgba[i + c] * image.rgba[i + 3] + 127) / 255);
             const auto png = Graphics::encodePng(image);
             fs::create_directories(folder, ec);
-            std::ofstream(was, std::ios::binary).write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
             // A game may load only a smaller size of the picture when there is little memory: these are the same one.
-            std::ofstream about(folder / (key + ".txt"));
+            std::ostringstream about;
             about << (premultiplied ? "premultiplied" : "straight") << "\n";
             for (size_t i = 0; i < t.level.size(); ++i)
                 if (t.level[i] && (t.width >> i) >= 16 && (t.height >> i) >= 16) { char id[24]; std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(t.level[i])); about << id << "\n"; }
-            done = fs::exists(was, ec) && about.good();
+            // The picture comes last: where it is, all of it is there.
+            const std::string text = about.str();
+            done = keep(folder / (key + ".txt"), text.data(), text.size()) && keep(was, png.data(), png.size());
         });
     });
     return done;
@@ -407,6 +432,8 @@ size_t PictureCatcher::reload() {
                 const uint64_t wanted = it == swaps_.end() ? 0 : it->second->stamp;
                 if (wanted == t.shown) continue;
                 own.fn.glBindTexture(kTexture2D, t.name);
+                int32_t filter = 0;
+                if (own.fn.glGetTexParameteriv) own.fn.glGetTexParameteriv(kTexture2D, 0x2801, &filter);   // TEXTURE_MIN_FILTER
                 if (wanted) {
                     const auto picture = pictureOf(*it->second);
                     if (!picture) continue;
@@ -422,6 +449,9 @@ size_t PictureCatcher::reload() {
                     if (!picture) continue;   // with the next start then
                     put(own, t, *picture, back.premultiplied, -1);
                 }
+                // It uses smaller sizes that the game never gave: the chip made them out of the large one, and does so again.
+                const auto generate = own.fn.glGenerateMipmap ? own.fn.glGenerateMipmap : own.fn.glGenerateMipmapOES;
+                if (filter >= 0x2700 && !t.level[1] && generate) generate(kTexture2D);
                 t.shown = wanted;
                 ++changed;
             }

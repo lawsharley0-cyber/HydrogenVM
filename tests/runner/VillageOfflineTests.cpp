@@ -3,6 +3,7 @@
 #include "OfflineClient.hpp"
 #include "runtime/Abi.hpp"
 #include "runtime/Process.hpp"
+#include "runtime/offline/LocalLink.hpp"
 #include "runtime/offline/VillageOffline.hpp"
 #include "runtime/offline/VillageState.hpp"
 
@@ -12,9 +13,13 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <set>
 #include <thread>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 using namespace Hydrogen;
 using namespace Hydrogen::Runtime;
@@ -343,6 +348,21 @@ int main() {
         game.act();
         service.stop();
         check(kept().player == game.player, "all is on the disk when the service has stopped");
+    }
+    {   // A game that asks, and doesn't listen any more.
+        Process process(cfg);
+        LocalServer server(process, "test", [](LocalServer::Link& link) { link.send(1, 0, Bytes(15u << 20)); });
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        to.sin_port = htons(server.port());
+        const bool isIn = ::connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to) == 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        auto stopped = std::async(std::launch::async, [&] { server.stop(); });
+        check(isIn && stopped.wait_for(std::chrono::seconds(3)) == std::future_status::ready, "a game that has stopped listening doesn't keep the service from ending");
+        ::close(fd);
+        stopped.get();
     }
     {   // The next day.
         auto v = kept();

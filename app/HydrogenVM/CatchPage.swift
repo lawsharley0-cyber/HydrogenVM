@@ -26,6 +26,9 @@ final class PictureHunter {
 
     private func mine(_ key: String) -> URL { folder.appending(path: key + ".png") }
     private func own(_ key: String) -> URL { folder.appending(path: key + "-was.png") }
+    /// Beside a picture that "Mix them all up" put in. Without it, what is in the place is the player's own choice.
+    private func mix(_ key: String) -> URL { folder.appending(path: key + ".mixed") }
+    private func isThere(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) }
     var hasSwaps: Bool { pictures.contains(where: \.swapped) }
 
     func look() async {
@@ -40,7 +43,7 @@ final class PictureHunter {
     }
     private func save(_ key: String) async -> Bool {
         guard let session else { return false }
-        if FileManager.default.fileExists(atPath: own(key).path(percentEncoded: false)) { return true }
+        if isThere(own(key)) { return true }
         return await withCheckedContinuation { go in session.savePicture(key) { go.resume(returning: $0) } }
     }
     private func reload() async {
@@ -55,6 +58,7 @@ final class PictureHunter {
         isBusy = true
         defer { isBusy = false }
         guard await save(one.id) else { problem = "The game doesn\u{2019}t have this picture any more."; return }
+        try? FileManager.default.removeItem(at: mix(one.id))
         do { try data.write(to: mine(one.id), options: .atomic) } catch { problem = error.localizedDescription; return }
         await reload()
     }
@@ -70,18 +74,21 @@ final class PictureHunter {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
-        for one in some { try? FileManager.default.removeItem(at: mine(one.id)) }
+        for one in some { for file in [mine(one.id), mix(one.id)] { try? FileManager.default.removeItem(at: file) } }
         await reload()
     }
-    /// All pictures of about the same shape and size change places. Not the smallest: many of those are lights and letters.
+    /// All pictures of about the same shape and size change places. Not the smallest: many of those are lights and letters. And
+    /// not those that the player chose one for: that photo is kept nowhere else.
     func mixAll() async {
         guard !isBusy else { return }
         isBusy = true
         stops = false
         progress = 0
-        let pairs = Self.mixed(pictures.map { ($0.id, $0.width, $0.height) })
+        let pairs = Self.mixed(pictures.filter { !isThere(mine($0.id)) || isThere(mix($0.id)) }.map { ($0.id, $0.width, $0.height) })
         for (index, pair) in pairs.enumerated() where !stops {
-            if await save(pair.0), await save(pair.1), let data = try? Data(contentsOf: own(pair.1)) { try? data.write(to: mine(pair.0), options: .atomic) }
+            if await save(pair.0), await save(pair.1), let data = try? Data(contentsOf: own(pair.1)), (try? Data().write(to: mix(pair.0))) != nil {
+                try? data.write(to: mine(pair.0), options: .atomic)
+            }
             progress = Double(index + 1) / Double(max(pairs.count, 1))
         }
         progress = nil

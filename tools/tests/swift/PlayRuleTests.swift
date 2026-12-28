@@ -150,6 +150,8 @@ import Foundation
         try store.save(book, "../../evil/game")
         check(store.book("com.a.game") == book && store.book("../../evil/game") == book && store.book("com.b.game").isEmpty, "kept for each game")
         check((try FileManager.default.contentsOfDirectory(atPath: folder.path)).count == 2, "and never outside of the folder")
+        let names = ["com.a.game+demo", "com.a.game_demo", "com.a.game%2bdemo", ".com.a", "com.a", "com.\u{e9}", "com.e\u{301}"].map { store.things($0).lastPathComponent }
+        check(Set(names).count == names.count && names.allSatisfy { !$0.contains("/") && !$0.hasPrefix(".") && $0.utf8.allSatisfy { $0 < 128 } }, "and no two games share their rules")
         var map = WorldMap()
         map.links = [WorldLink(from: "com.a.game", when: .trophy, to: "x", reward: .effect(.small, seconds: 5))]
         try store.save(map)

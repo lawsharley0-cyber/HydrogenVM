@@ -48,7 +48,7 @@ public:
     // The next time that this rule's line stores a number, it gets this much more. From any thread.
     void give(int rule, double amount);
     struct Event { int rule = 0; double before = 0, after = 0; bool gift = false; };
-    std::vector<Event> events();    // since the last call, from any thread. No more than kMostEvents: the oldest go
+    std::vector<Event> events();    // since the last call, from any thread. No more than kMostEvents: the oldest go, but for gifts
     struct Use { int rule = 0; uint32_t times = 0; size_t places = 0; };
     std::vector<Use> uses();        // how often a rule acted, and on how many numbers: enemies may share a line with the player
     static constexpr size_t kMostEvents = 256, kMostPlaces = 1000;

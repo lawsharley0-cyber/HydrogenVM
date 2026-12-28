@@ -88,7 +88,10 @@ private:
 
 class SocketLink final : public LocalServer::Link {
 public:
-    SocketLink(int fd, const std::atomic<bool>& stopping) : fd_(fd), stopping_(stopping) {}
+    SocketLink(int fd, const std::atomic<bool>& stopping) : fd_(fd), stopping_(stopping) {
+        // It waits in ready() only. A game that doesn't listen any more must not keep the service from ending.
+        if (::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK) < 0) throw std::runtime_error("offline service: no connection that can be ended");
+    }
     std::optional<Message> receive() override {
         std::array<uint8_t, 7> head{};
         if (!read(head.data(), head.size())) return std::nullopt;

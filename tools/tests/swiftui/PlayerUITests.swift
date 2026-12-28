@@ -264,10 +264,9 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(button.waitForNonExistence(timeout: 5), "No search is under way.")
     }
 
-    /// Numbers are read in the picture of the game: a tap is enough, and the next time not even that.
-    @MainActor
     /// The rule hunter finds what takes the coins, a rule of the player's answers with slow motion, chaos mode surprises, and a
     /// picture of the running game changes.
+    @MainActor
     func testRulesChaosAndCaughtPictures() {
         let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
         let game = app.otherElements["player-viewport"], state = app.staticTexts["probe-lifecycle"], title = app.staticTexts["number-title"]
@@ -350,6 +349,8 @@ final class PlayerUITests: XCTestCase {
         wait(state, label: "active")
     }
 
+    /// Numbers are read in the picture of the game: a tap is enough, and the next time not even that.
+    @MainActor
     func testNumbersAreReadInThePicture() {
         let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
         let entry = app.staticTexts["number-entry"]

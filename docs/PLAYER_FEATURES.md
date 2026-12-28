@@ -178,7 +178,8 @@ What the rule hunter can't do:
 - **Enemies may share a line with the player.** Then a rule for "damage" holds for both. The page says so when it sees it.
 - **Games that run scripts** (Lua, Flash) write every number with the same few lines, and some games hide theirs. There is no
   rule for those, and the page says that too.
-- **A rule fits one version of one game.** After an update it is off, and says why.
+- **A rule fits one version of one game.** After an update that changed the line it is off, and says why.
+- **What a game loads isn't always told from what is earned.** Nothing counts before the first picture, and nothing that is much larger than what the rule was made with. A small saved number that a game loads later, with the very line that also adds, does count.
 - **The game is slower while the hunt goes on.** Afterwards it isn't.
 - **It isn't for purchases.** Nothing here looks at a price or a licence.
 

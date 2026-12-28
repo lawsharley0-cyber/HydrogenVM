@@ -121,7 +121,8 @@ void NumberRules::watchedChanged(CPU::Cpu& c, uint32_t pc, size_t which, uint64_
     const auto form = p_.engine().storeAt(pc);
     if (!form || form->size < spot.size) return;
     CPU::StoreForm moved = *form;
-    moved.post = true;
+    moved.post = !form->post;
+    if (form->post) moved.minus = !form->minus;
     for (const uint32_t at : {CPU::storeAddress(*form, c.r), CPU::storeAddress(moved, c.r)})
         if (spot.addr - at <= uint32_t(form->size - spot.size)) { it->skip = int(spot.addr - at); break; }
 }
@@ -149,7 +150,8 @@ std::vector<NumberRules::Clue> NumberRules::clues() {
                     rule.line = s.pc - part->base;
                     rule.code = codeAt(s.pc);
                     clue.name = p_.describeAddress(s.pc);
-                    if (!form || form->size < spot.size || (s.skip < 0 && form->size != spot.size)) clue.fits = Fits::Several;
+                    // Without a skip it wrote somewhere else: another thread changed the number just then.
+                    if (!form || form->size < spot.size || s.skip < 0) clue.fits = Fits::Several;
                     // A script engine has one line for every number of the game. A line of the game's own runs a few times with each picture.
                     else if (double(p_.engine().storeRuns(s.pc)) / seconds > 20'000) clue.fits = Fits::Everyone;
                 }
@@ -219,6 +221,8 @@ std::vector<NumberRules::Use> NumberRules::uses() {
 }
 
 uint64_t NumberRules::stored(CPU::Cpu&, uint32_t site, uint32_t addr, uint8_t size, uint64_t before, uint64_t after) {
+    // Before the first picture nobody plays: the game loads what was saved.
+    if (!p_.perf().framesPresented.load(std::memory_order_relaxed)) return after;
     std::lock_guard lk(mu_);
     for (Active& one : active_) {
         const NumberRule& rule = one.rule;
@@ -241,12 +245,15 @@ uint64_t NumberRules::stored(CPU::Cpu&, uint32_t site, uint32_t addr, uint8_t si
         if (!isNumber(wanted)) continue;
         if (wanted != to) {
             const uint64_t piece = encoded(wanted, rule.size, rule.fraction, rule.scale);
+            wanted = decoded(piece, rule.size, rule.fraction, rule.scale);   // as much of it as the game's number can hold
             const uint64_t hole = (rule.size == 8 ? ~uint64_t(0) : (uint64_t(1) << rule.size * 8) - 1) << rule.skip * 8;
             after = (after & ~hole) | piece << rule.skip * 8;
             ++one.times;
         }
         if (mine || gift != 0) {
-            if (events_.size() >= kMostEvents) events_.erase(events_.begin());
+            // Not the news that a present has arrived: without it the game would get it once more.
+            if (events_.size() >= kMostEvents)
+                if (const auto old = std::ranges::find(events_, false, &Event::gift); old != events_.end()) events_.erase(old);
             events_.push_back({rule.id, from, wanted, gift != 0});
         }
     }

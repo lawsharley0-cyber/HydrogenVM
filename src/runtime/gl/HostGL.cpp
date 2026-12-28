@@ -341,9 +341,12 @@ std::unique_ptr<HostContext> openOwnContext(Process& p, uint32_t guestSharegroup
 bool useOwnContext(Process& p, HostContext& own, const std::function<void()>& work) {
     State& st = S(p);
     discardExpiredBinding();
+    struct Back {   // also when `work` runs out of memory
+        State& st;
+        ~Back() { st.platform->makeCurrent(tls.ctx ? tls.ctx->handle : nullptr); }
+    } back{st};
     const bool ready = st.platform->makeCurrent(own.handle);
     if (ready) work();
-    st.platform->makeCurrent(tls.ctx ? tls.ctx->handle : nullptr);
     return ready;
 }
 void closeOwnContext(Process& p, HostContext& own) {
@@ -353,9 +356,12 @@ void closeOwnContext(Process& p, HostContext& own) {
 bool inOwnContext(Process& p, uint32_t guestSharegroup, const std::function<void(HostContext&)>& work) {
     const auto own = openOwnContext(p, guestSharegroup);
     if (!own) return false;
-    const bool ready = useOwnContext(p, *own, [&] { work(*own); if (own->fn.glFinish) own->fn.glFinish(); });
-    closeOwnContext(p, *own);
-    return ready;
+    struct Close {
+        Process& p;
+        HostContext& own;
+        ~Close() { closeOwnContext(p, own); }
+    } close{p, *own};
+    return useOwnContext(p, *own, [&] { work(*own); if (own->fn.glFinish) own->fn.glFinish(); });
 }
 
 void sharegroupDestroy(Process& p, uint32_t guestSharegroup) {
@@ -391,7 +397,7 @@ void sharegroupDestroy(Process& p, uint32_t guestSharegroup) {
         }
     }
     }
-    if (ownGoes) p.effects().forget(guestSharegroup);
+    if (ownGoes) { p.effects().forget(guestSharegroup); p.pictures().forget(guestSharegroup); }
     if (retiredHere.empty()) return;
     // Workers of other threads are retired above; if an owner has already exited (its exit hook ran before
     // the retirement), nobody will drop them: take a fresh snapshot (outside st.mu, to keep the lock order

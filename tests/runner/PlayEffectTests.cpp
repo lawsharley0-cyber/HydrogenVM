@@ -9,6 +9,7 @@
 #include "runtime/graphics/Graphics.hpp"
 #include "runtime/objc/ObjC.hpp"
 
+#include <new>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -62,12 +63,12 @@ struct Game {
         gl("glTexImage2D", {k2D, uint32_t(level), format, uint32_t(w), uint32_t(h), 0, format, type, data.empty() ? 0 : buffer});
     }
     // What the game would draw with it now.
-    std::vector<uint8_t> shown(uint32_t name, int w, int h) {
+    std::vector<uint8_t> shown(uint32_t name, int w, int h, int level = 0) {
         const auto& f = host()->fn;
         uint32_t fbo = 0;
         f.glGenFramebuffers(1, &fbo);
         f.glBindFramebuffer(0x8D40, fbo);
-        f.glFramebufferTexture2D(0x8D40, 0x8CE0, k2D, name, 0);
+        f.glFramebufferTexture2D(0x8D40, 0x8CE0, k2D, name, level);
         std::vector<uint8_t> out(size_t(w) * size_t(h) * 4);
         if (f.glCheckFramebufferStatus(0x8D40) == 0x8CD5) f.glReadPixels(0, 0, w, h, kRgba, kByte, out.data());
         f.glBindFramebuffer(0x8D40, 0);
@@ -158,6 +159,9 @@ void pictures(const Check& check, const std::shared_ptr<HostGL::Platform>& egl) 
         check(all[1].small.width == 64 && is(all[1].small.rgba, 5, 200, 30, 20) && is(all[1].small.rgba, 60, 10, 40, 220) && all[1].small.rgba[(20 * 64 + 60) * 4 + 3] == 90 && is(all[0].small.rgba, 100, 255, 255, 255),
               "pictures: and look as the game made them, with what is seen through");
         key = all[1].key;
+        fs::create_directories(g.folder / (key + ".txt"));   // no room for all of it
+        check(!g.paused([&] { return g.p.pictures().save(key); }) && !fs::exists(g.folder / (key + "-was.png")), "pictures: half of a picture isn't one that was saved");
+        fs::remove(g.folder / (key + ".txt"));
         check(g.paused([&] { return g.p.pictures().save(key); }) && fs::exists(g.folder / (key + "-was.png")) && fs::exists(g.folder / (key + ".txt")), "pictures: one of them can be saved");
         write(g.folder / (key + ".png"), plain(10, 10, 0, 250, 250), 10, 10);
         check(g.paused([&] { return g.p.pictures().reload(); }) == 1, "pictures: the player's picture goes into the running game");
@@ -206,6 +210,35 @@ void pictures(const Check& check, const std::shared_ptr<HostGL::Platform>& egl) 
         g.gl("glPixelStorei", {0x0CF5, 1});
         g.image(0, 64, 32, kRgba, kByte, hero(64, 32));
         check(HostGL::hgGetInt(g.host(), 0x0CF5) == 1 && !g.host()->fn.glGetError(), "pictures: what the game set for its uploads stays");
+
+        const uint32_t small = g.texture();   // all sizes, down to one pixel
+        g.filters();
+        for (int level = 0; level < 7; ++level) g.image(level, std::max(1, 64 >> level), std::max(1, 32 >> level), kRgba, kByte, level ? plain(std::max(1, 64 >> level), std::max(1, 32 >> level), 9, 9, 9) : hero(64, 32));
+        bool all = true;
+        for (int level = 0; level < 7; ++level) all = all && is(g.shown(small, std::max(1, 64 >> level), std::max(1, 32 >> level), level), 0, 250, 200, 0);
+        check(all, "pictures: the player's is in every size of it, also the smallest");
+        const uint32_t made = g.texture();    // the chip makes the smaller sizes
+        g.filters();
+        g.gl("glTexParameteri", {k2D, 0x2801, 0x2701});
+        g.image(0, 64, 32, kRgba, kByte, hero(64, 32));
+        g.gl("glGenerateMipmap", {k2D});
+        const std::string key = [&] { for (const auto& file : fs::directory_iterator(g.folder)) if (file.path().extension() == ".txt") if (fs::exists(fs::path(file.path()).replace_extension(".png"))) return file.path().stem().string(); return std::string(); }();
+        write(g.folder / (key + ".png"), plain(64, 32, 0, 0, 250), 64, 32);
+        g.paused([&] { return g.p.pictures().reload(); });
+        check(is(g.shown(made, 64, 32), 40, 0, 0, 250) && is(g.shown(made, 16, 8, 2), 40, 0, 0, 250), "pictures: sizes that the chip made are made again");
+        check(is(g.shown(small, 1, 1, 6), 0, 0, 0, 250) && is(g.shown(small, 2, 1, 5), 0, 0, 0, 250), "pictures: and the game's own small ones change along");
+
+        // The app runs out of memory in the middle of it.
+        const uint32_t group = g.host()->guestSharegroup;
+        const int32_t bound = HostGL::hgGetInt(g.host(), 0x8069);
+        bool thrown = false;
+        try { HostGL::inOwnContext(g.p, group, [](HostGL::HostContext&) { throw std::bad_alloc(); }); } catch (const std::bad_alloc&) { thrown = true; }
+        check(thrown && bound && HostGL::hgGetInt(g.host(), 0x8069) == bound, "pictures: whatever happens the game draws where it did");
+        // The game makes everything anew: the same names, other textures.
+        g.p.pictures().forget(group);
+        g.gl("glBindTexture", {k2D, made});
+        g.image(0, 64, 32, kRgba, kByte, hero(64, 32));
+        check(is(g.shown(made, 64, 32), 40, 0, 0, 250), "pictures: a game that starts its drawing over gets the player's picture again");
     }
     fs::remove_all(home);
 }

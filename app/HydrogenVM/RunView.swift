@@ -329,7 +329,7 @@ final class RunModel {
 
     /// With a picture of the game as it is now. A paused game draws none, so then it's the one that there is.
     func openNumbers() {
-        guard running, !closing, !changesNumbers, !opensNumbers, page == nil, photo == nil else { return }
+        guard running, !closing, !changesNumbers, !opensNumbers, !opensPage, page == nil, photo == nil else { return }
         guard !activity.userPaused else { return showNumbers() }
         opensNumbers = true
         moment = nil

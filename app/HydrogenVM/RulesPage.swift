@@ -53,7 +53,10 @@ struct RulesPage: View {
     private func save(_ new: PlayBook) {
         let gone = Set(book.rules.map(\.id)).subtracting(new.rules.map(\.id))
         book = new
-        if let director { director.change(new); return }
+        if let director {
+            do { try director.change(new) } catch { problem = "It works now, but it couldn\u{2019}t be saved for the next time: \(error.localizedDescription)" }
+            return
+        }
         let store = PlayRuleStore()
         do {
             try store.save(new, game)
@@ -299,7 +302,7 @@ struct MomentFields: View {
         case .below: .below(rule: rule, typed)
         case .reaches: .reaches(rule: rule, typed)
         case .trophy: .trophy
-        case .minutes: .minutes(max(1, min(Int(typed), 600)))
+        case .minutes: .minutes(Int(max(1, min(typed, 600))))
         }
     }
 
