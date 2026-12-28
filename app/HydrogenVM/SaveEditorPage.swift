@@ -36,6 +36,9 @@ final class SaveEditorModel {
     /// The normal save and the one with mods, if there are both.
     var saves: [(name: String, save: GameSave)] { [("Normal", app.save)] + (modded.map { [("With mods", $0)] } ?? []) }
 
+    /// Where the player finds this save's files and backups.
+    var place: String { save == modded ? "Mods, in \u{201C}Modded files and backups\u{201D}" : "Files & Saves" }
+
     func choose(_ other: GameSave) {
         guard other != save, !isBusy else { return }
         save = other
@@ -250,7 +253,7 @@ struct SaveEditorPage: View {
 
     private var safety: some View {
         GlossSection {} footer: {
-            Text(model.backedUp ? "Your save as it was is under Files & Saves, as the backup \u{201C}Before editing\u{201D}."
+            Text(model.backedUp ? "Your save as it was is under \(model.place), as the backup \u{201C}Before editing\u{201D}."
                                 : "Before the first change, the app makes a backup of the whole save. What says whether something was bought isn't shown here.")
                 .accessibilityIdentifier("save-safety")
         }
@@ -501,7 +504,7 @@ private struct SaveHuntSheet: View {
 
     private var cutShort: some View {
         GlossSection("The last change was cut short") {
-            Text("Only a part of the save has the new number. Go back to the backup \u{201C}Before editing\u{201D} under Files & Saves, and look for the number again after that. If you don't have it any more, you can keep the save as it is, but the game may not get along with it.")
+            Text("Only a part of the save has the new number. Go back to the backup \u{201C}Before editing\u{201D} under \(model.place), and look for the number again after that. If you don't have it any more, you can keep the save as it is, but the game may not get along with it.")
                 .font(.old(15)).foregroundStyle(Gloss.ink).accessibilityIdentifier("hunt-cut-short")
         }
         .listRowBackground(Gloss.card)
@@ -519,7 +522,7 @@ private struct SaveHuntSheet: View {
             .disabled(goal == nil || goal == model.hunt?.numbers.last)
             .accessibilityIdentifier("hunt-change")
         } header: { Text("Found") } footer: {
-            Text("\(places == 1 ? "One place in the save has" : "\(places) places in the save have") had the right number every time. It is \(model.hunt?.numbers.last?.formatted() ?? "") now. If the game starts over or doesn't like the change, go back to the backup \u{201C}Before editing\u{201D} under Files & Saves.")
+            Text("\(places == 1 ? "One place in the save has" : "\(places) places in the save have") had the right number every time. It is \(model.hunt?.numbers.last?.formatted() ?? "") now. If the game starts over or doesn't like the change, go back to the backup \u{201C}Before editing\u{201D} under \(model.place).")
         }
         .listRowBackground(Gloss.card)
     }

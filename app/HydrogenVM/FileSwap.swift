@@ -17,7 +17,7 @@ enum FileSwap {
             case .changedOnDisk: "The game has written its save again since. Nothing was changed. Try it once more."
             case .noCopy: "The phone couldn't write the change down. Nothing was changed. Is there storage left?"
             case .overwritten: "The game wrote its save again in the same moment, and the change is gone from it, or a part of it. Close the game, and look at the values once more."
-            case .halfDone(let names): "Only a part of the save was changed, and \(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) couldn't be put back. Go back to the backup \u{201C}Before editing\u{201D} under Files & Saves before you play."
+            case .halfDone(let names): "Only a part of the save was changed, and \(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) couldn't be put back. Go back to the backup \u{201C}Before editing\u{201D} of this save before you play."
             }
         }
     }

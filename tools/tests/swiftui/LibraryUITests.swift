@@ -328,6 +328,15 @@ final class LibraryUITests: XCTestCase {
         ok.tap()
         type(letters)
         XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
+        app.alerts["The remix is ready"].buttons.firstMatch.tap()
+        // Off again: with a mod on, the game has another save, and the tests after this one look at the normal one.
+        XCTAssertTrue(comic.waitForNonExistence(timeout: 5))
+        app.buttons["museum-remix"].tap()
+        XCTAssertTrue(comic.waitForExistence(timeout: 10))
+        let remove = app.buttons["remix-remove"]
+        bring(remove)
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
     }
 
     /// The player's own rules, and what one game gives another, before any number was caught. That takes two games that run, so
