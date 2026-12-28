@@ -2534,6 +2534,12 @@ int runFullSubsystemTests() {
                 mem.read<uint8_t>(addr) == 16 && mem.read<uint8_t>(addr + 1) == 2 &&
                 mem.read<uint16_t>(addr + 2) == htons(80) && mem.read<uint32_t>(addr + 4) == want.s_addr;
             call(on, "_freeaddrinfo", {info});
+            // And back into letters, as Clash of Clans 1.70 asks before it connects (#635).
+            const uint32_t name = on.heap().allocZeroed(64), port = name + 48;
+            const auto say = [&](uint32_t size, uint32_t flags) { return int(call(on, "_getnameinfo", {addr, 16, name, size, port, 6, flags})); };
+            check(addr && say(46, 2) == 0 && on.readCString(name) == "192.0.2.7" && on.readCString(port) == "80" && say(4, 2) == 14 && say(46, 4) == 8 &&
+                  int(call(on, "_getnameinfo", {addr, 16, 0, 0, 0, 0, 2})) == 8 && say(46, 0x1000) == 3,
+                  "getnameinfo says an address and its port in numbers, and Darwin's error codes");
             const uint32_t he = call(on, "_gethostbyname", {on.allocCString("10.1.2.3")});
             in_addr want2{}; inet_pton(AF_INET, "10.1.2.3", &want2);
             const uint32_t list = he ? mem.read<uint32_t>(he + 16) : 0, first = list ? mem.read<uint32_t>(list) : 0;

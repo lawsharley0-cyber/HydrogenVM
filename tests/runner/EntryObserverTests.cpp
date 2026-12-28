@@ -34,5 +34,14 @@ int main() {
     te.observeEntry(0x1201,[&](uint32_t pc,const CPU::Cpu& tc){if(pc==0x1200 && tc.r[0]==5)++seen;});
     CPU::Cpu tc;tc.r[CPU::kSP]=0x8000;
     check(te.callGuest(tc,0x1201,{5})==12 && seen==1,"Thumb entry normalizes the mode bit");
+    // In the middle of a run of instructions, and it can put something right before the one there.
+    const uint16_t inside[]={0x3001,0x6a80,0x3001,0x4770}; memory.copyIn(0x1240,inside,sizeof inside);   // adds; ldr r0,[r0,#0x28]; adds; bx lr
+    memory.write<uint32_t>(0x7128,41);
+    CPU::Engine me(memory); int stops=0;
+    me.observeEntry(0x1242,[&](uint32_t,CPU::Cpu& mc){++stops;if(mc.r[0]==1)mc.r[0]=0x7100;});
+    CPU::Cpu mc;mc.r[CPU::kSP]=0x8000;
+    uint32_t answer=0;
+    try {answer=me.callGuest(mc,0x1241,{0});} catch(const CPU::GuestFault&) {}
+    check(answer==42 && stops==1,"an instruction inside a block is seen, and what it reads can be put right");
     return failed?1:0;
 }

@@ -134,7 +134,7 @@ struct ImprovementPackSettingsSection: View {
         } header: {
             Text("Improvement packs")
         } footer: {
-            Text("Small signed updates that help more games run, without reinstalling the app.")
+            Text("Small signed lists that will help more games run. None has come out yet: for now, fixes come with a new version of the app.")
         }
     }
 }

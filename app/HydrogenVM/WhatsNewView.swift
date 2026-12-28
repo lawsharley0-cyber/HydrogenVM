@@ -11,6 +11,10 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-01", date: "Christmas 2026, part eight", items: [
+            Item(icon: "house.lodge", title: "Clash of Clans 1.70 starts", text: "It stopped before it reached its village. Now it goes in, without the internet."),
+            Item(icon: "crown", title: "Clash Royale gets past its first battle", text: "The offline version crashed at every start after you had left the first training battle. You don\u{2019}t have to build it again, and your save stays."),
+        ]),
         WhatsNew(id: "2026-12-31", date: "Christmas 2026, part seven", items: [
             Item(icon: "photo.on.rectangle.angled", title: "Catch pictures", text: "Play until you see something you want to change, open the controls and tap \u{201C}Catch pictures\u{201D}. Everything the game has drawn is there: tap one, and put in a photo or another picture of the game. It works in games that the museum can\u{2019}t open, too."),
             Item(icon: "dice", title: "Chaos mode", text: "Something else every 30 seconds: upside down, giant pixels, slow motion, squeaky voices, lights out. In almost any game. It is in the controls while you play."),

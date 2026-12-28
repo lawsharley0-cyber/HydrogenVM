@@ -87,9 +87,10 @@ public:
         }
         return true;
     }
-    // Read-only basic-block entry probes for local diagnostics. Configure before
+    // Called before the instruction at an address, which then begins a block of its own (not inside a Thumb IT
+    // block). A few put a register right for one known game; the rest only look. Configure before
     // decoding/running any code; cached links must not be changed under runners.
-    using EntryObserver = std::function<void(uint32_t, const Cpu&)>;
+    using EntryObserver = std::function<void(uint32_t, Cpu&)>;
     void observeEntry(uint32_t address, EntryObserver observer);
     void notifyEntry(Cpu& cpu, uint32_t address) noexcept;
     const std::string& hleName(uint32_t index) const { return hle_[index].name; }

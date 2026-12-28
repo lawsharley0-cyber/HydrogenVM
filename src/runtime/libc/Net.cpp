@@ -517,6 +517,26 @@ int32_t n_getaddrinfo(Ctx& x, GuestPtr node, GuestPtr service, GuestPtr hints, G
     { std::lock_guard lock(state.mu); state.allocations[result] = {addr, x.mem.read<uint32_t>(result + 20), result}; }
     x.mem.write<uint32_t>(res, result); return 0;
 }
+// The other way round: an address in letters. Nobody is asked, so it is always the number, but for this device.
+int32_t n_getnameinfo(Ctx& x, GuestPtr addr, uint32_t length, GuestPtr node, uint32_t nodeSize, GuestPtr service, uint32_t serviceSize, int32_t flags) {
+    enum { kNumericHost = 2, kNameRequired = 4, kBadFlags = 3, kFamily = 5, kNoName = 8, kOverflow = 14 };   // Darwin's
+    if (flags & ~0x1f) return kBadFlags;
+    sockaddr_in a{};
+    if (!readSockaddr(x, addr, length, a)) return kFamily;
+    if (!node) nodeSize = 0;
+    if (!service) serviceSize = 0;
+    if (!nodeSize && !serviceSize) return kNoName;
+    const bool here = a.sin_addr.s_addr == htonl(INADDR_LOOPBACK);
+    if ((flags & kNameRequired) && ((flags & kNumericHost) || !here)) return kNoName;
+    char text[INET_ADDRSTRLEN] = {};
+    ::inet_ntop(AF_INET, &a.sin_addr, text, sizeof text);
+    const std::string host = here && !(flags & kNumericHost) ? "localhost" : text, port = std::to_string(ntohs(a.sin_port));
+    if ((nodeSize && (host.size() >= nodeSize || !span(x, node, uint32_t(host.size() + 1), Memory::kProtWrite))) ||
+        (serviceSize && (port.size() >= serviceSize || !span(x, service, uint32_t(port.size() + 1), Memory::kProtWrite)))) return kOverflow;
+    if (nodeSize) x.mem.copyIn(node, host.c_str(), host.size() + 1);
+    if (serviceSize) x.mem.copyIn(service, port.c_str(), port.size() + 1);
+    return 0;
+}
 void n_freeaddrinfo(Ctx& x, GuestPtr addr) {
     // Only allocations produced by this implementation are accepted below.
     if (!addr) return;
@@ -1073,6 +1093,7 @@ void registerLibcNet(Process& p) {
         p.def<&n_unsupportedSocket>(f);
     p.def<&n_getaddrinfo>("_getaddrinfo");
     p.def<&n_freeaddrinfo>("_freeaddrinfo");
+    supportDef<&n_getnameinfo>(p, "_getnameinfo", SupportStatus::Approx, "the address and the port as numbers; no name is looked up");
     p.def<&n_gaiStrerror>("_gai_strerror");
     supportDef<&n_gethostbyname>(p, "_gethostbyname", SupportStatus::Real, "IPv4 resolver; names other than numeric/localhost resolve only when the game is allowed online");
     p.def<&n_nullHost3>("_gethostbyaddr");
