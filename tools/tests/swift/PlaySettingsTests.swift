@@ -32,6 +32,11 @@ struct PlaySettingsTests {
 
         check(now() == PlaySettings.Choice(vibration: true, dateDays: 0, language: "", tabletVersion: false, trophies: false, musicLevel: 1, effectLevel: 1, sharp2D: false, look: .none),
               "a game that nobody changed: it vibrates, and all else is as it always was")
+        check(PlaySettings.choice(id, defaults: defaults, sharpDefault: true).sharp2D, "pack default applies")
+        set(false, .sharp2D)
+        check(!PlaySettings.choice(id, defaults: defaults, sharpDefault: true).sharp2D, "explicit off beats the pack")
+        defaults.removeObject(forKey: PlaySettings.key(.sharp2D, id))
+        check(!now().sharp2D, "rollback restores the built-in default")
         set(false, .vibration); set(-40, .dateDays); set("pt-BR", .language); set(true, .tabletVersion); set(true, .trophies); set(0.25, .musicLevel); set(0.5, .effectLevel)
         set(true, .sharp2D); set("old-tv", .look)
         check(now() == PlaySettings.Choice(vibration: false, dateDays: -40, language: "pt-BR", tabletVersion: true, trophies: true, musicLevel: 0.25, effectLevel: 0.5, sharp2D: true, look: .oldTV),

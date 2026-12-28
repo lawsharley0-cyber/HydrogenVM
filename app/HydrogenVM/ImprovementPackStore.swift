@@ -1,140 +1,120 @@
-import CryptoKit
-import Foundation
 import SwiftUI
+import Synchronization
+import UniformTypeIdentifiers
 
-/// Phase H2: On-device Ed25519-verified downloadable improvement pack store.
-///
-/// Verifies `hydrogenvm-improvement-pack` JSON envelopes signed by `tools/pack_sign.py`
-/// using Apple's native CryptoKit `Curve25519.Signing.PublicKey`. Unsigned, malformed,
-/// or tampered packs are strictly refused. A single toggle rolls back to built-in tables.
 enum ImprovementPackStore {
     static let enabledKey = "hvm.improvementPacks.enabled"
-    static let activeVersionKey = "hvm.improvementPacks.activeVersion"
+    private static let file = URL.applicationSupportDirectory
+        .appending(path: "HydrogenVM/ImprovementPacks/active-pack.hvmp.json")
+    private static let installed = Mutex<SignedProfile?>(try? read(file))
 
-    struct Envelope: Decodable {
-        let format: String
-        let algorithm: String
-        let signature: String
-        let payload: Payload
+    static var active: SignedProfile? { installed.withLock { $0 } }
+
+    static func sharp(_ id: String) -> Bool {
+        guard UserDefaults.standard.object(forKey: enabledKey) as? Bool != false else { return false }
+        return active?.games[id] ?? false
     }
 
-    struct Payload: Codable {
-        let schema_version: Int
-        let pack_version: String
-        let sections: [String: AnyCodableValue]
+    private static func read(_ url: URL) throws -> SignedProfile {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "PackPublicKey") as? String,
+              let key = Data(base64Encoded: raw), key.count == 32
+        else { throw SignedProfile.Refusal("This build has no pack signing key. Update HydrogenVM to use packs.") }
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let bytes = try handle.read(upToCount: SignedProfile.limit + 1) ?? Data()
+        return try SignedProfile.verify(bytes, key: key)
     }
 
-    /// Minimal JSON value wrapper so canonical re-serialization matches `tools/pack_sign.py`.
-    enum AnyCodableValue: Codable {
-        case null
-        case bool(Bool)
-        case int(Int64)
-        case double(Double)
-        case string(String)
-        case array([AnyCodableValue])
-        case object([String: AnyCodableValue])
-
-        init(from decoder: Decoder) throws {
-            let c = try decoder.singleValueContainer()
-            if c.decodeNil() { self = .null }
-            else if let b = try? c.decode(Bool.self) { self = .bool(b) }
-            else if let i = try? c.decode(Int64.self) { self = .int(i) }
-            else if let d = try? c.decode(Double.self) { self = .double(d) }
-            else if let s = try? c.decode(String.self) { self = .string(s) }
-            else if let a = try? c.decode([AnyCodableValue].self) { self = .array(a) }
-            else if let o = try? c.decode([String: AnyCodableValue].self) { self = .object(o) }
-            else { throw DecodingError.dataCorruptedError(in: c, debugDescription: "Unsupported JSON value") }
+    static func preview(_ url: URL) throws -> SignedProfile {
+        guard url.lastPathComponent.lowercased().hasSuffix(".hvmp.json") else {
+            throw SignedProfile.Refusal("Choose a .hvmp.json file.")
         }
-
-        func encode(to encoder: Encoder) throws {
-            var c = encoder.singleValueContainer()
-            switch self {
-            case .null: try c.encodeNil()
-            case .bool(let b): try c.encode(b)
-            case .int(let i): try c.encode(i)
-            case .double(let d): try c.encode(d)
-            case .string(let s): try c.encode(s)
-            case .array(let a): try c.encode(a)
-            case .object(let o): try c.encode(o)
-            }
-        }
+        let candidate = try read(url)
+        try candidate.checkUpgrade(from: active?.version)
+        return candidate
     }
 
-    static var cacheURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("HydrogenVM/ImprovementPacks", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("active-pack.hvmp.json")
+    @MainActor static func install(_ candidate: SignedProfile) throws {
+        try candidate.checkUpgrade(from: active?.version)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try candidate.bytes.write(to: file, options: .atomic)
+        installed.withLock { $0 = candidate }
     }
 
-    static var isEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
-    }
-
-    static var activePackVersion: String? {
-        guard isEnabled, FileManager.default.fileExists(atPath: cacheURL.path) else { return nil }
-        return UserDefaults.standard.string(forKey: activeVersionKey)
-    }
-
-    /// Verify a signed pack's Ed25519 signature against a 32-byte raw public key.
-    static func verify(packData: Data, rawPublicKey: Data) -> Result<Payload, Error> {
-        do {
-            let env = try JSONDecoder().decode(Envelope.self, from: packData)
-            guard env.format == "hydrogenvm-improvement-pack",
-                  env.algorithm == "ed25519",
-                  env.payload.schema_version == 1,
-                  let sigData = Data(base64Encoded: env.signature),
-                  sigData.count == 64 else {
-                return .failure(NSError(domain: "ImprovementPack", code: 1,
-                                        userInfo: [NSLocalizedDescriptionKey: "Malformed or unsigned improvement pack"]))
-            }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            let canonical = try encoder.encode(env.payload)
-            let pubKey = try Curve25519.Signing.PublicKey(rawRepresentation: rawPublicKey)
-            guard pubKey.isValidSignature(sigData, for: canonical) else {
-                return .failure(NSError(domain: "ImprovementPack", code: 2,
-                                        userInfo: [NSLocalizedDescriptionKey: "Ed25519 signature verification failed"]))
-            }
-            return .success(env.payload)
-        } catch {
-            return .failure(error)
-        }
-    }
-
-    /// Remove any cached improvement pack and revert to the app's built-in tables.
-    static func rollbackToBuiltIn() {
-        try? FileManager.default.removeItem(at: cacheURL)
-        UserDefaults.standard.removeObject(forKey: activeVersionKey)
+    @MainActor static func rollback() throws {
+        try FileManager.default.removeItem(at: file)
+        installed.withLock { $0 = nil }
     }
 }
 
-/// Settings section shown in SettingsView for managing signed improvement packs.
+@MainActor @Observable final class PackImport {
+    var preview: SignedProfile?
+    var error: String?
+    var installed = ImprovementPackStore.active
+
+    func open(_ result: Result<URL, Error>) {
+        do { preview = try ImprovementPackStore.preview(result.get()) }
+        catch { self.error = error.localizedDescription }
+    }
+}
+
 struct ImprovementPackSettingsSection: View {
+    @Environment(PackImport.self) private var packs
     @AppStorage(ImprovementPackStore.enabledKey) private var enabled = true
-    @State private var activeVersion: String? = ImprovementPackStore.activePackVersion
-    @State private var statusMessage = ""
+    @State private var picking = false
 
     var body: some View {
         GlossSection {
             Toggle("Use signed improvement packs", isOn: $enabled)
-            LabeledContent("Active pack", value: (enabled ? activeVersion : nil) ?? "Built-in tables")
-            if activeVersion != nil {
+            LabeledContent("Active pack", value: enabled ? packs.installed.map { String($0.version) } ?? "Built-in tables" : "Built-in tables")
+            Button("Open improvement pack…") { picking = true }
+                .fileImporter(isPresented: $picking, allowedContentTypes: [.json]) { packs.open($0) }
+            if packs.installed != nil {
                 Button("Roll back to built-in tables", role: .destructive) {
-                    ImprovementPackStore.rollbackToBuiltIn()
-                    activeVersion = nil
-                    statusMessage = "Reverted to built-in compatibility tables."
+                    do {
+                        try ImprovementPackStore.rollback()
+                        packs.installed = nil
+                    } catch { packs.error = error.localizedDescription }
                 }
-            }
-            if !statusMessage.isEmpty {
-                Text(statusMessage).font(.old(13)).foregroundStyle(.secondary)
             }
         } header: {
             Text("Improvement packs")
         } footer: {
-            Text("Small signed lists that will help more games run. None has come out yet: for now, fixes come with a new version of the app.")
+            Text("Open a signed .hvmp.json file to preview picture settings for the next launch. Your own choices always win.")
+        }
+    }
+}
+
+struct PackReview: View {
+    let candidate: SignedProfile
+    @Environment(PackImport.self) private var packs
+    @AppStorage(ImprovementPackStore.enabledKey) private var enabled = true
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Sharper 2D defaults") {
+                    ForEach(candidate.games.keys.sorted(), id: \.self) { id in
+                        LabeledContent(id, value: candidate.games[id] == true ? "On" : "Off")
+                    }
+                }
+            }
+            .navigationTitle("Pack \(candidate.version)")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { packs.preview = nil } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Install") {
+                        packs.preview = nil
+                        do {
+                            try ImprovementPackStore.install(candidate)
+                            packs.installed = candidate
+                            enabled = true
+                        } catch { packs.error = error.localizedDescription }
+                    }
+                }
+            }
         }
     }
 }

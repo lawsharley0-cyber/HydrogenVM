@@ -18,7 +18,7 @@ struct GameLookView: View {
     init(app: InstalledApp) {
         self.app = app
         let id = app.info.bundleIdentifier
-        _sharp = AppStorage(wrappedValue: false, PlaySettings.key(.sharp2D, id))
+        _sharp = AppStorage(wrappedValue: ImprovementPackStore.sharp(id), PlaySettings.key(.sharp2D, id))
         _look = AppStorage(wrappedValue: "", PlaySettings.key(.look, id))
     }
 

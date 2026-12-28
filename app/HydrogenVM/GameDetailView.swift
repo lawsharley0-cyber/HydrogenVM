@@ -58,7 +58,7 @@ struct GameDetailView: View {
         _language = AppStorage(wrappedValue: "", PlaySettings.key(.language, id))
         _tabletVersion = AppStorage(wrappedValue: false, PlaySettings.key(.tabletVersion, id))
         _trophies = AppStorage(wrappedValue: false, PlaySettings.key(.trophies, id))
-        _sharp2D = AppStorage(wrappedValue: false, PlaySettings.key(.sharp2D, id))
+        _sharp2D = AppStorage(wrappedValue: ImprovementPackStore.sharp(id), PlaySettings.key(.sharp2D, id))
         _look = AppStorage(wrappedValue: "", PlaySettings.key(.look, id))
         _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: id))
         _virtualControllerEnabled = AppStorage(wrappedValue: false, VirtualControllerLayout.enabledKey(id))
