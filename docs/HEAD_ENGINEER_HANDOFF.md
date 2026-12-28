@@ -4,6 +4,9 @@ Last updated 2026-11-20 against `main` (after #620). It is written for a Claude 
 over coordination of HydrogenVM. The role and Lawson's standing instructions are in `CLAUDE.md`. This
 file is the how-to and the current state.
 
+**Newer than the status in §7:** [HANDOFF_HOME_SCREEN_AND_PACKS.md](HANDOFF_HOME_SCREEN_AND_PACKS.md) (2026-12-28) has what is
+open now and what the owner asked for next.
+
 ---
 
 ## 1. First hour in a new session
