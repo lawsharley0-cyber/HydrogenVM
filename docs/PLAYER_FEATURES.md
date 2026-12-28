@@ -9,7 +9,7 @@ owner has played with rounds 1 to 4 on a phone; what came of it is under [round 
 - **Picture:** Higher resolution (up to 3x), Sharper 2D, looks, Fill the screen, Unlock frame rate, Old phone look, and
   "Enhance for me", which finds the best of them.
 - **Playing:** slow motion and fast forward, a helping finger, game controllers and a placeable on-screen controller,
-  vibration, music and effects apart, "Save that!", photo mode, chaos mode.
+  vibration, music and effects apart, "Save that!" and photo mode.
 - **What the game sees:** its day (Time machine), its language, the iPad version it may bring.
 - **Saves:** a save for each player, backups by hand and automatic ones, with a picture; swapping saves; a folder that
   gets a copy of every backup; an easy save editor, and one for every file with a value scanner.
@@ -167,7 +167,6 @@ be read. All of it stays on this iPhone.
 | What | How it works, and its limits |
 |---|---|
 | **Catch pictures** | From the first look on, the engine remembers each picture that the game hands to the graphics chip, by a fingerprint of its pixels (`PictureCatcher.cpp`). The player's own one goes to the chip in its place, now and at every start. Pictures that a game changes all the time, or draws with its own program, can't be caught |
-| **Chaos mode** | 22 effects (`PlayEffect.swift`) in five kinds: picture (a shader over the finished one, `ScreenEffect.cpp`), sound (`SoundEffect.hpp`), time, place and darkness. Never the same kind twice in a row. The game knows nothing of it, so its save is safe |
 | **Remix codes** | Ten letters: the look, what is mixed, the number that chance starts from, a mark of the game and its version, and a check (`RemixCode.swift`). The friend's app makes the remix from the friend's own copy, so nothing of the game is shared. A remix with other games' art has no code |
 | **Rule hunter** | It starts from a number that "Change a number" has. While the game goes on, the engine sees which line of the program writes there (`NumberRules.cpp`), and the player says which change was meant. The rule is the emulator's: whenever that line writes, the change is halved, doubled, turned round or left out. No byte of the program is touched, a rule knows its line by a check of the code around it, and it is off in a game that may use the internet |
 | **When this, then that** | Moments (below, reaches, goes down, goes up, a trophy, minutes played) and deeds (an effect, a buzz, words on the screen, a sound of the player's, a gift to another rule), in `PlayRules.swift` |

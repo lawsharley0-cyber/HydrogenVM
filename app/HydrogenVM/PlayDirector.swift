@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// What the player asked for besides the game itself, while it runs: effects, chaos mode, rules, "When this, then that", and
+/// What the player asked for besides the game itself, while it runs: effects, rules, "When this, then that", and
 /// presents from and for other games. PlayEffect.swift and PlayRules.swift have the thinking.
 @MainActor @Observable
 final class PlayDirector {
@@ -25,10 +25,7 @@ final class PlayDirector {
     private(set) var book = PlayBook()
     /// What is on now. Their time passes ten times a second, and nothing has to be drawn anew for that.
     private(set) var shown: [PlayEffect] = []
-    private(set) var isChaos = false
-    private(set) var chaosEvery = 30
     @ObservationIgnored private(set) var effects = RunningEffects()
-    @ObservationIgnored private var chaos: ChaosMode
     private(set) var banner: Banner?
     private(set) var hunt = Hunt.none
     /// Rules that don't fit this version of the game.
@@ -45,7 +42,6 @@ final class PlayDirector {
     /// What waits for something: the player's own by their id, and those that reward in another game.
     private enum Name: Hashable { case happening(UUID), link(UUID) }
     @ObservationIgnored private var watch = MomentWatch<Name>()
-    @ObservationIgnored private var random = SystemRandomNumberGenerator()
     @ObservationIgnored private var players: [AVAudioPlayer] = []
     @ObservationIgnored private var words: [(String, String)] = []
     @ObservationIgnored private var wordsLeft = 0.0
@@ -53,12 +49,8 @@ final class PlayDirector {
     @ObservationIgnored private var hasOpened = false
     @ObservationIgnored private var lastPass: TimeInterval?
 
-    static let everyKey = "player.chaos.every"
-
     init(game: String) {
         self.game = game
-        chaos = ChaosMode(every: UserDefaults.standard.integer(forKey: Self.everyKey))
-        chaosEvery = chaos.every
     }
 
     /// Before the game starts, also for another try.
@@ -66,10 +58,9 @@ final class PlayDirector {
         self.session = session
         book = store.book(game)
         try? changeWorlds()
-        chaos = ChaosMode(every: chaos.every)
         effects = RunningEffects()
         (hunt, strangers, banner, words, hasOpened, lastPass) = (.none, [], nil, [], false, nil)
-        (shown, isChaos) = ([], false)
+        shown = []
         session.firstRules = book.rules.map(\.dictionary)
         session.pictureFolder = store.pictures(game).path(percentEncoded: false)
         watchAgain()
@@ -88,10 +79,6 @@ final class PlayDirector {
         let seconds = now - lastPass
         if !hasOpened, session.framesPresented > 0 { open() }
         effects.pass(seconds)
-        if let next = chaos.pass(seconds, using: &random) {
-            effects.start(next, for: Double(chaos.every))
-            show(next.title + "!", next.symbol, first: true)
-        }
         if !book.rules.isEmpty {
             for event in session.takeRuleEvents() {
                 if event.gift { unpacked(event.rule) }
@@ -124,8 +111,8 @@ final class PlayDirector {
         session.soundEffect = effects.now(.sound)?.engineName
         speedChanged()
     }
-    private func show(_ text: String, _ symbol: String, first: Bool = false) {
-        if first { words.insert((text, symbol), at: 0); wordsLeft = 0 } else if words.count < 6 { words.append((text, symbol)) }
+    private func show(_ text: String, _ symbol: String) {
+        if words.count < 6 { words.append((text, symbol)) }
     }
 
     private func happen(_ names: [Name]) {
@@ -200,19 +187,6 @@ final class PlayDirector {
         taken = []
     }
     static func title(_ game: String) -> String { LibraryStore.shared.apps.first { $0.info.bundleIdentifier == game }?.title ?? "another game" }
-
-    // MARK: Chaos mode
-
-    func setChaos(on: Bool) {
-        chaos.set(on: on)
-        isChaos = on
-        if !on { effects.stop(); apply() }
-    }
-    func setChaos(every seconds: Int) {
-        chaos.set(every: seconds)
-        chaosEvery = chaos.every
-        UserDefaults.standard.set(chaos.every, forKey: Self.everyKey)
-    }
 
     // MARK: Rules
 

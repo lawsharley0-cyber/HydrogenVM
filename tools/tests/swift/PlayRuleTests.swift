@@ -1,6 +1,6 @@
 import Foundation
 
-// Chaos mode, the player's rules, "When this, then that" and worlds that connect: PlayEffect.swift and PlayRules.swift.
+// The player's rules, "When this, then that" and worlds that connect: PlayEffect.swift and PlayRules.swift.
 
 @main struct PlayRuleTests {
     nonisolated(unsafe) static var failed = 0, count = 0
@@ -11,7 +11,7 @@ import Foundation
 
     static func main() throws {
         effects()
-        chaos()
+        seededRandom()
         moments()
         book()
         worlds()
@@ -49,24 +49,7 @@ import Foundation
         check(PlayEffect.allCases.filter { $0.engineName != nil }.count == 14 && PlayEffect.slow.engineName == nil, "the engine does the pictures and the sounds")
     }
 
-    static func chaos() {
-        var chaos = ChaosMode(every: 15), random = SeededRandom(7)
-        check(chaos.pass(100, using: &random) == nil, "off: nothing happens")
-        check(ChaosMode(every: 7).every == 30, "only times that can be chosen")
-        chaos.set(on: true)
-        check(chaos.pass(2, using: &random) == nil && chaos.pass(1, using: &random) != nil, "the first one comes after three seconds")
-        var all: [PlayEffect] = [], waited = 0
-        for _ in 0..<(400 * 15) {
-            waited += 1
-            if let next = chaos.pass(1, using: &random) { if waited != 15 { check(false, "every 15 seconds, not \(waited)") }; waited = 0; all.append(next) }
-        }
-        check(all.count == 400 && Set(all) == Set(PlayEffect.allCases), "sooner or later everything comes")
-        check(zip(all, all.dropFirst()).allSatisfy { $0.kind != $1.kind }, "never the same kind twice in a row")
-        check((6..<all.count).allSatisfy { !all[($0 - 6)..<$0].contains(all[$0]) }, "and nothing that was there lately")
-        chaos.set(every: 60)
-        check(chaos.left <= 15, "a longer time counts from the next one on")
-        chaos.set(on: false); chaos.set(on: true)
-        check(chaos.left == ChaosMode.firstAfter, "on again: from the beginning")
+    static func seededRandom() {
         var one = SeededRandom(1), same = SeededRandom(1), other = SeededRandom(2)
         let first = one.next()
         check(first == same.next() && first != other.next() && first == 10_451_216_379_200_822_465, "the same seed gives the same numbers on every phone")
