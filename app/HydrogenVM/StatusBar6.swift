@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The inset starts below any camera cutout. Extend only the black background into it.
 struct StatusBar6: View {
+    @Environment(\.androidAppearance) private var holo
     @State private var level: Int?
     @State private var charging = false
     @State private var connection = ""
@@ -14,7 +15,7 @@ struct StatusBar6: View {
         TimelineView(.everyMinute) { tick in
             let time = tick.date.formatted(date: .omitted, time: .shortened)
             HStack(spacing: 5) {
-                Text("HydrogenVM")
+                if holo { Image(systemName: "line.3.horizontal"); Spacer() } else { Text("HydrogenVM") }
                 if connection == "Wi-Fi" {
                     Path { path in
                         for radius: CGFloat in [3, 6, 9] {
@@ -24,7 +25,7 @@ struct StatusBar6: View {
                         }
                     }.stroke(lineWidth: 2).frame(width: 18, height: 12)
                 } else { Text(connection) }
-                Spacer()
+                if !holo { Spacer() }
                 if let level {
                     Text("\(level)%")
                     HStack(spacing: 1) {
@@ -38,10 +39,11 @@ struct StatusBar6: View {
                     }
                     if charging { Text("ϟ") } else if level <= 20 { Text("!") }
                 }
+                if holo { Text(time) }
             }
-            .overlay { Text(time) }
+            .overlay { if !holo { Text(time) } }
             .font(.system(size: 12, weight: .bold).monospacedDigit())
-            .foregroundStyle(.white).padding(.horizontal, 8).frame(height: 20)
+            .foregroundStyle(holo ? Color.cyan : .white).padding(.horizontal, 8).frame(height: holo ? 26 : 22)
             .background {
                 LinearGradient(colors: [Color(white: 0.18), Color(white: 0.025)], startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea(edges: [.top, .horizontal])

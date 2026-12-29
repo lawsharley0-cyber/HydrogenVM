@@ -42,12 +42,13 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
 /// The installed games: tap one for its page, hold it for a menu, or start one from the shelf of
 /// recently played games. The settings for all games are in the Settings tab.
 struct LibraryView: View {
+    @Environment(DeviceDesk.self) private var desk
     let openSettings: () -> Void
     private var androidStyle: Bool {
         filter.usesAndroidHome(layout: layout, games: store.apps, forceClassic: forceClassic)
     }
     @AppStorage("library.forceClassic") private var forceClassic = false
-    private var onHome: Bool { (layout == "icons" || androidStyle) && path.isEmpty && !store.apps.isEmpty }
+    private var onHome: Bool { (layout == "icons" || androidStyle) && path.isEmpty }
 
     @State private var store = LibraryStore.shared
     /// A `hydrogenvm://run/<id>` link (Home Screen icon) waiting to be opened.
@@ -129,6 +130,7 @@ struct LibraryView: View {
         .onChange(of: store.apps) { previous, apps in
             Task { await dates.look(at: apps) }
             let old = Set(previous.map(\.id))
+            if apps.count > previous.count { desk.notify("Added to library · " + String(apps.count - previous.count)) }
             if let game = apps.first(where: { !old.contains($0.id) && ImprovementPackStore.active?.games[$0.info.bundleIdentifier] != nil }) {
                 matchNotice = game.title + " has a matching improvement pack. Review it in Game DNA."
             }
@@ -156,7 +158,7 @@ struct LibraryView: View {
         if router.pending != nil {
             // A Home Screen link is opening a game: stay black, never flash the library.
             Color.black.ignoresSafeArea()
-        } else if store.apps.isEmpty && store.importing.isEmpty {
+        } else if layout == "list" && store.apps.isEmpty && store.importing.isEmpty {
             emptyLibrary
         } else {
             Group {
@@ -402,7 +404,9 @@ struct LibraryView: View {
                 Button("‹ Home  ·  " + folder) { self.folder = nil; homePage = 0 }.foregroundStyle(.white)
             }
             filterPicker.padding(.horizontal, 12)
-            if pages.isEmpty {
+            if store.apps.isEmpty {
+                DeskGrid { if $0 == .settings { openSettings() } else { desk.open($0) } }
+            } else if pages.isEmpty {
                 Color.clear.overlay { noMatch.environment(\.colorScheme, .dark) }
             } else {
                 TabView(selection: $homePage) {
@@ -421,9 +425,10 @@ struct LibraryView: View {
                         .font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.8))
                         .frame(width: 34, height: 38).contentShape(.rect)
                 }
+                .opacity(pages.isEmpty ? 0 : 1).disabled(pages.isEmpty)
                 .accessibilityLabel(homePage == -1 ? "Close search" : "Find a game")
                 ForEach(pages.indices, id: \.self) { index in
-                    if abs(index - homePage) <= 4 {
+                    if abs(index - homePage) <= 2 {
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut) { homePage = index }
                         } label: {
@@ -443,8 +448,14 @@ struct LibraryView: View {
             }
             .frame(maxWidth: .infinity)
             .overlay(alignment: .leading) {
-                Button(arranging ? "Done" : "Edit") { arranging.toggle() }
-                    .font(.caption.bold()).foregroundStyle(.white).frame(width: 46, height: 38)
+                if !store.apps.isEmpty {
+                    HStack(spacing: 0) {
+                        Button(arranging ? "Done" : "Edit") { arranging.toggle() }
+                            .font(.caption.bold()).frame(width: 44, height: 44)
+                        Button { desk.launcher = true } label: { Image(systemName: "square.grid.3x3.fill").frame(width: 44, height: 44) }
+                            .accessibilityLabel("Applications").accessibilityIdentifier("device-apps")
+                    }.foregroundStyle(.white)
+                }
             }
             .overlay(alignment: .trailing) {
                 if !recent.isEmpty {

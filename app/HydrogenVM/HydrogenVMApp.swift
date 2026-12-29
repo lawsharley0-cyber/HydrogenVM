@@ -44,12 +44,13 @@ struct HydrogenVMApp: App {
 
     var body: some Scene {
         WindowGroup {
+            DeviceShell(era: androidHome ? .holo : .classic, settings: { page = .settings }) {
             TabView(selection: $page) {
                 Tab(value: Page.library) { LibraryView(openSettings: { page = .settings }) } label: { tab("Library", "square.grid.2x2.fill", .library) }
                 Tab(value: Page.settings) { SettingsView().environment(\.androidAppearance, androidHome) } label: { tab("Settings", "gearshape.fill", .settings) }
             }
             .glossBars()
-            .statusStrip()
+            }
             .sheet(item: Bindable(packs).preview) { PackReview(candidate: $0) }
             .alert("Pack unavailable", isPresented: Binding(get: { packs.error != nil }, set: { if !$0 { packs.error = nil } })) {
                 Button("OK") { packs.error = nil }

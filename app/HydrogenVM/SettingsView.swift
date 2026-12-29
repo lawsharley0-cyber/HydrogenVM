@@ -63,6 +63,7 @@ struct SettingsView: View {
                 NavigationLink { WallpaperPage() } label: { LabeledContent("Wallpaper", value: WallpaperPage.title(wallpaper)) }
                     .accessibilityIdentifier("settings-wallpaper")
             }
+            NavigationLink("Sounds & Home") { DevicePreferences() }.accessibilityIdentifier("device-preferences")
             NavigationLink("Compatibility Library") { CompatibilityLibrary() }
             Toggle("Keep imported files", isOn: $keepOriginals)
         } header: {

@@ -12,6 +12,10 @@ struct AndroidHome: View {
     let diary: () -> Void
     let settings: () -> Void
     let switchHome: () -> Void
+    @Environment(DeviceDesk.self) private var desk
+    @AppStorage("device.wallpaper.holo") private var sky = "sky"
+    @AppStorage("device.widget") private var widget = true
+    @Environment(\.verticalSizeClass) private var vertical
     @State private var page = 0
     @State private var query = ""
     @State private var drawer = false
@@ -37,7 +41,8 @@ struct AndroidHome: View {
     }
 
     var body: some View {
-        let pages = HomePages.split(displayed)
+        let normal = !drawer && !showingRecent && query.isEmpty
+        let pages = HomePages.split(displayed, rows: normal ? 1 : 5)
         VStack(spacing: 0) {
             HStack {
                 Button { switchHome() } label: { Image(systemName: "square.grid.2x2.fill").frame(width: 40, height: 40) }
@@ -60,7 +65,24 @@ struct AndroidHome: View {
                     Button("Home") { home() }
                 }.padding(.horizontal, 18).frame(height: 38)
             }
-            if pages.isEmpty {
+            if normal && widget && vertical != .compact {
+                Button { desk.open(.clock) } label: {
+                    TimelineView(.everyMinute) { tick in
+                        VStack(alignment: .leading) {
+                            Text(tick.date, style: .time).font(.system(size: 45, weight: .thin)).monospacedDigit()
+                            Text(tick.date, format: .dateTime.weekday(.wide).day().month(.wide)).font(.subheadline)
+                        }.shadow(radius: 3).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22)
+                    }
+                }.padding(.top, 12)
+            }
+            if drawer && query.isEmpty {
+                Button("System applications", systemImage: "square.grid.3x3") { desk.launcher = true }
+                    .frame(maxWidth: .infinity, minHeight: 44).background(.black.opacity(0.5))
+                    .accessibilityIdentifier("device-apps")
+            }
+            if normal && library.isEmpty {
+                DeskGrid { if $0 == .settings { settings() } else { desk.open($0) } }
+            } else if pages.isEmpty {
                 Spacer()
                 Text(query.isEmpty ? "No games here yet" : "No games found").font(.headline)
                 if query.isEmpty { Button("Import a game", action: add).buttonStyle(.bordered) }
@@ -93,15 +115,24 @@ struct AndroidHome: View {
                     home()
                     drawer = open
                 }
-            }.padding(.horizontal, 4).padding(.bottom, 10)
+            }.padding(.horizontal, 4).padding(.bottom, 6)
+            HStack {
+                Button("Back", systemImage: "arrow.uturn.backward") {
+                    if searching || !normal { home() }
+                    else if page > 0 { page -= 1 }
+                    else { desk.shade = true }
+                }
+                Button("Home", systemImage: "house") { home() }
+                Button("Recent apps", systemImage: "rectangle.on.rectangle") { home(); showingRecent = true }
+            }.labelStyle(.iconOnly).buttonStyle(NavKey()).background(.black)
         }
         .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
         .background {
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.06, green: 0.23, blue: 0.39), Color(red: 0, green: 0.47, blue: 0.7), Color(red: 0.02, green: 0.17, blue: 0.34)], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [.cyan.opacity(0.55), .clear], center: UnitPoint(x: 0.22, y: 0.38), startRadius: 0, endRadius: 330)
-            }.ignoresSafeArea()
+            if normal {
+                if sky == "sky" { HoloSky() } else { WallpaperView(name: sky) }
+            } else { Color(white: 0.07).ignoresSafeArea() }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: normal)
         .onChange(of: query) { page = 0 }
         .onChange(of: pages.count) { _, count in page = HomePages.valid(page, count: count) }
     }

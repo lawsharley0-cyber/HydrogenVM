@@ -16,6 +16,50 @@ final class LibraryUITests: XCTestCase {
         app.launch()
     }
 
+    func testDeviceClassic() { walkDevice("icons") }
+    func testDeviceHolo() { walkDevice("android") }
+
+    private func walkDevice(_ layout: String) {
+        app.terminate()
+        app.launchArguments += ["-library.layout", layout, "-device.lockOnStart", "NO"]
+        app.launch()
+        if layout == "android" {
+            let drawer = app.buttons["Apps"].firstMatch
+            XCTAssertTrue(drawer.waitForExistence(timeout: 15))
+            shot(layout + " Home")
+            drawer.tap()
+        }
+        let launcher = app.buttons["device-apps"].firstMatch
+        XCTAssertTrue(launcher.waitForExistence(timeout: 15))
+        shot(layout + " before opening applications")
+        launcher.tap()
+        XCTAssertTrue(app.buttons["desk-calculator"].waitForExistence(timeout: 5))
+        shot(layout + " applications")
+        for item in ["calculator","notes","clock","weather","music","photos","camera","messages","contacts","calendar","browser","phone"] {
+            let tile = app.buttons["desk-" + item].firstMatch
+            scroll(to: tile)
+            tile.tap()
+            let close = app.buttons["desk-back"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            if item == "calculator" {
+                for key in ["C","3","+","4","="] { app.buttons[key].firstMatch.tap() }
+                XCTAssertEqual(app.staticTexts["calculation"].label, "7")
+            }
+            shot(layout + " " + item)
+            close.tap()
+            XCTAssertTrue(app.buttons["desk-calculator"].waitForExistence(timeout: 5))
+        }
+        let settings = app.buttons["desk-settings"].firstMatch
+        scroll(to: settings)
+        settings.tap()
+        let audio = app.buttons["device-preferences"].firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 8))
+        shot(layout + " settings")
+        audio.tap()
+        XCTAssertTrue(app.switches["Mute system sounds"].waitForExistence(timeout: 5))
+        shot(layout + " system sounds")
+    }
+
     func testRecentShelf() {
         app.terminate()
         let games = (0..<10).map { "test.hydrogenvm.zone\($0)" }.joined(separator: "\n")
