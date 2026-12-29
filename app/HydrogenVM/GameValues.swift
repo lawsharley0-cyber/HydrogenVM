@@ -47,7 +47,9 @@ enum ValueKind: String, CaseIterable, Identifiable, Codable, Sendable {
         let first = name.firstIndex(of: "per").map { Array(name[..<$0]) } ?? name
         let own = first.indices.filter { $0 == 0 || !units.contains(first[$0]) || !first[$0 - 1].allSatisfy(\.isNumber) }.map { first[$0] }, all = own.joined()
         if all.contains("hitpoint") { return .health }
-        if all.contains("knockback") { return .speed }
+        if ["knockback", "kickback", "pushback", "firerate", "rateoffire", "usespeed", "shootspeed"].contains(where: { all.contains($0) }) { return .speed }
+        if ["usetime", "useanimation", "attackinterval", "firedelay"].contains(all) { return .time }
+        if ["hitboxwidth", "hitboxheight", "projectilesize", "itemscale", "weaponscale"].contains(all) { return .size }
         if own.last == "rate", ValueKind.chance.fits(own) { return .chance }
         // Words that say little by themselves come last: "health max", "damage percent", "jump power".
         let weak: Set = ["max", "min", "percent", "percentage", "multiplier", "points", "power", "strength"]

@@ -73,6 +73,8 @@ struct RemixPage: View {
                             }
                             LabeledContent("Similarity", value: chosen.strictness.formatted(.percent))
                             Slider(value: $chosen.strictness, in: 0...1, step: 0.05)
+                            HStack { Text("More swaps"); Spacer(); Text("Closer matches") }.font(.caption)
+                            Text("Lower similarity groups unfamiliar names by shape or duration. Music stays with music. Animations keep their action and frame order.").font(.footnote)
                         }
                         NavigationLink("Remix Studio") { RemixStudio(model: model, museum: museum, recipe: $chosen) }
                     }.disabled(progress != nil)

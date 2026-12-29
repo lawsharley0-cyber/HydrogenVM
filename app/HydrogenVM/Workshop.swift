@@ -177,6 +177,16 @@ struct Remix: Codable, Equatable, Sendable {
         return audio ? nil : "visual"
     }
 
+    // A filename stem is a hint, not a separate semantic class for every
+    // unfamiliar asset. Known subjects stay separate even at maximum variety.
+    private static func bucket(_ role: String?, strictness: Double, audio: Bool = false) -> String {
+        let name = role ?? "unlabelled"
+        if strictness < 0.8 && (name.contains("/") || role == nil || name == "visual") {
+            return audio ? "other effects" : "visual"
+        }
+        return name
+    }
+
     // Alpha describes the silhouette. Color breaks ties between similar shapes.
     static func distance(_ lhs: [UInt8], _ rhs: [UInt8]) -> Double {
         guard lhs.count == rhs.count, !lhs.isEmpty else { return 1 }
@@ -232,15 +242,16 @@ struct Remix: Codable, Equatable, Sendable {
         let pool = sources.flatMap { source in
             (source.museum.all(.song) + source.museum.all(.sound)).map { (source.bundle, $0) }
         }
-        let groups = Dictionary(grouping: pool) { role($0.1) }.mapValues { group in
+        let groups = Dictionary(grouping: pool) { bucket(role($0.1), strictness: strictness, audio: true) }.mapValues { group in
             group.sorted { ($0.1.seconds ?? 0) < ($1.1.seconds ?? 0) }
         }
         for item in game.museum.all(.song) + game.museum.all(.sound) {
-            let category = role(item)
-            guard let category, let choices = groups[category], !choices.isEmpty else { continue }
+            let category = bucket(role(item), strictness: strictness, audio: true)
+            guard let choices = groups[category], !choices.isEmpty else { continue }
             let seconds = item.seconds ?? 0
-            let low = category == "music" ? 0 : choices.partitioningIndex { ($0.1.seconds ?? 0) * 2 + 0.3 >= seconds }
-            let high = category == "music" ? choices.count : choices.partitioningIndex { ($0.1.seconds ?? 0) > seconds * 2 + 0.3 }
+            let ratio = 1.4 + 3.6 * (1 - strictness)
+            let low = category == "music" || seconds == 0 ? 0 : choices.partitioningIndex { ($0.1.seconds ?? 0) * ratio + 0.3 >= seconds }
+            let high = category == "music" || seconds == 0 ? choices.count : choices.partitioningIndex { ($0.1.seconds ?? 0) > seconds * ratio + 0.3 }
             guard low < high else { continue }
             let center = choices.partitioningIndex { ($0.1.seconds ?? 0) >= seconds }
             let keys = tags(item)
@@ -260,10 +271,10 @@ struct Remix: Codable, Equatable, Sendable {
                     guard bundle != game.bundle || donor.id != item.id else { continue }
                     guard let source = donor.places.first(where: { target.hasRoom(for: $0) && (target.takesAnySound || $0.fileKind == target.fileKind) }) else { continue }
                     considered += 1
-                    let duration = abs(log(((donor.seconds ?? 0) + 0.05) / (seconds + 0.05)))
+                    let duration = seconds > 0 && (donor.seconds ?? 0) > 0 ? abs(log(((donor.seconds ?? 0) + 0.05) / (seconds + 0.05))) : 0.35
                     let overlap = Double(keys.intersection(tags(donor)).count)
-                    if duration > 1.5 - 1.25 * strictness { continue }
-                    let cost = duration - 0.25 * overlap + Double.random(in: 0...0.09, using: &random)
+                    if duration > (category == "music" ? 4 : 2.1) * (1 - strictness) + 0.32 { continue }
+                    let cost = duration - 0.25 * overlap + Double.random(in: 0...(0.06 + 0.55 * (1 - strictness)), using: &random)
                     let loan = Loan(bundle: bundle, place: source)
                     if firstOnly { return [target: loan] }
                     ranked.add(loan, score: cost)
@@ -329,8 +340,12 @@ struct Remix: Codable, Equatable, Sendable {
         let key: StripKey
         let frames: [Loan]
         let category: String
+        func frame(_ index: Int, of count: Int) -> Loan {
+            let phase = Double(index) / Double(max(1, count - 1))
+            return frames[Int((phase * Double(frames.count - 1)).rounded())]
+        }
     }
-    private static func strips(_ games: [Game]) -> [Strip] {
+    private static func strips(_ games: [Game], strictness: Double) -> [Strip] {
         var groups: [StripKey: [(Int, Loan, String)]] = [:], order: [StripKey] = []
         let actions: Set<String> = ["walk","run","jump","idle","attack","die","death","hit","shoot","swim","left","right","up","down","fall","fly","stand","hurt"]
         for game in games {
@@ -343,20 +358,20 @@ struct Remix: Codable, Equatable, Sendable {
                     let key = StripKey(sheet: Loan(bundle: game.bundle, place: place.sheet), stem: stem)
                     if groups[key] == nil { order.append(key) }
                     let action = words(figure.name).filter { actions.contains($0) }.joined(separator: "-")
-                    let tag = (role(one) ?? "unknown") + "|" + action
+                    let tag = bucket(role(one), strictness: strictness) + "|" + action
                     groups[key, default: []].append((Int(String(digits.reversed())) ?? 0, Loan(bundle: game.bundle, place: place), tag))
                 }
             }
         }
         return order.compactMap { key in
             guard let rows = groups[key]?.sorted(by: { $0.0 < $1.0 }), let first = rows.first else { return nil }
-            return Strip(key: key, frames: rows.map { $0.1 }, category: first.2 + "|\(rows.count)")
+            return Strip(key: key, frames: rows.map { $0.1 }, category: first.2 + (strictness >= 0.7 ? "|\(rows.count)" : rows.count == 1 ? "|single" : "|sequence"))
         }
     }
 
     private static func animations<R: RandomNumberGenerator>(_ game: Game, _ others: [Game], strictness: Double, using random: inout R) -> [Exhibit.Place: Repaint.Put] {
-        let targets = strips([game])
-        let sources = Dictionary(grouping: others.isEmpty ? targets : strips(others), by: \.category)
+        let targets = strips([game], strictness: strictness)
+        let sources = Dictionary(grouping: others.isEmpty ? targets : strips(others, strictness: strictness), by: \.category)
         var result: [Exhibit.Place: Repaint.Put] = [:]
         for strip in targets {
             guard let options = sources[strip.category], !strip.frames.contains(where: { $0.place.isFixed }) else { continue }
@@ -364,20 +379,24 @@ struct Remix: Codable, Equatable, Sendable {
             var best: Strip?, cost = Double.infinity
             for i in 0..<min(64, options.count) {
                 let other = options[(start + i) % options.count]
-                guard other.key.sheet != strip.key.sheet else { continue }
-                var score = 0.0
-                for (a,b) in zip(strip.frames, other.frames) {
+                guard other.key != strip.key else { continue }
+                let ratio = Double(other.frames.count) / Double(strip.frames.count)
+                guard abs(log2(ratio)) <= 1 - strictness else { continue }
+                var score = abs(log2(ratio)) + Double.random(in: 0...0.2, using: &random)
+                for (index, a) in strip.frames.enumerated() {
+                    let b = other.frame(index, of: strip.frames.count)
                     guard let x = a.place.figure, let y = b.place.figure else { score = .infinity; break }
                     let turned = x.turn != .none && y.turn == .none || x.turn == .none && y.turn != .none
                     let dx = log2(Double(max(1,x.width)) / Double(max(1,turned ? y.height : y.width)))
                     let dy = log2(Double(max(1,x.height)) / Double(max(1,turned ? y.width : y.height)))
-                    guard abs(dx-dy) <= 0.65 - strictness * 0.5, max(abs(dx),abs(dy)) <= 1.5 else { score = .infinity; break }
+                    guard abs(dx-dy) <= 1.05 - strictness * 0.9, max(abs(dx),abs(dy)) <= 2.5 - strictness else { score = .infinity; break }
                     score += abs(dx-dy) + 0.2 * (abs(dx) + abs(dy))
                 }
                 if score < cost { best = other; cost = score }
             }
             guard let best else { continue }
-            for (a,b) in zip(strip.frames,best.frames) {
+            for (index, a) in strip.frames.enumerated() {
+                let b = best.frame(index, of: strip.frames.count)
                 result[a.place] = Repaint.Put(figure: a.place.figure, from: b)
             }
         }
@@ -388,7 +407,7 @@ struct Remix: Codable, Equatable, Sendable {
     /// sheet stays where it is, or a game would show slices of it. `others` empty: the game's own.
     static func shuffled<R: RandomNumberGenerator>(_ game: Game, from others: [Game] = [], focused: Bool = false, strictness: Double = 0, using random: inout R) -> [Repaint] {
         let mapped = focused ? animations(game, others, strictness: strictness, using: &random) : [:]
-        var pool = Shapes(others.isEmpty ? [game] : others, focused: focused), result: [Repaint] = []
+        var pool = Shapes(others.isEmpty ? [game] : others, focused: focused, strictness: strictness), result: [Repaint] = []
         for (sheet, targets) in Dictionary(grouping: game.museum.picturesToMix.flatMap { one in one.places.filter { !$0.isFixed }.map { ($0, one) } }, by: \.0.sheet).sorted(by: { ($0.key.path, $0.key.part ?? "") < ($1.key.path, $1.key.part ?? "") }) {
             // To open a sheet takes a moment. Figures that lie together come from a few of them.
             var near = !focused && targets.count > 8 ? pool.some(6, using: &random) : nil
@@ -428,13 +447,13 @@ struct Remix: Codable, Equatable, Sendable {
         private var byShape: [Shape: [Loan]] = [:]
         private var bySheet: [[(Shape, Loan)]] = []
 
-        init(_ games: [Game], focused: Bool = false) {
+        init(_ games: [Game], focused: Bool = false, strictness: Double = 0) {
             self.focused = focused
             var sheets: [Loan: [(Shape, Loan)]] = [:]
             for game in games {
                 for one in game.museum.picturesToMix {
                     var shape = Self.shape(one)
-                    if focused { guard let group = Remix.role(one) else { continue }; shape.role = group }
+                    if focused { guard let group = Remix.role(one) else { continue }; shape.role = Remix.bucket(group, strictness: strictness) }
                     let loan = Loan(bundle: game.bundle, place: one.best)
                     if focused {
                         details[loan] = (one.width ?? 0, one.height ?? 0, Remix.tags(one), one.preview)
@@ -456,11 +475,19 @@ struct Remix: Codable, Equatable, Sendable {
         }
         mutating func like<R: RandomNumberGenerator>(_ one: Exhibit, but own: Loan, strictness: Double = 0, using random: inout R) -> Loan? {
             var shape = Self.shape(one)
-            if focused { guard let group = Remix.role(one) else { return nil }; shape.role = group }
+            if focused { guard let group = Remix.role(one) else { return nil }; shape.role = Remix.bucket(group, strictness: strictness) }
             let keys = focused ? Remix.tags(one) : []
             alternatives = []
             var ranked = Ranked()
-            for (side, tall) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            var offsets = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+            if focused && strictness < 0.65 {
+                for side in -3...3 {
+                    for tall in -2...2 where abs(side) == 3 || abs(tall) == 2 || (abs(side) == 2 && tall != 0) {
+                        offsets.append((side, tall))
+                    }
+                }
+            }
+            for (side, tall) in offsets {
                 guard let all = byShape[Shape(side: shape.side + side, tall: shape.tall + tall, role: shape.role)], shape.side >= 0 || (side, tall) == (0, 0) else { continue }
                 if focused {
                     let start = Int.random(in: all.indices, using: &random)
@@ -469,15 +496,16 @@ struct Remix: Codable, Equatable, Sendable {
                         guard loan != own, let other = details[loan] else { continue }
                         let dx = log2(Double(max(1, other.width)) / Double(max(1, one.width ?? 1)))
                         let dy = log2(Double(max(1, other.height)) / Double(max(1, one.height ?? 1)))
-                        guard loan.place.figure == nil || one.best.figure != nil, abs(dx - dy) <= 0.65 - 0.5 * strictness else { continue }
+                        guard (loan.place.figure == nil) == (one.best.figure == nil), abs(dx - dy) <= 1.15 - strictness else { continue }
                         let overlap = Double(keys.intersection(other.tags).count)
                         var visual = 0.0
                         if let a = one.preview, let b = other.pixels {
                             visual = Remix.distance(a, b)
-                            guard visual > 0, visual < (shape.role == "visual" ? 0.18 : 0.55) * (1 - 0.65 * strictness) else { continue }
-                        } else if shape.role == "visual" { continue }
+                            let limit = shape.role == "visual" ? 0.44 - 0.36 * strictness : 0.95 - 0.73 * strictness
+                            guard visual < limit, visual > 0 || (strictness < 0.3 && loan.place.bytes != own.place.bytes) else { continue }
+                        } else if shape.role == "visual" && overlap == 0 && strictness >= 0.25 { continue }
                         let score = visual * 3 + abs(dx - dy) * 2 + (abs(dx) + abs(dy)) * 0.3 - overlap * 0.55
-                            + Double.random(in: 0...0.15, using: &random)
+                            + Double.random(in: 0...(0.08 + 0.75 * (1 - strictness)), using: &random)
                         ranked.add(loan, score: score)
                     }
                     continue

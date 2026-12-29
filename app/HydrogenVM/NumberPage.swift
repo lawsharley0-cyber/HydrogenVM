@@ -3,7 +3,10 @@ import SwiftUI
 /// "Change a number": the game waits, and the player taps the number in its picture, or types it. The steps are in
 /// ScreenNumber.swift (NumberHunt).
 struct NumberPage: View {
+    let app: InstalledApp
     let hunter: NumberHunter
+    @State private var inspect = false
+    @State private var nearby: [String] = []
     let close: () -> Void
     /// The rule hunter: which line of the game changes this number? 0: the one that is looked for. Answers with why not.
     let huntRule: (Int, String) async -> String?
@@ -31,6 +34,38 @@ struct NumberPage: View {
         }
         .background(Color.black.ignoresSafeArea())
         .foregroundStyle(.white)
+        .sheet(isPresented: $inspect) {
+            NavigationStack {
+                List {
+                    if !nearby.isEmpty {
+                        Section("Nearby screen text") {
+                            ForEach(nearby.indices, id: \.self) { index in
+                                Text(nearby[index])
+                                if let help = ItemProperty.help(nearby[index]) { Text(help).font(.caption) }
+                            }
+                        }
+                    }
+                    if let value = hunter.pad.number {
+                        Section("Possible items") {
+                            NavigationLink("Find properties matching " + value.text) {
+                                TweaksPage(app: app, itemQuery: "", delta: value.value)
+                            }
+                            Text("Equipment bonuses and armor can change the number on screen. Confirm the item name before editing.")
+                        }
+                    }
+                }
+                .navigationTitle("Inspect number")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { inspect = false } } }
+                .task {
+                    nearby = []
+                    guard let spot = hunter.chosen, let picture = hunter.picture,
+                          spot.number.value == hunter.pad.number?.value, !spot.place.isEmpty else { return }
+                    let area = spot.place.insetBy(dx: -0.32, dy: -max(0.1, spot.place.height * 4))
+                    let lines = await NumberReader.shared.tooltip(picture, area: area)
+                    nearby = lines.map { $0.0 }.filter { ItemProperty.help($0) != nil }
+                }
+            }
+        }
         .onChange(of: hunter.missedAt) { isMissed = true }
         .onChange(of: hunter.pad) { isMissed = false }
         .onChange(of: hunt.step) { AccessibilityNotification.ScreenChanged(hunt.title(hunter.numbers)).post() }
@@ -130,6 +165,10 @@ struct NumberPage: View {
                 entry
                 if !suggestions.isEmpty { suggestionRow }
                 keys(isLow: isLow)
+                if takesTaps, hunter.pad.number != nil {
+                    Button("Inspect number and related properties") { inspect = true }
+                        .disabled(hunter.isBusy)
+                }
             }
             switch hunt.step {
             case .play:

@@ -25,6 +25,13 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
     static func problem(_ work: () throws -> Void) -> String { do { try work(); return "none" } catch { return error.localizedDescription } }
 
     static func main() throws {
+        let nested = ValueFile(Data(#"{"7":{"displayName":"WoodenBow","stats":{"damage":5,"kickBack":2.5,"shootSpeed":4,"useAnimation":12,"hitboxWidth":6},"scale":1.2},"8":{"name":"Sword","damage":9}}"#.utf8), type: "json")!
+        let gear = GameRules(families: GameRules.families(in: nested, path: "items.json")).items
+        check(gear.count == 2 && gear.first(where: { $0.name == "WoodenBow" })?.fields.count == 6, "join nested weapon attributes to the named item")
+        check(GameRules.Item.search("Unreal Wooden Bow 5 ranged damage", in: gear).first?.name == "WoodenBow", "tooltip with modifier")
+        check(GameRules.Item.search("knockback", in: gear).map(\.name) == ["WoodenBow"], "kickback synonym")
+        check(GameRules.Item.search("2.5", in: gear).map(\.name) == ["WoodenBow"], "decimal field")
+        check(ItemProperty.help("useAnimation") != ItemProperty.help("shootSpeed") && ItemProperty.help("Kick back") != nil, "explain separate properties")
         let bow = ValueFile(Data(#"{"Bow":{"damage":5,"hitSpeed":3,"knockBack":1.5},"Sword":{"damage":9}}"#.utf8), type: "json")!
         let objects = GameRules(families: GameRules.families(in: bow, path: "weapons.json")).items
         let suggested = GameRules(families: GameRules.families(in: bow, path: "weapons.json")).candidates(delta: -5)

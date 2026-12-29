@@ -187,6 +187,7 @@ final class RunModel {
         case nil: break
         }
         if inputEnabled && !motion.isAccelerometerActive { startSensors() }
+        play.bridge.syncLocal(playing: inputEnabled)
         if inputEnabled { play.pass(); collectMuseum(session) }
         applySpeed()
         syncVirtualController()
@@ -677,6 +678,7 @@ final class RunModel {
         numbers.reset(for: s)
         opensNumbers = false
         play.begin(s)
+        play.bridge.primary = s
         catcher.session = s
         (page, opensPage, pausedForPage) = (nil, false, false)
         activeMods = modded?.mods ?? []
@@ -806,6 +808,7 @@ final class RunModel {
         s.onExit = { [weak self] code, crash in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.play.bridge.stop()
                 self.keyboard = nil
                 self.photoPicker = nil
                 self.documentPicker = nil
@@ -1554,6 +1557,12 @@ struct RunView: View {
                             editingControllerTargets = false
                         }
                     }
+                    if model.play.bridge.second != nil, model.inputEnabled, !choosingSpot, !editingControllerTargets {
+                        let rect = playerGeo.rect
+                        LocalBridgePane(bridge: model.play.bridge)
+                            .frame(width: rect.width * 0.4, height: rect.height * 0.4, alignment: .top)
+                            .position(x: rect.minX + rect.width * (model.play.bridge.left ? 0.22 : 0.78), y: rect.minY + rect.height * 0.22)
+                    }
                     if let spot = model.play.bridge.position, model.inputEnabled {
                         Button {
                             if model.play.bridge.previewing { model.play.bridge.receive(.rebound, preview: true) }
@@ -1676,7 +1685,7 @@ struct RunView: View {
         // Not a cover of its own: this page must not go away, as it ends the game when it does.
         .overlay {
             if let photo = model.photo { PhotoPage(app: app, game: photo) { model.closePhoto() } }
-            if model.changesNumbers { NumberPage(hunter: model.numbers, close: { model.closeNumbers() }) { await model.hunt($0, name: $1) } }
+            if model.changesNumbers { NumberPage(app: model.app, hunter: model.numbers, close: { model.closeNumbers() }) { await model.hunt($0, name: $1) } }
             switch model.page {
             case .tweaks: NavigationStack {
                 LiveTweaksPage(model: model, director: model.play, numbers: model.numbers,

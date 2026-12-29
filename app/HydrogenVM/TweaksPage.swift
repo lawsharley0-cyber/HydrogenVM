@@ -116,10 +116,10 @@ struct TweaksPage: View {
     private var inspector: some View {
         Section("Item inspector") {
             if let delta {
-                Text("Suggestions match the observed change of " + String(abs(delta)) + ". Check the item and file before changing it.")
+                Text("Suggestions match a value or change of " + String(abs(delta)) + ". Check the item and file before changing it.")
                 Button("Show all items") { self.delta = nil; selected = nil; items = model.rules?.items ?? [] }
             }
-            TextField("Search items, files or properties", text: $query)
+            TextField("Search items, files, properties or numbers", text: $query)
                 .autocorrectionDisabled()
                 .onChange(of: query) { _, _ in selected = nil }
             if let comparison {
@@ -137,6 +137,7 @@ struct TweaksPage: View {
                     Button { edited = field } label: {
                         LabeledContent(field.title, value: (changed ?? field.value).shown)
                     }
+                    if let help = ItemProperty.help(field.title) { Text(help).font(.caption).foregroundStyle(.secondary) }
                     if let source = comparison, source.id != item.id, let other = source.counterpart(for: field) {
                         let donor = model.wanted.single[source.id.file]?[other.id] ?? other.value
                         Button("Copy " + other.title + " · " + donor.shown + " from " + source.name) {
@@ -148,11 +149,7 @@ struct TweaksPage: View {
                     }
                 }
             } else {
-                let terms = ValueName.words(query)
-                let matches = items.lazy.filter { item in
-                    let text = item.name + " " + item.id.file + " " + item.fields.map(\.title).joined(separator: " ")
-                    return terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
-                }.prefix(31)
+                let matches = GameRules.Item.search(query, in: items)
                 if matches.isEmpty { Text("No matching item. Try a shorter name or a property like damage.") }
                 ForEach(Array(matches.prefix(30))) { item in
                     Button { selected = item } label: {

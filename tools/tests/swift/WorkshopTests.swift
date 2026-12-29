@@ -39,11 +39,11 @@ struct WorkshopTests {
         }
         var rng = SeededRandom(7)
         var atlas = GameMuseum()
-        func frames(_ actor: String, _ action: String) -> [Exhibit] {
+        func frames(_ actor: String, _ action: String, shared: Bool = false) -> [Exhibit] {
             [10, 2, 1].map { i in
                 let name = actor + "_" + action + String(i)
-                let frame = Figure(name: name, x: i*16, y: 0, width: 16, height: 16)
-                return Exhibit(kind: .figure, title: name, places: [.init(path: actor + ".png", figure: frame, bytes: 512)], width: 16, height: 16)
+                let frame = Figure(name: name, x: i*16, y: shared && actor == "enemy" ? 16 : 0, width: 16, height: 16)
+                return Exhibit(kind: .figure, title: name, places: [.init(path: shared ? "actors.png" : actor + ".png", figure: frame, bytes: 512)], width: 16, height: 16)
             }
         }
         atlas.exhibits[.figure] = frames("hero","run") + frames("villain","run") + frames("enemy","jump")
@@ -67,7 +67,9 @@ struct WorkshopTests {
         }
         let similar = Remix.shuffled((mine, anonymous), focused: true, using: &rng)
         check(similar.count == 2 && similar.allSatisfy { $0.sheet.path != "2.png" }, "unnamed sprites need similar silhouettes and color")
-        let paired = Remix.shuffled((mine, families), focused: true, using: &rng)
+        let loose = Remix.shuffled((mine, families), focused: true, strictness: 0, using: &rng)
+        check(loose.count == 3, "more swaps permits a compatible unknown family")
+        let paired = Remix.shuffled((mine, families), focused: true, strictness: 1, using: &rng)
         check(paired.count == 2 && paired.allSatisfy { $0.sheet.path.hasPrefix("Falcon") }, "unknown related textures")
         families.exhibits[.sound] = [("Hit1",0.4), ("Hit2",0.42), ("Hit3",0.9), ("Jump",0.41)].map { name, duration in
             Exhibit(kind: .sound, title: name, places: [.init(path: name + ".wav", bytes: 60)], seconds: duration)
@@ -75,6 +77,21 @@ struct WorkshopTests {
         let effects = Remix.focusedSounds((mine, families), from: [], using: &rng)
         check(effects[families.all(.sound)[0].best]?.place.path == "Hit2.wav", "nearest matching sound")
         check(effects[families.all(.sound)[3].best] == nil, "no unrelated sound")
+        var looseSounds = GameMuseum()
+        looseSounds.exhibits[.sound] = ["blip", "whizz"].map {
+            Exhibit(kind: .sound, title: $0, places: [.init(path: $0 + ".wav", bytes: 64)], seconds: 0.5)
+        }
+        check(Remix.focusedSounds((mine, looseSounds), from: [], using: &rng).count == 2, "unknown effect names can swap")
+        check(Remix.focusedSounds((mine, looseSounds), from: [], strictness: 1, using: &rng).isEmpty, "strict effects require shared family")
+        var shared = GameMuseum()
+        shared.exhibits[.figure] = frames("hero","run", shared: true) + frames("enemy","run", shared: true)
+        let within = Remix.shuffled((mine, shared), focused: true, using: &rng)
+        check(within.count == 1 && within[0].puts.count == 6 && within[0].puts.allSatisfy { $0.figure?.y != $0.from.place.figure?.y && $0.figure?.x == $0.from.place.figure?.x }, "different animation strips on the same sheet swap in order")
+        var unequal = GameMuseum()
+        unequal.exhibits[.figure] = frames("hero","run") + frames("enemy","run").suffix(2)
+        let flexible = Remix.shuffled((mine, unequal), focused: true, using: &rng)
+        check(flexible.count == 2 && flexible.map { $0.puts.count }.sorted() == [2,3], "adapt animation length while preserving target frame slots")
+        check(Remix.shuffled((mine, unequal), focused: true, strictness: 1, using: &rng).isEmpty, "strict animation requires matching frame count")
         let focused = Remix(mixedSounds: true, mixedPictures: true, seed: 12, focused: true)
         var studio = focused
         studio.strictness = 0.7

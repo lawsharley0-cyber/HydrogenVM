@@ -14,6 +14,7 @@ struct LiveTweaksPage: View {
     @State private var checkingCounter = false
     @State private var cropped: NumberSpot?
     @State private var inspecting = false
+    @State private var tooltip: [(String, [NumberSpot])] = []
     @State private var itemName = ""
     @State private var itemDelta: Double?
     @State private var showItems = false
@@ -30,6 +31,7 @@ struct LiveTweaksPage: View {
         List {
             Section {
                 Button("Inspect an item", systemImage: "scope") {
+                    tooltip = []
                     itemDelta = nil
                     if numbers.picture != nil { inspecting = true }
                     else { itemName = ""; showItems = true }
@@ -37,13 +39,14 @@ struct LiveTweaksPage: View {
             } footer: {
                 Text("Select the item’s name or tooltip, then confirm the match. Only properties found in game files can be edited. Restart the game to load changes.")
             }
+            if !tooltip.isEmpty { observedItem }
             if model.canTrace { guided } else { Text("Turn off internet access for this game and relaunch it to trace behaviors.") }
             found(director)
             if case .none = director.hunt, model.guidedValue == nil {
                 if model.canTrace && numbers.hunt.step == .ask { actionPanel }
                 capturePanel
             }
-            BridgeControls(bridge: director.bridge, rules: director.book.rules, still: numbers.picture, close: close)
+            BridgeControls(bridge: director.bridge, currentID: model.app.info.bundleIdentifier, rules: director.book.rules, still: numbers.picture, close: close)
             rules
         }
         .glossList()
@@ -69,8 +72,9 @@ struct LiveTweaksPage: View {
                     inspecting = false
                     guard let area else { return }
                     Task {
-                        itemName = await NumberReader.shared.itemLabel(still, area: area)
-                        showItems = true
+                        tooltip = await NumberReader.shared.tooltip(still, area: area)
+                        itemName = tooltip.first(where: { $0.0.contains(where: \.isLetter) })?.0 ?? tooltip.first?.0 ?? ""
+                        if tooltip.isEmpty { showItems = true }
                     }
                 }
             }
@@ -222,6 +226,30 @@ struct LiveTweaksPage: View {
         .listRowBackground(Gloss.card)
     }
 
+    private var observedItem: some View {
+        Section("Read from screen") {
+            ForEach(tooltip.indices, id: \.self) { index in
+                let line = tooltip[index]
+                Text(line.0).bold()
+                if let help = ItemProperty.help(line.0) { Text(help).font(.caption) }
+                ForEach(line.1) { spot in
+                    Button("Find live value " + spot.number.text) { capture(spot) }
+                    Button("Match properties worth " + spot.number.text) {
+                        itemDelta = spot.number.value
+                        itemName = ""
+                        showItems = true
+                    }
+                }
+            }
+            Text("These are screen readings. Verify matches before editing. A number alone can belong to several objects.")
+            Button("Search editable items") {
+                itemDelta = nil
+                itemName = tooltip.first(where: { $0.0.contains(where: \.isLetter) })?.0 ?? ""
+                showItems = true
+            }
+        }
+    }
+
     private var capturePanel: some View {
         GlossSection {
             if numbers.isReading { ProgressView("Reading the game screen…") }
@@ -266,6 +294,13 @@ struct LiveTweaksPage: View {
                     if clue.fit == .yes {
                         Button { edited = .clue(clue, name) } label: { ClueRow(clue: clue) }.buttonStyle(.plain).accessibilityIdentifier("rules-clue-\(clue.id)")
                     } else { ClueRow(clue: clue) }
+                    if clue.after != clue.before {
+                        Button("Find items matching this change") {
+                            itemName = ""
+                            itemDelta = clue.after - clue.before
+                            showItems = true
+                        }
+                    }
                 }
                 Button("Leave it as it is") { director.endHunt() }
             } header: { Text("What changes \(name)") } footer: {
@@ -424,13 +459,14 @@ struct TraceSelection: View {
     let still: Still
     var inspecting = false
     var platform = false
+    var control = false
     var counter = false
     let finish: (CGRect?) -> Void
     @State private var area: CGRect?
 
     var body: some View {
         VStack {
-            Text(counter ? "Drag around one number, such as health or ammunition." : platform ? "Drag a box over a platform. Visitors bounce off its top edge." : inspecting ? "Drag around the item name or search manually after selecting." : "Drag around the object you want to trace.").multilineTextAlignment(.center)
+            Text(control ? "Drag around the button to trigger." : counter ? "Drag around one number, such as health or ammunition." : platform ? "Drag a box over a platform. Visitors bounce off its top edge." : inspecting ? "Drag around the whole tooltip, including the name and stats." : "Drag around the object you want to trace.").multilineTextAlignment(.center)
             Image(decorative: still.image, scale: 1).resizable().scaledToFit()
                 .overlay {
                     GeometryReader { proxy in
@@ -457,7 +493,7 @@ struct TraceSelection: View {
             HStack {
                 Button("Cancel") { finish(nil) }
                 Spacer()
-                Button(counter ? "Read counter" : platform ? "Set platform" : inspecting ? "Find item" : "Resume and trace") { finish(area) }.disabled(area == nil).accessibilityIdentifier("trace-go")
+                Button(control ? "Link control" : counter ? "Read counter" : platform ? "Set platform" : inspecting ? "Find item" : "Resume and trace") { finish(area) }.disabled(area == nil).accessibilityIdentifier("trace-go")
             }.buttonStyle(.borderedProminent)
         }
         .padding().background(.black).preferredColorScheme(.dark)
