@@ -92,7 +92,17 @@ LoadedLib* mapWithDependencies(Process& p, Library& L, const std::string& path, 
     const size_t at = L.libs.size() - 1;
     for (const auto& n : lib->so.needed) {
         if (isSystemLibrary(n)) continue;
-        const fs::path dep = fs::path(L.libDir) / n;
+        fs::path dep = fs::path(L.libDir) / n;
+        if (!fs::exists(dep)) {
+            // Try unversioned SONAME fallback (e.g. libSDL2-2.0.so.0 -> libSDL2.so).
+            std::string base = n;
+            if (auto so = base.find(".so"); so != std::string::npos) {
+                std::string stem = base.substr(0, so);
+                if (auto dash = stem.find('-'); dash != std::string::npos) stem.resize(dash);
+                fs::path alt = fs::path(L.libDir) / (stem + ".so");
+                if (fs::exists(alt)) dep = alt;
+            }
+        }
         if (!fs::exists(dep)) {
             p.logf(LogLevel::Warning, "Android: %s needs %s, which the APK doesn't have", name.c_str(), n.c_str());
             continue;
@@ -345,6 +355,7 @@ uint32_t dl_open(Ctx& x, GuestPtr fileP, int32_t) {
             if (!L.libs[i]->initialized) initialize(x.proc, x.cpu, *L.libs[i]);
             return gameSoinfo(x, L, i);
         }
+    if (name == "libGLESv3.so") L.gles3Loaded = true;
     if (isSystemLibrary(name)) return systemSoinfo(x, name);
     // A library of the APK that wasn't in the ABI folder (a path in the app's data, say).
     const std::string host = x.proc.hostPath(file);

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <cwctype>
+#include <fnmatch.h>
 #include <array>
 #include <map>
 #include <mutex>
@@ -515,6 +516,17 @@ int32_t f_fstatfs(Ctx& x, int32_t fd, GuestPtr buf) {
     x.mem.write<uint32_t>(buf + 60, 4096);       // f_frsize
     return 0;
 }
+int32_t f_statfs64(Ctx& x, GuestPtr path, GuestPtr buf) {
+    if (!path || !buf) { setLinuxErrno(x, 14); return -1; }
+    return f_fstatfs(x, 0, buf);
+}
+int32_t f_fnmatch(Ctx& x, GuestPtr pattern, GuestPtr str, int32_t flags) {
+    if (!pattern || !str) return FNM_NOMATCH;
+    return ::fnmatch(x.proc.readCString(pattern).c_str(), x.proc.readCString(str).c_str(), flags);
+}
+void f_mallinfo(Ctx& x, GuestPtr sret) {
+    if (sret) std::memset(x.mem.host(sret), 0, 40);
+}
 int32_t f_link(Ctx& x, GuestPtr oldp, GuestPtr newp) {
     return ::link(x.proc.hostPath(x.proc.readCString(oldp)).c_str(),
                   x.proc.hostEntry(x.proc.readCString(newp), true).c_str()) < 0 ? failHost<int32_t>(x) : 0;
@@ -749,6 +761,9 @@ void registerBionicExtra(Process& p) {
     A(f_fchown, "fchown", "one user: accepted");
     R(f_fdatasync, "fdatasync", "host fsync");
     A(f_fstatfs, "fstatfs", "fixed ext4 filesystem stats");
+    A(f_statfs64, "statfs64", "fixed ext4 filesystem stats");
+    R(f_fnmatch, "fnmatch", "POSIX fnmatch");
+    A(f_mallinfo, "mallinfo", "zeroed mallinfo struct");
     R(f_link, "link", "host link");
     A(f_pathconf, "pathconf", "NAME_MAX=255, PATH_MAX=4096");
     A(f_utimensat, "utimensat", "accepted");

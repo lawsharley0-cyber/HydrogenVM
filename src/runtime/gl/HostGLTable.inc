@@ -268,6 +268,34 @@ HOSTGL_FN(glGetQueryivEXT, void, (uint32_t, uint32_t, void*))
 HOSTGL_FN(glGetQueryiv, void, (uint32_t, uint32_t, void*))
 HOSTGL_FN(glGetQueryObjectuivEXT, void, (uint32_t, uint32_t, void*))
 HOSTGL_FN(glGetQueryObjectuiv, void, (uint32_t, uint32_t, void*))
+HOSTGL_FN(glBindVertexArray, void, (uint32_t))
+HOSTGL_FN(glDeleteVertexArrays, void, (int32_t, const void*))
+HOSTGL_FN(glGenVertexArrays, void, (int32_t, void*))
+HOSTGL_FN(glIsVertexArray, uint8_t, (uint32_t))
+HOSTGL_FN(glCompressedTexImage3D, void, (uint32_t, int32_t, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, const void*))
+HOSTGL_FN(glCompressedTexSubImage3D, void, (uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, int32_t, const void*))
+HOSTGL_FN(glTexImage3D, void, (uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t, const void*))
+HOSTGL_FN(glTexSubImage3D, void, (uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t, const void*))
+HOSTGL_FN(glCopyBufferSubData, void, (uint32_t, uint32_t, intptr_t, intptr_t, intptr_t))
+HOSTGL_FN(glDrawRangeElements, void, (uint32_t, uint32_t, uint32_t, int32_t, uint32_t, const void*))
+HOSTGL_FN(glDrawRangeElementsBaseVertex, void, (uint32_t, uint32_t, uint32_t, int32_t, uint32_t, const void*, int32_t))
+HOSTGL_FN(glGenSamplers, void, (int32_t, void*))
+HOSTGL_FN(glDeleteSamplers, void, (int32_t, const void*))
+HOSTGL_FN(glBindSampler, void, (uint32_t, uint32_t))
+HOSTGL_FN(glSamplerParameteri, void, (uint32_t, uint32_t, int32_t))
+HOSTGL_FN(glSamplerParameterf, void, (uint32_t, uint32_t, float))
+HOSTGL_FN(glSamplerParameterfv, void, (uint32_t, uint32_t, const void*))
+HOSTGL_FN(glGetTexLevelParameteriv, void, (uint32_t, int32_t, uint32_t, void*))
+HOSTGL_FN(glFramebufferTextureLayer, void, (uint32_t, uint32_t, uint32_t, int32_t, int32_t))
+HOSTGL_FN(glTexStorage3D, void, (uint32_t, int32_t, uint32_t, int32_t, int32_t, int32_t))
+HOSTGL_FN(glBindBufferBase, void, (uint32_t, uint32_t, uint32_t))
+HOSTGL_FN(glBindBufferRange, void, (uint32_t, uint32_t, uint32_t, intptr_t, intptr_t))
+HOSTGL_FN(glUniformBlockBinding, void, (uint32_t, uint32_t, uint32_t))
+HOSTGL_FN(glGetUniformBlockIndex, uint32_t, (uint32_t, const char*))
+HOSTGL_FN(glClearBufferfv, void, (uint32_t, int32_t, const void*))
+HOSTGL_FN(glClearBufferiv, void, (uint32_t, int32_t, const void*))
+HOSTGL_FN(glClearBufferuiv, void, (uint32_t, int32_t, const void*))
+HOSTGL_FN(glClearBufferfi, void, (uint32_t, int32_t, float, int32_t))
 #endif
 
 #ifdef HOSTGL_WRAPPERS
@@ -1689,6 +1717,178 @@ void hg_glGetQueryObjectuiv(Ctx& x, uint32_t a_id, uint32_t a_pname, GuestPtr a_
     hc->fn.glGetQueryObjectuiv(a_id, a_pname, HG_PTR(x, a_params));
     if (hgDebug || hc->trace) hgAfter(x, hc, "glGetQueryObjectuiv", [&] { return hgArgs(a_id, a_pname, a_params); });
 }
+void hg_glBindVertexArray(Ctx& x, uint32_t a_array) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glBindVertexArray) { hgMissing(x, hc, "glBindVertexArray"); return; }
+    hc->fn.glBindVertexArray(a_array);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glBindVertexArray", [&] { return hgArgs(a_array); });
+}
+void hg_glDeleteVertexArrays(Ctx& x, int32_t a_n, GuestPtr a_arrays) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glDeleteVertexArrays) { hgMissing(x, hc, "glDeleteVertexArrays"); return; }
+    hc->fn.glDeleteVertexArrays(a_n, HG_PTR(x, a_arrays));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glDeleteVertexArrays", [&] { return hgArgs(a_n, a_arrays); });
+}
+void hg_glGenVertexArrays(Ctx& x, int32_t a_n, GuestPtr a_arrays) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glGenVertexArrays) { hgMissing(x, hc, "glGenVertexArrays"); return; }
+    hc->fn.glGenVertexArrays(a_n, HG_PTR(x, a_arrays));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glGenVertexArrays", [&] { return hgArgs(a_n, a_arrays); });
+}
+bool hg_glIsVertexArray(Ctx& x, uint32_t a_array) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glIsVertexArray) { hgMissing(x, hc, "glIsVertexArray"); return bool(); }
+    auto r = hc->fn.glIsVertexArray(a_array);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glIsVertexArray", [&] { return hgArgs(a_array); });
+    return r != 0;
+}
+void hg_glCompressedTexImage3D(Ctx& x, uint32_t a_target, int32_t a_level, uint32_t a_internalformat, int32_t a_width, int32_t a_height, int32_t a_depth, int32_t a_border, int32_t a_imageSize, GuestPtr a_data) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glCompressedTexImage3D) { hgMissing(x, hc, "glCompressedTexImage3D"); return; }
+    hc->fn.glCompressedTexImage3D(a_target, a_level, a_internalformat, a_width, a_height, a_depth, a_border, a_imageSize, HG_PTR(x, a_data));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glCompressedTexImage3D", [&] { return hgArgs(a_target, a_level, a_internalformat, a_width, a_height, a_depth, a_border, a_imageSize, a_data); });
+}
+void hg_glCompressedTexSubImage3D(Ctx& x, uint32_t a_target, int32_t a_level, int32_t a_xoffset, int32_t a_yoffset, int32_t a_zoffset, int32_t a_width, int32_t a_height, int32_t a_depth, uint32_t a_format, int32_t a_imageSize, GuestPtr a_data) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glCompressedTexSubImage3D) { hgMissing(x, hc, "glCompressedTexSubImage3D"); return; }
+    hc->fn.glCompressedTexSubImage3D(a_target, a_level, a_xoffset, a_yoffset, a_zoffset, a_width, a_height, a_depth, a_format, a_imageSize, HG_PTR(x, a_data));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glCompressedTexSubImage3D", [&] { return hgArgs(a_target, a_level, a_xoffset, a_yoffset, a_zoffset, a_width, a_height, a_depth, a_format, a_imageSize, a_data); });
+}
+void hg_glTexImage3D(Ctx& x, uint32_t a_target, int32_t a_level, int32_t a_internalformat, int32_t a_width, int32_t a_height, int32_t a_depth, int32_t a_border, uint32_t a_format, uint32_t a_type, GuestPtr a_pixels) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glTexImage3D) { hgMissing(x, hc, "glTexImage3D"); return; }
+    hc->fn.glTexImage3D(a_target, a_level, a_internalformat, a_width, a_height, a_depth, a_border, a_format, a_type, HG_PTR(x, a_pixels));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glTexImage3D", [&] { return hgArgs(a_target, a_level, a_internalformat, a_width, a_height, a_depth, a_border, a_format, a_type, a_pixels); });
+}
+void hg_glTexSubImage3D(Ctx& x, uint32_t a_target, int32_t a_level, int32_t a_xoffset, int32_t a_yoffset, int32_t a_zoffset, int32_t a_width, int32_t a_height, int32_t a_depth, uint32_t a_format, uint32_t a_type, GuestPtr a_pixels) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glTexSubImage3D) { hgMissing(x, hc, "glTexSubImage3D"); return; }
+    hc->fn.glTexSubImage3D(a_target, a_level, a_xoffset, a_yoffset, a_zoffset, a_width, a_height, a_depth, a_format, a_type, HG_PTR(x, a_pixels));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glTexSubImage3D", [&] { return hgArgs(a_target, a_level, a_xoffset, a_yoffset, a_zoffset, a_width, a_height, a_depth, a_format, a_type, a_pixels); });
+}
+void hg_glCopyBufferSubData(Ctx& x, uint32_t a_readTarget, uint32_t a_writeTarget, int32_t a_readOffset, int32_t a_writeOffset, int32_t a_size) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glCopyBufferSubData) { hgMissing(x, hc, "glCopyBufferSubData"); return; }
+    hc->fn.glCopyBufferSubData(a_readTarget, a_writeTarget, intptr_t(uint32_t(a_readOffset)), intptr_t(uint32_t(a_writeOffset)), intptr_t(uint32_t(a_size)));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glCopyBufferSubData", [&] { return hgArgs(a_readTarget, a_writeTarget, a_readOffset, a_writeOffset, a_size); });
+}
+void hg_glDrawRangeElements(Ctx& x, uint32_t a_mode, uint32_t a_start, uint32_t a_end, int32_t a_count, uint32_t a_type, GuestPtr a_indices) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glDrawRangeElements) { hgMissing(x, hc, "glDrawRangeElements"); return; }
+    hc->fn.glDrawRangeElements(a_mode, a_start, a_end, a_count, a_type, hgIndexPtr(x, a_indices));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glDrawRangeElements", [&] { return hgArgs(a_mode, a_start, a_end, a_count, a_type, a_indices); });
+}
+void hg_glDrawRangeElementsBaseVertex(Ctx& x, uint32_t a_mode, uint32_t a_start, uint32_t a_end, int32_t a_count, uint32_t a_type, GuestPtr a_indices, int32_t a_basevertex) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glDrawRangeElementsBaseVertex) { hgMissing(x, hc, "glDrawRangeElementsBaseVertex"); return; }
+    hc->fn.glDrawRangeElementsBaseVertex(a_mode, a_start, a_end, a_count, a_type, hgIndexPtr(x, a_indices), a_basevertex);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glDrawRangeElementsBaseVertex", [&] { return hgArgs(a_mode, a_start, a_end, a_count, a_type, a_indices, a_basevertex); });
+}
+void hg_glGenSamplers(Ctx& x, int32_t a_count, GuestPtr a_samplers) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glGenSamplers) { hgMissing(x, hc, "glGenSamplers"); return; }
+    hc->fn.glGenSamplers(a_count, HG_PTR(x, a_samplers));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glGenSamplers", [&] { return hgArgs(a_count, a_samplers); });
+}
+void hg_glDeleteSamplers(Ctx& x, int32_t a_count, GuestPtr a_samplers) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glDeleteSamplers) { hgMissing(x, hc, "glDeleteSamplers"); return; }
+    hc->fn.glDeleteSamplers(a_count, HG_PTR(x, a_samplers));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glDeleteSamplers", [&] { return hgArgs(a_count, a_samplers); });
+}
+void hg_glBindSampler(Ctx& x, uint32_t a_unit, uint32_t a_sampler) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glBindSampler) { hgMissing(x, hc, "glBindSampler"); return; }
+    hc->fn.glBindSampler(a_unit, a_sampler);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glBindSampler", [&] { return hgArgs(a_unit, a_sampler); });
+}
+void hg_glSamplerParameteri(Ctx& x, uint32_t a_sampler, uint32_t a_pname, int32_t a_param) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glSamplerParameteri) { hgMissing(x, hc, "glSamplerParameteri"); return; }
+    hc->fn.glSamplerParameteri(a_sampler, a_pname, a_param);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glSamplerParameteri", [&] { return hgArgs(a_sampler, a_pname, a_param); });
+}
+void hg_glSamplerParameterf(Ctx& x, uint32_t a_sampler, uint32_t a_pname, float a_param) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glSamplerParameterf) { hgMissing(x, hc, "glSamplerParameterf"); return; }
+    hc->fn.glSamplerParameterf(a_sampler, a_pname, a_param);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glSamplerParameterf", [&] { return hgArgs(a_sampler, a_pname, a_param); });
+}
+void hg_glSamplerParameterfv(Ctx& x, uint32_t a_sampler, uint32_t a_pname, GuestPtr a_params) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glSamplerParameterfv) { hgMissing(x, hc, "glSamplerParameterfv"); return; }
+    hc->fn.glSamplerParameterfv(a_sampler, a_pname, HG_PTR(x, a_params));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glSamplerParameterfv", [&] { return hgArgs(a_sampler, a_pname, a_params); });
+}
+void hg_glGetTexLevelParameteriv(Ctx& x, uint32_t a_target, int32_t a_level, uint32_t a_pname, GuestPtr a_params) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glGetTexLevelParameteriv) { hgMissing(x, hc, "glGetTexLevelParameteriv"); return; }
+    hc->fn.glGetTexLevelParameteriv(a_target, a_level, a_pname, HG_PTR(x, a_params));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glGetTexLevelParameteriv", [&] { return hgArgs(a_target, a_level, a_pname, a_params); });
+}
+void hg_glFramebufferTextureLayer(Ctx& x, uint32_t a_target, uint32_t a_attachment, uint32_t a_texture, int32_t a_level, int32_t a_layer) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glFramebufferTextureLayer) { hgMissing(x, hc, "glFramebufferTextureLayer"); return; }
+    hc->fn.glFramebufferTextureLayer(a_target, a_attachment, a_texture, a_level, a_layer);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glFramebufferTextureLayer", [&] { return hgArgs(a_target, a_attachment, a_texture, a_level, a_layer); });
+}
+void hg_glTexStorage3D(Ctx& x, uint32_t a_target, int32_t a_levels, uint32_t a_internalformat, int32_t a_width, int32_t a_height, int32_t a_depth) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glTexStorage3D) { hgMissing(x, hc, "glTexStorage3D"); return; }
+    hc->fn.glTexStorage3D(a_target, a_levels, a_internalformat, a_width, a_height, a_depth);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glTexStorage3D", [&] { return hgArgs(a_target, a_levels, a_internalformat, a_width, a_height, a_depth); });
+}
+void hg_glBindBufferBase(Ctx& x, uint32_t a_target, uint32_t a_index, uint32_t a_buffer) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glBindBufferBase) { hgMissing(x, hc, "glBindBufferBase"); return; }
+    hc->fn.glBindBufferBase(a_target, a_index, a_buffer);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glBindBufferBase", [&] { return hgArgs(a_target, a_index, a_buffer); });
+}
+void hg_glBindBufferRange(Ctx& x, uint32_t a_target, uint32_t a_index, uint32_t a_buffer, int32_t a_offset, int32_t a_size) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glBindBufferRange) { hgMissing(x, hc, "glBindBufferRange"); return; }
+    hc->fn.glBindBufferRange(a_target, a_index, a_buffer, intptr_t(uint32_t(a_offset)), intptr_t(uint32_t(a_size)));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glBindBufferRange", [&] { return hgArgs(a_target, a_index, a_buffer, a_offset, a_size); });
+}
+void hg_glUniformBlockBinding(Ctx& x, uint32_t a_program, uint32_t a_uniformBlockIndex, uint32_t a_uniformBlockBinding) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glUniformBlockBinding) { hgMissing(x, hc, "glUniformBlockBinding"); return; }
+    if (hc->currentProgram == 0) return;
+    hc->fn.glUniformBlockBinding(a_program, a_uniformBlockIndex, a_uniformBlockBinding);
+    hc->fn.glGetError();
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glUniformBlockBinding", [&] { return hgArgs(a_program, a_uniformBlockIndex, a_uniformBlockBinding); });
+}
+uint32_t hg_glGetUniformBlockIndex(Ctx& x, uint32_t a_program, GuestPtr a_uniformBlockName) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glGetUniformBlockIndex) { hgMissing(x, hc, "glGetUniformBlockIndex"); return uint32_t(); }
+    auto r = hc->fn.glGetUniformBlockIndex(a_program, static_cast<const char*>(HG_PTR(x, a_uniformBlockName)));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glGetUniformBlockIndex", [&] { return hgArgs(a_program, a_uniformBlockName); });
+    return r;
+}
+void hg_glClearBufferfv(Ctx& x, uint32_t a_buffer, int32_t a_drawbuffer, GuestPtr a_value) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glClearBufferfv) { hgMissing(x, hc, "glClearBufferfv"); return; }
+    hc->fn.glClearBufferfv(a_buffer, a_drawbuffer, HG_PTR(x, a_value));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glClearBufferfv", [&] { return hgArgs(a_buffer, a_drawbuffer, a_value); });
+}
+void hg_glClearBufferiv(Ctx& x, uint32_t a_buffer, int32_t a_drawbuffer, GuestPtr a_value) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glClearBufferiv) { hgMissing(x, hc, "glClearBufferiv"); return; }
+    hc->fn.glClearBufferiv(a_buffer, a_drawbuffer, HG_PTR(x, a_value));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glClearBufferiv", [&] { return hgArgs(a_buffer, a_drawbuffer, a_value); });
+}
+void hg_glClearBufferuiv(Ctx& x, uint32_t a_buffer, int32_t a_drawbuffer, GuestPtr a_value) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glClearBufferuiv) { hgMissing(x, hc, "glClearBufferuiv"); return; }
+    hc->fn.glClearBufferuiv(a_buffer, a_drawbuffer, HG_PTR(x, a_value));
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glClearBufferuiv", [&] { return hgArgs(a_buffer, a_drawbuffer, a_value); });
+}
+void hg_glClearBufferfi(Ctx& x, uint32_t a_buffer, int32_t a_drawbuffer, float a_depth, int32_t a_stencil) {
+    HostContext* hc = hgCurrent(x);
+    if (!hc || !hc->fn.glClearBufferfi) { hgMissing(x, hc, "glClearBufferfi"); return; }
+    hc->fn.glClearBufferfi(a_buffer, a_drawbuffer, a_depth, a_stencil);
+    if (hgDebug || hc->trace) hgAfter(x, hc, "glClearBufferfi", [&] { return hgArgs(a_buffer, a_drawbuffer, a_depth, a_stencil); });
+}
 #endif
 
 #ifdef HOSTGL_REGISTER
@@ -1959,4 +2159,32 @@ HOSTGL_REG(glGetQueryivEXT)
 HOSTGL_REG(glGetQueryiv)
 HOSTGL_REG(glGetQueryObjectuivEXT)
 HOSTGL_REG(glGetQueryObjectuiv)
+HOSTGL_REG(glBindVertexArray)
+HOSTGL_REG(glDeleteVertexArrays)
+HOSTGL_REG(glGenVertexArrays)
+HOSTGL_REG(glIsVertexArray)
+HOSTGL_REG(glCompressedTexImage3D)
+HOSTGL_REG(glCompressedTexSubImage3D)
+HOSTGL_REG(glTexImage3D)
+HOSTGL_REG(glTexSubImage3D)
+HOSTGL_REG(glCopyBufferSubData)
+HOSTGL_REG(glDrawRangeElements)
+HOSTGL_REG(glDrawRangeElementsBaseVertex)
+HOSTGL_REG(glGenSamplers)
+HOSTGL_REG(glDeleteSamplers)
+HOSTGL_REG(glBindSampler)
+HOSTGL_REG(glSamplerParameteri)
+HOSTGL_REG(glSamplerParameterf)
+HOSTGL_REG(glSamplerParameterfv)
+HOSTGL_REG(glGetTexLevelParameteriv)
+HOSTGL_REG(glFramebufferTextureLayer)
+HOSTGL_REG(glTexStorage3D)
+HOSTGL_REG(glBindBufferBase)
+HOSTGL_REG(glBindBufferRange)
+HOSTGL_REG(glUniformBlockBinding)
+HOSTGL_REG(glGetUniformBlockIndex)
+HOSTGL_REG(glClearBufferfv)
+HOSTGL_REG(glClearBufferiv)
+HOSTGL_REG(glClearBufferuiv)
+HOSTGL_REG(glClearBufferfi)
 #endif

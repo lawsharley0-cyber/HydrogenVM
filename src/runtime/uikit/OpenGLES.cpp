@@ -1030,8 +1030,8 @@ GuestPtr gl_getString(Ctx& x, uint32_t name) {
     switch (name) {
         case GL_VENDOR: return x.proc.internCString("Apple Inc.");
         case GL_RENDERER: return x.proc.internCString("Apple A6 GPU (HydrogenVM)");
-        case GL_VERSION: return x.proc.internCString(api == 1 ? "OpenGL ES-CM 1.1 Apple A6" : "OpenGL ES 2.0 Apple A6");
-        case GL_SHADING_LANGUAGE_VERSION: return x.proc.internCString("OpenGL ES GLSL ES 1.00");
+        case GL_VERSION: return x.proc.internCString(api >= 3 ? "OpenGL ES 3.2 Apple A6" : api == 1 ? "OpenGL ES-CM 1.1 Apple A6" : "OpenGL ES 2.0 Apple A6");
+        case GL_SHADING_LANGUAGE_VERSION: return x.proc.internCString(api >= 3 ? "OpenGL ES GLSL ES 3.20" : "OpenGL ES GLSL ES 1.00");
         case GL_EXTENSIONS: {
             std::string list =
                 "GL_OES_framebuffer_object GL_OES_rgb8_rgba8 GL_OES_texture_npot "
