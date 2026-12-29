@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <string_view>
 #include <cstdint>
 namespace Hydrogen::Runtime { class Process; }
 namespace Hydrogen::Runtime::Offline {
@@ -18,5 +19,6 @@ private:
 // The Clash Royale that a player built with tools/build_clash_guest.py has its server inside. Those built before
 // December 27, 2026 look at a home screen that isn't there when a save has no win yet, and crash at every start
 // (#636). They get the answer that a newer one gives itself: not now. True if this is such a game.
-bool mendClashGuest(Process&);
+// #641 also needs the one-way notification handler in the exact reported offline guest.
+bool mendClashGuest(Process&, std::string_view executableHash = {});
 }
