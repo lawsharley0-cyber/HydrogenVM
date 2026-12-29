@@ -816,7 +816,25 @@ int32_t f_fstat(Ctx& x, int32_t fd, GuestPtr out) {
     return 0;
 }
 int32_t f_access(Ctx& x, GuestPtr path, int32_t mode) { return ::access(x.proc.hostPath(x.proc.readCString(path)).c_str(), mode) < 0 ? failD<int32_t>(x) : 0; }
-int32_t f_mkdir(Ctx& x, GuestPtr path, uint32_t mode) { return ::mkdir(x.proc.hostPath(x.proc.readCString(path)).c_str(), mode & 0777) < 0 ? failD<int32_t>(x) : 0; }
+int32_t f_mkdir(Ctx& x, GuestPtr path, uint32_t mode) {
+    const std::string guest = x.proc.readCString(path);
+    if (::mkdir(x.proc.hostPath(guest).c_str(), mode & 0777) == 0) return 0;
+    const int err = errno;
+    if (err == EACCES || err == EROFS || err == ENOENT || err == ENOTDIR) {
+        // Virtual ancestors of the app's sandbox (e.g. /var, /var/mobile, /var/mobile/Applications)
+        // logically exist: recursive mkdir/mkpath expects EEXIST, not EACCES.
+        std::string g = guest;
+        while (g.size() > 1 && g.back() == '/') g.pop_back();
+        const std::string& home = x.proc.guestHomePath();
+        auto isAncestor = [&](const std::string& target) {
+            return !g.empty() && target.size() >= g.size() && target.compare(0, g.size(), g) == 0 &&
+                   (target.size() == g.size() || target[g.size()] == '/' || g == "/");
+        };
+        if (isAncestor(home)) { setErrno(x, EEXIST); return -1; }
+    }
+    errno = err;
+    return failD<int32_t>(x);
+}
 int32_t f_rmdir(Ctx& x, GuestPtr path) { return ::rmdir(x.proc.hostEntry(x.proc.readCString(path), true).c_str()) < 0 ? failD<int32_t>(x) : 0; }
 // symlink(target, linkpath). An absolute guest target is stored relative to the link (Process::linkTarget), so the
 // host resolves it inside the sandbox as the guest would. Relative targets are kept, and readlink answers with either.
@@ -1055,21 +1073,31 @@ struct HandledFault {
     std::unordered_map<std::thread::id, Record> byThread;   // only while that thread's handler runs
 };
 
-// Runs the app's SIGSEGV (or SIGBUS) handler for a fault on `c`; true when the
-// handler returned and the thread continues from the context it left.
-bool deliverGuestFault(Process& p, CPU::Cpu& c) {
+struct SignalLongjmpState {
+    uint32_t r[16]{};
+    uint64_t d[36]{};
+    uint32_t fpscr = 0;
+    uint8_t thumb = 0;
+};
+thread_local bool* g_signalLongjmp = nullptr;
+thread_local SignalLongjmpState* g_signalState = nullptr;
+
+// Runs the app's SIGSEGV/SIGBUS (or SIGILL) handler for a fault on `c`; true when the
+// handler returned (or siglongjmp'd) and the thread continues from the context it left.
+bool deliverGuestFault(Process& p, CPU::Cpu& c, CPU::Exit why = CPU::Exit::MemFault) {
+    const bool isIll = why == CPU::Exit::Undefined;
     // Darwin offers a fault to the Mach exception handler first (thread, then task); only when
     // there is none, or it declines, does the BSD signal follow.
-    if (!p.isAndroid()) {
+    if (!p.isAndroid() && !isIll) {
         const uint32_t addr = c.exit_info;
         // EXC_BAD_ACCESS; code: KERN_PROTECTION_FAILURE for a mapped page, KERN_INVALID_ADDRESS otherwise.
         if (deliverMachException(p, c, 1, p.mem().isMapped(addr) ? 2u : 1u, addr, false)) return true;
     }
     thread_local int depth = 0;
     thread_local uint32_t lastPc = 0, lastAddr = 0, repeats = 0;
-    int sig = 11;
-    GuestSignals::Act a = signalAction(p, 11);
-    if (a.handler <= 1) { sig = 10; a = signalAction(p, 10); }
+    int sig = isIll ? 4 : 11;
+    GuestSignals::Act a = signalAction(p, sig);
+    if (!isIll && a.handler <= 1) { sig = 10; a = signalAction(p, 10); }
     if (a.handler <= 1 || depth > 0) return false;
     const uint32_t addr = c.exit_info, pc = c.r[CPU::kPC];
     if (pc == lastPc && addr == lastAddr) { if (++repeats > 8) return false; }   // the handler isn't fixing it
@@ -1078,17 +1106,17 @@ bool deliverGuestFault(Process& p, CPU::Cpu& c) {
     if (p.isAndroid()) {
         // Linux ARM frame: siginfo {signo, errno, code, addr}; ucontext {flags, link, stack{sp, flags,
         // size}, sigcontext {trap_no, error_code, oldmask, r0-r10, fp, ip, sp, lr, pc, cpsr,
-        // fault_address}, sigmask[128], regspace[128]}. Linux SIGBUS is 7.
+        // fault_address}, sigmask[128], regspace[128]}. Linux SIGBUS is 7; SIGILL is 4.
         const int linuxSig = sig == 10 ? 7 : sig;
         const uint32_t ucl = (c.r[CPU::kSP] - 128 - 768) & ~15u;
         const uint32_t sil = (ucl - 128) & ~15u;
         const uint32_t spl = (sil - 16) & ~15u;
         std::memset(m.host(sil), 0, ucl + 768 - sil);
         m.write<uint32_t>(sil + 0, uint32_t(linuxSig));
-        m.write<uint32_t>(sil + 8, linuxSig == 11 ? 1u : 2u);   // SEGV_MAPERR / BUS_ADRERR
+        m.write<uint32_t>(sil + 8, linuxSig == 4 ? 1u : linuxSig == 11 ? 1u : 2u);   // ILL_ILLOPC / SEGV_MAPERR / BUS_ADRERR
         m.write<uint32_t>(sil + 12, addr);
         const uint32_t sc = ucl + 20;
-        m.write<uint32_t>(sc + 0, 14);                          // trap_no: data abort
+        m.write<uint32_t>(sc + 0, isIll ? 6u : 14u);            // trap_no: undefined instruction / data abort
         for (int i = 0; i < 16; ++i) m.write<uint32_t>(sc + 12 + 4 * i, c.r[i]);
         m.write<uint32_t>(sc + 76, c.cpsr() | (c.thumb ? 0x20u : 0u));
         m.write<uint32_t>(sc + 80, addr);
@@ -1100,15 +1128,45 @@ bool deliverGuestFault(Process& p, CPU::Cpu& c) {
         p.perf().faultsToApp++;
         const uint32_t savedSp = c.r[CPU::kSP];
         c.r[CPU::kSP] = spl;
+        bool didLongjmp = false;
+        SignalLongjmpState longjmpState{};
+        bool* prevLongjmp = g_signalLongjmp;
+        SignalLongjmpState* prevState = g_signalState;
+        g_signalLongjmp = &didLongjmp;
+        g_signalState = &longjmpState;
         ++depth;
         try {
             p.engine().callGuest(c, a.handler, {uint32_t(linuxSig), sil, ucl});
         } catch (...) {
+            g_signalLongjmp = prevLongjmp;
+            g_signalState = prevState;
             --depth;
+            if (didLongjmp) {
+                std::memcpy(c.r, longjmpState.r, 16 * sizeof(uint32_t));
+                std::memcpy(c.d, longjmpState.d, sizeof c.d);
+                c.fpscr = longjmpState.fpscr;
+                c.thumb = longjmpState.thumb;
+                c.exit = CPU::Exit::None;
+                c.exit_info = 0;
+                CPU::Engine::lastFault().valid = false;
+                return true;
+            }
             c.r[CPU::kSP] = savedSp;
             return false;
         }
+        g_signalLongjmp = prevLongjmp;
+        g_signalState = prevState;
         --depth;
+        if (didLongjmp) {
+            std::memcpy(c.r, longjmpState.r, 16 * sizeof(uint32_t));
+            std::memcpy(c.d, longjmpState.d, sizeof c.d);
+            c.fpscr = longjmpState.fpscr;
+            c.thumb = longjmpState.thumb;
+            c.exit = CPU::Exit::None;
+            c.exit_info = 0;
+            CPU::Engine::lastFault().valid = false;
+            return true;
+        }
         for (int i = 0; i < 16; ++i) c.r[i] = m.read<uint32_t>(sc + 12 + 4 * i);
         const uint32_t cpsr = m.read<uint32_t>(sc + 76);
         c.setApsrFlags(cpsr);
@@ -1225,6 +1283,17 @@ void j_longjmp(Ctx& x, GuestPtr buf, int32_t val) {
     x.cpu.fpscr = x.mem.read<uint32_t>(buf + 104);
     x.cpu.r[0] = val ? uint32_t(val) : 1;
     CPU::Engine::hleJump(x.cpu, lr);
+    if (g_signalLongjmp) {
+        *g_signalLongjmp = true;
+        if (g_signalState) {
+            std::memcpy(g_signalState->r, x.cpu.r, 16 * sizeof(uint32_t));
+            g_signalState->r[CPU::kPC] = lr & ~1u;
+            std::memcpy(g_signalState->d, x.cpu.d, sizeof x.cpu.d);
+            g_signalState->fpscr = x.cpu.fpscr;
+            g_signalState->thumb = uint8_t(lr & 1);
+        }
+        x.cpu.exit = CPU::Exit::Halt;
+    }
 }
 int32_t j_sigsetjmp(Ctx& x, GuestPtr buf, int32_t) { return j_setjmp(x, buf); }
 
@@ -1504,7 +1573,7 @@ void registerLibcSystem(Process& p) {
     p.def<&m_ok2>("_mlock");
     p.def<&m_ok2>("_munlock");
     p.def<&g_signal>("_signal");
-    p.engine().setFaultHook([&p](CPU::Cpu& c, CPU::Exit) { return deliverGuestFault(p, c); });
+    p.engine().setFaultHook([&p](CPU::Cpu& c, CPU::Exit e) { return deliverGuestFault(p, c, e); });
     p.def<&g_sigaction>("_sigaction");
     p.def<&g_raise>("_raise");
     p.def<&g_kill>("_kill");

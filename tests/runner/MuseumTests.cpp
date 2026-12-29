@@ -1044,6 +1044,31 @@ int runMuseumTests(const std::function<void(bool, const char*)>& check) {
         check(Museum::unpackLz4(repeats, 29, out) && std::string(out.begin(), out.end()) == "abcdabcdabcdabcdabcdabcdvwxyz", "LZ4");
         check(!Museum::unpackLz4(Bytes{0x4F, 'a', 'b', 'c', 'd', 9, 0, 1, 0x50, 'v', 'w', 'x', 'y', 'z'}, 29, out) && !Museum::unpackLz4(repeats, 28, out), "and nothing from before its start or past its end");
     }
+    // ---- Quake / Half-Life / Xash3D PACK (.pak) archives.
+    {
+        Bytes pak;
+        text(pak, "PACK");
+        const uint32_t dataOff = 12;
+        const uint32_t pngOff = dataOff, pngSize = uint32_t(png.size());
+        const uint32_t wavOff = pngOff + pngSize, wavSize = uint32_t(quiet.size());
+        const uint32_t dirOff = wavOff + wavSize, dirSize = 2 * 64;
+        put(pak, dirOff); put(pak, dirSize);
+        add(pak, png); add(pak, quiet);
+        auto addPakEnt = [&](const std::string& name, uint32_t off, uint32_t sz) {
+            Bytes ent(64, 0);
+            std::memcpy(ent.data(), name.data(), std::min<size_t>(name.size(), 55));
+            for (int i = 0; i < 4; ++i) { ent[56 + i] = uint8_t(off >> (8 * i)); ent[60 + i] = uint8_t(sz >> (8 * i)); }
+            add(pak, ent);
+        };
+        addPakEnt("gfx/title.png", pngOff, pngSize);
+        addPakEnt("sound/boom.wav", wavOff, wavSize);
+        folder.write("extras.pak", pak);
+        const auto look = Museum::look(folder.path, {"extras.pak"});
+        check(look.found.size() == 2 && look.found[0].name == "gfx/title.png" && look.found[0].kind == Found::Kind::Picture &&
+              look.found[1].name == "sound/boom.wav" && look.found[1].kind == Found::Kind::Sound, "Quake PACK (.pak) archive");
+        check(alike(Museum::picture(folder.at(look.found[0]), look.found[0].piece), one), "picture from .pak");
+        check(!Museum::file(folder.at(look.found[1]), look.found[1].piece).empty(), "sound from .pak");
+    }
     // ---- What is no piece at all.
     check(!Museum::picture(folder.path + "/data.pak", "") && !Museum::picture(folder.path + "/data.pak", "-p1.99999.99999.0@0+9") && Museum::file(folder.path + "/data.pak", "-f0.0.0.0@999999999+50").empty() &&
           Museum::file(folder.path + "/gone", "-f0.0.0.0@0+50").empty() && Museum::put(folder.path + "/data.pak", "-f0.0.0.0@5+", one).empty(), "a place that isn't there gives nothing");

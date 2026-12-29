@@ -4,6 +4,7 @@
 #include "AppBundle.hpp"
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "AndroidEngine.hpp"
@@ -14,6 +15,7 @@ struct ApkManifest {
     std::string package;
     std::string versionName;
     std::string launcherActivity;   // fully qualified class name of the launcher target
+    std::string applicationClass;   // <application android:name="...">, if set
     std::string label;          // literal text, or "" when it's a resource (see labelRes)
     uint32_t labelRes = 0;      // @string/... id of the application label
     uint32_t iconRes = 0;       // @drawable/... id of the application icon
@@ -23,6 +25,11 @@ struct ApkManifest {
 
 // Parses a compiled (binary XML) AndroidManifest.xml. Missing fields stay empty.
 ApkManifest parseManifest(const std::vector<uint8_t>& axml);
+
+// Scans compiled res/layout*/*.xml inside an extracted Android bundle and maps
+// android:id resource IDs (0x7f......) to internal JVM view class names
+// (e.g. "android/widget/Button", "com/example/GameView").
+std::unordered_map<uint32_t, std::string> parseLayoutViewIds(const std::string& bundlePath);
 
 // The string values of resource `id` in resources.arsc, one per configuration, with each
 // configuration's screen density (0 = default) and whether it names a language.

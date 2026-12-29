@@ -13,9 +13,22 @@ bool invokeFromJni(Jni& jni, Ctx& context, const Jni::MethodInfo& method, jobjec
 bool invokeActivity(Jni& jni, Ctx& context, const std::string& type, jobject receiver,
                     const std::string& name, const std::string& signature, const std::vector<JValue>& args);
 uint32_t& pendingException(Process& process);
+std::string describeException(Jni& jni, Process& process, jobject exception);
 bool instantiateFromJni(Jni& jni, Ctx& context, const std::string& cls, const std::string& ctorSig,
                         const std::vector<JValue>& args, jobject& out);
+bool readFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std::string& fieldName,
+                      jobject receiver, JValue& out);
+bool writeFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std::string& fieldName,
+                       jobject receiver, JValue value);
+struct ReflectedField { std::string name; std::string typeDesc; uint32_t flags = 0; };
+bool declaredFieldsFromJni(Process& process, const std::string& cls, std::vector<ReflectedField>& out);
+std::vector<jobject> collectionElementsFromJni(Process& process, Jni& jni, jobject ref);
+std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni& jni, jobject ref);
+jobject makeCollectionFromJni(Process& process, Jni& jni, bool isSet, const std::vector<jobject>& items);
+jobject makeMapFromJni(Process& process, Jni& jni, const std::vector<std::pair<jobject, jobject>>& entries);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);
+std::string classGenericSignatureFromJni(Process& process, const std::string& cls);
+std::vector<std::string> classInterfacesFromJni(Process& process, const std::string& cls);
 bool isAssignableFromJni(Process& process, const std::string& fromCls, const std::string& toCls);
 
 // Work one thread owes to code that waits on it. On Android a game's activity callbacks run on

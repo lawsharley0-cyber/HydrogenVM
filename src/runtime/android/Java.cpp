@@ -124,15 +124,20 @@ void registerJavaPlatform(Jni& j) {
             return JValue(j.classFor("java/lang/ClassLoader"));
         });
         j.method(c, "getApplicationContext", "()Landroid/content/Context;", [](Jni& j, Ctx&, jobject self, const auto&) {
+            if (const jobject app = jobject(j.staticFields["hvm.application"])) return JValue(app);
             return JValue(self ? self : jobject(j.staticFields["hvm.activity"]));
         });
         j.method(c, "getApplication", "()Landroid/app/Application;", [](Jni& j, Ctx&, jobject, const auto&) {
+            if (const jobject app = jobject(j.staticFields["hvm.application"])) return JValue(app);
             return JValue(jobject(j.staticFields["hvm.activity"]));
         });
         j.method(c, "getAssets", "()Landroid/content/res/AssetManager;", [](Jni& j, Ctx&, jobject, const auto&) {
             return JValue(jobject(j.staticFields["hvm.assets"]));
         });
     }
+    j.superclasses["android/app/Application"] = "android/content/ContextWrapper";
+    j.method("android/app/Application", "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/app/Application", "onCreate", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     const jobject mounted = j.newString("mounted"), mountedRo = j.newString("mounted_ro");
     if (JObject* o = j.get(mounted)) o->permanent = true;
     if (JObject* o = j.get(mountedRo)) o->permanent = true;

@@ -97,6 +97,7 @@ public:
     uint32_t hleCount() const { return hleCount_.load(std::memory_order_acquire); }
     const HleFn& hleFunction(uint32_t index) const { return hle_[index].fn; }
     bool isHleAddress(uint32_t addr) const {
+        if (addr >= 0xFFFF0F00u && addr < 0xFFFF1000u) return false;
         return addr >= Memory::GuestArena::kHleBase &&
                (addr - Memory::GuestArena::kHleBase) / 4 < hleCount_.load(std::memory_order_acquire);
     }

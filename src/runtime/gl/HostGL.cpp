@@ -2786,6 +2786,12 @@ void registerFunctions(Process& p) {
     chain(p, "_glTexParameterx", [](Ctx& x) { callWrapped<&hgx_texParameterx>(x); });
     chain(p, "_glTexParameterxv", [](Ctx& x) { callWrapped<&hgx_texParameterxv>(x); });
     chain(p, "_glTranslatex", [](Ctx& x) { callWrapped<&hgx_translatex>(x); });
+    chain(p, "_glFenceSync", [](Ctx& x) { callWrapped<&hg_glFenceSyncAPPLE>(x); });
+    chain(p, "_glIsSync", [](Ctx& x) { callWrapped<&hg_glIsSyncAPPLE>(x); });
+    chain(p, "_glDeleteSync", [](Ctx& x) { callWrapped<&hg_glDeleteSyncAPPLE>(x); });
+    chain(p, "_glClientWaitSync", [](Ctx& x) { callWrapped<&hg_glClientWaitSyncAPPLE>(x); });
+    chain(p, "_glWaitSync", [](Ctx& x) { callWrapped<&hg_glWaitSyncAPPLE>(x); });
+    chain(p, "_glGetSynciv", [](Ctx& x) { callWrapped<&hg_glGetSyncivAPPLE>(x); });
     p.log(LogLevel::Info, std::string("GPU: OpenGL ES calls go to the host driver (") + S(p).platform->name() + ")");
 }
 

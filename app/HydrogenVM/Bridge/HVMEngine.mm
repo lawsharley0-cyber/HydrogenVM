@@ -112,7 +112,7 @@ static NSString *str(const std::string &s) {
         _iconPath = a.iconPaths.empty() ? nil : str(a.iconPaths.front());
         _runnable = a.runnable;
         _encrypted = a.encrypted;
-        _isAndroid = !a.androidLibrary.empty();
+        _isAndroid = !a.androidLibrary.empty() || a.minimumOS == "Android";
         _engine = str(a.engine);
         _engineSupported = a.engineSupport == "driver";
         _problem = str(a.problem);

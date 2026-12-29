@@ -110,6 +110,11 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
                     if (dataType >= 0x10 && dataType <= 0x1F) m.minSdkVersion = int(data);
                     else if (!rawStr.empty()) m.minSdkVersion = std::atoi(rawStr.c_str());
                 }
+                if (name == "application" && attr == "name" && !rawStr.empty()) {
+                    if (rawStr[0] == '.') m.applicationClass = m.package + rawStr;
+                    else if (rawStr.find('.') == std::string::npos && !m.package.empty()) m.applicationClass = m.package + "." + rawStr;
+                    else m.applicationClass = rawStr;
+                }
                 if (name == "application" && attr == "label") { if (dataType == 1) m.labelRes = data; else m.label = rawStr; }
                 if (name == "application" && attr == "icon" && dataType == 1) m.iconRes = data;
                 if (name == "activity" && !sawActivity && attr == "screenOrientation") {
@@ -142,6 +147,64 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
             m.launcherActivity = m.package + "." + m.launcherActivity;
     }
     return m;
+}
+
+std::unordered_map<uint32_t, std::string> parseLayoutViewIds(const std::string& bundlePath) {
+    std::unordered_map<uint32_t, std::string> out;
+    std::error_code ec;
+    const fs::path resDir = fs::path(bundlePath) / "res";
+    if (!fs::is_directory(resDir, ec)) return out;
+    auto tagToClass = [](std::string tag) -> std::string {
+        if (tag.empty() || tag[0] == '?' || tag[0] == '!') return {};
+        // Skip non-View XML tags (menus, drawables, animations, preferences, includes).
+        if (tag.find('.') == std::string::npos && !std::isupper(static_cast<unsigned char>(tag[0])))
+            return {};
+        if (tag == "PreferenceScreen" || tag == "PreferenceCategory" || tag == "Preference" ||
+            tag == "CheckBoxPreference" || tag == "ListPreference" || tag == "EditTextPreference" ||
+            tag == "SwitchPreference" || tag == "DialogPreference")
+            return {};
+        if (tag.find('.') != std::string::npos) {
+            std::replace(tag.begin(), tag.end(), '.', '/');
+            return tag;
+        }
+        if (tag == "View" || tag == "SurfaceView" || tag == "TextureView" || tag == "ViewStub")
+            return "android/view/" + tag;
+        if (tag == "WebView") return "android/webkit/WebView";
+        return "android/widget/" + tag;
+    };
+    for (const auto& fEntry : fs::recursive_directory_iterator(resDir, ec)) {
+        if (!fEntry.is_regular_file(ec) || fEntry.path().extension() != ".xml") continue;
+        std::ifstream in(fEntry.path(), std::ios::binary);
+        std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
+        if (d.size() < 8) continue;
+        Reader r{d};
+        if (r.u16(0) != 0x0003) continue; // RES_XML_TYPE
+        std::vector<std::string> strings;
+        for (size_t at = 8; at + 8 <= d.size();) {
+            const uint32_t type = r.u16(at), size = r.u32(at + 4);
+            if (size < 8 || at + size > d.size()) break;
+            if (type == 0x0001) strings = stringPool(r, at);
+            else if (type == 0x0102) {
+                const uint32_t nameIdx = r.u32(at + 20);
+                const uint32_t attrStart = r.u16(at + 24), attrSize = r.u16(at + 26), attrCount = r.u16(at + 28);
+                if (size < 36 || attrStart < 20 || attrSize < 20 ||
+                    uint64_t(16) + attrStart + uint64_t(attrCount) * attrSize > size) break;
+                const std::string cls = nameIdx < strings.size() ? tagToClass(strings[nameIdx]) : "";
+                if (!cls.empty()) {
+                    for (uint32_t i = 0; i < attrCount; ++i) {
+                        const size_t a = at + 16 + attrStart + size_t(i) * attrSize;
+                        const uint32_t an = r.u32(a + 4), dataType = r.u8(a + 15), data = r.u32(a + 16);
+                        const std::string attr = an < strings.size() ? strings[an] : "";
+                        if (attr == "id" && dataType == 1 && data != 0) {
+                            out.try_emplace(data, cls);
+                        }
+                    }
+                }
+            }
+            at += size;
+        }
+    }
+    return out;
 }
 
 std::vector<ResValue> resolveStrings(const std::vector<uint8_t>& d, uint32_t id) {
@@ -371,11 +434,36 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
     fs::create_directories(app);
     if (!lib.empty()) zip.extract("lib/", (app / "lib").string());
     zip.extract("assets/", (app / "assets").string());
+    zip.extract("res/", (app / "res").string());
+    if (!arsc.empty()) {
+        std::ofstream(app / "resources.arsc", std::ios::binary)
+            .write(reinterpret_cast<const char*>(arsc.data()), std::streamsize(arsc.size()));
+    }
+    // Extract classpath resources at the APK root (e.g. shaders/properties loaded via Class.getResourceAsStream).
+    for (const auto& e : zip.entries()) {
+        if (e.isDirectory() || e.isSymlink() || e.size == 0 || e.size > 16u << 20) continue;
+        if (e.name.rfind("lib/", 0) == 0 || e.name.rfind("assets/", 0) == 0 || e.name.rfind("res/", 0) == 0 ||
+            e.name == "AndroidManifest.xml" || e.name == "resources.arsc" ||
+            Runtime::Android::Dex::dexOrdinal(e.name).has_value())
+            continue;
+        if (e.name.rfind("META-INF/", 0) == 0 &&
+            e.name.rfind("META-INF/services/", 0) != 0 &&
+            e.name.rfind("META-INF/annotations/", 0) != 0)
+            continue;
+        const std::string ext = lowerExt(e.name);
+        if (ext == ".so" || ext == ".dll" || ext == ".dylib" || ext == ".class" || ext == ".dex") continue;
+        const fs::path dst = app / "classpath" / e.name;
+        if (dst.lexically_normal().string().rfind((app / "classpath").lexically_normal().string(), 0) != 0) continue;
+        fs::create_directories(dst.parent_path(), ec);
+        const auto bytes = zip.read(e);
+        std::ofstream(dst, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    }
     for (const auto& sp : splitPaths) {
         if (sp == baseApkPath) continue;
         ZipReader sz(sp);
         sz.extract("lib/", (app / "lib").string());
         sz.extract("assets/", (app / "assets").string());
+        sz.extract("res/", (app / "res").string());
     }
     // Extract any .obb expansion files from the outer .xapk/.apks/.apkm or from assets/ into sdcard/Android/obb/<pkg>/.
     const fs::path obbDir = staging / "Library/Caches/sdcard/Android/obb" / pkg;
@@ -399,11 +487,14 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
         }
     }
 
-    // Unity reads its data from inside the APK (Context.getPackageCodePath): keep a copy.
-    bool unity = false;
+    // Unity, Allegro, and GameMaker read data from inside the APK (Context.getPackageCodePath): keep a copy.
+    bool keepApk = false;
     for (const auto& e : zip.entries())
-        if (e.name.size() > 12 && e.name.compare(e.name.size() - 12, 12, "/libunity.so") == 0) unity = true;
-    if (unity) fs::copy_file(baseApkPath, app / "base.apk", fs::copy_options::overwrite_existing);
+        if ((e.name.size() > 12 && e.name.compare(e.name.size() - 12, 12, "/libunity.so") == 0) ||
+            (e.name.size() > 14 && e.name.compare(e.name.size() - 14, 14, "/liballegro.so") == 0) ||
+            (e.name.size() > 11 && e.name.compare(e.name.size() - 11, 11, "/libyoyo.so") == 0))
+            keepApk = true;
+    if (keepApk) fs::copy_file(baseApkPath, app / "base.apk", fs::copy_options::overwrite_existing);
     std::ofstream(app / "AndroidManifest.xml", std::ios::binary)
         .write(reinterpret_cast<const char*>(manifestBytes.data()), std::streamsize(manifestBytes.size()));
 
@@ -476,6 +567,38 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
     dexText.clear();
     if (!tempSplitsDir.empty()) fs::remove_all(tempSplitsDir, ec);
 
+    // Languages from resources.arsc configs (ISO-639-1 language + optional region).
+    std::vector<std::string> localizations;
+    if (arsc.size() >= 12) {
+        Reader r{arsc};
+        if (r.u16(0) == 0x0002) {
+            for (size_t at = r.u16(2); at + 8 <= arsc.size();) {
+                const uint32_t type = r.u16(at), size = r.u32(at + 4);
+                if (size < 8 || at + size > arsc.size()) break;
+                if (type == 0x0200) {
+                    for (size_t c = at + r.u16(at + 2); c + 36 <= at + size;) {
+                        const uint32_t ct = r.u16(c), cs = r.u32(c + 4);
+                        if (cs < 8 || c + cs > at + size) break;
+                        if (ct == 0x0201 && c + 32 <= at + size) {
+                            const char l0 = char(r.u8(c + 28)), l1 = char(r.u8(c + 29));
+                            if (l0 >= 'a' && l0 <= 'z' && l1 >= 'a' && l1 <= 'z') {
+                                std::string tag{l0, l1};
+                                const char r0 = char(r.u8(c + 30)), r1 = char(r.u8(c + 31));
+                                if (r0 >= 'A' && r0 <= 'Z' && r1 >= 'A' && r1 <= 'Z') {
+                                    tag += '-'; tag += r0; tag += r1;
+                                }
+                                if (std::find(localizations.begin(), localizations.end(), tag) == localizations.end())
+                                    localizations.push_back(std::move(tag));
+                            }
+                        }
+                        c += cs;
+                    }
+                }
+                at += size;
+            }
+        }
+    }
+
     const bool portrait = m.screenOrientation.find("ortrait") != std::string::npos;
     std::ofstream plist(app / "Info.plist");
     plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -489,13 +612,20 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
           << "\t<key>HydrogenVMAndroidLibrary</key><string>" << xmlEscape(lib) << "</string>\n"
           << (m.launcherActivity.empty() ? "" :
               "\t<key>HydrogenVMAndroidLauncherActivity</key><string>" + xmlEscape(m.launcherActivity) + "</string>\n")
+          << (m.applicationClass.empty() ? "" :
+              "\t<key>HydrogenVMAndroidApplication</key><string>" + xmlEscape(m.applicationClass) + "</string>\n")
           << "\t<key>HydrogenVMAndroidEngine</key><string>" << xmlEscape(engine.name) << "</string>\n"
           << "\t<key>HydrogenVMAndroidEngineSupport</key><string>" << xmlEscape(engine.support) << "</string>\n"
           << "\t<key>MinimumOSVersion</key><string>Android</string>\n"
           << (haveIcon ? "\t<key>CFBundleIconFile</key><string>icon.png</string>\n" : "")
           << "\t<key>UISupportedInterfaceOrientations</key><array><string>"
-          << (portrait ? "UIInterfaceOrientationPortrait" : "UIInterfaceOrientationLandscapeRight") << "</string></array>\n"
-          << "</dict>\n</plist>\n";
+          << (portrait ? "UIInterfaceOrientationPortrait" : "UIInterfaceOrientationLandscapeRight") << "</string></array>\n";
+    if (!localizations.empty()) {
+        plist << "\t<key>CFBundleLocalizations</key><array>";
+        for (const auto& lang : localizations) plist << "<string>" << xmlEscape(lang) << "</string>";
+        plist << "</array>\n";
+    }
+    plist << "</dict>\n</plist>\n";
     plist.close();
 
     // An update keeps the game's data, also where it brings some of its own.

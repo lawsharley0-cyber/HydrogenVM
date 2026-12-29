@@ -12,12 +12,17 @@
 namespace Hydrogen::Runtime::Android {
 namespace {
 
+struct GuestScratch;
+
 struct GlViewState {
     explicit GlViewState(Process&) {}
     std::mutex mu;
     jobject view = 0;
     jobject renderer = 0;
     std::deque<jobject> events;
+    std::unique_ptr<GuestScratch> vtxScratch;
+    std::unique_ptr<GuestScratch> colScratch;
+    std::unique_ptr<GuestScratch> texScratch;
 };
 
 // Temporary guest-heap allocation for passing Java arrays / non-direct buffers / strings into glFn.
@@ -83,7 +88,8 @@ jobject singleton(Jni& j, const std::string& cls) {
 }
 
 uint32_t glCall(Ctx& x, const char* name, std::initializer_list<uint32_t> args) {
-    return uint32_t(x.proc.callGuest(x.cpu, glFn(x.proc, name), args));
+    const uint32_t fn = glFn(x.proc, name);
+    return fn ? uint32_t(x.proc.callGuest(x.cpu, fn, args)) : 0u;
 }
 
 // Helper for glGenBuffers / glGenTextures / glDeleteBuffers / glDeleteTextures / glGenFramebuffers...
@@ -557,20 +563,68 @@ void registerJavaGles(Jni& j) {
     j.method(kGl, "glUniform4f", "(IFFFF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
         glCall(x, "glUniform4f", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), uint32_t(a[4])}); return JValue(0);
     });
-    j.method(kGl, "glUniformMatrix4fv", "(IIZ[FI)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
-        const int32_t count = int32_t(a[1]);
-        const int32_t off = int32_t(a[4]);
-        if (count <= 0 || off < 0) return JValue(0);
-        const size_t bytes = size_t(count) * 16 * 4;
-        GuestScratch s(x.proc, uint32_t(bytes));
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* arr = j.get(jobject(a[3])); arr && size_t(off) * 4 + bytes <= arr->data.size())
-                std::memcpy(x.mem.host(s.addr), arr->data.data() + size_t(off) * 4, bytes);
-        }
-        glCall(x, "glUniformMatrix4fv", {uint32_t(a[0]), uint32_t(count), uint32_t(a[2]) & 1, s.addr});
-        return JValue(0);
+    auto uniformArr = [&](const char* glName, const char* sig, int comps) {
+        j.method(kGl, glName, sig, [glName, comps](Jni& j, Ctx& x, jobject, const auto& a) {
+            const int32_t count = int32_t(a[1]), off = int32_t(a[3]);
+            if (count <= 0 || off < 0) return JValue(0);
+            const size_t bytes = size_t(count) * size_t(comps) * 4;
+            GuestScratch s(x.proc, uint32_t(bytes));
+            {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                if (JObject* arr = j.get(jobject(a[2])); arr && size_t(off) * 4 + bytes <= arr->data.size())
+                    std::memcpy(x.mem.host(s.addr), arr->data.data() + size_t(off) * 4, bytes);
+            }
+            glCall(x, glName, {uint32_t(a[0]), uint32_t(count), s.addr});
+            return JValue(0);
+        });
+    };
+    auto uniformBuf = [&](const char* glName, const char* sig) {
+        j.method(kGl, glName, sig, [glName](Jni& j, Ctx& x, jobject, const auto& a) {
+            const auto buf = resolveBuffer(j, x, jobject(a[2]), true);
+            glCall(x, glName, {uint32_t(a[0]), uint32_t(a[1]), buf.addr});
+            return JValue(0);
+        });
+    };
+    uniformArr("glUniform1fv", "(II[FI)V", 1); uniformBuf("glUniform1fv", "(IILjava/nio/FloatBuffer;)V");
+    uniformArr("glUniform2fv", "(II[FI)V", 2); uniformBuf("glUniform2fv", "(IILjava/nio/FloatBuffer;)V");
+    uniformArr("glUniform3fv", "(II[FI)V", 3); uniformBuf("glUniform3fv", "(IILjava/nio/FloatBuffer;)V");
+    uniformArr("glUniform4fv", "(II[FI)V", 4); uniformBuf("glUniform4fv", "(IILjava/nio/FloatBuffer;)V");
+    uniformArr("glUniform1iv", "(II[II)V", 1); uniformBuf("glUniform1iv", "(IILjava/nio/IntBuffer;)V");
+    uniformArr("glUniform2iv", "(II[II)V", 2); uniformBuf("glUniform2iv", "(IILjava/nio/IntBuffer;)V");
+    uniformArr("glUniform3iv", "(II[II)V", 3); uniformBuf("glUniform3iv", "(IILjava/nio/IntBuffer;)V");
+    uniformArr("glUniform4iv", "(II[II)V", 4); uniformBuf("glUniform4iv", "(IILjava/nio/IntBuffer;)V");
+    j.method(kGl, "glUniform2i", "(III)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glUniform2i", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])}); return JValue(0);
     });
+    j.method(kGl, "glUniform3i", "(IIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glUniform3i", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+    });
+    j.method(kGl, "glUniform4i", "(IIIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glUniform4i", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), uint32_t(a[4])}); return JValue(0);
+    });
+    auto uniformMatArr = [&](const char* glName, int comps) {
+        j.method(kGl, glName, "(IIZ[FI)V", [glName, comps](Jni& j, Ctx& x, jobject, const auto& a) {
+            const int32_t count = int32_t(a[1]), off = int32_t(a[4]);
+            if (count <= 0 || off < 0) return JValue(0);
+            const size_t bytes = size_t(count) * size_t(comps) * 4;
+            GuestScratch s(x.proc, uint32_t(bytes));
+            {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                if (JObject* arr = j.get(jobject(a[3])); arr && size_t(off) * 4 + bytes <= arr->data.size())
+                    std::memcpy(x.mem.host(s.addr), arr->data.data() + size_t(off) * 4, bytes);
+            }
+            glCall(x, glName, {uint32_t(a[0]), uint32_t(count), uint32_t(a[2]) & 1, s.addr});
+            return JValue(0);
+        });
+        j.method(kGl, glName, "(IIZLjava/nio/FloatBuffer;)V", [glName](Jni& j, Ctx& x, jobject, const auto& a) {
+            const auto buf = resolveBuffer(j, x, jobject(a[3]), true);
+            glCall(x, glName, {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]) & 1, buf.addr});
+            return JValue(0);
+        });
+    };
+    uniformMatArr("glUniformMatrix2fv", 4);
+    uniformMatArr("glUniformMatrix3fv", 9);
+    uniformMatArr("glUniformMatrix4fv", 16);
     j.method(kGl, "glUseProgram", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
         glCall(x, "glUseProgram", {uint32_t(a[0])}); return JValue(0);
     });
@@ -588,6 +642,199 @@ void registerJavaGles(Jni& j) {
     j.method(kGl, "glViewport", "(IIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
         glCall(x, "glViewport", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
     });
+    j.method(kGl, "glStencilMask", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilMask", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilMaskSeparate", "(II)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilMaskSeparate", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilFunc", "(III)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilFunc", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilFuncSeparate", "(IIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilFuncSeparate", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilOp", "(III)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilOp", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilOpSeparate", "(IIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilOpSeparate", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+    });
+    j.method(kGl, "glClearStencil", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glClearStencil", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glClearDepthf", "(F)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glClearDepthf", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glDepthRangef", "(FF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glDepthRangef", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+    });
+    j.method(kGl, "glPolygonOffset", "(FF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glPolygonOffset", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+    });
+    j.method(kGl, "glSampleCoverage", "(FZ)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glSampleCoverage", {uint32_t(a[0]), uint32_t(a[1]) & 1}); return JValue(0);
+    });
+    j.method(kGl, "glLineWidth", "(F)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glLineWidth", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glFrontFace", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glFrontFace", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glCullFace", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glCullFace", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glHint", "(II)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glHint", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+    });
+    j.method(kGl, "glFlush", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+        glCall(x, "glFlush", {}); return JValue(0);
+    });
+    j.method(kGl, "glFinish", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+        glCall(x, "glFinish", {}); return JValue(0);
+    });
+    j.method(kGl, "glReadPixels", "(IIIIIILjava/nio/Buffer;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        auto buf = resolveBuffer(j, x, jobject(a[6]), false);
+        glCall(x, "glReadPixels", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]),
+                                   uint32_t(a[4]), uint32_t(a[5]), buf.addr});
+        if (!buf.direct && buf.backingArray && buf.bytes) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* arr = j.get(buf.backingArray); arr && buf.byteOffset + buf.bytes <= arr->data.size())
+                std::memcpy(arr->data.data() + buf.byteOffset, x.mem.host(buf.addr), buf.bytes);
+        }
+        return JValue(0);
+    });
+
+    // javax.microedition.khronos.opengles.GL10 / GL11 (fixed-function OpenGL ES 1.1 Java binding)
+    for (const char* kGl10 : {"javax/microedition/khronos/opengles/GL10", "javax/microedition/khronos/opengles/GL11"}) {
+        j.method(kGl10, "glClearColor", "(FFFF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glClearColor", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+        });
+        j.method(kGl10, "glClear", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glClear", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glViewport", "(IIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glViewport", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+        });
+        j.method(kGl10, "glMatrixMode", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glMatrixMode", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glLoadIdentity", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+            glCall(x, "glLoadIdentity", {}); return JValue(0);
+        });
+        j.method(kGl10, "glPushMatrix", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+            glCall(x, "glPushMatrix", {}); return JValue(0);
+        });
+        j.method(kGl10, "glPopMatrix", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+            glCall(x, "glPopMatrix", {}); return JValue(0);
+        });
+        j.method(kGl10, "glOrthof", "(FFFFFF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glOrthof", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]),
+                                   uint32_t(a[3]), uint32_t(a[4]), uint32_t(a[5])});
+            return JValue(0);
+        });
+        j.method(kGl10, "glFrustumf", "(FFFFFF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glFrustumf", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]),
+                                     uint32_t(a[3]), uint32_t(a[4]), uint32_t(a[5])});
+            return JValue(0);
+        });
+        j.method(kGl10, "glTranslatef", "(FFF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glTranslatef", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])}); return JValue(0);
+        });
+        j.method(kGl10, "glScalef", "(FFF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glScalef", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])}); return JValue(0);
+        });
+        j.method(kGl10, "glRotatef", "(FFFF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glRotatef", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+        });
+        j.method(kGl10, "glEnable", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glEnable", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glDisable", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glDisable", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glEnableClientState", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glEnableClientState", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glDisableClientState", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glDisableClientState", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glBlendFunc", "(II)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glBlendFunc", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+        });
+        j.method(kGl10, "glColor4f", "(FFFF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glColor4f", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+        });
+        j.method(kGl10, "glLineWidth", "(F)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glLineWidth", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glPointSize", "(F)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glPointSize", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glShadeModel", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glShadeModel", {uint32_t(a[0])}); return JValue(0);
+        });
+        j.method(kGl10, "glHint", "(II)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glHint", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+        });
+        j.method(kGl10, "glVertexPointer", "(IIILjava/nio/Buffer;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+            auto buf = resolveBuffer(j, x, jobject(a[3]), true);
+            const uint32_t addr = buf.addr;
+            if (buf.scratch) {
+                auto& st = x.proc.service<GlViewState>();
+                std::lock_guard<std::mutex> lk(st.mu);
+                st.vtxScratch = std::move(buf.scratch);
+            }
+            glCall(x, "glVertexPointer", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), addr});
+            return JValue(0);
+        });
+        j.method(kGl10, "glColorPointer", "(IIILjava/nio/Buffer;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+            auto buf = resolveBuffer(j, x, jobject(a[3]), true);
+            const uint32_t addr = buf.addr;
+            if (buf.scratch) {
+                auto& st = x.proc.service<GlViewState>();
+                std::lock_guard<std::mutex> lk(st.mu);
+                st.colScratch = std::move(buf.scratch);
+            }
+            glCall(x, "glColorPointer", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), addr});
+            return JValue(0);
+        });
+        j.method(kGl10, "glTexCoordPointer", "(IIILjava/nio/Buffer;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+            auto buf = resolveBuffer(j, x, jobject(a[3]), true);
+            const uint32_t addr = buf.addr;
+            if (buf.scratch) {
+                auto& st = x.proc.service<GlViewState>();
+                std::lock_guard<std::mutex> lk(st.mu);
+                st.texScratch = std::move(buf.scratch);
+            }
+            glCall(x, "glTexCoordPointer", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), addr});
+            return JValue(0);
+        });
+        j.method(kGl10, "glDrawArrays", "(III)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+            glCall(x, "glDrawArrays", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])}); return JValue(0);
+        });
+        j.method(kGl10, "glDrawElements", "(IIILjava/nio/Buffer;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+            const auto buf = resolveBuffer(j, x, jobject(a[3]), true);
+            glCall(x, "glDrawElements", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), buf.addr});
+            return JValue(0);
+        });
+        j.method(kGl10, "glFlush", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+            glCall(x, "glFlush", {}); return JValue(0);
+        });
+        j.method(kGl10, "glFinish", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+            glCall(x, "glFinish", {}); return JValue(0);
+        });
+        j.method(kGl10, "glGetError", "()I", [](Jni&, Ctx& x, jobject, const auto&) {
+            return JValue(glCall(x, "glGetError", {}));
+        });
+    }
+    j.superclasses["android/opengl/GLU"] = "java/lang/Object";
+    j.method("android/opengl/GLU", "gluOrtho2D", "(Ljavax/microedition/khronos/opengles/GL10;FFFF)V",
+             [](Jni&, Ctx& x, jobject, const auto& a) {
+                 glCall(x, "glOrthof", {uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), uint32_t(a[4]),
+                                        uint32_t(jfloat(-1.0f)), uint32_t(jfloat(1.0f))});
+                 return JValue(0);
+             });
 }
 
 } // namespace Hydrogen::Runtime::Android
