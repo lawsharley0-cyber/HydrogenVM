@@ -105,7 +105,7 @@ struct GameMuseum: Sendable {
     private typealias Sheet = (place: Exhibit.Place, path: String)
 
     /// `finder` looks into the files that are something else, or nothing that its name would tell.
-    static func look(in bundle: URL, with finder: Finder = .none) -> GameMuseum {
+    static func look(in bundle: URL, with finder: Finder = .none, deep: Bool = false) -> GameMuseum {
         var museum = GameMuseum()
         var files: [(path: String, bytes: Int)] = [], lists: [(path: String, bytes: Int)] = [], others: [String] = [], letters: Set<String> = []
         FolderWalk.files(below: bundle, skipping: { ["_CodeSignature", "SC_Info", "META-INF"].contains($0) || ($0 as NSString).lastPathComponent.hasPrefix("._") }) { path, attributes in
@@ -113,7 +113,7 @@ struct GameMuseum: Sendable {
             if pictureKinds.contains(kind) || soundKinds.contains(kind) { files.append((path, bytes)) }
             else if SpriteSheet.kinds.contains(kind), bytes < 4 << 20 { lists.append((path, bytes)) }
             else if kind == "fnt" { letters.insert(stem(path)) }
-            else if bytes >= 64, !otherKinds.contains(kind) { others.append(path) }
+            else if bytes >= 64, !otherKinds.contains(kind) || (deep && ["mp4","m4v","mov","nib","strings","html","js","css","xml","json","plist","txt"].contains(kind)) { others.append(path) }
         }
         var pictures = Groups(), figures = Groups(), sounds = Groups(), songs = Groups()
         var sheets: [String: Sheet] = [:]   // each picture by its path in lower case
@@ -147,11 +147,15 @@ struct GameMuseum: Sendable {
             let isOther = kind == "dat" && autoreleasepool { text(list.path).map { SpriteSheet.read($0, kind: kind).isEmpty } ?? true }
             if isOther { others.append(list.path) } else { texts.append((list.path, kind, list.path, "", list.bytes)) }
         }
-        let inside = finder.look(bundle, others.sorted())
+        if deep {
+            // Lists can themselves be binary containers with misleading extensions.
+            others += lists.map(\.path)
+        }
+        let inside = finder.look(bundle, Set(others).sorted())
         // Some engines rename loose textures and audio. Only inspect headers the archive
         // reader did not identify, and never mistake a whole gzip container for an image.
         let handled = Set(inside.finds.map(\.file))
-        for path in others where !handled.contains(path) {
+        for path in Set(others).sorted() where !handled.contains(path) {
             let file = bundle.appendingPathComponent(path)
             let header = start(of: file)
             guard let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }

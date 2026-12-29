@@ -393,6 +393,7 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 @property (nonatomic, copy, nullable) NSString *pictureFolder;
 /// What the game draws from now on counts as "on the screen".
 - (void)watchPictures;
+- (void)collectSounds:(BOOL)enabled then:(void (^)(NSArray<NSData *> *clips))then NS_SWIFT_NAME(collectSounds(_:then:));
 /// While the game is paused, answered on the main thread.
 - (void)lookAtPictures:(void (^)(NSArray<HVMCaughtPicture *> *pictures))then NS_SWIFT_NAME(lookAtPictures(then:));
 /// Writes the game's own picture into the folder.

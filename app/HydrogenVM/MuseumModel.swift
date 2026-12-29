@@ -68,7 +68,44 @@ final class MuseumModel {
         guard museum == nil else { return }
         let bundle = app.bundleDir
         museum = await Task.detached(priority: .userInitiated) { GameMuseum.look(in: bundle, with: .engine) }.value
+        if let museum, museum.isEmpty || museum.unread > 0 { await deepScan() }
     }
+    func deepScan() async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        let bundle = app.bundleDir
+        museum = await Task.detached(priority: .utility) {
+            let decoder = Finder(look: { root, files in
+                let base = Finder.engine.look(root, files)
+                var found = base.finds
+                let handled = Set(found.map(\.file))
+                var budget = 4096
+                for path in files where !handled.contains(path) {
+                    if budget == 0 || Task.isCancelled { break }
+                    let url = root.appendingPathComponent(path)
+                    guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 64, size <= 64 << 20 else { continue }
+                    budget -= 1
+                    autoreleasepool {
+                        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                           let meta = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                           let w = meta[kCGImagePropertyPixelWidth] as? Int, let h = meta[kCGImagePropertyPixelHeight] as? Int,
+                           w >= 8, h >= 8, w <= 16384, h <= 16384 {
+                            found.append(Finder.Find(kind: .picture, file: path, name: url.lastPathComponent, bytes: size, width: w, height: h))
+                        } else if let audio = try? AVAudioFile(forReading: url), audio.length > 0, audio.processingFormat.sampleRate > 0 {
+                            let seconds = Double(audio.length) / audio.processingFormat.sampleRate
+                            if seconds.isFinite && seconds > 0 {
+                                found.append(Finder.Find(kind: .sound, file: path, name: url.lastPathComponent, bytes: size, seconds: seconds, isFixed: true))
+                            }
+                        }
+                    }
+                }
+                return (found, base.unread)
+            }, file: Finder.engine.file)
+            return GameMuseum.look(in: bundle, with: decoder, deep: true)
+        }.value
+    }
+
     /// What was unpacked for the player to look at goes.
     func close() { Task { await pictures.close() } }
 

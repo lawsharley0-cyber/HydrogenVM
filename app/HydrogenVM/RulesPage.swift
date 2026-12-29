@@ -8,6 +8,10 @@ struct LiveTweaksPage: View {
     let capture: (NumberSpot?) -> Void
     let close: () -> Void
     @State private var selecting = false
+    @State private var inspecting = false
+    @State private var itemName = ""
+    @State private var itemDelta: Double?
+    @State private var showItems = false
     @State private var book = PlayBook()
     @State private var edited: Edited?
     @State private var problem: String?
@@ -19,7 +23,17 @@ struct LiveTweaksPage: View {
 
     var body: some View {
         List {
+            Section {
+                Button("Inspect an item", systemImage: "scope") {
+                    itemDelta = nil
+                    if numbers.picture != nil { inspecting = true }
+                    else { itemName = ""; showItems = true }
+                }
+            } footer: {
+                Text("Select the item’s name or tooltip, then confirm the match. Only properties found in game files can be edited. Restart the game to load changes.")
+            }
             found(director)
+            BridgeControls(bridge: director.bridge, rules: director.book.rules)
             if case .none = director.hunt {
                 if model.canTrace && numbers.hunt.step == .ask { actionPanel }
                 capturePanel
@@ -32,6 +46,24 @@ struct LiveTweaksPage: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).barButton().accessibilityIdentifier("rules-close") } }
         .onAppear { book = director.book }
         .task { await director.takeClues() }
+        .sheet(isPresented: $showItems) {
+            NavigationStack {
+                TweaksPage(app: model.app, itemQuery: itemName, delta: itemDelta)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showItems = false } } }
+            }
+        }
+        .sheet(isPresented: $inspecting) {
+            if let still = numbers.picture {
+                TraceSelection(still: still, inspecting: true) { area in
+                    inspecting = false
+                    guard let area else { return }
+                    Task {
+                        itemName = await NumberReader.shared.itemLabel(still, area: area)
+                        showItems = true
+                    }
+                }
+            }
+        }
         .sheet(isPresented: $selecting) {
             if let still = numbers.picture {
                 TraceSelection(still: still) { area in
@@ -79,6 +111,14 @@ struct LiveTweaksPage: View {
                     if changes.isEmpty { Text("No visible number changed. You can still reuse the touch.") }
                     ForEach(changes) { old in
                         if let new = old.later(in: numbers.spots) {
+                            let difference = new.number.value - old.number.value
+                            Text(old.number.isTime ? "Possible timer or cooldown" : difference < 0 ? "Possible health, ammunition or cost" : "Possible reward, healing or score")
+                                .font(.caption)
+                            Button("Inspect properties matching " + GameRule.short(abs(difference))) {
+                                itemName = ""
+                                itemDelta = difference
+                                showItems = true
+                            }
                             Button("Find \(old.number.text) → \(new.number.text)") { capture(new) }
                         }
                     }
@@ -299,12 +339,13 @@ private struct RuleEditor: View {
 
 private struct TraceSelection: View {
     let still: Still
+    var inspecting = false
     let finish: (CGRect?) -> Void
     @State private var area: CGRect?
 
     var body: some View {
         VStack {
-            Text("Drag around the object you want to trace.").multilineTextAlignment(.center)
+            Text(inspecting ? "Drag around the item name or search manually after selecting." : "Drag around the object you want to trace.").multilineTextAlignment(.center)
             Image(decorative: still.image, scale: 1).resizable().scaledToFit()
                 .overlay {
                     GeometryReader { proxy in
@@ -331,7 +372,7 @@ private struct TraceSelection: View {
             HStack {
                 Button("Cancel") { finish(nil) }
                 Spacer()
-                Button("Resume and trace") { finish(area) }.disabled(area == nil).accessibilityIdentifier("trace-go")
+                Button(inspecting ? "Find item" : "Resume and trace") { finish(area) }.disabled(area == nil).accessibilityIdentifier("trace-go")
             }.buttonStyle(.borderedProminent)
         }
         .padding().background(.black).preferredColorScheme(.dark)

@@ -101,12 +101,69 @@ final class TweaksModel {
 
 struct TweaksPage: View {
     @State private var model: TweaksModel
-    init(app: InstalledApp) { _model = State(initialValue: TweaksModel(app: app)) }
+    @State private var query: String
+    @State private var items: [GameRules.Item] = []
+    @State private var edited: GameValue?
+    @State private var selected: GameRules.Item?
+    @State private var delta: Double?
+    init(app: InstalledApp, itemQuery: String = "", delta: Double? = nil) {
+        _delta = State(initialValue: delta)
+        _query = State(initialValue: itemQuery)
+        _model = State(initialValue: TweaksModel(app: app))
+    }
+
+    private var inspector: some View {
+        Section("Item inspector") {
+            if let delta {
+                Text("Suggestions match the observed change of " + String(abs(delta)) + ". Check the item and file before changing it.")
+                Button("Show all items") { self.delta = nil; selected = nil; items = model.rules?.items ?? [] }
+            }
+            TextField("Search items, files or properties", text: $query)
+                .autocorrectionDisabled()
+                .onChange(of: query) { _, _ in selected = nil }
+            if let item = selected {
+                Button("Choose another item") { selected = nil }
+                Text(item.name).bold()
+                Text(item.id.file).font(.caption)
+                ForEach(item.fields) { field in
+                    let changed = model.wanted.single[item.id.file]?[field.id]
+                    Button { edited = field } label: {
+                        LabeledContent(field.title, value: (changed ?? field.value).shown)
+                    }
+                    if changed != nil {
+                        Button("Reset " + field.title) { model.wanted.single[item.id.file]?[field.id] = nil }
+                    }
+                }
+            } else {
+                let terms = ValueName.words(query)
+                let matches = items.lazy.filter { item in
+                    let text = item.name + " " + item.id.file + " " + item.fields.map(\.title).joined(separator: " ")
+                    return terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+                }.prefix(31)
+                if matches.isEmpty { Text("No matching item. Try a shorter name or a property like damage.") }
+                ForEach(Array(matches.prefix(30))) { item in
+                    Button { selected = item } label: {
+                        VStack(alignment: .leading) {
+                            Text(item.name)
+                            Text(item.id.file + " · " + item.fields.prefix(4).map(\.title).joined(separator: ", ")).font(.caption)
+                        }
+                    }
+                }
+                if matches.count > 30 { Text("More items available. Narrow your search.") }
+            }
+        }
+        .sheet(item: $edited) { value in
+            if let item = selected {
+                ValueSheet(value: value, place: item.name) { model.wanted.single[item.id.file, default: [:]][value.id] = $0 }
+            }
+        }
+    }
 
     var body: some View {
         List {
             if let rules = model.rules {
                 if rules.families.isEmpty { nothing } else {
+                    inspector
                     kinds(rules)
                     make
                 }
@@ -120,7 +177,7 @@ struct TweaksPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: ValueKind.self) { KindTweaks(model: model, kind: $0) }
         .navigationDestination(for: FamilyID.self) { FamilyTweaks(model: model, id: $0.id) }
-        .task { if model.rules == nil { await model.load() } }
+        .task { if model.rules == nil { await model.load(); items = delta.flatMap { model.rules?.candidates(delta: $0) } ?? model.rules?.items ?? [] } }
         .alert("That didn't work", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.problem ?? "") }

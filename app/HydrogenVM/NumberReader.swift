@@ -32,6 +32,12 @@ actor NumberReader {
         return []
     }
 
+    func itemLabel(_ picture: Still, area: CGRect) -> String {
+        guard FreeMemory.now >= Self.enough else { return "" }
+        let labels = Self.lines(in: picture.image, part: area, .fast)
+        return labels.first(where: { $0.text.contains(where: \.isLetter) })?.text ?? ""
+    }
+
     private struct Line { let text: String; let whole: CGRect; let box: (Range<String.Index>) -> CGRect? }
 
     private static func lines(in image: CGImage, part: CGRect, _ level: VNRequestTextRecognitionLevel) -> [Line] {

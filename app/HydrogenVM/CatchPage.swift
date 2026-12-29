@@ -1,3 +1,4 @@
+import CryptoKit
 import PhotosUI
 import ImageIO
 import SwiftUI
@@ -344,5 +345,32 @@ private struct CaughtPicture: View {
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             UIImage(cgImage: still.image).draw(in: CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height))
         }.cgImage.map(Still.init)
+    }
+}
+
+enum MuseumClips {
+    private static let lock = NSLock()
+    static func folder(_ game: String) -> URL {
+        PlayRuleStore().pictures(game).appendingPathComponent("museum-clips", isDirectory: true)
+    }
+    static func files(_ game: String) -> [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: folder(game), includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return all.filter { $0.pathExtension == "wav" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+    static func keep(_ clips: [Data], game: String) {
+        lock.withLock {
+            let root = folder(game)
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let previous = files(game)
+            var count = previous.count
+            var bytes = previous.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            for clip in clips where clip.count > 44 && count < 256 && clip.count <= (64 << 20) - bytes {
+                let key = SHA256.hash(data: clip).map { String(format: "%02x", $0) }.joined()
+                let file = root.appendingPathComponent(key + ".wav")
+                guard !FileManager.default.fileExists(atPath: file.path) else { continue }
+                do { try clip.write(to: file, options: .atomic); bytes += clip.count; count += 1 }
+                catch { break }
+            }
+        }
     }
 }

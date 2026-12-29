@@ -25,6 +25,11 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
     static func problem(_ work: () throws -> Void) -> String { do { try work(); return "none" } catch { return error.localizedDescription } }
 
     static func main() throws {
+        let bow = ValueFile(Data(#"{"Bow":{"damage":5,"hitSpeed":3,"knockBack":1.5},"Sword":{"damage":9}}"#.utf8), type: "json")!
+        let objects = GameRules(families: GameRules.families(in: bow, path: "weapons.json")).items
+        let suggested = GameRules(families: GameRules.families(in: bow, path: "weapons.json")).candidates(delta: -5)
+        check(suggested.map(\.name) == ["Bow"], "a five point drop suggests the matching bow")
+        check(objects.count == 2 && objects.first { $0.name == "Bow" }?.fields.count == 3, "one item keeps all three properties separate from the sword")
         defer { try? fm.removeItem(at: place) }
         names()
         try save()

@@ -222,6 +222,15 @@ struct GameDetailView: View {
     @ViewBuilder private var creatorCard: some View {
         GlossSectionLabel("Mod creator")
         GlossCard {
+            NavigationLink { GameProfilePage(app: app) } label: {
+                GlossLinkLabel(title: "Game DNA", systemImage: "waveform.path.ecg", detail: "Compatibility Doctor, assets and behaviors")
+            }
+            GlossRule()
+            NavigationLink { SaveTimeline(app: app) } label: {
+                GlossLinkLabel(title: "Time Machine", systemImage: "clock.arrow.circlepath", detail: "Branch from a saved checkpoint")
+            }
+        }.buttonStyle(.plain).padding(.bottom, 10)
+        GlossCard {
             NavigationLink(value: LibraryRoute.museum(app)) {
                 GlossLinkLabel(title: "Game museum", systemImage: "building.columns", detail: "Look at its pictures, hear its songs, put in your own")
             }
@@ -304,7 +313,7 @@ struct GameDetailView: View {
         GlossSectionLabel("What the game sees")
         GlossCard {
             NavigationLink(value: LibraryRoute.date(app)) {
-                GlossLinkLabel(title: "Time machine", systemImage: "calendar",
+                GlossLinkLabel(title: "Game date", systemImage: "calendar",
                                detail: dateDays == 0 ? "Today. Go to Christmas, or back to 2012" : GameDateView.text(dateDays))
             }
             .buttonStyle(.plain)
@@ -497,5 +506,126 @@ private struct GameFixCard: View {
         } catch {
             return CheckResult(title: "Couldn't check the files", message: error.localizedDescription, offersReinstall: false)
         }
+    }
+}
+
+private struct SaveTimeline: View {
+    let app: InstalledApp
+    @State private var checkpoints: [SaveBackup] = []
+    @State private var name = ""
+    @State private var busy = false
+    @State private var status = ""
+    @State private var current = ""
+
+    var body: some View {
+        List {
+            Section {
+                Text("Playing as " + current)
+                Button("Save checkpoint") { update(nil) }
+                TextField("New branch name", text: $name)
+                if !status.isEmpty { Text(status) }
+            } footer: {
+                Text("Branching switches to a new save at that checkpoint. Your original stays available in Players. Checkpoints include saved progress only.")
+            }
+            Section("Saved progress") {
+                ForEach(checkpoints) { point in
+                    VStack(alignment: .leading) {
+                        Text(point.name).bold()
+                        Text(point.created.formatted()).font(.caption)
+                        Button("Start branch here") { update(point) }
+                            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+        }.disabled(busy).navigationTitle("Time Machine").task { reload() }
+    }
+
+    private func reload() {
+        let active = app.saves.current
+        current = active.name
+        checkpoints = SaveBackup.all(of: active.save)
+    }
+    private func update(_ point: SaveBackup?) {
+        guard !busy else { return }
+        busy = true
+        let saves = app.saves, label = name
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    if let point { _ = try saves.branch(label, at: point) }
+                    else { _ = try SaveBackup.create(of: saves.current.save, label: "Checkpoint") }
+                }.value
+                status = point == nil ? "Checkpoint saved" : "Switched to " + label
+                name = ""
+                reload()
+            } catch { status = error.localizedDescription }
+            busy = false
+        }
+    }
+}
+
+private struct GameProfilePage: View {
+    let app: InstalledApp
+    @State private var facts: [String] = []
+    @State private var checks: [String] = []
+    @State private var scanning = true
+
+    var body: some View {
+        List {
+            Section("Game DNA") {
+                LabeledContent("Version", value: app.info.version)
+                LabeledContent("Engine", value: app.info.engine.isEmpty ? "Unknown" : app.info.engine)
+                if scanning { ProgressView("Reading game data") }
+                ForEach(facts, id: \.self) { Text($0) }
+            }
+            Section("Compatibility Doctor") {
+                if !app.info.runnable { Text("Startup unavailable. Check this game’s architecture and package in Fix a problem.") }
+                if let pack = ImprovementPackStore.active?.games[app.info.bundleIdentifier] {
+                    Text("Matching improvement pack · " + pack.summary.joined(separator: ", "))
+                }
+                ForEach(checks, id: \.self) { Text($0) }
+            }
+        }.navigationTitle("Game DNA").task {
+            let folder = CrashReport.directory, game = app
+            let result = await Task.detached(priority: .utility) {
+                Self.scan(game, folder: folder)
+            }.value
+            facts = result.0
+            checks = result.1
+            scanning = false
+        }
+    }
+
+    nonisolated private static func scan(_ app: InstalledApp, folder: URL) -> ([String], [String]) {
+        let id = app.info.bundleIdentifier
+        let museum = GameMuseum.look(in: app.bundleDir, with: .engine)
+        defer { HVMFinder.forget() }
+        let rules = GameRules.read(app.bundleDir)
+        let live = PlayRuleStore().book(id).rules
+        var facts = ["\(museum.all(.picture).count) pictures · \(museum.all(.figure).count) sprites",
+                     "\(museum.all(.song).count) songs · \(museum.all(.sound).count) sounds",
+                     "\(rules.items.count) editable records · \(live.count) traced rules"]
+        facts += rules.kinds.map { "Tweak · " + $0.rawValue.capitalized }
+        facts += live.prefix(10).map { "Trace #\($0.id) · " + $0.name }
+        facts.append(live.isEmpty ? "Game Bridge · trace a value to send events" : "Game Bridge · value events available")
+        var notes: [String] = [], reports: [String: Int] = [:]
+        if museum.unread > 0 { notes.append("\(museum.unread) unread resources. Try Catch pictures during play.") }
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        for file in urls.filter({ $0.pathExtension == "json" }).sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).prefix(100) {
+            guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 8 << 20,
+                  let data = try? Data(contentsOf: file),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  json["bundleId"] as? String == id, let signature = json["signature"] as? String else { continue }
+            reports[signature, default: 0] += 1
+            let summary = ((json["summary"] as? String ?? "") + " " + (json["exceptionKind"] as? String ?? "")).lowercased()
+            if summary.contains("render") || summary.contains("shader") { notes.append("Rendering error recorded. Try the software renderer.") }
+            if summary.contains("missing") || summary.contains("not found") { notes.append("Missing resource reported. Check the installation against the original package.") }
+            if summary.contains("memory") { notes.append("Memory pressure reported. Try disabling higher resolution.") }
+        }
+        for signature in reports.keys.sorted() {
+            notes.append("\(reports[signature] ?? 0) report(s) · \(signature)")
+        }
+        if reports.isEmpty { notes.append("No matching crashes in the last 100 local reports.") }
+        return (facts, Array(Set(notes)).sorted())
     }
 }

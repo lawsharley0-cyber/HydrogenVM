@@ -104,7 +104,7 @@ final class RunModel {
     /// comes back.
     private func applySpeed() {
         guard let session else { return }
-        let wanted = running && !closing && activity.acceptsInput ? min(max(speed.now, GameSpeed.choices[0]), GameSpeed.choices.last!) : 1
+        let wanted = running && !closing && activity.acceptsInput ? min(max(speed.now * (play.bridge.slowing ? 0.5 : 1), GameSpeed.choices[0]), GameSpeed.choices.last!) : 1
         if session.speed != wanted { session.speed = wanted }
     }
 
@@ -146,6 +146,31 @@ final class RunModel {
         reconcileActivity()
         syncVirtualController()
         if !activity.userPaused { refreshMoment() }
+        if activity.userPaused, UserDefaults.standard.bool(forKey: "museum.auto." + app.info.bundleIdentifier) {
+            Task { [weak self] in
+                guard let self, self.activity.userPaused, !self.catcher.isBusy else { return }
+                await self.catcher.look()
+                guard self.activity.userPaused else { return }
+                await self.catcher.keepInMuseum()
+            }
+        } else if !activity.userPaused { catcher.stop() }
+    }
+
+    @ObservationIgnored private var nextCollection = Date.distantPast
+    @ObservationIgnored private var collecting = false
+    @ObservationIgnored private var audioEnabled = false
+    private func collectMuseum(_ game: HVMSession, finish: Bool = false) {
+        let id = app.info.bundleIdentifier
+        let enabled = !finish && UserDefaults.standard.bool(forKey: "museum.auto." + id)
+        guard enabled || audioEnabled else { return }
+        guard finish || !collecting && Date() >= nextCollection else { return }
+        nextCollection = Date().addingTimeInterval(6)
+        audioEnabled = enabled
+        collecting = true
+        game.collectSounds(enabled) { [weak self] clips in
+            self?.collecting = false
+            if !clips.isEmpty { Task.detached(priority: .utility) { MuseumClips.keep(clips, game: id) } }
+        }
     }
 
     private func reconcileActivity() {
@@ -162,7 +187,7 @@ final class RunModel {
         case nil: break
         }
         if inputEnabled && !motion.isAccelerometerActive { startSensors() }
-        if inputEnabled { play.pass() }
+        if inputEnabled { play.pass(); collectMuseum(session) }
         applySpeed()
         syncVirtualController()
     }
@@ -1027,6 +1052,8 @@ final class RunModel {
     /// saves, then stops (onExit follows). The session force-stops a hung app after a few seconds.
     func stop() {
         guard running, !closing else { return }
+        if let session { collectMuseum(session, finish: true) }
+        play.bridge.stop()
         cancelActiveTouches()
         virtualController?.disconnect()
         // A game that stands still because it has crashed isn't closed by the player: what happened is shown, and it counts.
@@ -1147,6 +1174,7 @@ final class RunModel {
         guard phase == .began || activeTouches[finger] != nil else { return }
         if phase == .ended || phase == .cancelled { activeTouches[finger] = nil }
         else { activeTouches[finger] = p }
+        if phase == .began, play.bridge.shareActions { play.bridge.send(.action) }
         session?.touch(phase, x: Float(p.x), y: Float(p.y), finger: UInt(finger))
         if trace != nil { observeTouch(phase, at: p, index: finger) }
     }
@@ -1434,6 +1462,13 @@ struct RunView: View {
                         ) {
                             editingControllerTargets = false
                         }
+                    }
+                    if let spot = model.play.bridge.position, model.inputEnabled {
+                        Button { model.play.bridge.send(.rebound) } label: {
+                            Image(systemName: "bolt.circle.fill").font(.system(size: 40))
+                                .symbolRenderingMode(.palette).foregroundStyle(.white, .cyan).shadow(radius: 5)
+                        }.accessibilityLabel("Return bridge orb")
+                        .position(x: playerGeo.rect.minX + spot.x * playerGeo.rect.width, y: playerGeo.rect.minY + spot.y * playerGeo.rect.height)
                     }
                     if let trace = model.trace {
                         let rect = playerGeo.rect

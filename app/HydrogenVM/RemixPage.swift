@@ -58,6 +58,15 @@ struct RemixPage: View {
                     Text(chosen.focused ? "Match textures by subject, shape and color, and sounds by type and length. Unmatched assets stay in place." : "Shuffle by shape and duration.")
                 }
                 mixing
+                if let museum = model.museum, chosen.isMixed {
+                    Section {
+                        if chosen.focused {
+                            LabeledContent("Similarity", value: chosen.strictness.formatted(.percent))
+                            Slider(value: $chosen.strictness, in: 0...1, step: 0.05)
+                        }
+                        NavigationLink("Remix Studio") { RemixStudio(model: model, museum: museum, recipe: $chosen) }
+                    }.disabled(progress != nil)
+                }
                 if chosen.isMixed, !others.isEmpty { sources }
                 make
                 codes
@@ -205,10 +214,15 @@ struct RemixPage: View {
                     ShareLink(item: "My remix of \(model.app.title) in HydrogenVM: \(code)") { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Share the code")
                 }
             }
+            if let saved = model.remix, saved.source == .thisGame, let bytes = try? JSONEncoder().encode(saved) {
+                ShareLink(item: "HVM1-\(RemixCode.mark(model.app.bundleDir))-" + bytes.base64EncodedString()) {
+                    Label("Share Studio recipe", systemImage: "square.and.arrow.up")
+                }
+            }
             Button("Type a friend's code\u{2026}", systemImage: "keyboard") { asksCode = true }.accessibilityIdentifier("remix-type-code")
         } header: { Text("Remix code") } footer: {
             Text(model.remix == nil || model.remix.flatMap { RemixCode($0, for: model.app.bundleDir) } != nil ? "Ten letters say how the game was mixed. A friend with the same version of this game types them and plays the same remix. Nothing of the game is in them."
-                 : "This remix has no code: it was mixed with other games, or by an older version of the app.")
+                 : "Use a Studio recipe for custom settings. Mixes using other games cannot be shared.")
         }
         .disabled(progress != nil)
         .listRowBackground(Gloss.card)
@@ -219,6 +233,15 @@ struct RemixPage: View {
         } message: { Text("From a friend with the same version of \(model.app.title).") }
     }
     private func use(_ text: String) {
+        let prefix = "HVM1-\(RemixCode.mark(model.app.bundleDir))-"
+        if text.hasPrefix(prefix), text.utf8.count < 262144,
+           let bytes = Data(base64Encoded: String(text.dropFirst(prefix.count))),
+           let recipe = try? JSONDecoder().decode(Remix.self, from: bytes),
+           recipe.source == .thisGame, !recipe.isNothing, !recipe.isMixed || recipe.seed != nil {
+            chosen = recipe
+            make(recipe)
+            return
+        }
         guard let code = RemixCode(text: text) else { problem = "This isn\u{2019}t a remix code. Is every letter right?"; return }
         guard code.fits(model.app.bundleDir) else { problem = "This code is for another game, or for another version of \(model.app.title)."; return }
         chosen = code.remix
@@ -227,7 +250,8 @@ struct RemixPage: View {
 
     private func start(_ remix: Remix) {
         var remix = remix
-        remix.seed = remix.isMixed ? Remix.newSeed : nil
+        if remix.rolls.isEmpty || remix.seed == nil { remix.seed = remix.isMixed ? Remix.newSeed : nil }
+        chosen.seed = remix.seed
         make(remix)
     }
     private func make(_ remix: Remix) {
@@ -277,6 +301,64 @@ private struct Samples: View {
             }
             stills = new
             isDrawn = true
+        }
+    }
+}
+
+private struct RemixStudio: View {
+    let model: MuseumModel
+    let museum: GameMuseum
+    @Binding var recipe: Remix
+    @State private var query = ""
+    @State private var player = SoundPlayer()
+    private var files: [Exhibit] {
+        var paths = Set<String>()
+        return (museum.picturesToMix + museum.all(.song) + museum.all(.sound)).filter {
+            $0.canChange && (query.isEmpty || $0.best.path.localizedCaseInsensitiveContains(query) || $0.title.localizedCaseInsensitiveContains(query)) && paths.insert($0.best.path).inserted
+        }
+    }
+    var body: some View {
+        List {
+            Section {
+                Text("Compare originals with the current mod. Lock a file to keep the original on the next mix. Reroll cycles through compatible alternatives when available. Sprite sheets stay together.")
+            }
+            ForEach(files) { item in
+                let path = item.best.path
+                Section {
+                    if item.kind == .song || item.kind == .sound {
+                        Button("Play original") { player.play("original", model.originalSound(item)) }
+                        Button("Play current") { player.play("current", model.sound(item)) }
+                    } else {
+                        HStack {
+                            StudioImage(model: model, item: item, original: true)
+                            StudioImage(model: model, item: item, original: false)
+                        }
+                    }
+                    Toggle("Keep original", isOn: Binding(get: { recipe.locked.contains(path) }, set: { keep in
+                        if keep { recipe.locked.insert(path) } else { recipe.locked.remove(path) }
+                    }))
+                    if item.best.figure == nil && !recipe.locked.contains(path) {
+                        Button("Reroll · \(recipe.rolls[path] ?? 0)") { recipe.rolls[path] = ((recipe.rolls[path] ?? 0) % 6) + 1 }
+                    }
+                } header: { Text(path).textCase(nil) }
+            }
+        }.navigationTitle("Remix Studio").searchable(text: $query).onDisappear { player.stop() }
+    }
+}
+
+private struct StudioImage: View {
+    let model: MuseumModel
+    let item: Exhibit
+    let original: Bool
+    @State private var image: Still?
+    var body: some View {
+        VStack {
+            if let image { Image(decorative: image.image, scale: 1).resizable().scaledToFit() }
+            else { Image(systemName: "photo") }
+            Text(original ? "Original" : "Current").font(.caption)
+        }.frame(maxWidth: .infinity).frame(height: 110)
+        .task(id: item.id) {
+            image = await model.pictures.picture(original ? model.original(item) : model.file(item), item.best, longest: 240)
         }
     }
 }

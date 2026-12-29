@@ -6,6 +6,15 @@
 
 namespace Hydrogen::Runtime::Audio {
 
+std::vector<Mixer::Captured> Mixer::collectSounds(bool enable) {
+    std::lock_guard<std::mutex> lk(mu_);
+    captureSounds_ = enable;
+    retainedSamples_ = 0;
+    std::vector<Captured> result;
+    result.swap(captured_);
+    return result;
+}
+
 uint32_t Mixer::play(Pcm pcm, int rate, const VoiceParams& p, double startSeconds, bool autoRelease) {
     std::lock_guard<std::mutex> lk(mu_);
     const uint32_t id = next_++;
@@ -13,6 +22,16 @@ uint32_t Mixer::play(Pcm pcm, int rate, const VoiceParams& p, double startSecond
     v.p = p;
     v.autoRelease = autoRelease;
     if (pcm && !pcm->empty()) {
+        // A bounded batch of distinct static clips. Queued streams may
+        // be the game's entire mixed output and are deliberately excluded.
+        if (captureSounds_ && rate >= 1000 && rate <= 192000 && pcm->size() % 2 == 0 &&
+            captured_.size() < 32 && pcm->size() <= (4u << 20) - retainedSamples_ &&
+            std::none_of(captured_.begin(), captured_.end(), [&](const Captured& clip) {
+                return clip.pcm == pcm && clip.rate == rate;
+            })) {
+            captured_.push_back({pcm, rate});
+            retainedSamples_ += pcm->size();
+        }
         v.queue.push_back({std::move(pcm), std::max(1, rate), 0});
         v.pos = std::max(0.0, startSeconds) * double(std::max(1, rate));
     }

@@ -115,6 +115,9 @@ struct VoiceParams {
 class Mixer {
 public:
     static constexpr int kRate = 44100;
+    // Opt-in, per guest. Retain handles only, never encode on the audio thread.
+    struct Captured { Pcm pcm; int rate; };
+    std::vector<Captured> collectSounds(bool enable);
 
     // A voice that plays `pcm` (recorded at `rate`) once, or looping.
     // autoRelease: forget the voice when it ends (fire-and-forget sounds).
@@ -184,6 +187,9 @@ public:
     MemoryStats memoryStats() const;
 
 private:
+    bool captureSounds_ = false;
+    size_t retainedSamples_ = 0;
+    std::vector<Captured> captured_;
     struct Buffer { Pcm pcm; int rate; uint64_t tag; };
     struct Voice {
         std::deque<Buffer> queue;

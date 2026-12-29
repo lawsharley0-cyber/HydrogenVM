@@ -212,3 +212,43 @@ struct TweakMaker: Sendable {
         }
     }
 }
+
+extension GameRules {
+    struct Item: Identifiable, Sendable {
+        struct Key: Hashable, Sendable {
+            let file: String
+            let path: [String]
+        }
+        let id: Key
+        let name: String
+        var fields: [GameValue] = []
+    }
+
+    // The HUD delta can suggest an item, but never establishes its identity.
+    func candidates(delta: Double) -> [Item] {
+        guard delta.isFinite, delta != 0 else { return [] }
+        return items.filter { item in
+            item.fields.contains { field in
+                guard let number = field.value.number else { return false }
+                return abs(abs(number) - abs(delta)) < 0.0001
+            }
+        }
+    }
+
+    // Never combine two objects because their display names happen to agree.
+    var items: [Item] {
+        var grouped: [Item.Key: Item] = [:]
+        for family in families {
+            for value in family.values {
+                var path = value.entry.path
+                if ValueName.words(value.entry.name).allSatisfy(ValueName.sayNothing.contains), !path.isEmpty {
+                    path.removeLast()
+                }
+                let key = Item.Key(file: family.file, path: path)
+                let name = value.place.isEmpty ? (family.file as NSString).lastPathComponent : value.place
+                grouped[key, default: Item(id: key, name: name)].fields.append(value)
+            }
+        }
+        return grouped.values.sorted { ($0.name, $0.id.file, $0.fields[0].index) < ($1.name, $1.id.file, $1.fields[0].index) }
+    }
+}

@@ -32,6 +32,7 @@ targets:
       - ../../../app/HydrogenVM/PlayEffect.swift
       - ../../../app/HydrogenVM/PlayRules.swift
       - ../../../app/HydrogenVM/PlayDirector.swift
+      - ../../../app/HydrogenVM/GameBridge.swift
       - ../../../app/HydrogenVM/RulesPage.swift
       - ../../../app/HydrogenVM/CatchPage.swift
       - ../../../app/HydrogenVM/PhotoCutter.swift

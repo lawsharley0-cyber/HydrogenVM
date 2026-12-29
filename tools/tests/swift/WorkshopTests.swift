@@ -38,6 +38,17 @@ struct WorkshopTests {
             Exhibit(kind: .sound, title: $0, places: [.init(path: $0, bytes: 128)], seconds: 3)
         }
         var rng = SeededRandom(7)
+        var atlas = GameMuseum()
+        func frames(_ actor: String, _ action: String) -> [Exhibit] {
+            [10, 2, 1].map { i in
+                let name = actor + "_" + action + String(i)
+                let frame = Figure(name: name, x: i*16, y: 0, width: 16, height: 16)
+                return Exhibit(kind: .figure, title: name, places: [.init(path: actor + ".png", figure: frame, bytes: 512)], width: 16, height: 16)
+            }
+        }
+        atlas.exhibits[.figure] = frames("hero","run") + frames("villain","run") + frames("enemy","jump")
+        let sheets = Remix.shuffled((mine, atlas), focused: true, using: &rng)
+        check(sheets.count == 2 && sheets.allSatisfy { sheet in sheet.puts.count == 3 && sheet.puts.allSatisfy { $0.from.place.path != sheet.sheet.path && $0.figure?.x == $0.from.place.figure?.x } }, "one matching sheet per animation in numeric frame order")
         let swaps = Remix.shuffled((mine, fixtures), focused: true, using: &rng)
         check(swaps.count == 2 && swaps.allSatisfy { ["HeroIdle.png","characters/A.png"].contains($0.sheet.path) }, "only character pairs")
         let loans = Remix.focusedSounds((mine, fixtures), from: [], using: &rng)
@@ -62,6 +73,12 @@ struct WorkshopTests {
         check(effects[families.all(.sound)[0].best]?.place.path == "Hit2.wav", "nearest matching sound")
         check(effects[families.all(.sound)[3].best] == nil, "no unrelated sound")
         let focused = Remix(mixedSounds: true, mixedPictures: true, seed: 12, focused: true)
+        var studio = focused
+        studio.strictness = 0.7
+        studio.locked = ["hero.png"]
+        studio.rolls = ["music.wav": 1]
+        let saved = try JSONDecoder().decode(Remix.self, from: JSONEncoder().encode(studio))
+        check(saved == studio && RemixCode(studio, for: mine) == nil, "studio recipe preserves controls without lossy short code")
         check(RemixCode(text: RemixCode(focused, for: mine)!.text)?.remix == focused, "focused code round trip")
         var good = true, texts: Set<String> = []
         for look in [nil] + Remix.Look.allCases.map(Optional.some) {

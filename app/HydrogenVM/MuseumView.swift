@@ -11,12 +11,16 @@ struct MuseumView: View {
     @State private var opened: Exhibit?
     @State private var remixing = false
     @State private var captured = false
+    @State private var category = "All"
+    @State private var soundsCaptured = false
+    @AppStorage private var autoCollect: Bool
     @State private var galleryHunter: PictureHunter
     /// The player came for Remix: it opens by itself, once there is something to remix.
     @State private var remixes: Bool
 
     init(app: InstalledApp, remixes: Bool = false) {
         self.app = app
+        _autoCollect = AppStorage(wrappedValue: false, "museum.auto." + app.info.bundleIdentifier)
         _galleryHunter = State(initialValue: PictureHunter(game: app.info.bundleIdentifier))
         _model = State(initialValue: MuseumModel(app: app))
         _remixes = State(initialValue: remixes)
@@ -31,17 +35,30 @@ struct MuseumView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            Button("Captured textures", systemImage: "photo.stack") { player.stop(); captured = true }
+            HStack {
+                Button("Captured textures", systemImage: "photo.stack") { player.stop(); captured = true }
+                Button("Sounds", systemImage: "waveform") { player.stop(); soundsCaptured = true }
+            }
                 .buttonStyle(GlossButtonStyle(kind: .blue, height: 40))
                 .padding(.horizontal, 16).padding(.vertical, 6).accessibilityIdentifier("museum-captured")
         }
+        .sheet(isPresented: $soundsCaptured) { ClipLibrary(game: app.info.bundleIdentifier) }
         .sheet(isPresented: $captured) { CatchPage(hunter: galleryHunter) { captured = false } }
-        .background { GroundView(.wood) }
+        .background { GroundView(.stripes) }
         .backName()
-        .environment(\.ground, .wood)
-        .navigationTitle("Game museum")
+        .environment(\.ground, .stripes)
+        .navigationTitle(model.isWorking ? "Working…" : "Game museum")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Button("Deep scan", systemImage: "magnifyingglass") { Task { await model.deepScan() } }
+                        .disabled(model.museum == nil || model.isWorking)
+                    Toggle("Collect during play", isOn: $autoCollect)
+                    Text("Collect individual sound effects as they play and save loaded textures on pause. Up to 64 MB of audio and 128 MB of pictures.")
+                } label: { Image(systemName: "waveform.badge.magnifyingglass") }
+                .accessibilityLabel("Asset discovery")
+            }
             if let museum = model.museum, !museum.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Remix", systemImage: "wand.and.stars") { player.stop(); remixing = true }.labelStyle(.titleAndIcon).barButton()
@@ -96,7 +113,16 @@ struct MuseumView: View {
     }
 
     private func shown(_ museum: GameMuseum) -> [Exhibit] {
-        let all = museum.all(room(museum)), words = query.lowercased().split(separator: " ")
+        let all = museum.all(room(museum)).filter { one in
+            if category == "All" || one.kind == .sound || one.kind == .song { return true }
+            switch Remix.role(one) {
+            case "character": return category == "Characters"
+            case "interface": return category == "Interface"
+            case "terrain", "tree", "structure", "background": return category == "Environment"
+            default: return category == "Other"
+            }
+        }
+        let words = query.lowercased().split(separator: " ")
         guard !words.isEmpty else { return all }
         return all.filter { one in
             let text = (one.title + " " + one.best.path).lowercased()   // in a pack, all of it is found by the pack's name
@@ -115,6 +141,11 @@ struct MuseumView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, 16).padding(.vertical, 10)
             .accessibilityIdentifier("museum-rooms")
+            if room == .picture || room == .figure {
+                Picker("Subject", selection: $category) {
+                    ForEach(["All","Characters","Environment","Interface","Other"], id: \.self) { Text($0) }
+                }.pickerStyle(.menu)
+            }
             if exhibits.isEmpty {
                 ContentUnavailableView.search(text: query).onGround()
             } else if room == .sound || room == .song {
@@ -163,7 +194,7 @@ struct MuseumView: View {
             }
             .listRowBackground(Gloss.card)
         }
-        .glossList(.wood)
+        .glossList(.stripes)
     }
 
     private static let changeNote = "Tap one to put in something of your own. The game itself is never changed: what you make is a mod, so you can switch it off."
@@ -173,7 +204,7 @@ struct MuseumView: View {
             Text("\(count) in this room. \(Self.changeNote)")
         }
         .font(.old(14)).foregroundStyle(Gloss.groundInk).multilineTextAlignment(.center)
-        .shadow(color: .black.opacity(0.6), radius: 0, x: 0, y: 1).onGround()
+        .onGround()
         .padding(.horizontal, 24).padding(.vertical, 20)
     }
 }
@@ -289,5 +320,44 @@ private struct SoundRow: View {
         let kind = exhibit.best.fileKind.uppercased()
         guard let seconds = exhibit.seconds, seconds.isFinite, seconds > 0 else { return kind }
         return (seconds < 1 ? "under a second" : Duration.seconds(seconds.rounded()).formatted(.time(pattern: .minuteSecond))) + " · " + kind
+    }
+}
+
+private struct ClipLibrary: View {
+    let game: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var player = SoundPlayer()
+    @State private var files: [URL] = []
+    @State private var clearing = false
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(files, id: \.self) { file in
+                        let key = file.lastPathComponent
+                        Button {
+                            if player.playing == key { player.stop() }
+                            else { player.play(key, SoundSource(file: file, part: nil)) }
+                        } label: {
+                            Label("Clip " + String(key.prefix(10)), systemImage: player.playing == key ? "stop.fill" : "play.fill")
+                        }
+                    }
+                } footer: {
+                    Text("Turn on Collect during play in Asset discovery. Individual decoded clips are saved locally. Streamed or pre-mixed audio may be unavailable.")
+                }
+                if !files.isEmpty { Button("Clear clips", role: .destructive) { clearing = true } }
+            }
+            .navigationTitle("Captured sounds")
+            .toolbar { Button("Done") { dismiss() } }
+            .task { files = MuseumClips.files(game) }
+            .onDisappear { player.stop() }
+            .confirmationDialog("Remove all captured clips?", isPresented: $clearing) {
+                Button("Remove", role: .destructive) {
+                    player.stop()
+                    for file in files { try? FileManager.default.removeItem(at: file) }
+                    files = MuseumClips.files(game)
+                }
+            }
+        }
     }
 }

@@ -15,6 +15,7 @@ final class PlayDirector {
     enum Hunt { case none, watching(String), found(String, [Clue]), nothing(String) }
 
     let game: String
+    let bridge = GameBridge()
     private(set) var book = PlayBook()
     private(set) var hunt = Hunt.none
     /// Rules that don't fit this version of the game.
@@ -40,6 +41,7 @@ final class PlayDirector {
         let invalid = Set(session.strangeRules.map(\.intValue))
         if invalid != strangers { strangers = invalid }
         for event in session.takeRuleEvents() {
+            if bridge.shareChanges, bridge.selectedRule == nil || bridge.selectedRule == event.rule { bridge.send(.change) }
             latest[event.rule] = "\(GameRule.short(event.before)) → \(GameRule.short(event.after))"
         }
     }

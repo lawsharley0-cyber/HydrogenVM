@@ -1642,6 +1642,23 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     return all;
 }
 
+- (void)collectSounds:(BOOL)enabled then:(void (^)(NSArray<NSData *> *))then {
+    [self withGame:^(RT::Process *game) {
+        NSMutableArray<NSData *> *clips = [NSMutableArray array];
+        if (game) {
+            try {
+                for (const auto &clip : game->mixer().collectSounds(enabled)) {
+                    RT::Audio::DecodedAudio decoded;
+                    decoded.sampleRate = clip.rate;
+                    decoded.stereoPcm = *clip.pcm;
+                    auto wave = RT::Audio::waveFile(decoded);
+                    if (!wave.empty()) [clips addObject:[NSData dataWithBytes:wave.data() length:wave.size()]];
+                }
+            } catch (const std::exception &e) { NSLog(@"Museum audio: %s", e.what()); }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ then(clips); });
+    }];
+}
 - (void)watchPictures {
     if (const auto p = [self runningGame]) p->pictures().watch();
 }

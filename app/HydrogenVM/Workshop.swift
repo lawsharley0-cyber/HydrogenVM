@@ -34,6 +34,9 @@ struct Remix: Codable, Equatable, Sendable {
     }
     var look: Look?
     var focused = false
+    var strictness = 0.0
+    var locked: Set<String> = []
+    var rolls: [String: Int] = [:]
     var mixedSounds = false
     var mixedPictures = false
     var source = Source.thisGame
@@ -50,6 +53,9 @@ struct Remix: Codable, Equatable, Sendable {
     /// Lists from before there were other games to take from say nothing about them.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        strictness = min(1, max(0, try values.decodeIfPresent(Double.self, forKey: .strictness) ?? 0))
+        locked = try values.decodeIfPresent(Set<String>.self, forKey: .locked) ?? []
+        rolls = try values.decodeIfPresent([String: Int].self, forKey: .rolls) ?? [:]
         look = try values.decodeIfPresent(Look.self, forKey: .look)
         focused = try values.decodeIfPresent(Bool.self, forKey: .focused) ?? false
         mixedSounds = try values.decodeIfPresent(Bool.self, forKey: .mixedSounds) ?? false
@@ -70,9 +76,13 @@ struct Remix: Codable, Equatable, Sendable {
     /// Without what this game has nothing of.
     func fitting(_ museum: GameMuseum?) -> Remix {
         let isOwn = source == .thisGame
-        return Remix(look: museum?.hasPictures == true ? look : nil,
+        var fitted = Remix(look: museum?.hasPictures == true ? look : nil,
                      mixedSounds: mixedSounds && (isOwn ? museum?.canMixSounds(focused: focused) : museum?.hasSounds) == true,
                      mixedPictures: mixedPictures && (isOwn ? museum?.canMixPictures(focused: focused) : museum?.hasPictures) == true, source: source, seed: seed, focused: focused)
+        fitted.strictness = strictness
+        fitted.locked = locked
+        fitted.rolls = rolls
+        return fitted
     }
     /// What is left of it with nothing but the game's own things: some games have too few that are alike.
     func withItsOwn(_ museum: GameMuseum?) -> Remix {
@@ -193,7 +203,7 @@ struct Remix: Codable, Equatable, Sendable {
         }
     }
 
-    static func focusedSounds<R: RandomNumberGenerator>(_ game: Game, from others: [Game], firstOnly: Bool = false, also: (Exhibit.Place, [Loan]) -> Void = { _, _ in }, using random: inout R) -> [Exhibit.Place: Loan] {
+    static func focusedSounds<R: RandomNumberGenerator>(_ game: Game, from others: [Game], firstOnly: Bool = false, strictness: Double = 0, also: (Exhibit.Place, [Loan]) -> Void = { _, _ in }, using random: inout R) -> [Exhibit.Place: Loan] {
         var result: [Exhibit.Place: Loan] = [:]
         let sources = others.isEmpty ? [game] : others
         let pool = sources.flatMap { source in
@@ -229,6 +239,7 @@ struct Remix: Codable, Equatable, Sendable {
                     considered += 1
                     let duration = abs(log(((donor.seconds ?? 0) + 0.05) / (seconds + 0.05)))
                     let overlap = Double(keys.intersection(tags(donor)).count)
+                    if duration > 1.5 - 1.25 * strictness { continue }
                     let cost = duration - 0.25 * overlap + Double.random(in: 0...0.09, using: &random)
                     let loan = Loan(bundle: bundle, place: source)
                     if firstOnly { return [target: loan] }
@@ -285,19 +296,86 @@ struct Remix: Codable, Equatable, Sendable {
         return result
     }
 
+    // Keep a numbered animation together. The engine reads each donor upright
+    // and writes into the original atlas rectangles (including rotated ones).
+    private struct StripKey: Hashable {
+        let sheet: Loan
+        let stem: String
+    }
+    private struct Strip {
+        let key: StripKey
+        let frames: [Loan]
+        let category: String
+    }
+    private static func strips(_ games: [Game]) -> [Strip] {
+        var groups: [StripKey: [(Int, Loan, String)]] = [:], order: [StripKey] = []
+        let actions: Set<String> = ["walk","run","jump","idle","attack","die","death","hit","shoot","swim","left","right","up","down","fall","fly","stand","hurt"]
+        for game in games {
+            for one in game.museum.picturesToMix {
+                for place in one.places {
+                    guard let figure = place.figure else { continue }
+                    let name = (figure.name as NSString).deletingPathExtension.lowercased()
+                    let digits = name.reversed().prefix(while: { $0.isNumber })
+                    let stem = String(name.dropLast(digits.count))
+                    let key = StripKey(sheet: Loan(bundle: game.bundle, place: place.sheet), stem: stem)
+                    if groups[key] == nil { order.append(key) }
+                    let action = words(figure.name).filter { actions.contains($0) }.joined(separator: "-")
+                    let tag = (role(one) ?? "unknown") + "|" + action
+                    groups[key, default: []].append((Int(String(digits.reversed())) ?? 0, Loan(bundle: game.bundle, place: place), tag))
+                }
+            }
+        }
+        return order.compactMap { key in
+            guard let rows = groups[key]?.sorted(by: { $0.0 < $1.0 }), let first = rows.first else { return nil }
+            return Strip(key: key, frames: rows.map { $0.1 }, category: first.2 + "|\(rows.count)")
+        }
+    }
+
+    private static func animations<R: RandomNumberGenerator>(_ game: Game, _ others: [Game], strictness: Double, using random: inout R) -> [Exhibit.Place: Repaint.Put] {
+        let targets = strips([game])
+        let sources = Dictionary(grouping: others.isEmpty ? targets : strips(others), by: \.category)
+        var result: [Exhibit.Place: Repaint.Put] = [:]
+        for strip in targets {
+            guard let options = sources[strip.category], !strip.frames.contains(where: { $0.place.isFixed }) else { continue }
+            let start = Int.random(in: options.indices, using: &random)
+            var best: Strip?, cost = Double.infinity
+            for i in 0..<min(64, options.count) {
+                let other = options[(start + i) % options.count]
+                guard other.key.sheet != strip.key.sheet else { continue }
+                var score = 0.0
+                for (a,b) in zip(strip.frames, other.frames) {
+                    guard let x = a.place.figure, let y = b.place.figure else { score = .infinity; break }
+                    let turned = x.turn != .none && y.turn == .none || x.turn == .none && y.turn != .none
+                    let dx = log2(Double(max(1,x.width)) / Double(max(1,turned ? y.height : y.width)))
+                    let dy = log2(Double(max(1,x.height)) / Double(max(1,turned ? y.width : y.height)))
+                    guard abs(dx-dy) <= 0.65 - strictness * 0.5, max(abs(dx),abs(dy)) <= 1.5 else { score = .infinity; break }
+                    score += abs(dx-dy) + 0.2 * (abs(dx) + abs(dy))
+                }
+                if score < cost { best = other; cost = score }
+            }
+            guard let best else { continue }
+            for (a,b) in zip(strip.frames,best.frames) {
+                result[a.place] = Repaint.Put(figure: a.place.figure, from: b)
+            }
+        }
+        return result
+    }
+
     /// Which picture is seen in the place of which. Figures get other figures, or pictures, of about the same shape and size; a
     /// sheet stays where it is, or a game would show slices of it. `others` empty: the game's own.
-    static func shuffled<R: RandomNumberGenerator>(_ game: Game, from others: [Game] = [], focused: Bool = false, using random: inout R) -> [Repaint] {
+    static func shuffled<R: RandomNumberGenerator>(_ game: Game, from others: [Game] = [], focused: Bool = false, strictness: Double = 0, using random: inout R) -> [Repaint] {
+        let mapped = focused ? animations(game, others, strictness: strictness, using: &random) : [:]
         var pool = Shapes(others.isEmpty ? [game] : others, focused: focused), result: [Repaint] = []
         for (sheet, targets) in Dictionary(grouping: game.museum.picturesToMix.flatMap { one in one.places.filter { !$0.isFixed }.map { ($0, one) } }, by: \.0.sheet).sorted(by: { ($0.key.path, $0.key.part ?? "") < ($1.key.path, $1.key.part ?? "") }) {
             // To open a sheet takes a moment. Figures that lie together come from a few of them.
             var near = !focused && targets.count > 8 ? pool.some(6, using: &random) : nil
             let puts = targets.compactMap { place, one -> Repaint.Put? in
+                if focused && place.figure != nil { return mapped[place] }
                 let own = Loan(bundle: game.bundle, place: one.best)
                 if let first = near?.like(one, but: own, using: &random) {
                     return Repaint.Put(figure: place.figure, from: first, alternatives: near?.alternatives ?? [])
                 }
-                guard let first = pool.like(one, but: own, using: &random) else { return nil }
+                guard let first = pool.like(one, but: own, strictness: strictness, using: &random) else { return nil }
                 return Repaint.Put(figure: place.figure, from: first, alternatives: pool.alternatives)
             }
             near = nil
@@ -353,7 +431,7 @@ struct Remix: Codable, Equatable, Sendable {
             guard let width = one.width, let height = one.height, width > 0, height > 0 else { return Shape(side: -1, tall: 0) }
             return Shape(side: Int((log2(Double(width * height)) / 2).rounded()), tall: Int((log2(Double(height) / Double(width)) * 1.5).rounded()))
         }
-        mutating func like<R: RandomNumberGenerator>(_ one: Exhibit, but own: Loan, using random: inout R) -> Loan? {
+        mutating func like<R: RandomNumberGenerator>(_ one: Exhibit, but own: Loan, strictness: Double = 0, using random: inout R) -> Loan? {
             var shape = Self.shape(one)
             if focused { guard let group = Remix.role(one) else { return nil }; shape.role = group }
             let keys = focused ? Remix.tags(one) : []
@@ -368,12 +446,12 @@ struct Remix: Codable, Equatable, Sendable {
                         guard loan != own, let other = details[loan] else { continue }
                         let dx = log2(Double(max(1, other.width)) / Double(max(1, one.width ?? 1)))
                         let dy = log2(Double(max(1, other.height)) / Double(max(1, one.height ?? 1)))
-                        guard abs(dx - dy) <= 0.65 else { continue }
+                        guard loan.place.figure == nil || one.best.figure != nil, abs(dx - dy) <= 0.65 - 0.5 * strictness else { continue }
                         let overlap = Double(keys.intersection(other.tags).count)
                         var visual = 0.0
                         if let a = one.preview, let b = other.pixels {
                             visual = Remix.distance(a, b)
-                            guard visual > 0, visual < (shape.role == "visual" ? 0.18 : 0.55) else { continue }
+                            guard visual > 0, visual < (shape.role == "visual" ? 0.18 : 0.55) * (1 - 0.65 * strictness) else { continue }
                         } else if shape.role == "visual" { continue }
                         let score = visual * 3 + abs(dx - dy) * 2 + (abs(dx) + abs(dy)) * 0.3 - overlap * 0.55
                             + Double.random(in: 0...0.15, using: &random)
@@ -626,6 +704,8 @@ struct Workshop: Sendable {
         var swaps: Int { pictures + sounds }
         var summary: String {
             var lines: [String] = []
+            let attempts = swaps + skippedPictures + skippedSounds
+            if attempts > 0 { lines.append("\(100 * swaps / attempts)% of matched replacements written") }
             if pictures + skippedPictures > 0 { lines.append("Textures replaced: \(pictures) of \(pictures + skippedPictures)") }
             if sounds + skippedSounds > 0 { lines.append("Sounds replaced: \(sounds) of \(sounds + skippedSounds)") }
             if wantedPictures && pictures + skippedPictures == 0 { lines.append("No compatible texture matches found.") }
@@ -653,7 +733,7 @@ struct Workshop: Sendable {
             }
             let sounds: [Exhibit.Place: Remix.Loan]
             if remix.focused {
-                sounds = Remix.focusedSounds((bundle, museum), from: others, also: remember, using: &random)
+                sounds = Remix.focusedSounds((bundle, museum), from: others, strictness: remix.strictness, also: remember, using: &random)
             } else if others.isEmpty {
                 sounds = Remix.mixed(museum, also: { target, places in
                     remember(target, places.map { Remix.Loan(bundle: bundle, place: $0) })
@@ -661,13 +741,26 @@ struct Workshop: Sendable {
             } else {
                 sounds = Remix.borrowed(museum, from: others, also: remember, using: &random)
             }
-            jobs += sounds.map { Job.sound($0.key, $0.value, backups[$0.key] ?? []) }
+            for (place, first) in sounds where !remix.locked.contains(place.path) {
+                var loans = [first] + (backups[place] ?? [])
+                let choice = loans.remove(at: max(0, remix.rolls[place.path] ?? 0) % loans.count)
+                jobs.append(.sound(place, choice, loans))
+            }
         }
         var pictures: [Exhibit.Place: Remix.Repaint] = [:]
-        if remix.mixedPictures { for one in Remix.shuffled((bundle, museum), from: others, focused: remix.focused, using: &random) { pictures[one.sheet] = one } }
+        if remix.mixedPictures { for one in Remix.shuffled((bundle, museum), from: others, focused: remix.focused, strictness: remix.strictness, using: &random) where !remix.locked.contains(one.sheet.path) {
+                var adjusted = one
+                for i in adjusted.puts.indices {
+                    var loans = [adjusted.puts[i].from] + adjusted.puts[i].alternatives
+                    adjusted.puts[i].from = loans.remove(at: max(0, remix.rolls[one.sheet.path] ?? 0) % loans.count)
+                    adjusted.puts[i].alternatives = loans
+                }
+                pictures[one.sheet] = adjusted
+            }
+        }
         if remix.isMixed && jobs.isEmpty && pictures.isEmpty { throw WorkshopError.nothingToRemix }
         if remix.look != nil {
-            for place in (museum.all(.picture) + museum.all(.figure)).flatMap(\.places) where !place.isFixed && pictures[place.sheet] == nil { pictures[place.sheet] = Remix.Repaint(sheet: place.sheet, puts: []) }
+            for place in (museum.all(.picture) + museum.all(.figure)).flatMap(\.places) where !place.isFixed && !remix.locked.contains(place.path) && pictures[place.sheet] == nil { pictures[place.sheet] = Remix.Repaint(sheet: place.sheet, puts: []) }
         }
         jobs += pictures.values.map(Job.picture)
         jobs.sort { ($0.packed, $0.name) < ($1.packed, $1.name) }
@@ -712,7 +805,7 @@ struct Workshop: Sendable {
                             for _ in 0...2 {
                                 var drawn = drawing.puts.count
                                 if let made = hands.paint(original, drawing, remix.look, &drawn), made.hasContent,
-                                   drawing.puts.isEmpty || drawn > 0 {
+                                   drawing.puts.isEmpty || drawn > 0 && (!remix.focused || drawn == drawing.puts.count) {
                                     work.write {
                                         try made.put(at: new, over: original)
                                         if drawing.puts.isEmpty { $0.filtered += 1 }

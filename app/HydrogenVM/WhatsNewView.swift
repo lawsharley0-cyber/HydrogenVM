@@ -11,6 +11,14 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-06", date: "Explore your games", items: [
+            Item(icon: "scope", title: "Inspect an item", text: "Select a tooltip in Game tweaks or search by name. Check matching properties before making a mod."),
+            Item(icon: "rectangle.stack", title: "Remix Studio", text: "Focused remixes keep numbered sprite frames together. Compare results, lock files and reroll individual matches."),
+            Item(icon: "waveform", title: "Asset discovery", text: "In the museum, try Deep scan or turn on collection. Play through a level and pause to save loaded textures. Individual sound clips are collected as they play."),
+            Item(icon: "clock.arrow.circlepath", title: "Time Machine", text: "Start a new save from an earlier checkpoint. The calendar setting is now called Game date."),
+            Item(icon: "bolt.circle", title: "Try Game Bridge", text: "Open Game tweaks on two nearby phones. Host on one and join from the other to exchange live pulses."),
+            Item(icon: "folder", title: "Organize Home", text: "Drag games between icons or onto page dots. Hold a game to move it to a folder. Open Game DNA for compatibility advice.")
+        ]),
         WhatsNew(id: "2027-01-05", date: "Trace an interaction", items: [
             Item(icon: "viewfinder", title: "Trace an object", text: "Open Game tweaks while playing offline. Mark an area, touch the object and review changes. Use the floating finger to hold or repeat the touch."),
             Item(icon: "shuffle", title: "Closer matches", text: "Focused Remix switches on available swaps. It compares texture previews, names and shapes, and looks for similar sounds by purpose and length. Failed conversions try other matches. The results show how many swaps worked."),
