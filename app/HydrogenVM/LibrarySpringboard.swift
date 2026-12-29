@@ -90,7 +90,7 @@ struct HomeDock: View {
     let games: [InstalledApp]
     let recent: [InstalledApp]
     let play: (InstalledApp) -> Void
-    let add, diary, settings: () -> Void
+    let add, diary, settings, music: () -> Void
     @Environment(\.verticalSizeClass) private var verticalSize
     @ScaledMetric private var standardSize: CGFloat = 64
 
@@ -102,11 +102,14 @@ struct HomeDock: View {
             if recent.isEmpty {
                 Button(action: diary) { tile("Play Diary", "book.fill", .cyan, .blue) }
                     .accessibilityIdentifier("library-diary")
-                Menu {
-                    ForEach(games) { game in Button(game.title) { play(game) } }
-                } label: { tile("Play", "play.fill", .orange, .red) }
-                .disabled(games.isEmpty)
-                .accessibilityIdentifier("dock-play")
+                if games.isEmpty {
+                    Button(action: music) { tile("Music", "music.note", .orange, .red) }
+                } else {
+                    Menu {
+                        ForEach(games) { game in Button(game.title) { play(game) } }
+                    } label: { tile("Play", "play.fill", .orange, .red) }
+                    .accessibilityIdentifier("dock-play")
+                }
             } else {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 0) {

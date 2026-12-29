@@ -93,7 +93,7 @@ private struct LibraryListAppearance: ViewModifier {
             content
                 .font(.body)
                 .listStyle(.plain)
-                .toggleStyle(.switch)
+                .toggleStyle(HoloSwitch())
                 .tint(Color(red: 0.2, green: 0.71, blue: 0.9))
                 .scrollContentBackground(.hidden)
                 .background(Color(white: 0.08).ignoresSafeArea())
@@ -240,5 +240,32 @@ struct GlossSearchBar: View {
         .background { LinearGradient(colors: GlossBars.searchBar(dark: scheme == .dark), startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .horizontal) }
         .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.35)).frame(height: 1) }
         .animation(.easeOut(duration: 0.2), value: isActive)
+    }
+}
+
+/// The Holo switch has a square thumb and a visible state even without color.
+struct HoloSwitch: ToggleStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.label
+            Spacer(minLength: 6)
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Rectangle().fill(Color(white: 0.23)).frame(width: 78, height: 23)
+                Text(configuration.isOn ? "ON" : "OFF")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 43, height: 27)
+                    .background(configuration.isOn ? Color(red: 0, green: 0.52, blue: 0.74) : Color(white: 0.35))
+                    .overlay { Rectangle().strokeBorder(.white.opacity(0.32)) }
+            }.animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: configuration.isOn)
+            .accessibilityHidden(true)
+        }
+        .frame(minHeight: 44).contentShape(.rect)
+        .onTapGesture { configuration.isOn.toggle() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+        .accessibilityAction { configuration.isOn.toggle() }
     }
 }

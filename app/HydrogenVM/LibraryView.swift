@@ -376,14 +376,31 @@ struct LibraryView: View {
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { folder = name; homePage = 0 }
             } label: {
                 VStack(spacing: 4) {
-                    Image(systemName: "folder.fill").resizable().scaledToFit().padding(8)
-                        .frame(width: size, height: size).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 13))
+                    folderFace(name, size: size)
                     Text(name).lineLimit(1).font(.caption.bold())
                 }.foregroundStyle(.white)
             }
         } else {
             row(game, tile: true, size: size)
         }
+    }
+
+    private func folderFace(_ name: String, size: CGFloat) -> some View {
+        let map = folders
+        let members = ordered.lazy.filter { map[$0.info.bundleIdentifier] == name }.prefix(9)
+        let cell = size * 0.235
+        let box = RoundedRectangle(cornerRadius: size * 0.21)
+        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: size * 0.045), count: 3), spacing: size * 0.045) {
+            ForEach(Array(members)) { member in
+                GlossIcon(path: member.info.iconPath, title: member.title, size: cell)
+            }
+        }
+        .padding(.top, size * 0.10)
+        .frame(width: size, height: size, alignment: .top)
+        .background { GroundView(.leather).clipShape(box) }
+        .overlay { box.strokeBorder(.white.opacity(0.65), lineWidth: 2) }
+        .shadow(color: .black.opacity(0.6), radius: 2, y: 2)
+        .accessibilityHidden(true)
     }
 
     @State private var homePage = 0
@@ -428,7 +445,7 @@ struct LibraryView: View {
                 .opacity(pages.isEmpty ? 0 : 1).disabled(pages.isEmpty)
                 .accessibilityLabel(homePage == -1 ? "Close search" : "Find a game")
                 ForEach(pages.indices, id: \.self) { index in
-                    if abs(index - homePage) <= 2 {
+                    if abs(index - homePage) <= 1 {
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut) { homePage = index }
                         } label: {
@@ -474,7 +491,7 @@ struct LibraryView: View {
                 }.background { GroundView(.leather) }.transition(.move(edge: .bottom))
             }
             HomeDock(games: playable, recent: recent, play: play, add: { pickingFile = true },
-                     diary: { path.append(LibraryRoute.diary) }, settings: openSettings)
+                     diary: { path.append(LibraryRoute.diary) }, settings: openSettings, music: { desk.open(.music) })
                 .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
                     guard abs(value.translation.height) > abs(value.translation.width), !recent.isEmpty else { return }
                     withAnimation(reduceMotion ? nil : .easeInOut) { tray = value.translation.height < 0 }

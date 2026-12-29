@@ -35,7 +35,7 @@ extension DeviceEra {
     }
     var radius: CGFloat { isHolo ? 1 : 10 }
     var motion: Animation { isHolo ? .easeOut(duration: 0.19) : .spring(duration: 0.36, bounce: 0.1) }
-    var transition: AnyTransition { isHolo ? .move(edge: .trailing).combined(with: .opacity) : .scale(scale: 0.45).combined(with: .opacity) }
+    var applicationTransition: AnyTransition { isHolo ? .move(edge: .trailing).combined(with: .opacity) : .scale(scale: 0.45).combined(with: .opacity) }
     var type: Font { isHolo ? .system(.body, design: .default, weight: .light) : .old(16, .bold) }
 }
 
@@ -57,6 +57,7 @@ final class DeviceDesk {
 
     func select(_ theme: DeviceEra) {
         guard era != theme else { return }
+        for player in sounds.values { player.stop() }
         sounds.removeAll()
         era = theme
     }
@@ -125,16 +126,18 @@ struct DeviceShell<Content: View>: View {
                     VStack(spacing: 0) {
                         DeskTitle(title: era.isHolo ? "APPS" : "Applications", back: desk.home)
                         DeskGrid(open: open)
-                    }.background { backdrop }.transition(era.transition)
+                    }.background { backdrop }.transition(era.applicationTransition).zIndex(1)
+                    .accessibilityHidden(desk.shade || desk.locked || desk.current != nil)
                 }
                 if let current = desk.current {
-                    PocketWindow(app: current).id(current).transition(era.transition)
+                    PocketWindow(app: current).id(current).transition(era.applicationTransition).zIndex(2)
+                        .accessibilityHidden(desk.shade || desk.locked)
                 }
                 if desk.shade {
-                    DeskShade(open: open).transition(.move(edge: .top))
+                    DeskShade(open: open).transition(.move(edge: .top)).zIndex(3)
                 }
                 if desk.locked {
-                    DeskLock().background { backdrop }.transition(.opacity)
+                    DeskLock().background { backdrop }.transition(.opacity).zIndex(4)
                 }
             }.clipped()
         }
@@ -158,6 +161,9 @@ struct DeviceShell<Content: View>: View {
             let now = UIDevice.current.batteryState == .charging
             if now && !charging { desk.notify("Charging", cue: .charging) }
             charging = now
+        }
+        .onChange(of: desk.locked) { _, value in
+            if value { desk.shade = false }
         }
         .task(id: alarm) {
             guard alarm > 0 else { return }

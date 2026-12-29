@@ -229,7 +229,11 @@ struct PocketWindow: View {
                 let url = try result.get()
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 96 << 20 else {
+                    problem = "Choose a track under 96 MB."
+                    return
+                }
+                let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
                 let player = try AVAudioPlayer(data: data)
                 guard player.prepareToPlay() else { throw CocoaError(.fileReadCorruptFile) }
                 desk.player?.stop()
@@ -406,7 +410,12 @@ private struct PhotoDesk: View {
             }
             if camera {
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button("Take photo") { capture = true }
+                    Button("Take photo") {
+                        Task {
+                            if await AVCaptureDevice.requestAccess(for: .video) { capture = true }
+                            else { status = "Camera access is off. Allow it in your device’s Settings or choose a photo." }
+                        }
+                    }
                 } else { Text("Camera unavailable on this device. Choose a photo instead.") }
             }
             PhotosPicker(selection: $selection, matching: .images) { Text("Choose from Photos") }
