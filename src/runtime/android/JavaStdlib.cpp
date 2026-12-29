@@ -451,6 +451,13 @@ void registerJavaStdlib(Jni& j) {
         for (char& c : n) if (c == '/' || c == '$') c = '.';
         return JValue(j.newString(n));
     });
+    j.method("java/lang/Class", "toString", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        std::string n = o ? o->cls : "java/lang/Object";
+        for (char& c : n) if (c == '/') c = '.';
+        return JValue(j.newString("class " + n));
+    });
     j.method("java/lang/Class", "getDeclaredClasses", "()[Ljava/lang/Class;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(j.newArray('L', 0));
     });
@@ -464,7 +471,104 @@ void registerJavaStdlib(Jni& j) {
     j.superclasses["java/lang/reflect/TypeVariable"] = "java/lang/reflect/Type";
     j.superclasses["java/lang/reflect/GenericArrayType"] = "java/lang/reflect/Type";
     j.superclasses["java/lang/annotation/Annotation"] = "java/lang/Object";
+    j.method("java/lang/reflect/ParameterizedType", "getRawType", "()Ljava/lang/reflect/Type;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(o ? o->fields["raw"] : 0);
+    });
+    j.method("java/lang/reflect/ParameterizedType", "getActualTypeArguments", "()[Ljava/lang/reflect/Type;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(o && o->fields["args"] ? o->fields["args"] : j.newArray('L', 0));
+    });
+    j.method("java/lang/reflect/ParameterizedType", "getOwnerType", "()Ljava/lang/reflect/Type;", [](Jni&, Ctx&, jobject, const auto&) {
+        return JValue(0);
+    });
     j.method("java/lang/Class", "getGenericSuperclass", "()Ljava/lang/reflect/Type;", [](Jni& j, Ctx& x, jobject self, const auto&) {
+        std::string cls;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(self)) cls = o->cls;
+        }
+        const std::string sig = cls.empty() ? std::string{} : Dex::classGenericSignatureFromJni(x.proc, cls);
+        if (!sig.empty()) {
+            size_t pos = 0;
+            // Skip optional class type parameters <T:...;>
+            if (pos < sig.size() && sig[pos] == '<') {
+                int depth = 0;
+                do {
+                    if (sig[pos] == '<') ++depth;
+                    else if (sig[pos] == '>') --depth;
+                    ++pos;
+                } while (pos < sig.size() && depth > 0);
+            }
+            std::function<jobject(size_t&)> parseType = [&](size_t& p) -> jobject {
+                if (p >= sig.size()) return j.classFor("java/lang/Object");
+                if (sig[p] == '*' || sig[p] == '+' || sig[p] == '-') {
+                    const char w = sig[p++];
+                    if (w == '*') return j.classFor("java/lang/Object");
+                    return parseType(p);
+                }
+                if (sig[p] == 'T') {
+                    ++p;
+                    while (p < sig.size() && sig[p] != ';') ++p;
+                    if (p < sig.size()) ++p;
+                    return j.classFor("java/lang/Object");
+                }
+                if (sig[p] == '[') {
+                    const size_t start = p;
+                    while (p < sig.size() && sig[p] == '[') ++p;
+                    if (p < sig.size() && sig[p] == 'L') {
+                        const size_t ls = p;
+                        while (p < sig.size() && sig[p] != ';' && sig[p] != '<') ++p;
+                        std::string arrName = sig.substr(start, p - start) + ";";
+                        if (p < sig.size() && sig[p] == '<') {
+                            int d = 0;
+                            do { if (sig[p] == '<') ++d; else if (sig[p] == '>') --d; ++p; } while (p < sig.size() && d > 0);
+                        }
+                        if (p < sig.size() && sig[p] == ';') ++p;
+                        (void)ls;
+                        return j.classFor(arrName);
+                    }
+                    if (p < sig.size()) ++p;
+                    return j.classFor(sig.substr(start, p - start));
+                }
+                if (sig[p] == 'L') {
+                    ++p;
+                    const size_t ns = p;
+                    while (p < sig.size() && sig[p] != ';' && sig[p] != '<') ++p;
+                    const std::string rawName = sig.substr(ns, p - ns);
+                    const jobject rawCls = j.classFor(rawName);
+                    if (p < sig.size() && sig[p] == '<') {
+                        ++p;
+                        std::vector<jobject> targs;
+                        while (p < sig.size() && sig[p] != '>') targs.push_back(parseType(p));
+                        if (p < sig.size() && sig[p] == '>') ++p;
+                        while (p < sig.size() && sig[p] != ';') ++p;
+                        if (p < sig.size() && sig[p] == ';') ++p;
+                        const jobject pt = j.newObject("java/lang/reflect/ParameterizedType");
+                        const jobject arr = j.newArray('L', uint32_t(targs.size()));
+                        std::lock_guard<std::recursive_mutex> lk(j.mu);
+                        if (JObject* ao = j.get(arr)) {
+                            ao->cls = "[Ljava/lang/reflect/Type;";
+                            ao->refs = std::move(targs);
+                        }
+                        if (JObject* po = j.get(pt)) {
+                            po->fields["raw"] = rawCls;
+                            po->fields["args"] = arr;
+                        }
+                        return pt;
+                    }
+                    if (p < sig.size() && sig[p] == ';') ++p;
+                    return rawCls;
+                }
+                ++p;
+                return j.classFor("java/lang/Object");
+            };
+            if (pos < sig.size() && sig[pos] == 'L') {
+                return JValue(parseType(pos));
+            }
+        }
         return j.invoke(x, j.methodId("java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", false), self, {});
     });
     j.method("java/lang/Class", "getGenericInterfaces", "()[Ljava/lang/reflect/Type;", [](Jni& j, Ctx&, jobject, const auto&) {
@@ -2243,8 +2347,12 @@ void registerJavaStdlib(Jni& j) {
                  if (JObject* o = j.get(self)) o->fields["hvm.pat"] = a[0];
                  return JValue(0);
              });
-    j.method("java/text/NumberFormat", "getInstance", "(Ljava/util/Locale;)Ljava/text/NumberFormat;",
-             [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newObject("java/text/NumberFormat")); });
+    for (const char* m : {"getInstance", "getNumberInstance", "getIntegerInstance", "getPercentInstance"}) {
+        j.method("java/text/NumberFormat", m, "()Ljava/text/NumberFormat;",
+                 [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newObject("java/text/NumberFormat")); });
+        j.method("java/text/NumberFormat", m, "(Ljava/util/Locale;)Ljava/text/NumberFormat;",
+                 [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newObject("java/text/NumberFormat")); });
+    }
     j.method("java/text/NumberFormat", "format", "(J)Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto& a) {
         return JValue(j.newString(std::to_string(int64_t(a[0]))));
     });
@@ -2645,10 +2753,14 @@ void registerJavaStdlib(Jni& j) {
     j.method(kCls, "getPackage", "()Ljava/lang/Package;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(j.newObject("java/lang/Package"));
     });
-    j.method(kCls, "getInterfaces", "()[Ljava/lang/Class;", [](Jni& j, Ctx&, jobject, const auto&) {
-        const jobject arr = j.newArray('L', 0);
+    j.method(kCls, "getInterfaces", "()[Ljava/lang/Class;", [classTarget](Jni& j, Ctx& x, jobject self, const auto&) {
+        const auto ifaces = Dex::classInterfacesFromJni(x.proc, classTarget(j, self));
+        const jobject arr = j.newArray('L', uint32_t(ifaces.size()));
         std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(arr)) o->cls = "[Ljava/lang/Class;";
+        if (JObject* o = j.get(arr)) {
+            o->cls = "[Ljava/lang/Class;";
+            for (size_t i = 0; i < ifaces.size(); ++i) o->refs[i] = j.classFor(ifaces[i]);
+        }
         return JValue(arr);
     });
     j.method(kCls, "getDeclaredFields", "()[Ljava/lang/reflect/Field;", [classTarget](Jni& j, Ctx& x, jobject self, const auto&) {

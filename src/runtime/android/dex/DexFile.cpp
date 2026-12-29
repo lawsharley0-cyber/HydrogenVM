@@ -286,7 +286,7 @@ EncodedValue File::value(Cursor& in, unsigned depth) const {
 Class File::classDef(uint32_t index) const {
     const auto offset = entry(5, index, 32);
     Class cls{u32(offset), u32(offset + 4), u32(offset + 8), u32(offset + 16),
-              typeList(u32(offset + 12)), {}, {}, {}, {}, {}};
+              typeList(u32(offset + 12)), {}, {}, {}, {}, {}, {}};
     check(cls.type < tables_[1].count && (cls.super == noIndex || cls.super < tables_[1].count) &&
           (cls.source == noIndex || cls.source < tables_[0].count), "invalid class reference");
     if (const auto data = u32(offset + 24)) {
@@ -324,6 +324,36 @@ Class File::classDef(uint32_t index) const {
         const auto count = in.uleb();
         check(count <= cls.staticFields.size(), "too many encoded static values");
         for (uint32_t i = 0; i < count; ++i) cls.staticValues.push_back(value(in, 0));
+    }
+    if (const auto annDir = u32(offset + 20); annDir != 0 && annDir + 16 <= bytes_.size()) {
+        const auto classAnnSet = u32(annDir);
+        if (classAnnSet != 0 && classAnnSet + 4 <= bytes_.size()) {
+            const uint32_t count = u32(classAnnSet);
+            if (count <= 256 && classAnnSet + 4 + size_t(count) * 4 <= bytes_.size()) {
+                for (uint32_t i = 0; i < count; ++i) {
+                    const uint32_t itemOff = u32(classAnnSet + 4 + i * 4);
+                    if (itemOff == 0 || itemOff + 1 >= bytes_.size()) continue;
+                    try {
+                        Cursor in(*this, itemOff + 1);
+                        const uint32_t typeIdx = in.uleb();
+                        const uint32_t elemCount = in.uleb();
+                        if (typeIdx < tables_[1].count && type(typeIdx) == u"Ldalvik/annotation/Signature;") {
+                            for (uint32_t e = 0; e < elemCount; ++e) {
+                                const uint32_t nameIdx = in.uleb();
+                                EncodedValue v = value(in, 0);
+                                if (nameIdx < tables_[0].count && string(nameIdx) == u"value" && v.type == 0x1c) {
+                                    for (const auto& piece : v.values) {
+                                        if (piece.type == 0x17 && piece.bits < tables_[0].count)
+                                            cls.genericSignature += string(uint32_t(piece.bits));
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    } catch (...) {}
+                }
+            }
+        }
     }
     return cls;
 }

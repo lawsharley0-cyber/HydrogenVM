@@ -26,6 +26,7 @@ struct LinkedClass {
     std::u16string name, superName;
     std::shared_ptr<const File> file;
     uint32_t flags = 0;
+    std::u16string genericSignature;
     LinkedClass* super = nullptr;
     std::vector<LinkedClass*> interfaces;
     std::vector<std::u16string> externalInterfaces;
@@ -123,6 +124,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         made->name = type;
         made->file = location->file;
         made->flags = cls.flags;
+        made->genericSignature = cls.genericSignature;
         if (cls.super != noIndex) {
             made->superName = file.type(cls.super);
             made->super = link(made->superName, depth + 1);
@@ -602,9 +604,12 @@ std::optional<std::u16string> Machine::classMirrorType(uint32_t reference) const
 
 Machine::ClassInfo Machine::classInfo(std::u16string_view type) {
     if (auto* cls = state_->link(type)) {
-        return {cls->name, cls->superName, cls->flags, true};
+        std::vector<std::u16string> ifaces;
+        for (const auto* i : cls->interfaces) ifaces.push_back(i->name);
+        for (const auto& i : cls->externalInterfaces) ifaces.push_back(i);
+        return {cls->name, cls->superName, cls->flags, true, cls->genericSignature, std::move(ifaces)};
     }
-    return {std::u16string(type), type == u"Ljava/lang/Object;" ? std::u16string{} : std::u16string(u"Ljava/lang/Object;"), 0x1, false};
+    return {std::u16string(type), type == u"Ljava/lang/Object;" ? std::u16string{} : std::u16string(u"Ljava/lang/Object;"), 0x1, false, {}, {}};
 }
 
 std::vector<Machine::FieldInfo> Machine::declaredFields(std::u16string_view type) {

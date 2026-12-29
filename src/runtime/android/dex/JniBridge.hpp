@@ -27,6 +27,8 @@ std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni
 jobject makeCollectionFromJni(Process& process, Jni& jni, bool isSet, const std::vector<jobject>& items);
 jobject makeMapFromJni(Process& process, Jni& jni, const std::vector<std::pair<jobject, jobject>>& entries);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);
+std::string classGenericSignatureFromJni(Process& process, const std::string& cls);
+std::vector<std::string> classInterfacesFromJni(Process& process, const std::string& cls);
 bool isAssignableFromJni(Process& process, const std::string& fromCls, const std::string& toCls);
 
 // Work one thread owes to code that waits on it. On Android a game's activity callbacks run on

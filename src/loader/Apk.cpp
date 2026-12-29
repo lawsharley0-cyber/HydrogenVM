@@ -149,6 +149,64 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
     return m;
 }
 
+std::unordered_map<uint32_t, std::string> parseLayoutViewIds(const std::string& bundlePath) {
+    std::unordered_map<uint32_t, std::string> out;
+    std::error_code ec;
+    const fs::path resDir = fs::path(bundlePath) / "res";
+    if (!fs::is_directory(resDir, ec)) return out;
+    auto tagToClass = [](std::string tag) -> std::string {
+        if (tag.empty() || tag[0] == '?' || tag[0] == '!') return {};
+        // Skip non-View XML tags (menus, drawables, animations, preferences, includes).
+        if (tag.find('.') == std::string::npos && !std::isupper(static_cast<unsigned char>(tag[0])))
+            return {};
+        if (tag == "PreferenceScreen" || tag == "PreferenceCategory" || tag == "Preference" ||
+            tag == "CheckBoxPreference" || tag == "ListPreference" || tag == "EditTextPreference" ||
+            tag == "SwitchPreference" || tag == "DialogPreference")
+            return {};
+        if (tag.find('.') != std::string::npos) {
+            std::replace(tag.begin(), tag.end(), '.', '/');
+            return tag;
+        }
+        if (tag == "View" || tag == "SurfaceView" || tag == "TextureView" || tag == "ViewStub")
+            return "android/view/" + tag;
+        if (tag == "WebView") return "android/webkit/WebView";
+        return "android/widget/" + tag;
+    };
+    for (const auto& fEntry : fs::recursive_directory_iterator(resDir, ec)) {
+        if (!fEntry.is_regular_file(ec) || fEntry.path().extension() != ".xml") continue;
+        std::ifstream in(fEntry.path(), std::ios::binary);
+        std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
+        if (d.size() < 8) continue;
+        Reader r{d};
+        if (r.u16(0) != 0x0003) continue; // RES_XML_TYPE
+        std::vector<std::string> strings;
+        for (size_t at = 8; at + 8 <= d.size();) {
+            const uint32_t type = r.u16(at), size = r.u32(at + 4);
+            if (size < 8 || at + size > d.size()) break;
+            if (type == 0x0001) strings = stringPool(r, at);
+            else if (type == 0x0102) {
+                const uint32_t nameIdx = r.u32(at + 20);
+                const uint32_t attrStart = r.u16(at + 24), attrSize = r.u16(at + 26), attrCount = r.u16(at + 28);
+                if (size < 36 || attrStart < 20 || attrSize < 20 ||
+                    uint64_t(16) + attrStart + uint64_t(attrCount) * attrSize > size) break;
+                const std::string cls = nameIdx < strings.size() ? tagToClass(strings[nameIdx]) : "";
+                if (!cls.empty()) {
+                    for (uint32_t i = 0; i < attrCount; ++i) {
+                        const size_t a = at + 16 + attrStart + size_t(i) * attrSize;
+                        const uint32_t an = r.u32(a + 4), dataType = r.u8(a + 15), data = r.u32(a + 16);
+                        const std::string attr = an < strings.size() ? strings[an] : "";
+                        if (attr == "id" && dataType == 1 && data != 0) {
+                            out.try_emplace(data, cls);
+                        }
+                    }
+                }
+            }
+            at += size;
+        }
+    }
+    return out;
+}
+
 std::vector<ResValue> resolveStrings(const std::vector<uint8_t>& d, uint32_t id) {
     std::vector<ResValue> out;
     Reader r{d};

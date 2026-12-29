@@ -640,6 +640,25 @@ bool classInfoFromJni(Process& process, const std::string& cls, std::string& sup
     return true;
 }
 
+std::string classGenericSignatureFromJni(Process& process, const std::string& cls) {
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine) return {};
+    const auto info = bridge.machine->classInfo(descriptor(cls));
+    if (!info.defined || info.genericSignature.empty()) return {};
+    return toMutf8(info.genericSignature);
+}
+
+std::vector<std::string> classInterfacesFromJni(Process& process, const std::string& cls) {
+    std::vector<std::string> out;
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine) return out;
+    const auto info = bridge.machine->classInfo(descriptor(cls));
+    if (!info.defined) return out;
+    out.reserve(info.interfaces.size());
+    for (const auto& i : info.interfaces) out.push_back(className(i));
+    return out;
+}
+
 bool isAssignableFromJni(Process& process, const std::string& fromCls, const std::string& toCls) {
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return fromCls == toCls;

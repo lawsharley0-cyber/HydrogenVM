@@ -1831,6 +1831,7 @@ struct DexActivityDriver final : Driver {
         require(x, "onCreate", "(Landroid/os/Bundle;)V", {0});
         lifecycle(x, "onStart");
         lifecycle(x, "onResume");
+        Dex::invokeActivity(j, x, launcher, activity, "onWindowFocusChanged", "(Z)V", {1});
     }
 
     void surfaceReady(Ctx& x, const Surface& s) override {
@@ -1868,6 +1869,7 @@ struct DexActivityDriver final : Driver {
         lifecycle(x, "onRestart");
         lifecycle(x, "onStart");
         lifecycle(x, "onResume");
+        Dex::invokeActivity(j, x, launcher, activity, "onWindowFocusChanged", "(Z)V", {1});
     }
     void destroy(Ctx& x) override {
         if (!x.proc.stopping()) pumpedLifecycle(x, "onDestroy");

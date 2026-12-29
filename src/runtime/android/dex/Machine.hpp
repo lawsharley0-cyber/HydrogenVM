@@ -35,6 +35,8 @@ public:
         std::u16string superName;
         uint32_t flags = 0;
         bool defined = false;
+        std::u16string genericSignature;
+        std::vector<std::u16string> interfaces;
     };
     struct FieldInfo {
         std::u16string name;
