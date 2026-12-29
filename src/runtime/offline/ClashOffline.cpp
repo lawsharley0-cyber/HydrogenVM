@@ -624,4 +624,18 @@ ClashOffline::ClashOffline(Process& p):impl_(std::make_unique<Impl>(p)){}
 ClashOffline::~ClashOffline()=default;
 uint16_t ClashOffline::port()const{return impl_->server->port();}
 void ClashOffline::stop(){impl_->stop();}
+
+bool mendClashGuest(Process& process) {
+    // capture_current_home() of tools/clash_guest/save.inc: "if(... || FIELD(ui,0x28)!=0)return;" with ui NULL.
+    constexpr uint32_t kLook=0x8035ba;
+    const auto* info=process.infoPlist();
+    if(!info || info->getString("CFBundleIdentifier")!="com.hydrogenvm.clashroyale.guestdev" || !process.mem().isMapped(kLook))return false;
+    const uint16_t code=process.mem().read<uint16_t>(kLook);
+    if((code&0xffc0)!=0x6a80)return false;   // ldr rT, [rN, #0x28]
+    const uint32_t busy=process.heap().allocZeroed(0x40);
+    process.mem().write<uint32_t>(busy+0x28,1);
+    process.engine().observeEntry(kLook|1,[base=(code>>3)&7,busy](uint32_t,CPU::Cpu& cpu){if(!cpu.r[base])cpu.r[base]=busy;});
+    process.log(LogLevel::Info,"Clash Royale guest: built before December 27, its first battle is put right");
+    return true;
+}
 }

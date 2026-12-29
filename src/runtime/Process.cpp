@@ -751,7 +751,7 @@ void Process::load() {
         cfg_.loopbackAliases.push_back("game.clashofclans.com");
         cfg_.loopbackPortOverrides[9339] = village.port();
         onExit([&village] { village.stop(); });
-    }
+    } else Offline::mendClashGuest(*this);
 
     // Old (pre-dyld-info) binaries call through __DATA,__dyld.
     if (const auto* s = image_.findSection("__DATA", "__dyld"); s && s->size >= 8) {

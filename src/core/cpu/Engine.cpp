@@ -565,8 +565,9 @@ Block* Engine::lookupOrDecode(uint32_t key) {
     const uint32_t pc = key & ~1u;
     if (!isHleAddress(pc) && !entryObservers_.count(pc)) {
         auto dit = diskCache_.find(key);
-        const auto rebuilt = [&](const CachedBlock& one) {   // with a look after its stores, or at one of them
-            return (storesTold_ && hasStores(key, one.end)) || std::any_of(storeSites_.begin(), storeSites_.end(), [&](uint32_t at) { return (at & ~1u) >= pc && (at & ~1u) < one.end; });
+        const auto rebuilt = [&](const CachedBlock& one) {   // with a look after its stores, or at one of them, or an end before an observer
+            return std::any_of(entryObservers_.begin(), entryObservers_.end(), [&](const auto& o) { return o.first > pc && o.first < one.end; }) ||
+                (storesTold_ && hasStores(key, one.end)) || std::any_of(storeSites_.begin(), storeSites_.end(), [&](uint32_t at) { return (at & ~1u) >= pc && (at & ~1u) < one.end; });
         };
         if (dit != diskCache_.end() && !rebuilt(dit->second)) {
             b = materializeCachedBlock(dit->second, mem_);
@@ -936,7 +937,7 @@ void Engine::decodeArmBlock(Block& b, uint32_t pc) {
         if (r == DecodeResult::End) { bb.finish(pc, false); return; }
         // A conditional exit (B<c>, BX<c> LR, LDM<c> {..pc}, …) is a side exit:
         // when it isn't taken execution simply continues in this block.
-        if (bb.insns() >= BlockBuilder::kMaxInsns || (pc & (Memory::GuestArena::kGuestPageSize - 1)) == 0) {
+        if (bb.insns() >= BlockBuilder::kMaxInsns || (pc & (Memory::GuestArena::kGuestPageSize - 1)) == 0 || entryObservers_.count(pc)) {
             // Ending blocks at guest page boundaries keeps invalidation simple.
             bb.finish(pc, true);
             return;
@@ -997,7 +998,7 @@ void Engine::decodeThumbBlock(Block& b, uint32_t pc) {
             return;
         }
         if ((itstate & 0xF) == 0 &&
-            (bb.insns() >= BlockBuilder::kMaxInsns || (pc & (Memory::GuestArena::kGuestPageSize - 1)) == 0 ||
+            (bb.insns() >= BlockBuilder::kMaxInsns || (pc & (Memory::GuestArena::kGuestPageSize - 1)) == 0 || entryObservers_.count(pc) ||
              ((pc + 2) & (Memory::GuestArena::kGuestPageSize - 1)) == 0)) {
             bb.finish(pc, true);
             return;

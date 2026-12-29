@@ -55,7 +55,11 @@ Played by hand, with the picture on the screen (`--input-file`, `--frame-file`):
 `build/hvm_village_tests` has 40 checks without the game: small functions stand at the addresses of those that write a
 village down. `build/hvm_clash_tests` does the same for Clash Royale, which uses the same connection now.
 
-Not checked: an iPhone, and a village played over weeks.
+Not checked: a village played over weeks.
+
+The first try on an iPhone, on 28 December, stopped at once: the game calls `getnameinfo` before it connects, and iOS games
+had none (#635). The runs above all had `--keep-going`, which goes on after a missing function; the phone doesn't. A game is
+only playable when it also runs without that switch, and this one now does.
 
 ## Before that: 13 November 2026
 

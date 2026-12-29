@@ -402,5 +402,24 @@ int main() {
         try{invalid.load();}catch(const std::runtime_error& error){rejected=std::string(error.what()).find("Unsupported HydrogenVMOfflineBackend")!=std::string::npos;}
         check(rejected && !invalid.config().offlineClash,"unknown package backends fail explicitly without enabling another service");
     }
+    {
+        // A guest that was built before December 27 looks at a home screen that isn't there (#636).
+        const uint16_t look[]={0xb510,0x6a81,0x2900,0xd100,0x2007,0xbd10};   // push {r4,lr}; ldr r1,[r0,#0x28]; cmp r1,#0; bne +0; movs r0,#7; pop {r4,pc}
+        const auto run=[&](const char* game,bool screen,uint16_t second)->int {
+            ProcessConfig plain;plain.homePath=(root/"guest-home").string();
+            Process process(plain);
+            auto info=Plist::Value::makeDict();info->set("CFBundleIdentifier",Plist::Value::makeString(game));process.setInfoPlist(info);
+            process.mem().map(0x803000,0x1000,Hydrogen::Memory::kProtRW|Hydrogen::Memory::kProtExec);
+            process.mem().copyIn(0x8035b8,look,sizeof look);process.mem().write<uint16_t>(0x8035ba,second);
+            const uint32_t ui=screen?process.heap().allocZeroed(0x40):0;
+            const bool mended=mendClashGuest(process);
+            Hydrogen::CPU::Cpu cpu;cpu.r[Hydrogen::CPU::kSP]=process.heap().allocZeroed(256)+256;
+            try{return (process.engine().callGuest(cpu,0x8035b9,{ui})==7?7:1)+(mended?10:0);}catch(const Hydrogen::CPU::GuestFault&){return -1;}
+        };
+        check(run("com.hydrogenvm.clashroyale.guestdev",false,0x6a81)==11,"an older guest without a home screen has nothing to save, and goes on");
+        check(run("com.hydrogenvm.clashroyale.guestdev",true,0x6a81)==17,"a home screen that is there is looked at as before");
+        check(run("com.example.other",false,0x6a81)==-1 && run("com.example.other",true,0x6a81)==7,"no other game is touched");
+        check(run("com.hydrogenvm.clashroyale.guestdev",true,0x2100)==7,"nor a guest with other code at that place");
+    }
     fs::remove_all(root);return failed?1:0;
 }
