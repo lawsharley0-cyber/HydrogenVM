@@ -570,6 +570,7 @@ final class RunModel {
         visit = Visit(game: app.info.bundleIdentifier, title: app.title, start: Date(), seconds: 0)
         visitBegun = DiaryFile.usual.begin(app.info.bundleIdentifier)
         speed = GameSpeed()
+        play.bridge.reloadVisitor()
         finger.button = ToolButton()
         moment = nil
         let fallback = activeFallback ?? Self.compatFallback(for: app.info.bundleIdentifier)
@@ -1464,10 +1465,18 @@ struct RunView: View {
                         }
                     }
                     if let spot = model.play.bridge.position, model.inputEnabled {
-                        Button { model.play.bridge.send(.rebound) } label: {
-                            Image(systemName: "bolt.circle.fill").font(.system(size: 40))
-                                .symbolRenderingMode(.palette).foregroundStyle(.white, .cyan).shadow(radius: 5)
-                        }.accessibilityLabel("Return bridge orb")
+                        Button {
+                            if model.play.bridge.previewing { model.play.bridge.receive(.rebound, preview: true) }
+                            else { model.play.bridge.send(.rebound) }
+                        } label: {
+                            if let visitor = model.play.bridge.visitor {
+                                Image(decorative: visitor.image, scale: 1).resizable().interpolation(.none)
+                                    .scaledToFit().frame(width: 48, height: 48).shadow(radius: 3)
+                            } else {
+                                Image(systemName: "bolt.circle.fill").font(.system(size: 40))
+                                    .symbolRenderingMode(.palette).foregroundStyle(.white, .cyan).shadow(radius: 5)
+                            }
+                        }.accessibilityLabel("Return bridge visitor")
                         .position(x: playerGeo.rect.minX + spot.x * playerGeo.rect.width, y: playerGeo.rect.minY + spot.y * playerGeo.rect.height)
                     }
                     if let trace = model.trace {

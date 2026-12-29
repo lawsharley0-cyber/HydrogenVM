@@ -1,0 +1,150 @@
+import SwiftUI
+
+/// A separate launcher for Android games. The drawer always searches the
+/// whole library, so switching platforms never strands an installed game.
+struct AndroidHome: View {
+    let games: [InstalledApp]
+    let library: [InstalledApp]
+    let recent: [InstalledApp]
+    let play: (InstalledApp) -> Void
+    let details: (InstalledApp) -> Void
+    let add: () -> Void
+    let diary: () -> Void
+    let settings: () -> Void
+    let switchHome: () -> Void
+    @State private var page = 0
+    @State private var query = ""
+    @State private var drawer = false
+    @State private var showingRecent = false
+    @FocusState private var searching: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var displayed: [InstalledApp] {
+        if !query.isEmpty {
+            return library.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.info.bundleIdentifier.localizedCaseInsensitiveContains(query) }
+        }
+        if drawer { return library }
+        if showingRecent { return recent }
+        return games
+    }
+
+    private func home() {
+        query = ""
+        drawer = false
+        showingRecent = false
+        searching = false
+        page = 0
+    }
+
+    var body: some View {
+        let pages = HomePages.split(displayed)
+        VStack(spacing: 0) {
+            HStack {
+                Button { switchHome() } label: { Image(systemName: "square.grid.2x2.fill").frame(width: 40, height: 40) }
+                    .accessibilityLabel("Classic iPhone Home")
+                TextField("", text: $query, prompt: Text("Search games").foregroundColor(.white.opacity(0.88)))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($searching)
+                    .submitLabel(.search).font(.system(size: 21, design: .serif))
+                    .accessibilityLabel("Search games")
+                Button { if query.isEmpty { searching = true } else { query = "" } } label: {
+                    Image(systemName: query.isEmpty ? "magnifyingglass" : "xmark.circle.fill").frame(width: 40, height: 40)
+                }.accessibilityLabel(query.isEmpty ? "Search" : "Clear search")
+            }.padding(.horizontal, 3).padding(.vertical, 4)
+                .background(.white.opacity(0.08)).border(.white.opacity(0.95), width: 1.5)
+                .shadow(color: .black.opacity(0.35), radius: 2, y: 2)
+                .padding(.horizontal, 12).padding(.top, 18)
+            if drawer || showingRecent || !query.isEmpty {
+                HStack {
+                    Text(!query.isEmpty ? "Results" : drawer ? "All apps" : "Recent games").bold()
+                    Spacer()
+                    Button("Home") { home() }
+                }.padding(.horizontal, 18).frame(height: 38)
+            }
+            if pages.isEmpty {
+                Spacer()
+                Text(query.isEmpty ? "No games here yet" : "No games found").font(.headline)
+                if query.isEmpty { Button("Import a game", action: add).buttonStyle(.bordered) }
+                Spacer()
+            } else {
+                TabView(selection: $page) {
+                    ForEach(pages.indices, id: \.self) { index in
+                        grid(pages[index]).tag(index)
+                    }
+                }.tabViewStyle(.page(indexDisplayMode: .never))
+            }
+            HStack(spacing: 0) {
+                ForEach(pages.indices, id: \.self) { index in
+                    if abs(page - index) <= 3 {
+                        Button { withAnimation(reduceMotion ? nil : .easeInOut) { page = index } } label: {
+                            Image(systemName: index == 0 ? "house.fill" : "square.fill")
+                                .font(.system(size: index == 0 ? 11 : 8)).opacity(index == page ? 1 : 0.5)
+                                .frame(width: 30, height: 36)
+                        }.accessibilityLabel("Page \(index + 1) of \(pages.count)")
+                    }
+                }
+            }.shadow(radius: 2)
+            HStack(spacing: 1) {
+                shortcut("Import", "arrow.down.to.line", .green, add)
+                shortcut("Recent", "clock.fill", .orange) { home(); showingRecent = true }
+                shortcut("Diary", "book.closed.fill", .yellow, diary)
+                shortcut("Settings", "gearshape.fill", .blue, settings)
+                shortcut(drawer ? "Home" : "Apps", drawer ? "house.fill" : "square.grid.3x3.fill", nil) {
+                    let open = !drawer
+                    home()
+                    drawer = open
+                }
+            }.padding(.horizontal, 4).padding(.bottom, 10)
+        }
+        .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
+        .background {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.06, green: 0.23, blue: 0.39), Color(red: 0, green: 0.47, blue: 0.7), Color(red: 0.02, green: 0.17, blue: 0.34)], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [.cyan.opacity(0.55), .clear], center: UnitPoint(x: 0.22, y: 0.38), startRadius: 0, endRadius: 330)
+            }.ignoresSafeArea()
+        }
+        .onChange(of: query) { page = 0 }
+        .onChange(of: pages.count) { _, count in page = HomePages.valid(page, count: count) }
+    }
+
+    private func grid(_ apps: ArraySlice<InstalledApp>) -> some View {
+        GeometryReader { size in
+            let height = max(78, min(104, (size.size.height - 12) / 5))
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
+                    ForEach(apps) { game in
+                        Button { play(game) } label: {
+                            VStack(spacing: 6) {
+                                AppIcon(path: game.info.iconPath)
+                                    .overlay(alignment: .topTrailing) {
+                                        if !game.info.runnable { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.white, .orange) }
+                                    }
+                                Text(game.title).lineLimit(1).font(.system(size: 13)).shadow(radius: 2, y: 1)
+                            }.frame(maxWidth: .infinity).frame(height: height).contentShape(.rect)
+                        }
+                        .accessibilityHint("Hold for game details")
+                        .contextMenu { Button("Game details and tools") { details(game) } }
+                        .accessibilityAction(named: "Game details") { details(game) }
+                    }
+                }.padding(.horizontal, 4)
+                .frame(minHeight: max(0, size.size.height - 8), alignment: drawer || showingRecent || !query.isEmpty ? .top : .bottom)
+            }.scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func shortcut(_ title: String, _ symbol: String, _ color: Color?, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: color == nil ? 38 : 27, weight: .medium))
+                    .shadow(radius: 1, y: 1).frame(width: 46, height: 46)
+                    .background {
+                        if let color {
+                            RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [color, color.opacity(0.7), color], startPoint: .top, endPoint: .bottom))
+                                .overlay { RoundedRectangle(cornerRadius: 5).stroke(.white.opacity(0.6)) }
+                                .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+                        }
+                    }
+                Text(title).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8).shadow(radius: 1, y: 1)
+            }.frame(maxWidth: .infinity).contentShape(.rect)
+        }
+    }
+}

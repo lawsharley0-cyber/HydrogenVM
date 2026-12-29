@@ -17,10 +17,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -35,53 +33,202 @@ public class MainActivity extends Activity {
 
     private ArrayAdapter<Games.Game> adapter;
     private TextView empty;
+    private android.widget.EditText search;
+    private android.widget.GridView grid;
+    private LinearLayout dots;
+    private TextView drawer;
+    private float startX, startY;
+    private int page, mode;
+    private List<Games.Game> library = new java.util.ArrayList<>();
+    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private TextView caption(String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(Color.WHITE);
+        label.setShadowLayer(dp(2), 0, dp(1), 0xbb000000);
+        label.setTextSize(13);
+        label.setSingleLine();
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setGravity(Gravity.CENTER);
+        return label;
+    }
+
+    private TextView shortcut(LinearLayout dock, String name, int icon, int color, Runnable action) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        if (color != 0) {
+            android.graphics.drawable.GradientDrawable tile = new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{color, color & 0xccffffff, color});
+            tile.setStroke(dp(1), 0x99ffffff);
+            tile.setCornerRadius(dp(4));
+            image.setBackground(tile);
+            image.setPadding(dp(6), dp(6), dp(6), dp(6));
+        }
+        item.addView(image, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        TextView text = caption(name);
+        text.setPadding(0, dp(6), 0, 0);
+        item.addView(text);
+        item.setOnClickListener(v -> action.run());
+        dock.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+        return text;
+    }
+
+    private void show(int next) {
+        mode = next;
+        page = 0;
+        search.setText("");
+        search.clearFocus();
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(search.getWindowToken(), 0);
+        populate();
+    }
+
+    private void populate() {
+        String query = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+        List<Games.Game> shown = new java.util.ArrayList<>(library);
+        android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        if (!query.isEmpty()) {
+            shown.removeIf(g -> !(g.title + " " + g.bundleId).toLowerCase(java.util.Locale.ROOT).contains(query));
+        } else if (mode == 1) {
+            shown.removeIf(g -> !prefs.contains("played." + g.bundleId));
+            shown.sort((a,b) -> Long.compare(prefs.getLong("played." + b.bundleId, 0), prefs.getLong("played." + a.bundleId, 0)));
+        } else if (mode == 2) {
+            shown.sort((a,b) -> a.title.compareToIgnoreCase(b.title));
+        } else {
+            shown.sort((a,b) -> Long.compare(prefs.getLong("played." + b.bundleId, 0), prefs.getLong("played." + a.bundleId, 0)));
+        }
+        int capacity = mode == 0 && query.isEmpty() ? 4 : 20;
+        int count = Math.max(1, (shown.size() + capacity - 1) / capacity);
+        page = Math.min(count - 1, Math.max(0, page));
+        grid.setStackFromBottom(capacity == 4);
+        adapter.clear();
+        adapter.addAll(shown.subList(page * capacity, Math.min(shown.size(), (page + 1) * capacity)));
+        grid.setSelection(0);
+        empty.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
+        empty.setText(!query.isEmpty() ? "No matches" : mode == 1 ? "No recent games" : "Import an .ipa or .apk to get started");
+        drawer.setText(mode == 2 ? "Home" : "Apps");
+        dots.removeAllViews();
+        for (int i = Math.max(0, page - 3); i < Math.min(count, page + 4); i++) {
+            final int index = i;
+            TextView dot = caption(i == 0 ? "⌂" : "▪");
+            dot.setTextSize(19);
+            dot.setAlpha(page == i ? 1f : 0.5f);
+            dot.setContentDescription("Page " + (i + 1) + " of " + count);
+            dot.setOnClickListener(v -> { page = index; populate(); });
+            dots.addView(dot, new LinearLayout.LayoutParams(dp(38), -1));
+        }
+    }
+
+    private void chooseSettings() {
+        if (library.isEmpty()) { help(); return; }
+        String[] titles = new String[library.size()];
+        for (int i = 0; i < titles.length; i++) titles[i] = library.get(i).title;
+        List<Games.Game> choices = library;
+        new AlertDialog.Builder(this).setTitle("Game settings").setItems(titles, (d,i) -> settings(choices.get(i))).show();
+    }
+
+    private void help() {
+        new AlertDialog.Builder(this).setTitle("HydrogenVM")
+            .setMessage("Import a game you own. Tap to play or hold for settings. Swipe between pages. Apps shows the full library in alphabetical order.")
+            .setPositiveButton("Done", null).setNeutralButton("Share last log", (d,w) -> shareLastLog()).show();
+    }
+
+    @Override public void onBackPressed() {
+        if (mode != 0 || page != 0 || search.length() != 0) show(0);
+        else super.onBackPressed();
+    }
+
+
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         installCrashCatcher(getApplicationContext());
+        if (getActionBar() != null) getActionBar().hide();
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        root.setPadding(pad, pad, pad, pad);
-
-        TextView title = new TextView(this);
-        title.setText("HydrogenVM");
-        title.setTextSize(26);
-        title.setTextColor(Color.WHITE);
-        root.addView(title);
-
-        TextView hint = new TextView(this);
-        hint.setText("Classic 32-bit iPhone and Android games. Import a game file you own (.ipa or .apk). "
-                + "Tap a game to play; touch and hold it for its settings.");
-        hint.setPadding(0, pad / 2, 0, pad / 2);
-        root.addView(hint);
-
-        Button importButton = new Button(this);
-        importButton.setText("Import game");
-        importButton.setOnClickListener(v -> pickGame());
-        root.addView(importButton);
-
-        empty = new TextView(this);
-        empty.setText("No games yet.");
-        empty.setGravity(Gravity.CENTER);
-        empty.setPadding(0, pad * 2, 0, 0);
+        android.graphics.drawable.GradientDrawable sky = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xff10426d, 0xff129fd6, 0xff0475af, 0xff062f56});
+        root.setBackground(sky);
+        root.setPadding(dp(6), dp(16), dp(6), dp(8));
+        search = new android.widget.EditText(this);
+        search.setHint("Search games");
+        search.setSingleLine();
+        search.setHintTextColor(0xeeffffff);
+        search.setTextColor(Color.WHITE);
+        search.setTextSize(19);
+        search.setTypeface(android.graphics.Typeface.SERIF);
+        search.setPadding(dp(12), 0, dp(10), 0);
+        search.setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.ic_menu_search, 0);
+        android.graphics.drawable.GradientDrawable glass = new android.graphics.drawable.GradientDrawable();
+        glass.setColor(0x18ffffff);
+        glass.setStroke(dp(1.5f), Color.WHITE);
+        search.setBackground(glass);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(-1, dp(48));
+        bar.setMargins(dp(5), 0, dp(5), dp(6));
+        root.addView(search, bar);
+        empty = caption("");
         root.addView(empty);
-
-        ListView list = new ListView(this);
+        grid = new android.widget.GridView(this);
+        grid.setNumColumns(4);
+        grid.setVerticalSpacing(dp(8));
+        grid.setPadding(0, dp(8), 0, dp(6));
+        grid.setStackFromBottom(true);
+        grid.setGravity(Gravity.CENTER);
         adapter = new ArrayAdapter<Games.Game>(this, 0) {
             @Override public View getView(int position, View convert, ViewGroup parent) {
                 return gameRow(getItem(position), convert);
             }
         };
-        list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, position, id) -> play(adapter.getItem(position)));
-        list.setOnItemLongClickListener((parent, view, position, id) -> {
+        grid.setAdapter(adapter);
+        grid.setOnItemClickListener((parent, view, position, id) -> play(adapter.getItem(position)));
+        grid.setOnItemLongClickListener((parent, view, position, id) -> {
             settings(adapter.getItem(position));
             return true;
         });
-        root.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        grid.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                startX = event.getX();
+                startY = event.getY();
+            } else if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                float dx = event.getX() - startX;
+                if (Math.abs(dx) > Math.max(dp(55), Math.abs(event.getY() - startY) * 2)) {
+                    grid.cancelLongPress();
+                    page += dx < 0 ? 1 : -1;
+                    populate();
+                    return true;
+                }
+            }
+            return false;
+        });
+        root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+        dots = new LinearLayout(this);
+        dots.setGravity(Gravity.CENTER);
+        root.addView(dots, new LinearLayout.LayoutParams(-1, dp(42)));
+        LinearLayout dock = new LinearLayout(this);
+        dock.setGravity(Gravity.CENTER);
+        shortcut(dock, "Import", android.R.drawable.stat_sys_download_done, 0xff69bf2d, this::pickGame);
+        shortcut(dock, "Recent", android.R.drawable.ic_menu_recent_history, 0xffff8222, () -> show(1));
+        shortcut(dock, "Settings", android.R.drawable.ic_menu_preferences, 0xffecb632, this::chooseSettings);
+        shortcut(dock, "Help", android.R.drawable.ic_menu_help, 0xff1f9ada, this::help);
+        drawer = shortcut(dock, "Apps", android.R.drawable.ic_dialog_dialer, 0, () -> show(mode == 2 ? 0 : 2));
+        root.addView(dock);
+        root.setFocusableInTouchMode(true);
+        root.requestFocus();
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(android.text.Editable s) { page = 0; populate(); }
+        });
         setContentView(root);
         refresh();
         reportLastCrash();
@@ -110,15 +257,14 @@ public class MainActivity extends Activity {
         TextView label;
         if (row == null) {
             row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setGravity(Gravity.CENTER);
             row.setPadding((int) (4 * dp), (int) (8 * dp), (int) (4 * dp), (int) (8 * dp));
             icon = new ImageView(this);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             row.addView(icon, new LinearLayout.LayoutParams((int) (56 * dp), (int) (56 * dp)));
-            label = new TextView(this);
-            label.setTextSize(18);
-            label.setPadding((int) (14 * dp), 0, 0, 0);
+            label = caption("");
+            label.setPadding(0, dp(5), 0, 0);
             row.addView(label);
         } else {
             icon = (ImageView) row.getChildAt(0);
@@ -219,9 +365,8 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         List<Games.Game> games = Games.list(this);
-        adapter.clear();
-        adapter.addAll(games);
-        empty.setVisibility(games.isEmpty() ? TextView.VISIBLE : TextView.GONE);
+        library = games;
+        populate();
         makeMissingIcons(games);
     }
 
@@ -288,6 +433,8 @@ public class MainActivity extends Activity {
     }
 
     private void play(Games.Game g) {
+        getPreferences(MODE_PRIVATE).edit().putLong("played." + g.bundleId, System.currentTimeMillis()).apply();
+        populate();
         Intent i = new Intent(this, GameActivity.class);
         i.putExtra("bundlePath", g.bundlePath);
         i.putExtra("homePath", g.homePath());

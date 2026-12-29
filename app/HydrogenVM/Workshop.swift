@@ -34,6 +34,26 @@ struct Remix: Codable, Equatable, Sendable {
     }
     var look: Look?
     var focused = false
+    enum Scope: String, Codable, CaseIterable, Sendable {
+        case all = "Everything", character = "Characters", environment = "Environment", weapons = "Weapons and projectiles"
+        case interface = "Interface", audio = "Audio", music = "Music", dialogue = "Dialogue", ambience = "Ambience"
+        var audioOnly: Bool { [.audio, .music, .dialogue, .ambience].contains(self) }
+        func includes(_ exhibit: Exhibit) -> Bool {
+            let role = Remix.role(exhibit)
+            switch self {
+            case .all: return true
+            case .audio: return exhibit.kind == .song || exhibit.kind == .sound
+            case .music: return role == "music"
+            case .dialogue: return role == "voice"
+            case .ambience: return role == "ambient"
+            case .character: return role == "character"
+            case .environment: return ["terrain", "background", "tree", "structure"].contains(role ?? "")
+            case .weapons: return role == "weapon" || role == "projectile"
+            case .interface: return role == "interface"
+            }
+        }
+    }
+    var scope = Scope.all
     var strictness = 0.0
     var locked: Set<String> = []
     var rolls: [String: Int] = [:]
@@ -53,6 +73,7 @@ struct Remix: Codable, Equatable, Sendable {
     /// Lists from before there were other games to take from say nothing about them.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        scope = try values.decodeIfPresent(Scope.self, forKey: .scope) ?? .all
         strictness = min(1, max(0, try values.decodeIfPresent(Double.self, forKey: .strictness) ?? 0))
         locked = try values.decodeIfPresent(Set<String>.self, forKey: .locked) ?? []
         rolls = try values.decodeIfPresent([String: Int].self, forKey: .rolls) ?? [:]
@@ -79,6 +100,7 @@ struct Remix: Codable, Equatable, Sendable {
         var fitted = Remix(look: museum?.hasPictures == true ? look : nil,
                      mixedSounds: mixedSounds && (isOwn ? museum?.canMixSounds(focused: focused) : museum?.hasSounds) == true,
                      mixedPictures: mixedPictures && (isOwn ? museum?.canMixPictures(focused: focused) : museum?.hasPictures) == true, source: source, seed: seed, focused: focused)
+        fitted.scope = scope
         fitted.strictness = strictness
         fitted.locked = locked
         fitted.rolls = rolls
@@ -167,6 +189,7 @@ struct Remix: Codable, Equatable, Sendable {
 
     private static let imageRoles: [(String, Set<String>)] = [
         ("interface", ["hud","ui","button","buttons","icon","icons","menu","panel","cursor","btn"]),
+        ("projectile", ["arrow","arrows","bullet","bullets","projectile","projectiles","rocket","missile"]),
         ("vehicle", ["plane","planes","airplane","car","cars","truck","vehicle","vehicles","ship","boat","racer"]),
         ("tree", ["tree","trees","leaf","leaves","bush","plant","plants","flower"]),
         ("structure", ["building","buildings","house","tower","castle","hut"]),
@@ -700,6 +723,11 @@ struct Workshop: Sendable {
     struct Outcome: Sendable {
         var pictures = 0, sounds = 0, skippedPictures = 0, skippedSounds = 0
         var filtered = 0, skippedFilters = 0
+        var sheets = 0, missedSheets = 0
+        var failures: [String] = []
+        mutating func failed(_ place: Exhibit.Place) {
+            if failures.count < 12 { failures.append(place.path + (place.part.map { " · " + $0 } ?? "")) }
+        }
         var wantedPictures = false, wantedSounds = false
         var swaps: Int { pictures + sounds }
         var summary: String {
@@ -707,6 +735,7 @@ struct Workshop: Sendable {
             let attempts = swaps + skippedPictures + skippedSounds
             if attempts > 0 { lines.append("\(100 * swaps / attempts)% of matched replacements written") }
             if pictures + skippedPictures > 0 { lines.append("Textures replaced: \(pictures) of \(pictures + skippedPictures)") }
+            if sheets + missedSheets > 0 { lines.append("Sprite sheets: \(sheets) of \(sheets + missedSheets)") }
             if sounds + skippedSounds > 0 { lines.append("Sounds replaced: \(sounds) of \(sounds + skippedSounds)") }
             if wantedPictures && pictures + skippedPictures == 0 { lines.append("No compatible texture matches found.") }
             if wantedSounds && sounds + skippedSounds == 0 { lines.append("No compatible sound matches found.") }
@@ -714,6 +743,7 @@ struct Workshop: Sendable {
             if skippedPictures + skippedSounds + skippedFilters > 0 {
                 lines.append("Some files could not be converted or fitted into the game’s format. Those originals were kept.")
             }
+            if !failures.isEmpty { lines.append("Check these in Remix Studio"); lines += failures.sorted().prefix(4) }
             return lines.joined(separator: "\n")
         }
     }
@@ -725,6 +755,15 @@ struct Workshop: Sendable {
     func remix(_ remix: Remix, of museum: GameMuseum, from others: [Remix.Game] = [], with hands: Hands, progress: @escaping @Sendable (Double) -> Bool) throws -> Outcome {
         var random = SeededRandom(UInt64(remix.seed ?? Remix.newSeed))
         let bundle = store.bundle, museum = museum.inOneOrder
+        let scope = remix.focused ? remix.scope : .all
+        // Filter destinations only after matching. Removing figures earlier
+        // could make their entire atlas appear eligible as a loose texture.
+        var eligible = Set<Exhibit.Place>()
+        if scope != .all {
+            for kind in Exhibit.Kind.allCases {
+                for exhibit in museum.all(kind) where scope.includes(exhibit) { eligible.formUnion(exhibit.places) }
+            }
+        }
         var jobs: [Job] = []
         if remix.mixedSounds {
             var backups: [Exhibit.Place: [Remix.Loan]] = [:]
@@ -741,7 +780,7 @@ struct Workshop: Sendable {
             } else {
                 sounds = Remix.borrowed(museum, from: others, also: remember, using: &random)
             }
-            for (place, first) in sounds where !remix.locked.contains(place.path) {
+            for (place, first) in sounds where !remix.locked.contains(place.path) && (scope == .all || eligible.contains(place)) {
                 var loans = [first] + (backups[place] ?? [])
                 let choice = loans.remove(at: max(0, remix.rolls[place.path] ?? 0) % loans.count)
                 jobs.append(.sound(place, choice, loans))
@@ -750,6 +789,14 @@ struct Workshop: Sendable {
         var pictures: [Exhibit.Place: Remix.Repaint] = [:]
         if remix.mixedPictures { for one in Remix.shuffled((bundle, museum), from: others, focused: remix.focused, strictness: remix.strictness, using: &random) where !remix.locked.contains(one.sheet.path) {
                 var adjusted = one
+                if scope != .all {
+                    adjusted.puts.removeAll { put in
+                        var place = one.sheet
+                        place.figure = put.figure
+                        return !eligible.contains(place)
+                    }
+                    if adjusted.puts.isEmpty { continue }
+                }
                 for i in adjusted.puts.indices {
                     var loans = [adjusted.puts[i].from] + adjusted.puts[i].alternatives
                     adjusted.puts[i].from = loans.remove(at: max(0, remix.rolls[one.sheet.path] ?? 0) % loans.count)
@@ -759,7 +806,7 @@ struct Workshop: Sendable {
             }
         }
         if remix.isMixed && jobs.isEmpty && pictures.isEmpty { throw WorkshopError.nothingToRemix }
-        if remix.look != nil {
+        if remix.look != nil && scope == .all {
             for place in (museum.all(.picture) + museum.all(.figure)).flatMap(\.places) where !place.isFixed && !remix.locked.contains(place.path) && pictures[place.sheet] == nil { pictures[place.sheet] = Remix.Repaint(sheet: place.sheet, puts: []) }
         }
         jobs += pictures.values.map(Job.picture)
@@ -799,7 +846,7 @@ struct Workshop: Sendable {
                                     return
                                 }
                             }
-                            work.write { $0.skippedSounds += 1 }
+                            work.write { $0.skippedSounds += 1; $0.failed(place) }
                         case .picture(let repaint):
                             var drawing = repaint
                             for _ in 0...2 {
@@ -809,6 +856,7 @@ struct Workshop: Sendable {
                                     work.write {
                                         try made.put(at: new, over: original)
                                         if drawing.puts.isEmpty { $0.filtered += 1 }
+                                        if drawing.puts.first?.figure != nil { $0.sheets += 1 }
                                         $0.pictures += drawn
                                         $0.skippedPictures += drawing.puts.count - drawn
                                     }
@@ -824,6 +872,8 @@ struct Workshop: Sendable {
                                 if !retry { break }
                             }
                             work.write {
+                                $0.failed(place)
+                                if repaint.puts.first?.figure != nil { $0.missedSheets += 1 }
                                 if repaint.puts.isEmpty { $0.skippedFilters += 1 }
                                 $0.skippedPictures += repaint.puts.count
                             }

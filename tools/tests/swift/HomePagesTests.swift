@@ -7,6 +7,7 @@
             precondition(Array(pages.joined()) == games)
             precondition(HomePages.valid(1, count: pages.count) == (count > 20 ? 1 : 0))
         }
+        precondition(HomePages.split(Array(0..<33), rows: 4).map(\.count) == [16,16,1])
         print("Home pages passed")
     }
 }

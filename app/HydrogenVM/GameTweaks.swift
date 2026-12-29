@@ -252,3 +252,19 @@ extension GameRules {
         return grouped.values.sorted { ($0.name, $0.id.file, $0.fields[0].index) < ($1.name, $1.id.file, $1.fields[0].index) }
     }
 }
+
+extension GameRules.Item {
+    /// Only offer a copy between unambiguous fields of the same semantic kind,
+    /// name and numeric storage. Never carry over the source field identifier.
+    func counterpart(for target: GameValue) -> GameValue? {
+        let matching = fields.filter { other in
+            guard target.kind == other.kind,
+                  ValueName.words(target.title) == ValueName.words(other.title) else { return false }
+            switch (target.value, other.value) {
+            case (.whole, .whole), (.broken, .broken): return true
+            default: return false
+            }
+        }
+        return matching.count == 1 ? matching[0] : nil
+    }
+}

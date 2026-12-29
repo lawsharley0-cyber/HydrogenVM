@@ -60,6 +60,12 @@ struct LibraryTile: View {
         let status = AppRow.status(app.info)
         VStack(spacing: 5) {
             GlossIcon(path: app.info.iconPath, title: app.title, size: iconSize)
+                .overlay(alignment: .topLeading) {
+                    if ImprovementPackStore.active?.games[app.info.bundleIdentifier] != nil {
+                        Image(systemName: "shippingbox.circle.fill").foregroundStyle(.white, .green)
+                            .accessibilityLabel("Pack available").offset(x: -4, y: -4)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if isNew && app.info.runnable {
                         Circle().fill(.blue.gradient).frame(width: 9, height: 9)
@@ -193,5 +199,90 @@ private struct GlassShelf: View {
         }
         .shadow(color: .black.opacity(0.4), radius: 3, x: 0, y: 1)
         .allowsHitTesting(false)
+    }
+}
+
+struct HomeSpotlight: View {
+    let library: [InstalledApp]
+    let settings: () -> Void
+    @State private var search = ""
+    @State private var resources: [(InstalledApp, String)] = []
+    @State private var scanning = false
+    @State private var request: UUID?
+
+    var body: some View {
+        List {
+            Section {
+                TextField("Search games, tools and assets", text: $search)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                if !search.isEmpty {
+                    Button(scanning ? "Searching game files…" : "Look for matching assets") { scan() }
+                        .disabled(scanning)
+                }
+            }
+            if !resources.isEmpty {
+                Section("Game files") {
+                    ForEach(resources.indices, id: \.self) { i in
+                        let entry = resources[i]
+                        NavigationLink(value: LibraryRoute.museum(entry.0)) {
+                            VStack(alignment: .leading) { Text(entry.1); Text(entry.0.title).font(.caption) }
+                        }
+                    }
+                }
+            }
+            Section("Games") {
+                ForEach(library.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || $0.info.bundleIdentifier.localizedCaseInsensitiveContains(search) }) { game in
+                    NavigationLink(value: LibraryRoute.game(game)) {
+                        Label(game.title, systemImage: "gamecontroller")
+                    }
+                    NavigationLink(value: LibraryRoute.files(game, game.save)) { Text(game.title + " · Files & Saves").font(.caption) }
+                }
+            }
+            Section("Tools") {
+                Button("Settings", action: settings)
+                NavigationLink(value: LibraryRoute.diary) { Text("Play Diary") }
+                NavigationLink("Compatibility Library") { CompatibilityLibrary() }
+            }
+        }.glossList()
+        .onChange(of: search) { resources = []; request = nil; scanning = false }
+        .onDisappear { request = nil; scanning = false }
+    }
+
+    private func scan() {
+        let token = UUID(), term = search
+        request = token
+        scanning = true
+        resources = []
+        Task {
+            for game in library {
+                guard request == token, resources.count < 60 else { break }
+                let bundle = game.bundleDir
+                let names = await Task.detached(priority: .utility) {
+                    let found = GameMuseum.look(in: bundle, with: .engine)
+                    defer { HVMFinder.forget() }
+                    let entries = Exhibit.Kind.allCases.flatMap { found.all($0) }
+                    return Array(entries.lazy.filter {
+                        $0.title.localizedCaseInsensitiveContains(term) || $0.best.path.localizedCaseInsensitiveContains(term)
+                    }.prefix(8).map(\.title))
+                }.value
+                guard request == token else { return }
+                resources += names.map { (game, $0) }
+            }
+            if request == token { scanning = false }
+        }
+    }
+}
+
+struct RearrangeMotion: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var leaning = false
+    func body(content: Content) -> some View {
+        content.rotationEffect(.degrees(active && !reduce ? (leaning ? 1.8 : -1.8) : 0))
+            .onChange(of: active, initial: true) { _, on in
+                if on && !reduce {
+                    withAnimation(.easeInOut(duration: 0.14).repeatForever(autoreverses: true)) { leaning = true }
+                } else { leaning = false }
+            }
     }
 }

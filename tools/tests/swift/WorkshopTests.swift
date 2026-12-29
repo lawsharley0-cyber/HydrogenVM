@@ -47,6 +47,9 @@ struct WorkshopTests {
             }
         }
         atlas.exhibits[.figure] = frames("hero","run") + frames("villain","run") + frames("enemy","jump")
+        let sequence = atlas.animation(containing: atlas.all(.figure)[0])
+        check(sequence.map { $0.best.figure!.x } == [16,32,160], "inspector orders one sequence by numeric suffix")
+        check(Remix.Scope.character.includes(sequence[0]) && !Remix.Scope.environment.includes(sequence[0]), "subject scopes exclude unrelated assets")
         let sheets = Remix.shuffled((mine, atlas), focused: true, using: &rng)
         check(sheets.count == 2 && sheets.allSatisfy { sheet in sheet.puts.count == 3 && sheet.puts.allSatisfy { $0.from.place.path != sheet.sheet.path && $0.figure?.x == $0.from.place.figure?.x } }, "one matching sheet per animation in numeric frame order")
         let swaps = Remix.shuffled((mine, fixtures), focused: true, using: &rng)

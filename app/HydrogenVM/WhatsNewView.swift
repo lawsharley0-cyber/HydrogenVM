@@ -11,6 +11,13 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-07", date: "Two ways home", items: [
+            Item(icon: "square.grid.3x3.fill", title: "Classic Android", text: "Pick Classic Android in Settings for a blue Home screen with search, recent games and an Apps drawer. Hold a game for details."),
+            Item(icon: "magnifyingglass", title: "Explore the museum", text: "Find similar pictures, preview animation frames, loop sounds and rotate supported OBJ models."),
+            Item(icon: "scope", title: "Compare items", text: "Inspect two items in Game tweaks and copy matching properties. Try changes in a separate sandbox save."),
+            Item(icon: "person.crop.square", title: "Game Bridge visitors", text: "Choose a visitor picture in the museum, mark a platform and try a bounce on your screen."),
+            Item(icon: "grid", title: "Photo composition", text: "Turn on a framing grid or hide the controls. Guides stay out of saved photos.")
+        ]),
         WhatsNew(id: "2027-01-06", date: "Explore your games", items: [
             Item(icon: "scope", title: "Inspect an item", text: "Select a tooltip in Game tweaks or search by name. Check matching properties before making a mod."),
             Item(icon: "rectangle.stack", title: "Remix Studio", text: "Focused remixes keep numbered sprite frames together. Compare results, lock files and reroll individual matches."),

@@ -214,7 +214,7 @@ final class MuseumModel {
     }
     /// Use the original sprite, not the entire atlas or an earlier mod. Keep
     /// only one source sheet open and bound decoding work for large libraries.
-    nonisolated private static func sample(_ museum: GameMuseum, in bundle: URL, progress: RemixProgress) throws -> GameMuseum {
+    nonisolated static func sample(_ museum: GameMuseum, in bundle: URL, progress: RemixProgress) throws -> GameMuseum {
         var result = museum
         let wanted = Set(museum.picturesToMix.map(\.best))
         var sheet: Exhibit.Place?, art: HVMArt?
@@ -394,6 +394,8 @@ actor MuseumPictures {
 final class SoundPlayer {
     private(set) var playing: String?
     private(set) var isPlayingAll = false
+    var looping = false { didSet { player?.numberOfLoops = looping ? -1 : 0 } }
+    var speed = 1.0 { didSet { player?.rate = Float(speed) } }
     /// The last one that couldn't be played.
     private(set) var failed: String?
     @ObservationIgnored private var player: AVAudioPlayer?
@@ -434,6 +436,9 @@ final class SoundPlayer {
         guard !Task.isCancelled else { return }
         self.player = player
         playing = id
+        player?.enableRate = true
+        player?.rate = Float(speed)
+        player?.numberOfLoops = looping ? -1 : 0
         guard let player, player.play() else { failed = id; return }
         failed = nil
         while player.isPlaying, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(80)) }

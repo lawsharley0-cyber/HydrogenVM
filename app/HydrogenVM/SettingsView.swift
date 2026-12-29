@@ -10,6 +10,7 @@ enum LibrarySettings {
 /// Everything that holds for all games, in one place. What belongs to one game is on its page.
 struct SettingsView: View {
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
+    @AppStorage("library.classicEra") private var era = 6
     @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.ocean.rawValue
     @AppStorage(LibrarySettings.keepOriginalsKey) private var keepOriginals = true
     /// Default display mode for games that have no setting of their own (PlayerSettings).
@@ -40,13 +41,20 @@ struct SettingsView: View {
     private var librarySection: some View {
         GlossSection {
             Picker("Show games as", selection: $layout) {
-                Text("Icons").tag("icons")
+                Text("Classic iOS").tag("icons")
+                Text("Classic Android").tag("android")
                 Text("List").tag("list")
             }
             if layout == "icons" {
+                Picker("Home style", selection: $era) {
+                    ForEach(3...6, id: \.self) { number in Text("iOS " + String(number)).tag(number) }
+                }.onChange(of: era) { _, value in
+                    if value != 3 { wallpaper = (value == 4 ? Wallpaper.rain : value == 5 ? Wallpaper.linen : Wallpaper.ocean).rawValue }
+                }
                 NavigationLink { WallpaperPage() } label: { LabeledContent("Wallpaper", value: WallpaperPage.title(wallpaper)) }
                     .accessibilityIdentifier("settings-wallpaper")
             }
+            NavigationLink("Compatibility Library") { CompatibilityLibrary() }
             Toggle("Keep imported files", isOn: $keepOriginals)
         } header: {
             Text("Library")

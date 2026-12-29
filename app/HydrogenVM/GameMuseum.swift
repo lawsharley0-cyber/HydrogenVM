@@ -441,3 +441,24 @@ enum SoundHead {
         return nil
     }
 }
+
+extension GameMuseum {
+    /// Limit a preview to one numbered sequence in one physical atlas.
+    func animation(containing selected: Exhibit) -> [Exhibit] {
+        func sequence(_ frame: Exhibit) -> (String, Int)? {
+            guard let name = frame.best.figure?.name else { return nil }
+            let stem = (name as NSString).deletingPathExtension
+            let digits = stem.reversed().prefix { $0.isNumber }
+            guard let index = Int(String(digits.reversed())) else { return nil }
+            return (String(stem.dropLast(digits.count)), index)
+        }
+        guard let (key, _) = sequence(selected) else { return [] }
+        let sheet = selected.best.sheet
+        let matches: [(Int, Exhibit)] = all(.figure).compactMap { item in
+            guard item.best.sheet == sheet, let (group, number) = sequence(item), group == key else { return nil }
+            return (number, item)
+        }
+        guard matches.count > 1, matches.count <= 240, Set(matches.map { $0.0 }).count == matches.count else { return [] }
+        return matches.sorted { $0.0 < $1.0 }.map { $0.1 }
+    }
+}

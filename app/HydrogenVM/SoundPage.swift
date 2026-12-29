@@ -56,6 +56,9 @@ struct SoundPage: View {
 
     private var listen: some View {
         GlossSection {
+            Toggle("Loop preview", isOn: $player.looping)
+            LabeledContent("Playback speed", value: player.speed.formatted(.percent))
+            Slider(value: $player.speed, in: 0.5...2, step: 0.25)
             listenRow(model.isMine(exhibit) ? "Yours, in the game now" : "In the game now", "now") { player.play("now", model.sound(exhibit)) }
             if model.isMine(exhibit) {
                 listenRow("The game's own", "own") { player.play("own", model.originalSound(exhibit)) }

@@ -12,7 +12,9 @@ struct MuseumView: View {
     @State private var remixing = false
     @State private var captured = false
     @State private var category = "All"
+    @State private var audioGroup = "All"
     @State private var soundsCaptured = false
+    @State private var showingModels = false
     @AppStorage private var autoCollect: Bool
     @State private var galleryHunter: PictureHunter
     /// The player came for Remix: it opens by itself, once there is something to remix.
@@ -42,6 +44,7 @@ struct MuseumView: View {
                 .buttonStyle(GlossButtonStyle(kind: .blue, height: 40))
                 .padding(.horizontal, 16).padding(.vertical, 6).accessibilityIdentifier("museum-captured")
         }
+        .sheet(isPresented: $showingModels) { ModelShelf(bundle: app.bundleDir) }
         .sheet(isPresented: $soundsCaptured) { ClipLibrary(game: app.info.bundleIdentifier) }
         .sheet(isPresented: $captured) { CatchPage(hunter: galleryHunter) { captured = false } }
         .background { GroundView(.stripes) }
@@ -52,6 +55,7 @@ struct MuseumView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
+                    Button("3D models", systemImage: "cube") { showingModels = true }
                     Button("Deep scan", systemImage: "magnifyingglass") { Task { await model.deepScan() } }
                         .disabled(model.museum == nil || model.isWorking)
                     Toggle("Collect during play", isOn: $autoCollect)
@@ -114,7 +118,11 @@ struct MuseumView: View {
 
     private func shown(_ museum: GameMuseum) -> [Exhibit] {
         let all = museum.all(room(museum)).filter { one in
-            if category == "All" || one.kind == .sound || one.kind == .song { return true }
+            if one.kind == .sound || one.kind == .song {
+                let group = ["voice": "Dialogue", "music": "Music", "ambient": "Ambience"][Remix.role(one) ?? ""] ?? "Effects"
+                return audioGroup == "All" || audioGroup == group
+            }
+            if category == "All" { return true }
             switch Remix.role(one) {
             case "character": return category == "Characters"
             case "interface": return category == "Interface"
@@ -144,6 +152,11 @@ struct MuseumView: View {
             if room == .picture || room == .figure {
                 Picker("Subject", selection: $category) {
                     ForEach(["All","Characters","Environment","Interface","Other"], id: \.self) { Text($0) }
+                }.pickerStyle(.menu)
+            }
+            if room == .song || room == .sound {
+                Picker("Type", selection: $audioGroup) {
+                    ForEach(["All","Music","Dialogue","Effects","Ambience"], id: \.self) { Text($0) }
                 }.pickerStyle(.menu)
             }
             if exhibits.isEmpty {
@@ -358,6 +371,86 @@ private struct ClipLibrary: View {
                     files = MuseumClips.files(game)
                 }
             }
+        }
+    }
+}
+
+private struct ModelShelf: View {
+    let bundle: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [String]?
+    var body: some View {
+        NavigationStack {
+            List {
+                if let files {
+                    if files.isEmpty { Text("No loose Wavefront OBJ files up to 8 MB were found.") }
+                    ForEach(files, id: \.self) { name in
+                        NavigationLink(name) { MeshViewer(file: bundle.appendingPathComponent(name)) }
+                    }
+                } else { ProgressView("Finding models") }
+            }
+            .navigationTitle("3D models")
+            .toolbar { Button("Done") { dismiss() } }
+            .task {
+                let root = bundle
+                files = await Task.detached(priority: .utility) {
+                    var result: [String] = []
+                    FolderWalk.files(below: root) { path, info in
+                        if path.lowercased().hasSuffix(".obj"), let size = (info[.size] as? NSNumber)?.intValue,
+                           size <= MuseumMesh.byteLimit { result.append(path) }
+                    }
+                    return result.sorted()
+                }.value
+            }
+        }
+    }
+}
+
+private struct MeshViewer: View {
+    let file: URL
+    @State private var mesh: MuseumMesh?
+    @State private var loaded = false
+    @State private var turn = CGSize.zero
+    @GestureState private var drag = CGSize.zero
+    @State private var zoom = 1.0
+    var body: some View {
+        VStack {
+            if let mesh {
+                let yaw = (turn.width + drag.width) / 100.0
+                let pitch = (turn.height + drag.height) / 100.0
+                Canvas { context, size in
+                    let scale = Double(min(size.width, size.height)) * zoom * 0.7
+                    let cx = cos(Double(yaw)), sx = sin(Double(yaw))
+                    let cy = cos(Double(pitch)), sy = sin(Double(pitch))
+                    let points = mesh.vertices.map { p -> CGPoint in
+                        let x = p.x * cx + p.z * sx
+                        let z = p.z * cx - p.x * sx
+                        let y = p.y * cy - z * sy
+                        return CGPoint(x: Double(size.width) / 2 + x * scale, y: Double(size.height) / 2 - y * scale)
+                    }
+                    var lines = Path()
+                    for t in mesh.faces {
+                        lines.move(to: points[t.a])
+                        lines.addLine(to: points[t.b])
+                        lines.addLine(to: points[t.c])
+                        lines.closeSubpath()
+                    }
+                    context.stroke(lines, with: .color(.cyan.opacity(0.8)), lineWidth: 0.65)
+                }.background(Color.black).clipped().contentShape(.rect)
+                .gesture(DragGesture().updating($drag) { value, state, _ in state = value.translation }
+                    .onEnded { value in turn.width += value.translation.width; turn.height += value.translation.height })
+                Text("\(mesh.vertices.count) vertices · \(mesh.faces.count) triangles")
+                Slider(value: $zoom, in: 0.3...4).accessibilityLabel("Zoom")
+                Button("Reset view") { turn = .zero; zoom = 1 }
+            } else if loaded { Text("Unsupported or incomplete OBJ geometry.") }
+            else { ProgressView() }
+        }.padding().navigationTitle(file.lastPathComponent)
+        .task {
+            let url = file
+            mesh = await Task.detached(priority: .utility) {
+                (try? Data(contentsOf: url, options: .mappedIfSafe)).flatMap { MuseumMesh($0) }
+            }.value
+            loaded = true
         }
     }
 }

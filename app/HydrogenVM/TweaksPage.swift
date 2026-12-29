@@ -105,6 +105,7 @@ struct TweaksPage: View {
     @State private var items: [GameRules.Item] = []
     @State private var edited: GameValue?
     @State private var selected: GameRules.Item?
+    @State private var comparison: GameRules.Item?
     @State private var delta: Double?
     init(app: InstalledApp, itemQuery: String = "", delta: Double? = nil) {
         _delta = State(initialValue: delta)
@@ -121,7 +122,13 @@ struct TweaksPage: View {
             TextField("Search items, files or properties", text: $query)
                 .autocorrectionDisabled()
                 .onChange(of: query) { _, _ in selected = nil }
+            if let comparison {
+                Text("Comparing with " + comparison.name).font(.subheadline)
+                Text(comparison.id.file).font(.caption)
+                Button("Clear comparison") { self.comparison = nil }
+            }
             if let item = selected {
+                Button("Compare with another item") { comparison = item; selected = nil; query = "" }
                 Button("Choose another item") { selected = nil }
                 Text(item.name).bold()
                 Text(item.id.file).font(.caption)
@@ -129,6 +136,12 @@ struct TweaksPage: View {
                     let changed = model.wanted.single[item.id.file]?[field.id]
                     Button { edited = field } label: {
                         LabeledContent(field.title, value: (changed ?? field.value).shown)
+                    }
+                    if let source = comparison, source.id != item.id, let other = source.counterpart(for: field) {
+                        let donor = model.wanted.single[source.id.file]?[other.id] ?? other.value
+                        Button("Copy " + other.title + " · " + donor.shown + " from " + source.name) {
+                            model.wanted.single[item.id.file, default: [:]][field.id] = donor
+                        }.font(.subheadline)
                     }
                     if changed != nil {
                         Button("Reset " + field.title) { model.wanted.single[item.id.file]?[field.id] = nil }

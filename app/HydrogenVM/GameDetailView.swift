@@ -250,7 +250,7 @@ struct GameDetailView: View {
             .accessibilityIdentifier("game-tweaks")
             GlossRule()
             NavigationLink(value: LibraryRoute.mods(app)) {
-                GlossLinkLabel(title: "Mods", systemImage: "paintbrush", detail: modsDetail)
+                GlossLinkLabel(title: "Game Workshop", systemImage: "paintbrush", detail: modsDetail)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-mods")
@@ -516,6 +516,7 @@ private struct SaveTimeline: View {
     @State private var busy = false
     @State private var status = ""
     @State private var current = ""
+    @State private var players: [PlayerSave] = []
 
     var body: some View {
         List {
@@ -523,13 +524,28 @@ private struct SaveTimeline: View {
                 Text("Playing as " + current)
                 Button("Save checkpoint") { update(nil) }
                 TextField("New branch name", text: $name)
+                Button("Create sandbox from current save", systemImage: "square.on.square") { sandbox() }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if !status.isEmpty { Text(status) }
             } footer: {
                 Text("Branching switches to a new save at that checkpoint. Your original stays available in Players. Checkpoints include saved progress only.")
             }
+            Section {
+                ForEach(players) { player in
+                    Button {
+                        do { try app.saves.choose(player); status = ""; reload() }
+                        catch { status = error.localizedDescription }
+                    } label: {
+                        Label(player.name, systemImage: player.name == current ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+            } header: { Text("Save branches") } footer: {
+                Text("Sandbox copies your saved files. Mods and game settings are shared. Games with active mods use their own save.")
+            }
             Section("Saved progress") {
                 ForEach(checkpoints) { point in
                     VStack(alignment: .leading) {
+                        CheckpointImage(url: point.picture)
                         Text(point.name).bold()
                         Text(point.created.formatted()).font(.caption)
                         Button("Start branch here") { update(point) }
@@ -542,8 +558,24 @@ private struct SaveTimeline: View {
 
     private func reload() {
         let active = app.saves.current
+        players = app.saves.all
         current = active.name
         checkpoints = SaveBackup.all(of: active.save)
+    }
+    private func sandbox() {
+        let saves = app.saves, label = name
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let copy = try await Task.detached(priority: .userInitiated) {
+                    try saves.add(label, copyOf: saves.current.save)
+                }.value
+                name = ""
+                status = "Playing a copy · " + copy.name
+                reload()
+            } catch { status = error.localizedDescription }
+        }
     }
     private func update(_ point: SaveBackup?) {
         guard !busy else { return }
@@ -564,7 +596,7 @@ private struct SaveTimeline: View {
     }
 }
 
-private struct GameProfilePage: View {
+struct GameProfilePage: View {
     let app: InstalledApp
     @State private var facts: [String] = []
     @State private var checks: [String] = []
@@ -627,5 +659,51 @@ private struct GameProfilePage: View {
         }
         if reports.isEmpty { notes.append("No matching crashes in the last 100 local reports.") }
         return (facts, Array(Set(notes)).sorted())
+    }
+}
+
+private struct CheckpointImage: View {
+    let url: URL
+    @State private var image: UIImage?
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 150).clipShape(.rect(cornerRadius: 8)) }
+            else { Color.clear.frame(height: 1) }
+        }.task(id: url) {
+            let path = url.path
+            image = await Task.detached(priority: .utility) {
+                AppIcon.decode(path)?.preparingThumbnail(of: CGSize(width: 480, height: 300))
+            }.value
+        }
+    }
+}
+
+struct CompatibilityLibrary: View {
+    @State private var search = ""
+    @State private var history = PlayDiary()
+    var body: some View {
+        List {
+            Section {
+                ForEach(LibraryStore.shared.apps.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { game in
+                    let id = game.info.bundleIdentifier
+                    NavigationLink {
+                        GameProfilePage(app: game)
+                    } label: {
+                        HStack {
+                            AppIcon(path: game.info.iconPath)
+                            VStack(alignment: .leading) {
+                                Text(game.title).bold()
+                                Text((game.info.isAndroid ? "Android" : "iOS") + " · " + game.info.version)
+                                Text(!game.info.runnable ? "Launch unavailable" : history.seconds(of: id) > 0 ? "Played on this device" : "No recorded play")
+                                if ImprovementPackStore.active?.games[id] != nil { Label("Pack available", systemImage: "shippingbox") }
+                            }.font(.subheadline)
+                        }
+                    }
+                }
+            } footer: {
+                Text("Open a game to check its resources and local crash reports. Play history can include unfinished or interrupted sessions.")
+            }
+        }.navigationTitle("Compatibility Library").searchable(text: $search)
+        .task { history = await Task.detached(priority: .utility) { DiaryFile.usual.read() }.value }
     }
 }

@@ -29,6 +29,9 @@ enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
         let objects = GameRules(families: GameRules.families(in: bow, path: "weapons.json")).items
         let suggested = GameRules(families: GameRules.families(in: bow, path: "weapons.json")).candidates(delta: -5)
         check(suggested.map(\.name) == ["Bow"], "a five point drop suggests the matching bow")
+        let sword = objects.first { $0.name == "Sword" }!
+        check(suggested[0].counterpart(for: sword.fields[0])?.value == .whole(5), "copy only like-named numeric properties")
+        check(sword.counterpart(for: suggested[0].fields.first { $0.kind == .speed }!) == nil, "never offer damage as speed")
         check(objects.count == 2 && objects.first { $0.name == "Bow" }?.fields.count == 3, "one item keeps all three properties separate from the sword")
         defer { try? fm.removeItem(at: place) }
         names()

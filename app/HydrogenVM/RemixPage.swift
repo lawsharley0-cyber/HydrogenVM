@@ -52,15 +52,25 @@ struct RemixPage: View {
                                 active.mixedSounds = model.museum?.hasSounds == true
                             }
                             chosen = active
-                        } else { chosen = chosen.fitting(model.museum) }
+                        } else { chosen.scope = .all; chosen = chosen.fitting(model.museum) }
                     }
                 } header: { Text("Matching") } footer: {
                     Text(chosen.focused ? "Match textures by subject, shape and color, and sounds by type and length. Unmatched assets stay in place." : "Shuffle by shape and duration.")
                 }
                 mixing
-                if let museum = model.museum, chosen.isMixed {
+                if let museum = model.museum, chosen.isMixed || chosen.focused {
                     Section {
                         if chosen.focused {
+                            Picker("Focus on", selection: $chosen.scope) {
+                                ForEach(Remix.Scope.allCases, id: \.self) { scope in
+                                    Text(scope.rawValue).tag(scope)
+                                }
+                            }
+                            .onChange(of: chosen.scope) { _, scope in
+                                chosen.mixedPictures = mixesPictures && !scope.audioOnly
+                                chosen.mixedSounds = mixesSounds && (scope.audioOnly || scope == .all)
+                                if scope != .all { chosen.look = nil }
+                            }
                             LabeledContent("Similarity", value: chosen.strictness.formatted(.percent))
                             Slider(value: $chosen.strictness, in: 0...1, step: 0.05)
                         }
@@ -346,7 +356,7 @@ private struct RemixStudio: View {
     }
 }
 
-private struct StudioImage: View {
+struct StudioImage: View {
     let model: MuseumModel
     let item: Exhibit
     let original: Bool

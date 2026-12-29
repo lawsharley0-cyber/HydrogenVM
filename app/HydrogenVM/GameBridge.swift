@@ -13,6 +13,11 @@ final class GameBridge {
     var shareActions = false
     var shareChanges = false
     var slowOnImpact = false
+    var platform: CGRect?
+    var visitor: Still?
+    var gravity = 2.6
+    var spring = 0.64
+    private(set) var previewing = false
     var selectedRule: Int?
     var choosingPeer = false
     private(set) var slowing = false
@@ -20,6 +25,14 @@ final class GameBridge {
     @ObservationIgnored private var lastSent = Date.distantPast
     @ObservationIgnored private var lastReceived = Date.distantPast
     @ObservationIgnored private var motion: Task<Void, Never>?
+
+    static var visitorURL: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("bridge-visitor.png")
+    }
+    func reloadVisitor() {
+        if let image = UIImage(contentsOfFile: Self.visitorURL.path)?.cgImage { visitor = Still(image: image) }
+        else { visitor = nil }
+    }
 
     func start(host: Bool) {
         stop()
@@ -60,9 +73,10 @@ final class GameBridge {
         catch { status = "Signal could not be delivered" }
     }
 
-    func receive(_ signal: Signal) {
+    func receive(_ signal: Signal, preview: Bool = false) {
         guard Date().timeIntervalSince(lastReceived) >= 0.75 else { return }
         lastReceived = Date()
+        previewing = preview
         motion?.cancel()
         slowing = false
         motion = Task { [weak self] in
@@ -71,14 +85,18 @@ final class GameBridge {
             for frame in 0..<90 {
                 guard !Task.isCancelled, let self else { return }
                 let step = 1.0 / 30
-                vy += 2.6 * step
+                let before = y
+                vy += self.gravity * step
                 x += vx * step
                 y += vy * step
                 if x > 0.93 || x < 0.07 { vx = -vx }
-                if y >= 0.9 {
-                    y = 0.9
-                    vy *= -0.64
-                    if self.slowOnImpact && signal != .rebound { self.slowing = true }
+                var floor = 0.9
+                if let ledge = self.platform, x >= ledge.minX, x <= ledge.maxX,
+                   before <= ledge.minY, vy > 0 { floor = min(floor, ledge.minY) }
+                if y >= floor {
+                    y = floor
+                    vy *= -self.spring
+                    if !preview && self.slowOnImpact && signal != .rebound { self.slowing = true }
                 }
                 if frame > 46 { self.slowing = false }
                 self.position = CGPoint(x: x, y: y)
@@ -140,9 +158,28 @@ struct BridgeBrowser: UIViewControllerRepresentable {
 struct BridgeControls: View {
     @Bindable var bridge: GameBridge
     let rules: [GameRule]
+    let still: Still?
+    let close: () -> Void
+    @State private var select = false
     var body: some View {
         Section("Game Bridge · Experimental") {
             Text(bridge.status)
+            DisclosureGroup("Visitor physics") {
+                LabeledContent("Gravity", value: bridge.gravity.formatted(.number.precision(.fractionLength(1))))
+                Slider(value: $bridge.gravity, in: 1...6, step: 0.2)
+                LabeledContent("Bounce", value: bridge.spring.formatted(.percent))
+                Slider(value: $bridge.spring, in: 0.1...0.9, step: 0.05)
+                if still != nil {
+                    Button("Mark a platform on the screen") { select = true }
+                }
+                if bridge.platform != nil { Button("Remove platform") { bridge.platform = nil } }
+                if bridge.visitor != nil { Button("Use the default orb") { try? FileManager.default.removeItem(at: GameBridge.visitorURL); bridge.visitor = nil } }
+                Button("Preview in my game") {
+                    close()
+                    bridge.receive(.action, preview: true)
+                }
+                Text("Select a sprite in the Museum to change the visitor. Platform coordinates stay on screen when the camera moves. No game files are sent.")
+            }
             if bridge.active {
                 Toggle("Send a pulse when I tap", isOn: $bridge.shareActions)
                 if !rules.isEmpty {
@@ -162,6 +199,15 @@ struct BridgeControls: View {
                 Button("Host nearby") { bridge.start(host: true) }
                 Button("Join nearby") { bridge.start(host: false) }
             }
-        }.sheet(isPresented: $bridge.choosingPeer) { bridge.browser }
+        }
+        .sheet(isPresented: $select) {
+            if let still {
+                TraceSelection(still: still, platform: true) { area in
+                    select = false
+                    if let area { bridge.platform = area }
+                }
+            }
+        }
+        .sheet(isPresented: $bridge.choosingPeer) { bridge.browser }
     }
 }
