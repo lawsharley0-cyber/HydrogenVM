@@ -16,9 +16,17 @@ class CoreLang;
 class CoreCollections {
 public:
     using CompareFn = std::function<int32_t(uint32_t cmp, uint32_t a, uint32_t b)>;
+    using FunctionFn = std::function<uint32_t(uint32_t fn, uint32_t arg)>;
+    using ClassTypeFn = std::function<std::optional<std::u16string>(uint32_t clsRef)>;
     static bool hasClass(std::u16string_view type);
     void setLang(CoreLang* lang) { lang_ = lang; }
     void setComparator(CompareFn fn) { compare_ = std::move(fn); }
+    void setFunctionApply(FunctionFn fn) { functionApply_ = std::move(fn); }
+    void setClassType(ClassTypeFn fn) { classType_ = std::move(fn); }
+    std::vector<uint32_t> copyElements(uint32_t id);
+    uint32_t makeList(Heap& heap, std::vector<uint32_t> items);
+    uint32_t makeSet(Heap& heap, std::vector<uint32_t> items);
+    uint32_t makeMap(Heap& heap, std::vector<std::pair<uint32_t, uint32_t>> entries);
     std::optional<Value> invoke(Heap& heap, std::u16string_view type,
                                 std::u16string_view name, std::u16string_view signature,
                                 bool isStatic, std::span<const Value> args);
@@ -65,6 +73,8 @@ private:
     std::map<uint32_t, EntryState> entries_;
     CoreLang* lang_ = nullptr;
     CompareFn compare_;
+    FunctionFn functionApply_;
+    ClassTypeFn classType_;
 };
 
 } // namespace Hydrogen::Runtime::Android::Dex

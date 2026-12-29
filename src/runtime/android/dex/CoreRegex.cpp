@@ -303,6 +303,13 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
             return ref(heap.newString(replaceRegex(heap.string(self), heap.string(patRef),
                                                    heap.string(replRef), name == u"replaceFirst")));
         }
+        if (name == u"matches" && sig == u"(Ljava/lang/String;)Z" && args.size() == 2) {
+            const uint32_t patRef = asRef(args[1]);
+            if (!patRef) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const auto re = compileHostRegex(heap.string(patRef), 0);
+            std::vector<RegexGroup> groups;
+            return word(re->matches(heap.string(self), groups) ? 1u : 0u);
+        }
         return std::nullopt;
     }
 
@@ -504,6 +511,13 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
             }
             return ref(defaultLocale_);
         }
+        if (isStatic && name == u"setDefault" && sig == u"(Ljava/util/Locale;)V" && args.size() == 1) {
+            const uint32_t loc = asRef(args[0]);
+            if (!loc) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            std::lock_guard lock(mutex_);
+            defaultLocale_ = loc;
+            return Value{ValueKind::Void};
+        }
         if (isStatic || args.empty()) return std::nullopt;
         const uint32_t self = asRef(args[0]);
         if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
@@ -536,6 +550,12 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
         if (name == u"getLanguage" && sig == u"()Ljava/lang/String;") return ref(heap.newString(data.language));
         if (name == u"getCountry" && sig == u"()Ljava/lang/String;") return ref(heap.newString(data.country));
         if (name == u"getVariant" && sig == u"()Ljava/lang/String;") return ref(heap.newString(data.variant));
+        if (name == u"clone" && sig == u"()Ljava/lang/Object;") {
+            const uint32_t copy = heap.object(u"Ljava/util/Locale;");
+            std::lock_guard lock(mutex_);
+            locales_[copy] = data;
+            return ref(copy);
+        }
         if (name == u"toString" && sig == u"()Ljava/lang/String;") {
             std::u16string out = data.language;
             if (!data.country.empty() || !data.variant.empty()) { out += u'_'; out += data.country; }

@@ -371,11 +371,32 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
     fs::create_directories(app);
     if (!lib.empty()) zip.extract("lib/", (app / "lib").string());
     zip.extract("assets/", (app / "assets").string());
+    zip.extract("res/", (app / "res").string());
+    if (!arsc.empty()) {
+        std::ofstream(app / "resources.arsc", std::ios::binary)
+            .write(reinterpret_cast<const char*>(arsc.data()), std::streamsize(arsc.size()));
+    }
+    // Extract classpath resources at the APK root (e.g. shaders/properties loaded via Class.getResourceAsStream).
+    for (const auto& e : zip.entries()) {
+        if (e.isDirectory() || e.isSymlink() || e.size == 0 || e.size > 16u << 20) continue;
+        if (e.name.rfind("lib/", 0) == 0 || e.name.rfind("assets/", 0) == 0 || e.name.rfind("res/", 0) == 0 ||
+            e.name.rfind("META-INF/", 0) == 0 || e.name == "AndroidManifest.xml" || e.name == "resources.arsc" ||
+            Runtime::Android::Dex::dexOrdinal(e.name).has_value())
+            continue;
+        const std::string ext = lowerExt(e.name);
+        if (ext == ".so" || ext == ".dll" || ext == ".dylib" || ext == ".class" || ext == ".dex") continue;
+        const fs::path dst = app / "classpath" / e.name;
+        if (dst.lexically_normal().string().rfind((app / "classpath").lexically_normal().string(), 0) != 0) continue;
+        fs::create_directories(dst.parent_path(), ec);
+        const auto bytes = zip.read(e);
+        std::ofstream(dst, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    }
     for (const auto& sp : splitPaths) {
         if (sp == baseApkPath) continue;
         ZipReader sz(sp);
         sz.extract("lib/", (app / "lib").string());
         sz.extract("assets/", (app / "assets").string());
+        sz.extract("res/", (app / "res").string());
     }
     // Extract any .obb expansion files from the outer .xapk/.apks/.apkm or from assets/ into sdcard/Android/obb/<pkg>/.
     const fs::path obbDir = staging / "Library/Caches/sdcard/Android/obb" / pkg;
@@ -399,11 +420,14 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
         }
     }
 
-    // Unity reads its data from inside the APK (Context.getPackageCodePath): keep a copy.
-    bool unity = false;
+    // Unity, Allegro, and GameMaker read data from inside the APK (Context.getPackageCodePath): keep a copy.
+    bool keepApk = false;
     for (const auto& e : zip.entries())
-        if (e.name.size() > 12 && e.name.compare(e.name.size() - 12, 12, "/libunity.so") == 0) unity = true;
-    if (unity) fs::copy_file(baseApkPath, app / "base.apk", fs::copy_options::overwrite_existing);
+        if ((e.name.size() > 12 && e.name.compare(e.name.size() - 12, 12, "/libunity.so") == 0) ||
+            (e.name.size() > 14 && e.name.compare(e.name.size() - 14, 14, "/liballegro.so") == 0) ||
+            (e.name.size() > 11 && e.name.compare(e.name.size() - 11, 11, "/libyoyo.so") == 0))
+            keepApk = true;
+    if (keepApk) fs::copy_file(baseApkPath, app / "base.apk", fs::copy_options::overwrite_existing);
     std::ofstream(app / "AndroidManifest.xml", std::ios::binary)
         .write(reinterpret_cast<const char*>(manifestBytes.data()), std::streamsize(manifestBytes.size()));
 
@@ -476,6 +500,38 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
     dexText.clear();
     if (!tempSplitsDir.empty()) fs::remove_all(tempSplitsDir, ec);
 
+    // Languages from resources.arsc configs (ISO-639-1 language + optional region).
+    std::vector<std::string> localizations;
+    if (arsc.size() >= 12) {
+        Reader r{arsc};
+        if (r.u16(0) == 0x0002) {
+            for (size_t at = r.u16(2); at + 8 <= arsc.size();) {
+                const uint32_t type = r.u16(at), size = r.u32(at + 4);
+                if (size < 8 || at + size > arsc.size()) break;
+                if (type == 0x0200) {
+                    for (size_t c = at + r.u16(at + 2); c + 36 <= at + size;) {
+                        const uint32_t ct = r.u16(c), cs = r.u32(c + 4);
+                        if (cs < 8 || c + cs > at + size) break;
+                        if (ct == 0x0201 && c + 32 <= at + size) {
+                            const char l0 = char(r.u8(c + 28)), l1 = char(r.u8(c + 29));
+                            if (l0 >= 'a' && l0 <= 'z' && l1 >= 'a' && l1 <= 'z') {
+                                std::string tag{l0, l1};
+                                const char r0 = char(r.u8(c + 30)), r1 = char(r.u8(c + 31));
+                                if (r0 >= 'A' && r0 <= 'Z' && r1 >= 'A' && r1 <= 'Z') {
+                                    tag += '-'; tag += r0; tag += r1;
+                                }
+                                if (std::find(localizations.begin(), localizations.end(), tag) == localizations.end())
+                                    localizations.push_back(std::move(tag));
+                            }
+                        }
+                        c += cs;
+                    }
+                }
+                at += size;
+            }
+        }
+    }
+
     const bool portrait = m.screenOrientation.find("ortrait") != std::string::npos;
     std::ofstream plist(app / "Info.plist");
     plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -494,8 +550,13 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
           << "\t<key>MinimumOSVersion</key><string>Android</string>\n"
           << (haveIcon ? "\t<key>CFBundleIconFile</key><string>icon.png</string>\n" : "")
           << "\t<key>UISupportedInterfaceOrientations</key><array><string>"
-          << (portrait ? "UIInterfaceOrientationPortrait" : "UIInterfaceOrientationLandscapeRight") << "</string></array>\n"
-          << "</dict>\n</plist>\n";
+          << (portrait ? "UIInterfaceOrientationPortrait" : "UIInterfaceOrientationLandscapeRight") << "</string></array>\n";
+    if (!localizations.empty()) {
+        plist << "\t<key>CFBundleLocalizations</key><array>";
+        for (const auto& lang : localizations) plist << "<string>" << xmlEscape(lang) << "</string>";
+        plist << "</array>\n";
+    }
+    plist << "</dict>\n</plist>\n";
     plist.close();
 
     // An update keeps the game's data, also where it brings some of its own.

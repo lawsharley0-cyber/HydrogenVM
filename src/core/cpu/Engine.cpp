@@ -414,7 +414,9 @@ void Engine::recordHleState(Cpu& c, uint32_t index, bool sampleRegisters) {
 
 uint32_t Engine::registerHle(std::string name, HleFn fn) {
     std::lock_guard<std::mutex> lk(mu_);
-    const uint32_t idx = hleCount_.load(std::memory_order_relaxed);
+    uint32_t idx = hleCount_.load(std::memory_order_relaxed);
+    // Reserve [0xFFFF0F00, 0xFFFF1000) (indices 960..1023) for Linux ARMv7 kuser helpers.
+    if (idx == 960) idx = 1024;
     if (idx >= kMaxHle) throw std::runtime_error("HydrogenVM: HLE table full");
     hle_[idx] = {std::move(name), std::move(fn)};
     hleCount_.store(idx + 1, std::memory_order_release);
@@ -1177,14 +1179,14 @@ Exit Engine::runToExit(Cpu& cpu) {
                 std::fprintf(stderr, "[blk] %08x lr=%08x r0=%08x r1=%08x r2=%08x r3=%08x r4=%08x r5=%08x r6=%08x\n", pc | (cpu.thumb & 1), cpu.r[14],
                              cpu.r[0], cpu.r[1], cpu.r[2], cpu.r[3], cpu.r[4], cpu.r[5], cpu.r[6]);
             const Exit e = run(cpu, 1);
-            if (e == Exit::MemFault && faultHook_ && faultHook_(cpu, e)) continue;
+            if ((e == Exit::MemFault || e == Exit::Undefined) && faultHook_ && faultHook_(cpu, e)) continue;
             if (e != Exit::Budget) return e;
         }
     }
     for (;;) {
         if (stopRequested()) { cpu.exit = Exit::Halt; return Exit::Halt; }
         const Exit e = run(cpu, kSlice);
-        if (e == Exit::MemFault && faultHook_ && faultHook_(cpu, e)) continue;
+        if ((e == Exit::MemFault || e == Exit::Undefined) && faultHook_ && faultHook_(cpu, e)) continue;
         if (e != Exit::Budget) return e;
         if (__builtin_expect(cpu.async_pending.load(std::memory_order_acquire) != 0, 0)) {
             try {

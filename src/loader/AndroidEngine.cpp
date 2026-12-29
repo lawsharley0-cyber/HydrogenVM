@@ -19,15 +19,19 @@ AndroidEngine detectAndroidEngine(const std::vector<std::string>& libs, const st
     if (in("Lorg/cocos2dx/") || any([](const std::string& n) {
             std::string l = n; for (char& c : l) c = char(std::tolower(static_cast<unsigned char>(c)));
             return l.find("cocos") != std::string::npos; }))
-        return {"Cocos2d-x", "none"};
-    if (has("libyoyo.so")) return {"GameMaker", "none"};
-    if (has("libgdx.so") || in("Lcom/badlogic/gdx/")) return {"libGDX", "none"};
+        return {"Cocos2d-x", "driver"};
+    if (has("libyoyo.so")) return {"GameMaker", "driver"};
+    if (has("libSDL3.so") || has("libSDL2.so") || has("libsdl-1.2.so") || in("Lorg/libsdl/app/SDLActivity;"))
+        return {"SDL", "driver"};
+    if (has("liballegro.so") || has("liballegro_main.so")) return {"Allegro", "driver"};
+    if (has("libgdx.so") || has("libgdx-box2d.so") || in("Lcom/badlogic/gdx/")) return {"libGDX", "driver"};
+    if (has("libarc.so") || in("Larc/backend/android/")) return {"Arc", "driver"};
     if (has("libCore.so") && in("Lcom/adobe/air/")) return {"Adobe AIR", "none"};
     if (has("libcorona.so")) return {"Corona", "none"};
-    if (any([](const std::string& n) { return n.rfind("libs3e", 0) == 0; })) return {"Marmalade", "none"};
-    if (in("Landroid/app/NativeActivity;")) return {"NativeActivity", "planned"};
-    if (libs.empty()) return {"Java only", "none"};
-    return {"Java + native", "none"};
+    if (any([](const std::string& n) { return n.rfind("libs3e", 0) == 0; })) return {"Marmalade", "driver"};
+    if (in("Landroid/app/NativeActivity;")) return {"NativeActivity", "driver"};
+    if (libs.empty()) return {"Java", "driver"};
+    return {"Java + native", "driver"};
 }
 
 } // namespace Hydrogen::Loader

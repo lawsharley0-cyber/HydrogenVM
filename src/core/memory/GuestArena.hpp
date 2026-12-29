@@ -58,6 +58,8 @@ public:
 
     // Region reserved for host-implemented (HLE) functions. Guest code reaching an
     // address in here is dispatched to C++ by address; nothing is ever decoded there.
+    // The 256-byte window [0xFFFF0F00, 0xFFFF1000) is skipped by HLE allocation so
+    // Linux ARMv7 kuser helpers ([vectors]) can live at their architectural addresses.
     static constexpr uint32_t kHleBase = 0xFFFF0000u;
     static constexpr uint32_t kHleSize = 0x00010000u;
 

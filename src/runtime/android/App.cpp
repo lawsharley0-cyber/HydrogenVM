@@ -6,6 +6,7 @@
 #include "runtime/android/Surface.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/gl/HostGL.hpp"
+#include "runtime/graphics/ArtFile.hpp"
 #include "runtime/uikit/UIKit.hpp"
 #include "loader/Apk.hpp"
 #include "loader/Zip.hpp"
@@ -1048,14 +1049,33 @@ struct SdlDriver final : Driver {
         j.callNative(x, "org/libsdl/app/SDLActivity", "nativeResume", actCls, {});
         j.callNative(x, "org/libsdl/app/SDLActivity", "nativeFocusChanged", actCls, {1});
 
-        std::string mainLib = "libmain.so";
+        std::string mainLib = "libmain.so", mainFn = "SDL_main";
         for (const auto& lib : x.proc.service<Library>().libs)
             if (lib->so.image.symbols.count("SDL_main")) { mainLib = lib->name; break; }
-        const uint32_t entry = x.proc.registerHostFunction("__hvm_sdl_main", [this, mainLib](Ctx& tx) {
+        if (mainLib == "libmain.so") {
+            for (const auto& lib : x.proc.service<Library>().libs)
+                if (lib->so.image.symbols.count("LauncherMainAndroid")) {
+                    mainLib = lib->name;
+                    mainFn = "LauncherMainAndroid";
+                    const std::string libDir = x.proc.guestPath(x.proc.service<Library>().libDir);
+                    const std::string gameDir = x.proc.guestPath(x.proc.homePath() + "/Documents");
+                    x.proc.makeFolder(x.proc.homePath() + "/Documents");
+                    x.proc.setenv("APP_LIB_PATH", libDir);
+                    x.proc.setenv("APP_MOD_LIB", libDir);
+                    x.proc.setenv("LD_LIBRARY_PATH", libDir);
+                    x.proc.setenv("GAME_PATH", gameDir);
+                    break;
+                }
+        }
+        j.method("com/ea/blast/MainActivity", "messageboxShowMessageBox", "(ILjava/lang/String;Ljava/lang/String;[I[I[Ljava/lang/String;[I)I",
+                 [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method("org/libsdl/app/SDLActivity", "messageboxShowMessageBox", "(ILjava/lang/String;Ljava/lang/String;[I[I[Ljava/lang/String;[I)I",
+                 [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        const uint32_t entry = x.proc.registerHostFunction("__hvm_sdl_main", [this, mainLib, mainFn](Ctx& tx) {
             const jobject args = j.newArray('L', 0);
             if (JObject* o = j.get(args)) o->permanent = true;
             j.callNative(tx, "org/libsdl/app/SDLActivity", "nativeRunMain", actCls,
-                         {j.newString(mainLib), j.newString("SDL_main"), args});
+                         {j.newString(mainLib), j.newString(mainFn), args});
             exited.store(true);
         });
         x.proc.startThread(entry, 0, 2u << 20, true);
@@ -1117,6 +1137,7 @@ struct Sdl12Driver final : Driver {
         for (const std::string& c : {rCls, aCls, vCls, pkg + "/MainActivity", pkg + "/Settings"}) j.quietClasses.insert(c);
         j.method(rCls, "swapBuffers", "()I", [](Jni&, Ctx& tx, jobject, const auto&) {
             tx.proc.noteShown();   // the game's own loop: frame() never comes back
+            tx.proc.perf().gameSwaps++;
             if (GlSurface* g = currentSurface()) present(tx.proc, tx.cpu, *g, surfaceFor(tx.proc));
             return JValue(tx.proc.stopping() ? 0 : 1);
         });
@@ -1292,6 +1313,9 @@ struct MarmaladeDriver final : Driver {
 struct AllegroDriver final : Driver {
     Jni& j;
     jobject act = 0, surf = 0, touchCls = 0;
+    GlSurface glSurf;
+    bool glReady = false;
+    std::atomic<bool> wantSurface{false};
     explicit AllegroDriver(Jni& jni) : j(jni) {}
     const char* name() const override { return "Allegro 5"; }
     bool ownsGl() const override { return true; }
@@ -1344,18 +1368,189 @@ struct AllegroDriver final : Driver {
         j.method(kAct, "getManufacturer", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) {
             return JValue(jni.newString("HydrogenVM"));
         });
+        j.method(kAct, "getOsVersion", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) {
+            return JValue(jni.newString("10"));
+        });
+        j.method(kAct, "getDisplaySize", "()Landroid/graphics/Rect;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
+            const Surface s = surfaceFor(tx.proc);
+            const jobject r = jni.newObject("android/graphics/Rect");
+            std::lock_guard<std::recursive_mutex> lk(jni.mu);
+            if (JObject* o = jni.get(r)) {
+                o->fields["left"] = 0; o->fields["top"] = 0;
+                o->fields["right"] = uint32_t(s.width); o->fields["bottom"] = uint32_t(s.height);
+            }
+            return JValue(r);
+        });
+        j.method(kAct, "inhibitScreenLock", "(Z)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+        j.method(kSurf, "egl_Init", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+        j.method(kSurf, "egl_initRequiredAttribs", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kSurf, "egl_setRequiredAttrib", "(II)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kSurf, "egl_chooseConfig", "(Z)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+        j.method(kSurf, "egl_getConfigAttribs", "(I[I)V", [](Jni& jni, Ctx&, jobject, const auto& a) {
+            std::lock_guard<std::recursive_mutex> lk(jni.mu);
+            if (JObject* arr = jni.get(jobject(a[1])); arr && arr->data.size() >= 4) {
+                const int32_t vals[] = {8, 8, 8, 8, 24, 8, 0, 0};
+                const size_t n = std::min(arr->data.size() / 4, std::size(vals));
+                for (size_t i = 0; i < n; ++i) std::memcpy(arr->data.data() + i * 4, &vals[i], 4);
+            }
+            return JValue(0);
+        });
+        auto createCtxFn = [this](Jni&, Ctx& tx, jobject, const auto&) {
+            if (!glReady && HostGL::enabled(tx.proc)) {
+                const Surface s = surfaceFor(tx.proc);
+                createContext(tx.proc, glSurf, 2);
+                HostGL::contextMakeCurrent(tx.proc, glSurf.context);
+                attachDrawable(tx.proc, tx.cpu, glSurf, s.width, s.height);
+                setCurrentSurface(&glSurf);
+                glReady = true;
+            }
+            return JValue(1);
+        };
+        j.method(kSurf, "egl_createContext", "(IZ)I", createCtxFn);
+        j.method(kSurf, "egl_createContext", "(IZIIZZ)I", createCtxFn);
+        j.method(kSurf, "egl_createSurface", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+        j.method(kSurf, "egl_makeCurrent", "()V", [this](Jni&, Ctx& tx, jobject, const auto&) {
+            if (glReady) HostGL::contextMakeCurrent(tx.proc, glSurf.context);
+            return JValue(0);
+        });
+        j.method(kSurf, "egl_clearCurrent", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kSurf, "egl_SwapBuffers", "()V", [this](Jni&, Ctx& tx, jobject, const auto&) {
+            if (glReady) {
+                tx.proc.noteShown();
+                tx.proc.perf().gameSwaps++;
+                present(tx.proc, tx.cpu, glSurf, surfaceFor(tx.proc));
+            }
+            return JValue(0);
+        });
+        j.method(kSurf, "egl_destroySurface", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kSurf, "egl_destroyContext", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        // ImageLoader + android.graphics.Bitmap for Allegro image decoding
+        const std::string kIL = "org/liballeg/android/ImageLoader";
+        const std::string kBmp = "android/graphics/Bitmap";
+        j.superclasses[kIL] = "java/lang/Object";
+        j.superclasses[kBmp] = "java/lang/Object";
+        auto bmpOf = [](Jni& jni, jobject self) -> Graphics::ImagePtr {
+            std::lock_guard<std::recursive_mutex> lk(jni.mu);
+            JObject* o = jni.get(self);
+            if (!o) return nullptr;
+            auto* img = std::any_cast<Graphics::ImagePtr>(&o->host);
+            return img ? *img : nullptr;
+        };
+        const std::string kAIS = "org/liballeg/android/AllegroInputStream";
+        j.superclasses[kAIS] = "java/io/InputStream";
+        j.method(kAIS, "<init>", "(J)V", [](Jni& jni, Ctx&, jobject self, const auto& a) {
+            std::lock_guard<std::recursive_mutex> lk(jni.mu);
+            if (JObject* o = jni.get(self)) o->fields["handle"] = a[0];
+            return JValue(0);
+        });
+        j.method(kIL, "decodeBitmapStream", "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;", [](Jni& jni, Ctx& tx, jobject, const auto& a) {
+            const jobject is = jobject(a[0]);
+            if (!is) return JValue(0);
+            std::string isCls;
+            uint64_t handle = 0;
+            {
+                std::lock_guard<std::recursive_mutex> lk(jni.mu);
+                if (JObject* o = jni.get(is)) { isCls = o->cls; handle = o->fields["handle"]; }
+            }
+            const bool isAllegro = isCls == "org/liballeg/android/AllegroInputStream";
+            const uint32_t readMid = jni.methodId("java/io/InputStream", "read", "([BII)I", false);
+            const jobject chunk = jni.newArray('B', 16384);
+            std::vector<uint8_t> bytes;
+            for (int iter = 0; iter < 4096; ++iter) {
+                int32_t n = -1;
+                if (isAllegro) {
+                    JValue rv = 0;
+                    if (jni.callNative(tx, "org/liballeg/android/AllegroInputStream", "nativeRead", is,
+                                       {uint32_t(handle), uint32_t(handle >> 32), chunk, 0, 16384}, &rv))
+                        n = int32_t(rv);
+                } else {
+                    n = int32_t(jni.invoke(tx, readMid, is, {chunk, 0, 16384}));
+                }
+                if (n <= 0) break;
+                std::lock_guard<std::recursive_mutex> lk(jni.mu);
+                if (JObject* arr = jni.get(chunk)) {
+                    const size_t take = std::min<size_t>(size_t(n), arr->data.size());
+                    bytes.insert(bytes.end(), arr->data.begin(), arr->data.begin() + std::ptrdiff_t(take));
+                }
+            }
+            jni.remove(chunk);
+            auto img = Graphics::decodeArt(bytes.data(), bytes.size());
+            if (!img) return JValue(0);
+            const jobject bmp = jni.newObject("android/graphics/Bitmap");
+            std::lock_guard<std::recursive_mutex> lk(jni.mu);
+            if (JObject* o = jni.get(bmp)) o->host = img;
+            return JValue(bmp);
+        });
+        j.method(kIL, "getBitmapFormat", "(Landroid/graphics/Bitmap;)I", [](Jni&, Ctx&, jobject, const auto&) {
+            return JValue(27);   // ALLEGRO_PIXEL_FORMAT_ABGR_8888_LE (RGBA byte order)
+        });
+        j.method(kBmp, "getWidth", "()I", [bmpOf](Jni& jni, Ctx&, jobject self, const auto&) {
+            auto img = bmpOf(jni, self);
+            return JValue(img ? uint32_t(img->width) : 0u);
+        });
+        j.method(kBmp, "getHeight", "()I", [bmpOf](Jni& jni, Ctx&, jobject self, const auto&) {
+            auto img = bmpOf(jni, self);
+            return JValue(img ? uint32_t(img->height) : 0u);
+        });
+        j.method(kBmp, "getRowBytes", "()I", [bmpOf](Jni& jni, Ctx&, jobject self, const auto&) {
+            auto img = bmpOf(jni, self);
+            return JValue(img ? uint32_t(img->width * 4) : 0u);
+        });
+        j.method(kBmp, "copyPixelsToBuffer", "(Ljava/nio/Buffer;)V", [bmpOf](Jni& jni, Ctx& tx, jobject self, const auto& a) {
+            auto img = bmpOf(jni, self);
+            if (!img) return JValue(0);
+            uint32_t addr = 0, cap = 0;
+            {
+                std::lock_guard<std::recursive_mutex> lk(jni.mu);
+                if (JObject* b = jni.get(jobject(a[0]))) {
+                    addr = uint32_t(b->fields["hvm.addr"]);
+                    cap = uint32_t(b->fields["hvm.cap"]);
+                }
+            }
+            if (addr && cap) {
+                const size_t n = std::min<size_t>(img->rgba.size(), cap);
+                tx.mem.copyIn(addr, img->rgba.data(), n);
+            }
+            return JValue(0);
+        });
+        j.method(kBmp, "recycle", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method(kAct, "showMessageBox", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)I", [](Jni&, Ctx&, jobject, const auto&) {
             return JValue(1);
         });
+        j.method(kAct, "mkdir", "(Ljava/lang/String;)Z", [](Jni& jni, Ctx& tx, jobject, const auto& a) {
+            const std::string p = tx.proc.hostPath(jni.string(jobject(a[0])));
+            std::error_code ec;
+            fs::create_directories(p, ec);
+            return JValue(fs::is_directory(p, ec) ? 1 : 0);
+        });
+        j.method(kAct, "postFinish", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kAct, "getNativeDialogAddon", "()Lorg/liballeg/android/AllegroDialog;", [](Jni& jni, Ctx&, jobject, const auto&) {
+            return JValue(jni.newObject("org/liballeg/android/AllegroDialog"));
+        });
+        j.method("org/liballeg/android/AllegroDialog", "showMessageBox", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)I",
+                 [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
         j.method(kAct, "postRunnable", "(Ljava/lang/Runnable;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        auto createSurfaceFn = [this](Jni&, Ctx&, jobject, const auto&) {
+            // Must run asynchronously on the UI thread (frame()): the game thread holds Allegro's
+            // display mutex while waiting on a condvar for AllegroSurface.nativeOnCreate.
+            wantSurface.store(true, std::memory_order_release);
+            return JValue(0);
+        };
+        j.method(kAct, "postCreateSurface", "()V", createSurfaceFn);
+        j.method(kAct, "createSurface", "()V", createSurfaceFn);
+        j.method(kAct, "postDestroySurface", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.callNative(x, kAct, "nativeOnCreate", act, {});
     }
-    void surfaceReady(Ctx& x, const Surface& s) override {
-        j.callNative(x, "org/liballeg/android/AllegroSurface", "nativeOnCreate", surf, {});
-        j.callNative(x, "org/liballeg/android/AllegroSurface", "nativeOnChange", surf, {1u, uint32_t(s.width), uint32_t(s.height)});
+    void surfaceReady(Ctx& x, const Surface&) override {
         j.callNative(x, "org/liballeg/android/AllegroActivity", "nativeOnResume", act, {});
     }
-    void frame(Ctx&) override {}
+    void frame(Ctx& x) override {
+        if (wantSurface.exchange(false, std::memory_order_acq_rel)) {
+            const Surface s = surfaceFor(x.proc);
+            j.callNative(x, "org/liballeg/android/AllegroSurface", "nativeOnCreate", surf, {});
+            j.callNative(x, "org/liballeg/android/AllegroSurface", "nativeOnChange", surf, {1u, uint32_t(s.width), uint32_t(s.height)});
+        }
+    }
     void touch(Ctx& x, TouchPhase ph, float px, float py, uint32_t id, uint32_t) override {
         const uint32_t action = ph == TouchPhase::Began ? 0 : ph == TouchPhase::Moved ? 2 : ph == TouchPhase::Cancelled ? 3 : 1;
         j.callNative(x, "org/liballeg/android/TouchListener", "nativeOnTouch", touchCls,
@@ -1440,6 +1635,87 @@ struct Cocos2dxDriver final : Driver {
     void resume(Ctx& x) override { j.callNative(x, "org/cocos2dx/lib/Cocos2dxRenderer", "nativeOnResume", renderer, {}); }
 };
 
+// Xash3D FWGS (in.celest.xash3d.XashActivity, libxash.so).
+struct Xash3dDriver final : Driver {
+    Jni& j;
+    jobject actCls = 0;
+    GlSurface glSurf;
+    bool glReady = false;
+    std::atomic<bool> exited{false};
+    explicit Xash3dDriver(Jni& jni) : j(jni) {}
+    const char* name() const override { return "Xash3D"; }
+    bool ownsGl() const override { return true; }
+    static bool matches(const Library& l) {
+        return l.find("Java_in_celest_xash3d_XashActivity_nativeInit").has_value();
+    }
+    void create(Ctx& x) override {
+        const std::string kAct = "in/celest/xash3d/XashActivity";
+        j.quietClasses.insert(kAct);
+        actCls = j.classFor(kAct);
+        const std::string base = x.proc.homePath() + "/Documents/xash";
+        x.proc.makeFolder(base + "/valve");
+        linkExternalFiles(x.proc, fs::path(base) / "valve");
+        j.method(kAct, "createGLContext", "(II)Z", [this](Jni&, Ctx& tx, jobject, const auto&) {
+            if (!glReady && HostGL::enabled(tx.proc)) {
+                const Surface s = surfaceFor(tx.proc);
+                createContext(tx.proc, glSurf, 1);
+                HostGL::contextMakeCurrent(tx.proc, glSurf.context);
+                attachDrawable(tx.proc, tx.cpu, glSurf, s.width, s.height);
+                setCurrentSurface(&glSurf);
+                glReady = true;
+            }
+            return JValue(1);
+        });
+        j.method(kAct, "createGLContext", "()Z", [this](Jni&, Ctx& tx, jobject, const auto&) {
+            if (!glReady && HostGL::enabled(tx.proc)) {
+                const Surface s = surfaceFor(tx.proc);
+                createContext(tx.proc, glSurf, 1);
+                HostGL::contextMakeCurrent(tx.proc, glSurf.context);
+                attachDrawable(tx.proc, tx.cpu, glSurf, s.width, s.height);
+                setCurrentSurface(&glSurf);
+                glReady = true;
+            }
+            return JValue(1);
+        });
+        j.method(kAct, "swapBuffers", "()V", [this](Jni&, Ctx& tx, jobject, const auto&) {
+            if (glReady) {
+                tx.proc.noteShown();
+                tx.proc.perf().gameSwaps++;
+                present(tx.proc, tx.cpu, glSurf, surfaceFor(tx.proc));
+            }
+            return JValue(0);
+        });
+        j.method(kAct, "showKeyboard", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kAct, "vibrate", "(S)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kAct, "messageBox", "(Ljava/lang/String;Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kAct, "getAndroidID", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) { return JValue(jni.newString("00000000")); });
+        j.method(kAct, "getCallingPackage", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) { return JValue(jni.newString("in.celest.xash3d.hl")); });
+        const std::string guestBase = x.proc.guestPath(base);
+        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_BASEDIR"), j.newString(guestBase), 1});
+        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_EXTRAS_PAK1"), j.newString(x.proc.guestPath(assetsDir(x.proc) + "/extras.pak")), 1});
+    }
+    void surfaceReady(Ctx& x, const Surface& s) override {
+        const std::string kAct = "in/celest/xash3d/XashActivity";
+        j.callNative(x, kAct, "onNativeResize", actCls, {uint32_t(s.width), uint32_t(s.height)});
+        const uint32_t entry = x.proc.registerHostFunction("__hvm_xash_main", [this, kAct](Ctx& tx) {
+            const jobject args = j.newArray('L', 1);
+            if (JObject* o = j.get(args)) { o->permanent = true; o->refs[0] = j.newString("xash3d"); }
+            j.callNative(tx, kAct, "nativeInit", actCls, {args});
+            exited.store(true);
+        });
+        x.proc.startThread(entry, 0, 2u << 20, true);
+    }
+    void frame(Ctx&) override {}
+    void touch(Ctx& x, TouchPhase ph, float px, float py, uint32_t id, uint32_t) override {
+        const uint32_t action = ph == TouchPhase::Began ? 0 : ph == TouchPhase::Moved ? 2 : 1;
+        j.callNative(x, "in/celest/xash3d/XashActivity", "nativeTouch", actCls,
+                     {id, action, uint32_t(jfloat(px)), uint32_t(jfloat(py))});
+    }
+    void pause(Ctx& x) override { j.callNative(x, "in/celest/xash3d/XashActivity", "nativeOnPause", actCls, {}); }
+    void resume(Ctx& x) override { j.callNative(x, "in/celest/xash3d/XashActivity", "nativeOnResume", actCls, {}); }
+    bool wantsExit(Ctx&) override { return exited.load(); }
+};
+
 // GameMaker (com.yoyogames.runner.RunnerJNILib).
 struct GameMakerDriver final : Driver {
     Jni& j;
@@ -1521,12 +1797,7 @@ struct DexActivityDriver final : Driver {
     void checkPendingException(Ctx& x, const char* where) {
         const auto thrown = std::exchange(Dex::pendingException(x.proc), 0u);
         if (!thrown) return;
-        std::string cls = "unknown Java exception";
-        {
-            std::lock_guard lock(j.mu);
-            if (const auto* o = j.get(thrown)) cls = o->cls;
-        }
-        throw std::runtime_error(std::string("DEX ") + where + " raised " + cls);
+        throw std::runtime_error(std::string("DEX ") + where + " raised " + Dex::describeException(j, x.proc, thrown));
     }
 
     void create(Ctx& x) override {
@@ -1630,18 +1901,16 @@ std::unique_ptr<Driver> driverFor(Process& p, Jni& j) {
     if (MarmaladeDriver::matches(lib)) return std::make_unique<MarmaladeDriver>(j);
     if (AllegroDriver::matches(lib)) return std::make_unique<AllegroDriver>(j);
     if (HyperRogueDriver::matches(lib)) return std::make_unique<HyperRogueDriver>(j);
+    if (Xash3dDriver::matches(lib)) return std::make_unique<Xash3dDriver>(j);
     if (Cocos2dxDriver::matches(lib)) return std::make_unique<Cocos2dxDriver>(j);
     if (GameMakerDriver::matches(lib)) return std::make_unique<GameMakerDriver>(j);
     if (NativeActivityDriver::matches(lib)) return std::make_unique<NativeActivityDriver>(j);
-    const bool libgdx = std::any_of(lib.libs.begin(), lib.libs.end(), [](const auto& library) {
-        return library->name == "libgdx.so";
-    });
-    const bool pureDex = lib.libs.empty();
-    if (!libgdx && !pureDex) return nullptr;
     const auto* info = p.infoPlist();
     const auto* key = info ? info->get("HydrogenVMAndroidLauncherActivity") : nullptr;
     if (!key || key->type != Plist::Value::Type::String || key->s.empty())
-        throw std::runtime_error("DEX APK has no imported launcher activity; re-import the matching APK");
+        return nullptr;
+    if (!fs::is_regular_file(fs::path(p.config().bundlePath) / "classes.dex"))
+        return nullptr;
     std::string launcher = key->s;
     std::replace(launcher.begin(), launcher.end(), '.', '/');
     j.interpretsDex.store(true, std::memory_order_relaxed);

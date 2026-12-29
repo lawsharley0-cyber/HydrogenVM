@@ -289,6 +289,20 @@ int main(int argc, char** argv) {
         } catch (const std::exception& e) { links = false; std::printf("  exception: %s\n", e.what()); }
         verdict(ok, "android_update_with_data_keeps_the_save");
         verdict(links, "update_follows_links_only_to_the_games_data");
+        // APK import also extracts res/ so Game Museum and Android resources can access drawables and raw audio.
+        {
+            ZipBuilder resApk;
+            resApk.add("AndroidManifest.xml", std::string(8, '\0'));
+            resApk.add("assets/a.txt", "asset");
+            resApk.add("res/drawable/hero.png", "pngdata");
+            resApk.add("res/raw/bgm.ogg", "oggdata");
+            const std::string p = save(resApk, root / "com.res.test.apk");
+            Hydrogen::Loader::importApk(p, appsRoot.string());
+            const auto resHave = files(appsRoot / "com.res.test");
+            verdict(resHave.count("com.res.test.app/res/drawable/hero.png") == 1 &&
+                    resHave.count("com.res.test.app/res/raw/bgm.ogg") == 1,
+                    "android_import_extracts_res_for_museum");
+        }
         fs::remove_all(appsRoot, ec);
     }
     {

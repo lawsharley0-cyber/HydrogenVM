@@ -36,12 +36,20 @@ public:
         uint32_t flags = 0;
         bool defined = false;
     };
+    struct FieldInfo {
+        std::u16string name;
+        std::u16string type;
+        uint32_t flags = 0;
+    };
     uint32_t classMirror(std::u16string_view type);
     std::optional<std::u16string> classMirrorType(uint32_t reference) const;
     ClassInfo classInfo(std::u16string_view type);
+    std::vector<FieldInfo> declaredFields(std::u16string_view type);
     bool isAssignable(std::u16string_view from, std::u16string_view to);
     Execution instantiate(std::u16string_view type, std::u16string_view ctorSig,
                           std::span<const Value> ctorArgs);
+    Execution readField(std::u16string_view type, std::u16string_view name, uint32_t receiver);
+    Execution writeField(std::u16string_view type, std::u16string_view name, uint32_t receiver, Value value);
     Heap& heap();
     // Every number that the game's own classes and arrays keep: the object (0: the class itself), its name there, its type
     // (B C S I J F D) and its value. Nothing else of the machine may be used in between.

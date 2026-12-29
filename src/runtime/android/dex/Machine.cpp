@@ -211,7 +211,24 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         }
         if (!method.method.codeOffset) throw JavaException{u"Ljava/lang/AbstractMethodError;"};
         const auto result = executeLinked(arena, this, *method.owner->file, method.method, args, budget);
-        if (const auto* exception = std::get_if<JavaException>(&result)) throw *exception;
+        if (const auto* exception = std::get_if<JavaException>(&result)) {
+            static const bool traceExc = std::getenv("HVM_DEX_TRACE_EXC") != nullptr;
+            if (traceExc) {
+                auto asc = [](std::u16string_view s) {
+                    std::string o; o.reserve(s.size());
+                    for (char16_t c : s) o.push_back(c < 128 ? char(c) : '?');
+                    return o;
+                };
+                const auto& file = *method.owner->file;
+                const auto id = file.method(method.method.index);
+                std::fprintf(stderr, "[dex-exc] %s in %s.%s%s\n",
+                             asc(exception->type).c_str(),
+                             asc(method.owner->name).c_str(),
+                             asc(file.string(id.name)).c_str(),
+                             asc(file.signature(id.proto)).c_str());
+            }
+            throw *exception;
+        }
         return std::get<Value>(result);
     }
 
@@ -292,8 +309,11 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         if (write) {
             *write = narrowed(key.second, *write);
             if (write->kind == ValueKind::Reference && write->bits &&
-                !arena.assignable(arena.typeOf(uint32_t(write->bits)), key.second))
-                throw FormatError("instance field value has unrelated type");
+                !arena.assignable(arena.typeOf(uint32_t(write->bits)), key.second)) {
+                auto u8 = [](std::u16string_view s) { return std::string(s.begin(), s.end()); };
+                throw FormatError("instance field value has unrelated type: " + u8(arena.typeOf(uint32_t(write->bits))) +
+                                  " -> " + u8(key.second) + " on " + u8(name) + "." + u8(key.first));
+            }
         }
         std::lock_guard lock(dataMutex);
         if (!receiver) {
@@ -576,6 +596,16 @@ Machine::ClassInfo Machine::classInfo(std::u16string_view type) {
     return {std::u16string(type), type == u"Ljava/lang/Object;" ? std::u16string{} : std::u16string(u"Ljava/lang/Object;"), 0x1, false};
 }
 
+std::vector<Machine::FieldInfo> Machine::declaredFields(std::u16string_view type) {
+    std::vector<FieldInfo> out;
+    if (auto* cls = state_->link(type)) {
+        for (const auto& [sym, bf] : cls->fields) {
+            out.push_back({sym.first, sym.second, bf.isStatic ? 0x9u : 0x1u});
+        }
+    }
+    return out;
+}
+
 bool Machine::isAssignable(std::u16string_view from, std::u16string_view to) {
     return state_->arena.assignable(from, to);
 }
@@ -596,6 +626,54 @@ Execution Machine::instantiate(std::u16string_view type, std::u16string_view cto
         args.insert(args.end(), ctorArgs.begin(), ctorArgs.end());
         state_->run(it->second, args, budget);
         return Value{ValueKind::Reference, obj};
+    } catch (const JavaException& exception) { return exception; }
+}
+
+Execution Machine::readField(std::u16string_view type, std::u16string_view name, uint32_t receiver) {
+    Budget budget{50'000'000};
+    try {
+        auto* cls = state_->link(type);
+        if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+        for (auto* cur = cls; cur; cur = cur->super) {
+            for (const auto& [sym, bf] : cur->fields) {
+                if (sym.first != name) continue;
+                if (bf.isStatic) {
+                    state_->initialize(*cur, budget);
+                    std::lock_guard data(state_->dataMutex);
+                    return bf.initial;
+                }
+                if (!receiver) throw JavaException{u"Ljava/lang/NullPointerException;"};
+                std::lock_guard data(state_->dataMutex);
+                if (const auto it = state_->instanceFields.find({receiver, &bf}); it != state_->instanceFields.end())
+                    return it->second;
+                return bf.initial;
+            }
+        }
+        throw JavaException{u"Ljava/lang/NoSuchFieldError;"};
+    } catch (const JavaException& exception) { return exception; }
+}
+
+Execution Machine::writeField(std::u16string_view type, std::u16string_view name, uint32_t receiver, Value value) {
+    Budget budget{50'000'000};
+    try {
+        auto* cls = state_->link(type);
+        if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+        for (auto* cur = cls; cur; cur = cur->super) {
+            for (auto& [sym, bf] : cur->fields) {
+                if (sym.first != name) continue;
+                if (bf.isStatic) {
+                    state_->initialize(*cur, budget);
+                    std::lock_guard data(state_->dataMutex);
+                    bf.initial = value;
+                    return Value{ValueKind::Void};
+                }
+                if (!receiver) throw JavaException{u"Ljava/lang/NullPointerException;"};
+                std::lock_guard data(state_->dataMutex);
+                state_->instanceFields[{receiver, &bf}] = value;
+                return Value{ValueKind::Void};
+            }
+        }
+        throw JavaException{u"Ljava/lang/NoSuchFieldError;"};
     } catch (const JavaException& exception) { return exception; }
 }
 

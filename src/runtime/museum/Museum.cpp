@@ -197,6 +197,31 @@ bool archive(const std::string& path, std::span<const uint8_t> d, const std::str
     } catch (const Loader::ZipError&) { return false; }
 }
 
+// Quake / Half-Life / Xash3D PACK archive: 12-byte header + 64-byte directory entries, all stored uncompressed.
+bool quakePak(std::span<const uint8_t> d, const std::string& file, Look& look) {
+    if (d.size() < 12 || le32(d.data()) != 0x4B434150) return false;
+    const uint64_t dirOff = le32(d.data() + 4), dirSize = le32(d.data() + 8);
+    if (dirOff > d.size() || dirSize > d.size() - dirOff || dirSize % 64 != 0) return false;
+    const size_t count = size_t(dirSize / 64);
+    Steps steps = Steps::of(d.size());
+    for (size_t i = 0; i < count && look.found.size() < kMost && !steps.isOver(); ++i) {
+        const uint8_t* ent = d.data() + size_t(dirOff) + i * 64;
+        const uint64_t off = le32(ent + 56), sz = le32(ent + 60);
+        if (!sz || off > d.size() || sz > d.size() - off || sz > kMostUnpacked) continue;
+        size_t nlen = 0;
+        while (nlen < 56 && ent[nlen]) ++nlen;
+        const std::string name(reinterpret_cast<const char*>(ent), nlen);
+        const auto m = measure(d.subspan(size_t(off), size_t(sz)), steps);
+        if (!m || !isWorth(*m)) continue;
+        Found one = foundOf(*m, file);
+        one.bytes = sz;
+        one.name = name;
+        one.piece = Piece{Wrap::None, Piece::How::File, 0, 0, 0, 0, off, sz}.text();
+        look.found.push_back(std::move(one));
+    }
+    return true;
+}
+
 // Programs, films and fonts: nothing in them is for the museum, and nobody changes them there.
 bool isOther(std::span<const uint8_t> d) {
     const uint32_t word = le32(d.data());
@@ -211,6 +236,7 @@ void lookInto(const std::string& path, const std::string& file, bool hasRoom, Lo
     const auto d = in->all();
     if (isOther(d)) return;
     if (le32(d.data()) == 0x04034B50 && archive(path, d, file, look)) return;
+    if (le32(d.data()) == 0x4B434150 && quakePak(d, file, look)) return;
     if (kindOf(file) == "sc") {
         supercell(path, file, hasRoom, look);
         return;

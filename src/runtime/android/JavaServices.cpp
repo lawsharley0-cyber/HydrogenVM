@@ -400,8 +400,13 @@ void registerJavaServices(Jni& j) {
         j.method(ctx, "getWindowManager", "()Landroid/view/WindowManager;", [](Jni& j, Ctx&, jobject, const auto&) {
             return JValue(singleton(j, "android/view/WindowManager"));
         });
-        j.method(ctx, "getWindow", "()Landroid/view/Window;", [](Jni& j, Ctx&, jobject, const auto&) {
-            return JValue(singleton(j, "android/view/Window"));
+        j.method(ctx, "getWindow", "()Landroid/view/Window;", [](Jni& j, Ctx&, jobject self, const auto&) {
+            const jobject win = singleton(j, "android/view/Window");
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(win)) {
+                if (!o->fields["hvm.callback"] && self) o->fields["hvm.callback"] = self;
+            }
+            return JValue(win);
         });
         j.method(ctx, "getRequestedOrientation", "()I", [surf](Jni&, Ctx&, jobject, const auto&) {
             return JValue(surf.portrait ? 1 : 0);
@@ -468,6 +473,17 @@ void registerJavaServices(Jni& j) {
     j.method(kSp, "contains", "(Ljava/lang/String;)Z", [](Jni& j, Ctx&, jobject self, const auto& a) {
         auto pr = prefsOf(j, self);
         return JValue(pr && pr->values.count(str(j, a[0])) ? 1 : 0);
+    });
+    j.method(kSp, "getAll", "()Ljava/util/Map;", [](Jni& j, Ctx& x, jobject self, const auto&) {
+        const jobject m = j.newObject("java/util/HashMap");
+        std::vector<std::pair<std::string, std::string>> items;
+        if (auto pr = prefsOf(j, self)) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            for (const auto& [k, tv] : pr->values) items.emplace_back(k, tv.second);
+        }
+        const uint32_t putMid = j.methodId("java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
+        for (const auto& [k, v] : items) j.invoke(x, putMid, m, {j.newString(k), j.newString(v)});
+        return JValue(m);
     });
     j.method(kSp, "edit", "()Landroid/content/SharedPreferences$Editor;", [kEd](Jni& j, Ctx&, jobject self, const auto&) {
         auto pr = prefsOf(j, self);
@@ -679,18 +695,30 @@ void registerJavaServices(Jni& j) {
 
     // PackageManager: the game's own package, version 1.0; nothing else installed.
     const std::string kPm = "android/content/pm/PackageManager";
+    const std::string kSig = "android/content/pm/Signature";
+    j.superclasses[kSig] = "java/lang/Object";
+    j.method(kSig, "toByteArray", "()[B", [](Jni& j, Ctx&, jobject, const auto&) {
+        return JValue(j.newArray('B', 4));
+    });
+    j.method(kSig, "toCharsString", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) {
+        return JValue(j.newString("00000000"));
+    });
     j.method(kPm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", [&p](Jni& j, Ctx&, jobject, const auto& a) {
         if (str(j, a[0]) != packageName(p)) return JValue(0);
         const jobject pi = j.newObject("android/content/pm/PackageInfo");
         const jobject name = j.newString(packageName(p));
         const jobject ver = j.newString(p.infoPlist() ? p.infoPlist()->getString("CFBundleShortVersionString", "1.0") : std::string("1.0"));
+        const jobject sig = j.newObject("android/content/pm/Signature");
+        const jobject sigs = j.newArray('L', 1);
         std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* s = j.get(sigs)) { s->cls = "[Landroid/content/pm/Signature;"; s->refs[0] = sig; }
         if (JObject* o = j.get(pi)) {
             o->fields["packageName"] = name;
             o->fields["versionName"] = ver;
             o->fields["versionCode"] = 1;
             o->fields["firstInstallTime"] = 0;
             o->fields["lastUpdateTime"] = 0;
+            o->fields["signatures"] = sigs;
         }
         return JValue(pi);
     });
@@ -706,6 +734,7 @@ void registerJavaServices(Jni& j) {
             o->fields["nativeLibraryDir"] = lib;
             o->fields["dataDir"] = data;
             o->fields["targetSdkVersion"] = 19;
+            o->fields["flags"] = 0;
         }
         return JValue(ai);
     });

@@ -396,9 +396,11 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/io/FileOutputStream;", u"Ljava/io/OutputStream;"},
         {u"Ljava/io/ByteArrayInputStream;", u"Ljava/io/InputStream;"},
         {u"Ljava/io/BufferedInputStream;", u"Ljava/io/InputStream;"},
-        {u"Ljava/io/DataInputStream;", u"Ljava/io/InputStream;"},
+        {u"Ljava/io/DataInputStream;", u"Ljava/io/FilterInputStream;"},
+        {u"Ljava/io/FilterInputStream;", u"Ljava/io/InputStream;"},
         {u"Ljava/io/ByteArrayOutputStream;", u"Ljava/io/OutputStream;"},
-        {u"Ljava/io/DataOutputStream;", u"Ljava/io/OutputStream;"},
+        {u"Ljava/io/DataOutputStream;", u"Ljava/io/FilterOutputStream;"},
+        {u"Ljava/io/FilterOutputStream;", u"Ljava/io/OutputStream;"},
         {u"Ljava/io/PrintStream;", u"Ljava/io/OutputStream;"},
         {u"Ljava/io/BufferedReader;", u"Ljava/io/Reader;"},
         {u"Ljava/io/InputStreamReader;", u"Ljava/io/Reader;"},
@@ -414,43 +416,106 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/util/concurrent/ThreadPoolExecutor;", u"Ljava/util/concurrent/AbstractExecutorService;"},
         {u"Ljava/util/concurrent/AbstractExecutorService;", u"Ljava/util/concurrent/ExecutorService;"},
         {u"Ljava/util/concurrent/ExecutorService;", u"Ljava/util/concurrent/Executor;"},
+        {u"Ljava/util/concurrent/FutureTask;", u"Ljava/util/concurrent/Future;"},
         {u"Ljava/util/concurrent/LinkedBlockingQueue;", u"Ljava/util/concurrent/BlockingQueue;"},
         {u"Ljava/util/concurrent/SynchronousQueue;", u"Ljava/util/concurrent/BlockingQueue;"},
         {u"Ljava/security/SecureRandom;", u"Ljava/util/Random;"},
+        {u"Ljava/util/concurrent/ThreadLocalRandom;", u"Ljava/util/Random;"},
+        {u"Landroid/os/Parcelable$ClassLoaderCreator;", u"Landroid/os/Parcelable$Creator;"},
         {u"Landroid/os/HandlerThread;", u"Ljava/lang/Thread;"},
         {u"Ljava/text/DecimalFormat;", u"Ljava/text/NumberFormat;"},
         {u"Ljava/text/NumberFormat;", u"Ljava/text/Format;"},
         {u"Ljava/text/SimpleDateFormat;", u"Ljava/text/DateFormat;"},
         {u"Ljava/text/DateFormat;", u"Ljava/text/Format;"},
         {u"Ljava/text/MessageFormat;", u"Ljava/text/Format;"},
+        {u"Ljava/text/StringCharacterIterator;", u"Ljava/text/CharacterIterator;"},
         {u"Ljava/net/HttpURLConnection;", u"Ljava/net/URLConnection;"},
         {u"Ljava/util/concurrent/CancellationException;", u"Ljava/lang/IllegalStateException;"},
         {u"Ljava/util/concurrent/ExecutionException;", u"Ljava/lang/Exception;"},
         {u"Ljava/util/concurrent/TimeoutException;", u"Ljava/lang/Exception;"},
         {u"Ljava/lang/reflect/InvocationTargetException;", u"Ljava/lang/ReflectiveOperationException;"},
+        {u"Ljava/lang/Class;", u"Ljava/lang/reflect/Type;"},
+        {u"Ljava/lang/String$CaseInsensitiveComparator;", u"Ljava/util/Comparator;"},
+        {u"Ljava/util/ServiceLoader;", u"Ljava/lang/Iterable;"},
+        {u"Ljava/util/concurrent/locks/ReentrantLock;", u"Ljava/util/concurrent/locks/Lock;"},
         {u"Ljava/lang/ReflectiveOperationException;", u"Ljava/lang/Exception;"},
         {u"Ljava/io/IOException;", u"Ljava/lang/Exception;"},
         {u"Ljava/io/FileNotFoundException;", u"Ljava/io/IOException;"},
         {u"Ljava/util/NoSuchElementException;", u"Ljava/lang/RuntimeException;"},
         {u"Ljava/util/ConcurrentModificationException;", u"Ljava/lang/RuntimeException;"},
         {u"Ljava/util/MissingResourceException;", u"Ljava/lang/RuntimeException;"},
+        {u"Ljava/lang/AssertionError;", u"Ljava/lang/Error;"},
+        {u"Ljava/lang/OutOfMemoryError;", u"Ljava/lang/Error;"},
+        {u"Ljava/lang/StackOverflowError;", u"Ljava/lang/Error;"},
+        {u"Ljava/lang/UnsatisfiedLinkError;", u"Ljava/lang/LinkageError;"},
+        {u"Ljava/lang/ExceptionInInitializerError;", u"Ljava/lang/LinkageError;"},
+        {u"Ljava/lang/LinkageError;", u"Ljava/lang/Error;"},
         {u"Ljava/util/LinkedHashMap;", u"Ljava/util/HashMap;"},
         {u"Ljava/util/HashMap;", u"Ljava/util/AbstractMap;"},
         {u"Ljava/util/TreeMap;", u"Ljava/util/AbstractMap;"},
         {u"Ljava/util/WeakHashMap;", u"Ljava/util/AbstractMap;"},
+        {u"Ljava/util/concurrent/ConcurrentHashMap;", u"Ljava/util/concurrent/ConcurrentMap;"},
+        {u"Ljava/util/concurrent/ConcurrentMap;", u"Ljava/util/Map;"},
+        {u"Ljava/util/Hashtable;", u"Ljava/util/Map;"},
         {u"Ljava/util/AbstractMap;", u"Ljava/util/Map;"},
         {u"Ljava/util/LinkedHashSet;", u"Ljava/util/HashSet;"},
-        {u"Ljava/util/HashSet;", u"Ljava/util/Set;"},
+        {u"Ljava/util/HashSet;", u"Ljava/util/AbstractSet;"},
+        {u"Ljava/util/TreeSet;", u"Ljava/util/AbstractSet;"},
+        {u"Ljava/util/concurrent/CopyOnWriteArraySet;", u"Ljava/util/AbstractSet;"},
+        {u"Ljava/util/AbstractSet;", u"Ljava/util/Set;"},
         {u"Ljava/util/Set;", u"Ljava/util/Collection;"},
         {u"Ljava/util/ArrayList;", u"Ljava/util/AbstractList;"},
         {u"Ljava/util/LinkedList;", u"Ljava/util/AbstractList;"},
+        {u"Ljava/util/Vector;", u"Ljava/util/AbstractList;"},
+        {u"Ljava/util/Stack;", u"Ljava/util/Vector;"},
+        {u"Ljava/util/concurrent/CopyOnWriteArrayList;", u"Ljava/util/AbstractList;"},
         {u"Ljava/util/AbstractList;", u"Ljava/util/List;"},
         {u"Ljava/util/List;", u"Ljava/util/Collection;"},
+        {u"Ljava/util/AbstractQueue;", u"Ljava/util/Queue;"},
+        {u"Ljava/util/PriorityQueue;", u"Ljava/util/AbstractQueue;"},
+        {u"Ljava/util/concurrent/ConcurrentLinkedQueue;", u"Ljava/util/AbstractQueue;"},
+        {u"Ljava/util/concurrent/BlockingQueue;", u"Ljava/util/Queue;"},
         {u"Ljava/util/ArrayDeque;", u"Ljava/util/Deque;"},
         {u"Ljava/util/Deque;", u"Ljava/util/Queue;"},
         {u"Ljava/util/Queue;", u"Ljava/util/Collection;"},
+        {u"Ljava/util/AbstractCollection;", u"Ljava/util/Collection;"},
         {u"Ljava/util/Collection;", u"Ljava/lang/Iterable;"},
+        {u"Ljava/util/concurrent/atomic/AtomicInteger;", u"Ljava/lang/Number;"},
+        {u"Ljava/util/concurrent/atomic/AtomicLong;", u"Ljava/lang/Number;"},
+        {u"Ljava/math/BigInteger;", u"Ljava/lang/Number;"},
+        {u"Ljava/lang/ref/WeakReference;", u"Ljava/lang/ref/Reference;"},
+        {u"Ljava/lang/ref/SoftReference;", u"Ljava/lang/ref/Reference;"},
+        {u"Landroid/webkit/WebView;", u"Landroid/view/View;"},
+        {u"Landroid/view/animation/DecelerateInterpolator;", u"Landroid/view/animation/Interpolator;"},
+        {u"Landroid/view/animation/AccelerateInterpolator;", u"Landroid/view/animation/Interpolator;"},
+        {u"Landroid/view/animation/AccelerateDecelerateInterpolator;", u"Landroid/view/animation/Interpolator;"},
+        {u"Landroid/view/animation/LinearInterpolator;", u"Landroid/view/animation/Interpolator;"},
+        {u"Landroid/view/animation/Interpolator;", u"Landroid/animation/TimeInterpolator;"},
     };
+    if (to == u"Ljava/lang/Cloneable;" || to == u"Ljava/io/Serializable;") {
+        if (from == u"Ljava/util/ArrayList;" || from == u"Ljava/util/LinkedList;" ||
+            from == u"Ljava/util/Vector;" || from == u"Ljava/util/Stack;" ||
+            from == u"Ljava/util/concurrent/CopyOnWriteArrayList;" ||
+            from == u"Ljava/util/HashMap;" || from == u"Ljava/util/LinkedHashMap;" ||
+            from == u"Ljava/util/TreeMap;" || from == u"Ljava/util/HashSet;" ||
+            from == u"Ljava/util/LinkedHashSet;" || from == u"Ljava/util/ArrayDeque;" ||
+            from == u"Ljava/util/Hashtable;" || from == u"Ljava/util/Properties;")
+            return true;
+    }
+    if (from == u"Ljava/util/Properties;" && (to == u"Ljava/util/Hashtable;" || to == u"Ljava/util/Map;")) return true;
+    if (to == u"Landroid/view/Window$Callback;" && (from == u"Landroid/app/Activity;" || assignable(from, u"Landroid/app/Activity;"))) return true;
+    if (to == u"Ljava/io/DataInput;" && (from == u"Ljava/io/DataInputStream;" || from == u"Ljava/io/RandomAccessFile;" || from == u"Ljava/io/ObjectInputStream;")) return true;
+    if (to == u"Ljava/io/DataOutput;" && (from == u"Ljava/io/DataOutputStream;" || from == u"Ljava/io/RandomAccessFile;" || from == u"Ljava/io/ObjectOutputStream;")) return true;
+    if (to == u"Ljava/io/Closeable;" || to == u"Ljava/lang/AutoCloseable;") {
+        if (from == u"Ljava/io/InputStream;" || from == u"Ljava/io/OutputStream;" ||
+            from == u"Ljava/io/Reader;" || from == u"Ljava/io/Writer;" ||
+            from == u"Ljava/io/DataInputStream;" || from == u"Ljava/io/DataOutputStream;" ||
+            from == u"Ljava/io/BufferedInputStream;" || from == u"Ljava/io/BufferedOutputStream;" ||
+            from == u"Ljava/io/FileInputStream;" || from == u"Ljava/io/FileOutputStream;" ||
+            from == u"Ljava/io/ByteArrayInputStream;" || from == u"Ljava/io/ByteArrayOutputStream;" ||
+            from == u"Ljava/io/RandomAccessFile;")
+            return true;
+    }
     auto type = from;
     while (true) {
         const auto parent = parents.find(type);

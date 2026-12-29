@@ -97,7 +97,7 @@ struct GameMuseum: Sendable {
     static let mostListed = 256 << 20, mostFigures = 100_000
 
     /// Texts and programs, in which nobody has to look for pictures.
-    private static let otherKinds: Set<String> = ["plist", "json", "xml", "atlas", "txt", "strings", "nib", "html", "css", "js", "fnt", "ttf", "otf", "mp4", "m4v", "mov", "dex", "so", "dylib"]
+    private static let otherKinds: Set<String> = ["plist", "json", "xml", "atlas", "txt", "strings", "nib", "html", "css", "js", "fnt", "ttf", "otf", "mp4", "m4v", "mov", "dex", "so", "dylib", "arsc", "prof", "profm", "class", "kotlin_module"]
 
     /// A picture that figures may lie on. `path`: also that of a file in an archive, as if the archive were a folder.
     private typealias Sheet = (place: Exhibit.Place, path: String)

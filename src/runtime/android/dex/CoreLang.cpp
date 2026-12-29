@@ -362,6 +362,17 @@ std::optional<Value> CoreLang::staticField(Heap& heap, std::u16string_view owner
         if (name == u"POSITIVE_INFINITY") return wide(0x7FF0000000000000ULL);
         if (name == u"NEGATIVE_INFINITY") return wide(0xFFF0000000000000ULL);
     }
+    if (owner == u"Ljava/util/Collections;") {
+        if (name == u"EMPTY_LIST" && sig == u"Ljava/util/List;") return ref(heap.object(u"Ljava/util/ArrayList;"));
+        if (name == u"EMPTY_SET" && sig == u"Ljava/util/Set;") return ref(heap.object(u"Ljava/util/HashSet;"));
+        if (name == u"EMPTY_MAP" && sig == u"Ljava/util/Map;") return ref(heap.object(u"Ljava/util/HashMap;"));
+    }
+    if (owner == u"Ljava/io/File;") {
+        if (name == u"separator" && sig == u"Ljava/lang/String;") return ref(heap.newString(u"/"));
+        if (name == u"separatorChar" && sig == u"C") return word(uint32_t(u'/'));
+        if (name == u"pathSeparator" && sig == u"Ljava/lang/String;") return ref(heap.newString(u":"));
+        if (name == u"pathSeparatorChar" && sig == u"C") return word(uint32_t(u':'));
+    }
     return std::nullopt;
 }
 
@@ -548,7 +559,19 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
                 return ref(id);
             }
         }
+        if (owner == u"Ljava/lang/Boolean;" && name == u"compare" && sig == u"(ZZ)I" && args.size() == 2) {
+            const int a = (args[0].bits & 1) ? 1 : 0, b = (args[1].bits & 1) ? 1 : 0;
+            return word(uint32_t(a - b));
+        }
+        if (owner == u"Ljava/lang/Byte;" && name == u"compare" && sig == u"(BB)I" && args.size() == 2) {
+            return word(uint32_t(int32_t(int8_t(args[0].bits)) - int32_t(int8_t(args[1].bits))));
+        }
+        if (owner == u"Ljava/lang/Character;" && name == u"compare" && sig == u"(CC)I" && args.size() == 2) {
+            return word(uint32_t(int32_t(uint16_t(args[0].bits)) - int32_t(uint16_t(args[1].bits))));
+        }
         if (owner == u"Ljava/lang/Short;") {
+            if (name == u"compare" && sig == u"(SS)I" && args.size() == 2)
+                return word(uint32_t(int32_t(int16_t(args[0].bits)) - int32_t(int16_t(args[1].bits))));
             if (name == u"parseShort" && sig == u"(Ljava/lang/String;)S" && args.size() == 1) {
                 const uint32_t s = asRef(args[0]);
                 if (!s) throw JavaException{u"Ljava/lang/NumberFormatException;"};
@@ -1088,6 +1111,16 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
         for (size_t i = 0; i < text.size(); ++i) heap.setElement(arr, int32_t(i), word(text[i]));
         return ref(arr);
     }
+    if (name == u"getChars" && sig == u"(II[CI)V" && args.size() == 5) {
+        const int32_t srcBegin = asInt(args[1]), srcEnd = asInt(args[2]), dstBegin = asInt(args[4]);
+        const uint32_t dst = asRef(args[3]);
+        if (!dst) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        if (srcBegin < 0 || srcEnd > int32_t(text.size()) || srcBegin > srcEnd || dstBegin < 0)
+            throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+        for (int32_t i = srcBegin; i < srcEnd; ++i)
+            heap.setElement(dst, dstBegin + (i - srcBegin), word(text[size_t(i)]));
+        return Value{ValueKind::Void};
+    }
     if (name == u"trim" && sig == u"()Ljava/lang/String;") {
         size_t s = 0, e = text.size();
         while (s < e && text[s] <= 0x20) ++s;
@@ -1326,6 +1359,10 @@ std::optional<Value> CoreLang::systemMethod(Heap& heap, std::u16string_view name
     }
     if (name == u"identityHashCode" && sig == u"(Ljava/lang/Object;)I" && args.size() == 1)
         return word(asRef(args[0]));
+    if (name == u"getSecurityManager" && sig == u"()Ljava/lang/SecurityManager;")
+        return ref(0);
+    if (name == u"gc" && sig == u"()V")
+        return Value{ValueKind::Void};
     if (name == u"getProperty" && (sig == u"(Ljava/lang/String;)Ljava/lang/String;" ||
                                    sig == u"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") &&
         !args.empty()) {
@@ -1403,6 +1440,28 @@ std::optional<Value> CoreLang::throwableMethod(Heap& heap, std::u16string_view n
             data.causeSet = true;
             return Value{ValueKind::Void};
         }
+        if (sig == u"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V" && args.size() == 4) {
+            data.messageRef = asRef(args[1]);
+            return Value{ValueKind::Void};
+        }
+        if (sig == u"(Ljava/lang/Object;)V" && args.size() == 2) {
+            const uint32_t obj = asRef(args[1]);
+            if (obj && heap.assignable(heap.typeOf(obj), u"Ljava/lang/Throwable;")) {
+                data.causeRef = obj;
+                data.causeSet = true;
+            }
+            if (obj) {
+                mutex_.unlock();
+                const auto msg = formatObject(heap, obj);
+                mutex_.lock();
+                throwables_[self].messageRef = heap.newString(msg);
+            }
+            return Value{ValueKind::Void};
+        }
+        if ((sig == u"(Z)V" || sig == u"(C)V" || sig == u"(I)V" || sig == u"(J)V" ||
+             sig == u"(F)V" || sig == u"(D)V") && args.size() == 2) {
+            return Value{ValueKind::Void};
+        }
         return std::nullopt;
     }
     if (name == u"getMessage" && sig == u"()Ljava/lang/String;") return ref(data.messageRef);
@@ -1449,6 +1508,11 @@ std::optional<Value> CoreLang::invoke(Heap& heap, std::u16string_view owner, std
         for (int32_t i = 0; i < len; ++i) heap.setElement(copy, i, heap.element(self, i));
         return ref(copy);
     }
+    if (!isStatic && owner == u"Ljava/lang/Object;" && name == u"clone" && signature == u"()Ljava/lang/Object;" && !args.empty()) {
+        const uint32_t self = asRef(args[0]);
+        if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        return ref(self);
+    }
     if (!isStatic && owner == u"Ljava/lang/CharSequence;" && !args.empty()) {
         const uint32_t self = asRef(args[0]);
         if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
@@ -1482,6 +1546,10 @@ std::optional<Value> CoreLang::invoke(Heap& heap, std::u16string_view owner, std
             const unsigned n = std::thread::hardware_concurrency();
             return word(n ? n : 1u);
         }
+        if (!isStatic && name == u"maxMemory" && signature == u"()J") return wide(512ull << 20);
+        if (!isStatic && name == u"totalMemory" && signature == u"()J") return wide(128ull << 20);
+        if (!isStatic && name == u"freeMemory" && signature == u"()J") return wide(64ull << 20);
+        if (!isStatic && name == u"gc" && signature == u"()V") return Value{ValueKind::Void};
         return std::nullopt;
     }
     if (!isStatic && owner == u"Ljava/lang/Enum;") return enumMethod(heap, name, signature, args);

@@ -160,6 +160,20 @@ public:
             if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
             return int32_t(uint32_t(std::get<Value>(exec).bits));
         });
+        collections.setFunctionApply([this](uint32_t fn, uint32_t arg) -> uint32_t {
+            const Value callArgs[2] = {
+                {ValueKind::Reference, fn},
+                {ValueKind::Reference, arg},
+            };
+            const auto exec = machine->callInstance(
+                u"Ljava/util/function/Function;", u"apply",
+                u"(Ljava/lang/Object;)Ljava/lang/Object;", callArgs, false);
+            if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
+            return uint32_t(std::get<Value>(exec).bits);
+        });
+        collections.setClassType([this](uint32_t clsRef) -> std::optional<std::u16string> {
+            return machine->classMirrorType(clsRef);
+        });
     }
 
     std::shared_ptr<ArrayBacking> arrayBacking(Jni& j, jobject handle, char elem) {
@@ -516,25 +530,19 @@ bool invokeFromJni(Jni& j, Ctx& context, const Jni::MethodInfo& method, jobject 
     return true;
 }
 
-bool invokeActivity(Jni& j, Ctx& context, const std::string& type, jobject receiver,
-                    const std::string& name, const std::string& signature, const std::vector<JValue>& args) {
-    auto& pending = pendingException(context.proc);
-    JValue result = 0;
-    if (!invokeFromJni(j, context, {type, name, signature, false}, receiver, args, type,
-                       name == "<init>", result)) return false;
-    const auto exception = std::exchange(pending, 0u);
-    if (exception) {
-        auto& bridge = context.proc.service<Bridge>();
-        std::string description;
-        jobject cur = exception;
-        for (int depth = 0; cur && depth < 4; ++depth) {
-            std::string cls = "unknown Java exception";
-            {
-                std::lock_guard lock(j.mu);
-                if (const auto* value = j.get(cur)) cls = value->cls;
-            }
-            if (depth > 0) description += " caused by ";
-            description += cls;
+std::string describeException(Jni& j, Process& process, jobject exception) {
+    auto& bridge = process.service<Bridge>();
+    std::string description;
+    jobject cur = exception;
+    for (int depth = 0; cur && depth < 4; ++depth) {
+        std::string cls = "unknown Java exception";
+        {
+            std::lock_guard lock(j.mu);
+            if (const auto* value = j.get(cur)) cls = value->cls;
+        }
+        if (depth > 0) description += " caused by ";
+        description += cls;
+        if (bridge.machine) {
             const uint32_t dexRef = bridge.importReference(j, cur);
             if (auto msg = bridge.lang.invoke(bridge.machine->heap(), u"Ljava/lang/Throwable;", u"getMessage",
                                               u"()Ljava/lang/String;", false, std::array<Value, 1>{{{ValueKind::Reference, dexRef}}})) {
@@ -548,8 +556,23 @@ bool invokeActivity(Jni& j, Ctx& context, const std::string& type, jobject recei
                                                 u"()Ljava/lang/Throwable;", false, std::array<Value, 1>{{{ValueKind::Reference, dexRef}}})) {
                 if (cause->bits && uint32_t(cause->bits) != dexRef) cur = bridge.exportReference(j, uint32_t(cause->bits));
             }
+        } else {
+            cur = 0;
         }
-        throw std::runtime_error("DEX activity " + type + "." + name + signature + " raised " + description);
+    }
+    return description;
+}
+
+bool invokeActivity(Jni& j, Ctx& context, const std::string& type, jobject receiver,
+                    const std::string& name, const std::string& signature, const std::vector<JValue>& args) {
+    auto& pending = pendingException(context.proc);
+    JValue result = 0;
+    if (!invokeFromJni(j, context, {type, name, signature, false}, receiver, args, type,
+                       name == "<init>", result)) return false;
+    const auto exception = std::exchange(pending, 0u);
+    if (exception) {
+        throw std::runtime_error("DEX activity " + type + "." + name + signature + " raised " +
+                                 describeException(j, context.proc, exception));
     }
     return true;
 }
@@ -592,6 +615,93 @@ bool isAssignableFromJni(Process& process, const std::string& fromCls, const std
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return fromCls == toCls;
     return bridge.machine->isAssignable(descriptor(fromCls), descriptor(toCls));
+}
+
+bool readFieldFromJni(Jni& j, Ctx& context, const std::string& cls, const std::string& fieldName,
+                      jobject receiver, JValue& out) {
+    auto& bridge = context.proc.service<Bridge>();
+    if (!bridge.machine) return false;
+    auto& machine = *bridge.machine;
+    const auto type = descriptor(cls);
+    const auto info = machine.classInfo(type);
+    if (!info.defined) return false;
+    const uint32_t recvDex = receiver ? bridge.importReference(j, receiver) : 0;
+    const auto execution = machine.readField(type, fromUtf8(fieldName), recvDex);
+    if (const auto* exception = std::get_if<JavaException>(&execution)) {
+        const uint32_t ref = exception->reference ? exception->reference : machine.heap().object(exception->type);
+        pendingException(context.proc) = bridge.exportReference(j, ref);
+        out = 0;
+    } else {
+        out = bridge.toNative(j, std::get<Value>(execution));
+    }
+    return true;
+}
+
+bool writeFieldFromJni(Jni& j, Ctx& context, const std::string& cls, const std::string& fieldName,
+                       jobject receiver, JValue value) {
+    auto& bridge = context.proc.service<Bridge>();
+    if (!bridge.machine) return false;
+    auto& machine = *bridge.machine;
+    const auto type = descriptor(cls);
+    if (!machine.classInfo(type).defined) return false;
+    const uint32_t recvDex = receiver ? bridge.importReference(j, receiver) : 0;
+    const auto fields = machine.declaredFields(type);
+    char kindChar = 'L';
+    for (const auto& f : fields) {
+        if (toMutf8(f.name) == fieldName && !f.type.empty()) { kindChar = char(f.type[0]); break; }
+    }
+    const auto execution = machine.writeField(type, fromUtf8(fieldName), recvDex, bridge.toDex(j, kindChar, value));
+    if (const auto* exception = std::get_if<JavaException>(&execution)) {
+        const uint32_t ref = exception->reference ? exception->reference : machine.heap().object(exception->type);
+        pendingException(context.proc) = bridge.exportReference(j, ref);
+    }
+    return true;
+}
+
+bool declaredFieldsFromJni(Process& process, const std::string& cls, std::vector<ReflectedField>& out) {
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine) return false;
+    const auto type = descriptor(cls);
+    if (!bridge.machine->classInfo(type).defined) return false;
+    const auto fields = bridge.machine->declaredFields(type);
+    out.clear();
+    out.reserve(fields.size());
+    for (const auto& f : fields) out.push_back({toMutf8(f.name), toMutf8(f.type), f.flags});
+    return true;
+}
+
+std::vector<jobject> collectionElementsFromJni(Process& process, Jni& j, jobject ref) {
+    std::vector<jobject> out;
+    if (!ref) return out;
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine) return out;
+    const uint32_t dexId = bridge.importReference(j, ref);
+    const auto items = bridge.collections.copyElements(dexId);
+    out.reserve(items.size());
+    for (uint32_t item : items) out.push_back(bridge.exportReference(j, item));
+    return out;
+}
+
+jobject makeCollectionFromJni(Process& process, Jni& j, bool isSet, const std::vector<jobject>& items) {
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine) return j.newObject(isSet ? "java/util/HashSet" : "java/util/ArrayList");
+    std::vector<uint32_t> dexItems;
+    dexItems.reserve(items.size());
+    for (jobject it : items) dexItems.push_back(it ? bridge.importReference(j, it) : 0u);
+    const uint32_t id = isSet ? bridge.collections.makeSet(bridge.machine->heap(), std::move(dexItems))
+                              : bridge.collections.makeList(bridge.machine->heap(), std::move(dexItems));
+    return bridge.exportReference(j, id);
+}
+
+jobject makeMapFromJni(Process& process, Jni& j, const std::vector<std::pair<jobject, jobject>>& entries) {
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine) return j.newObject("java/util/HashMap");
+    std::vector<std::pair<uint32_t, uint32_t>> dexEntries;
+    dexEntries.reserve(entries.size());
+    for (const auto& [k, v] : entries)
+        dexEntries.emplace_back(k ? bridge.importReference(j, k) : 0u, v ? bridge.importReference(j, v) : 0u);
+    const uint32_t id = bridge.collections.makeMap(bridge.machine->heap(), std::move(dexEntries));
+    return bridge.exportReference(j, id);
 }
 
 } // namespace Hydrogen::Runtime::Android::Dex
