@@ -192,13 +192,13 @@ enum Wallpaper: String, CaseIterable, Identifiable, Sendable {
             let base = depth < 0.36
                 ? Shade(0xa5c3df).mixed(with: Shade(0x467da8), depth / 0.36)
                 : Shade(0x467da8).mixed(with: Shade(0x06141f), (depth - 0.36) / 0.64)
-            let row = Int(490 * log(1 + 2.6 * depth))
+            let row = 490 * log(1 + 2.6 * depth)
             for x in 0..<width {
                 let u = Double(x) / Double(width)
-                let col = Int(36 * u)
-                let bend = Int(2 * sin(4 * u + depth * 18) + sin(9 * u - depth * 27))
-                let swell = water.at(col, (row + bend + 512) % 512)
-                let ripple = glints.at(col * 3, (row * 2 + bend + 512) % 512)
+                let col = 36 * u
+                let bend = 2 * sin(4 * u + depth * 18) + sin(9 * u - depth * 27)
+                let swell = water.sample(col, row + bend + 512)
+                let ripple = glints.sample(col * 3, row * 2 + bend + 512)
                 let light = (swell * 0.12 + ripple * 0.04) * (0.5 + 0.4 * sin(depth * .pi))
                 out.set(x, y, base.lit(light - 0.09 * abs(u - 0.5)))
             }
@@ -352,6 +352,15 @@ private struct Field {
             }
         }
         self.values = values
+    }
+
+    func sample(_ x: Double, _ y: Double) -> Double {
+        let i = Int(x) % side, j = Int(y) % side
+        let next = (i + 1) % side, below = (j + 1) % side
+        let u = x - floor(x), v = y - floor(y)
+        let a = at(i, j) * (1 - u) + at(next, j) * u
+        let b = at(i, below) * (1 - u) + at(next, below) * u
+        return a * (1 - v) + b * v
     }
 
     static func soft(_ t: Double) -> Double { t * t * (3 - 2 * t) }

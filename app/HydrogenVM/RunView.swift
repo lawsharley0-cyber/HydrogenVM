@@ -96,6 +96,7 @@ final class RunModel {
         for (finger, point) in activeTouches {
             session?.touch(.cancelled, x: Float(point.x), y: Float(point.y), finger: UInt(finger))
         }
+        if let index = trace?.finger { _ = trace?.finish(index, cancelled: true) }
         activeTouches.removeAll()
     }
 
@@ -363,6 +364,56 @@ final class RunModel {
     @ObservationIgnored private var pausedForPage = false
     @ObservationIgnored private var opensPage = false
 
+    private(set) var trace: ActionTrace?
+    private(set) var tracedSpot: NormalizedTargetPoint?
+    private(set) var previousSpots: [NumberSpot] = []
+    private var tracingID = UUID()
+    var canTrace: Bool { session?.allowInternet == false }
+
+    func cancelTrace() {
+        tracingID = UUID()
+        trace = nil
+        tracedSpot = nil
+        previousSpots = []
+    }
+
+    func startTrace(_ area: CGRect) {
+        guard canTrace, page == .tweaks, !numbers.isReading else { return }
+        cancelTrace()
+        previousSpots = numbers.spots
+        trace = ActionTrace(area: area, facing: turned ?? orientation)
+        pausedForPage = true
+        closePage()
+    }
+
+    private func observeTouch(_ phase: HVMTouchPhase, at point: CGPoint, index: Int) {
+        guard let facing = trace?.facing else { return }
+        guard canTrace, facing == (turned ?? orientation) else { cancelTrace(); return }
+        if phase == .began { trace?.begin(index, at: point, size: screenSize) }
+        guard phase == .ended || phase == .cancelled,
+              let spot = trace?.finish(index, cancelled: phase == .cancelled) else { return }
+        trace = nil
+        tracedSpot = spot
+        let id = tracingID
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self, self.tracingID == id, self.inputEnabled, !self.hasControls,
+                  facing == (self.turned ?? self.orientation) else { return }
+            self.open(.tweaks)
+        }
+    }
+
+    func useTrace(_ mode: HelpingFinger.Mode) {
+        guard canTrace, let spot = tracedSpot else { return }
+        var next = finger
+        next.mode = mode
+        next.spot = spot
+        next.button = ToolButton()
+        setFinger(next)
+        cancelTrace()
+        closePage()
+    }
+
     func open(_ next: PlayPage) {
         guard running, !closing, !changesNumbers, !opensNumbers, !opensPage, page == nil, photo == nil else { return }
         guard !activity.userPaused else { return show(next) }
@@ -396,6 +447,7 @@ final class RunModel {
 
     // Hand off the existing paused frame without resuming between the two tools.
     func captureValue(_ spot: NumberSpot?) {
+        cancelTrace()
         if let spot { numbers.choose(spot) }
         pausedForNumbers = pausedForPage
         pausedForPage = false
@@ -505,6 +557,7 @@ final class RunModel {
         if modded != nil { PlayerSaves.started(save) }
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
                            homePath: save.home.path(percentEncoded: false))
+        cancelTrace()
         numbers.reset(for: s)
         opensNumbers = false
         play.begin(s)
@@ -668,6 +721,17 @@ final class RunModel {
                         .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
                     fields["summary"] = fields["summary"] ?? crash.components(separatedBy: "\n").first
                     fields["report"] = crash
+                    // The issue composer only gets the first 1000 characters of the JSON.
+                    // Include the offline guest's last request number without dumping its payload.
+                    if self.app.info.bundleIdentifier == "com.hydrogenvm.clashroyale.guestdev" {
+                        let marker = "GuestOffline: outgoing kind="
+                        for line in self.log.reversed() {
+                            guard let range = line.text.range(of: marker),
+                                  let kind = UInt16(line.text[range.upperBound...].prefix(while: { $0.isNumber })) else { continue }
+                            fields["appLastOfflineRequest"] = Int(kind)
+                            break
+                        }
+                    }
                     fields["bundleId"] = self.app.info.bundleIdentifier
                     fields["recordingPath"] = self.session?.recordingPath ?? self.save.home.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
                     fields["memorySamples"] = self.memorySamples
@@ -1084,6 +1148,7 @@ final class RunModel {
         if phase == .ended || phase == .cancelled { activeTouches[finger] = nil }
         else { activeTouches[finger] = p }
         session?.touch(phase, x: Float(p.x), y: Float(p.y), finger: UInt(finger))
+        if trace != nil { observeTouch(phase, at: p, index: finger) }
     }
 
     private func append(_ line: String, _ level: HVMLogLevel) {
@@ -1370,6 +1435,13 @@ struct RunView: View {
                             editingControllerTargets = false
                         }
                     }
+                    if let trace = model.trace {
+                        let rect = playerGeo.rect
+                        RoundedRectangle(cornerRadius: 6).stroke(.yellow, lineWidth: 2)
+                            .frame(width: rect.width * trace.area.width, height: rect.height * trace.area.height)
+                            .position(x: rect.minX + rect.width * trace.area.midX, y: rect.minY + rect.height * trace.area.midY)
+                            .allowsHitTesting(false)
+                    }
                     if model.finger.works, let spot = model.finger.spot { HelpingFingerMark(spot: spot, picture: playerGeo.rect) }
                     if choosingSpot { HelpingFingerSpot(picture: playerGeo.rect) { helpAt($0) } }
                     if !model.closing && !model.hasPicture && model.running && model.movie == nil {
@@ -1473,7 +1545,7 @@ struct RunView: View {
             if model.changesNumbers { NumberPage(hunter: model.numbers, close: { model.closeNumbers() }) { await model.hunt($0, name: $1) } }
             switch model.page {
             case .tweaks: NavigationStack {
-                LiveTweaksPage(director: model.play, numbers: model.numbers,
+                LiveTweaksPage(model: model, director: model.play, numbers: model.numbers,
                                capture: model.captureValue, close: model.closePage)
             }
             case .pictures: CatchPage(hunter: model.catcher) { model.closePage() }

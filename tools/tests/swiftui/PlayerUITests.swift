@@ -264,6 +264,29 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(button.waitForNonExistence(timeout: 5), "No search is under way.")
     }
 
+    @MainActor
+    func testTraceObject() {
+        let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
+        let state = app.staticTexts["probe-lifecycle"]
+        app.buttons["player-controls"].tap()
+        app.buttons["player-tweaks"].tap()
+        let trace = app.buttons["trace-select"]
+        XCTAssertTrue(trace.wait(for: \.isEnabled, toEqual: true, timeout: 60))
+        wait(state, label: "paused")
+        trace.tap()
+        let frame = app.descendants(matching: .any)["trace-image"]
+        XCTAssertTrue(frame.waitForExistence(timeout: 5))
+        frame.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.3))
+            .press(forDuration: 0.2, thenDragTo: frame.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.8)))
+        keepPicture(of: app, "Highlight an object")
+        app.buttons["trace-go"].tap()
+        wait(state, label: "active")
+        app.otherElements["player-viewport"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        wait(state, label: "paused")
+        XCTAssertTrue(app.buttons["Find 350 → 320"].waitForExistence(timeout: 60))
+        keepPicture(of: app, "Review an interaction")
+    }
+
     /// Capture a changing coin count, save a tweak and keep textures in the museum.
     @MainActor
     func testLiveTweaksAndCaughtPictures() {

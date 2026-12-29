@@ -377,3 +377,11 @@ For the ten ideas for files, enhancements and mods (read on 2026-12-25):
   [muting a game's music while other music plays](https://developer.apple.com/documentation/avfaudio/avaudiosession/secondaryaudioshouldbesilencedhint)
 - [The license of AMD's FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR/blob/master/license.txt)
 - [PPSSPP's picture settings](https://www.ppsspp.org/docs/settings/graphics/)
+
+## Interaction traces
+
+In an offline game open Game tweaks, choose Trace an interaction, and draw a box on the paused frame. Touch inside that box to play the action once. After release the player waits 600 ms, captures a second frame and pauses. The comparison looks across the screen so a hit near the center can affect a health counter in a corner. The results are candidates. Confirm a number by changing it again before adjusting its behavior. For a control without a counter, set up repeated taps or a hold at the captured point. The floating finger starts off. This works in screen coordinates and cannot follow an object that moves or infer its game code.
+
+Focused Remix enables available swaps on selection. It checks names, folders, aspect ratios and up to 2,048 tiny RGBA previews per game, including individual atlas sprites. Untagged textures need a close visual match. Sound roles and duration guide selection. Conversions remain limited to supported formats. There is no guarantee that every asset will have a match.
+
+The Home Screen keeps installed recent games in play order. Swipe between Import and Settings to reach older entries. Games already dropped by the earlier eight-entry list appear after you play them again.

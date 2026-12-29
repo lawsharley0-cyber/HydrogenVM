@@ -42,6 +42,25 @@ struct WorkshopTests {
         check(swaps.count == 2 && swaps.allSatisfy { ["HeroIdle.png","characters/A.png"].contains($0.sheet.path) }, "only character pairs")
         let loans = Remix.focusedSounds((mine, fixtures), from: [], using: &rng)
         check(loans.count == 2 && loans.allSatisfy { $0.key.fileKind != $0.value.place.fileKind }, "music uses convertible formats, skips footsteps")
+        var families = GameMuseum()
+        families.exhibits[.picture] = ["Falcon_blue01.png", "Falcon_red02.png", "Rock.png"].map {
+            Exhibit(kind: .picture, title: $0, places: [.init(path: $0, bytes: 512)], width: 64, height: 64)
+        }
+        var anonymous = GameMuseum()
+        anonymous.exhibits[.picture] = [35, 38, 235].enumerated().map { index, level in
+            Exhibit(kind: .picture, title: "Texture \(index)", places: [.init(path: "\(index).png", bytes: 512)], width: 64, height: 64,
+                    preview: Array(repeating: UInt8(level), count: 144))
+        }
+        let similar = Remix.shuffled((mine, anonymous), focused: true, using: &rng)
+        check(similar.count == 2 && similar.allSatisfy { $0.sheet.path != "2.png" }, "unnamed sprites need similar silhouettes and color")
+        let paired = Remix.shuffled((mine, families), focused: true, using: &rng)
+        check(paired.count == 2 && paired.allSatisfy { $0.sheet.path.hasPrefix("Falcon") }, "unknown related textures")
+        families.exhibits[.sound] = [("Hit1",0.4), ("Hit2",0.42), ("Hit3",0.9), ("Jump",0.41)].map { name, duration in
+            Exhibit(kind: .sound, title: name, places: [.init(path: name + ".wav", bytes: 60)], seconds: duration)
+        }
+        let effects = Remix.focusedSounds((mine, families), from: [], using: &rng)
+        check(effects[families.all(.sound)[0].best]?.place.path == "Hit2.wav", "nearest matching sound")
+        check(effects[families.all(.sound)[3].best] == nil, "no unrelated sound")
         let focused = Remix(mixedSounds: true, mixedPictures: true, seed: 12, focused: true)
         check(RemixCode(text: RemixCode(focused, for: mine)!.text)?.remix == focused, "focused code round trip")
         var good = true, texts: Set<String> = []

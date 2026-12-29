@@ -105,27 +105,58 @@ struct Remix: Codable, Equatable, Sendable {
     }
     typealias Game = (bundle: URL, museum: GameMuseum)
 
-    // A named sprite takes precedence over the name of its atlas. Unknowns stay put.
+    private static func words(_ field: String) -> [String] {
+        var separated = ""
+        for c in field {
+            if c.isUppercase && separated.last?.isLowercase == true { separated.append(" ") }
+            separated.append(c)
+        }
+        return separated.lowercased().split { !$0.isLetter }.map(String.init)
+    }
+
+    // Prefer the sprite name to the atlas. Keep useful words for unfamiliar
+    // names such as "falcon_blue_02", but never match on an extension alone.
+    private static let generic: Set<String> = ["hd","sd","png","jpg","texture","textures","image","images","sprite","sprites","sheet","atlas","assets","resources","data","files","audio","sound","sounds","sfx","effect","effects","wav","caf","ogg","mp","aif","unknown","picture","figure","bundle","default","normal","large","small","left","right","red","blue","green","idle","run","walk","frame","anim"]
+    private static func tags(_ item: Exhibit) -> Set<String> {
+        let name = item.best.figure?.name ?? item.title
+        let stem = ((item.best.path as NSString).lastPathComponent as NSString).deletingPathExtension
+        return Set(words(name + " " + stem).filter { $0.count > 2 }).subtracting(generic)
+    }
+
     static func role(_ item: Exhibit) -> String? {
         let audio = item.kind == .song || item.kind == .sound
         let groups = audio ? audioRoles : imageRoles
         let fields = [item.best.figure?.name, item.title, item.best.path].compactMap { $0 }
         for field in audio ? [fields.joined(separator: " ")] : fields {
-            var separated = ""
-            for letter in field {
-                if letter.isUppercase && separated.last?.isLowercase == true { separated.append(" ") }
-                separated.append(letter)
-            }
-            let words = separated.lowercased().split { !$0.isLetter }
-            for (role, names) in groups where words.contains(where: { names.contains(String($0)) }) { return role }
+            let keys = Set(words(field))
+            for (role, names) in groups where !names.isDisjoint(with: keys) { return role }
         }
-        if audio { return item.kind == .song ? "music" : "effect" }
-        return nil
+        if audio && item.kind == .song { return "music" }
+        let name = item.best.figure?.name ?? item.title
+        if let stem = words((name as NSString).deletingPathExtension).first(where: { $0.count > 2 && !generic.contains($0) }) {
+            return "family/" + stem
+        }
+        let parent = ((item.best.path as NSString).deletingLastPathComponent as NSString).lastPathComponent.lowercased()
+        if parent.count > 2 && !generic.contains(parent) { return "folder/" + parent }
+        return audio ? nil : "visual"
+    }
+
+    // Alpha describes the silhouette. Color breaks ties between similar shapes.
+    static func distance(_ lhs: [UInt8], _ rhs: [UInt8]) -> Double {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return 1 }
+        var sum = 0
+        for i in lhs.indices {
+            sum += abs(Int(lhs[i]) - Int(rhs[i])) * (i % 4 == 3 ? 4 : 1)
+        }
+        return Double(sum) / (Double(lhs.count) * 255 * 1.75)
     }
 
     private static let imageRoles: [(String, Set<String>)] = [
         ("interface", ["hud","ui","button","buttons","icon","icons","menu","panel","cursor","btn"]),
-        ("character", ["hero","heroes","character","characters","player","players","npc","npcs","enemy","enemies","avatar","skin","skins","mob","mobs","monster","zombie","boss","villager","steve","alex","creeper","skeleton","pig","cow","sheep"]),
+        ("vehicle", ["plane","planes","airplane","car","cars","truck","vehicle","vehicles","ship","boat","racer"]),
+        ("tree", ["tree","trees","leaf","leaves","bush","plant","plants","flower"]),
+        ("structure", ["building","buildings","house","tower","castle","hut"]),
+        ("character", ["villain","human","people","animal","animals","body","face","head","outfit","zombies","monsters","enemies","hero","heroes","character","characters","player","players","npc","npcs","enemy","enemies","avatar","skin","skins","mob","mobs","monster","zombie","boss","villager","steve","alex","creeper","skeleton","pig","cow","sheep"]),
         ("terrain", ["terrain","block","blocks","tile","tiles","grass","dirt","stone","sand","ground","floor","wall"]),
         ("background", ["bg","sky","background","backgrounds","cloud","clouds","backdrop"]),
         ("item", ["item","items","pickup","coin","coins","gem","powerup","food"]),
@@ -135,6 +166,10 @@ struct Remix: Codable, Equatable, Sendable {
     private static let audioRoles: [(String, Set<String>)] = [
         ("voice", ["voice","voices","dialog","dialogue","speech","talk","vo"]),
         ("music", ["music","bgm","song","songs","theme","soundtrack","ost","track","melody"]),
+        ("pickup", ["collect","pickup","coin","reward","gem","bonus"]),
+        ("weapon", ["shot","gun","fire","shoot","gunshot","reload"]),
+        ("jump", ["jump","hop","land","landing"]),
+        ("explosion", ["explosion","explode","boom","blast"]),
         ("steps", ["step","steps","footstep","footsteps","walk"]),
         ("impact", ["hit","hurt","damage","impact","punch","attack"]),
         ("interface", ["click","menu","button","ui","tap"]),
@@ -152,20 +187,37 @@ struct Remix: Codable, Equatable, Sendable {
         }
         for item in game.museum.all(.song) + game.museum.all(.sound) {
             let category = role(item)
-            guard let choices = groups[category], !choices.isEmpty else { continue }
+            guard let category, let choices = groups[category], !choices.isEmpty else { continue }
             let seconds = item.seconds ?? 0
             let low = category == "music" ? 0 : choices.partitioningIndex { ($0.1.seconds ?? 0) * 2 + 0.3 >= seconds }
             let high = category == "music" ? choices.count : choices.partitioningIndex { ($0.1.seconds ?? 0) > seconds * 2 + 0.3 }
             guard low < high else { continue }
-            let start = Int.random(in: 0..<(high - low), using: &random)
+            let center = choices.partitioningIndex { ($0.1.seconds ?? 0) >= seconds }
+            let keys = tags(item)
             for target in item.places where !target.isFixed {
-                for offset in 0..<(high - low) {
-                    let (bundle, donor) = choices[low + (start + offset) % (high - low)]
+                var best = Double.infinity
+                var left = center - 1, right = center, considered = 0
+                while (left >= low || right < high) && considered < 48 {
+                    let index: Int
+                    if right >= high || (left >= low && seconds - (choices[left].1.seconds ?? 0) < (choices[right].1.seconds ?? 0) - seconds) {
+                        index = left
+                        left -= 1
+                    } else {
+                        index = right
+                        right += 1
+                    }
+                    let (bundle, donor) = choices[index]
                     guard bundle != game.bundle || donor.id != item.id else { continue }
                     guard let source = donor.places.first(where: { target.hasRoom(for: $0) && (target.takesAnySound || $0.fileKind == target.fileKind) }) else { continue }
-                    result[target] = Loan(bundle: bundle, place: source)
-                    if firstOnly { return result }
-                    break
+                    considered += 1
+                    let duration = abs(log(((donor.seconds ?? 0) + 0.05) / (seconds + 0.05)))
+                    let overlap = Double(keys.intersection(tags(donor)).count)
+                    let cost = duration - 0.25 * overlap + Double.random(in: 0...0.09, using: &random)
+                    if cost < best {
+                        result[target] = Loan(bundle: bundle, place: source)
+                        if firstOnly { return result }
+                        best = cost
+                    }
                 }
             }
         }
@@ -242,6 +294,7 @@ struct Remix: Codable, Equatable, Sendable {
     private struct Shapes {
         private struct Shape: Hashable { var side: Int, tall: Int; var role: String? }
         private var focused = false
+        private var details: [Loan: (width: Int, height: Int, tags: Set<String>, pixels: [UInt8]?)] = [:]
         private var byShape: [Shape: [Loan]] = [:]
         private var bySheet: [[(Shape, Loan)]] = []
 
@@ -253,6 +306,9 @@ struct Remix: Codable, Equatable, Sendable {
                     var shape = Self.shape(one)
                     if focused { guard let group = Remix.role(one) else { continue }; shape.role = group }
                     let loan = Loan(bundle: game.bundle, place: one.best)
+                    if focused {
+                        details[loan] = (one.width ?? 0, one.height ?? 0, Remix.tags(one), one.preview)
+                    }
                     byShape[shape, default: []].append(loan)
                     sheets[Loan(bundle: game.bundle, place: one.best.sheet), default: []].append((shape, loan))
                 }
@@ -271,13 +327,35 @@ struct Remix: Codable, Equatable, Sendable {
         mutating func like<R: RandomNumberGenerator>(_ one: Exhibit, but own: Loan, using random: inout R) -> Loan? {
             var shape = Self.shape(one)
             if focused { guard let group = Remix.role(one) else { return nil }; shape.role = group }
+            let keys = focused ? Remix.tags(one) : []
+            var best: Loan?, cost = Double.infinity
             for (side, tall) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 guard let all = byShape[Shape(side: shape.side + side, tall: shape.tall + tall, role: shape.role)], shape.side >= 0 || (side, tall) == (0, 0) else { continue }
+                if focused {
+                    let start = Int.random(in: all.indices, using: &random)
+                    for offset in 0..<min(48, all.count) {
+                        let loan = all[(start + offset) % all.count]
+                        guard loan != own, let other = details[loan] else { continue }
+                        let dx = log2(Double(max(1, other.width)) / Double(max(1, one.width ?? 1)))
+                        let dy = log2(Double(max(1, other.height)) / Double(max(1, one.height ?? 1)))
+                        guard abs(dx - dy) <= 0.65 else { continue }
+                        let overlap = Double(keys.intersection(other.tags).count)
+                        var visual = 0.0
+                        if let a = one.preview, let b = other.pixels {
+                            visual = Remix.distance(a, b)
+                            guard visual > 0, visual < (shape.role == "visual" ? 0.18 : 0.55) else { continue }
+                        } else if shape.role == "visual" { continue }
+                        let score = visual * 3 + abs(dx - dy) * 2 + (abs(dx) + abs(dy)) * 0.3 - overlap * 0.55
+                            + Double.random(in: 0...0.15, using: &random)
+                        if score < cost { cost = score; best = loan }
+                    }
+                    continue
+                }
                 // Itself is one of them at the most.
                 for _ in 0..<4 { if let loan = all.randomElement(using: &random), loan != own { return loan } }
                 if let loan = all.first(where: { $0 != own }) { return loan }
             }
-            return nil
+            return best
         }
     }
 
@@ -331,7 +409,10 @@ extension GameMuseum {
         return !Remix.focusedSounds((URL(fileURLWithPath: "/"), self), from: [], firstOnly: true, using: &random).isEmpty
     }
     var canMixSounds: Bool { !soundsToMix.isEmpty }
-    func canMixPictures(focused: Bool) -> Bool { Remix.canShuffle(self, focused: focused) }
+    func canMixPictures(focused: Bool) -> Bool {
+        if focused && picturesToMix.lazy.filter({ Remix.role($0) == "visual" }).prefix(2).count == 2 { return true }
+        return Remix.canShuffle(self, focused: focused)
+    }
     var canMixPictures: Bool { Remix.canShuffle(self) }
 }
 

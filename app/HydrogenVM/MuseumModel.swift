@@ -159,10 +159,53 @@ final class MuseumModel {
             guard others.contains(where: { !$0.museum.isEmpty }) else { return "Nothing was found in \(chosen.isEmpty ? "your library" : "the other games") that could be put in here." }
         }
         return await perform { [others] workshop in
-            try workshop.remix(remix, of: museum, from: others, with: Self.hands, progress: progress.report)
-            HVMFinder.forget()
+            defer { HVMFinder.forget() }
+            var target = museum, donors = others
+            if remix.focused && remix.mixedPictures {
+                progress.isLooking(in: "texture previews")
+                target = try Self.sample(museum, in: workshop.store.bundle, progress: progress)
+                for i in donors.indices {
+                    let game = donors[i]
+                    donors[i].museum = try Self.sample(game.museum, in: game.bundle, progress: progress)
+                }
+                progress.isLooking(in: nil)
+            }
+            try workshop.remix(remix, of: target, from: donors, with: Self.hands, progress: progress.report)
         }
     }
+    /// Use the original sprite, not the entire atlas or an earlier mod. Keep
+    /// only one source sheet open and bound decoding work for large libraries.
+    nonisolated private static func sample(_ museum: GameMuseum, in bundle: URL, progress: RemixProgress) throws -> GameMuseum {
+        var result = museum
+        let wanted = Set(museum.picturesToMix.map(\.best))
+        var sheet: Exhibit.Place?, art: HVMArt?
+        var remaining = 2048
+        for kind in [Exhibit.Kind.figure, .picture] {
+            var items = museum.all(kind)
+            for i in items.indices.sorted(by: { items[$0].id < items[$1].id }) {
+                if progress.isOver { throw CancellationError() }
+                if remaining == 0 { break }
+                let place = items[i].best
+                guard wanted.contains(place) else { continue }
+                remaining -= 1
+                if sheet != place.sheet {
+                    sheet = place.sheet
+                    art = HVMArt(bundle.appendingPathComponent(place.path), place)
+                }
+                items[i].preview = autoreleasepool { () -> [UInt8]? in
+                    guard let image = art?.picture(at: place.art, longest: 16),
+                          let ctx = CGContext(data: nil, width: 6, height: 6, bitsPerComponent: 8, bytesPerRow: 24,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+                          let bytes = ctx.data else { return nil }
+                    ctx.draw(image, in: CGRect(x: 0, y: 0, width: 6, height: 6))
+                    return Array(UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self), count: 144))
+                }
+            }
+            result.exhibits[kind] = items
+        }
+        return result
+    }
+
     /// So many of the library's are looked through for one remix.
     static let mostGames = 4
 

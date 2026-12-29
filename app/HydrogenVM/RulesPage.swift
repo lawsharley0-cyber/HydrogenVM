@@ -2,10 +2,12 @@ import SwiftUI
 
 /// Find a visible value, observe the next change, then choose how to adjust it.
 struct LiveTweaksPage: View {
+    let model: RunModel
     let director: PlayDirector
     let numbers: NumberHunter
     let capture: (NumberSpot?) -> Void
     let close: () -> Void
+    @State private var selecting = false
     @State private var book = PlayBook()
     @State private var edited: Edited?
     @State private var problem: String?
@@ -18,7 +20,10 @@ struct LiveTweaksPage: View {
     var body: some View {
         List {
             found(director)
-            if case .none = director.hunt { capturePanel }
+            if case .none = director.hunt {
+                if model.canTrace && numbers.hunt.step == .ask { actionPanel }
+                capturePanel
+            }
             rules
         }
         .glossList()
@@ -27,6 +32,14 @@ struct LiveTweaksPage: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).barButton().accessibilityIdentifier("rules-close") } }
         .onAppear { book = director.book }
         .task { await director.takeClues() }
+        .sheet(isPresented: $selecting) {
+            if let still = numbers.picture {
+                TraceSelection(still: still) { area in
+                    selecting = false
+                    if let area { model.startTrace(area) }
+                }
+            }
+        }
         .sheet(item: $edited) { one in
             NavigationStack {
                 switch one {
@@ -50,6 +63,40 @@ struct LiveTweaksPage: View {
         book = new
         do { try director.change(new) }
         catch { problem = "Applied for this session only. \(error.localizedDescription)" }
+    }
+
+    private var actionPanel: some View {
+        GlossSection {
+            if model.trace != nil {
+                Button("Cancel trace", role: .destructive) { model.cancelTrace() }
+            } else if model.tracedSpot != nil {
+                if numbers.isReading { ProgressView("Checking what changed…") }
+                else {
+                    let changes = model.previousSpots.compactMap { old -> NumberSpot? in
+                        guard let new = old.later(in: numbers.spots), old.number.value != new.number.value else { return nil }
+                        return old
+                    }
+                    if changes.isEmpty { Text("No visible number changed. You can still reuse the touch.") }
+                    ForEach(changes) { old in
+                        if let new = old.later(in: numbers.spots) {
+                            Button("Find \(old.number.text) → \(new.number.text)") { capture(new) }
+                        }
+                    }
+                }
+                Button("Set up repeated taps here") { model.useTrace(.tap) }.accessibilityIdentifier("trace-taps")
+                Button("Set up a hold here") { model.useTrace(.hold) }
+                Button("Clear trace") { model.cancelTrace() }
+            }
+            if numbers.picture != nil {
+                Button("Trace an interaction", systemImage: "viewfinder") { selecting = true }
+                    .disabled(numbers.isReading).accessibilityIdentifier("trace-select")
+            }
+        } header: { Text("Object interaction") } footer: {
+            Text(model.tracedSpot == nil
+                 ? "Mark an object on the paused screen. Play and touch it once. The game pauses again to check for changes."
+                 : "Other events may change numbers too. Choose one to verify it with the finder, or set up a touch and use the floating finger to start and stop it.")
+        }
+        .listRowBackground(Gloss.card)
     }
 
     private var capturePanel: some View {
@@ -247,5 +294,46 @@ private struct RuleEditor: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(rule.does == does ? .isSelected : [])
+    }
+}
+
+private struct TraceSelection: View {
+    let still: Still
+    let finish: (CGRect?) -> Void
+    @State private var area: CGRect?
+
+    var body: some View {
+        VStack {
+            Text("Drag around the object you want to trace.").multilineTextAlignment(.center)
+            Image(decorative: still.image, scale: 1).resizable().scaledToFit()
+                .overlay {
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        ZStack(alignment: .topLeading) {
+                            Color.clear
+                            if let area {
+                                Rectangle().fill(.yellow.opacity(0.16))
+                                    .overlay { Rectangle().stroke(.yellow, lineWidth: 2) }
+                                    .frame(width: area.width * size.width, height: area.height * size.height)
+                                    .offset(x: area.minX * size.width, y: area.minY * size.height)
+                            }
+                        }
+                        .contentShape(.rect)
+                        .gesture(DragGesture(minimumDistance: 2).onChanged { drag in
+                            guard size.width > 0, size.height > 0 else { return }
+                            let box = CGRect(x: drag.startLocation.x / size.width, y: drag.startLocation.y / size.height,
+                                             width: drag.translation.width / size.width, height: drag.translation.height / size.height)
+                            let clipped = box.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                            area = clipped.width > 0.015 && clipped.height > 0.015 ? clipped : nil
+                        })
+                    }
+                }.accessibilityElement(children: .ignore).accessibilityLabel("Select an object").accessibilityIdentifier("trace-image")
+            HStack {
+                Button("Cancel") { finish(nil) }
+                Spacer()
+                Button("Resume and trace") { finish(area) }.disabled(area == nil).accessibilityIdentifier("trace-go")
+            }.buttonStyle(.borderedProminent)
+        }
+        .padding().background(.black).preferredColorScheme(.dark)
     }
 }

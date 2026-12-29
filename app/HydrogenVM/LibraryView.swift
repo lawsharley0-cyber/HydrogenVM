@@ -333,7 +333,14 @@ struct LibraryView: View {
                     }
                 }
             }
-            if apps.contains(where: { !$0.info.runnable }) { LibraryLegend().padding(.bottom, 5) }
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                if !recent.isEmpty {
+                    Button(action: { path.append(LibraryRoute.diary) }) {
+                        Image(systemName: "book.fill").frame(width: 44, height: 38)
+                    }.foregroundStyle(.white).accessibilityLabel("Play Diary").accessibilityIdentifier("library-diary")
+                }
+            }
             HomeDock(games: playable, recent: recent, play: play, add: { pickingFile = true },
                      diary: { path.append(LibraryRoute.diary) }, settings: openSettings)
         }

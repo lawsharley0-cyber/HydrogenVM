@@ -1,26 +1,24 @@
 import SwiftUI
 
 /// The library as an iPhone OS 6 Home screen: glossy icons in rows on a wallpaper, a red badge on what can't run here, a
-/// ribbon on what is new, and a glass shelf with the games played last (the old dock).
+/// blue dot on what is new, and a glass shelf with the games played last (the old dock).
 
 /// The games played most recently, newest first, kept as bundle ids one per line in
 /// `@AppStorage(RecentlyPlayed.key)` so the shelf redraws when a game starts.
 enum RecentlyPlayed {
     static let key = "library.recentlyPlayed"
-    static let limit = 8
 
-    /// `raw` with `id` moved to the front (added if new), at most `limit` entries.
+    /// `raw` with `id` moved to the front (added if new).
     static func noted(_ id: String, in raw: String) -> String {
         var ids = raw.split(separator: "\n").map(String.init).filter { $0 != id }
         ids.insert(id, at: 0)
-        return ids.prefix(limit).joined(separator: "\n")
+        return ids.joined(separator: "\n")
     }
 
-    /// The installed games among the recent ids, newest first, at most `max`.
-    static func apps(_ raw: String, from apps: [InstalledApp], max: Int = 4) -> [InstalledApp] {
-        let ids = raw.split(separator: "\n").map(String.init)
-        let found = ids.compactMap { id in apps.first { $0.info.bundleIdentifier == id } }
-        return Array(found.prefix(max))
+    /// Keep only installed, launchable games. Older versions kept eight IDs.
+    static func apps(_ raw: String, from apps: [InstalledApp]) -> [InstalledApp] {
+        var installed = Dictionary(apps.map { ($0.info.bundleIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        return raw.split(separator: "\n").compactMap { installed.removeValue(forKey: String($0)) }
     }
 }
 
@@ -51,21 +49,6 @@ private struct IconBadge: View {
     }
 }
 
-/// A ribbon over the corner of an icon.
-private struct NewRibbon: View {
-    let size: CGFloat
-    var body: some View {
-        Text("New").font(.old(fixed: size * 0.17, .bold)).foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.5), radius: 0, x: 0, y: -0.5)
-            .frame(width: size, height: size * 0.24)
-            .background(LinearGradient(colors: [Color(red: 0.42, green: 0.66, blue: 0.96), Color(red: 0.13, green: 0.38, blue: 0.82)], startPoint: .top, endPoint: .bottom))
-            .rotationEffect(.degrees(45))
-            .offset(x: size * 0.26, y: -size * 0.26)
-            .frame(width: size, height: size)
-            .clipShape(.rect(cornerRadius: size * 0.22, style: .continuous))
-    }
-}
-
 /// One Home-screen icon: the game's icon, what there is to know about it on its corner, and its name under it.
 struct LibraryTile: View {
     let app: InstalledApp
@@ -77,7 +60,13 @@ struct LibraryTile: View {
         let status = AppRow.status(app.info)
         VStack(spacing: 5) {
             GlossIcon(path: app.info.iconPath, title: app.title, size: iconSize)
-                .overlay { if isNew && app.info.runnable { NewRibbon(size: iconSize) } }
+                .overlay(alignment: .bottomTrailing) {
+                    if isNew && app.info.runnable {
+                        Circle().fill(.blue.gradient).frame(width: 9, height: 9)
+                            .overlay { Circle().stroke(.white, lineWidth: 1) }.shadow(radius: 1)
+                            .offset(x: 1, y: 1)
+                    }
+                }
                 .overlay(alignment: .topTrailing) { if !app.info.runnable { IconBadge().offset(x: 9, y: -9) } }
             IconName(text: app.title).frame(maxWidth: iconSize + 20)
         }
@@ -87,18 +76,6 @@ struct LibraryTile: View {
         .accessibilityLabel("\(app.title), \(status.text)")
         .accessibilityValue(isNew && app.info.runnable ? "New" : "")
         .accessibilityAddTraits(.isButton)
-    }
-}
-
-/// What the red badge means, under the games.
-struct LibraryLegend: View {
-    var body: some View {
-        HStack(spacing: 7) {
-            IconBadge(size: 17)
-            IconName(text: "Can\u{2019}t run here")
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -114,19 +91,40 @@ struct HomeDock: View {
     var body: some View {
         HStack(spacing: 0) {
             Button(action: add) { tile("Import", "plus", .green, Color(red: 0.04, green: 0.56, blue: 0.06)) }
+                .frame(maxWidth: recent.isEmpty ? .infinity : tileSize + 20)
                 .accessibilityIdentifier("dock-import")
-            Button(action: diary) { tile("Play Diary", "book.fill", .cyan, .blue) }
-                .accessibilityIdentifier("library-diary")
-            Menu {
-                ForEach(recent.isEmpty ? games : recent) { game in
-                    Button(game.title) { play(game) }
+            if recent.isEmpty {
+                Button(action: diary) { tile("Play Diary", "book.fill", .cyan, .blue) }
+                    .accessibilityIdentifier("library-diary")
+                Menu {
+                    ForEach(games) { game in Button(game.title) { play(game) } }
+                } label: { tile("Play", "play.fill", .orange, .red) }
+                .disabled(games.isEmpty)
+                .accessibilityIdentifier("dock-play")
+            } else {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(recent) { game in
+                            Button { play(game) } label: {
+                                VStack(spacing: 4) {
+                                    GlossIcon(path: game.info.iconPath, title: game.title, size: tileSize)
+                                    IconName(text: game.title)
+                                }.frame(maxWidth: .infinity).contentShape(.rect)
+                            }
+                            .containerRelativeFrame(.horizontal, count: 2, spacing: 0)
+                            .accessibilityLabel("Play " + game.title)
+                            .accessibilityIdentifier("recent-" + game.info.bundleIdentifier)
+                        }
+                    }.scrollTargetLayout()
                 }
-            } label: {
-                tile(recent.isEmpty ? "Play" : "Recent", "play.fill", .orange, .red)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollIndicators(.hidden)
+                .frame(height: tileSize + 20)
+                .frame(maxWidth: .infinity)
+                .id(recent.first?.id)
             }
-            .disabled(games.isEmpty && recent.isEmpty)
-            .accessibilityIdentifier("dock-play")
             Button(action: settings) { tile("Settings", "gearshape.fill", Color(white: 0.72), Color(white: 0.21)) }
+                .frame(maxWidth: recent.isEmpty ? .infinity : tileSize + 20)
                 .accessibilityIdentifier("dock-settings")
         }
         .buttonStyle(.plain)
@@ -136,8 +134,10 @@ struct HomeDock: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var tileSize: CGFloat { verticalSize == .compact ? 40 : min(62, standardSize) }
+
     private func tile(_ title: String, _ symbol: String, _ top: Color, _ bottom: Color) -> some View {
-        let size: CGFloat = verticalSize == .compact ? 40 : min(68, standardSize)
+        let size = tileSize
         let shape = RoundedRectangle(cornerRadius: size * 0.21, style: .continuous)
         let icon = shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
             .overlay {

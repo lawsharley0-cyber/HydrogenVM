@@ -37,11 +37,24 @@ struct RemixPage: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("remix-matching")
                     .disabled(progress != nil)
-                    .onChange(of: chosen.focused) { _, _ in
-                        chosen = chosen.fitting(model.museum)
+                    .onChange(of: chosen.focused) { _, focused in
+                        if focused {
+                            var active = chosen
+                            // Don't mistake the initial Night sample for a successful swap.
+                            if model.remix == nil && !active.isMixed && active.look == .night { active.look = nil }
+                            active.mixedPictures = true
+                            active.mixedSounds = true
+                            active = active.fitting(model.museum)
+                            if !active.isMixed && !others.isEmpty {
+                                active.source = .library
+                                active.mixedPictures = model.museum?.hasPictures == true
+                                active.mixedSounds = model.museum?.hasSounds == true
+                            }
+                            chosen = active
+                        } else { chosen = chosen.fitting(model.museum) }
                     }
                 } header: { Text("Matching") } footer: {
-                    Text(chosen.focused ? "Match by name and type. Characters swap with characters, music with music. Unsupported formats and unrecognized pictures stay in place." : "Shuffle by shape and duration.")
+                    Text(chosen.focused ? "Match textures by subject, shape and color, and sounds by type and length. Unmatched assets stay in place." : "Shuffle by shape and duration.")
                 }
                 mixing
                 if chosen.isMixed, !others.isEmpty { sources }
@@ -94,8 +107,8 @@ struct RemixPage: View {
     @ViewBuilder private var mixing: some View {
         if mixesPictures || mixesSounds {
             GlossSection {
-                if mixesPictures { Toggle("All pictures", isOn: Binding(get: { chosen.mixedPictures }, set: { chosen = chosen.mixing(pictures: $0, in: model.museum) })).accessibilityIdentifier("remix-pictures") }
-                if mixesSounds { Toggle("All sounds", isOn: Binding(get: { chosen.mixedSounds }, set: { chosen = chosen.mixing(sounds: $0, in: model.museum) })).accessibilityIdentifier("remix-sounds") }
+                if mixesPictures { Toggle(chosen.focused ? "Matching pictures" : "All pictures", isOn: Binding(get: { chosen.mixedPictures }, set: { chosen = chosen.mixing(pictures: $0, in: model.museum) })).accessibilityIdentifier("remix-pictures") }
+                if mixesSounds { Toggle(chosen.focused ? "Matching sounds" : "All sounds", isOn: Binding(get: { chosen.mixedSounds }, set: { chosen = chosen.mixing(sounds: $0, in: model.museum) })).accessibilityIdentifier("remix-sounds") }
             } header: {
                 Text("Mix up")
             } footer: {
@@ -169,7 +182,7 @@ struct RemixPage: View {
             } else {
                 Button(model.remix == nil ? "Make the remix" : "Make it again", systemImage: "wand.and.stars") { start(wanted) }
                     .fontWeight(.semibold)
-                    .disabled(wanted.isNothing || (wanted == model.remix && !wanted.isMixed) || (wanted.isMixed && wanted.source == .games([])))
+                    .disabled((chosen.focused && !wanted.isMixed) || wanted.isNothing || (wanted == model.remix && !wanted.isMixed) || (wanted.isMixed && wanted.source == .games([])))
                     .accessibilityIdentifier("remix-make")
                 if model.remix != nil {
                     Button("Take the remix off", role: .destructive) { start(Remix()) }.accessibilityIdentifier("remix-remove")

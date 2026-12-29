@@ -16,6 +16,24 @@ final class LibraryUITests: XCTestCase {
         app.launch()
     }
 
+    func testRecentShelf() {
+        app.terminate()
+        let games = (0..<10).map { "test.hydrogenvm.zone\($0)" }.joined(separator: "\n")
+        app.launchArguments += ["-library.recentlyPlayed", games]
+        app.launch()
+        let first = app.buttons["recent-test.hydrogenvm.zone0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        shot("Recent games in the glass dock")
+        let last = app.buttons["recent-test.hydrogenvm.zone9"]
+        for _ in 0..<10 where !last.isHittable {
+            let y = first.exists ? first.frame.midY : app.buttons["dock-settings"].frame.midY
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: y / app.frame.height))
+            start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y / app.frame.height)))
+        }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertTrue(app.buttons["dock-import"].isHittable && app.buttons["dock-settings"].isHittable)
+    }
+
     func testHomePages() {
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
         let dock = app.buttons["dock-import"]
@@ -371,6 +389,9 @@ final class LibraryUITests: XCTestCase {
         bring(focused)
         focused.tap()
         XCTAssertTrue(focused.isSelected)
+        let pictures = app.switches["remix-pictures"].firstMatch
+        bring(pictures)
+        XCTAssertTrue(pictures.comesTo("1"), "Focused should actually turn on picture swaps")
         shot("Focused remix")
     }
 

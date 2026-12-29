@@ -28,6 +28,8 @@ struct Exhibit: Identifiable, Hashable, Sendable {
     var seconds: Double?
     /// Letters and digits: whoever mixes pictures up leaves them, or nothing can be read any more.
     var isWriting = false
+    /// A small premultiplied RGBA thumbnail, only while making a focused remix.
+    var preview: [UInt8]? = nil
 
     var best: Place { places[0] }
     var id: String { "\(kind.rawValue)/\(best.path)" + (best.part.map { "|" + $0 } ?? "") + (best.figure.map { "#\($0.name)/\($0.x)/\($0.y)" } ?? "") }
