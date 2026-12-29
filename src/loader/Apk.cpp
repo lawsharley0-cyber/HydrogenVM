@@ -110,6 +110,11 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
                     if (dataType >= 0x10 && dataType <= 0x1F) m.minSdkVersion = int(data);
                     else if (!rawStr.empty()) m.minSdkVersion = std::atoi(rawStr.c_str());
                 }
+                if (name == "application" && attr == "name" && !rawStr.empty()) {
+                    if (rawStr[0] == '.') m.applicationClass = m.package + rawStr;
+                    else if (rawStr.find('.') == std::string::npos && !m.package.empty()) m.applicationClass = m.package + "." + rawStr;
+                    else m.applicationClass = rawStr;
+                }
                 if (name == "application" && attr == "label") { if (dataType == 1) m.labelRes = data; else m.label = rawStr; }
                 if (name == "application" && attr == "icon" && dataType == 1) m.iconRes = data;
                 if (name == "activity" && !sawActivity && attr == "screenOrientation") {
@@ -380,8 +385,12 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
     for (const auto& e : zip.entries()) {
         if (e.isDirectory() || e.isSymlink() || e.size == 0 || e.size > 16u << 20) continue;
         if (e.name.rfind("lib/", 0) == 0 || e.name.rfind("assets/", 0) == 0 || e.name.rfind("res/", 0) == 0 ||
-            e.name.rfind("META-INF/", 0) == 0 || e.name == "AndroidManifest.xml" || e.name == "resources.arsc" ||
+            e.name == "AndroidManifest.xml" || e.name == "resources.arsc" ||
             Runtime::Android::Dex::dexOrdinal(e.name).has_value())
+            continue;
+        if (e.name.rfind("META-INF/", 0) == 0 &&
+            e.name.rfind("META-INF/services/", 0) != 0 &&
+            e.name.rfind("META-INF/annotations/", 0) != 0)
             continue;
         const std::string ext = lowerExt(e.name);
         if (ext == ".so" || ext == ".dll" || ext == ".dylib" || ext == ".class" || ext == ".dex") continue;
@@ -545,6 +554,8 @@ AppInfo importApk(const std::string& apkPath, const std::string& appsRoot) {
           << "\t<key>HydrogenVMAndroidLibrary</key><string>" << xmlEscape(lib) << "</string>\n"
           << (m.launcherActivity.empty() ? "" :
               "\t<key>HydrogenVMAndroidLauncherActivity</key><string>" + xmlEscape(m.launcherActivity) + "</string>\n")
+          << (m.applicationClass.empty() ? "" :
+              "\t<key>HydrogenVMAndroidApplication</key><string>" + xmlEscape(m.applicationClass) + "</string>\n")
           << "\t<key>HydrogenVMAndroidEngine</key><string>" << xmlEscape(engine.name) << "</string>\n"
           << "\t<key>HydrogenVMAndroidEngineSupport</key><string>" << xmlEscape(engine.support) << "</string>\n"
           << "\t<key>MinimumOSVersion</key><string>Android</string>\n"

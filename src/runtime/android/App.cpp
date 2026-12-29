@@ -2,6 +2,7 @@
 // lifecycle and frame loop a GLSurfaceView would drive. See Android.hpp.
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/android/Jni.hpp"
+#include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/audio/Audio.hpp"
@@ -172,7 +173,11 @@ void registerJavaClasses(Jni& j) {
         const std::string path = x.proc.fenced(assetsDir(x.proc) + "/" + name);
         std::FILE* f = std::fopen(path.c_str(), "rb");
         x.proc.recordFileOpen("assets/" + name, "AssetManager.open", f ? 0 : errno, -1, 0, f != nullptr);
-        if (!f) return JValue(0);   // the game sees null (Java would throw FileNotFoundException)
+        if (!f) {
+            if (j.interpretsDex.load(std::memory_order_relaxed))
+                throw Dex::JavaException{u"Ljava/io/FileNotFoundException;"};
+            return JValue(0);   // native JNI callers expect null
+        }
         auto s = std::make_shared<AssetStream>();
         s->f = f;
         std::fseek(f, 0, SEEK_END);
@@ -1692,6 +1697,7 @@ struct Xash3dDriver final : Driver {
         j.method(kAct, "getCallingPackage", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) { return JValue(jni.newString("in.celest.xash3d.hl")); });
         const std::string guestBase = x.proc.guestPath(base);
         j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_BASEDIR"), j.newString(guestBase), 1});
+        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_GAMEDIR"), j.newString("valve"), 1});
         j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_EXTRAS_PAK1"), j.newString(x.proc.guestPath(assetsDir(x.proc) + "/extras.pak")), 1});
     }
     void surfaceReady(Ctx& x, const Surface& s) override {
@@ -1801,6 +1807,21 @@ struct DexActivityDriver final : Driver {
     }
 
     void create(Ctx& x) override {
+        if (const auto* info = x.proc.infoPlist()) {
+            if (const auto* appKey = info->get("HydrogenVMAndroidApplication");
+                appKey && appKey->type == Plist::Value::Type::String && !appKey->s.empty()) {
+                std::string appCls = appKey->s;
+                std::replace(appCls.begin(), appCls.end(), '.', '/');
+                const jobject appObj = j.newObject(appCls);
+                {
+                    std::lock_guard lock(j.mu);
+                    if (JObject* o = j.get(appObj)) o->permanent = true;
+                    j.staticFields["hvm.application"] = appObj;
+                }
+                Dex::invokeActivity(j, x, appCls, appObj, "<init>", "()V", {});
+                Dex::invokeActivity(j, x, appCls, appObj, "onCreate", "()V", {});
+            }
+        }
         activity = j.newObject(launcher);
         {
             std::lock_guard lock(j.mu);

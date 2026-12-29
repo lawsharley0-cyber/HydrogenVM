@@ -388,6 +388,7 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Landroid/view/ViewGroup$MarginLayoutParams;", u"Landroid/view/ViewGroup$LayoutParams;"},
         {u"Landroid/view/WindowManager$LayoutParams;", u"Landroid/view/ViewGroup$LayoutParams;"},
         {u"Landroid/app/Activity;", u"Landroid/view/ContextThemeWrapper;"},
+        {u"Landroid/app/Application;", u"Landroid/content/ContextWrapper;"},
         {u"Landroid/view/ContextThemeWrapper;", u"Landroid/content/ContextWrapper;"},
         {u"Landroid/content/ContextWrapper;", u"Landroid/content/Context;"},
         {u"Landroid/os/Bundle;", u"Landroid/os/BaseBundle;"},
@@ -403,6 +404,10 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/io/FilterOutputStream;", u"Ljava/io/OutputStream;"},
         {u"Ljava/io/PrintStream;", u"Ljava/io/OutputStream;"},
         {u"Ljava/io/BufferedReader;", u"Ljava/io/Reader;"},
+        {u"Ljava/io/FilterReader;", u"Ljava/io/Reader;"},
+        {u"Ljava/io/PushbackReader;", u"Ljava/io/FilterReader;"},
+        {u"Ljava/io/LineNumberReader;", u"Ljava/io/BufferedReader;"},
+        {u"Ljava/io/FilterWriter;", u"Ljava/io/Writer;"},
         {u"Ljava/io/InputStreamReader;", u"Ljava/io/Reader;"},
         {u"Ljava/io/StringReader;", u"Ljava/io/Reader;"},
         {u"Ljava/io/BufferedWriter;", u"Ljava/io/Writer;"},
@@ -429,6 +434,10 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/text/DateFormat;", u"Ljava/text/Format;"},
         {u"Ljava/text/MessageFormat;", u"Ljava/text/Format;"},
         {u"Ljava/text/StringCharacterIterator;", u"Ljava/text/CharacterIterator;"},
+        {u"Ljava/util/ListIterator;", u"Ljava/util/Iterator;"},
+        {u"Ljava/util/AbstractMap$SimpleImmutableEntry;", u"Ljava/util/Map$Entry;"},
+        {u"Ljava/util/AbstractMap$SimpleEntry;", u"Ljava/util/Map$Entry;"},
+        {u"Ljava/lang/Class;", u"Ljava/lang/reflect/Type;"},
         {u"Ljava/net/HttpURLConnection;", u"Ljava/net/URLConnection;"},
         {u"Ljava/util/concurrent/CancellationException;", u"Ljava/lang/IllegalStateException;"},
         {u"Ljava/util/concurrent/ExecutionException;", u"Ljava/lang/Exception;"},
@@ -441,6 +450,14 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/lang/ReflectiveOperationException;", u"Ljava/lang/Exception;"},
         {u"Ljava/io/IOException;", u"Ljava/lang/Exception;"},
         {u"Ljava/io/FileNotFoundException;", u"Ljava/io/IOException;"},
+        {u"Ljava/io/EOFException;", u"Ljava/io/IOException;"},
+        {u"Ljava/io/UTFDataFormatException;", u"Ljava/io/IOException;"},
+        {u"Ljava/io/InterruptedIOException;", u"Ljava/io/IOException;"},
+        {u"Ljava/io/CharConversionException;", u"Ljava/io/IOException;"},
+        {u"Ljava/io/UnsupportedEncodingException;", u"Ljava/io/IOException;"},
+        {u"Ljava/net/MalformedURLException;", u"Ljava/io/IOException;"},
+        {u"Ljava/nio/file/NoSuchFileException;", u"Ljava/io/IOException;"},
+        {u"Ljava/net/URISyntaxException;", u"Ljava/lang/Exception;"},
         {u"Ljava/util/NoSuchElementException;", u"Ljava/lang/RuntimeException;"},
         {u"Ljava/util/ConcurrentModificationException;", u"Ljava/lang/RuntimeException;"},
         {u"Ljava/util/MissingResourceException;", u"Ljava/lang/RuntimeException;"},
@@ -454,6 +471,8 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/util/HashMap;", u"Ljava/util/AbstractMap;"},
         {u"Ljava/util/TreeMap;", u"Ljava/util/AbstractMap;"},
         {u"Ljava/util/WeakHashMap;", u"Ljava/util/AbstractMap;"},
+        {u"Ljava/util/IdentityHashMap;", u"Ljava/util/AbstractMap;"},
+        {u"Ljava/util/EnumMap;", u"Ljava/util/AbstractMap;"},
         {u"Ljava/util/concurrent/ConcurrentHashMap;", u"Ljava/util/concurrent/ConcurrentMap;"},
         {u"Ljava/util/concurrent/ConcurrentMap;", u"Ljava/util/Map;"},
         {u"Ljava/util/Hashtable;", u"Ljava/util/Map;"},
@@ -461,6 +480,7 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/util/LinkedHashSet;", u"Ljava/util/HashSet;"},
         {u"Ljava/util/HashSet;", u"Ljava/util/AbstractSet;"},
         {u"Ljava/util/TreeSet;", u"Ljava/util/AbstractSet;"},
+        {u"Ljava/util/EnumSet;", u"Ljava/util/AbstractSet;"},
         {u"Ljava/util/concurrent/CopyOnWriteArraySet;", u"Ljava/util/AbstractSet;"},
         {u"Ljava/util/AbstractSet;", u"Ljava/util/Set;"},
         {u"Ljava/util/Set;", u"Ljava/util/Collection;"},
@@ -492,6 +512,15 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Landroid/view/animation/LinearInterpolator;", u"Landroid/view/animation/Interpolator;"},
         {u"Landroid/view/animation/Interpolator;", u"Landroid/animation/TimeInterpolator;"},
     };
+    if (to == u"Ljava/lang/Comparable;") {
+        if (from == u"Ljava/lang/String;" || from == u"Ljava/lang/Integer;" || from == u"Ljava/lang/Long;" ||
+            from == u"Ljava/lang/Float;" || from == u"Ljava/lang/Double;" || from == u"Ljava/lang/Short;" ||
+            from == u"Ljava/lang/Byte;" || from == u"Ljava/lang/Character;" || from == u"Ljava/lang/Boolean;" ||
+            from == u"Ljava/lang/Enum;" || from == u"Ljava/math/BigInteger;" || from == u"Ljava/math/BigDecimal;" ||
+            from == u"Ljava/util/Date;" || from == u"Ljava/io/File;" || from == u"Ljava/util/UUID;" ||
+            assignable(from, u"Ljava/lang/Enum;"))
+            return true;
+    }
     if (to == u"Ljava/lang/Cloneable;" || to == u"Ljava/io/Serializable;") {
         if (from == u"Ljava/util/ArrayList;" || from == u"Ljava/util/LinkedList;" ||
             from == u"Ljava/util/Vector;" || from == u"Ljava/util/Stack;" ||

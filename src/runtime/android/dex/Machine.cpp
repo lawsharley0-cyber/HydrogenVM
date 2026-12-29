@@ -74,7 +74,7 @@ BoundField* resolveField(LinkedClass* cls, const Symbol& key) {
 struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::State> {
     State(std::shared_ptr<ClassPath> path, Scheduler schedule, Host host)
         : path(std::move(path)), schedule(std::move(schedule)), host(std::move(host)),
-          arena(128 * 1024 * 1024, [this](auto from, auto to) { return assignable(from, to); },
+          arena(512 * 1024 * 1024, [this](auto from, auto to) { return assignable(from, to); },
                 this->host.checkMonitorStop, this->host.waitPump) {
         if (!this->path) throw FormatError("missing DEX class path");
     }
@@ -133,7 +133,18 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             else made->externalInterfaces.push_back(std::move(name));
         }
 
-        if (made->super) made->vtable = made->super->vtable;
+        // Java 8 default interface methods: inherit concrete methods from implemented interfaces,
+        // letting superclass implementations take precedence over interface defaults.
+        for (const auto* iface : made->interfaces) {
+            for (const auto& [sym, bm] : iface->vtable) {
+                if ((bm.method.flags & 0x0400u) == 0 && bm.method.codeOffset != 0)
+                    made->vtable.try_emplace(sym, bm);
+            }
+        }
+        if (made->super) {
+            for (const auto& [sym, bm] : made->super->vtable)
+                made->vtable.insert_or_assign(sym, bm);
+        }
         auto addMethods = [&](const auto& methods, bool virt) {
             for (const auto& method : methods) {
                 const auto id = file.method(method.index);

@@ -23,6 +23,7 @@ bool writeFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std
 struct ReflectedField { std::string name; std::string typeDesc; uint32_t flags = 0; };
 bool declaredFieldsFromJni(Process& process, const std::string& cls, std::vector<ReflectedField>& out);
 std::vector<jobject> collectionElementsFromJni(Process& process, Jni& jni, jobject ref);
+std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni& jni, jobject ref);
 jobject makeCollectionFromJni(Process& process, Jni& jni, bool isSet, const std::vector<jobject>& items);
 jobject makeMapFromJni(Process& process, Jni& jni, const std::vector<std::pair<jobject, jobject>>& entries);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);

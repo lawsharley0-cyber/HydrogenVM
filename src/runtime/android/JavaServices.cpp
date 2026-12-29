@@ -474,6 +474,12 @@ void registerJavaServices(Jni& j) {
         auto pr = prefsOf(j, self);
         return JValue(pr && pr->values.count(str(j, a[0])) ? 1 : 0);
     });
+    j.method(kSp, "registerOnSharedPreferenceChangeListener",
+             "(Landroid/content/SharedPreferences$OnSharedPreferenceChangeListener;)V",
+             [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method(kSp, "unregisterOnSharedPreferenceChangeListener",
+             "(Landroid/content/SharedPreferences$OnSharedPreferenceChangeListener;)V",
+             [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kSp, "getAll", "()Ljava/util/Map;", [](Jni& j, Ctx& x, jobject self, const auto&) {
         const jobject m = j.newObject("java/util/HashMap");
         std::vector<std::pair<std::string, std::string>> items;

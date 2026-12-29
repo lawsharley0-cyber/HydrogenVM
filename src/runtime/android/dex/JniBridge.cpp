@@ -174,6 +174,17 @@ public:
         collections.setClassType([this](uint32_t clsRef) -> std::optional<std::u16string> {
             return machine->classMirrorType(clsRef);
         });
+        collections.setEquals([this](uint32_t lhs, uint32_t rhs) -> bool {
+            const auto t = machine->heap().typeOf(lhs);
+            if (!machine->hasMethod(t, u"equals", u"(Ljava/lang/Object;)Z", false)) return false;
+            const Value callArgs[2] = {
+                {ValueKind::Reference, lhs},
+                {ValueKind::Reference, rhs},
+            };
+            const auto exec = machine->callInstance(t, u"equals", u"(Ljava/lang/Object;)Z", callArgs, false);
+            if (std::holds_alternative<JavaException>(exec)) return false;
+            return (std::get<Value>(exec).bits & 1) != 0;
+        });
     }
 
     std::shared_ptr<ArrayBacking> arrayBacking(Jni& j, jobject handle, char elem) {
@@ -376,6 +387,24 @@ public:
                     }
                 }
                 throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+            }
+            if (stat && owner == u"Ljava/util/EnumSet;" && name == u"allOf" &&
+                signature == u"(Ljava/lang/Class;)Ljava/util/EnumSet;" && args.size() == 1) {
+                const uint32_t clsRef = uint32_t(args[0].bits);
+                if (!clsRef) throw JavaException{u"Ljava/lang/NullPointerException;"};
+                std::vector<uint32_t> items;
+                if (auto target = machine->classMirrorType(clsRef)) {
+                    auto ex = machine->callStatic(*target, u"values", u"()[" + *target, {});
+                    if (auto* val = std::get_if<Value>(&ex); val && val->bits) {
+                        auto& heap = machine->heap();
+                        const int32_t len = heap.length(uint32_t(val->bits));
+                        items.reserve(size_t(len));
+                        for (int32_t i = 0; i < len; ++i)
+                            items.push_back(uint32_t(heap.element(uint32_t(val->bits), i).bits));
+                    }
+                }
+                const uint32_t setId = collections.makeSet(machine->heap(), std::move(items), u"Ljava/util/EnumSet;");
+                return Value{ValueKind::Reference, setId};
             }
             if (auto value = collections.invoke(machine->heap(), owner, name, signature, stat, args)) return value;
             if (auto value = lang.invoke(machine->heap(), owner, name, signature, stat, args)) return value;
@@ -679,6 +708,19 @@ std::vector<jobject> collectionElementsFromJni(Process& process, Jni& j, jobject
     const auto items = bridge.collections.copyElements(dexId);
     out.reserve(items.size());
     for (uint32_t item : items) out.push_back(bridge.exportReference(j, item));
+    return out;
+}
+
+std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni& j, jobject ref) {
+    std::vector<std::pair<jobject, jobject>> out;
+    if (!ref) return out;
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine) return out;
+    const uint32_t dexId = bridge.importReference(j, ref);
+    const auto entries = bridge.collections.copyMapEntries(dexId);
+    out.reserve(entries.size());
+    for (const auto& [k, v] : entries)
+        out.emplace_back(bridge.exportReference(j, k), bridge.exportReference(j, v));
     return out;
 }
 

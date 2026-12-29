@@ -791,6 +791,9 @@ void registerJavaUi(Jni& j) {
     j.method(kWin, "getDecorView", "()Landroid/view/View;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(singleton(j, "android/view/View"));
     });
+    j.method(kWin, "peekDecorView", "()Landroid/view/View;", [](Jni& j, Ctx&, jobject, const auto&) {
+        return JValue(singleton(j, "android/view/View"));
+    });
     j.method(kWin, "setSoftInputMode", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
     // android.app.Activity lifecycle and view hosting
@@ -882,6 +885,11 @@ void registerJavaUi(Jni& j) {
     });
     j.method("android/view/View", "getSystemUiVisibility", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "setSystemUiVisibility", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/view/View", "setWillNotDraw", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/view/View", "willNotDraw", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/view/View", "getContext", "()Landroid/content/Context;", [](Jni& j, Ctx&, jobject, const auto&) {
+        return JValue(singleton(j, "android/app/Activity"));
+    });
     j.method("android/os/Looper", "myLooper", "()Landroid/os/Looper;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(singleton(j, "android/os/Looper"));
     });
@@ -935,6 +943,8 @@ void registerJavaUi(Jni& j) {
         j.invoke(x, j.methodId("android/content/res/Configuration", "<init>", "()V", false), cfg, {});
         return JValue(cfg);
     });
+    j.method("android/content/res/Resources", "updateConfiguration", "(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V",
+             [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/content/pm/ActivityInfo"] = "java/lang/Object";
     j.method("android/content/pm/PackageManager", "getActivityInfo", "(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;",
              [](Jni& j, Ctx&, jobject, const auto&) {
@@ -1009,8 +1019,161 @@ void registerJavaUi(Jni& j) {
     j.method("android/app/FragmentTransaction", "commit", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/app/FragmentTransaction", "commitAllowingStateLoss", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Handler", "getLooper", "()Landroid/os/Looper;", [](Jni& j, Ctx&, jobject, const auto&) {
-        return JValue(j.newObject("android/os/Looper"));
+        return JValue(singleton(j, "android/os/Looper"));
     });
+    j.superclasses["android/media/MediaScannerConnection"] = "java/lang/Object";
+    j.method("android/graphics/Paint", "setShadowLayer", "(FFFI)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/graphics/Paint", "setAlpha", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/graphics/Paint", "setARGB", "(IIII)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/graphics/Paint", "setDither", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/graphics/Paint", "setFilterBitmap", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.superclasses["android/graphics/Paint$Align"] = "java/lang/Enum";
+    for (const char* al : {"LEFT", "CENTER", "RIGHT"}) {
+        const jobject o = j.newObject("android/graphics/Paint$Align");
+        if (JObject* jo = j.get(o)) { jo->permanent = true; jo->fields["name"] = j.newString(al); }
+        j.staticFields[std::string("android/graphics/Paint$Align.") + al] = o;
+    }
+    j.superclasses["android/graphics/Paint$Style"] = "java/lang/Enum";
+    for (const char* st : {"FILL", "STROKE", "FILL_AND_STROKE"}) {
+        const jobject o = j.newObject("android/graphics/Paint$Style");
+        if (JObject* jo = j.get(o)) { jo->permanent = true; jo->fields["name"] = j.newString(st); }
+        j.staticFields[std::string("android/graphics/Paint$Style.") + st] = o;
+    }
+    j.superclasses["android/graphics/BitmapFactory"] = "java/lang/Object";
+    j.superclasses["android/graphics/BitmapFactory$Options"] = "java/lang/Object";
+    j.method("android/graphics/BitmapFactory$Options", "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    auto makeDummyBitmap = [](Jni& j, int32_t w = 32, int32_t h = 32) {
+        const jobject bm = j.newObject("android/graphics/Bitmap");
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* o = j.get(bm)) {
+            o->fields["width"] = uint32_t(w > 0 ? w : 32);
+            o->fields["height"] = uint32_t(h > 0 ? h : 32);
+        }
+        return bm;
+    };
+    j.superclasses["android/graphics/Bitmap$Config"] = "java/lang/Enum";
+    for (const char* cf : {"ALPHA_8", "RGB_565", "ARGB_4444", "ARGB_8888", "RGBA_F16", "HARDWARE"}) {
+        const jobject o = j.newObject("android/graphics/Bitmap$Config");
+        if (JObject* jo = j.get(o)) { jo->permanent = true; jo->fields["name"] = j.newString(cf); }
+        j.staticFields[std::string("android/graphics/Bitmap$Config.") + cf] = o;
+    }
+    j.method("android/graphics/BitmapFactory", "decodeResource", "(Landroid/content/res/Resources;I)Landroid/graphics/Bitmap;",
+             [makeDummyBitmap](Jni& j, Ctx&, jobject, const auto&) { return JValue(makeDummyBitmap(j)); });
+    j.method("android/graphics/BitmapFactory", "decodeResource", "(Landroid/content/res/Resources;ILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;",
+             [makeDummyBitmap](Jni& j, Ctx&, jobject, const auto&) { return JValue(makeDummyBitmap(j)); });
+    j.method("android/graphics/BitmapFactory", "decodeStream", "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;",
+             [makeDummyBitmap](Jni& j, Ctx&, jobject, const auto&) { return JValue(makeDummyBitmap(j)); });
+    j.method("android/graphics/BitmapFactory", "decodeStream", "(Ljava/io/InputStream;Landroid/graphics/Rect;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;",
+             [makeDummyBitmap](Jni& j, Ctx&, jobject, const auto&) { return JValue(makeDummyBitmap(j)); });
+    j.method("android/graphics/Bitmap", "createBitmap", "(Landroid/graphics/Bitmap;IIII)Landroid/graphics/Bitmap;",
+             [makeDummyBitmap](Jni& j, Ctx&, jobject, const auto& a) { return JValue(makeDummyBitmap(j, int32_t(a[3]), int32_t(a[4]))); });
+    j.method("android/graphics/Bitmap", "createBitmap", "(Landroid/graphics/Bitmap;IIIILandroid/graphics/Matrix;Z)Landroid/graphics/Bitmap;",
+             [makeDummyBitmap](Jni& j, Ctx&, jobject, const auto& a) { return JValue(makeDummyBitmap(j, int32_t(a[3]), int32_t(a[4]))); });
+    j.method("android/graphics/Bitmap", "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
+             [makeDummyBitmap](Jni& j, Ctx&, jobject, const auto& a) { return JValue(makeDummyBitmap(j, int32_t(a[0]), int32_t(a[1]))); });
+    j.method("android/graphics/Bitmap", "createScaledBitmap", "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;",
+             [makeDummyBitmap](Jni& j, Ctx&, jobject, const auto& a) { return JValue(makeDummyBitmap(j, int32_t(a[1]), int32_t(a[2]))); });
+    j.method("android/graphics/Bitmap", "recycle", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/graphics/Bitmap", "isRecycled", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    {
+        const std::string kMat = "android/graphics/Matrix";
+        j.superclasses[kMat] = "java/lang/Object";
+        j.method(kMat, "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kMat, "<init>", "(Landroid/graphics/Matrix;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kMat, "reset", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kMat, "set", "(Landroid/graphics/Matrix;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kMat, "isIdentity", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+        for (const char* m : {"setRotate", "postRotate", "preRotate"}) {
+            j.method(kMat, m, "(F)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+            j.method(kMat, m, "(F)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+            j.method(kMat, m, "(FFF)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+            j.method(kMat, m, "(FFF)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+        }
+        for (const char* m : {"setScale", "postScale", "preScale", "setTranslate", "postTranslate", "preTranslate"}) {
+            j.method(kMat, m, "(FF)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+            j.method(kMat, m, "(FF)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+            j.method(kMat, m, "(FFFF)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+            j.method(kMat, m, "(FFFF)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+        }
+        j.method(kMat, "mapPoints", "([F)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kMat, "mapPoints", "([F[F)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kMat, "mapRect", "(Landroid/graphics/RectF;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+        j.method(kMat, "mapRect", "(Landroid/graphics/RectF;Landroid/graphics/RectF;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+    }
+    j.method("android/graphics/Bitmap", "getWidth", "()I", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(o && o->fields["width"] ? uint32_t(o->fields["width"]) : 32u);
+    });
+    j.method("android/graphics/Bitmap", "getHeight", "()I", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(o && o->fields["height"] ? uint32_t(o->fields["height"]) : 32u);
+    });
+    j.method("android/media/MediaScannerConnection", "scanFile",
+             "(Landroid/content/Context;[Ljava/lang/String;[Ljava/lang/String;Landroid/media/MediaScannerConnection$OnScanCompletedListener;)V",
+             [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    {
+        const std::string kSA = "android/util/SparseArray";
+        j.superclasses[kSA] = "java/lang/Object";
+        using SparseMap = std::map<int32_t, jobject>;
+        auto saOf = [](Jni& j, jobject self) -> std::shared_ptr<SparseMap> {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            JObject* o = j.get(self);
+            if (!o) return nullptr;
+            if (auto* p = std::any_cast<std::shared_ptr<SparseMap>>(&o->host)) return *p;
+            auto m = std::make_shared<SparseMap>();
+            o->host = m;
+            return m;
+        };
+        j.method(kSA, "<init>", "()V", [saOf](Jni& j, Ctx&, jobject self, const auto&) { (void)saOf(j, self); return JValue(0); });
+        j.method(kSA, "<init>", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto&) { (void)saOf(j, self); return JValue(0); });
+        j.method(kSA, "put", "(ILjava/lang/Object;)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (auto m = saOf(j, self)) (*m)[int32_t(a[0])] = jobject(a[1]);
+            return JValue(0);
+        });
+        j.method(kSA, "append", "(ILjava/lang/Object;)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (auto m = saOf(j, self)) (*m)[int32_t(a[0])] = jobject(a[1]);
+            return JValue(0);
+        });
+        j.method(kSA, "get", "(I)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (auto m = saOf(j, self)) if (auto it = m->find(int32_t(a[0])); it != m->end()) return JValue(it->second);
+            return JValue(0);
+        });
+        j.method(kSA, "get", "(ILjava/lang/Object;)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (auto m = saOf(j, self)) if (auto it = m->find(int32_t(a[0])); it != m->end()) return JValue(it->second);
+            return JValue(a[1]);
+        });
+        j.method(kSA, "delete", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (auto m = saOf(j, self)) m->erase(int32_t(a[0]));
+            return JValue(0);
+        });
+        j.method(kSA, "remove", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (auto m = saOf(j, self)) m->erase(int32_t(a[0]));
+            return JValue(0);
+        });
+        j.method(kSA, "size", "()I", [saOf](Jni& j, Ctx&, jobject self, const auto&) {
+            auto m = saOf(j, self); return JValue(m ? uint32_t(m->size()) : 0u);
+        });
+        j.method(kSA, "clear", "()V", [saOf](Jni& j, Ctx&, jobject self, const auto&) {
+            if (auto m = saOf(j, self)) m->clear();
+            return JValue(0);
+        });
+        j.method(kSA, "keyAt", "(I)I", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (auto m = saOf(j, self)) {
+                int32_t idx = int32_t(a[0]);
+                for (const auto& [k, _] : *m) if (idx-- == 0) return JValue(uint32_t(k));
+            }
+            return JValue(0);
+        });
+        j.method(kSA, "valueAt", "(I)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (auto m = saOf(j, self)) {
+                int32_t idx = int32_t(a[0]);
+                for (const auto& [_, v] : *m) if (idx-- == 0) return JValue(v);
+            }
+            return JValue(0);
+        });
+    }
     j.method("android/content/Context", "startActivities", "([Landroid/content/Intent;Landroid/os/Bundle;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/content/res/TypedArray"] = "java/lang/Object";
     j.method("android/content/res/TypedArray", "hasValue", "(I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1166,6 +1329,7 @@ void registerJavaUi(Jni& j) {
             j.method(kPaint, m, "(F)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method(kPaint, "setARGB", "(IIII)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method(kPaint, "setStyle", "(Landroid/graphics/Paint$Style;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(kPaint, "setTextAlign", "(Landroid/graphics/Paint$Align;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method(kPaint, "setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;", [](Jni&, Ctx&, jobject, const auto& a) { return a[0]; });
         j.method(kPaint, "measureText", "(Ljava/lang/String;)F", [](Jni& j, Ctx&, jobject, const auto& a) {
             return jfloat(float(j.string(jobject(a[0])).size()) * 8.0f);
@@ -1220,6 +1384,7 @@ void registerJavaUi(Jni& j) {
     });
     for (const char* ctx : {"android/content/Context", "android/app/Activity"}) {
         j.method(ctx, "startActivity", "(Landroid/content/Intent;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(ctx, "getColor", "(I)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0xff000000u); });
         j.method(ctx, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;", [&p](Jni& j, Ctx& x, jobject, const auto&) {
             const jobject pm = singleton(j, "android/content/pm/PackageManager");
             const uint32_t mid = j.methodId("android/content/pm/PackageManager", "getApplicationInfo",
@@ -1326,6 +1491,10 @@ void registerJavaUi(Jni& j) {
             initLayoutParamsFields(j, self, int32_t(a[0]), int32_t(a[1]));
             return JValue(0);
         });
+        j.method(lp, "<init>", "(III)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
+            initLayoutParamsFields(j, self, int32_t(a[0]), int32_t(a[1]));
+            return JValue(0);
+        });
     }
     j.method("android/widget/FrameLayout", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/LinearLayout", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1415,8 +1584,11 @@ void registerJavaUi(Jni& j) {
     j.method("android/os/Looper", "getMainLooper", "()Landroid/os/Looper;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(singleton(j, "android/os/Looper"));
     });
+    j.superclasses["android/os/Handler$Callback"] = "java/lang/Object";
     j.method("android/os/Handler", "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Handler", "<init>", "(Landroid/os/Looper;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/os/Handler", "<init>", "(Landroid/os/Handler$Callback;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/os/Handler", "<init>", "(Landroid/os/Looper;Landroid/os/Handler$Callback;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Handler", "createAsync", "(Landroid/os/Looper;)Landroid/os/Handler;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(j.newObject("android/os/Handler"));
     });
@@ -1428,6 +1600,14 @@ void registerJavaUi(Jni& j) {
         if (const jobject r = jobject(a[0])) j.invoke(x, j.methodId("java/lang/Runnable", "run", "()V", false), r, {});
         return JValue(1);
     });
+    j.method("android/os/Handler", "removeCallbacks", "(Ljava/lang/Runnable;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/os/Handler", "removeCallbacks", "(Ljava/lang/Runnable;Ljava/lang/Object;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/os/Handler", "removeCallbacksAndMessages", "(Ljava/lang/Object;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/os/Handler", "removeMessages", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("android/os/Handler", "sendEmptyMessage", "(I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+    j.method("android/os/Handler", "sendEmptyMessageDelayed", "(IJ)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+    j.method("android/os/Handler", "sendMessage", "(Landroid/os/Message;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+    j.method("android/os/Handler", "sendMessageDelayed", "(Landroid/os/Message;J)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
     j.method("android/os/HandlerThread", "<init>", "(Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/HandlerThread", "getLooper", "()Landroid/os/Looper;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(singleton(j, "android/os/Looper"));
@@ -1511,8 +1691,14 @@ void registerJavaUi(Jni& j) {
         j.method("android/util/Log", lvl, "(Ljava/lang/String;Ljava/lang/String;)I", logFn);
         j.method("android/util/Log", lvl, "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I", logFn);
     }
+    j.method("android/util/Log", "isLoggable", "(Ljava/lang/String;I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     struct SparseMap { std::unordered_map<int32_t, int32_t> entries; };
     j.method("android/util/SparseIntArray", "<init>", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* o = j.get(self)) o->host = std::make_shared<SparseMap>();
+        return JValue(0);
+    });
+    j.method("android/util/SparseIntArray", "<init>", "(I)V", [](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* o = j.get(self)) o->host = std::make_shared<SparseMap>();
         return JValue(0);
@@ -1923,6 +2109,47 @@ void registerJavaUi(Jni& j) {
         }
         return JValue(arr);
     });
+    j.method(kFile, "listFiles", "(Ljava/io/FilenameFilter;)[Ljava/io/File;", [&p, fpath](Jni& j, Ctx& x, jobject self, const auto& a) {
+        const std::string base = fpath(j, self);
+        const jobject filter = jobject(a[0]);
+        std::vector<std::string> kept;
+        std::error_code ec;
+        const uint32_t acceptMid = j.methodId("java/io/FilenameFilter", "accept", "(Ljava/io/File;Ljava/lang/String;)Z", false);
+        for (auto& e : fs::directory_iterator(p.hostPath(base), ec)) {
+            const std::string fn = e.path().filename().string();
+            bool ok = true;
+            if (filter) ok = j.invoke(x, acceptMid, filter, {self, j.newString(fn)}) != 0;
+            if (ok) kept.push_back(base + "/" + fn);
+        }
+        if (ec) return JValue(0);
+        const jobject arr = j.newArray('L', uint32_t(kept.size()));
+        for (size_t i = 0; i < kept.size(); ++i) {
+            const jobject f = newFileObj(j, kept[i]);
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(arr)) o->refs[i] = f;
+        }
+        return JValue(arr);
+    });
+    j.method(kFile, "listFiles", "(Ljava/io/FileFilter;)[Ljava/io/File;", [&p, fpath](Jni& j, Ctx& x, jobject self, const auto& a) {
+        const std::string base = fpath(j, self);
+        const jobject filter = jobject(a[0]);
+        std::vector<jobject> kept;
+        std::error_code ec;
+        const uint32_t acceptMid = j.methodId("java/io/FileFilter", "accept", "(Ljava/io/File;)Z", false);
+        for (auto& e : fs::directory_iterator(p.hostPath(base), ec)) {
+            const jobject f = newFileObj(j, base + "/" + e.path().filename().string());
+            bool ok = true;
+            if (filter) ok = j.invoke(x, acceptMid, filter, {f}) != 0;
+            if (ok) kept.push_back(f);
+        }
+        if (ec) return JValue(0);
+        const jobject arr = j.newArray('L', uint32_t(kept.size()));
+        for (size_t i = 0; i < kept.size(); ++i) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(arr)) o->refs[i] = kept[i];
+        }
+        return JValue(arr);
+    });
 
     // java.io.FileInputStream / FileOutputStream
     struct FileStream { std::FILE* f = nullptr; ~FileStream() { if (f) std::fclose(f); } };
@@ -2066,9 +2293,44 @@ void registerJavaUi(Jni& j) {
         if (!a[0] || !a[1]) return JValue(0);
         return j.invoke(x, j.methodId("java/lang/Object", "equals", "(Ljava/lang/Object;)Z", false), jobject(a[0]), {a[1]});
     });
-    j.method("java/util/logging/Logger", "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;", [](Jni& j, Ctx&, jobject, const auto&) {
-        return JValue(singleton(j, "java/util/logging/Logger"));
+    j.superclasses["java/util/logging/Level"] = "java/lang/Object";
+    for (const auto& [nm, val] : std::initializer_list<std::pair<const char*, int32_t>>{
+             {"OFF", INT32_MAX}, {"SEVERE", 1000}, {"WARNING", 900}, {"INFO", 800},
+             {"CONFIG", 700}, {"FINE", 500}, {"FINER", 400}, {"FINEST", 300}, {"ALL", INT32_MIN}}) {
+        const jobject lv = j.newObject("java/util/logging/Level");
+        if (JObject* o = j.get(lv)) {
+            o->permanent = true;
+            o->fields["name"] = j.newString(nm);
+            o->fields["value"] = uint32_t(val);
+        }
+        j.staticFields[std::string("java/util/logging/Level.") + nm] = lv;
+    }
+    j.method("java/util/logging/Level", "intValue", "()I", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(o ? uint32_t(o->fields["value"]) : 800u);
     });
+    j.method("java/util/logging/Level", "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(o && o->fields["name"] ? o->fields["name"] : j.newString("INFO"));
+    });
+    j.method("java/util/logging/Logger", "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;", [](Jni& j, Ctx&, jobject, const auto& a) {
+        const jobject l = j.newObject("java/util/logging/Logger");
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* o = j.get(l)) o->fields["name"] = a[0];
+        return JValue(l);
+    });
+    j.method("java/util/logging/Logger", "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return JValue(o && o->fields["name"] ? o->fields["name"] : j.newString(""));
+    });
+    j.method("java/util/logging/Logger", "isLoggable", "(Ljava/util/logging/Level;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("java/util/logging/Logger", "setLevel", "(Ljava/util/logging/Level;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("java/util/logging/Logger", "getLevel", "()Ljava/util/logging/Level;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/LogRecord;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/Level;Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Throwable;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
     // java.lang.Thread
@@ -2185,7 +2447,9 @@ void registerJavaUi(Jni& j) {
         }
         return JValue(0);
     });
+    static thread_local jobject tlsCurrentJavaThread = 0;
     j.method(kThread, "currentThread", "()Ljava/lang/Thread;", [threadStateOf](Jni& j, Ctx&, jobject, const auto&) {
+        if (tlsCurrentJavaThread) return JValue(tlsCurrentJavaThread);
         const jobject cur = singleton(j, "java/lang/Thread");
         if (auto st = threadStateOf(j, cur)) {
             std::lock_guard<std::mutex> lk(st->mu);
@@ -2218,6 +2482,7 @@ void registerJavaUi(Jni& j) {
                 return JValue(0);
             }
             target = st->runnable;
+            if (!target && !cls.empty() && cls != "java/lang/Thread") target = self;
             if (!target) {
                 st->finished = true;
                 return JValue(0);
@@ -2225,7 +2490,8 @@ void registerJavaUi(Jni& j) {
             st->alive = true;
         }
         Process* proc = &x.proc;
-        Dex::guestScheduler(*proc)([proc, st, target] {
+        Dex::guestScheduler(*proc)([proc, st, target, self] {
+            tlsCurrentJavaThread = self;
             try {
                 auto& jniEnv = jni(*proc);
                 Ctx wx{*proc, proc->currentThread().cpu, proc->mem()};
@@ -2239,6 +2505,7 @@ void registerJavaUi(Jni& j) {
                     Dex::invokeFromJni(jniEnv, wx, {rcls, "run", "()V", false}, target, {}, rcls, false, ignored);
                 }
             } catch (...) {}
+            tlsCurrentJavaThread = 0;
             std::lock_guard<std::mutex> lk(st->mu);
             st->alive = false;
             st->finished = true;
@@ -2246,10 +2513,11 @@ void registerJavaUi(Jni& j) {
         });
         return JValue(0);
     });
-    j.method(kThread, "join", "()V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
+    j.method(kThread, "join", "()V", [threadStateOf](Jni& j, Ctx& x, jobject self, const auto&) {
         if (auto st = threadStateOf(j, self)) {
             std::unique_lock<std::mutex> lk(st->mu);
-            while (st->started && st->runnable && !st->finished) restFor(st->cv, lk, std::chrono::milliseconds(50));
+            while (st->started && !st->finished && !x.proc.stopping())
+                restFor(st->cv, lk, std::chrono::milliseconds(50));
         }
         return JValue(0);
     });

@@ -636,6 +636,68 @@ void registerJavaGles(Jni& j) {
     j.method(kGl, "glViewport", "(IIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
         glCall(x, "glViewport", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
     });
+    j.method(kGl, "glStencilMask", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilMask", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilMaskSeparate", "(II)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilMaskSeparate", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilFunc", "(III)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilFunc", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilFuncSeparate", "(IIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilFuncSeparate", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilOp", "(III)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilOp", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])}); return JValue(0);
+    });
+    j.method(kGl, "glStencilOpSeparate", "(IIII)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glStencilOpSeparate", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3])}); return JValue(0);
+    });
+    j.method(kGl, "glClearStencil", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glClearStencil", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glClearDepthf", "(F)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glClearDepthf", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glDepthRangef", "(FF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glDepthRangef", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+    });
+    j.method(kGl, "glPolygonOffset", "(FF)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glPolygonOffset", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+    });
+    j.method(kGl, "glSampleCoverage", "(FZ)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glSampleCoverage", {uint32_t(a[0]), uint32_t(a[1]) & 1}); return JValue(0);
+    });
+    j.method(kGl, "glLineWidth", "(F)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glLineWidth", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glFrontFace", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glFrontFace", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glCullFace", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glCullFace", {uint32_t(a[0])}); return JValue(0);
+    });
+    j.method(kGl, "glHint", "(II)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        glCall(x, "glHint", {uint32_t(a[0]), uint32_t(a[1])}); return JValue(0);
+    });
+    j.method(kGl, "glFlush", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+        glCall(x, "glFlush", {}); return JValue(0);
+    });
+    j.method(kGl, "glFinish", "()V", [](Jni&, Ctx& x, jobject, const auto&) {
+        glCall(x, "glFinish", {}); return JValue(0);
+    });
+    j.method(kGl, "glReadPixels", "(IIIIIILjava/nio/Buffer;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        auto buf = resolveBuffer(j, x, jobject(a[6]), false);
+        glCall(x, "glReadPixels", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]),
+                                   uint32_t(a[4]), uint32_t(a[5]), buf.addr});
+        if (!buf.direct && buf.backingArray && buf.bytes) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* arr = j.get(buf.backingArray); arr && buf.byteOffset + buf.bytes <= arr->data.size())
+                std::memcpy(arr->data.data() + buf.byteOffset, x.mem.host(buf.addr), buf.bytes);
+        }
+        return JValue(0);
+    });
 }
 
 } // namespace Hydrogen::Runtime::Android
