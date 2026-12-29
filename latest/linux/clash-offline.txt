@@ -63,3 +63,7 @@ ok returning home retains the committed entry fee
 ok progress isn't written through a link to another game's folder
 ok guest package activates offline backend without bypassing executable pinning
 ok unknown package backends fail explicitly without enabling another service
+ok an older guest without a home screen has nothing to save, and goes on
+ok a home screen that is there is looked at as before
+ok no other game is touched
+ok nor a guest with other code at that place
