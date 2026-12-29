@@ -99,7 +99,11 @@ struct Remix: Codable, Equatable, Sendable {
     /// What is drawn over a picture, or over the figures on it.
     struct Repaint: Equatable, Sendable {
         /// `figure`: which one is drawn over. nil: all of the picture.
-        struct Put: Equatable, Sendable { var figure: Figure?; var from: Loan }
+        struct Put: Equatable, Sendable {
+            var figure: Figure?
+            var from: Loan
+            var alternatives: [Loan] = []
+        }
         var sheet: Exhibit.Place
         var puts: [Put]
     }
@@ -176,7 +180,20 @@ struct Remix: Codable, Equatable, Sendable {
         ("ambient", ["ambient","ambience","wind","rain"]),
     ]
 
-    static func focusedSounds<R: RandomNumberGenerator>(_ game: Game, from others: [Game], firstOnly: Bool = false, using random: inout R) -> [Exhibit.Place: Loan] {
+    // Preserve the seeded first choice. Only decode runners-up if that choice fails.
+    private struct Ranked {
+        private var choices: [(Double, Loan)] = []
+        var first: Loan? { choices.first?.1 }
+        var alternatives: [Loan] { choices.dropFirst().map { $0.1 } }
+        mutating func add(_ loan: Loan, score: Double) {
+            if choices.count == 3 && score >= choices[2].0 { return }
+            guard !choices.contains(where: { $0.1 == loan }) else { return }
+            choices.insert((score, loan), at: choices.firstIndex { $0.0 > score } ?? choices.count)
+            if choices.count > 3 { choices.removeLast() }
+        }
+    }
+
+    static func focusedSounds<R: RandomNumberGenerator>(_ game: Game, from others: [Game], firstOnly: Bool = false, also: (Exhibit.Place, [Loan]) -> Void = { _, _ in }, using random: inout R) -> [Exhibit.Place: Loan] {
         var result: [Exhibit.Place: Loan] = [:]
         let sources = others.isEmpty ? [game] : others
         let pool = sources.flatMap { source in
@@ -195,7 +212,7 @@ struct Remix: Codable, Equatable, Sendable {
             let center = choices.partitioningIndex { ($0.1.seconds ?? 0) >= seconds }
             let keys = tags(item)
             for target in item.places where !target.isFixed {
-                var best = Double.infinity
+                var ranked = Ranked()
                 var left = center - 1, right = center, considered = 0
                 while (left >= low || right < high) && considered < 48 {
                     let index: Int
@@ -213,12 +230,12 @@ struct Remix: Codable, Equatable, Sendable {
                     let duration = abs(log(((donor.seconds ?? 0) + 0.05) / (seconds + 0.05)))
                     let overlap = Double(keys.intersection(tags(donor)).count)
                     let cost = duration - 0.25 * overlap + Double.random(in: 0...0.09, using: &random)
-                    if cost < best {
-                        result[target] = Loan(bundle: bundle, place: source)
-                        if firstOnly { return result }
-                        best = cost
-                    }
+                    let loan = Loan(bundle: bundle, place: source)
+                    if firstOnly { return [target: loan] }
+                    ranked.add(loan, score: cost)
                 }
+                result[target] = ranked.first
+                also(target, ranked.alternatives)
             }
         }
         return result
@@ -227,14 +244,17 @@ struct Remix: Codable, Equatable, Sendable {
     /// Which sound is heard in the place of which: every sound that has another like it gets one, and never its own.
     /// Songs only change places with songs, and a sound with one that is about as long: ten seconds of thunder for each step
     /// that somebody walks would be no fun, and more sounds at once than a game can play.
-    static func mixed<R: RandomNumberGenerator>(_ museum: GameMuseum, using random: inout R) -> [Exhibit.Place: Exhibit.Place] {
+    static func mixed<R: RandomNumberGenerator>(_ museum: GameMuseum, also: (Exhibit.Place, [Exhibit.Place]) -> Void = { _, _ in }, using random: inout R) -> [Exhibit.Place: Exhibit.Place] {
         var result: [Exhibit.Place: Exhibit.Place] = [:]
         for alike in museum.soundsToMix {
             let order = alike.shuffled(using: &random)
             for (index, sound) in order.enumerated() {
                 // In every language and size the same new one, but inside a file only one that there is room for.
                 for place in sound.places where !place.isFixed {
-                    result[place] = (1..<order.count).lazy.map { order[(index + $0) % order.count].best }.first(where: place.hasRoom)
+                    let options = (1..<order.count).lazy.map { order[(index + $0) % order.count].best }
+                        .filter { place.hasRoom(for: $0) && (place.takesAnySound || place.fileKind == $0.fileKind) }.prefix(3)
+                    result[place] = options.first
+                    also(place, Array(options.dropFirst()))
                 }
             }
         }
@@ -242,7 +262,7 @@ struct Remix: Codable, Equatable, Sendable {
     }
 
     /// The same with the sounds of other games: any that is about as long, and that can be made into one as the game has there.
-    static func borrowed<R: RandomNumberGenerator>(_ museum: GameMuseum, from others: [Game], using random: inout R) -> [Exhibit.Place: Loan] {
+    static func borrowed<R: RandomNumberGenerator>(_ museum: GameMuseum, from others: [Game], also: (Exhibit.Place, [Loan]) -> Void = { _, _ in }, using random: inout R) -> [Exhibit.Place: Loan] {
         var result: [Exhibit.Place: Loan] = [:]
         for kind in [Exhibit.Kind.sound, .song] {
             let all = others.flatMap { game in game.museum.all(kind).map { (seconds: $0.seconds ?? 0, loan: Loan(bundle: game.bundle, place: $0.best)) } }.sorted { $0.seconds < $1.seconds }
@@ -253,7 +273,11 @@ struct Remix: Codable, Equatable, Sendable {
                     for (times, more) in [(2.0, 0.3), (4.0, 0.6)] {
                         let first = all.partitioningIndex { $0.seconds >= (seconds - more) / times }, end = all.partitioningIndex { $0.seconds > seconds * times + more }
                         let fitting = all[first..<max(first, end)].filter { place.hasRoom(for: $0.loan.place) && (place.takesAnySound || $0.loan.place.fileKind == place.fileKind) }
-                        if let one = fitting.randomElement(using: &random) { result[place] = one.loan; break }
+                        if let one = fitting.randomElement(using: &random) {
+                            result[place] = one.loan
+                            also(place, fitting.lazy.map(\.loan).filter { $0 != one.loan }.prefix(2).map { $0 })
+                            break
+                        }
                     }
                 }
             }
@@ -270,7 +294,11 @@ struct Remix: Codable, Equatable, Sendable {
             var near = !focused && targets.count > 8 ? pool.some(6, using: &random) : nil
             let puts = targets.compactMap { place, one -> Repaint.Put? in
                 let own = Loan(bundle: game.bundle, place: one.best)
-                return (near?.like(one, but: own, using: &random) ?? pool.like(one, but: own, using: &random)).map { Repaint.Put(figure: place.figure, from: $0) }
+                if let first = near?.like(one, but: own, using: &random) {
+                    return Repaint.Put(figure: place.figure, from: first, alternatives: near?.alternatives ?? [])
+                }
+                guard let first = pool.like(one, but: own, using: &random) else { return nil }
+                return Repaint.Put(figure: place.figure, from: first, alternatives: pool.alternatives)
             }
             near = nil
             if !puts.isEmpty { result.append(Repaint(sheet: sheet, puts: puts)) }
@@ -293,6 +321,7 @@ struct Remix: Codable, Equatable, Sendable {
     /// Pictures by their shape and size, to find one like another.
     private struct Shapes {
         private struct Shape: Hashable { var side: Int, tall: Int; var role: String? }
+        private(set) var alternatives: [Loan] = []
         private var focused = false
         private var details: [Loan: (width: Int, height: Int, tags: Set<String>, pixels: [UInt8]?)] = [:]
         private var byShape: [Shape: [Loan]] = [:]
@@ -328,7 +357,8 @@ struct Remix: Codable, Equatable, Sendable {
             var shape = Self.shape(one)
             if focused { guard let group = Remix.role(one) else { return nil }; shape.role = group }
             let keys = focused ? Remix.tags(one) : []
-            var best: Loan?, cost = Double.infinity
+            alternatives = []
+            var ranked = Ranked()
             for (side, tall) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 guard let all = byShape[Shape(side: shape.side + side, tall: shape.tall + tall, role: shape.role)], shape.side >= 0 || (side, tall) == (0, 0) else { continue }
                 if focused {
@@ -347,15 +377,22 @@ struct Remix: Codable, Equatable, Sendable {
                         } else if shape.role == "visual" { continue }
                         let score = visual * 3 + abs(dx - dy) * 2 + (abs(dx) + abs(dy)) * 0.3 - overlap * 0.55
                             + Double.random(in: 0...0.15, using: &random)
-                        if score < cost { cost = score; best = loan }
+                        ranked.add(loan, score: score)
                     }
                     continue
                 }
                 // Itself is one of them at the most.
-                for _ in 0..<4 { if let loan = all.randomElement(using: &random), loan != own { return loan } }
-                if let loan = all.first(where: { $0 != own }) { return loan }
+                var first: Loan?
+                for _ in 0..<4 where first == nil {
+                    if let loan = all.randomElement(using: &random), loan != own { first = loan }
+                }
+                if let loan = first ?? all.first(where: { $0 != own }) {
+                    alternatives = Array(all.lazy.filter { $0 != loan && $0 != own }.prefix(2))
+                    return loan
+                }
             }
-            return best
+            alternatives = ranked.alternatives
+            return ranked.first
         }
     }
 
@@ -464,6 +501,13 @@ struct Workshop: Sendable {
         struct Patch: Equatable, Sendable { var at: UInt64; var bytes: Data }
         case file(Data), patches([Patch])
 
+        var hasContent: Bool {
+            switch self {
+            case .file(let data): !data.isEmpty
+            case .patches(let parts): parts.contains { !$0.bytes.isEmpty }
+            }
+        }
+
         /// `original`: what the patches are for, when `url` isn't there yet.
         fileprivate func put(at url: URL, over original: URL) throws {
             let fm = FileManager.default
@@ -571,72 +615,151 @@ struct Workshop: Sendable {
     /// what to put there, or nil when it stays as it is.
     struct Hands: Sendable {
         /// Draws others over a picture or the figures on it, and gives all of it a look.
-        var paint: @Sendable (URL, Remix.Repaint, Remix.Look?) -> Made?
+        var paint: @Sendable (URL, Remix.Repaint, Remix.Look?, inout Int) -> Made?
         var sound: @Sendable (URL, Exhibit.Place, Remix.Loan) -> Made?
+    }
+
+    struct Outcome: Sendable {
+        var pictures = 0, sounds = 0, skippedPictures = 0, skippedSounds = 0
+        var filtered = 0, skippedFilters = 0
+        var wantedPictures = false, wantedSounds = false
+        var swaps: Int { pictures + sounds }
+        var summary: String {
+            var lines: [String] = []
+            if pictures + skippedPictures > 0 { lines.append("Textures replaced: \(pictures) of \(pictures + skippedPictures)") }
+            if sounds + skippedSounds > 0 { lines.append("Sounds replaced: \(sounds) of \(sounds + skippedSounds)") }
+            if wantedPictures && pictures + skippedPictures == 0 { lines.append("No compatible texture matches found.") }
+            if wantedSounds && sounds + skippedSounds == 0 { lines.append("No compatible sound matches found.") }
+            if filtered + skippedFilters > 0 { lines.append("Filter-only images: \(filtered) of \(filtered + skippedFilters)") }
+            if skippedPictures + skippedSounds + skippedFilters > 0 {
+                lines.append("Some files could not be converted or fitted into the game’s format. Those originals were kept.")
+            }
+            return lines.joined(separator: "\n")
+        }
     }
 
     /// Makes the remix, in the place of an earlier one. It is the first mod in the list, so whatever else is changed shows.
     /// `others`: the games to take from, which are only read; none: the game itself. `progress` gets 0...1 and answers whether
     /// to go on.
-    func remix(_ remix: Remix, of museum: GameMuseum, from others: [Remix.Game] = [], with hands: Hands, progress: @escaping @Sendable (Double) -> Bool) throws {
+    @discardableResult
+    func remix(_ remix: Remix, of museum: GameMuseum, from others: [Remix.Game] = [], with hands: Hands, progress: @escaping @Sendable (Double) -> Bool) throws -> Outcome {
         var random = SeededRandom(UInt64(remix.seed ?? Remix.newSeed))
         let bundle = store.bundle, museum = museum.inOneOrder
         var jobs: [Job] = []
         if remix.mixedSounds {
-            let sounds = remix.focused ? Remix.focusedSounds((bundle, museum), from: others, using: &random) : others.isEmpty ? Remix.mixed(museum, using: &random).mapValues { Remix.Loan(bundle: bundle, place: $0) } : Remix.borrowed(museum, from: others, using: &random)
-            jobs += sounds.map { Job.sound($0.key, $0.value) }
+            var backups: [Exhibit.Place: [Remix.Loan]] = [:]
+            func remember(_ place: Exhibit.Place, _ loans: [Remix.Loan]) {
+                if !loans.isEmpty { backups[place] = loans }
+            }
+            let sounds: [Exhibit.Place: Remix.Loan]
+            if remix.focused {
+                sounds = Remix.focusedSounds((bundle, museum), from: others, also: remember, using: &random)
+            } else if others.isEmpty {
+                sounds = Remix.mixed(museum, also: { target, places in
+                    remember(target, places.map { Remix.Loan(bundle: bundle, place: $0) })
+                }, using: &random).mapValues { Remix.Loan(bundle: bundle, place: $0) }
+            } else {
+                sounds = Remix.borrowed(museum, from: others, also: remember, using: &random)
+            }
+            jobs += sounds.map { Job.sound($0.key, $0.value, backups[$0.key] ?? []) }
         }
         var pictures: [Exhibit.Place: Remix.Repaint] = [:]
         if remix.mixedPictures { for one in Remix.shuffled((bundle, museum), from: others, focused: remix.focused, using: &random) { pictures[one.sheet] = one } }
-        if remix.focused && remix.isMixed && jobs.isEmpty && pictures.isEmpty { throw WorkshopError.nothingToRemix }
+        if remix.isMixed && jobs.isEmpty && pictures.isEmpty { throw WorkshopError.nothingToRemix }
         if remix.look != nil {
             for place in (museum.all(.picture) + museum.all(.figure)).flatMap(\.places) where !place.isFixed && pictures[place.sheet] == nil { pictures[place.sheet] = Remix.Repaint(sheet: place.sheet, puts: []) }
         }
         jobs += pictures.values.map(Job.picture)
         jobs.sort { ($0.packed, $0.name) < ($1.packed, $1.name) }
-        try store.make(replacing: { $0.remix != nil }, atTop: true, goOn: { progress(1) }) { [jobs] folder, old in
+        let work = Work(jobs)
+        try store.make(replacing: { $0.remix != nil }, atTop: true, goOn: { progress(1) }) { folder, old in
             let fm = FileManager.default
             // Nothing of the earlier one is used.
             try fm.removeItem(at: folder)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             guard !remix.isNothing else { return nil }
-            let work = Work(jobs)
             // No more at once than there are fast processors on a phone: a large sheet needs 64 MB while it is changed.
             DispatchQueue.concurrentPerform(iterations: 2) { _ in
                 while let job = work.next(progress) {
                     autoreleasepool {
                         let place = job.place, original = bundle.appendingPathComponent(place.path), new = folder.appendingPathComponent(place.path)
-                        if case .sound(_, let loan) = job, loan.place.part == nil, place.part == nil, loan.place.fileKind == place.fileKind, loan.bundle == bundle || !place.takesAnySound {
-                            // As it is. A copy costs no storage on iOS.
-                            work.failing {
-                                try FileManager.default.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
-                                try FileManager.default.copyItem(at: loan.bundle.appendingPathComponent(loan.place.path), to: new)
+                        switch job {
+                        case .sound(_, let first, let alternatives):
+                            for loan in [first] + alternatives {
+                                let source = loan.bundle.appendingPathComponent(loan.place.path)
+                                if loan.place.part == nil, place.part == nil, loan.place.fileKind == place.fileKind,
+                                   loan.bundle == bundle || !place.takesAnySound {
+                                    guard fm.isReadableFile(atPath: source.path),
+                                          let size = try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else { continue }
+                                    work.write {
+                                        try fm.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+                                        try fm.copyItem(at: source, to: new)
+                                        $0.sounds += 1
+                                    }
+                                    return
+                                }
+                                if let made = hands.sound(original, place, loan), made.hasContent {
+                                    work.write {
+                                        try made.put(at: new, over: original)
+                                        $0.sounds += 1
+                                    }
+                                    return
+                                }
                             }
-                            return
+                            work.write { $0.skippedSounds += 1 }
+                        case .picture(let repaint):
+                            var drawing = repaint
+                            for _ in 0...2 {
+                                var drawn = drawing.puts.count
+                                if let made = hands.paint(original, drawing, remix.look, &drawn), made.hasContent,
+                                   drawing.puts.isEmpty || drawn > 0 {
+                                    work.write {
+                                        try made.put(at: new, over: original)
+                                        if drawing.puts.isEmpty { $0.filtered += 1 }
+                                        $0.pictures += drawn
+                                        $0.skippedPictures += drawing.puts.count - drawn
+                                    }
+                                    return
+                                }
+                                // Compressed pieces can overflow their slot with one donor but fit with another.
+                                var retry = false
+                                for i in drawing.puts.indices where !drawing.puts[i].alternatives.isEmpty {
+                                    let next = drawing.puts[i].alternatives.removeFirst()
+                                    drawing.puts[i].from = next
+                                    retry = true
+                                }
+                                if !retry { break }
+                            }
+                            work.write {
+                                if repaint.puts.isEmpty { $0.skippedFilters += 1 }
+                                $0.skippedPictures += repaint.puts.count
+                            }
                         }
-                        let made = switch job {
-                        case .picture(let repaint): hands.paint(original, repaint, remix.look)
-                        case .sound(let place, let loan): hands.sound(original, place, loan)
-                        }
-                        if let made { work.failing { try made.put(at: new, over: original) } }
                     }
                 }
             }
             if let error = work.error { throw error }
-            if work.changed == 0 { throw WorkshopError.nothingToRemix }
+            if remix.isMixed && work.outcome.swaps == 0 && work.outcome.skippedPictures + work.outcome.skippedSounds > 0 {
+                throw WorkshopError.conversionFailed
+            }
+            if work.outcome.swaps + work.outcome.filtered == 0 { throw WorkshopError.nothingToRemix }
             guard progress(1) else { throw CancellationError() }
             return Mod(id: "", info: ModInfo(name: "Remix: " + remix.name), versions: nil, isOn: true, files: 0, madeWith: GameFolder.version(of: bundle), remix: remix)
         }
+        var result = work.outcome
+        result.wantedPictures = remix.mixedPictures
+        result.wantedSounds = remix.mixedSounds
+        return result
     }
 
     private enum Job: Sendable {
-        case picture(Remix.Repaint), sound(Exhibit.Place, Remix.Loan)
-        var place: Exhibit.Place { switch self { case .picture(let one): one.sheet; case .sound(let place, _): place } }
+        case picture(Remix.Repaint), sound(Exhibit.Place, Remix.Loan, [Remix.Loan])
+        var place: Exhibit.Place { switch self { case .picture(let one): one.sheet; case .sound(let place, _, _): place } }
         var name: String { place.path + mark + (place.part ?? "") }
         /// The packed file that what goes there comes out of. To unpack it takes a moment, and only the last one stays open: all
         /// that is in the same one is done together.
         var packed: String {
-            let from = switch self { case .picture(let one): one.puts.first?.from; case .sound(_, let loan): loan }
+            let from = switch self { case .picture(let one): one.puts.first?.from; case .sound(_, let loan, _): loan }
             guard let from, let wrap = from.place.part?.first, "bs".contains(wrap) else { return "" }
             return from.bundle.path + "/" + from.place.path
         }
@@ -647,7 +770,7 @@ struct Workshop: Sendable {
         private let lock = NSLock()
         private let jobs: [Job]
         private var index = 0
-        private(set) var changed = 0
+        private(set) var outcome = Outcome()
         private(set) var error: (any Error)?
         init(_ jobs: [Job]) { self.jobs = jobs }
 
@@ -660,23 +783,24 @@ struct Workshop: Sendable {
             }
         }
         /// One at a time: two can change parts of one file.
-        func failing(_ write: () throws -> Void) {
+        func write(_ write: (inout Outcome) throws -> Void) {
             lock.withLock {
                 guard error == nil else { return }
-                do { try write(); changed += 1 } catch { self.error = error }
+                do { try write(&outcome) } catch { self.error = error }
             }
         }
     }
 }
 
 enum WorkshopError: LocalizedError, Equatable {
-    case cannotChange, nothingToRemix, noSound
+    case cannotChange, nothingToRemix, noSound, conversionFailed
     /// The game's sound is packed, and the new one isn't of the same kind.
     case needs(kind: String)
     /// It lies inside a file, where there is no room for more.
     case tooLong
     var errorDescription: String? {
         switch self {
+        case .conversionFailed: "None of the matched textures or sounds could be written in the game’s format. Your previous setup is unchanged."
         case .cannotChange: "This one is packed in a way that can't be written again, so it can only be looked at."
         case .nothingToRemix: "Nothing was found in this game that can be remixed."
         case .needs(let kind): "The game's own sound is a .\(kind) file, and it may read it with code of its own. So only another .\(kind) file can take its place."

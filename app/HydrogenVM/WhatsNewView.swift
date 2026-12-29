@@ -13,7 +13,7 @@ struct WhatsNew: Identifiable, Equatable {
     static let all: [WhatsNew] = [
         WhatsNew(id: "2027-01-05", date: "Trace an interaction", items: [
             Item(icon: "viewfinder", title: "Trace an object", text: "Open Game tweaks while playing offline. Mark an area, touch the object and review changes. Use the floating finger to hold or repeat the touch."),
-            Item(icon: "shuffle", title: "Closer matches", text: "Focused Remix switches on available swaps. It compares texture previews, names and shapes, and looks for similar sounds by purpose and length."),
+            Item(icon: "shuffle", title: "Closer matches", text: "Focused Remix switches on available swaps. It compares texture previews, names and shapes, and looks for similar sounds by purpose and length. Failed conversions try other matches. The results show how many swaps worked."),
             Item(icon: "clock", title: "All your recent games", text: "Swipe between Import and Settings to find games you played. The book by the page dots opens your Play Diary.")
         ]),
         WhatsNew(id: "2027-01-04", date: "Make the game yours", items: [

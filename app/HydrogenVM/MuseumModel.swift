@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import SwiftUI
 
 extension Exhibit.Place {
@@ -170,7 +171,8 @@ final class MuseumModel {
                 }
                 progress.isLooking(in: nil)
             }
-            try workshop.remix(remix, of: target, from: donors, with: Self.hands, progress: progress.report)
+            let outcome = try workshop.remix(remix, of: target, from: donors, with: Self.hands, progress: progress.report)
+            progress.complete(outcome)
         }
     }
     /// Use the original sprite, not the entire atlas or an earlier mod. Keep
@@ -209,23 +211,65 @@ final class MuseumModel {
     /// So many of the library's are looked through for one remix.
     static let mostGames = 4
 
-    nonisolated private static let hands = Workshop.Hands(paint: { file, repaint, look in
+    /// A loose, single-frame image may have a system writer even when the
+    /// game texture writer cannot encode it. Never change an archive's layout.
+    nonisolated private static func encodeImage(_ art: HVMArt, like file: URL) -> Workshop.Made? {
+        guard let input = CGImageSourceCreateWithURL(file as CFURL, nil),
+              CGImageSourceGetCount(input) == 1, let type = CGImageSourceGetType(input),
+              let image = art.picture(at: HVMArtPlace(), longest: 0) else { return nil }
+        guard let data = CFDataCreateMutable(nil, 0) else { return nil }
+        guard let out = CGImageDestinationCreateWithData(data, type, 1, nil) else { return nil }
+        CGImageDestinationAddImage(out, image, nil)
+        guard CGImageDestinationFinalize(out), CFDataGetLength(data) > 0,
+              let check = CGImageSourceCreateWithData(data, nil),
+              let decoded = CGImageSourceCreateImageAtIndex(check, 0, nil),
+              decoded.width == art.width, decoded.height == art.height else { return nil }
+        return .file(data as Data)
+    }
+
+    nonisolated private static let hands = Workshop.Hands(paint: { file, repaint, look, drawn in
         guard let art = HVMArt(file, repaint.sheet) else { return nil }
-        var drawn = 0
-        // Each of the others is opened once.
-        for (from, puts) in Dictionary(grouping: repaint.puts, by: { Remix.Loan(bundle: $0.from.bundle, place: $0.from.place.sheet) }) {
-            autoreleasepool {
-                guard let other = HVMArt(from.bundle.appendingPathComponent(from.place.path), from.place) else { return }
-                for put in puts {
-                    var place = repaint.sheet
-                    place.figure = put.figure
-                    // A figure stays whole, and a picture fills its place.
-                    if art.put(from: other, there: put.from.place.art, at: place.art, fill: put.figure == nil) { drawn += 1 }
+        drawn = 0
+        var pending = repaint.puts
+        // Retry just the missing figures on a partially drawn sheet.
+        for _ in 0..<3 {
+            if pending.isEmpty { break }
+            let groups = Dictionary(grouping: pending) { Remix.Loan(bundle: $0.from.bundle, place: $0.from.place.sheet) }
+            pending.removeAll()
+            for (from, puts) in groups {
+                autoreleasepool {
+                    let url = from.bundle.appendingPathComponent(from.place.path)
+                    let other = HVMArt(url, from.place)
+                    var decoded: CGImage?
+                    if other == nil, from.place.part == nil, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                       CGImageSourceGetCount(source) == 1 {
+                        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                       kCGImageSourceThumbnailMaxPixelSize: max(art.width, art.height)] as [CFString: Any]
+                        decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                    }
+                    for var put in puts {
+                        var place = repaint.sheet
+                        place.figure = put.figure
+                        let fill = put.figure == nil
+                        let ok: Bool
+                        if let other {
+                            ok = art.put(from: other, there: put.from.place.art, at: place.art, fill: fill)
+                        } else if let decoded, put.from.place.figure == nil {
+                            ok = art.put(decoded, at: place.art, fill: fill)
+                        } else { ok = false }
+                        if ok { drawn += 1 }
+                        else if !put.alternatives.isEmpty {
+                            put.from = put.alternatives.removeFirst()
+                            pending.append(put)
+                        }
+                    }
                 }
             }
         }
-        if let look { guard art.remix(look.rawValue) else { return nil } } else if drawn == 0 { return nil }
-        return art.made
+        guard repaint.puts.isEmpty || drawn > 0 else { return nil }
+        if let look, !art.remix(look.rawValue) { return nil }
+        if let made = art.made, made.hasContent { return made }
+        return repaint.sheet.part == nil ? MuseumModel.encodeImage(art, like: file) : nil
     }, sound: { file, place, loan in
         SoundSource(file: loan.bundle.appendingPathComponent(loan.place.path), part: loan.place.part).data().flatMap { try? SoundFiles.make($0, for: place, in: file) }
     })
@@ -236,6 +280,9 @@ final class RemixProgress: @unchecked Sendable {
     private let lock = NSLock()
     private var done = 0.0, isCancelled = false, game: String?
 
+    private var result = ""
+    func complete(_ outcome: Workshop.Outcome) { lock.withLock { result = outcome.summary } }
+    var summary: String { lock.withLock { result } }
     var value: Double { lock.withLock { done } }
     var isOver: Bool { lock.withLock { isCancelled } }
     /// The other game that is being looked through.

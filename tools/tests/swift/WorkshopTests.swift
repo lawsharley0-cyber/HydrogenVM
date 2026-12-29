@@ -9,7 +9,7 @@ private extension Workshop {
         try undo(places) { try restore($0, $1, $2).map(Made.file) }
     }
     func remixing(_ remix: Remix, of museum: GameMuseum, convert: @escaping @Sendable (URL, Remix.Look) -> Data?, progress: @escaping @Sendable (Double) -> Bool) throws {
-        try self.remix(remix, of: museum, with: Hands(paint: { file, _, look in look.flatMap { convert(file, $0) }.map(Made.file) }, sound: { _, _, _ in nil }), progress: progress)
+        try self.remix(remix, of: museum, with: Hands(paint: { file, _, look, _ in look.flatMap { convert(file, $0) }.map(Made.file) }, sound: { _, _, _ in nil }), progress: progress)
     }
 }
 
@@ -378,7 +378,7 @@ struct WorkshopTests {
 
         // Made into a mod.
         func played(_ path: String) -> String? { own.launch.flatMap { fm.text($0.bundle.appendingPathComponent(path)) } }
-        let hands = Workshop.Hands(paint: { file, repaint, look in
+        let hands = Workshop.Hands(paint: { file, repaint, look, _ in
             let text = repaint.puts.map { "\($0.figure?.name ?? "all")=\($0.from.bundle.path.contains("away") ? "away" : "own")" }.sorted().joined(separator: ",") + (look.map { "/" + $0.rawValue } ?? "")
             guard let part = repaint.sheet.part else { return .file(Data(text.utf8)) }
             return .patches([.init(at: UInt64(part.dropFirst(3).prefix(1))!, bytes: Data("P".utf8))])
@@ -387,6 +387,36 @@ struct WorkshopTests {
             return part == "-f@4+1" ? nil : .patches([.init(at: UInt64(part.dropFirst(3).prefix(1))!, bytes: Data("S".utf8))])
         })
         let workshop = Workshop(store: own)
+        // A failed conversion must try another compatible donor. Make the
+        // first choice predictable by giving it the closest name and duration.
+        var target = GameMuseum(), donors = GameMuseum()
+        target.exhibits = [.picture: [one(.picture, whole("hero.png"))],
+                           .sound: [one(.sound, whole("a.wav"), seconds: 1)]]
+        target.exhibits[.sound]![0] = Exhibit(kind: .sound, title: "Footstep", places: [whole("a.wav")], seconds: 1)
+        donors.exhibits = [.picture: [one(.picture, whole("hero1.png")), one(.picture, whole("player2.png")), one(.picture, whole("menu.png"))],
+                           .sound: [one(.sound, whole("footstep.ogg"), seconds: 1), one(.sound, whole("steps.caf"), seconds: 1.5), one(.sound, whole("hit.wav"), seconds: 1)]]
+        let retry = Remix(mixedSounds: true, mixedPictures: true, source: .library, seed: 123, focused: true)
+        let attempts = Workshop.Hands(paint: { _, paint, _, _ in
+            guard paint.puts.first?.from.place.path == "player2.png" else { return .patches([]) }
+            return .file(Data("new hero".utf8))
+        }, sound: { _, _, loan in
+            loan.place.path == "steps.caf" ? .file(Data("new step".utf8)) : .file(Data())
+        })
+        let result = try workshop.remix(retry, of: target, from: [(away.bundle, donors)], with: attempts) { _ in true }
+        check(result.pictures == 1 && result.sounds == 1 && played("hero.png") == "new hero" && played("a.wav") == "new step", "retry both failed encodings")
+        let partial = Workshop.Hands(paint: attempts.paint, sound: { _, _, _ in nil })
+        let report = try workshop.remix(retry, of: target, from: [(away.bundle, donors)], with: partial) { _ in true }
+        check(report.skippedSounds == 1 && report.pictures == 1 && played("a.wav") == "a", "report partial conversion")
+        var withLook = retry
+        withLook.look = .night
+        target.exhibits[.picture]?.append(one(.picture, whole("sheet.png"), isWriting: true))
+        let filtersOnly = Workshop.Hands(paint: { _, _, _, drawn in drawn = 0; return .file(Data("filter".utf8)) }, sound: { _, _, _ in nil })
+        do {
+            try workshop.remix(withLook, of: target, from: [(away.bundle, donors)], with: filtersOnly) { _ in true }
+            check(false, "a filter is not a swap")
+        } catch {
+            check(error as? WorkshopError == .conversionFailed && played("hero.png") == "new hero", "failed swaps preserve prior remix")
+        }
         for name in ["wide.png", "font.png"] { try Data(name.utf8).write(to: own.bundle.appendingPathComponent(name)) }
         try workshop.remix(Remix(mixedPictures: true), of: museum, with: hands) { _ in true }
         check(played("hero.png") == "all=own" && played("sheet.png") == "blue=own,red=own" && played("pack") == "0P23456789" && played("a.wav") == "a" && played("font.png") == "font.png" && own.mods.map(\.info.name) == ["Remix: Mixed-up pictures"], "pictures of the game itself")
@@ -408,7 +438,7 @@ struct WorkshopTests {
         var many60 = GameMuseum(), packed = GameMuseum()
         many60.exhibits = [.sound: (0..<60).map { one(.sound, whole("s\($0).wav"), seconds: 1) }]
         packed.exhibits = [.sound: (0..<60).map { one(.sound, .init(path: "pack\($0 % 3)", part: "bw1.1.1.1@\($0)+1", bytes: 5, type: "wav"), seconds: 1) }]
-        try workshop.remix(Remix(mixedSounds: true, source: .library), of: many60, from: [(away.bundle, packed)], with: .init(paint: { _, _, _ in nil }, sound: { _, _, loan in
+        try workshop.remix(Remix(mixedSounds: true, source: .library), of: many60, from: [(away.bundle, packed)], with: .init(paint: { _, _, _, _ in nil }, sound: { _, _, loan in
             opened.now(loan.place.path)
             return .file(Data("s".utf8))
         })) { _ in true }
@@ -485,7 +515,7 @@ struct WorkshopTests {
 
         var music = GameMuseum()
         music.exhibits = [.song: [one(.song, "only.caf"), one(.song, "LOUD.WAV")]]
-        let hands = Workshop.Hands(paint: { _, _, _ in nil }, sound: { _, place, loan in
+        let hands = Workshop.Hands(paint: { _, _, _, _ in nil }, sound: { _, place, loan in
             .file(Data("\(loan.place.fileKind) to \(place.fileKind)".utf8))
         })
         try workshop.remix(Remix(mixedSounds: true, focused: true), of: music, with: hands) { _ in true }

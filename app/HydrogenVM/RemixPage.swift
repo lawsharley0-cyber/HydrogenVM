@@ -9,6 +9,7 @@ struct RemixPage: View {
     @State private var progress: RemixProgress?
     @State private var problem: String?
     @State private var isDone = false
+    @State private var summary = ""
     @State private var typed = ""
     @State private var asksCode = false
 
@@ -73,7 +74,7 @@ struct RemixPage: View {
         .alert("The remix is ready", isPresented: $isDone) {
             Button("OK", role: .cancel) { dismiss() }
         } message: {
-            Text("Play \(model.app.title) to see it. It is a mod, so you can switch it off under Mods, and your normal save stays as it is.")
+            Text("\(summary)\n\nPlay \(model.app.title) to see it. It is a mod, so you can switch it off under Mods, and your normal save stays as it is.")
         }
     }
 
@@ -237,6 +238,7 @@ struct RemixPage: View {
             UIApplication.shared.isIdleTimerDisabled = true
             let failure = await model.make(remix, telling: progress)
             UIApplication.shared.isIdleTimerDisabled = false
+            summary = progress.summary
             self.progress = nil
             if let failure { problem = failure.isEmpty ? nil : failure } else { isDone = !remix.isNothing }
         }

@@ -385,3 +385,5 @@ In an offline game open Game tweaks, choose Trace an interaction, and draw a box
 Focused Remix enables available swaps on selection. It checks names, folders, aspect ratios and up to 2,048 tiny RGBA previews per game, including individual atlas sprites. Untagged textures need a close visual match. Sound roles and duration guide selection. Conversions remain limited to supported formats. There is no guarantee that every asset will have a match.
 
 The Home Screen keeps installed recent games in play order. Swipe between Import and Settings to reach older entries. Games already dropped by the earlier eight-entry list appear after you play them again.
+
+Remix tries up to two other compatible sources when the first conversion fails and alternatives exist. The result lists successful texture and sound replacements against attempted matches. Images receiving only a filter are counted separately. If every attempted swap fails, the previous remix stays in place. Fixed assets and unmatched items are outside the attempted counts. A later mod can still override a remixed file.
