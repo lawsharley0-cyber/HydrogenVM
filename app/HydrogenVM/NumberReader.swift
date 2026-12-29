@@ -32,6 +32,12 @@ actor NumberReader {
         return []
     }
 
+    func tooltip(_ picture: Still, area: CGRect) -> [(String, [NumberSpot])] {
+        guard FreeMemory.now >= Self.enough else { return [] }
+        let labels = Self.lines(in: picture.image, part: area, FreeMemory.now >= Self.enoughForCare ? .accurate : .fast)
+        return labels.sorted { $0.whole.minY < $1.whole.minY }.prefix(24).map { ($0.text, Self.numbers(in: $0)) }
+    }
+
     private struct Line { let text: String; let whole: CGRect; let box: (Range<String.Index>) -> CGRect? }
 
     private static func lines(in image: CGImage, part: CGRect, _ level: VNRequestTextRecognitionLevel) -> [Line] {

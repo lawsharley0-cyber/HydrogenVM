@@ -1,7 +1,6 @@
 import Foundation
 
-// What can happen to a running game for a while, whatever game it is: "Chaos mode" picks one by itself, the player's own
-// rules ask for one, and a deed in another game can send one. No UI here: tools/tests/swift/PlayRuleTests.swift tests it.
+// A player rule or a gift from another game can start a temporary effect.
 
 enum PlayEffect: String, Codable, CaseIterable, Identifiable, Sendable {
     case pixels, film, negative, rainbow, waves, bubble, mirror, heat, pocket, dream
@@ -126,46 +125,6 @@ struct RunningEffects: Equatable, Sendable {
         case .swaying: Pose(turn: sin(time * 1.3) * 7, width: 0.92, height: 0.92)
         default: Pose()
         }
-    }
-}
-
-/// "Chaos mode": something else every few seconds, and nobody knows what.
-struct ChaosMode: Equatable, Sendable {
-    static let choices = [15, 30, 60]
-    /// Before the first one, so that the player is back in the game.
-    static let firstAfter = 3.0
-
-    private(set) var isOn = false
-    private(set) var every = 30
-    private(set) var left = 0.0
-    private var last: [PlayEffect] = []
-
-    init(every: Int = 30) { self.every = Self.choices.contains(every) ? every : 30 }
-
-    mutating func set(on: Bool) {
-        guard on != isOn else { return }
-        isOn = on
-        left = Self.firstAfter
-        last = []
-    }
-    mutating func set(every seconds: Int) {
-        guard Self.choices.contains(seconds) else { return }
-        every = seconds
-        left = min(left, Double(seconds))
-    }
-    /// The one that begins now. It stays until the next one comes.
-    mutating func pass<R: RandomNumberGenerator>(_ seconds: Double, using random: inout R) -> PlayEffect? {
-        guard isOn else { return nil }
-        left -= seconds
-        guard left <= 0.0001 else { return nil }
-        left = Double(every)
-        // First the kind: there are many more pictures than anything else. Nothing that was there lately.
-        let fresh = PlayEffect.allCases.filter { !last.contains($0) }
-        let kinds = PlayEffect.Kind.allCases.filter { kind in kind != last.last?.kind && fresh.contains { $0.kind == kind } }
-        guard let kind = (kinds + (kinds.contains(.picture) ? [.picture, .picture] : []) + (kinds.contains(.place) ? [.place] : [])).randomElement(using: &random),
-              let next = fresh.filter({ $0.kind == kind }).randomElement(using: &random) else { return nil }
-        last = Array((last + [next]).suffix(6))
-        return next
     }
 }
 

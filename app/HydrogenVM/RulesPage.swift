@@ -1,35 +1,114 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
-// "My rules": lines of the game that the rule hunter found, and "When this, then that". Over the running game, and on its page
-// in the library. PlayRules.swift has the thinking, PlayDirector.swift does it while the game runs.
-
-struct RulesPage: View {
-    let game: String
-    /// nil: the game doesn't run.
-    var director: PlayDirector?
-    var close: (() -> Void)?
+/// Find a visible value, observe the next change, then choose how to adjust it.
+struct LiveTweaksPage: View {
+    let model: RunModel
+    let director: PlayDirector
+    let numbers: NumberHunter
+    let capture: (NumberSpot?) -> Void
+    let close: () -> Void
+    @State private var selecting = false
+    @State private var focus: NumberSpot?
+    @State private var typedCounter = ""
+    @State private var markingCounter = false
+    @State private var checkingCounter = false
+    @State private var cropped: NumberSpot?
+    @State private var inspecting = false
+    @State private var tooltip: [(String, [NumberSpot])] = []
+    @State private var itemName = ""
+    @State private var itemDelta: Double?
+    @State private var showItems = false
     @State private var book = PlayBook()
     @State private var edited: Edited?
     @State private var problem: String?
 
     private enum Edited: Identifiable {
-        case rule(GameRule), clue(PlayDirector.Clue, String), happening(Happening, isNew: Bool)
-        var id: String { switch self { case .rule(let rule): "rule\(rule.id)"; case .clue(let clue, _): "clue\(clue.id)"; case .happening(let one, _): one.id.uuidString } }
+        case rule(GameRule), clue(PlayDirector.Clue, String)
+        var id: String { switch self { case .rule(let rule): "rule\(rule.id)"; case .clue(let clue, _): "clue\(clue.id)" } }
     }
 
     var body: some View {
         List {
-            if let director { found(director) }
+            Section {
+                Button("Inspect an item", systemImage: "scope") {
+                    tooltip = []
+                    itemDelta = nil
+                    if numbers.picture != nil { inspecting = true }
+                    else { itemName = ""; showItems = true }
+                }
+            } footer: {
+                Text("Select the item’s name or tooltip, then confirm the match. Only properties found in game files can be edited. Restart the game to load changes.")
+            }
+            if !tooltip.isEmpty { observedItem }
+            if model.canTrace { guided } else { Text("Turn off internet access for this game and relaunch it to trace behaviors.") }
+            found(director)
+            if case .none = director.hunt, model.guidedValue == nil {
+                if model.canTrace && numbers.hunt.step == .ask { actionPanel }
+                capturePanel
+            }
+            BridgeControls(bridge: director.bridge, currentID: model.app.info.bundleIdentifier, rules: director.book.rules, still: numbers.picture, close: close)
             rules
-            happenings
         }
         .glossList()
-        .navigationTitle("My rules")
+        .navigationTitle("Game tweaks")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if let close { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).barButton().accessibilityIdentifier("rules-close") } } }
-        .onAppear { book = director?.book ?? PlayRuleStore().book(game) }
-        .task { await director?.takeClues() }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Done", action: close).barButton().accessibilityIdentifier("rules-close")
+                    .disabled(model.preparingTrace || numbers.isBusy)
+            }
+        }
+        .onAppear { book = director.book }
+        .task { await model.evaluateTrace() }
+        .sheet(isPresented: $showItems) {
+            NavigationStack {
+                TweaksPage(app: model.app, itemQuery: itemName, delta: itemDelta)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showItems = false } } }
+            }
+        }
+        .sheet(isPresented: $inspecting) {
+            if let still = numbers.picture {
+                TraceSelection(still: still, inspecting: true) { area in
+                    inspecting = false
+                    guard let area else { return }
+                    Task {
+                        tooltip = await NumberReader.shared.tooltip(still, area: area)
+                        itemName = tooltip.first(where: { $0.0.contains(where: \.isLetter) })?.0 ?? tooltip.first?.0 ?? ""
+                        if tooltip.isEmpty { showItems = true }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $markingCounter) {
+            if let still = numbers.picture {
+                TraceSelection(still: still, counter: true) { area in
+                    markingCounter = false
+                    guard let area else { return }
+                    checkingCounter = true
+                    Task {
+                        let matches = await NumberReader.shared.read(still, part: area)
+                        checkingCounter = false
+                        guard matches.count == 1, let value = matches.first else {
+                            problem = "Select just one counter or type the value you see."
+                            return
+                        }
+                        cropped = value
+                        typedCounter = value.number.text
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $selecting) {
+            if let still = numbers.picture {
+                TraceSelection(still: still) { area in
+                    selecting = false
+                    if let area {
+                        if let focus { Task { await model.beginGuidedTrace(focus, area: area) } }
+                        else { model.startTrace(area) }
+                    }
+                }
+            }
+        }
         .sheet(item: $edited) { one in
             NavigationStack {
                 switch one {
@@ -39,9 +118,8 @@ struct RulesPage: View {
                         var next = book
                         _ = next.add(new.line, name: new.name, way: new.way, does: new.does)
                         save(next)
-                        director?.endHunt()
+                        director.endHunt()
                     }
-                case .happening(let happening, let isNew): HappeningEditor(game: game, rules: book.rules, happening: happening, isNew: isNew, mayRecord: director == nil) { save($0) }
                 }
             }
         }
@@ -51,34 +129,153 @@ struct RulesPage: View {
     }
 
     private func save(_ new: PlayBook) {
-        let gone = Set(book.rules.map(\.id)).subtracting(new.rules.map(\.id))
         book = new
-        if let director {
-            do { try director.change(new) } catch { problem = "It works now, but it couldn\u{2019}t be saved for the next time: \(error.localizedDescription)" }
-            return
-        }
-        let store = PlayRuleStore()
-        do {
-            try store.save(new, game)
-            if !gone.isEmpty {
-                var worlds = store.worlds()
-                for rule in gone { worlds.forget(game: game, rule: rule) }
-                try store.save(worlds)
-            }
-        } catch { problem = error.localizedDescription }
+        do { try director.change(new) }
+        catch { problem = "Applied for this session only. \(error.localizedDescription)" }
     }
+
+    @ViewBuilder private var guided: some View {
+        if case .none = director.hunt {
+            GlossSection {
+                if !model.traceMessage.isEmpty { Text(model.traceMessage) }
+                if model.preparingTrace || numbers.isBusy || numbers.isReading || checkingCounter {
+                    ProgressView("Checking game values…")
+                } else if let value = model.guidedValue {
+                    TextField("Current value", text: $typedCounter).keyboardType(.numbersAndPunctuation)
+                    if let shown = ScreenNumber(typedCounter), shown.value != value.number.value {
+                        Button("Narrow matches with " + shown.text) {
+                            typedCounter = ""
+                            Task { await model.refineGuidedTrace(NumberSpot(number: shown, place: value.place)) }
+                        }
+                    }
+                    Text("Tracking " + value.number.text).font(.headline)
+                    Button(numbers.hunt.places <= 16 ? "Watch the next action" : "Repeat to narrow matches") {
+                        Task { await model.repeatGuidedTrace() }
+                    }
+                    .accessibilityIdentifier("trace-repeat")
+                    Button("Open number finder") { capture(nil) }
+                    Button("Stop tracking", role: .destructive) { model.stopGuidedTrace() }
+                } else if numbers.hunt.step == .ask {
+                    if numbers.picture != nil {
+                        Button("Highlight a counter", systemImage: "viewfinder") { markingCounter = true }
+                    }
+                    TextField("Starting value", text: $typedCounter).keyboardType(.numbersAndPunctuation)
+                    if let shown = ScreenNumber(typedCounter), shown.value != 0 {
+                        Button("Track value " + shown.text) {
+                            let manual = NumberSpot(number: shown, place: cropped?.number.text == typedCounter ? cropped?.place ?? .zero : .zero)
+                            typedCounter = ""
+                            if numbers.picture != nil { focus = manual; selecting = true }
+                            else { Task { await model.beginGuidedTrace(manual, area: CGRect(x: 0, y: 0, width: 1, height: 1)) } }
+                        }
+                    }
+                    ForEach(numbers.spots.filter { $0.number.value != 0 }) { spot in
+                        Button("Track " + spot.number.text + " · " + String(Int(spot.place.midX * 100)) + "% across") {
+                            focus = spot
+                            selecting = true
+                        }.accessibilityIdentifier("trace-counter-" + spot.number.text)
+                    }
+                    if numbers.spots.allSatisfy({ $0.number.value == 0 }) {
+                        Text("No nonzero counter detected. Enter a starting value above or pause when a counter is visible.")
+                    }
+                }
+            } header: { Text("Trace a counter") } footer: {
+                Text("Choose health, ammo or another visible number, then mark where you tap to change it. Repeat until the game can watch the remaining locations. No values are written during capture.")
+            }.listRowBackground(Gloss.card)
+        }
+    }
+
+    private var actionPanel: some View {
+        GlossSection {
+            if model.trace != nil {
+                Button("Cancel trace", role: .destructive) { model.cancelTrace() }
+            } else if model.tracedSpot != nil {
+                if numbers.isReading { ProgressView("Checking what changed…") }
+                else {
+                    let changes = model.previousSpots.compactMap { old -> NumberSpot? in
+                        guard let new = old.later(in: numbers.spots), old.number.value != new.number.value else { return nil }
+                        return old
+                    }
+                    if changes.isEmpty { Text("No visible number changed. You can still reuse the touch.") }
+                    ForEach(changes) { old in
+                        if let new = old.later(in: numbers.spots) {
+                            let difference = new.number.value - old.number.value
+                            Text(old.number.isTime ? "Possible timer or cooldown" : difference < 0 ? "Possible health, ammunition or cost" : "Possible reward, healing or score")
+                                .font(.caption)
+                            Button("Inspect properties matching " + GameRule.short(abs(difference))) {
+                                itemName = ""
+                                itemDelta = difference
+                                showItems = true
+                            }
+                            Button("Find \(old.number.text) → \(new.number.text)") { capture(new) }
+                        }
+                    }
+                }
+                Button("Set up repeated taps here") { model.useTrace(.tap) }.accessibilityIdentifier("trace-taps")
+                Button("Set up a hold here") { model.useTrace(.hold) }
+                Button("Clear trace") { model.cancelTrace() }
+            }
+            if numbers.picture != nil {
+                Button("Trace an interaction", systemImage: "viewfinder") { focus = nil; selecting = true }
+                    .disabled(numbers.isReading).accessibilityIdentifier("trace-select")
+            }
+        } header: { Text("Object interaction") } footer: {
+            Text(model.tracedSpot == nil
+                 ? "Mark an object on the paused screen. Play and touch it once. The game pauses again to check for changes."
+                 : "Other events may change numbers too. Choose one to verify it with the finder, or set up a touch and use the floating finger to start and stop it.")
+        }
+        .listRowBackground(Gloss.card)
+    }
+
+    private var observedItem: some View {
+        Section("Read from screen") {
+            ForEach(tooltip.indices, id: \.self) { index in
+                let line = tooltip[index]
+                Text(line.0).bold()
+                if let help = ItemProperty.help(line.0) { Text(help).font(.caption) }
+                ForEach(line.1) { spot in
+                    Button("Find live value " + spot.number.text) { capture(spot) }
+                    Button("Match properties worth " + spot.number.text) {
+                        itemDelta = spot.number.value
+                        itemName = ""
+                        showItems = true
+                    }
+                }
+            }
+            Text("These are screen readings. Verify matches before editing. A number alone can belong to several objects.")
+            Button("Search editable items") {
+                itemDelta = nil
+                itemName = tooltip.first(where: { $0.0.contains(where: \.isLetter) })?.0 ?? ""
+                showItems = true
+            }
+        }
+    }
+
+    private var capturePanel: some View {
+        GlossSection {
+            if numbers.isReading { ProgressView("Reading the game screen…") }
+            if numbers.hunt.step == .ask || numbers.hunt.step == .again {
+                ForEach(numbers.spots) { spot in
+                    Button { capture(spot) } label: {
+                        Label(spot.number.text, systemImage: "scope")
+                    }
+                }
+            }
+            Button(numbers.hunt.isUnderway ? "Continue capture" : "Enter a value", systemImage: "number") {
+                capture(nil)
+            }
+            .accessibilityIdentifier("tweaks-capture")
+        } header: { Text("Capture a behavior") } footer: {
+            Text("Choose a visible number such as health, speed or ammo. Play until it changes, then find its new value. Tap Capture behavior and let it change again to see what the game did.")
+        }
+        .listRowBackground(Gloss.card)
+    }
+
     private func save(_ rule: GameRule) {
         guard let at = book.rules.firstIndex(where: { $0.id == rule.id }) else { return }
         var new = book
         new.rules[at] = rule
         save(new)
     }
-    private func save(_ one: Happening) {
-        var new = book
-        if let at = new.happenings.firstIndex(where: { $0.id == one.id }) { new.happenings[at] = one } else { new.happenings.append(one) }
-        save(new)
-    }
-
     // MARK: What the rule hunter found
 
     @ViewBuilder private func found(_ director: PlayDirector) -> some View {
@@ -87,7 +284,7 @@ struct RulesPage: View {
         case .watching: GlossSection { ProgressView("Looking at what changed it\u{2026}") }.listRowBackground(Gloss.card)
         case .nothing(let name):
             GlossSection {
-                Text("\(name) didn't change, or not by the game itself. Look for the number again, choose Change its rule, and let it change in the game before you come back.")
+                Text("\(name) didn't change, or not by the game itself. Look for the number again, choose Capture behavior, and let it change in the game before you come back.")
                 Button("OK") { director.endHunt() }
             } header: { Text("Nothing found") }
             .listRowBackground(Gloss.card)
@@ -97,11 +294,18 @@ struct RulesPage: View {
                     if clue.fit == .yes {
                         Button { edited = .clue(clue, name) } label: { ClueRow(clue: clue) }.buttonStyle(.plain).accessibilityIdentifier("rules-clue-\(clue.id)")
                     } else { ClueRow(clue: clue) }
+                    if clue.after != clue.before {
+                        Button("Find items matching this change") {
+                            itemName = ""
+                            itemDelta = clue.after - clue.before
+                            showItems = true
+                        }
+                    }
                 }
                 Button("Leave it as it is") { director.endHunt() }
             } header: { Text("What changes \(name)") } footer: {
-                Text(clues.contains { $0.fit == .yes } ? "Tap the one that fits what happened, and say what it should do from now on. Enemies may share a line with you: then your rule is for them too."
-                     : "The app found what changes it, but can\u{2019}t make a rule of that.")
+                Text(clues.contains { $0.fit == .yes } ? "Tap the one that fits what happened, and say what it should do from now on. Enemies may share a line with you: then your tweak affects them too."
+                     : "The app found what changes it, but can\u{2019}t adjust that behavior.")
             }
             .listRowBackground(Gloss.card)
         }
@@ -113,7 +317,7 @@ struct RulesPage: View {
         GlossSection {
             if book.rules.isEmpty { Text("None yet").foregroundStyle(Gloss.inkSoft) }
             ForEach(book.rules) { rule in
-                Row(title: rule.text, detail: director?.strangers.contains(rule.id) == true ? "Another version of the game: hunt it again" : nil,
+                Row(title: rule.text, detail: director.strangers.contains(rule.id) ? "Another version of the game. Capture again." : director.latest[rule.id],
                     isOn: Binding { rule.isOn } set: { var new = rule; new.isOn = $0; save(new) }, id: "rule-\(rule.id)") { edited = .rule(rule) }
             }
             .onDelete { places in
@@ -121,28 +325,8 @@ struct RulesPage: View {
                 for id in places.map({ book.rules[$0].id }) { new.remove(rule: id) }
                 save(new)
             }
-        } header: { Text("Rules of the game") } footer: {
-            Text("To get one: play, open Change a number, find the number (health, ammo, coins), and choose Change its rule. A rule fits one version of a game.")
-        }
-        .listRowBackground(Gloss.card)
-    }
-
-    private var happenings: some View {
-        GlossSection {
-            ForEach(book.happenings) { one in
-                Row(title: one.text(book.rules), detail: nil, isOn: Binding { one.isOn } set: { var new = one; new.isOn = $0; save(new) }, id: "happening") { edited = .happening(one, isNew: false) }
-            }
-            .onDelete { places in
-                var new = book
-                new.happenings.remove(atOffsets: places)
-                save(new)
-            }
-            Button("Add one", systemImage: "plus") {
-                edited = .happening(Happening(when: book.rules.first.map { .less(rule: $0.id) } ?? .minutes(1), then: [.effect(.slow, seconds: 5)]), isNew: true)
-            }
-            .accessibilityIdentifier("rules-add-happening")
-        } header: { Text("When this, then that") } footer: {
-            Text("When my health drops below 20: slow motion, and my own scream. Moments that need a number work with the rules above.")
+        } header: { Text("Saved tweaks") } footer: {
+            Text("Tweaks apply to this version of the game. Switch one off to restore normal behavior or swipe to delete it.")
         }
         .listRowBackground(Gloss.card)
     }
@@ -179,9 +363,9 @@ private struct ClueRow: View {
         let last = "The last time from \(GameRule.short(clue.before)) to \(GameRule.short(clue.after))"
         return switch clue.fit {
         case .ourOwn: "Done by iOS for the game, not by the game itself"
-        case .several: last + ". It writes several numbers at once, so no rule fits"
+        case .several: last + ". It writes several numbers at once, so no tweak fits"
         case .nowhere: last + ". It\u{2019}s in none of the game\u{2019}s files"
-        case .everyone: last + ". It does everything in this game, so a rule would break it"
+        case .everyone: last + ". It does everything in this game, so a tweak would break it"
         default: last
         }
     }
@@ -240,7 +424,7 @@ private struct RuleEditor: View {
             .listRowBackground(Gloss.card)
         }
         .glossList()
-        .navigationTitle(rule.name.isEmpty ? "Rule" : rule.name)
+        .navigationTitle(rule.name.isEmpty ? "Tweak" : rule.name)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if case .exactly(let much) = rule.does { amount = GameRule.short(much) } }
         .toolbar {
@@ -271,178 +455,47 @@ private struct RuleEditor: View {
     }
 }
 
-// MARK: When this, then that
-
-/// "When": the same for the player's own rules and for worlds that connect.
-struct MomentFields: View {
-    let rules: [GameRule]
-    @Binding var moment: PlayMoment
-    @State private var value = ""
-
-    private enum Kind: String, CaseIterable { case less, more, below, reaches, trophy, minutes }
-    private var kind: Kind {
-        switch moment { case .less: .less; case .more: .more; case .below: .below; case .reaches: .reaches; case .trophy: .trophy; case .minutes: .minutes }
-    }
-    private func title(_ kind: Kind) -> String {
-        switch kind {
-        case .less: "A number goes down"
-        case .more: "A number goes up"
-        case .below: "A number drops below"
-        case .reaches: "A number reaches"
-        case .trophy: "I earn a trophy"
-        case .minutes: "Minutes have passed"
-        }
-    }
-    private var typed: Double { Double(value.replacingOccurrences(of: ",", with: ".")).flatMap { $0.isFinite ? $0 : nil } ?? 0 }
-    private func set(_ kind: Kind, rule: Int?) {
-        let rule = rule ?? moment.rule ?? rules.first?.id ?? 0
-        moment = switch kind {
-        case .less: .less(rule: rule)
-        case .more: .more(rule: rule)
-        case .below: .below(rule: rule, typed)
-        case .reaches: .reaches(rule: rule, typed)
-        case .trophy: .trophy
-        case .minutes: .minutes(Int(max(1, min(typed, 600))))
-        }
-    }
+struct TraceSelection: View {
+    let still: Still
+    var inspecting = false
+    var platform = false
+    var control = false
+    var counter = false
+    let finish: (CGRect?) -> Void
+    @State private var area: CGRect?
 
     var body: some View {
-        GlossChoiceRow(title: "What happens", shown: title(kind), choice: Binding { kind } set: { set($0, rule: nil) }) {
-            ForEach(Kind.allCases.filter { !rules.isEmpty || $0 == .trophy || $0 == .minutes }, id: \.self) { Text(title($0)).tag($0) }
-        }
-        .accessibilityIdentifier("moment-kind")
-        if let rule = moment.rule {
-            NumberChoice(rules: rules, rule: Binding { rule } set: { set(kind, rule: $0) })
-        }
-        if [.below, .reaches, .minutes].contains(kind) {
+        VStack {
+            Text(control ? "Drag around the button to trigger." : counter ? "Drag around one number, such as health or ammunition." : platform ? "Drag a box over a platform. Visitors bounce off its top edge." : inspecting ? "Drag around the whole tooltip, including the name and stats." : "Drag around the object you want to trace.").multilineTextAlignment(.center)
+            Image(decorative: still.image, scale: 1).resizable().scaledToFit()
+                .overlay {
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        ZStack(alignment: .topLeading) {
+                            Color.clear
+                            if let area {
+                                Rectangle().fill(.yellow.opacity(0.16))
+                                    .overlay { Rectangle().stroke(.yellow, lineWidth: 2) }
+                                    .frame(width: area.width * size.width, height: area.height * size.height)
+                                    .offset(x: area.minX * size.width, y: area.minY * size.height)
+                            }
+                        }
+                        .contentShape(.rect)
+                        .gesture(DragGesture(minimumDistance: 2).onChanged { drag in
+                            guard size.width > 0, size.height > 0 else { return }
+                            let box = CGRect(x: drag.startLocation.x / size.width, y: drag.startLocation.y / size.height,
+                                             width: drag.translation.width / size.width, height: drag.translation.height / size.height)
+                            let clipped = box.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                            area = clipped.width > 0.015 && clipped.height > 0.015 ? clipped : nil
+                        })
+                    }
+                }.accessibilityElement(children: .ignore).accessibilityLabel("Select an object").accessibilityIdentifier("trace-image")
             HStack {
-                Text(kind == .minutes ? "How many" : "Which value")
-                TextField("1", text: $value).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                    .onChange(of: value) { set(kind, rule: nil) }
-                    .accessibilityIdentifier("moment-value")
-            }
-            .onAppear {
-                switch moment { case .below(_, let much), .reaches(_, let much): value = GameRule.short(much); case .minutes(let count): value = String(count); default: break }
-            }
+                Button("Cancel") { finish(nil) }
+                Spacer()
+                Button(control ? "Link control" : counter ? "Read counter" : platform ? "Set platform" : inspecting ? "Find item" : "Resume and trace") { finish(area) }.disabled(area == nil).accessibilityIdentifier("trace-go")
+            }.buttonStyle(.borderedProminent)
         }
-    }
-}
-
-/// Which effect, and for how long.
-struct EffectFields: View {
-    @Binding var effect: PlayEffect
-    @Binding var seconds: Int
-    var body: some View {
-        GlossChoiceRow(title: "Effect", shown: effect.title, symbol: effect.symbol, choice: $effect) { ForEach(PlayEffect.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) } }
-        GlossChoiceRow(title: "For", shown: "\(seconds) seconds", choice: $seconds) { ForEach(PlayDeed.seconds, id: \.self) { Text("\($0) seconds").tag($0) } }
-    }
-}
-
-/// Which of the numbers that the player has rules for.
-struct NumberChoice: View {
-    let rules: [GameRule]
-    @Binding var rule: Int
-    var body: some View {
-        GlossChoiceRow(title: "Which number", shown: rules.first { $0.id == rule }?.name ?? "Choose", choice: $rule) { ForEach(rules) { Text($0.name).tag($0.id) } }
-    }
-}
-
-private struct HappeningEditor: View {
-    let game: String
-    let rules: [GameRule]
-    @State var happening: Happening
-    let isNew: Bool
-    /// Not while the game runs: it would have to be silent.
-    let mayRecord: Bool
-    let save: (Happening) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var recorder = SoundRecorder()
-    @State private var picksSound = false
-    @State private var problem: String?
-
-    var body: some View {
-        List {
-            GlossSection("When") { MomentFields(rules: rules, moment: $happening.when) }.listRowBackground(Gloss.card)
-            ForEach(happening.then.indices, id: \.self) { index in
-                GlossSection(index == 0 ? "Then" : "And") {
-                    fields(index)
-                    if happening.then.count > 1 { Button("Take it out", role: .destructive) { happening.then.remove(at: index) } }
-                }
-                .listRowBackground(Gloss.card)
-            }
-            if happening.then.count < 4 { more }
-        }
-        .glossList()
-        .navigationTitle("When this, then that")
-        .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $picksSound, allowedContentTypes: [.audio]) { answer in if case .success(let url) = answer { take(url) } }
-        .onChange(of: recorder.finished) { _, file in if let file { take(file) } }
-        .onDisappear { recorder.cancel() }
-        .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) { Button("OK", role: .cancel) {} } message: { Text(problem ?? "") }
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.barButton() }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Use it") { save(happening); dismiss() }.barButton(.done).disabled(happening.then.isEmpty || recorder.isRecording).accessibilityIdentifier("happening-save")
-            }
-        }
-    }
-
-    @ViewBuilder private func fields(_ index: Int) -> some View {
-        // The list may have become shorter under a view that is on its way out.
-        if happening.then.indices.contains(index) {
-            switch happening.then[index] {
-            case .effect(let effect, let seconds):
-                EffectFields(effect: Binding { effect } set: { put(.effect($0, seconds: seconds), index) }, seconds: Binding { seconds } set: { put(.effect(effect, seconds: $0), index) })
-            case .buzz: Text("The phone shakes")
-            case .say(let text): TextField("What it says", text: Binding { text } set: { put(.say(String($0.prefix(60))), index) }).accessibilityIdentifier("deed-say")
-            case .sound: Label("Your own sound", systemImage: "waveform")
-            case .give(let rule, let much):
-                NumberChoice(rules: rules, rule: Binding { rule } set: { put(.give(rule: $0, much), index) })
-                AmountField(amount: Binding { much } set: { put(.give(rule: rule, $0), index) })
-            }
-        }
-    }
-    private func put(_ deed: PlayDeed, _ index: Int) { if happening.then.indices.contains(index) { happening.then[index] = deed } }
-
-    private var more: some View {
-        GlossSection {
-            Button("An effect", systemImage: "sparkles") { happening.then.append(.effect(.shaking, seconds: 3)) }
-            Button("Words on the screen", systemImage: "quote.bubble") { happening.then.append(.say("Oh no!")) }
-            Button("Shake the phone", systemImage: "iphone.radiowaves.left.and.right") { happening.then.append(.buzz) }
-            if let rule = rules.first { Button("Give me more of a number", systemImage: "gift") { happening.then.append(.give(rule: rule.id, 10)) } }
-            Button("A sound from Files\u{2026}", systemImage: "folder") { picksSound = true }
-            if mayRecord {
-                if recorder.isRecording { Button("Stop, \(Int(recorder.seconds)) s", systemImage: "stop.circle.fill", role: .destructive) { recorder.stop() } }
-                else { Button("Record my own sound", systemImage: "mic") { Task { await recorder.start() } } }
-                if recorder.isDenied { Text("Allow the microphone for HydrogenVM in Settings first.").font(.old(13)) }
-            }
-        } header: { Text("Add") } footer: { if !mayRecord { Text("You can record your own sound on the game\u{2019}s page, under My rules.") } }
-        .listRowBackground(Gloss.card)
-    }
-
-    private func take(_ file: URL) {
-        let isOurs = file.startAccessingSecurityScopedResource()
-        defer { if isOurs { file.stopAccessingSecurityScopedResource() } }
-        let folder = PlayRuleStore().sounds(game), name = UUID().uuidString + "." + (file.pathExtension.isEmpty ? "wav" : file.pathExtension)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: file, to: folder.appending(path: name))
-            happening.then.append(.sound(name))
-        } catch { problem = error.localizedDescription }
-    }
-}
-
-/// How much, also less than nothing.
-struct AmountField: View {
-    @Binding var amount: Double
-    @State private var text = ""
-    var body: some View {
-        HStack {
-            Text("How much")
-            TextField("10", text: $text).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
-                .onChange(of: text) { _, typed in if let much = Double(typed.replacingOccurrences(of: ",", with: ".")), much.isFinite, abs(much) < 1e12 { amount = much } }
-                .accessibilityIdentifier("amount")
-        }
-        .onAppear { text = GameRule.short(amount) }
+        .padding().background(.black).preferredColorScheme(.dark)
     }
 }

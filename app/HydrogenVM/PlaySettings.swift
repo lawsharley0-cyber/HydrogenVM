@@ -24,6 +24,15 @@ enum PlaySettings {
     }
 
     static func choice(_ bundleID: String, defaults: UserDefaults = .standard) -> Choice {
+        #if os(iOS)
+        let sharpDefault = ImprovementPackStore.sharp(bundleID)
+        #else
+        let sharpDefault = false
+        #endif
+        return choice(bundleID, defaults: defaults, sharpDefault: sharpDefault)
+    }
+
+    static func choice(_ bundleID: String, defaults: UserDefaults, sharpDefault: Bool) -> Choice {
         func value<Value>(_ name: Name, _ usual: Value) -> Value { defaults.object(forKey: key(name, bundleID)) as? Value ?? usual }
         func level(_ name: Name) -> Double {
             let level: Double = value(name, 1)
@@ -33,7 +42,7 @@ enum PlaySettings {
         return Choice(vibration: value(.vibration, usual.vibration), dateDays: value(.dateDays, 0), language: value(.language, ""),
                       tabletVersion: value(.tabletVersion, false), trophies: value(.trophies, false),
                       musicLevel: level(.musicLevel), effectLevel: level(.effectLevel),
-                      sharp2D: value(.sharp2D, false), look: PictureLook(rawValue: value(.look, "")) ?? .none, scale: value(.scale, 3) == 2 ? 2 : 3)
+                      sharp2D: value(.sharp2D, sharpDefault), look: PictureLook(rawValue: value(.look, "")) ?? .none, scale: value(.scale, 3) == 2 ? 2 : 3)
     }
 
     /// Nothing of a deleted game stays behind.

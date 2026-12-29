@@ -32,6 +32,7 @@ targets:
       - ../../../app/HydrogenVM/PlayEffect.swift
       - ../../../app/HydrogenVM/PlayRules.swift
       - ../../../app/HydrogenVM/PlayDirector.swift
+      - ../../../app/HydrogenVM/GameBridge.swift
       - ../../../app/HydrogenVM/RulesPage.swift
       - ../../../app/HydrogenVM/CatchPage.swift
       - ../../../app/HydrogenVM/PhotoCutter.swift
@@ -49,6 +50,7 @@ targets:
       - ../../../app/HydrogenVM/GameDocumentPicker.swift
       - ../../../app/HydrogenVM/GlossTheme.swift
       - ../../../app/HydrogenVM/GlossBars.swift
+      - ../../../app/HydrogenVM/StatusBar6.swift
       - ../../../app/HydrogenVM/GlossGround.swift
       - ../../../app/HydrogenVM/GlossGlass.swift
       - ../../../app/HydrogenVM/Surfaces.swift
@@ -80,6 +82,8 @@ targets:
       - ../../../app/HydrogenVM/PlayerSaves.swift
       - ../../../app/HydrogenVM/BackupCopies.swift
       - ../../../app/HydrogenVM/PlaySettings.swift
+      - ../../../app/HydrogenVM/CommunityPack.swift
+      - ../../../app/HydrogenVM/ImprovementPackStore.swift
       - ../../../app/HydrogenVM/Enhance.swift
       - ../../../app/HydrogenVM/EnhanceRow.swift
       - ../../../app/HydrogenVM/WhoPlaysView.swift

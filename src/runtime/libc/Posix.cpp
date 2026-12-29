@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <unistd.h>
+#include <fcntl.h>
 #include <unordered_map>
 
 namespace Hydrogen::Runtime {
@@ -215,6 +216,12 @@ int32_t p_statfs(Ctx& x, GuestPtr, GuestPtr st) {
     x.mem.copyIn(st + 165, "/dev/disk0s1s1", 15);
     return 0;
 }
+int32_t p_fstatfs(Ctx& x, int32_t fd, GuestPtr st) {
+    if (fd < 0 || (fd > 2 && ::fcntl(fd, F_GETFD) < 0)) { setErr(x, 9); return -1; }
+    if (!st) { setErr(x, 14); return -1; }
+    return p_statfs(x, 0, st);
+}
+
 // int getfsstat(struct statfs* buf, int bufsize, int flags): one mounted file system (the app's
 // sandbox volume), described as statfs describes it. A null buffer asks only for the count.
 int32_t p_getfsstat(Ctx& x, GuestPtr buf, int32_t bufsize, int32_t) {
@@ -330,6 +337,7 @@ void registerLibcPosix(Process& p) {
     supportDef<&p_semTryWait>(p, "_sem_trywait", SupportStatus::Real, "named semaphore try-wait (EAGAIN at zero)");
     supportDef<&p_semClose>(p, "_sem_close", SupportStatus::Real, "drops one sem_open reference");
     supportDef<&p_semUnlink>(p, "_sem_unlink", SupportStatus::Real, "removes the name; open handles keep working");
+    supportDef<&p_fstatfs>(p, "_fstatfs", SupportStatus::Approx, "descriptor validation and shared sandbox volume statistics");
     supportDef<&p_statfs>(p, "_statfs", SupportStatus::Approx, "fixed 16 GB hfs volume mounted at /, half free");
     supportDef<&p_getfsstat>(p, "_getfsstat", SupportStatus::Approx, "one mounted volume (the app sandbox), described as statfs describes it");
     p.def<&p_statvfs>("_statvfs");

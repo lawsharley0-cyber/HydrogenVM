@@ -616,6 +616,18 @@ int runArtFileTests(const std::function<void(bool, const char*)>& check) {
         };
         const auto loud = [](const DecodedAudio& a) { int most = 0; for (int16_t v : a.stereoPcm) most = std::max(most, std::abs(int(v))); return most; };
         const DecodedAudio sound = tone(44100, 2, 0.5, 440);
+        {
+            Mixer mixer;
+            const auto pcm = std::make_shared<const std::vector<int16_t>>(sound.stereoPcm);
+            mixer.play(pcm, 44100, {});
+            check(mixer.collectSounds(true).empty(), "museum capture starts off");
+            mixer.play(pcm, 44100, {});
+            mixer.play(pcm, 44100, {});
+            const auto clips = mixer.collectSounds(false);
+            check(clips.size() == 1 && clips[0].pcm == pcm && clips[0].rate == 44100, "museum retains one copy of a repeated clip");
+            mixer.play(pcm, 44100, {});
+            check(mixer.collectSounds(false).empty(), "disabling collection drains and stops it");
+        }
         const Bytes wave = waveFile(sound);
         const DecodedAudio back = decode(wave.data(), wave.size());
         check(back.sampleRate == 44100 && back.channels == 2 && back.stereoPcm == sound.stereoPcm, "a sound written as .wav is heard as it was");

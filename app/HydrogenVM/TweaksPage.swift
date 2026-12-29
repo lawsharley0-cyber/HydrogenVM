@@ -101,12 +101,79 @@ final class TweaksModel {
 
 struct TweaksPage: View {
     @State private var model: TweaksModel
-    init(app: InstalledApp) { _model = State(initialValue: TweaksModel(app: app)) }
+    @State private var query: String
+    @State private var items: [GameRules.Item] = []
+    @State private var edited: GameValue?
+    @State private var selected: GameRules.Item?
+    @State private var comparison: GameRules.Item?
+    @State private var delta: Double?
+    init(app: InstalledApp, itemQuery: String = "", delta: Double? = nil) {
+        _delta = State(initialValue: delta)
+        _query = State(initialValue: itemQuery)
+        _model = State(initialValue: TweaksModel(app: app))
+    }
+
+    private var inspector: some View {
+        Section("Item inspector") {
+            if let delta {
+                Text("Suggestions match a value or change of " + String(abs(delta)) + ". Check the item and file before changing it.")
+                Button("Show all items") { self.delta = nil; selected = nil; items = model.rules?.items ?? [] }
+            }
+            TextField("Search items, files, properties or numbers", text: $query)
+                .autocorrectionDisabled()
+                .onChange(of: query) { _, _ in selected = nil }
+            if let comparison {
+                Text("Comparing with " + comparison.name).font(.subheadline)
+                Text(comparison.id.file).font(.caption)
+                Button("Clear comparison") { self.comparison = nil }
+            }
+            if let item = selected {
+                Button("Compare with another item") { comparison = item; selected = nil; query = "" }
+                Button("Choose another item") { selected = nil }
+                Text(item.name).bold()
+                Text(item.id.file).font(.caption)
+                ForEach(item.fields) { field in
+                    let changed = model.wanted.single[item.id.file]?[field.id]
+                    Button { edited = field } label: {
+                        LabeledContent(field.title, value: (changed ?? field.value).shown)
+                    }
+                    if let help = ItemProperty.help(field.title) { Text(help).font(.caption).foregroundStyle(.secondary) }
+                    if let source = comparison, source.id != item.id, let other = source.counterpart(for: field) {
+                        let donor = model.wanted.single[source.id.file]?[other.id] ?? other.value
+                        Button("Copy " + other.title + " · " + donor.shown + " from " + source.name) {
+                            model.wanted.single[item.id.file, default: [:]][field.id] = donor
+                        }.font(.subheadline)
+                    }
+                    if changed != nil {
+                        Button("Reset " + field.title) { model.wanted.single[item.id.file]?[field.id] = nil }
+                    }
+                }
+            } else {
+                let matches = GameRules.Item.search(query, in: items)
+                if matches.isEmpty { Text("No matching item. Try a shorter name or a property like damage.") }
+                ForEach(Array(matches.prefix(30))) { item in
+                    Button { selected = item } label: {
+                        VStack(alignment: .leading) {
+                            Text(item.name)
+                            Text(item.id.file + " · " + item.fields.prefix(4).map(\.title).joined(separator: ", ")).font(.caption)
+                        }
+                    }
+                }
+                if matches.count > 30 { Text("More items available. Narrow your search.") }
+            }
+        }
+        .sheet(item: $edited) { value in
+            if let item = selected {
+                ValueSheet(value: value, place: item.name) { model.wanted.single[item.id.file, default: [:]][value.id] = $0 }
+            }
+        }
+    }
 
     var body: some View {
         List {
             if let rules = model.rules {
                 if rules.families.isEmpty { nothing } else {
+                    inspector
                     kinds(rules)
                     make
                 }
@@ -120,7 +187,7 @@ struct TweaksPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: ValueKind.self) { KindTweaks(model: model, kind: $0) }
         .navigationDestination(for: FamilyID.self) { FamilyTweaks(model: model, id: $0.id) }
-        .task { if model.rules == nil { await model.load() } }
+        .task { if model.rules == nil { await model.load(); items = delta.flatMap { model.rules?.candidates(delta: $0) } ?? model.rules?.items ?? [] } }
         .alert("That didn't work", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.problem ?? "") }
@@ -133,8 +200,8 @@ struct TweaksPage: View {
 
     private var nothing: some View {
         GlossSection {
-            Text("No rules were found").font(.old(17, .bold)).foregroundStyle(Gloss.ink)
-            Text("\(model.app.title) keeps its numbers inside its program, or packed in a way that the app can't read yet. While you play, \u{201C}Change a number\u{201D} in the game's controls may still get you there.").font(.old(15)).foregroundStyle(Gloss.inkSoft)
+            Text("No editable files found").font(.old(17, .bold)).foregroundStyle(Gloss.ink)
+            Text("\(model.app.title) keeps its numbers inside its program, or packed in a way that the app can't read yet. Open Game tweaks in the controls while playing to capture a changing number instead.").font(.old(15)).foregroundStyle(Gloss.inkSoft)
         }
         .listRowBackground(Gloss.card)
     }

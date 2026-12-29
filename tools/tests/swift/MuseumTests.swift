@@ -212,6 +212,16 @@ struct MuseumTests {
         check(!museum.isEmpty && museum.unread == 0 && Set(Exhibit.Kind.allCases.flatMap { museum.all($0) }.map(\.id)).count == 9, "each has a name of its own")
         check(pictures.allSatisfy(\.canChange) && museum.hasPictures, "all of them can be changed")
         try inside(game, put)
+        try put("Extra/skins.dat", png(48, 96))
+        try put("Extra/step.asset", wav(seconds: 1))
+        try put("Extra/sprites.json", png(56, 112))
+        try put("Extra/audio.txt", wav(seconds: 2))
+        let deep = GameMuseum.look(in: game, deep: true)
+        check(deep.all(.picture).contains { $0.best.path == "Extra/sprites.json" }, "binary texture disguised as a list")
+        check(deep.all(.sound).contains { $0.best.path == "Extra/audio.txt" }, "audio disguised as text")
+        let extra = GameMuseum.look(in: game)
+        check(extra.all(.picture).contains { $0.best.path == "Extra/skins.dat" && $0.height == 96 }, "renamed texture")
+        check(extra.all(.sound).contains { $0.best.path == "Extra/step.asset" && $0.best.fileKind == "wav" }, "renamed sound")
     }
 
     /// What the engine finds in other files, of which it tells here what it likes.

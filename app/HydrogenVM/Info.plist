@@ -2,6 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Roboto-Regular.ttf</string>
+		<string>Roboto-Light.ttf</string>
+		<string>RobotoCondensed-Regular.ttf</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Game Bridge connects two nearby players to exchange gameplay events when you host or join.</string>
+	<key>NSBonjourServices</key>
+	<array><string>_hvm-play._tcp</string></array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
@@ -34,6 +44,8 @@
 	</array>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves a photo or a video of your game to Photos when you tap Save, and a game's icon for its Home Screen shortcut.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo for sharing or a Hydrogen wallpaper.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Games that listen to you (like Talking Larry or Talking John) use the microphone while they record, and so do you when you record a sound of your own for a game.</string>
 	<key>UISupportedInterfaceOrientations</key>
@@ -76,6 +88,12 @@
 	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>HydrogenVM Improvement Pack</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.json</string></array>
+		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>iOS App Archive</string>

@@ -28,19 +28,34 @@ struct HydrogenVMApp: App {
     @State private var recoveredCrash: CrashReport?
     @Environment(\.scenePhase) private var phase
     private enum Page { case library, settings }
+    @State private var packs = PackImport()
     @State private var page = Page.library
+    @AppStorage("library.filter") private var filter = LibraryFilter.iphone
+    @AppStorage("library.forceClassic") private var forceClassic = false
+    private var androidHome: Bool {
+        filter.usesAndroidHome(layout: layout, games: LibraryStore.shared.apps, forceClassic: forceClassic)
+    }
+    @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
 
-    private func tab(_ title: String, _ symbol: String, _ own: Page) -> some View {
-        Label { Text(title) } icon: { Image(uiImage: GlossBars.tabIcon(symbol, isChosen: page == own)).renderingMode(.original) }
+    @ViewBuilder private func tab(_ title: String, _ symbol: String, _ own: Page) -> some View {
+        if androidHome { Label(title, systemImage: symbol) }
+        else { Label { Text(title) } icon: { Image(uiImage: GlossBars.tabIcon(symbol, isChosen: page == own)).renderingMode(.original) } }
     }
 
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $page) {
-                Tab(value: Page.library) { LibraryView() } label: { tab("Library", "square.grid.2x2.fill", .library) }
-                Tab(value: Page.settings) { SettingsView() } label: { tab("Settings", "gearshape.fill", .settings) }
+            DeviceShell(era: androidHome ? .holo : .classic, settings: { page = .settings }) {
+                TabView(selection: $page) {
+                    Tab(value: Page.library) { LibraryView(openSettings: { page = .settings }) } label: { tab("Library", "square.grid.2x2.fill", .library) }
+                    Tab(value: Page.settings) { SettingsView().environment(\.androidAppearance, androidHome) } label: { tab("Settings", "gearshape.fill", .settings) }
+                }
+                .glossBars()
             }
-            .glossBars()
+            .sheet(item: Bindable(packs).preview) { PackReview(candidate: $0) }
+            .alert("Pack unavailable", isPresented: Binding(get: { packs.error != nil }, set: { if !$0 { packs.error = nil } })) {
+                Button("OK") { packs.error = nil }
+            } message: { Text(packs.error ?? "") }
+            .environment(packs)
             .task {
                 Enhancement.start()
                 recoveredCrash = CrashReport.recover()
@@ -66,6 +81,10 @@ struct HydrogenVMApp: App {
                 }
             }
             .onOpenURL { url in
+                if url.isFileURL, url.lastPathComponent.lowercased().hasSuffix(".hvmp.json") {
+                    packs.open(.success(url))
+                    return
+                }
                 guard url.scheme?.lowercased() == "hydrogenvm" else { return }
                 LaunchRouter.shared.open(url)
                 #if COLD_START_URL_TEST && targetEnvironment(simulator)

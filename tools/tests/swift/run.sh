@@ -26,11 +26,14 @@ fi
 RULES="ValueFile SaveCompression GameValues GameTweaks PlayEffect RemixCode"   # a mod can be one of game tweaks
 sources() {   # what each test needs beside itself
   case $1 in
+    profiles) echo ProfileTests CommunityPack ;;
+    pages) echo HomePagesTests HomePages ;;
     saves) echo SavesTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ModPackage ZipWriter SavePackage PlayerSaves BackupCopies ;;
     files) echo FileModelsTests FileModels SaveCatalog SaveSnapshotStore SaveCompression ConsoleReport ;;
     mods) echo ModTests ModPackage ModStore SaveSnapshotStore ZipWriter Workshop GameMuseum SpriteSheet $RULES ;;
     workshop) echo WorkshopTests Workshop Recording GameMuseum SpriteSheet ModPackage ModStore SaveSnapshotStore ZipWriter $RULES ;;
     settings) echo PlaySettingsTests PlaySettings ;;
+    retro) echo RetroTests RetroCore ;;
     player) echo PlayerTests PlayerGeometry PlayerActivity PlayerOverlay PlayerTools ScreenNumber PhotoFrame OutgoingFile HomeScreenLink ;;
     diary) echo DiaryTests PlayDiary ;;
     numbers) echo NumberTests ScreenNumber ;;
@@ -38,6 +41,7 @@ sources() {   # what each test needs beside itself
     rules) echo GameValueTests $RULES SaveValues FileSwap FileModels SaveCatalog SaveSnapshotStore ConsoleReport ModPackage ModStore ZipWriter Workshop GameMuseum SpriteSheet ;;
     playrules) echo PlayRuleTests PlayRules PlayEffect ;;
     enhance) echo EnhanceTests Enhance PlaySettings ;;
+    mesh) echo MeshTests MuseumMesh ;;
     museum) echo MuseumTests SpriteSheet GameMuseum SaveSnapshotStore ;;
     surfaces) echo SurfaceTests Surfaces ;;
     recent) echo RecentSaveFilesTests RecentSaveFiles ;;
@@ -47,7 +51,7 @@ sources() {   # what each test needs beside itself
   esac
 }
 
-all="saves files mods settings player numbers values rules playrules diary recent batch museum workshop surfaces enhance"
+all="retro profiles pages saves files mods settings player numbers values rules playrules diary recent batch museum mesh workshop surfaces enhance"
 [ "$(uname)" = Darwin ] && all="$all editor"   # the editors use Apple's SQLite module
 names=${*:-$all}
 build() {

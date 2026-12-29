@@ -3,7 +3,10 @@ import SwiftUI
 /// "Change a number": the game waits, and the player taps the number in its picture, or types it. The steps are in
 /// ScreenNumber.swift (NumberHunt).
 struct NumberPage: View {
+    let app: InstalledApp
     let hunter: NumberHunter
+    @State private var inspect = false
+    @State private var nearby: [String] = []
     let close: () -> Void
     /// The rule hunter: which line of the game changes this number? 0: the one that is looked for. Answers with why not.
     let huntRule: (Int, String) async -> String?
@@ -31,6 +34,38 @@ struct NumberPage: View {
         }
         .background(Color.black.ignoresSafeArea())
         .foregroundStyle(.white)
+        .sheet(isPresented: $inspect) {
+            NavigationStack {
+                List {
+                    if !nearby.isEmpty {
+                        Section("Nearby screen text") {
+                            ForEach(nearby.indices, id: \.self) { index in
+                                Text(nearby[index])
+                                if let help = ItemProperty.help(nearby[index]) { Text(help).font(.caption) }
+                            }
+                        }
+                    }
+                    if let value = hunter.pad.number {
+                        Section("Possible items") {
+                            NavigationLink("Find properties matching " + value.text) {
+                                TweaksPage(app: app, itemQuery: "", delta: value.value)
+                            }
+                            Text("Equipment bonuses and armor can change the number on screen. Confirm the item name before editing.")
+                        }
+                    }
+                }
+                .navigationTitle("Inspect number")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { inspect = false } } }
+                .task {
+                    nearby = []
+                    guard let spot = hunter.chosen, let picture = hunter.picture,
+                          spot.number.value == hunter.pad.number?.value, !spot.place.isEmpty else { return }
+                    let area = spot.place.insetBy(dx: -0.32, dy: -max(0.1, spot.place.height * 4))
+                    let lines = await NumberReader.shared.tooltip(picture, area: area)
+                    nearby = lines.map { $0.0 }.filter { ItemProperty.help($0) != nil }
+                }
+            }
+        }
         .onChange(of: hunter.missedAt) { isMissed = true }
         .onChange(of: hunter.pad) { isMissed = false }
         .onChange(of: hunt.step) { AccessibilityNotification.ScreenChanged(hunt.title(hunter.numbers)).post() }
@@ -39,7 +74,7 @@ struct NumberPage: View {
             Button("OK") { if let renamed { hunter.rename(renamed, draft) } }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("No rule for this one", isPresented: Binding(get: { ruleProblem != nil }, set: { if !$0 { ruleProblem = nil } })) { Button("OK", role: .cancel) {} } message: { Text(ruleProblem ?? "") }
+        .alert("Could not capture behavior", isPresented: Binding(get: { ruleProblem != nil }, set: { if !$0 { ruleProblem = nil } })) { Button("OK", role: .cancel) {} } message: { Text(ruleProblem ?? "") }
         .accessibilityAddTraits(.isModal)
     }
 
@@ -130,6 +165,10 @@ struct NumberPage: View {
                 entry
                 if !suggestions.isEmpty { suggestionRow }
                 keys(isLow: isLow)
+                if takesTaps, hunter.pad.number != nil {
+                    Button("Inspect number and related properties") { inspect = true }
+                        .disabled(hunter.isBusy)
+                }
             }
             switch hunt.step {
             case .play:
@@ -140,8 +179,8 @@ struct NumberPage: View {
             case .choose:
                 if hunt.places > 1 { small("It\u{2019}s in \(hunt.places.formatted()) places, and all of them change. Not sure? Do another round.") }
                 wide("Another round", "arrow.triangle.2.circlepath", "number-more-rounds") { hunter.moreRounds() }
-                wide("Change its rule", "scope", "number-rule") { rule(0, "Number") }
-                small("Its rule is what the game does to it: how much a hit takes, how much a coin gives. The game goes on, and you let the number change once or twice.")
+                wide("Capture behavior", "scope", "number-rule") { rule(0, "Number") }
+                small("Play until this number changes again. Tap the floating scope to adjust the behavior.")
             case .look(let id):
                 wide("Back to the game", "gamecontroller.fill", "number-play", isMain: true, action: close)
                 names(id)
@@ -275,7 +314,7 @@ struct NumberPage: View {
                     Button("Put back \(ScreenNumber.text(one.before, isTime: one.isTime))", systemImage: "arrow.uturn.backward") { Task { await hunter.putBack(one.id) } }
                 }
                 Button("Name\u{2026}", systemImage: "pencil") { draft = one.name; renamed = one.id }
-                if !one.isLost { Button("Change its rule\u{2026}", systemImage: "scope") { rule(one.id, one.name) } }
+                if !one.isLost { Button("Capture behavior\u{2026}", systemImage: "scope") { rule(one.id, one.name) } }
                 Button("Take it off the list", systemImage: "trash", role: .destructive) { hunter.forget(one.id) }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 36, height: 40).contentShape(.rect)

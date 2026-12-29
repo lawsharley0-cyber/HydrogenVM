@@ -102,6 +102,8 @@ def game(apps, bundle_id, name, wide, icon, devices=(1,), languages=()):
 
 def main(documents):
     apps = Path(documents) / "Apps"
+    for index in range(20):
+        game(apps, f"test.hydrogenvm.zone{index}", f"Zone {index:02}", False, blocks)
     home = game(apps, "test.hydrogenvm.skyracer", "Sky Racer", False, sky, devices=(1, 2), languages=("en", "de", "ja"))
     art(home / "SkyRacer.app")
     pack(game(apps, "test.hydrogenvm.blockquest", "Block Quest", True, blocks) / "BlockQuest.app")

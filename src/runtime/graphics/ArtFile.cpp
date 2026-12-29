@@ -420,6 +420,12 @@ std::function<std::vector<uint8_t>(const Image&)> jpegEncoder;
 
 } // namespace
 
+std::vector<uint8_t> encodePlatformJpeg(const Image& picture) {
+    std::function<std::vector<uint8_t>(const Image&)> encoder;
+    { std::lock_guard<std::mutex> lk(jpegMu); encoder = jpegEncoder; }
+    return encoder ? encoder(picture) : std::vector<uint8_t>{};
+}
+
 void setPlatformJpegEncoder(std::function<std::vector<uint8_t>(const Image&)> encoder) {
     std::lock_guard<std::mutex> lk(jpegMu);
     jpegEncoder = std::move(encoder);

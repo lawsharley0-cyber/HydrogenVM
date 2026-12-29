@@ -7,6 +7,8 @@ struct PicturePage: View {
     let exhibit: Exhibit
     let model: MuseumModel
     @Environment(\.dismiss) private var dismiss
+    @State private var visitorSet = false
+    @State private var frames: [Exhibit] = []
     @State private var now: Still?
     /// Whether its file can be written again. nil: not known yet.
     @State private var canChange: Bool?
@@ -28,7 +30,33 @@ struct PicturePage: View {
             List {
                 GlossSection { BigPicture(still: photo == nil ? now : trial) }
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                if let photo { choices(photo) } else { actions; about }
+                if let photo { choices(photo) } else {
+                    if !frames.isEmpty {
+                        Section {
+                            NavigationLink("Preview animation · \(frames.count) frames") { SequencePreview(model: model, frames: frames) }
+                        }
+                    }
+                    Section("Asset Inspector") {
+                        LabeledContent("Source", value: exhibit.best.path)
+                        if let figure = exhibit.best.figure {
+                            LabeledContent("Sprite", value: figure.name)
+                            LabeledContent("Position", value: "\(figure.x), \(figure.y)")
+                        }
+                        if let role = Remix.role(exhibit), !role.contains("/") { LabeledContent("Possible role", value: role.capitalized) }
+                        Button(visitorSet ? "Visitor saved on this device" : "Use as Game Bridge visitor") {
+                            Task {
+                                guard let still = await model.pictures.picture(model.file(exhibit), exhibit.best, longest: 160),
+                                      let png = UIImage(cgImage: still.image).pngData() else { problem = "Could not read this picture."; return }
+                                do { try png.write(to: GameBridge.visitorURL, options: .atomic); visitorSet = true }
+                                catch { problem = error.localizedDescription }
+                            }
+                        }
+                        NavigationLink("Find similar pictures") { SimilarPictures(model: model, target: exhibit) }
+                        NavigationLink("Search item properties") { TweaksPage(app: model.app, itemQuery: exhibit.title) }
+                    }
+                    actions
+                    about
+                }
             }
             .glossList()
             .navigationTitle(exhibit.title)
@@ -42,6 +70,11 @@ struct PicturePage: View {
             Button("OK", role: .cancel) {}
         } message: { Text(problem ?? "") }
         .task(id: Wanted(photo: photo, cutsOut: cutsOut, fills: fills, version: model.version)) { await draw() }
+        .task {
+            guard let museum = model.museum, exhibit.best.figure != nil else { return }
+            let item = exhibit
+            frames = await Task.detached { museum.animation(containing: item) }.value
+        }
         .task { canChange = exhibit.canChange ? await model.pictures.canChange(model.original(exhibit), exhibit.places.first { !$0.isFixed } ?? exhibit.best) : false }
         .onChange(of: picked) { _, item in if let item { Task { await open(item) } } }
     }
@@ -204,5 +237,99 @@ struct SharedPicture: Transferable {
             try png.write(to: file)
             return SentTransferredFile(file)
         }
+    }
+}
+
+private struct SequencePreview: View {
+    let model: MuseumModel
+    let frames: [Exhibit]
+    @State private var index = 0
+    @State private var fps = 10.0
+    @State private var playing = false
+    @State private var frame: Still?
+    @State private var missing = false
+
+    var body: some View {
+        List {
+            if missing { Text("Frame unavailable") }
+            else { BigPicture(still: frame) }
+            Text(frames[index].best.figure?.name ?? frames[index].title)
+            HStack {
+                Button(playing ? "Pause" : "Play") { playing.toggle() }
+                Spacer()
+                Stepper("\(index + 1) / \(frames.count)", value: $index, in: 0...(frames.count - 1)).disabled(playing)
+            }.buttonStyle(.borderless)
+            LabeledContent("Frames per second", value: String(Int(fps)))
+            Slider(value: $fps, in: 1...30, step: 1)
+        }
+        .navigationTitle("Animation")
+        .task(id: index) {
+            let item = frames[index]
+            let next = await model.pictures.picture(model.file(item), item.best, longest: 384)
+            guard !Task.isCancelled else { return }
+            missing = next == nil
+            frame = next
+        }
+        .task(id: playing) {
+            while playing && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1 / fps)) } catch { return }
+                index = (index + 1) % frames.count
+            }
+        }
+    }
+}
+
+private struct SimilarPictures: View {
+    let model: MuseumModel
+    let target: Exhibit
+    @State private var results: [Exhibit]?
+    @State private var same = Set<String>()
+    @State private var progress = RemixProgress()
+
+    var body: some View {
+        List {
+            if let results {
+                Section {
+                    ForEach(results) { item in
+                        NavigationLink {
+                            ScrollView {
+                                StudioImage(model: model, item: target, original: true)
+                                StudioImage(model: model, item: item, original: true)
+                                Text(item.best.path)
+                            }.navigationTitle(item.title)
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(item.title)
+                                Text(same.contains(item.id) ? "Matching thumbnail" : item.best.path).font(.caption)
+                            }
+                        }
+                    }
+                } footer: { Text("Compares up to 2,048 original thumbnails. Matching previews may differ at full resolution.") }
+                if results.isEmpty { Text("No comparable pictures were decoded.") }
+            } else { ProgressView("Comparing pictures") }
+        }
+        .navigationTitle("Similar pictures")
+        .task {
+            guard results == nil, let museum = model.museum else { return }
+            let bundle = model.app.bundleDir, item = target, token = RemixProgress()
+            progress = token
+            let matches = await Task.detached(priority: .utility) { () -> [(Exhibit, Double)] in
+                defer { HVMFinder.forget() }
+                var single = GameMuseum()
+                single.exhibits[item.kind] = [item]
+                guard let pixels = try? MuseumModel.sample(single, in: bundle, progress: token).all(item.kind).first?.preview,
+                      let samples = try? MuseumModel.sample(museum, in: bundle, progress: token) else { return [] }
+                let pairs: [(Exhibit, Double)] = samples.picturesToMix.compactMap { other in
+                    guard other.id != item.id, let otherPixels = other.preview else { return nil }
+                    return (other, Remix.distance(pixels, otherPixels))
+                }
+                return Array(pairs.sorted { $0.1 < $1.1 }.prefix(24))
+            }.value
+            if !Task.isCancelled {
+                same = Set(matches.filter { $0.1 == 0 }.map { $0.0.id })
+                results = matches.map { $0.0 }
+            }
+        }
+        .onDisappear { progress.cancel() }
     }
 }

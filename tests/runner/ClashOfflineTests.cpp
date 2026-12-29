@@ -421,5 +421,37 @@ int main() {
         check(run("com.example.other",false,0x6a81)==-1 && run("com.example.other",true,0x6a81)==7,"no other game is touched");
         check(run("com.hydrogenvm.clashroyale.guestdev",true,0x2100)==7,"nor a guest with other code at that place");
     }
+    {
+        // #641: the offline transport has no push provider. Exercise the send entry
+        // with an independent stand-in. All non-notification messages must pass through.
+        ProcessConfig plain;plain.homePath=(root/"guest-notification").string();
+        Process process(plain);
+        auto info=Plist::Value::makeDict();
+        info->set("CFBundleIdentifier",Plist::Value::makeString("com.hydrogenvm.clashroyale.guestdev"));
+        process.setInfoPlist(info);
+        auto& memory=process.mem();
+        memory.map(0x187000,4096,Hydrogen::Memory::kProtRWX);
+        memory.map(0x800000,4096,Hydrogen::Memory::kProtRWX);
+        memory.write<uint32_t>(0x1872d0,0xf000f8df);
+        memory.write<uint32_t>(0x1872d4,0x800001);
+        memory.write<uint32_t>(0x800000,0x47702007); // original returns 7
+        auto& engine=process.engine();
+        uint32_t kind=10113;
+        std::string disposal;
+        const auto table=process.heap().allocZeroed(28), message=process.heap().allocZeroed(32);
+        memory.write<uint32_t>(message,table);
+        memory.write<uint32_t>(table+20,engine.registerHle("kind",[&](auto& cpu){cpu.r[0]=kind;}));
+        memory.write<uint32_t>(table+24,engine.registerHle("finish",[&](auto& cpu){if(cpu.r[0]==message)disposal+="finish";}));
+        memory.write<uint32_t>(table+4,engine.registerHle("delete",[&](auto& cpu){if(cpu.r[0]==message)disposal+="delete";}));
+        Hydrogen::CPU::Cpu cpu;cpu.r[Hydrogen::CPU::kSP]=process.heap().allocZeroed(4096)+4096;
+        const auto send=[&](){return uint32_t(engine.callGuest(cpu,0x1872d1,{0,message}));};
+        check(!mendClashGuest(process,"other") && memory.read<uint32_t>(0x1872d4)==0x800001,"another guest is unchanged");
+        check(mendClashGuest(process,"da4586ad9a10fe0bbc276fbbcdd968d582910ea936b9e8aa5f75d2343d95049a"),"install reported guest handler");
+        check(send()==1 && disposal=="finishdelete","offline notification 10113 is consumed and disposed once");
+        kind=14104;
+        check(send()==7 && disposal=="finishdelete","training messages reach the guest unchanged");
+        kind=10114;
+        check(send()==7 && disposal=="finishdelete","other requests still reach the original transport");
+    }
     fs::remove_all(root);return failed?1:0;
 }

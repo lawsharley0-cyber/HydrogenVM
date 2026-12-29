@@ -834,7 +834,7 @@ void vc_dealloc(Ctx& x, id self, SEL) {
         auto children = std::move(d->children);
         d->children.clear();
         for (id c : children) rt(x).release(x.cpu, c);
-        for (id o : {d->view, d->nibName, d->nibBundle, d->title, d->presented, d->navigationItem, d->tabBarItem, d->storyboard, d->segueTemplates, d->externalObjects}) if (o) rt(x).release(x.cpu, o);
+        for (id o : {d->view, d->nibName, d->nibBundle, d->title, d->presented, d->editItem, d->navigationItem, d->tabBarItem, d->storyboard, d->segueTemplates, d->externalObjects}) if (o) rt(x).release(x.cpu, o);
         d->view = d->nibName = d->nibBundle = d->title = d->presented = d->navigationItem = d->tabBarItem = d->storyboard = d->segueTemplates = 0;
         d->externalObjects = 0;
     }
@@ -1071,7 +1071,27 @@ id vc_navigationItem(Ctx& x, id self, SEL) {
     return d.navigationItem;
 }
 bool vc_editing(Ctx&, id, SEL) { return false; }
-void vc_setEditing(Ctx&, id, SEL, bool, bool) {}
+bool vc_isEditing(Ctx& x, id self, SEL) { return VC(x, self).editing; }
+void vc_setEditing(Ctx& x, id self, SEL, bool on, bool) {
+    auto& d = VC(x, self);
+    d.editing = on;
+    if (d.editItem) rt(x).send(x.cpu, d.editItem, "setTitle:", {makeString(x, on ? "Done" : "Edit")});
+}
+void vc_edit(Ctx& x, id self, SEL, bool on) { rt(x).send(x.cpu, self, "setEditing:animated:", {uint32_t(on), 0}); }
+void vc_toggle(Ctx& x, id self, SEL, id) {
+    auto& r = rt(x);
+    r.send(x.cpu, self, "setEditing:animated:", {uint32_t(!r.send(x.cpu, self, "isEditing")), 1});
+}
+id vc_editButton(Ctx& x, id self, SEL) {
+    auto& d = VC(x, self);
+    auto& r = rt(x);
+    if (!d.editItem) {
+        const id item = id(r.send(x.cpu, r.getClass("UIBarButtonItem"), r.selAlloc));
+        d.editItem = id(r.send(x.cpu, item, "initWithBarButtonSystemItem:target:action:",
+                               {d.editing ? 0u : 2u, self, r.sel("_hvmToggleEditing:")}));
+    }
+    return d.editItem;
+}
 int32_t vc_zero(Ctx&, id, SEL) { return 0; }
 int32_t vc_fade(Ctx&, id, SEL) { return 1; }   // UIStatusBarAnimationFade
 id vc_nil(Ctx&, id, SEL) { return 0; }
@@ -1465,7 +1485,8 @@ void registerUIView(Process& p, ObjC::Runtime& r) {
       .m<&vc_dismiss>("dismissViewControllerAnimated:completion:", "v@:c@?").m<&vc_dismissModal>("dismissModalViewControllerAnimated:", "v@:c")
       .m<&vc_nextResponder>("nextResponder").m<&vc_navigationController>("navigationController")
       .m<&vc_tabBarController>("tabBarController").m<&vc_navigationItem>("navigationItem")
-      .m<&vc_editing>("isEditing", "c@:").m<&vc_setEditing>("setEditing:animated:", "v@:cc")
+      .m<&vc_editButton>("editButtonItem").m<&vc_toggle>("_hvmToggleEditing:", "v@:@").m<&vc_edit>("setEditing:", "v@:c")
+      .m<&vc_isEditing>("isEditing", "c@:").m<&vc_setEditing>("setEditing:animated:", "v@:cc")
       .m<&vc_zero>("modalTransitionStyle", "i@:").m<&vc_setInt>("setModalTransitionStyle:", "v@:i")
       .m<&vc_zero>("modalPresentationStyle", "i@:").m<&vc_setInt>("setModalPresentationStyle:", "v@:i")
       .m<&vc_zero>("preferredStatusBarStyle", "i@:").m<&vc_editing>("prefersStatusBarHidden", "c@:")

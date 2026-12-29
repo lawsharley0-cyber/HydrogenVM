@@ -106,6 +106,9 @@ struct NumberTests {
         let all = [coins, gems, level]
         check(NumberSpot.at(CGPoint(x: 0.15, y: 0.06), in: all) == coins && NumberSpot.at(CGPoint(x: 0.37, y: 0.06), in: all) == gems, "the one under the finger, or beside it")
         check(NumberSpot.at(CGPoint(x: 0.8, y: 0.8), in: all) == nil, "none there")
+        check(coins.observedChange(in: [coins, gems]) == nil, "ignore unchanged readings")
+        check(coins.observedChange(in: [spot("41", 0.1, 0.05), gems])?.number.value == 41, "trace a changed counter")
+        check(coins.observedChange(in: [spot("41", 0.1, 0.05), spot("4", 0.11, 0.05)]) == nil, "ambiguous OCR needs confirmation")
         check(coins.later(in: [spot("1,320", 0.06, 0.05, 0.14), gems, level])?.number.value == 1320, "it grew to the left")
         check(coins.later(in: [spot("9", 0.1, 0.052, 0.03), gems])?.number.value == 9, "it became short")
         check(coins.later(in: [gems, level]) == nil && coins.later(in: [spot("320", 0.1, 0.05, 0.2, 0.09)]) == nil, "another number isn't it")

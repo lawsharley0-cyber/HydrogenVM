@@ -404,6 +404,16 @@ JNIEXPORT jfloat JNICALL Java_com_hydrogenvm_android_Native_aspect(JNIEnv*, jcla
     return landscape(s->orientation) ? float(s->frameH) / float(s->frameW) : float(s->frameW) / float(s->frameH);
 }
 
+JNIEXPORT void JNICALL Java_com_hydrogenvm_android_Native_back(JNIEnv*, jclass, jlong h, jboolean down) {
+    Session* s = session(h);
+    std::shared_ptr<RT::Process> p;
+    {
+        std::lock_guard<std::mutex> lk(s->mu);
+        p = s->proc;
+    }
+    if (p && (!down || p->acceptsTouches())) p->injectKey(4, down == JNI_TRUE);
+}
+
 // phase: 0 began, 1 moved, 3 ended, 4 cancelled; (u, v): position within the shown picture, 0...1.
 JNIEXPORT void JNICALL Java_com_hydrogenvm_android_Native_touch(JNIEnv*, jclass, jlong h, jint phase, jfloat u, jfloat v, jint finger) {
     hvmandroid::touchSession(session(h), phase, u, v, finger);

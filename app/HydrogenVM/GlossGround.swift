@@ -12,6 +12,7 @@ enum Ground {
 }
 
 extension EnvironmentValues {
+    @Entry var androidAppearance = false
     @Entry var ground = Ground.stripes
 }
 
@@ -72,14 +73,7 @@ extension View {
 
     /// Lists and forms on a ground, with the old switches, bold rows and blue values.
     func glossList(_ ground: Ground = .stripes) -> some View {
-        toggleStyle(GlossSwitchStyle())
-            .labeledContentStyle(GlossValueStyle())
-            .font(.old(17, .bold))
-            .tint(Gloss.value)
-            .scrollContentBackground(.hidden)
-            .background { GroundView(ground) }
-            .environment(\.ground, ground)
-            .backName()
+        modifier(LibraryListAppearance(ground: ground))
     }
 
     /// Only the ground, for the editors' lists: they are tables with type of their own.
@@ -91,23 +85,65 @@ extension View {
     }
 }
 
+private struct LibraryListAppearance: ViewModifier {
+    let ground: Ground
+    @Environment(\.androidAppearance) private var android
+    func body(content: Content) -> some View {
+        if android {
+            content
+                .font(Holo.body)
+                .textFieldStyle(HoloInput())
+                .listStyle(.plain)
+                .toggleStyle(HoloSwitch())
+                .tint(Holo.blue)
+                .scrollContentBackground(.hidden)
+                .background(Holo.ground.ignoresSafeArea())
+                .toolbarBackground(Holo.bar, for: .navigationBar, .tabBar)
+                .toolbarBackground(.visible, for: .navigationBar, .tabBar)
+                .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
+                .environment(\.colorScheme, .dark)
+        } else {
+            content.toggleStyle(GlossSwitchStyle())
+                .labeledContentStyle(GlossValueStyle())
+                .font(.old(17, .bold))
+                .tint(Gloss.value)
+                .scrollContentBackground(.hidden)
+                .background { GroundView(ground) }
+                .environment(\.ground, ground)
+                .backName()
+        }
+    }
+}
+
 /// The words over a section of a list.
 struct GroundHeader<Words: View>: View {
     let words: Words
+    @Environment(\.androidAppearance) private var android
     var body: some View {
-        words.font(.old(17, .bold)).textCase(nil).foregroundStyle(Gloss.groundInk)
-            .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
-            .onGround()
+        if android {
+            words.font(Holo.section).textCase(.uppercase).foregroundStyle(Holo.blue)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                .overlay(alignment: .bottom) { Rectangle().fill(Holo.blue).frame(height: 2) }
+        } else {
+            words.font(.old(17, .bold)).textCase(nil).foregroundStyle(Gloss.groundInk)
+                .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
+                .onGround()
+        }
     }
 }
 
 /// The words under a section of a list.
 struct GroundFooter<Words: View>: View {
     let words: Words
+    @Environment(\.androidAppearance) private var android
     var body: some View {
-        words.font(.old(14)).foregroundStyle(Gloss.groundInk)
-            .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
-            .onGround()
+        if android {
+            words.font(Holo.detail).foregroundStyle(.secondary).padding(.bottom, 8)
+        } else {
+            words.font(.old(14)).foregroundStyle(Gloss.groundInk)
+                .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
+                .onGround()
+        }
     }
 }
 
@@ -205,5 +241,72 @@ struct GlossSearchBar: View {
         .background { LinearGradient(colors: GlossBars.searchBar(dark: scheme == .dark), startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .horizontal) }
         .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.35)).frame(height: 1) }
         .animation(.easeOut(duration: 0.2), value: isActive)
+    }
+}
+
+/// The Holo switch has a square thumb and a visible state even without color.
+struct HoloSwitch: ToggleStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.label
+            Spacer(minLength: 6)
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Rectangle().fill(Color(white: 0.23)).frame(width: 78, height: 23)
+                Text(configuration.isOn ? "ON" : "OFF")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 43, height: 27)
+                    .background(configuration.isOn ? Color(red: 0, green: 0.52, blue: 0.74) : Color(white: 0.35))
+                    .overlay { Rectangle().strokeBorder(.white.opacity(0.32)) }
+            }.animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: configuration.isOn)
+            .accessibilityHidden(true)
+        }
+        .frame(minHeight: 44).contentShape(.rect)
+        .onTapGesture { configuration.isOn.toggle() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+        .accessibilityAction { configuration.isOn.toggle() }
+    }
+}
+
+enum Holo {
+    static let blue = Color(red: 51/255, green: 181/255, blue: 229/255)
+    static let edge = Color(white: 58/255)
+    static let panel = Color(white: 34/255)
+    static let bar = Color(white: 40/255)
+    static let ground = LinearGradient(colors: [.black, Color(red: 27/255, green: 34/255, blue: 38/255)], startPoint: .top, endPoint: .bottom)
+    static let body = Font.custom("Roboto-Regular", size: 16, relativeTo: .body)
+    static let title = Font.custom("Roboto-Light", size: 21, relativeTo: .title3)
+    static let detail = Font.custom("RobotoCondensed-Regular", size: 14, relativeTo: .footnote)
+    static let section = Font.custom("Roboto-Regular", size: 12, relativeTo: .caption).bold()
+}
+
+struct HoloPanel: View {
+    var body: some View {
+        Holo.panel.overlay(alignment: .top) {
+            Rectangle().fill(Holo.edge).frame(height: 1 / UIScreen.main.scale)
+        }
+    }
+}
+
+struct HoloPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(.rect).background(Holo.blue.opacity(configuration.isPressed ? 0.4 : 0))
+    }
+}
+
+struct HoloInput: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration.textFieldStyle(.plain).padding(.horizontal, 7).frame(minHeight: 44)
+            .overlay(alignment: .bottom) {
+                HStack(spacing: 0) {
+                    Rectangle().frame(width: 1,height: 6)
+                    Rectangle().frame(height: 1).offset(y: 2.5)
+                    Rectangle().frame(width: 1,height: 6)
+                }.foregroundStyle(Holo.blue)
+            }
     }
 }

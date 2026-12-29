@@ -625,13 +625,47 @@ ClashOffline::~ClashOffline()=default;
 uint16_t ClashOffline::port()const{return impl_->server->port();}
 void ClashOffline::stop(){impl_->stop();}
 
-bool mendClashGuest(Process& process) {
+// #641. Only the embedded offline transport built by build_clash_guest.py
+// has this send trampoline. Its old request switch aborts on notification
+// registration. Keep the on-disk game untouched and forward all other sends.
+static bool installGuestNotification(Process& process, std::string_view hash) {
+    constexpr uint32_t entry=0x1872d0;
+    if(hash!="da4586ad9a10fe0bbc276fbbcdd968d582910ea936b9e8aa5f75d2343d95049a")return false;
+    auto& mem=process.mem();
+    uint32_t stub[2]{};
+    if(!mem.copyOut(entry,stub,sizeof stub,Memory::kProtRead) || stub[0]!=0xf000f8df)return false;
+    const uint32_t original=stub[1];
+    if(original<0x800000 || !(mem.protAt(original)&Memory::kProtExec))return false;
+    const auto send=process.engine().registerHle("offline_guest_send",[&process,original](CPU::Cpu& cpu){
+        auto& memory=process.mem();
+        const uint32_t self=cpu.r[0], message=cpu.r[1];
+        uint32_t table=0, methods[7]{};
+        if(message && memory.copyOut(message,&table,sizeof table,Memory::kProtRead) && table &&
+           memory.copyOut(table,methods,sizeof methods,Memory::kProtRead) &&
+           methods[1] && methods[5] && methods[6] && uint32_t(process.callGuest(cpu,methods[5],{message}))==10113) {
+            // Same ownership as transport.c dispose(). There is no remote
+            // registration or reply, and nothing is written to the profile.
+            process.callGuest(cpu,methods[6],{message});
+            process.callGuest(cpu,methods[1],{message});
+            process.log(LogLevel::Info,"GuestOffline: handled notification 10113 locally");
+            cpu.r[0]=1;
+            return;
+        }
+        cpu.r[0]=uint32_t(process.callGuest(cpu,original,{self,message}));
+    });
+    mem.write<uint32_t>(entry+4,send);
+    return true;
+}
+
+bool mendClashGuest(Process& process, std::string_view executableHash) {
     // capture_current_home() of tools/clash_guest/save.inc: "if(... || FIELD(ui,0x28)!=0)return;" with ui NULL.
     constexpr uint32_t kLook=0x8035ba;
     const auto* info=process.infoPlist();
-    if(!info || info->getString("CFBundleIdentifier")!="com.hydrogenvm.clashroyale.guestdev" || !process.mem().isMapped(kLook))return false;
+    if(!info || info->getString("CFBundleIdentifier")!="com.hydrogenvm.clashroyale.guestdev")return false;
+    const bool notifications=installGuestNotification(process,executableHash);
+    if(!process.mem().isMapped(kLook))return notifications;
     const uint16_t code=process.mem().read<uint16_t>(kLook);
-    if((code&0xffc0)!=0x6a80)return false;   // ldr rT, [rN, #0x28]
+    if((code&0xffc0)!=0x6a80)return notifications;   // ldr rT, [rN, #0x28]
     const uint32_t busy=process.heap().allocZeroed(0x40);
     process.mem().write<uint32_t>(busy+0x28,1);
     process.engine().observeEntry(kLook|1,[base=(code>>3)&7,busy](uint32_t,CPU::Cpu& cpu){if(!cpu.r[base])cpu.r[base]=busy;});

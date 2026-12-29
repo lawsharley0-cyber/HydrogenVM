@@ -407,3 +407,37 @@ enum GuestScreenSettings {
         environment(safeAreaVariable, safe)
     }
 }
+
+/// Coordinates from the frozen, upright game image. Only a real finger that starts
+/// in the selection can complete the trace. A cancelled touch can be retried.
+struct ActionTrace {
+    let area: CGRect
+    let facing: GuestOrientation
+    private(set) var finger: Int?
+    private(set) var target: NormalizedTargetPoint?
+
+    init(area: CGRect, facing: GuestOrientation) {
+        self.area = area.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        self.facing = facing
+    }
+
+    mutating func begin(_ index: Int, at point: CGPoint, size: CGSize) {
+        guard finger == nil, index >= 0, index < 6, size.width > 0, size.height > 0 else { return }
+        let x = point.x / size.width, y = point.y / size.height
+        let spot: CGPoint = switch facing {
+        case .portrait: CGPoint(x: x, y: y)
+        case .upsideDown: CGPoint(x: 1-x, y: 1-y)
+        case .landscapeLeft: CGPoint(x: 1-y, y: x)
+        case .landscapeRight: CGPoint(x: y, y: 1-x)
+        }
+        guard area.contains(spot) else { return }
+        finger = index
+        target = NormalizedTargetPoint(u: spot.x, v: spot.y, margin: 0)
+    }
+
+    mutating func finish(_ index: Int, cancelled: Bool) -> NormalizedTargetPoint? {
+        guard finger == index else { return nil }
+        defer { finger = nil; target = nil }
+        return cancelled ? nil : target
+    }
+}

@@ -187,6 +187,15 @@ struct NumberSpot: Identifiable, Equatable, Sendable {
         spots.filter { $0.number.isTime == number.isTime && $0.place.height < place.height * 1.6 && $0.place.height > place.height * 0.6 }
             .map { ($0, $0.apart(from: place)) }.filter { $0.1 <= 0.04 }.min { $0.1 < $1.1 }?.0
     }
+    /// Require one unambiguous reading before automatically narrowing a search.
+    /// A manual correction is safer than losing all matches to a neighbouring counter.
+    func observedChange(in spots: [NumberSpot]) -> NumberSpot? {
+        let candidates = spots.filter { later(in: [$0]) != nil }
+        guard let first = candidates.first, first.number.value != number.value,
+              candidates.allSatisfy({ $0.number.value == first.number.value }) else { return nil }
+        return later(in: candidates)
+    }
+
     private func distance(to point: CGPoint) -> CGFloat {
         hypot(max(place.minX - point.x, 0, point.x - place.maxX), max(place.minY - point.y, 0, point.y - place.maxY))
     }
@@ -210,7 +219,7 @@ struct NumberAnswer: Equatable, Sendable {
 
 /// A number that the player changed. It can be changed again, put back, or kept as it is.
 struct FoundNumber: Identifiable, Equatable, Sendable {
-    static let names = ["Coins", "Gems", "Lives", "Energy", "Points"]
+    static let names = ["Coins", "Gems", "Lives", "Energy", "Points", "Health", "Speed", "Ammo"]
     let id: Int
     var name: String
     var value: Double

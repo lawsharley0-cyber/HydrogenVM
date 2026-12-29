@@ -1,0 +1,15 @@
+{
+  "id": "community.example",
+  "version": 1,
+  "games": {
+    "test.hydrogenvm.skyracer": {
+      "softwareRenderer": true,
+      "higherResolution": false,
+      "sharp2D": true,
+      "controls": {
+        "Stick": [0.18, 0.76],
+        "A": [0.85, 0.75]
+      }
+    }
+  }
+}

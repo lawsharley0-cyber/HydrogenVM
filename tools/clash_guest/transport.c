@@ -318,6 +318,9 @@ int guest_send(void *self,void *message) {
         if(size!=2 || data[0]!=18 || data[1]>=7)fail("GuestOffline: unsupported training mission");
         capture_current_home(CALL(0x91f7d,void*,(void))(),1);
         send_training_sector(self,data[1]);battle_started=1;arena_battle=0;
+    } else if(kind==10113 && logged_in) {
+        // NotificationManager sends registration metadata on entering the
+        // home screen (#641). No push service or reply in a local game.
     } else if(kind==10107 && logged_in) {
         // Original ClientCapabilitiesMessage (getMessageType 0xbd10) is
         // one-way metadata and has no server response.

@@ -217,6 +217,7 @@ final class HVMSession {
         UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { Self.colours[index].setFill(); $0.cgContext.fillEllipse(in: CGRect(x: 4, y: 4, width: 56, height: 56)) }
     }
     func watchPictures() {}
+    func collectSounds(_ enabled: Bool, then: @escaping ([Data]) -> Void) { then([]) }
     func lookAtPictures(then: @escaping ([HVMCaughtPicture]) -> Void) {
         then(Self.colours.indices.map { index in
             let mine = UIImage(contentsOfFile: (pictureFolder ?? "") + "/colour\(index).png")
@@ -466,4 +467,11 @@ struct PlayerHarness: View {
                 }
             }
     }
+}
+
+struct TweaksPage: View {
+    let app: InstalledApp
+    let itemQuery: String
+    let delta: Double?
+    var body: some View { Text(itemQuery) }
 }

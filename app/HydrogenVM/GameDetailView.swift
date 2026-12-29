@@ -49,7 +49,7 @@ struct GameDetailView: View {
         _model = State(initialValue: GameFilesModel(save: app.save, bundle: app.bundleDir))
         _allowInternet = AppStorage(wrappedValue: false, RunModel.internetKey(id))
         _unlockFrameRate = AppStorage(wrappedValue: false, RunModel.unlockFPSKey(id))
-        _higherResolution = AppStorage(wrappedValue: false, RunModel.higherResolutionKey(id))
+        _higherResolution = AppStorage(wrappedValue: RunModel.higherResolution(for: id), RunModel.higherResolutionKey(id))
         _fillScreen = State(initialValue: GuestScreenSettings.virtualScreen(bundleID: id))
         _fastLaunchCache = AppStorage(wrappedValue: true, RunModel.fastLaunchCacheKey(id))
         _softwareRenderer = AppStorage(wrappedValue: RunModel.softwareRendering(for: id), RunModel.softwareRenderingKey(id))
@@ -58,7 +58,7 @@ struct GameDetailView: View {
         _language = AppStorage(wrappedValue: "", PlaySettings.key(.language, id))
         _tabletVersion = AppStorage(wrappedValue: false, PlaySettings.key(.tabletVersion, id))
         _trophies = AppStorage(wrappedValue: false, PlaySettings.key(.trophies, id))
-        _sharp2D = AppStorage(wrappedValue: false, PlaySettings.key(.sharp2D, id))
+        _sharp2D = AppStorage(wrappedValue: ImprovementPackStore.sharp(id), PlaySettings.key(.sharp2D, id))
         _look = AppStorage(wrappedValue: "", PlaySettings.key(.look, id))
         _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: id))
         _virtualControllerEnabled = AppStorage(wrappedValue: false, VirtualControllerLayout.enabledKey(id))
@@ -222,6 +222,15 @@ struct GameDetailView: View {
     @ViewBuilder private var creatorCard: some View {
         GlossSectionLabel("Mod creator")
         GlossCard {
+            NavigationLink { GameProfilePage(app: app) } label: {
+                GlossLinkLabel(title: "Game DNA", systemImage: "waveform.path.ecg", detail: "Compatibility Doctor, assets and behaviors")
+            }
+            GlossRule()
+            NavigationLink { SaveTimeline(app: app) } label: {
+                GlossLinkLabel(title: "Time Machine", systemImage: "clock.arrow.circlepath", detail: "Branch from a saved checkpoint")
+            }
+        }.buttonStyle(.plain).padding(.bottom, 10)
+        GlossCard {
             NavigationLink(value: LibraryRoute.museum(app)) {
                 GlossLinkLabel(title: "Game museum", systemImage: "building.columns", detail: "Look at its pictures, hear its songs, put in your own")
             }
@@ -240,20 +249,8 @@ struct GameDetailView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-tweaks")
             GlossRule()
-            NavigationLink(value: LibraryRoute.rules(app)) {
-                GlossLinkLabel(title: "My rules", systemImage: "scope", detail: "When my health drops: slow motion")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("game-rules")
-            GlossRule()
-            NavigationLink(value: LibraryRoute.worlds(app)) {
-                GlossLinkLabel(title: "Worlds that connect", systemImage: "gift", detail: "A deed here, a present in another game")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("game-worlds")
-            GlossRule()
             NavigationLink(value: LibraryRoute.mods(app)) {
-                GlossLinkLabel(title: "Mods", systemImage: "paintbrush", detail: modsDetail)
+                GlossLinkLabel(title: "Game Workshop", systemImage: "paintbrush", detail: modsDetail)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("game-mods")
@@ -316,7 +313,7 @@ struct GameDetailView: View {
         GlossSectionLabel("What the game sees")
         GlossCard {
             NavigationLink(value: LibraryRoute.date(app)) {
-                GlossLinkLabel(title: "Time machine", systemImage: "calendar",
+                GlossLinkLabel(title: "Game date", systemImage: "calendar",
                                detail: dateDays == 0 ? "Today. Go to Christmas, or back to 2012" : GameDateView.text(dateDays))
             }
             .buttonStyle(.plain)
@@ -509,5 +506,204 @@ private struct GameFixCard: View {
         } catch {
             return CheckResult(title: "Couldn't check the files", message: error.localizedDescription, offersReinstall: false)
         }
+    }
+}
+
+private struct SaveTimeline: View {
+    let app: InstalledApp
+    @State private var checkpoints: [SaveBackup] = []
+    @State private var name = ""
+    @State private var busy = false
+    @State private var status = ""
+    @State private var current = ""
+    @State private var players: [PlayerSave] = []
+
+    var body: some View {
+        List {
+            Section {
+                Text("Playing as " + current)
+                Button("Save checkpoint") { update(nil) }
+                TextField("New branch name", text: $name)
+                Button("Create sandbox from current save", systemImage: "square.on.square") { sandbox() }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if !status.isEmpty { Text(status) }
+            } footer: {
+                Text("Branching switches to a new save at that checkpoint. Your original stays available in Players. Checkpoints include saved progress only.")
+            }
+            Section {
+                ForEach(players) { player in
+                    Button {
+                        do { try app.saves.choose(player); status = ""; reload() }
+                        catch { status = error.localizedDescription }
+                    } label: {
+                        Label(player.name, systemImage: player.name == current ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+            } header: { Text("Save branches") } footer: {
+                Text("Sandbox copies your saved files. Mods and game settings are shared. Games with active mods use their own save.")
+            }
+            Section("Saved progress") {
+                ForEach(checkpoints) { point in
+                    VStack(alignment: .leading) {
+                        CheckpointImage(url: point.picture)
+                        Text(point.name).bold()
+                        Text(point.created.formatted()).font(.caption)
+                        Button("Start branch here") { update(point) }
+                            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+        }.disabled(busy).navigationTitle("Time Machine").task { reload() }
+    }
+
+    private func reload() {
+        let active = app.saves.current
+        players = app.saves.all
+        current = active.name
+        checkpoints = SaveBackup.all(of: active.save)
+    }
+    private func sandbox() {
+        let saves = app.saves, label = name
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let copy = try await Task.detached(priority: .userInitiated) {
+                    try saves.add(label, copyOf: saves.current.save)
+                }.value
+                name = ""
+                status = "Playing a copy · " + copy.name
+                reload()
+            } catch { status = error.localizedDescription }
+        }
+    }
+    private func update(_ point: SaveBackup?) {
+        guard !busy else { return }
+        busy = true
+        let saves = app.saves, label = name
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    if let point { _ = try saves.branch(label, at: point) }
+                    else { _ = try SaveBackup.create(of: saves.current.save, label: "Checkpoint") }
+                }.value
+                status = point == nil ? "Checkpoint saved" : "Switched to " + label
+                name = ""
+                reload()
+            } catch { status = error.localizedDescription }
+            busy = false
+        }
+    }
+}
+
+struct GameProfilePage: View {
+    let app: InstalledApp
+    @State private var facts: [String] = []
+    @State private var checks: [String] = []
+    @State private var scanning = true
+
+    var body: some View {
+        List {
+            Section("Game DNA") {
+                LabeledContent("Version", value: app.info.version)
+                LabeledContent("Engine", value: app.info.engine.isEmpty ? "Unknown" : app.info.engine)
+                if scanning { ProgressView("Reading game data") }
+                ForEach(facts, id: \.self) { Text($0) }
+            }
+            Section("Compatibility Doctor") {
+                if !app.info.runnable { Text("Startup unavailable. Check this game’s architecture and package in Fix a problem.") }
+                if let pack = ImprovementPackStore.active?.games[app.info.bundleIdentifier] {
+                    Text("Matching improvement pack · " + pack.summary.joined(separator: ", "))
+                }
+                ForEach(checks, id: \.self) { Text($0) }
+            }
+        }.navigationTitle("Game DNA").task {
+            let folder = CrashReport.directory, game = app
+            let result = await Task.detached(priority: .utility) {
+                Self.scan(game, folder: folder)
+            }.value
+            facts = result.0
+            checks = result.1
+            scanning = false
+        }
+    }
+
+    nonisolated private static func scan(_ app: InstalledApp, folder: URL) -> ([String], [String]) {
+        let id = app.info.bundleIdentifier
+        let museum = GameMuseum.look(in: app.bundleDir, with: .engine)
+        defer { HVMFinder.forget() }
+        let rules = GameRules.read(app.bundleDir)
+        let live = PlayRuleStore().book(id).rules
+        var facts = ["\(museum.all(.picture).count) pictures · \(museum.all(.figure).count) sprites",
+                     "\(museum.all(.song).count) songs · \(museum.all(.sound).count) sounds",
+                     "\(rules.items.count) editable records · \(live.count) traced rules"]
+        facts += rules.kinds.map { "Tweak · " + $0.rawValue.capitalized }
+        facts += live.prefix(10).map { "Trace #\($0.id) · " + $0.name }
+        facts.append(live.isEmpty ? "Game Bridge · trace a value to send events" : "Game Bridge · value events available")
+        var notes: [String] = [], reports: [String: Int] = [:]
+        if museum.unread > 0 { notes.append("\(museum.unread) unread resources. Try Catch pictures during play.") }
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        for file in urls.filter({ $0.pathExtension == "json" }).sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).prefix(100) {
+            guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 8 << 20,
+                  let data = try? Data(contentsOf: file),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  json["bundleId"] as? String == id, let signature = json["signature"] as? String else { continue }
+            reports[signature, default: 0] += 1
+            let summary = ((json["summary"] as? String ?? "") + " " + (json["exceptionKind"] as? String ?? "")).lowercased()
+            if summary.contains("render") || summary.contains("shader") { notes.append("Rendering error recorded. Try the software renderer.") }
+            if summary.contains("missing") || summary.contains("not found") { notes.append("Missing resource reported. Check the installation against the original package.") }
+            if summary.contains("memory") { notes.append("Memory pressure reported. Try disabling higher resolution.") }
+        }
+        for signature in reports.keys.sorted() {
+            notes.append("\(reports[signature] ?? 0) report(s) · \(signature)")
+        }
+        if reports.isEmpty { notes.append("No matching crashes in the last 100 local reports.") }
+        return (facts, Array(Set(notes)).sorted())
+    }
+}
+
+private struct CheckpointImage: View {
+    let url: URL
+    @State private var image: UIImage?
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 150).clipShape(.rect(cornerRadius: 8)) }
+            else { Color.clear.frame(height: 1) }
+        }.task(id: url) {
+            let path = url.path
+            image = await Task.detached(priority: .utility) {
+                AppIcon.decode(path)?.preparingThumbnail(of: CGSize(width: 480, height: 300))
+            }.value
+        }
+    }
+}
+
+struct CompatibilityLibrary: View {
+    @State private var search = ""
+    @State private var history = PlayDiary()
+    var body: some View {
+        List {
+            Section {
+                ForEach(LibraryStore.shared.apps.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { game in
+                    let id = game.info.bundleIdentifier
+                    NavigationLink {
+                        GameProfilePage(app: game)
+                    } label: {
+                        HStack {
+                            AppIcon(path: game.info.iconPath)
+                            VStack(alignment: .leading) {
+                                Text(game.title).bold()
+                                Text((game.info.isAndroid ? "Android" : "iOS") + " · " + game.info.version)
+                                Text(!game.info.runnable ? "Launch unavailable" : history.seconds(of: id) > 0 ? "Played on this device" : "No recorded play")
+                                if ImprovementPackStore.active?.games[id] != nil { Label("Pack available", systemImage: "shippingbox") }
+                            }.font(.subheadline)
+                        }
+                    }
+                }
+            } footer: {
+                Text("Open a game to check its resources and local crash reports. Play history can include unfinished or interrupted sessions.")
+            }
+        }.navigationTitle("Compatibility Library").searchable(text: $search)
+        .task { history = await Task.detached(priority: .utility) { DiaryFile.usual.read() }.value }
     }
 }

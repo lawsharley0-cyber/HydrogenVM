@@ -385,3 +385,7 @@ input and enables its Create button in `/var/tmp/hvm-clash-clans-name-input-v34`
 This is a synthetic King-3 component fixture, not earned clan progression.
 Creation has not been purchased/ported. Apple compilation/keyboard UI tests and
 real iPhone input remain pending; Linux output is not that evidence.
+
+### December 29, PR #639 compatibility follow-up
+
+Before changes on d1e5201, the cached Test Lab passed 44 cases and fulltest passed 1,921 checks. Extended TL-R stopped at glCopyTexImage2D. Legacy launch probes stopped during label setup. The standalone TL-AS and TL-R probes passed after implementation. A development run while compiling missed the TL-J performance floor (38.4 MFLOPS). The rebuilt Release run passed all 45 cases and all 1,921 fulltest checks. See USER_APP_REPORTS.md for the outstanding app and device checks. No indexed compatibility baseline changed.

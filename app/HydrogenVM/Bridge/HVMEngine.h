@@ -393,6 +393,7 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 @property (nonatomic, copy, nullable) NSString *pictureFolder;
 /// What the game draws from now on counts as "on the screen".
 - (void)watchPictures;
+- (void)collectSounds:(BOOL)enabled then:(void (^)(NSArray<NSData *> *clips))then NS_SWIFT_NAME(collectSounds(_:then:));
 /// While the game is paused, answered on the main thread.
 - (void)lookAtPictures:(void (^)(NSArray<HVMCaughtPicture *> *pictures))then NS_SWIFT_NAME(lookAtPictures(then:));
 /// Writes the game's own picture into the folder.
@@ -400,7 +401,7 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 /// The files in the folder changed.
 - (void)reloadPictures:(void (^)(NSInteger changed))then NS_SWIFT_NAME(reloadPictures(then:));
 
-/// What chaos mode and the player's own rules do for a while: see runtime/gl/ScreenEffect.hpp and audio/SoundEffect.hpp for
+/// What the player's own rules do for a while: see runtime/gl/ScreenEffect.hpp and audio/SoundEffect.hpp for
 /// the names. nil: the game as it is.
 @property (nonatomic, copy, nullable) NSString *screenEffect;
 @property (nonatomic, copy, nullable) NSString *soundEffect;

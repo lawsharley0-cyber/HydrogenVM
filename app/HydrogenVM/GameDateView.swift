@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Time machine": the day that a game thinks it is. The rules are in PlaySettings.swift (GameDate).
+/// "Game date": the day that a game thinks it is. The rules are in PlaySettings.swift (GameDate).
 struct GameDateView: View {
     let app: InstalledApp
     @AppStorage private var days: Int
@@ -60,7 +60,7 @@ struct GameDateView: View {
             .listRowBackground(Gloss.card)
         }
         .glossList()
-        .navigationTitle("Time machine")
+        .navigationTitle("Game date")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

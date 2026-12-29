@@ -16,19 +16,22 @@ enum LibraryRoute: Hashable {
     case remix(InstalledApp)
     case saveEditor(InstalledApp)
     case tweaks(InstalledApp)
-    case rules(InstalledApp)
-    case worlds(InstalledApp)
     case diary
 }
 
 /// Which games the library shows. Offered only when both kinds are installed.
 enum LibraryFilter: String, CaseIterable, Identifiable {
-    case all = "All", iphone = "iPhone", android = "Android"
+    case iphone = "iPhone", android = "Android"
     var id: String { rawValue }
+
+    func usesAndroidHome(layout: String, games: [InstalledApp], forceClassic: Bool) -> Bool {
+        if layout == "android" { return true }
+        guard layout == "icons", games.contains(where: { $0.info.isAndroid }) else { return false }
+        return games.contains(where: { !$0.info.isAndroid }) ? self == .android : !forceClassic
+    }
 
     func includes(_ app: InstalledApp) -> Bool {
         switch self {
-        case .all: true
         case .iphone: !app.info.isAndroid
         case .android: app.info.isAndroid
         }
@@ -38,15 +41,25 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
 /// The installed games: tap one for its page, hold it for a menu, or start one from the shelf of
 /// recently played games. The settings for all games are in the Settings tab.
 struct LibraryView: View {
+    @Environment(DeviceDesk.self) private var desk
+    let openSettings: () -> Void
+    private var androidStyle: Bool {
+        filter.usesAndroidHome(layout: layout, games: store.apps, forceClassic: forceClassic)
+    }
+    @AppStorage("library.forceClassic") private var forceClassic = false
+    private var onHome: Bool { (layout == "icons" || androidStyle) && path.isEmpty }
+
     @State private var store = LibraryStore.shared
     /// A `hydrogenvm://run/<id>` link (Home Screen icon) waiting to be opened.
     @State private var router = LaunchRouter.shared
     @State private var path = NavigationPath()
     @State private var running: InstalledApp?
+    @State private var nextBundle: String?
+    @State private var goHome = false
     @State private var detailedRecording = false
     @State private var pickingFile = false
     @State private var query = ""
-    @AppStorage("library.filter") private var filter = LibraryFilter.all
+    @AppStorage("library.filter") private var filter = LibraryFilter.iphone
     @AppStorage(LibrarySettings.keepGoingKey) private var keepGoing = false
     /// "icons": the Home-screen grid (default); "list": one row per game.
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
@@ -55,7 +68,7 @@ struct LibraryView: View {
     @AppStorage(WhatsNew.seenKey) private var whatsNewSeen = ""
     @State private var showingWhatsNew = false
     @State private var dates = SaveDates()
-    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.linen.rawValue
+    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.ocean.rawValue
 
     // One property per part: a single long body is too much for the Swift type checker.
     var body: some View {
@@ -64,6 +77,7 @@ struct LibraryView: View {
                 .backName()
                 .navigationTitle("HydrogenVM")
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar(onHome ? .hidden : .automatic, for: .navigationBar, .tabBar)
                 .navigationDestination(for: LibraryRoute.self, destination: destination)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -77,7 +91,6 @@ struct LibraryView: View {
                     }
                 }
         }
-        .statusStrip()
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: LibraryStore.importContentTypes,
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { urls.forEach { store.importIPA(at: $0) } }
@@ -94,23 +107,43 @@ struct LibraryView: View {
             Button("OK") { router.message = nil }
         } message: { Text(router.message ?? "") }
         .fullScreenCover(item: $running, onDismiss: gameLeft) { app in
-            RunView(app: app, keepGoing: keepGoing, detailedRecording: detailedRecording)
+            let recent = RecentlyPlayed.apps(recentRaw, from: platformApps).filter { $0.info.runnable && $0.id != app.id }
+            RunView(app: app, keepGoing: keepGoing, detailedRecording: detailedRecording,
+                    recentTitles: recent.map(\.title), leaveFor: { index in
+                        goHome = true
+                        if let index, recent.indices.contains(index) { nextBundle = recent[index].info.bundleIdentifier }
+                    })
                 .alert("Can't open that game", isPresented: Binding(get: { router.message != nil }, set: { if !$0 { router.message = nil } })) {
                     Button("OK") { router.message = nil }
                 } message: { Text(router.message ?? "") }
         }
         .onChange(of: router.pending) { _, _ in openPendingLink() }
+        .onChange(of: layout) {
+            query = ""; folder = nil; homePage = 0; arranging = false; tray = false
+            if layout == "icons" { forceClassic = true; filter = .iphone }
+            if layout == "android" { filter = .android }
+        }
         .onChange(of: running) { _, app in
             if let app { recentRaw = RecentlyPlayed.noted(app.info.bundleIdentifier, in: recentRaw) }
         }
         .sheet(isPresented: $showingWhatsNew, onDismiss: openPendingLink) { WhatsNewSheet() }
         .task {
+            if UserDefaults.standard.string(forKey: "library.filter") == "All" {
+                filter = androidStyle ? .android : .iphone
+            }
             openPendingLink()
             await offerWhatsNew()
         }
         .task { await runAutomation() }
         .task(id: store.savesChanged) { await dates.look(at: store.apps) }
-        .onChange(of: store.apps) { _, apps in Task { await dates.look(at: apps) } }
+        .onChange(of: store.apps) { previous, apps in
+            Task { await dates.look(at: apps) }
+            let old = Set(previous.map(\.id))
+            if apps.count > previous.count { desk.notify("Added to library · " + String(apps.count - previous.count)) }
+            if let game = apps.first(where: { !old.contains($0.id) && ImprovementPackStore.active?.games[$0.info.bundleIdentifier] != nil }) {
+                matchNotice = game.title + " has a matching improvement pack. Review it in Game DNA."
+            }
+        }
     }
 
     /// What it saved shows on every page, and the backup that was made when it started can go to the folder.
@@ -118,6 +151,15 @@ struct LibraryView: View {
         detailedRecording = false
         store.savesChanged += 1
         BackupFolder.shared.run()
+        if goHome {
+            goHome = false
+            path = NavigationPath()
+            let bundle = nextBundle
+            nextBundle = nil
+            if let bundle, let game = store.apps.first(where: { $0.info.bundleIdentifier == bundle && $0.info.runnable }) {
+                play(game)
+            }
+        }
     }
 
     /// Once after an update, unless a game is about to open: then it waits for the next start.
@@ -134,13 +176,25 @@ struct LibraryView: View {
         if router.pending != nil {
             // A Home Screen link is opening a game: stay black, never flash the library.
             Color.black.ignoresSafeArea()
-        } else if store.apps.isEmpty && store.importing.isEmpty {
+        } else if layout == "list" && store.apps.isEmpty && store.importing.isEmpty {
             emptyLibrary
         } else {
             Group {
-                if layout == "icons" { iconGrid } else { gameList }
+                if androidStyle {
+                    VStack(spacing: 0) {
+                        importBanner
+                        AndroidHome(games: ordered, library: platformApps, mixed: hasBothKinds,
+                                    recent: RecentlyPlayed.apps(recentRaw, from: platformApps),
+                                    play: play, details: { path.append(LibraryRoute.game($0)) },
+                                    add: { pickingFile = true }, diary: { path.append(LibraryRoute.diary) },
+                                    settings: openSettings, switchHome: {
+                                        layout = "icons"
+                                        filter = .iphone
+                                        forceClassic = true
+                                    })
+                    }
+                } else if layout == "icons" { iconGrid } else { gameList.glossSearch($query, "Find a game") }
             }
-            .glossSearch($query, "Find a game")
             .autocorrectionDisabled()
             .refreshable { store.refresh() }
         }
@@ -162,6 +216,7 @@ struct LibraryView: View {
                 path = NavigationPath()
                 store.delete(app)
             }
+            .modifier(GameZoom(active: !reduceMotion && layout == "icons" && !androidStyle && homePage != -1, id: app.id, space: launch))
         case .files(let app, let save):
             GameFilesView(app: app, save: save)
         case .moddedFiles(let app):
@@ -184,10 +239,6 @@ struct LibraryView: View {
             SaveEditorPage(app: app)
         case .tweaks(let app):
             TweaksPage(app: app)
-        case .rules(let app):
-            RulesPage(game: app.info.bundleIdentifier)
-        case .worlds(let app):
-            WorldsPage(app: app)
         case .diary:
             PlayDiaryView()
         }
@@ -203,11 +254,17 @@ struct LibraryView: View {
         store.apps.contains { $0.info.isAndroid } && store.apps.contains { !$0.info.isAndroid }
     }
 
-    /// What the search finds among all games, or the games of the chosen kind.
+    // With one platform installed keep it reachable in either visual theme.
+    private var platformApps: [InstalledApp] {
+        guard hasBothKinds else { return store.apps }
+        let platform: LibraryFilter = androidStyle ? .android : filter
+        return store.apps.filter(platform.includes)
+    }
+
     private var shownApps: [InstalledApp] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { return store.apps.filter { $0.title.localizedCaseInsensitiveContains(text) } }
-        return hasBothKinds ? store.apps.filter(filter.includes) : store.apps
+        if !text.isEmpty { return platformApps.filter { $0.title.localizedCaseInsensitiveContains(text) } }
+        return platformApps
     }
 
     private var emptyLibrary: some View {
@@ -226,19 +283,24 @@ struct LibraryView: View {
         }
     }
 
-    private func row(_ app: InstalledApp, tile: Bool) -> some View {
-        LibraryAppRow(app: app, tile: tile, isNew: dates.isNew(app) && !recentRaw.split(separator: "\n").contains { $0 == app.info.bundleIdentifier }, saved: SaveCatalog.savedText(dates.last[app.id])) {
+    private func row(_ app: InstalledApp, tile: Bool, size: CGFloat = 60) -> some View {
+        LibraryAppRow(app: app, tile: tile, iconSize: size, isNew: dates.isNew(app) && !recentRaw.split(separator: "\n").contains { $0 == app.info.bundleIdentifier }, saved: SaveCatalog.savedText(dates.last[app.id])) {
             play(app)
         } open: {
-            path.append(LibraryRoute.game(app))
+            if tile && arranging { folderName = folders[app.info.bundleIdentifier] ?? ""; filing = app }
+            else { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { path.append(LibraryRoute.game(app)) } }
         } files: {
             path.append(LibraryRoute.files(app, app.save))
+        } organize: {
+            folderName = folders[app.info.bundleIdentifier] ?? ""
+            filing = app
         } delete: {
             store.delete(app)
         }
     }
 
     @ViewBuilder private var importBanner: some View {
+        if let matchNotice { Button(matchNotice + "  ×") { self.matchNotice = nil }.font(.caption).padding(6).background(.regularMaterial, in: Capsule()) }
         if !store.importItems.isEmpty {
             ImportProgressBanner(items: store.importItems)
         }
@@ -269,7 +331,7 @@ struct LibraryView: View {
 
     private var gameList: some View {
         List {
-            if !store.importItems.isEmpty {
+            if !store.importItems.isEmpty || matchNotice != nil {
                 importBanner.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             }
             if hasBothKinds && query.isEmpty {
@@ -288,31 +350,206 @@ struct LibraryView: View {
         .overlay { noMatch }
     }
 
-    /// The library as an iPhone OS 6 Home screen: icons in rows, then the recently played shelf.
+    @AppStorage("library.homeOrder") private var orderData = Data()
+    @AppStorage("library.homeFolders") private var foldersData = Data()
+    @State private var folder: String?
+    @State private var filing: InstalledApp?
+    @State private var folderName = ""
+    @State private var matchNotice: String?
+    private var folders: [String: String] { (try? JSONDecoder().decode([String: String].self, from: foldersData)) ?? [:] }
+    private var ordered: [InstalledApp] {
+        let order = (try? JSONDecoder().decode([String].self, from: orderData)) ?? []
+        let ranks = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+        return shownApps.sorted { (ranks[$0.info.bundleIdentifier] ?? Int.max) < (ranks[$1.info.bundleIdentifier] ?? Int.max) }
+    }
+    private func move(_ ids: [String], before target: InstalledApp) -> Bool {
+        var order = ordered.map(\.info.bundleIdentifier)
+        guard let id = ids.first, let from = order.firstIndex(of: id), let to = order.firstIndex(of: target.info.bundleIdentifier), from != to else { return false }
+        order.remove(at: from)
+        order.insert(id, at: to)
+        let visible = Set(order)
+        order += store.apps.map(\.info.bundleIdentifier).filter { !visible.contains($0) }
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.32)) {
+            orderData = (try? JSONEncoder().encode(order)) ?? orderData
+        }
+        return true
+    }
+    private func fileGame(_ game: InstalledApp, in name: String) {
+        var map = folders
+        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        map[game.info.bundleIdentifier] = value.isEmpty ? nil : String(value.prefix(40))
+        foldersData = (try? JSONEncoder().encode(map)) ?? foldersData
+        folder = nil
+        filing = nil
+        homePage = 0
+    }
+    private var homeApps: [InstalledApp] {
+        let map = folders
+        var seen = Set<String>()
+        return ordered.filter { game in
+            if !query.isEmpty { return true }
+            let name = map[game.info.bundleIdentifier]
+            if let folder { return name == folder }
+            if let name { return seen.insert(name).inserted }
+            return true
+        }
+    }
+    @ViewBuilder private func homeIcon(_ game: InstalledApp, size: CGFloat) -> some View {
+        if let name = folders[game.info.bundleIdentifier], folder == nil, query.isEmpty {
+            Button {
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { folder = name; homePage = 0 }
+            } label: {
+                VStack(spacing: 4) {
+                    folderFace(name, size: size)
+                    Text(name).lineLimit(1).font(.caption.bold())
+                }.foregroundStyle(.white)
+            }
+        } else {
+            row(game, tile: true, size: size)
+        }
+    }
+
+    private func folderFace(_ name: String, size: CGFloat) -> some View {
+        let map = folders
+        let members = ordered.lazy.filter { map[$0.info.bundleIdentifier] == name }.prefix(9)
+        let cell = size * 0.235
+        let box = RoundedRectangle(cornerRadius: size * 0.21)
+        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: size * 0.045), count: 3), spacing: size * 0.045) {
+            ForEach(Array(members)) { member in
+                GlossIcon(path: member.info.iconPath, title: member.title, size: cell)
+            }
+        }
+        .padding(.top, size * 0.10)
+        .frame(width: size, height: size, alignment: .top)
+        .background { GroundView(.leather).clipShape(box) }
+        .overlay { box.strokeBorder(.white.opacity(0.65), lineWidth: 2) }
+        .shadow(color: .black.opacity(0.6), radius: 2, y: 2)
+        .accessibilityHidden(true)
+    }
+
+    @State private var homePage = 0
+    @State private var arranging = false
+    @State private var tray = false
+    @AppStorage("library.classicEra") private var era = 6
+    @Namespace private var launch
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var iconGrid: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                importBanner.padding(.top, 10)
-                filterPicker
-                    .padding(.horizontal, 12)
-                    .padding(.top, 12)
-                if !shownApps.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 20) {
-                        ForEach(shownApps) { app in row(app, tile: true) }
+        let apps = homeApps
+        let pages = HomePages.split(apps, rows: era == 6 ? 5 : 4)
+        let playable = platformApps.filter { $0.info.runnable }
+        let recent = RecentlyPlayed.apps(recentRaw, from: playable)
+        return VStack(spacing: 0) {
+            importBanner
+            if let folder {
+                Button("‹ Home  ·  " + folder) { self.folder = nil; homePage = 0 }.foregroundStyle(.white)
+            }
+            filterPicker.padding(.horizontal, 12)
+            if store.apps.isEmpty {
+                DeskGrid { if $0 == .settings { openSettings() } else { desk.open($0) } }
+            } else if pages.isEmpty {
+                Color.clear.overlay { noMatch.environment(\.colorScheme, .dark) }
+            } else {
+                TabView(selection: $homePage) {
+                    HomeSpotlight(library: platformApps, settings: openSettings).tag(-1)
+                    ForEach(pages.indices, id: \.self) { index in
+                        homeGrid(pages[index]).tag(index)
                     }
-                    .padding(.horizontal, 10).padding(.top, 20)
-                    if shownApps.contains(where: { !$0.info.runnable }) { LibraryLegend().padding(.top, 18) }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+            }
+            HStack(spacing: 0) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut) { homePage = homePage == -1 ? 0 : -1 }
+                } label: {
+                    Image(systemName: homePage == -1 ? "xmark.circle.fill" : "magnifyingglass")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 34, height: 38).contentShape(.rect)
+                }
+                .opacity(pages.isEmpty ? 0 : 1).disabled(pages.isEmpty)
+                .accessibilityLabel(homePage == -1 ? "Close search" : "Find a game")
+                ForEach(pages.indices, id: \.self) { index in
+                    if abs(index - homePage) <= 1 {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut) { homePage = index }
+                        } label: {
+                            Circle().fill(.white.opacity(homePage == index ? 1 : 0.45))
+                                .frame(width: 7, height: 7).frame(width: 20, height: 38)
+                                .contentShape(.rect)
+                        }
+                        .dropDestination(for: String.self) { ids, _ in
+                            guard let first = pages[index].first, move(ids, before: first) else { return false }
+                            homePage = index
+                            return true
+                        }
+                        .accessibilityLabel("Page \(index + 1) of \(pages.count)")
+                        .accessibilityAddTraits(homePage == index ? .isSelected : [])
+                    }
                 }
             }
-            .padding(.bottom, 16)
-        }
-        .background { WallpaperView(name: wallpaper).ignoresSafeArea() }
-        .overlay { noMatch.environment(\.colorScheme, .dark) }
-        .safeAreaInset(edge: .bottom) {
-            let recent = RecentlyPlayed.apps(recentRaw, from: shownApps)
-            if !recent.isEmpty && query.isEmpty {
-                RecentShelf(apps: recent, play: play)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) {
+                if !store.apps.isEmpty {
+                    HStack(spacing: 0) {
+                        Button(arranging ? "Done" : "Edit") { arranging.toggle() }
+                            .font(.caption.bold()).frame(width: 44, height: 44)
+                        Button { desk.launcher = true } label: { Image(systemName: "square.grid.3x3.fill").frame(width: 44, height: 44) }
+                            .accessibilityLabel("Applications").accessibilityIdentifier("device-apps")
+                    }.foregroundStyle(.white)
+                }
             }
+            .overlay(alignment: .trailing) {
+                if !recent.isEmpty {
+                    Button(action: { path.append(LibraryRoute.diary) }) {
+                        Image(systemName: "book.fill").frame(width: 44, height: 38)
+                    }.foregroundStyle(.white).accessibilityLabel("Play Diary").accessibilityIdentifier("library-diary")
+                }
+            }
+            if tray {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(recent) { game in
+                            Button { tray = false; play(game) } label: { LibraryTile(app: game, iconSize: 50).frame(width: 78) }
+                        }
+                    }.padding(8)
+                }.background { GroundView(.leather) }.transition(.move(edge: .bottom))
+            }
+            HomeDock(games: playable, recent: recent, play: play, add: { pickingFile = true },
+                     diary: { path.append(LibraryRoute.diary) }, settings: openSettings, music: { desk.open(.music) })
+                .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                    guard abs(value.translation.height) > abs(value.translation.width), !recent.isEmpty else { return }
+                    withAnimation(reduceMotion ? nil : .easeInOut) { tray = value.translation.height < 0 }
+                }, including: recent.isEmpty ? .subviews : .all)
+        }
+        .alert("Move to folder", isPresented: Binding(get: { filing != nil }, set: { if !$0 { filing = nil } })) {
+            TextField("New or existing folder", text: $folderName)
+            Button("Move") { if let filing { fileGame(filing, in: folderName) } }
+            Button("Move to Home") { if let filing { fileGame(filing, in: "") } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .onChange(of: pages.count) { _, count in homePage = HomePages.valid(homePage, count: count) }
+        .onChange(of: query) { homePage = 0 }
+        .onChange(of: filter) { arranging = false; tray = false; folder = nil; homePage = 0; query = "" }
+        .background { if era == 3 { Color.black.ignoresSafeArea() } else { WallpaperView(name: wallpaper).ignoresSafeArea() } }
+    }
+
+    private func homeGrid(_ games: ArraySlice<InstalledApp>) -> some View {
+        GeometryReader { geometry in
+            let height = max(62, (geometry.size.height - 20) / CGFloat(era == 6 ? 5 : 4))
+            let size = max(36, min(72, height - 27, geometry.size.width * 0.18))
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: HomePages.columns), spacing: 0) {
+                    ForEach(games) { app in
+                        homeIcon(app, size: size).frame(height: height)
+                            .modifier(RearrangeMotion(active: arranging))
+                            .matchedTransitionSource(id: app.id, in: launch)
+                            .draggable(app.info.bundleIdentifier)
+                            .dropDestination(for: String.self) { ids, _ in move(ids, before: app) }
+                    }
+                }
+                .padding(.horizontal, 6).padding(.vertical, 10)
+            }
+            .scrollBounceBehavior(.always)
         }
     }
 
@@ -440,12 +677,14 @@ private struct LibraryAppRow: View {
     let app: InstalledApp
     /// Drawn as a Home-screen icon (the icon layout) instead of a list row.
     let tile: Bool
+    let iconSize: CGFloat
     let isNew: Bool
     /// "Saved 2 minutes ago"
     let saved: String?
     let play: () -> Void
     let open: () -> Void
     let files: () -> Void
+    let organize: () -> Void
     let delete: () -> Void
 
     @State private var makingShortcut = false
@@ -454,7 +693,7 @@ private struct LibraryAppRow: View {
     var body: some View {
         Button(action: open) {
             if tile {
-                LibraryTile(app: app, isNew: isNew)
+                LibraryTile(app: app, iconSize: iconSize, isNew: isNew)
             } else {
                 AppRow(app: app, play: app.info.runnable ? play : nil, saved: saved)
             }
@@ -470,6 +709,7 @@ private struct LibraryAppRow: View {
         .contextMenu {
             if app.info.runnable { Button("Play", systemImage: "play.fill", action: play) }
             Button("Files & Saves", systemImage: "folder", action: files)
+            if tile { Button("Move to folder", systemImage: "folder.badge.plus", action: organize) }
             Button("Settings", systemImage: "slider.horizontal.3", action: open)
             Button("Add to Home Screen", systemImage: "plus.app") { makingShortcut = true }
             Divider()
@@ -625,5 +865,15 @@ private struct ModdedFilesView: View {
         let _ = LibraryStore.shared.savesChanged
         let save = app.modStore.moddedSave ?? app.save
         GameFilesView(app: app, save: save).id(save)
+    }
+}
+
+private struct GameZoom: ViewModifier {
+    let active: Bool
+    let id: String
+    let space: Namespace.ID
+    @ViewBuilder func body(content: Content) -> some View {
+        if active { content.navigationTransition(.zoom(sourceID: id, in: space)) }
+        else { content }
     }
 }

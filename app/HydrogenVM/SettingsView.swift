@@ -9,8 +9,21 @@ enum LibrarySettings {
 
 /// Everything that holds for all games, in one place. What belongs to one game is on its page.
 struct SettingsView: View {
+    @Environment(\.androidAppearance) private var android
+    @State private var showSounds = false
+    @State private var showAdvanced = false
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
-    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.linen.rawValue
+    @AppStorage("library.filter") private var filter = LibraryFilter.iphone
+    @AppStorage("library.forceClassic") private var forceClassic = false
+    private var selectedLayout: Binding<String> {
+        Binding(get: { android ? "android" : layout }, set: { choice in
+            if choice == "icons" { filter = .iphone; forceClassic = true }
+            if choice == "android" { filter = .android }
+            layout = choice
+        })
+    }
+    @AppStorage("library.classicEra") private var era = 6
+    @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.ocean.rawValue
     @AppStorage(LibrarySettings.keepOriginalsKey) private var keepOriginals = true
     /// Default display mode for games that have no setting of their own (PlayerSettings).
     @AppStorage(PlayerSettings.scaleModeKey) private var scaleMode = PlayerScaleMode.fit.rawValue
@@ -29,25 +42,50 @@ struct SettingsView: View {
                     ImprovementPackSettingsSection()
                     moreSection
                 }
-                .listRowBackground(Gloss.card)
+                .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
             }
             .glossList()
-            .navigationTitle("Settings")
+            .navigationTitle(android ? "" : "Settings")
+            .navigationDestination(isPresented: $showSounds) { DevicePreferences() }
+            .navigationDestination(isPresented: $showAdvanced) { AdvancedSettingsView() }
+            .toolbar {
+                if android {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Label("Settings", systemImage: "gearshape.fill").labelStyle(.titleAndIcon)
+                            .font(Holo.title).foregroundStyle(.white)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("Sounds & Home") { showSounds = true }
+                            Button("Advanced") { showAdvanced = true }
+                        } label: { Text("⋮").font(.title).frame(width: 44, height: 44) }
+                        .accessibilityLabel("More settings")
+                    }
+                }
+            }
+            .overlay(alignment: .top) { if android { Rectangle().fill(Holo.blue).frame(height: 2).allowsHitTesting(false) } }
             .navigationBarTitleDisplayMode(.inline)
         }
-        .statusStrip()
     }
 
     private var librarySection: some View {
         GlossSection {
-            Picker("Show games as", selection: $layout) {
-                Text("Icons").tag("icons")
+            Picker("Show games as", selection: selectedLayout) {
+                Text("Classic iOS").tag("icons")
+                Text("Classic Android").tag("android")
                 Text("List").tag("list")
             }
-            if layout == "icons" {
+            if layout == "icons" && !android {
+                Picker("Home style", selection: $era) {
+                    ForEach(3...6, id: \.self) { number in Text("iOS " + String(number)).tag(number) }
+                }.onChange(of: era) { _, value in
+                    if value != 3 { wallpaper = (value == 4 ? Wallpaper.rain : value == 5 ? Wallpaper.linen : Wallpaper.ocean).rawValue }
+                }
                 NavigationLink { WallpaperPage() } label: { LabeledContent("Wallpaper", value: WallpaperPage.title(wallpaper)) }
                     .accessibilityIdentifier("settings-wallpaper")
             }
+            NavigationLink("Sounds & Home") { DevicePreferences() }.accessibilityIdentifier("device-preferences")
+            NavigationLink("Compatibility Library") { CompatibilityLibrary() }
             Toggle("Keep imported files", isOn: $keepOriginals)
         } header: {
             Text("Library")
@@ -87,7 +125,7 @@ struct SettingsView: View {
         GlossSection {
             NavigationLink("What's new") { WhatsNewView() }
             NavigationLink("Problem reports") {
-                Form { ProblemReportSettings().listRowBackground(Gloss.card) }
+                Form { ProblemReportSettings().listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } }) }
                     .glossList()
                     .navigationTitle("Problem reports")
                     .navigationBarTitleDisplayMode(.inline)
@@ -110,13 +148,14 @@ struct SettingsView: View {
 
 /// Tools for finding out why a game fails.
 private struct AdvancedSettingsView: View {
+    @Environment(\.androidAppearance) private var android
     @AppStorage(LibrarySettings.keepGoingKey) private var keepGoing = false
     @AppStorage("hvm.zombies") private var zombies = false
     @State private var testingAllGames = false
 
     var body: some View {
         Form {
-            Group { sections }.listRowBackground(Gloss.card)
+            Group { sections }.listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
         }
         .glossList()
         .navigationTitle("Advanced")
@@ -145,18 +184,19 @@ private struct AdvancedSettingsView: View {
 
 /// What others made that is in this app, with the words that their licenses ask for.
 private struct ThanksView: View {
+    @Environment(\.androidAppearance) private var android
     var body: some View {
         List {
             GlossSection("AMD FidelityFX Super Resolution 1.0") {
                 Text("\u{201C}Sharper 2D\u{201D} enlarges the picture with AMD's method, written anew for this app.").font(.old(15)).foregroundStyle(Gloss.ink)
                 Text(Self.mit).font(.old(12)).foregroundStyle(Gloss.inkSoft).textSelection(.enabled)
             }
-            .listRowBackground(Gloss.card)
+            .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
             GlossSection("Pictures, letters and sounds") {
                 Text("stb_image, stb_truetype and stb_vorbis by Sean Barrett and others, dr_wav by David Reid, and minimp3 by lieff. All three gave their work to the public domain.").font(.old(15))
                     .foregroundStyle(Gloss.ink)
             }
-            .listRowBackground(Gloss.card)
+            .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
         }
         .glossList()
         .navigationTitle("Thanks to")
