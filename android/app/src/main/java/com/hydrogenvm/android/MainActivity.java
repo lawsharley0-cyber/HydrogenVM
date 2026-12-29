@@ -125,16 +125,21 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Match the launcher's ICS-era blue dividers, dark panels and square checkboxes.
+    private AlertDialog.Builder classicDialog() {
+        return new AlertDialog.Builder(this, AlertDialog.THEME_HOLO_DARK);
+    }
+
     private void chooseSettings() {
         if (library.isEmpty()) { help(); return; }
         String[] titles = new String[library.size()];
         for (int i = 0; i < titles.length; i++) titles[i] = library.get(i).title;
         List<Games.Game> choices = library;
-        new AlertDialog.Builder(this).setTitle("Game settings").setItems(titles, (d,i) -> settings(choices.get(i))).show();
+        classicDialog().setTitle("Game settings").setItems(titles, (d,i) -> settings(choices.get(i))).show();
     }
 
     private void help() {
-        new AlertDialog.Builder(this).setTitle("HydrogenVM")
+        classicDialog().setTitle("HydrogenVM")
             .setMessage("Import a game you own. Tap to play or hold for settings. Swipe between pages. Apps shows the full library in alphabetical order.")
             .setPositiveButton("Done", null).setNeutralButton("Share last log", (d,w) -> shareLastLog()).show();
     }
@@ -349,7 +354,7 @@ public class MainActivity extends Activity {
         text.setPadding(pad, pad, pad, pad);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(text);
-        new AlertDialog.Builder(this)
+        classicDialog()
                 .setTitle("The game closed unexpectedly")
                 .setView(scroll)
                 .setPositiveButton("Share report", (d, w) -> {
@@ -417,7 +422,7 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 progress.dismiss();
                 refresh();
-                new AlertDialog.Builder(this).setMessage(shown).setPositiveButton("OK", null).show();
+                classicDialog().setMessage(shown).setPositiveButton("OK", null).show();
             });
         }).start();
     }
@@ -451,13 +456,13 @@ public class MainActivity extends Activity {
         final String[] keys = {Games.HIGHER_RESOLUTION, Games.FILL_SCREEN, Games.UNLOCK_FPS};
         boolean[] on = new boolean[keys.length];
         for (int i = 0; i < keys.length; i++) on[i] = Games.flag(this, keys[i], g.bundleId);
-        new AlertDialog.Builder(this)
+        classicDialog()
                 .setTitle(g.title)
                 .setMultiChoiceItems(labels, on, (d, which, checked) -> Games.setFlag(this, keys[which], g.bundleId, checked))
                 .setPositiveButton("Done", null)
                 // The log of the last game played (any game), for reports such as "taps do nothing".
                 .setNeutralButton("Share last game's log", (d, w) -> shareLastLog())
-                .setNegativeButton("Delete game", (d, w) -> new AlertDialog.Builder(this)
+                .setNegativeButton("Delete game", (d, w) -> classicDialog()
                         .setMessage("Delete " + g.title + " and its saved data?")
                         .setPositiveButton("Delete", (d2, w2) -> {
                             Games.delete(g.folder);
@@ -471,7 +476,7 @@ public class MainActivity extends Activity {
     private void shareLastLog() {
         String log = Games.readText(Games.lastLog(this), 90000);
         if (log.isEmpty()) {
-            new AlertDialog.Builder(this).setMessage("No game has been played yet.").setPositiveButton("OK", null).show();
+            classicDialog().setMessage("No game has been played yet.").setPositiveButton("OK", null).show();
             return;
         }
         Intent send = new Intent(Intent.ACTION_SEND);

@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace Hydrogen::Runtime {
@@ -46,6 +47,9 @@ constexpr uint32_t kRuneTypeOff = 8 + 32 + 4 + 4 + 4;   // _RuneLocale.__runetyp
 constexpr uint32_t kRuneSpace = 0x4000;                 // _CTYPE_S
 
 struct LibcxxStreamState {
+    std::unordered_map<uint32_t, uint32_t> facetIDs;
+    struct CustomLocale { uint32_t parent, index, facet; };
+    std::unordered_map<uint32_t, CustomLocale> installed;
     explicit LibcxxStreamState(Process&) {}
     uint32_t ctypeId = 0, codecvtId = 0;       // std::ctype<char>::id, std::codecvt<char, char, mbstate_t>::id
     uint32_t ctypeVptr = 0, codecvtVptr = 0, codecvtWVptr = 0;
@@ -400,8 +404,28 @@ uint32_t locClassic(Ctx& x) {
     if (!s.classicObject) { s.classicObject = x.proc.heap().allocZeroed(4); wr(x, s.classicObject, impl); }
     return s.classicObject;
 }
-// There is one locale, so two locales are always the same one.
-uint32_t locEqual(Ctx&, GuestPtr, GuestPtr) { return 1; }
+uint32_t locEqual(Ctx& x, GuestPtr a, GuestPtr b) { return rd(x,a) == rd(x,b); }
+uint32_t facetIndex(Ctx& x, GuestPtr id) {
+    auto& s = St(x);
+    std::lock_guard<std::mutex> lock(s.mu);
+    return s.facetIDs.emplace(id, uint32_t(s.facetIDs.size())).first->second;
+}
+// Locale copies share an immutable facet overlay, like the classic locale.
+// Keep these small records and their facets alive for the guest process.
+void locInstall(Ctx& x, GuestPtr self, GuestPtr other, GuestPtr facet, uint32_t index) {
+    const uint32_t parent = rd(x, other);
+    if (!facet) { wr(x, self, parent); return; }
+    auto& s = St(x);
+    std::lock_guard<std::mutex> lock(s.mu);
+    const auto impl = x.proc.heap().allocZeroed(16);
+    s.installed.emplace(impl, LibcxxStreamState::CustomLocale{parent, index, facet});
+    wr(x, self, impl);
+}
+void iosImbue(Ctx& x, GuestPtr out, GuestPtr ios, GuestPtr loc) {
+    const auto old = rd(x, ios + kLocale), next = rd(x, loc);
+    wr(x, out, old ? old : classicLocale(x));
+    wr(x, ios + kLocale, next);
+}
 uint32_t locDefault(Ctx& x, GuestPtr self) { wr(x, self, classicLocale(x)); return self; }
 uint32_t locCopy(Ctx& x, GuestPtr self, GuestPtr other) { wr(x, self, rd(x, other)); return self; }
 uint32_t locAssign(Ctx& x, GuestPtr self, GuestPtr other) { wr(x, self, rd(x, other)); return self; }
@@ -459,9 +483,26 @@ uint32_t facetFor(Ctx& x, uint32_t id) {
     }
     return 0;
 }
-bool locHasFacet(Ctx& x, GuestPtr, GuestPtr id) { return facetFor(x, id) != 0; }
-uint32_t locUseFacet(Ctx& x, GuestPtr, GuestPtr id) {
-    const uint32_t f = facetFor(x, id);
+uint32_t lookupFacet(Ctx& x, GuestPtr loc, GuestPtr id) {
+    auto& s = St(x);
+    if (loc && id) {
+        std::lock_guard<std::mutex> lock(s.mu);
+        auto key = s.facetIDs.find(id);
+        if (key != s.facetIDs.end()) {
+            auto impl = rd(x, loc);
+            for (size_t left = s.installed.size(); left; --left) {
+                auto it = s.installed.find(impl);
+                if (it == s.installed.end()) break;
+                if (it->second.index == key->second) return it->second.facet;
+                impl = it->second.parent;
+            }
+        }
+    }
+    return facetFor(x, id);
+}
+bool locHasFacet(Ctx& x, GuestPtr loc, GuestPtr id) { return lookupFacet(x, loc, id) != 0; }
+uint32_t locUseFacet(Ctx& x, GuestPtr loc, GuestPtr id) {
+    const uint32_t f = lookupFacet(x, loc, id);
     if (!f) x.proc.log(LogLevel::Warning, "locale::use_facet: the \"C\" locale has ctype, codecvt, numpunct, num_put, num_get and collate for char; this facet is missing");
     return f;
 }
@@ -1017,7 +1058,10 @@ void registerLibcxxStreams(Process& p) {
          fn("collate_transform", coTransform),
          supportDef<&coHash>(p, "__ZNKSt3__17collateIcE7do_hashEPKcS3_", SupportStatus::Real, "libc++'s hash")});
     supportDef<&locClassic>(p, "__ZNSt3__16locale7classicEv", SupportStatus::Real, "the one \"C\" locale");
-    supportDef<&locEqual>(p, "__ZNKSt3__16localeeqERKS0_", SupportStatus::Real, "there is one locale: any two compare equal");
+    p.def<&facetIndex>("__ZNSt3__16locale2id5__getEv");
+    supportDef<&locInstall>(p, "__ZNSt3__16locale14__install_ctorERKS0_PNS0_5facetEl", SupportStatus::Approx, "immutable facet overlay with process lifetime");
+    supportDef<&iosImbue>(p, "__ZNSt3__18ios_base5imbueERKNS_6localeE", SupportStatus::Approx, "replace the stream locale and return the previous one, without callbacks");
+    supportDef<&locEqual>(p, "__ZNKSt3__16localeeqERKS0_", SupportStatus::Real, "compare shared locale implementations");
     p.def<&locDefault>("__ZNSt3__16localeC1Ev");
     p.def<&locDefault>("__ZNSt3__16localeC2Ev");
     p.def<&locCopy>("__ZNSt3__16localeC1ERKS0_");

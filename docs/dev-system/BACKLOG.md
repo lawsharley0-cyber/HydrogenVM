@@ -1,5 +1,7 @@
 # Backlog
 
+- Owner follow-up, PR #639 — Smash Cops misplaced menu and flickering cars, RETRY black water. Check packed vertices, depth bias and framebuffer copies. Collect current launch traces for Podcasts, iPhoto, Twitter, YouTube, Kindle, Google Earth and iPhone Case. Earlier reports #538 and #353 need fresh comparison.
+
 - November 13 owner IPA queue: Super Hexagon 1.0.0, issue #438,
   `codex/super-hexagon-compat` (retargeted to `main` after Canabalt #437 merged).
   Fresh launch stops at missing `thread_get_exception_ports` before a frame.

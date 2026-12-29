@@ -8,6 +8,11 @@ struct LiveTweaksPage: View {
     let capture: (NumberSpot?) -> Void
     let close: () -> Void
     @State private var selecting = false
+    @State private var focus: NumberSpot?
+    @State private var typedCounter = ""
+    @State private var markingCounter = false
+    @State private var checkingCounter = false
+    @State private var cropped: NumberSpot?
     @State private var inspecting = false
     @State private var itemName = ""
     @State private var itemDelta: Double?
@@ -32,20 +37,26 @@ struct LiveTweaksPage: View {
             } footer: {
                 Text("Select the item’s name or tooltip, then confirm the match. Only properties found in game files can be edited. Restart the game to load changes.")
             }
+            if model.canTrace { guided } else { Text("Turn off internet access for this game and relaunch it to trace behaviors.") }
             found(director)
-            BridgeControls(bridge: director.bridge, rules: director.book.rules, still: numbers.picture, close: close)
-            if case .none = director.hunt {
+            if case .none = director.hunt, model.guidedValue == nil {
                 if model.canTrace && numbers.hunt.step == .ask { actionPanel }
                 capturePanel
             }
+            BridgeControls(bridge: director.bridge, rules: director.book.rules, still: numbers.picture, close: close)
             rules
         }
         .glossList()
         .navigationTitle("Game tweaks")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).barButton().accessibilityIdentifier("rules-close") } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Done", action: close).barButton().accessibilityIdentifier("rules-close")
+                    .disabled(model.preparingTrace || numbers.isBusy)
+            }
+        }
         .onAppear { book = director.book }
-        .task { await director.takeClues() }
+        .task { await model.evaluateTrace() }
         .sheet(isPresented: $showItems) {
             NavigationStack {
                 TweaksPage(app: model.app, itemQuery: itemName, delta: itemDelta)
@@ -64,11 +75,33 @@ struct LiveTweaksPage: View {
                 }
             }
         }
+        .sheet(isPresented: $markingCounter) {
+            if let still = numbers.picture {
+                TraceSelection(still: still, counter: true) { area in
+                    markingCounter = false
+                    guard let area else { return }
+                    checkingCounter = true
+                    Task {
+                        let matches = await NumberReader.shared.read(still, part: area)
+                        checkingCounter = false
+                        guard matches.count == 1, let value = matches.first else {
+                            problem = "Select just one counter or type the value you see."
+                            return
+                        }
+                        cropped = value
+                        typedCounter = value.number.text
+                    }
+                }
+            }
+        }
         .sheet(isPresented: $selecting) {
             if let still = numbers.picture {
                 TraceSelection(still: still) { area in
                     selecting = false
-                    if let area { model.startTrace(area) }
+                    if let area {
+                        if let focus { Task { await model.beginGuidedTrace(focus, area: area) } }
+                        else { model.startTrace(area) }
+                    }
                 }
             }
         }
@@ -95,6 +128,56 @@ struct LiveTweaksPage: View {
         book = new
         do { try director.change(new) }
         catch { problem = "Applied for this session only. \(error.localizedDescription)" }
+    }
+
+    @ViewBuilder private var guided: some View {
+        if case .none = director.hunt {
+            GlossSection {
+                if !model.traceMessage.isEmpty { Text(model.traceMessage) }
+                if model.preparingTrace || numbers.isBusy || numbers.isReading || checkingCounter {
+                    ProgressView("Checking game values…")
+                } else if let value = model.guidedValue {
+                    TextField("Current value", text: $typedCounter).keyboardType(.numbersAndPunctuation)
+                    if let shown = ScreenNumber(typedCounter), shown.value != value.number.value {
+                        Button("Narrow matches with " + shown.text) {
+                            typedCounter = ""
+                            Task { await model.refineGuidedTrace(NumberSpot(number: shown, place: value.place)) }
+                        }
+                    }
+                    Text("Tracking " + value.number.text).font(.headline)
+                    Button(numbers.hunt.places <= 16 ? "Watch the next action" : "Repeat to narrow matches") {
+                        Task { await model.repeatGuidedTrace() }
+                    }
+                    .accessibilityIdentifier("trace-repeat")
+                    Button("Open number finder") { capture(nil) }
+                    Button("Stop tracking", role: .destructive) { model.stopGuidedTrace() }
+                } else if numbers.hunt.step == .ask {
+                    if numbers.picture != nil {
+                        Button("Highlight a counter", systemImage: "viewfinder") { markingCounter = true }
+                    }
+                    TextField("Starting value", text: $typedCounter).keyboardType(.numbersAndPunctuation)
+                    if let shown = ScreenNumber(typedCounter), shown.value != 0 {
+                        Button("Track value " + shown.text) {
+                            let manual = NumberSpot(number: shown, place: cropped?.number.text == typedCounter ? cropped?.place ?? .zero : .zero)
+                            typedCounter = ""
+                            if numbers.picture != nil { focus = manual; selecting = true }
+                            else { Task { await model.beginGuidedTrace(manual, area: CGRect(x: 0, y: 0, width: 1, height: 1)) } }
+                        }
+                    }
+                    ForEach(numbers.spots.filter { $0.number.value != 0 }) { spot in
+                        Button("Track " + spot.number.text + " · " + String(Int(spot.place.midX * 100)) + "% across") {
+                            focus = spot
+                            selecting = true
+                        }.accessibilityIdentifier("trace-counter-" + spot.number.text)
+                    }
+                    if numbers.spots.allSatisfy({ $0.number.value == 0 }) {
+                        Text("No nonzero counter detected. Enter a starting value above or pause when a counter is visible.")
+                    }
+                }
+            } header: { Text("Trace a counter") } footer: {
+                Text("Choose health, ammo or another visible number, then mark where you tap to change it. Repeat until the game can watch the remaining locations. No values are written during capture.")
+            }.listRowBackground(Gloss.card)
+        }
     }
 
     private var actionPanel: some View {
@@ -128,7 +211,7 @@ struct LiveTweaksPage: View {
                 Button("Clear trace") { model.cancelTrace() }
             }
             if numbers.picture != nil {
-                Button("Trace an interaction", systemImage: "viewfinder") { selecting = true }
+                Button("Trace an interaction", systemImage: "viewfinder") { focus = nil; selecting = true }
                     .disabled(numbers.isReading).accessibilityIdentifier("trace-select")
             }
         } header: { Text("Object interaction") } footer: {
@@ -341,12 +424,13 @@ struct TraceSelection: View {
     let still: Still
     var inspecting = false
     var platform = false
+    var counter = false
     let finish: (CGRect?) -> Void
     @State private var area: CGRect?
 
     var body: some View {
         VStack {
-            Text(platform ? "Drag a box over a platform. Visitors bounce off its top edge." : inspecting ? "Drag around the item name or search manually after selecting." : "Drag around the object you want to trace.").multilineTextAlignment(.center)
+            Text(counter ? "Drag around one number, such as health or ammunition." : platform ? "Drag a box over a platform. Visitors bounce off its top edge." : inspecting ? "Drag around the item name or search manually after selecting." : "Drag around the object you want to trace.").multilineTextAlignment(.center)
             Image(decorative: still.image, scale: 1).resizable().scaledToFit()
                 .overlay {
                     GeometryReader { proxy in
@@ -373,7 +457,7 @@ struct TraceSelection: View {
             HStack {
                 Button("Cancel") { finish(nil) }
                 Spacer()
-                Button(platform ? "Set platform" : inspecting ? "Find item" : "Resume and trace") { finish(area) }.disabled(area == nil).accessibilityIdentifier("trace-go")
+                Button(counter ? "Read counter" : platform ? "Set platform" : inspecting ? "Find item" : "Resume and trace") { finish(area) }.disabled(area == nil).accessibilityIdentifier("trace-go")
             }.buttonStyle(.borderedProminent)
         }
         .padding().background(.black).preferredColorScheme(.dark)

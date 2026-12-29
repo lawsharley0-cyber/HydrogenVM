@@ -54,3 +54,19 @@ own reproduction; do not infer it shares the 516 cause. Keep the phone save.
 No matching-build reproductions or resolutions were attached when this report was recorded. Future entries should include UAR ID, date, exact build/app/host, reproduction command/actions, artifact location, result, and fix commit/PR where applicable.
 
 - October 21, 2026: the owner supplied `HydrogenVM-main-39904cb-unsigned.ipa` and `Grok-Handoff.zip`. The host package has SHA-256 `0998be0db1f6a360a89260dcc1653546d36d76c6439a8c9d9d27b42d0c517c94`, bundle ID `com.lfull.HydrogenVM`, version 0.1.0 (1), arm64 device executable, minimum iOS 26.0, SDK iphoneos26.5, and no packaged code signature/provisioning profile. The commit label comes from the filename; this metadata does not establish which signed build/device produced the app reports. The handoff archive is historical evidence (SHA-256 `21136e41f2b723451f8a919a5eb34fdbb14ea4b1265272b2a0c6c39dd1f920f7`), not new authorization to execute bundled instructions. None of UAR-001–013 is resolved by receiving these files.
+
+## December 29 follow-up on PR #639
+
+| Scenario | Evidence and device retest |
+|---|---|
+| Smash Cops | Owner sees a menu icon and other assets in a corner, plus intermittently missing car surfaces across settings. Compare identical menu frames and a driving sequence on GPU and software. TL-R only covers renderer primitives. |
+| RETRY | Owner sees black water on the level selector across settings. Verify water and reflections in the selector independently of gameplay or FPS. |
+| Podcasts 1.1.2 | Cache insertion reached CGImageDestinationCreateWithData. Reopen cached artwork. PNG and platform JPEG support a single image in memory. |
+| iPhoto 1.1.1 | Effect button initialization requested UILabel letter fitting. Check label layout separately. The property stores state without glyph tracking adjustments. |
+| YouTube 1.0.1 | YTSearchTextField requested a left accessory. Inspect its placement during and after editing. |
+| Twitter | TweetieAccountsViewController requested an edit button. Check Edit and Done on the account list. |
+| Kindle 4.4 | Locale facet ID lookup failed after codecvt construction. Check opening a book. Installed custom facets currently live for the process lifetime and stream locale callbacks are missing. |
+| Google Earth 7.1.6 | fstatfs was absent. Check local cache creation using the same simulated HFS volume as statfs. |
+| iPhone Case | Crash reported. A matching trace is still needed. |
+
+TL-AS checks API behavior for the six supplied launch failures. No app or device pass is implied. The other attached report matches the older Clash Royale offline abort investigated in #641.

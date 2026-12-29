@@ -1,6 +1,6 @@
 // HydrogenVM Test Lab — guest app (32-bit ARMv7 iOS)
 //
-// Forty-two automated cases (TL-A--TL-AM plus TL-AO, TL-AP and TL-AR); see docs/TEST_LAB.md for the
+// Forty-five automated cases (TL-A through TL-AS); see docs/TEST_LAB.md for the
 // complete list and independent oracles. The original five cases are:
 //   TL-A  Import and launch  — verifies this IPA was properly imported and its
 //                              bundle metadata is intact.
@@ -99,6 +99,7 @@ static const char *kAppBuild        = "1";
 #define CASE_AP @"TL-AP"
 #define CASE_AQ @"TL-AQ"
 #define CASE_AR @"TL-AR"
+#define CASE_AS @"TL-AS"
 #define CASE_T  @"TL-T"
 #define CASE_U  @"TL-U"
 #define CASE_V  @"TL-V"
@@ -1667,12 +1668,79 @@ static TLResult *runCaseQ(void) {
     return r;
 }
 
+// TL-AS: startup calls from the six legacy app reports.
+@interface UILabel (TLSpacing)
+@property BOOL adjustsLetterSpacingToFitWidth;
+@end
+@interface UITextField (TLAccessories)
+@property(strong) UIView *leftView, *rightView;
+@property NSInteger leftViewMode, rightViewMode;
+@end
+@interface UIViewController (TLEdit)
+- (id)editButtonItem;
+- (void)setEditing:(BOOL)editing animated:(BOOL)animated;
+- (BOOL)isEditing;
+@end
+extern int fstatfs(int, void *);
+extern long tlFacetID(void *) __asm__("__ZNSt3__16locale2id5__getEv");
+extern void tlInstall(unsigned *, unsigned *, unsigned *, long) __asm__("__ZNSt3__16locale14__install_ctorERKS0_PNS0_5facetEl");
+extern void *tlFacet(unsigned *, unsigned *) __asm__("__ZNKSt3__16locale9use_facetERNS0_2idE");
+extern void *CGImageDestinationCreateWithData(NSMutableData *, NSString *, unsigned, void *);
+extern void CGImageDestinationAddImage(void *, CGImageRef, void *);
+extern BOOL CGImageDestinationFinalize(void *);
+
+static BOOL checkLegacyLaunchCalls(UIViewController *controller) {
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0,0,80,30)];
+    label.adjustsLetterSpacingToFitWidth = YES;
+    UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(0,0,160,30)];
+    field.leftView = label;
+    field.leftViewMode = 3;
+    if (!label.adjustsLetterSpacingToFitWidth || field.leftView != label || field.leftViewMode != 3) return NO;
+    id edit = [controller editButtonItem];
+    [controller setEditing:YES animated:NO];
+    if (!edit || [controller editButtonItem] != edit || ![controller isEditing]) return NO;
+    [controller setEditing:NO animated:NO];
+    unsigned volume[68] = {0};
+    if (fstatfs(1, volume) || !volume[1] || volume[5] > volume[3] || fstatfs(-1, volume) != -1) return NO;
+    static unsigned facetA[2], facetB[2];
+    long a = tlFacetID(facetA);
+    if (a != tlFacetID(facetA) || a == tlFacetID(facetB)) return NO;
+    unsigned base = 0, custom = 0;
+    static unsigned sampleFacet[4];
+    tlInstall(&custom, &base, sampleFacet, a);
+    if (tlFacet(&custom, facetA) != sampleFacet) return NO;
+    UIGraphicsBeginImageContext(CGSizeMake(4,4));
+    UIRectFill(CGRectMake(0,0,4,4));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    NSMutableData *bytes = [NSMutableData dataWithCapacity:128];
+    void *dest = CGImageDestinationCreateWithData(bytes, @"public.png", 1, NULL);
+    if (!dest) return NO;
+    CGImageDestinationAddImage(dest, image.CGImage, NULL);
+    BOOL wrote = CGImageDestinationFinalize(dest);
+    CFRelease(dest);
+    return wrote && [bytes length] > 8 && !memcmp([bytes bytes], "\x89PNG", 4);
+}
+
+static TLResult *runCaseAS(void) {
+    TLResult *r = [[TLResult alloc] initWithId:CASE_AS version:1];
+    writeCheckpoint(CASE_AS);
+    r.checkpointWritten = YES;
+    BOOL passed = checkLegacyLaunchCalls([[UIViewController alloc] init]);
+    r.expected = @"Label, field accessories and edit state round-trip, valid volume, unique facet IDs and PNG bytes";
+    r.actual = passed ? r.expected : @"Legacy app launch API check failed";
+    r.status = passed ? @"passed" : @"failed";
+    if (!passed) r.reason = r.actual;
+    clearCheckpoint();
+    return r;
+}
+
 // TL-R: Minion Rush requires depth24, stencil8 and packed depth/stencil
 // before it installs its EAGL view. Verify both format sizes and the GLES
 // stencil pipeline. Green is the independent expected color: the second red
 // draw must be rejected by GL_EQUAL against the value written by the first.
 static TLResult *runCaseR(void) {
-    TLResult *r = [[TLResult alloc] initWithId:CASE_R version:1];
+    TLResult *r = [[TLResult alloc] initWithId:CASE_R version:2];
     writeCheckpoint(CASE_R);
     r.checkpointWritten = YES;
     GLenum emptyStatus = 0, colorStatus = 0;   // framebuffer completeness answers, reported in the result
@@ -1750,13 +1818,53 @@ static TLResult *runCaseR(void) {
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
         glDisable(GL_STENCIL_TEST);
+        // A negative offset moves an otherwise coplanar red decal in front of green.
+        uint8_t probe[4] = {0};
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_DEPTH_TEST);
+        glUniform4f(glGetUniformLocation(program, "c"), 0, 1, 0, 1);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glEnable(0x8037); // GL_POLYGON_OFFSET_FILL
+        glPolygonOffset(0, -8);
+        glUniform4f(glGetUniformLocation(program, "c"), 1, 0, 0, 1);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, probe);
+        const BOOL decal = probe[0] == 255 && probe[1] == 0;
+        glDisable(0x8037);
+        glDisable(GL_DEPTH_TEST);
+        // Same triangle in IEEE binary16, tightly packed with implicit stride.
+        static const unsigned short packed[] = {0xbc00,0xbc00, 0x4200,0xbc00, 0xbc00,0x4200};
+        glBufferData(GL_ARRAY_BUFFER, sizeof(packed), packed, GL_STATIC_DRAW);
+        glVertexAttribPointer(0, 2, 0x8D61, GL_FALSE, 0, (void *)0);
+        glUniform4f(glGetUniformLocation(program, "c"), 1, 1, 0, 1);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, probe);
+        const BOOL packedPosition = probe[0] == 255 && probe[1] == 255;
+        // Copy blue, then overwrite exactly one texel with green.
+        GLuint copied = 0;
+        glGenTextures(1, &copied);
+        glBindTexture(GL_TEXTURE_2D, copied);
+        glClearColor(0, 0, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 0, 0, 64, 64, 0);
+        glClearColor(0, 1, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 5, 8, 0, 0, 1, 1);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, copied, 0);
+        glReadPixels(5, 8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, probe);
+        const BOOL sub = probe[1] == 255 && probe[2] == 0;
+        glReadPixels(5, 7, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, probe);
+        const BOOL copy = probe[1] == 0 && probe[2] == 255;
         const BOOL extensionsOk = extensions && strstr(extensions, "GL_OES_depth24") &&
                                   strstr(extensions, "GL_OES_stencil8") && strstr(extensions, "GL_OES_packed_depth_stencil");
         const BOOL ok = rootReplaced && depthOk && stencilOk && packedDepth == 24 && packedStencil == 8 && extensionsOk &&
-                        emptyFboOk && colorFboOk &&
+                        emptyFboOk && colorFboOk && decal && packedPosition && copy && sub &&
                         pixel[0] == 0 && pixel[1] == 255 && pixel[2] == 0 && pixel[3] == 255;
         r.status = ok ? @"passed" : @"failed";
-        if (!ok) r.reason = @"Root view replacement, depth/stencil allocation or stencil behavior differs from UIKit/GLES";
+        if (!decal) r.reason = @"Polygon offset failed";
+        else if (!packedPosition) r.reason = @"Half float geometry failed";
+        else if (!copy || !sub) r.reason = @"Framebuffer copy failed";
+        else if (!ok) r.reason = @"Root view replacement, depth/stencil allocation or stencil behavior differs from UIKit/GLES";
     } else {
         r.status = @"failed";
         r.reason = @"Could not create a GLES 2 context";
@@ -2540,7 +2648,7 @@ static NSArray *runAllCases(BOOL automatedSingleRunMode) {
     NSMutableArray *results = [NSMutableArray array];
     // Check for pre-existing checkpoint (interrupted case from prior launch)
     NSString *interrupted = interruptedCaseId();
-    NSArray *allIds = @[CASE_A, CASE_B, CASE_C, CASE_D, CASE_E, CASE_F, CASE_G, CASE_H, CASE_I, CASE_J, CASE_K, CASE_M, CASE_N, CASE_O, CASE_P, CASE_Q, CASE_R, CASE_S, CASE_T, CASE_U, CASE_V, CASE_W, CASE_X, CASE_Y, CASE_Z, CASE_AA, CASE_AB, CASE_AC, CASE_AD, CASE_AE, CASE_AF, CASE_AG, CASE_AH, CASE_AI, CASE_AJ, CASE_AK, CASE_AL, CASE_AM, CASE_AN, CASE_AP, CASE_AR];
+    NSArray *allIds = @[CASE_A, CASE_B, CASE_C, CASE_D, CASE_E, CASE_F, CASE_G, CASE_H, CASE_I, CASE_J, CASE_K, CASE_M, CASE_N, CASE_O, CASE_P, CASE_Q, CASE_R, CASE_S, CASE_T, CASE_U, CASE_V, CASE_W, CASE_X, CASE_Y, CASE_Z, CASE_AA, CASE_AB, CASE_AC, CASE_AD, CASE_AE, CASE_AF, CASE_AG, CASE_AH, CASE_AI, CASE_AJ, CASE_AK, CASE_AL, CASE_AM, CASE_AN, CASE_AP, CASE_AR, CASE_AS];
     for (NSString *cid in allIds) {
         if (interrupted && [interrupted isEqualToString:cid]) {
             TLResult *r = [[TLResult alloc] initWithId:cid version:1];
@@ -2629,6 +2737,8 @@ static NSArray *runAllCases(BOOL automatedSingleRunMode) {
             [results addObject:runCaseAN()];
         } else if ([cid isEqualToString:CASE_AR]) {
             [results addObject:runCaseAR()];
+        } else if ([cid isEqualToString:CASE_AS]) {
+            [results addObject:runCaseAS()];
         } else if ([cid isEqualToString:CASE_AP]) {
             [results addObject:runCaseAP()];
         } else if ([cid isEqualToString:CASE_AE]) {
@@ -2697,6 +2807,7 @@ static TLResult *runSingleCase(NSString *caseId) {
     if ([caseId isEqualToString:CASE_AM]) return runCaseAM();
     if ([caseId isEqualToString:CASE_AN]) return runCaseAN();
     if ([caseId isEqualToString:CASE_AO]) return runCaseAO();
+    if ([caseId isEqualToString:CASE_AS]) return runCaseAS();
     if ([caseId isEqualToString:CASE_AR]) return runCaseAR();
     if ([caseId isEqualToString:CASE_AP]) return runCaseAP();
     if ([caseId isEqualToString:CASE_AE]) return runCaseAE();
@@ -2741,8 +2852,8 @@ static UIColor *colorForStatus(NSString *s) {
     scroll.scrollEnabled = YES;
     [self.view addSubview:scroll];
 
-    NSArray *caseIds    = @[ CASE_A,       CASE_B,     CASE_C,       CASE_D,      CASE_E,        CASE_F,        CASE_G,         CASE_H,      CASE_I,       CASE_J,     CASE_K,     CASE_M,   CASE_N,     CASE_O,        CASE_P,       CASE_Q,          CASE_R, CASE_S, CASE_T, CASE_U, CASE_V, CASE_W, CASE_X, CASE_Y, CASE_Z, CASE_AA, CASE_AB, CASE_AC, CASE_AD, CASE_AE, CASE_AF, CASE_AG, CASE_AH, CASE_AI, CASE_AJ, CASE_AK, CASE_AL, CASE_AM, CASE_AN, CASE_AP, CASE_AR ];
-    NSArray *caseLabels = @[ @"A: Import", @"B: CPU",  @"C: GLES",   @"D: Audio", @"E: Persist", @"F: Thread",  @"G: Keychain", @"H: Files", @"I: Textures", @"J: Perf", @"K: Controls", @"M: Sort", @"N: EAGL", @"O: AudioUnit", @"P: VCMP", @"Q: AudioThread", @"R: DepthStencil", @"S: Selectors", @"T: Class graph", @"U: Method lookup", @"V: Add/replace", @"W: Associations", @"X: Player item", @"Y: LibStdcxx", @"Z: Key input", @"AA: String bytes", @"AB: Rect dictionary", @"AC: Mobile shader", @"AD: Initial layout", @"AE: Offline score", @"AF: KVC structs", @"AG: Media time", @"AH: String search", @"AI: Legacy glyphs", @"AJ: Indexed format", @"AK: Animation BOOL", @"AL: Window lifetime", @"AM: Timer pool", @"AN: Exception ports", @"AP: Location query", @"AR: Sequential provider" ];
+    NSArray *caseIds    = @[ CASE_A,       CASE_B,     CASE_C,       CASE_D,      CASE_E,        CASE_F,        CASE_G,         CASE_H,      CASE_I,       CASE_J,     CASE_K,     CASE_M,   CASE_N,     CASE_O,        CASE_P,       CASE_Q,          CASE_R, CASE_S, CASE_T, CASE_U, CASE_V, CASE_W, CASE_X, CASE_Y, CASE_Z, CASE_AA, CASE_AB, CASE_AC, CASE_AD, CASE_AE, CASE_AF, CASE_AG, CASE_AH, CASE_AI, CASE_AJ, CASE_AK, CASE_AL, CASE_AM, CASE_AN, CASE_AP, CASE_AR, CASE_AS ];
+    NSArray *caseLabels = @[ @"A: Import", @"B: CPU",  @"C: GLES",   @"D: Audio", @"E: Persist", @"F: Thread",  @"G: Keychain", @"H: Files", @"I: Textures", @"J: Perf", @"K: Controls", @"M: Sort", @"N: EAGL", @"O: AudioUnit", @"P: VCMP", @"Q: AudioThread", @"R: DepthStencil", @"S: Selectors", @"T: Class graph", @"U: Method lookup", @"V: Add/replace", @"W: Associations", @"X: Player item", @"Y: LibStdcxx", @"Z: Key input", @"AA: String bytes", @"AB: Rect dictionary", @"AC: Mobile shader", @"AD: Initial layout", @"AE: Offline score", @"AF: KVC structs", @"AG: Media time", @"AH: String search", @"AI: Legacy glyphs", @"AJ: Indexed format", @"AK: Animation BOOL", @"AL: Window lifetime", @"AM: Timer pool", @"AN: Exception ports", @"AP: Location query", @"AR: Sequential provider", @"AS: Legacy launch" ];
 
     self.labels  = [NSMutableArray array];
     self.results = [NSMutableArray arrayWithArray:@[
@@ -2762,7 +2873,7 @@ static UIColor *colorForStatus(NSString *s) {
         [[TLResult alloc] initWithId:CASE_O version:1],
         [[TLResult alloc] initWithId:CASE_P version:1],
         [[TLResult alloc] initWithId:CASE_Q version:1],
-        [[TLResult alloc] initWithId:CASE_R version:1],
+        [[TLResult alloc] initWithId:CASE_R version:2],
         [[TLResult alloc] initWithId:CASE_S version:1],
         [[TLResult alloc] initWithId:CASE_T version:1],
         [[TLResult alloc] initWithId:CASE_U version:1],
@@ -2787,6 +2898,7 @@ static UIColor *colorForStatus(NSString *s) {
         [[TLResult alloc] initWithId:CASE_AN version:1],
         [[TLResult alloc] initWithId:CASE_AP version:1],
         [[TLResult alloc] initWithId:CASE_AR version:1],
+        [[TLResult alloc] initWithId:CASE_AS version:1],
     ]];
     for (TLResult *r in self.results) r.status = @"pending";
 
@@ -2847,7 +2959,7 @@ static UIColor *colorForStatus(NSString *s) {
 
 - (void)forceDiagnosticCrash:(id)sender { __builtin_trap(); }
 
-- (NSArray *)caseIds { return @[CASE_A, CASE_B, CASE_C, CASE_D, CASE_E, CASE_F, CASE_G, CASE_H, CASE_I, CASE_J, CASE_K, CASE_M, CASE_N, CASE_O, CASE_P, CASE_Q, CASE_R, CASE_S, CASE_T, CASE_U, CASE_V, CASE_W, CASE_X, CASE_Y, CASE_Z, CASE_AA, CASE_AB, CASE_AC, CASE_AD, CASE_AE, CASE_AF, CASE_AG, CASE_AH, CASE_AI, CASE_AJ, CASE_AK, CASE_AL, CASE_AM, CASE_AN, CASE_AP, CASE_AR]; }
+- (NSArray *)caseIds { return @[CASE_A, CASE_B, CASE_C, CASE_D, CASE_E, CASE_F, CASE_G, CASE_H, CASE_I, CASE_J, CASE_K, CASE_M, CASE_N, CASE_O, CASE_P, CASE_Q, CASE_R, CASE_S, CASE_T, CASE_U, CASE_V, CASE_W, CASE_X, CASE_Y, CASE_Z, CASE_AA, CASE_AB, CASE_AC, CASE_AD, CASE_AE, CASE_AF, CASE_AG, CASE_AH, CASE_AI, CASE_AJ, CASE_AK, CASE_AL, CASE_AM, CASE_AN, CASE_AP, CASE_AR, CASE_AS]; }
 
 - (void)runCase:(UIButton *)sender {
     int idx = (int)(sender.tag - 100);

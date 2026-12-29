@@ -380,6 +380,10 @@ For the ten ideas for files, enhancements and mods (read on 2026-12-25):
 
 ## Interaction traces
 
+In Game tweaks, **Trace a counter** starts a search before you act. Try a nonzero ammunition count while offline. Choose the detected number, highlight just the digits, or type the starting value. Next draw a box around the control that fires the weapon. Tap it during play. The game pauses after the touch. If you typed the baseline or the new reading is ambiguous, enter the current value and tap **Narrow matches**.
+
+Repeat on the same control until at most 16 candidate locations remain. **Watch the next action** checks which game instructions change those locations. Inspect the values and direction before saving a rule. Stop tracking to abandon the search. This can miss counters implemented by scripts, values calculated only for display and effects without a numeric counter. A match can also reflect a timer or another event that occurred during the action.
+
 In an offline game open Game tweaks, choose Trace an interaction, and draw a box on the paused frame. Touch inside that box to play the action once. After release the player waits 600 ms, captures a second frame and pauses. The comparison looks across the screen so a hit near the center can affect a health counter in a corner. The results are candidates. Confirm a number by changing it again before adjusting its behavior. For a control without a counter, set up repeated taps or a hold at the captured point. The floating finger starts off. This works in screen coordinates and cannot follow an object that moves or infer its game code.
 
 Focused Remix enables available swaps on selection. It checks names, folders, aspect ratios and up to 2,048 tiny RGBA previews per game, including individual atlas sprites. Untagged textures need a close visual match. Sound roles and duration guide selection. Conversions remain limited to supported formats. There is no guarantee that every asset will have a match.

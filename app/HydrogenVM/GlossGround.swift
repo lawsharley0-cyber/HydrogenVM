@@ -12,6 +12,7 @@ enum Ground {
 }
 
 extension EnvironmentValues {
+    @Entry var androidAppearance = false
     @Entry var ground = Ground.stripes
 }
 
@@ -72,14 +73,7 @@ extension View {
 
     /// Lists and forms on a ground, with the old switches, bold rows and blue values.
     func glossList(_ ground: Ground = .stripes) -> some View {
-        toggleStyle(GlossSwitchStyle())
-            .labeledContentStyle(GlossValueStyle())
-            .font(.old(17, .bold))
-            .tint(Gloss.value)
-            .scrollContentBackground(.hidden)
-            .background { GroundView(ground) }
-            .environment(\.ground, ground)
-            .backName()
+        modifier(LibraryListAppearance(ground: ground))
     }
 
     /// Only the ground, for the editors' lists: they are tables with type of their own.
@@ -91,23 +85,64 @@ extension View {
     }
 }
 
+private struct LibraryListAppearance: ViewModifier {
+    let ground: Ground
+    @Environment(\.androidAppearance) private var android
+    func body(content: Content) -> some View {
+        if android {
+            content
+                .font(.body)
+                .listStyle(.plain)
+                .toggleStyle(.switch)
+                .tint(Color(red: 0.2, green: 0.71, blue: 0.9))
+                .scrollContentBackground(.hidden)
+                .background(Color(white: 0.08).ignoresSafeArea())
+                .toolbarBackground(Color(white: 0.16), for: .navigationBar, .tabBar)
+                .toolbarBackground(.visible, for: .navigationBar, .tabBar)
+                .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
+                .environment(\.colorScheme, .dark)
+        } else {
+            content.toggleStyle(GlossSwitchStyle())
+                .labeledContentStyle(GlossValueStyle())
+                .font(.old(17, .bold))
+                .tint(Gloss.value)
+                .scrollContentBackground(.hidden)
+                .background { GroundView(ground) }
+                .environment(\.ground, ground)
+                .backName()
+        }
+    }
+}
+
 /// The words over a section of a list.
 struct GroundHeader<Words: View>: View {
     let words: Words
+    @Environment(\.androidAppearance) private var android
     var body: some View {
-        words.font(.old(17, .bold)).textCase(nil).foregroundStyle(Gloss.groundInk)
-            .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
-            .onGround()
+        if android {
+            words.font(.caption.bold()).textCase(.uppercase).foregroundStyle(.cyan)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                .overlay(alignment: .bottom) { Rectangle().fill(.cyan).frame(height: 1) }
+        } else {
+            words.font(.old(17, .bold)).textCase(nil).foregroundStyle(Gloss.groundInk)
+                .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
+                .onGround()
+        }
     }
 }
 
 /// The words under a section of a list.
 struct GroundFooter<Words: View>: View {
     let words: Words
+    @Environment(\.androidAppearance) private var android
     var body: some View {
-        words.font(.old(14)).foregroundStyle(Gloss.groundInk)
-            .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
-            .onGround()
+        if android {
+            words.font(.footnote).foregroundStyle(.secondary).padding(.bottom, 8)
+        } else {
+            words.font(.old(14)).foregroundStyle(Gloss.groundInk)
+                .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
+                .onGround()
+        }
     }
 }
 

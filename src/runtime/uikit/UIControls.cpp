@@ -170,7 +170,7 @@ struct LabelData : ObjC::HostObject {
     id text = 0, font = 0, textColor = 0, shadowColor = 0, highlightedColor = 0;   // retained
     int32_t alignment = 0, lines = 1, lineBreak = 4, baseline = 0;
     CGSize shadowOffset{0, -1};
-    bool highlighted = false, enabled = true, adjusts = false;
+    bool highlighted = false, enabled = true, adjusts = false, letterFit = false;
     float minFontSize = 0, minScale = 0, preferredWidth = 0;
 };
 LabelData& LD(Ctx& x, id l) { return rt(x).host<LabelData>(l); }
@@ -252,6 +252,8 @@ bool l_highlighted(Ctx& x, id self, SEL) { return LD(x, self).highlighted; }
 void l_setHighlighted(Ctx& x, id self, SEL, bool b) { LD(x, self).highlighted = b; relabel(x, self); }
 bool l_enabled(Ctx& x, id self, SEL) { return LD(x, self).enabled; }
 void l_setEnabled(Ctx& x, id self, SEL, bool b) { LD(x, self).enabled = b; relabel(x, self); }
+bool l_letterFit(Ctx& x, id self, SEL) { return LD(x, self).letterFit; }
+void l_setLetterFit(Ctx& x, id self, SEL, bool on) { LD(x, self).letterFit = on; relabel(x, self); }
 bool l_adjusts(Ctx& x, id self, SEL) { return LD(x, self).adjusts; }
 void l_setAdjusts(Ctx& x, id self, SEL, bool b) { LD(x, self).adjusts = b; relabel(x, self); }
 float l_minFont(Ctx& x, id self, SEL) { return LD(x, self).minFontSize; }
@@ -990,6 +992,7 @@ void registerUIControls(Process& p, ObjC::Runtime& r) {
          .m<&l_alignment>("textAlignment", "i@:").m<&l_setAlignment>("setTextAlignment:", "v@:i").m<&l_lines>("numberOfLines", "i@:")
          .m<&l_setLines>("setNumberOfLines:", "v@:i").m<&l_lineBreak>("lineBreakMode", "i@:").m<&l_setLineBreak>("setLineBreakMode:", "v@:i")
          .m<&l_highlighted>("isHighlighted", "c@:").m<&l_setHighlighted>("setHighlighted:", "v@:c").m<&l_enabled>("isEnabled", "c@:")
+         .m<&l_letterFit>("adjustsLetterSpacingToFitWidth", "c@:").m<&l_setLetterFit>("setAdjustsLetterSpacingToFitWidth:", "v@:c")
          .m<&l_setEnabled>("setEnabled:", "v@:c").m<&l_adjusts>("adjustsFontSizeToFitWidth", "c@:").m<&l_setAdjusts>("setAdjustsFontSizeToFitWidth:", "v@:c")
          .m<&l_minFont>("minimumFontSize", "f@:").m<&l_setMinFont>("setMinimumFontSize:", "v@:f").m<&l_minScale>("minimumScaleFactor", "f@:")
          .m<&l_setMinScale>("setMinimumScaleFactor:", "v@:f").m<&l_baseline>("baselineAdjustment", "i@:").m<&l_setBaseline>("setBaselineAdjustment:", "v@:i")

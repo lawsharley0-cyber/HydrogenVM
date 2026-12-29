@@ -289,6 +289,34 @@ final class PlayerUITests: XCTestCase {
 
     /// Capture a changing coin count, save a tweak and keep textures in the museum.
     @MainActor
+    func testGuidedCounterTrace() {
+        let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
+        let state = app.staticTexts["probe-lifecycle"]
+        let game = app.otherElements["player-viewport"]
+        app.buttons["player-controls"].tap()
+        app.buttons["player-tweaks"].tap()
+        let counter = app.buttons["trace-counter-350"].firstMatch
+        XCTAssertTrue(counter.waitForExistence(timeout: 60))
+        counter.tap()
+        let frame = app.descendants(matching: .any)["trace-image"]
+        XCTAssertTrue(frame.waitForExistence(timeout: 5))
+        frame.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.3))
+            .press(forDuration: 0.2, thenDragTo: frame.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.8)))
+        app.buttons["trace-go"].tap()
+        wait(state, label: "active")
+        game.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        wait(state, label: "paused")
+        let repeatAction = app.buttons["trace-repeat"]
+        XCTAssertTrue(repeatAction.wait(for: \.label, toEqual: "Watch the next action", timeout: 60))
+        repeatAction.tap()
+        wait(state, label: "active")
+        game.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        wait(state, label: "paused")
+        XCTAssertTrue(app.buttons["rules-clue-0"].waitForExistence(timeout: 60))
+        wait(app.staticTexts["probe-coins"], label: "290")
+    }
+
+    @MainActor
     func testLiveTweaksAndCaughtPictures() {
         let app = open(environment: ["PLAYER_NUMBERS_TEST": "1"])
         let game = app.otherElements["player-viewport"], state = app.staticTexts["probe-lifecycle"], title = app.staticTexts["number-title"]
@@ -298,6 +326,7 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(live.waitForExistence(timeout: 5))
         live.tap()
         let capture = app.buttons["tweaks-capture"]
+        for _ in 0..<4 where !capture.isHittable { app.swipeUp() }
         XCTAssertTrue(capture.waitForExistence(timeout: 8))
         capture.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 5))

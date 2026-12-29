@@ -9,7 +9,16 @@ enum LibrarySettings {
 
 /// Everything that holds for all games, in one place. What belongs to one game is on its page.
 struct SettingsView: View {
+    @Environment(\.androidAppearance) private var android
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
+    @AppStorage("library.filter") private var filter = LibraryFilter.all
+    @AppStorage("library.forceClassic") private var forceClassic = false
+    private var selectedLayout: Binding<String> {
+        Binding(get: { android ? "android" : layout }, set: { choice in
+            if choice == "icons" { filter = .all; forceClassic = true }
+            layout = choice
+        })
+    }
     @AppStorage("library.classicEra") private var era = 6
     @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.ocean.rawValue
     @AppStorage(LibrarySettings.keepOriginalsKey) private var keepOriginals = true
@@ -30,7 +39,7 @@ struct SettingsView: View {
                     ImprovementPackSettingsSection()
                     moreSection
                 }
-                .listRowBackground(Gloss.card)
+                .listRowBackground(android ? Color(white: 0.12) : Gloss.card)
             }
             .glossList()
             .navigationTitle("Settings")
@@ -40,12 +49,12 @@ struct SettingsView: View {
 
     private var librarySection: some View {
         GlossSection {
-            Picker("Show games as", selection: $layout) {
+            Picker("Show games as", selection: selectedLayout) {
                 Text("Classic iOS").tag("icons")
                 Text("Classic Android").tag("android")
                 Text("List").tag("list")
             }
-            if layout == "icons" {
+            if layout == "icons" && !android {
                 Picker("Home style", selection: $era) {
                     ForEach(3...6, id: \.self) { number in Text("iOS " + String(number)).tag(number) }
                 }.onChange(of: era) { _, value in
@@ -94,7 +103,7 @@ struct SettingsView: View {
         GlossSection {
             NavigationLink("What's new") { WhatsNewView() }
             NavigationLink("Problem reports") {
-                Form { ProblemReportSettings().listRowBackground(Gloss.card) }
+                Form { ProblemReportSettings().listRowBackground(android ? Color(white: 0.12) : Gloss.card) }
                     .glossList()
                     .navigationTitle("Problem reports")
                     .navigationBarTitleDisplayMode(.inline)
@@ -117,13 +126,14 @@ struct SettingsView: View {
 
 /// Tools for finding out why a game fails.
 private struct AdvancedSettingsView: View {
+    @Environment(\.androidAppearance) private var android
     @AppStorage(LibrarySettings.keepGoingKey) private var keepGoing = false
     @AppStorage("hvm.zombies") private var zombies = false
     @State private var testingAllGames = false
 
     var body: some View {
         Form {
-            Group { sections }.listRowBackground(Gloss.card)
+            Group { sections }.listRowBackground(android ? Color(white: 0.12) : Gloss.card)
         }
         .glossList()
         .navigationTitle("Advanced")
@@ -152,18 +162,19 @@ private struct AdvancedSettingsView: View {
 
 /// What others made that is in this app, with the words that their licenses ask for.
 private struct ThanksView: View {
+    @Environment(\.androidAppearance) private var android
     var body: some View {
         List {
             GlossSection("AMD FidelityFX Super Resolution 1.0") {
                 Text("\u{201C}Sharper 2D\u{201D} enlarges the picture with AMD's method, written anew for this app.").font(.old(15)).foregroundStyle(Gloss.ink)
                 Text(Self.mit).font(.old(12)).foregroundStyle(Gloss.inkSoft).textSelection(.enabled)
             }
-            .listRowBackground(Gloss.card)
+            .listRowBackground(android ? Color(white: 0.12) : Gloss.card)
             GlossSection("Pictures, letters and sounds") {
                 Text("stb_image, stb_truetype and stb_vorbis by Sean Barrett and others, dr_wav by David Reid, and minimp3 by lieff. All three gave their work to the public domain.").font(.old(15))
                     .foregroundStyle(Gloss.ink)
             }
-            .listRowBackground(Gloss.card)
+            .listRowBackground(android ? Color(white: 0.12) : Gloss.card)
         }
         .glossList()
         .navigationTitle("Thanks to")

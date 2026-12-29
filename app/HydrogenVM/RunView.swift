@@ -393,10 +393,99 @@ final class RunModel {
     private(set) var tracedSpot: NormalizedTargetPoint?
     private(set) var previousSpots: [NumberSpot] = []
     private var tracingID = UUID()
+    private(set) var guidedValue: NumberSpot?
+    private(set) var guidedArea: CGRect?
+    private(set) var traceMessage = ""
+    private(set) var preparingTrace = false
+
+    func beginGuidedTrace(_ spot: NumberSpot, area: CGRect) async {
+        guard page == .tweaks, canTrace, !numbers.isBusy, !preparingTrace, numbers.hunt.step == .ask else { return }
+        preparingTrace = true
+        defer { preparingTrace = false }
+        cancelTrace()
+        let token = tracingID
+        numbers.choose(spot)
+        await numbers.search()
+        guard token == tracingID, page == .tweaks else { return }
+        guard numbers.hunt.step == .play else {
+            traceMessage = numbers.hunt.note?.text ?? numbers.hunt.hint(hasPicture: true)
+            return
+        }
+        guidedValue = spot
+        guidedArea = area
+        await repeatGuidedTrace()
+    }
+
+    func repeatGuidedTrace() async {
+        guard !play.isHunting, let area = guidedArea, let spot = guidedValue, canTrace, page == .tweaks else { return }
+        let token = tracingID
+        if numbers.hunt.places > 0 && numbers.hunt.places <= 16 {
+            let problem = await play.startHunt(of: 0, name: "Counter " + spot.number.text)
+            guard token == tracingID, page == .tweaks else { return }
+            if let problem { traceMessage = problem; return }
+        }
+        numbers.moreRounds()
+        previousSpots = numbers.spots
+        tracedSpot = nil
+        traceMessage = ""
+        trace = ActionTrace(area: area, facing: turned ?? orientation)
+        pausedForPage = true
+        closePage()
+    }
+
+    func evaluateTrace() async {
+        let token = tracingID
+        await play.takeClues()
+        guard token == tracingID, page == .tweaks, let spot = guidedValue, tracedSpot != nil else { return }
+        await numbers.waitForReading()
+        guard token == tracingID, page == .tweaks, !Task.isCancelled else { return }
+        if case .found = play.hunt {
+            numbers.startOver()
+            cancelTrace()
+            return
+        }
+        if case .nothing = play.hunt { play.endHunt() }
+        var readings = numbers.spots
+        if !spot.place.isEmpty, spot.later(in: readings) == nil, let picture = numbers.picture {
+            let area = spot.place.insetBy(dx: -0.04, dy: -0.018)
+            readings = await NumberReader.shared.read(picture, part: area)
+            guard token == tracingID, page == .tweaks, !Task.isCancelled else { return }
+        }
+        guard !spot.place.isEmpty, let next = spot.observedChange(in: readings) else {
+            traceMessage = "No clear change at that position. Repeat the action or enter the current value manually."
+            return
+        }
+        await refineGuidedTrace(next)
+    }
+
+    func refineGuidedTrace(_ next: NumberSpot) async {
+        guard let spot = guidedValue, !numbers.isBusy, canTrace, page == .tweaks else { return }
+        let token = tracingID
+        numbers.moreRounds()
+        numbers.huntReturned()
+        numbers.choose(next)
+        await numbers.search()
+        guard token == tracingID, page == .tweaks else { return }
+        if numbers.hunt.note != nil {
+            if numbers.hunt.step == .ask { cancelTrace() }
+            traceMessage = numbers.hunt.note?.text ?? numbers.hunt.hint(hasPicture: true)
+        } else {
+            guidedValue = next
+            traceMessage = spot.number.text + " → " + next.number.text + " · " + String(numbers.hunt.places) + " possible locations"
+        }
+    }
+
+    func stopGuidedTrace() {
+        if guidedValue != nil { numbers.startOver() }
+        cancelTrace()
+    }
     var canTrace: Bool { session?.allowInternet == false }
 
     func cancelTrace() {
         tracingID = UUID()
+        guidedValue = nil
+        guidedArea = nil
+        traceMessage = ""
         trace = nil
         tracedSpot = nil
         previousSpots = []
@@ -467,7 +556,7 @@ final class RunModel {
         pausedForPage = !activity.userPaused
         if pausedForPage { togglePause() }
         if next == .pictures { Task { await catcher.look() } }
-        else if !play.isHunting { numbers.opened(with: uprightMoment) }
+        else { numbers.opened(with: uprightMoment) }
     }
 
     // Hand off the existing paused frame without resuming between the two tools.
@@ -488,6 +577,7 @@ final class RunModel {
     func hunt(_ id: Int, name: String) async -> String? {
         if let problem = await play.startHunt(of: id, name: name) { return problem }
         numbers.startOver()
+        pausedForNumbers = true
         closeNumbers()
         return nil
     }
@@ -1694,7 +1784,7 @@ struct RunView: View {
                         Image(systemName: model.finger.mode == .hold ? "hand.point.up.left.fill" : "hand.tap.fill").font(.title3)
                     }
                 }
-                if model.play.isHunting {
+                if model.play.isHunting || model.guidedValue != nil {
                     FloatingTool("Game tweaks", value: "Looking at what changes the number", tool: "rules", usual: NumberHunt.usualPlace,
                                  bundleID: app.info.bundleIdentifier, screen: geo.size, button: $numberButton, opens: { model.open(.tweaks) }) {
                         Image(systemName: "scope").font(.title3)

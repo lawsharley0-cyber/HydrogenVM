@@ -30,16 +30,23 @@ struct HydrogenVMApp: App {
     private enum Page { case library, settings }
     @State private var packs = PackImport()
     @State private var page = Page.library
+    @AppStorage("library.filter") private var filter = LibraryFilter.all
+    @AppStorage("library.forceClassic") private var forceClassic = false
+    private var androidHome: Bool {
+        filter.usesAndroidHome(layout: layout, games: LibraryStore.shared.apps, forceClassic: forceClassic)
+    }
+    @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
 
-    private func tab(_ title: String, _ symbol: String, _ own: Page) -> some View {
-        Label { Text(title) } icon: { Image(uiImage: GlossBars.tabIcon(symbol, isChosen: page == own)).renderingMode(.original) }
+    @ViewBuilder private func tab(_ title: String, _ symbol: String, _ own: Page) -> some View {
+        if androidHome { Label(title, systemImage: symbol) }
+        else { Label { Text(title) } icon: { Image(uiImage: GlossBars.tabIcon(symbol, isChosen: page == own)).renderingMode(.original) } }
     }
 
     var body: some Scene {
         WindowGroup {
             TabView(selection: $page) {
                 Tab(value: Page.library) { LibraryView(openSettings: { page = .settings }) } label: { tab("Library", "square.grid.2x2.fill", .library) }
-                Tab(value: Page.settings) { SettingsView() } label: { tab("Settings", "gearshape.fill", .settings) }
+                Tab(value: Page.settings) { SettingsView().environment(\.androidAppearance, androidHome) } label: { tab("Settings", "gearshape.fill", .settings) }
             }
             .glossBars()
             .statusStrip()

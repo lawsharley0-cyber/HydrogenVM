@@ -53,6 +53,9 @@ final class NumberHunter {
         if hunt.step == .again, pad.text.isEmpty, let now = hunted?.later(in: found) { choose(now) }
     }
 
+    func huntReturned() { hunt.cameBack() }
+    func waitForReading() async { await reading?.value }
+
     func tap(at point: CGPoint) {
         guard hunt.step == .ask || hunt.step == .again else { return }
         if let spot = NumberSpot.at(point, in: spots) { return choose(spot) }

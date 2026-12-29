@@ -24,6 +24,12 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
     case all = "All", iphone = "iPhone", android = "Android"
     var id: String { rawValue }
 
+    func usesAndroidHome(layout: String, games: [InstalledApp], forceClassic: Bool) -> Bool {
+        if layout == "android" { return true }
+        guard layout == "icons", games.contains(where: { $0.info.isAndroid }) else { return false }
+        return games.contains(where: { !$0.info.isAndroid }) ? self == .android : !forceClassic
+    }
+
     func includes(_ app: InstalledApp) -> Bool {
         switch self {
         case .all: true
@@ -38,7 +44,7 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     let openSettings: () -> Void
     private var androidStyle: Bool {
-        layout == "android" || (layout == "icons" && (hasBothKinds ? filter == .android : store.apps.first?.info.isAndroid == true && !forceClassic))
+        filter.usesAndroidHome(layout: layout, games: store.apps, forceClassic: forceClassic)
     }
     @AppStorage("library.forceClassic") private var forceClassic = false
     private var onHome: Bool { (layout == "icons" || androidStyle) && path.isEmpty && !store.apps.isEmpty }

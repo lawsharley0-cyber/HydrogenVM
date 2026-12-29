@@ -2,6 +2,7 @@
 // contexts, NSString drawing / measuring, geometry <-> string conversions and
 // the NSValue geometry additions.
 #include "UIKit.hpp"
+#include "runtime/graphics/ArtFile.hpp"
 #include <filesystem>
 #include <fstream>
 
@@ -470,6 +471,43 @@ void img_dealloc(Ctx& x, id self, SEL) {
     }
     rt(x).disposeInstance(x.cpu, self);
 }
+// Single-image destinations used for cached artwork. Preserve Create ownership
+// and retain the output until the destination is released, even after finalize.
+struct Destination : ObjC::HostObject {
+    id output = 0;
+    bool jpeg = false, finalized = false;
+    G::ImagePtr image;
+};
+void dest_dealloc(Ctx& x, id self, SEL) {
+    if (auto* d = rt(x).hostIf<Destination>(self)) rt(x).release(x.cpu, d->output);
+    rt(x).disposeInstance(x.cpu, self);
+}
+id dest_create(Ctx& x, id output, id type, uint32_t count, id) {
+    auto& r = rt(x);
+    if (!output || !type || count != 1 || !r.respondsTo(output, r.sel("setData:"))) return 0;
+    const auto name = utf8(x, type);
+    if (name != "public.png" && name != "public.jpeg") return 0;
+    const id obj = r.createInstance(r.getClass("_HVMImageDestination"));
+    auto& d = r.host<Destination>(obj);
+    d.output = r.retain(x.cpu, output);
+    d.jpeg = name == "public.jpeg";
+    return obj;
+}
+void dest_add(Ctx& x, id self, id cg, id) {
+    auto* d = self ? rt(x).hostIf<Destination>(self) : nullptr;
+    if (d && !d->finalized && !d->image && cg) d->image = CG::imageOf(x, cg);
+}
+bool dest_finish(Ctx& x, id self) {
+    auto* d = self ? rt(x).hostIf<Destination>(self) : nullptr;
+    if (!d || d->finalized || !d->image) return false;
+    d->finalized = true;
+    auto bytes = d->jpeg ? G::encodePlatformJpeg(*d->image) : G::encodePng(*d->image);
+    d->image.reset();
+    if (bytes.empty() || bytes.size() > UINT32_MAX) return false;
+    const id data = Foundation::makeData(x, bytes.data(), uint32_t(bytes.size()));
+    rt(x).send(x.cpu, d->output, "setData:", {data});
+    return true;
+}
 id f_pngRep(Ctx& x, id img) {
     ImgData* d = uiImage(x, img);
     if (!d || !d->image) return 0;
@@ -878,6 +916,10 @@ void registerUIGraphics(Process& p, ObjC::Runtime& r) {
        .m<&img_leftCap>("leftCapWidth", "i@:").m<&img_topCap>("topCapHeight", "i@:").m<&img_withRendering>("imageWithRenderingMode:")
        .m<&img_images>("images").m<&img_duration>("duration", "d@:").m<&img_copy>("copyWithZone:")
        .m<&img_description>("description").m<&img_dealloc>("dealloc", "v@:");
+    r.defineClass("_HVMImageDestination", "NSObject").m<&dest_dealloc>("dealloc", "v@:");
+    p.def<&dest_create>("_CGImageDestinationCreateWithData");
+    p.def<&dest_add>("_CGImageDestinationAddImage");
+    p.def<&dest_finish>("_CGImageDestinationFinalize");
     p.def<&f_pngRep>("_UIImagePNGRepresentation");
     p.def<&f_jpegRep>("_UIImageJPEGRepresentation");
     p.def<&f_writeToAlbum>("_UIImageWriteToSavedPhotosAlbum");

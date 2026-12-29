@@ -20,6 +20,7 @@ constexpr int kLongestArt = 4096;
 // `picture` as the same kind of file as `original`. Empty if that kind can't be written or the picture has another size.
 // A JPEG needs the platform's writer.
 std::vector<uint8_t> encodeLike(const uint8_t* original, size_t n, const Image& picture);
+std::vector<uint8_t> encodePlatformJpeg(const Image& picture);
 void setPlatformJpegEncoder(std::function<std::vector<uint8_t>(const Image&)> encoder);
 
 // A texture without a file of its own, as large packs of game data hold them: only its pixels, the first row first.
