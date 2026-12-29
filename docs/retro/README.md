@@ -55,3 +55,17 @@ with an empty library. These renders exclude the Android system bars.
   switch, camera access, composer cancellation, dialer confirmation, VoiceOver,
   reduced motion, large text, keyboard placement and resuming games. These
   checks cannot be inferred from a build or from the portable suite.
+
+## Holo controls and fonts
+
+On iPhone, choose Classic Android → Sounds & Home for the optional Android
+game controls and touch feedback. On Android, open Settings from the dock.
+Back sends an Android key event to the game. Home and Recents offer to close
+the running guest first. Switching games does not create a save point.
+
+The iPhone package includes static instances of Roboto Regular, Roboto Light
+and Roboto Condensed Regular from [Google Fonts](https://github.com/google/fonts/tree/main/ofl).
+Their [Roboto](../../app/HydrogenVM/Type/roboto-OFL.txt) and
+[Roboto Condensed](../../app/HydrogenVM/Type/robotocondensed-OFL.txt)
+SIL Open Font Licenses accompany the fonts. The Android host uses the
+platform sans-serif families and respects the system touch sound and haptic settings.

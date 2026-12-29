@@ -28,7 +28,7 @@ enum DeskApp: String, Identifiable, CaseIterable {
 }
 
 extension DeviceEra {
-    var accent: Color { isHolo ? Color(red: 0.2, green: 0.71, blue: 0.9) : Color(red: 0.19, green: 0.35, blue: 0.57) }
+    var accent: Color { isHolo ? Holo.blue : Color(red: 0.19, green: 0.35, blue: 0.57) }
     var bar: LinearGradient {
         LinearGradient(colors: isHolo ? [Color(white: 0.2), Color(white: 0.14)] :
             [Color(white: 0.78), Color(red: 0.48, green: 0.58, blue: 0.71), accent], startPoint: .top, endPoint: .bottom)
@@ -36,7 +36,7 @@ extension DeviceEra {
     var radius: CGFloat { isHolo ? 1 : 10 }
     var motion: Animation { isHolo ? .easeOut(duration: 0.19) : .spring(duration: 0.36, bounce: 0.1) }
     var applicationTransition: AnyTransition { isHolo ? .move(edge: .trailing).combined(with: .opacity) : .scale(scale: 0.45).combined(with: .opacity) }
-    var type: Font { isHolo ? .system(.body, design: .default, weight: .light) : .old(16, .bold) }
+    var type: Font { isHolo ? Holo.body : .old(16, .bold) }
 }
 
 @MainActor @Observable
@@ -48,6 +48,14 @@ final class DeviceDesk {
     var locked = false
     var recent: [DeskApp] = []
     var notices: [String] = []
+    var toast: String?
+    @ObservationIgnored private var toastTimer: Task<Void, Never>?
+    func tick() {
+        if era.isHolo && UserDefaults.standard.bool(forKey: "device.holo.haptics") {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        }
+        sound(.button)
+    }
     var phone = ""
     var math = PocketMath()
     var day = Date()
@@ -75,9 +83,17 @@ final class DeviceDesk {
     func notify(_ text: String, cue: DeviceCue = .notification) {
         notices = [text] + notices.prefix(19)
         sound(cue)
+        if era.isHolo {
+            toast = text
+            toastTimer?.cancel()
+            toastTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2.4))
+                if !Task.isCancelled { self?.toast = nil }
+            }
+        }
     }
     func open(_ app: DeskApp) {
-        sound(.button)
+        tick()
         recent.removeAll { $0 == app }
         recent.insert(app, at: 0)
         shade = false
@@ -141,6 +157,14 @@ struct DeviceShell<Content: View>: View {
                 }
             }.clipped()
         }
+        .overlay(alignment: .bottom) {
+            if let toast = desk.toast, era.isHolo, !desk.locked {
+                Text(toast).font(Holo.detail).foregroundStyle(.white)
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .background(Holo.panel.opacity(0.8), in: Capsule())
+                    .padding(.bottom, 55).allowsHitTesting(false)
+            }
+        }
         .environment(desk)
         .environment(\.androidAppearance, era.isHolo)
         .statusBarHidden()
@@ -191,6 +215,7 @@ struct HoloSky: View {
 
 struct DeskTitle: View {
     let title: String
+    var icon: String = "square.grid.3x3.fill"
     let back: () -> Void
     @Environment(DeviceDesk.self) private var desk
     var body: some View {
@@ -198,13 +223,25 @@ struct DeskTitle: View {
             Button(action: back) {
                 Label("Back", systemImage: "chevron.left").labelStyle(.iconOnly).frame(width: 46, height: 46)
             }.accessibilityIdentifier("desk-back")
-            if !desk.era.isHolo { Spacer() }
-            Text(title).font(desk.era.isHolo ? .headline.weight(.regular) : .old(19,.bold))
+            if desk.era.isHolo {
+                Image(systemName: icon).frame(width: 32, height: 32)
+                    .background(Holo.blue.opacity(0.4), in: RoundedRectangle(cornerRadius: 3))
+            } else { Spacer() }
+            Text(title).font(desk.era.isHolo ? Holo.title : .old(19,.bold))
                 .shadow(color: .black.opacity(0.6), radius: 1, y: 1).lineLimit(1)
             Spacer()
-            Button { desk.shade = true } label: {
-                Image(systemName: "line.3.horizontal").frame(width: 46, height: 46)
-            }.accessibilityLabel("Notifications")
+            if desk.era.isHolo {
+                Menu {
+                    Button("Notifications") { desk.shade = true }
+                    Button("Applications") { desk.home(); desk.launcher = true }
+                    Button("Home") { desk.home() }
+                } label: { Text("⋮").font(.title).frame(width: 46, height: 46) }
+                .accessibilityLabel("More options")
+            } else {
+                Button { desk.shade = true } label: {
+                    Image(systemName: "line.3.horizontal").frame(width: 46, height: 46)
+                }.accessibilityLabel("Notifications")
+            }
         }.buttonStyle(.plain).foregroundStyle(.white).background(desk.era.bar)
         .overlay(alignment: .bottom) { Rectangle().fill(desk.era.isHolo ? desk.era.accent : .black.opacity(0.5)).frame(height: 2) }
     }
@@ -372,16 +409,28 @@ struct AudioLevels: View {
     }
     var body: some View {
         Toggle("Mute system sounds", isOn: $muted)
-        Slider(value: $level, in: 0...1, onEditingChanged: { if !$0 { desk.sound(.button, preview: true) } }) {
-            Text("System volume")
-        } minimumValueLabel: { Image(systemName: "speaker.fill") } maximumValueLabel: { Image(systemName: "speaker.wave.3.fill") }
-        .disabled(muted)
+        if desk.era.isHolo {
+            DeviceVolume(level: $level) { desk.sound(.button, preview: true) }.disabled(muted)
+        } else {
+            Slider(value: $level, in: 0...1) {
+                Text("System volume")
+            } minimumValueLabel: {
+                Image(systemName: "speaker.fill")
+            } maximumValueLabel: {
+                Image(systemName: "speaker.wave.3.fill")
+            } onEditingChanged: { editing in
+                if !editing { desk.sound(.button, preview: true) }
+            }
+            .disabled(muted)
+        }
     }
 }
 
 struct DevicePreferences: View {
     @Environment(DeviceDesk.self) private var desk
     @AppStorage("device.lockOnStart") private var lock = false
+    @AppStorage("device.overlayNavigation") private var navigation = false
+    @AppStorage("device.holo.haptics") private var haptics = false
     @AppStorage("device.widget") private var widget = true
     @AppStorage("device.wallpaper.holo") private var sky = "sky"
     var body: some View {
@@ -390,6 +439,8 @@ struct DevicePreferences: View {
                 Toggle("Lock screen on startup", isOn: $lock)
                 if desk.era.isHolo {
                     Toggle("Clock widget", isOn: $widget)
+                    Toggle("Navigation bar in Android games", isOn: $navigation)
+                    Toggle("Haptic feedback", isOn: $haptics)
                     Picker("Wallpaper", selection: $sky) {
                         Text("Ice blue").tag("sky")
                         ForEach(Wallpaper.allCases) { Text($0.title).tag($0.rawValue) }
@@ -422,6 +473,61 @@ private struct CueRow: View {
                 Image(systemName: "play.fill").frame(width: 44, height: 44)
             }.buttonStyle(.borderless).accessibilityLabel("Preview " + cue.label)
             Toggle(cue.label, isOn: Binding(get: { !off }, set: { off = !$0 }))
+        }
+    }
+}
+
+struct HoloTabs: View {
+    let titles: [String]
+    let active: Int
+    let select: (Int) -> Void
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(titles.indices, id: \.self) { i in
+                Button { select(i) } label: {
+                    Text(titles[i].uppercased()).font(Holo.section)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity,minHeight: 44)
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(Holo.blue).frame(height: i == active ? 4 : 1)
+                        }
+                }.accessibilityAddTraits(i == active ? .isSelected : [])
+            }
+        }.buttonStyle(HoloPress()).background(Holo.bar)
+    }
+}
+
+struct DeviceFields: ViewModifier {
+    let era: DeviceEra
+    func body(content: Content) -> some View {
+        if era.isHolo { content.textFieldStyle(HoloInput()).toggleStyle(HoloSwitch()) }
+        else { content.textFieldStyle(.roundedBorder).toggleStyle(GlossSwitchStyle()) }
+    }
+}
+
+struct DeviceVolume: View {
+    @Binding var level: Double
+    let preview: () -> Void
+    var body: some View {
+        GeometryReader { proxy in
+            let span = max(1, proxy.size.width - 32)
+            let x = level * span
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Holo.edge).frame(width: span, height: 2).offset(x: 16)
+                Rectangle().fill(Holo.blue).frame(width: x, height: 3).offset(x: 16)
+                Circle().fill(Holo.blue.opacity(0.3)).frame(width: 32,height: 32)
+                    .overlay { Circle().fill(Holo.blue).frame(width: 13,height: 13).shadow(color: Holo.blue,radius: 5) }
+                    .offset(x: x)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { point in
+                level = min(1, max(0, (point.location.x-16)/span))
+            }.onEnded { _ in preview() })
+        }.frame(height: 44)
+        .accessibilityElement(children: .ignore).accessibilityLabel("System volume")
+        .accessibilityValue(level.formatted(.percent))
+        .accessibilityAdjustableAction { direction in
+            level = min(1, max(0,level + (direction == .increment ? 0.05 : -0.05)))
+            preview()
         }
     }
 }

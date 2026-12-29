@@ -30,6 +30,7 @@ import java.util.List;
 /** The game list: import an .ipa or .apk, tap a game to play, long-press it for its settings. */
 public class MainActivity extends Activity {
     private static final int PICK_GAME = 1;
+    private static final int PLAY_GAME = 2;
 
     private ArrayAdapter<Games.Game> adapter;
     private TextView empty;
@@ -95,7 +96,9 @@ public class MainActivity extends Activity {
         TextView text = caption(name);
         text.setPadding(0, dp(6), 0, 0);
         item.addView(text);
-        item.setOnClickListener(v -> action.run());
+        item.setBackground(highlight());
+        item.setSoundEffectsEnabled(false);
+        item.setOnClickListener(v -> { feedback(v); action.run(); });
         dock.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
         return text;
     }
@@ -106,19 +109,142 @@ public class MainActivity extends Activity {
     private AlertDialog lockDialog;
 
     private boolean option(String key) {
-        return getPreferences(MODE_PRIVATE).getBoolean(key, true);
+        return getPreferences(MODE_PRIVATE).getBoolean(key, !key.equals("navigation") && !key.equals("vibrate"));
+    }
+
+    private static final int BLUE = 0xff33b5e5;
+    private TextView heading;
+    private LinearLayout titleBar, tabs;
+    private final TextView[] tabLabels = new TextView[3];
+    private android.graphics.drawable.GradientDrawable dark;
+    private TextView toast;
+    private final Runnable hideToast = () -> { if (toast != null) toast.setVisibility(View.GONE); };
+
+    private void feedback(View v) {
+        if (option("click")) {
+            android.media.AudioManager audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (audio != null) audio.playSoundEffect(android.media.AudioManager.FX_KEY_CLICK);
+        }
+        if (option("vibrate")) v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+    }
+
+    private android.graphics.drawable.StateListDrawable highlight() {
+        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_pressed}, new android.graphics.drawable.ColorDrawable(0x6633b5e5));
+        bg.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        return bg;
+    }
+
+    private void flash(String text) {
+        if (toast == null) {
+            toast = caption("");
+            toast.setPadding(dp(20),dp(10),dp(20),dp(10));
+            toast.setTypeface(android.graphics.Typeface.create("sans-serif-condensed",0));
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor(0xcc222222);
+            bg.setCornerRadius(dp(28));
+            toast.setBackground(bg);
+            android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+            params.bottomMargin=dp(84);
+            addContentView(toast, params);
+        }
+        toast.setText(text);
+        toast.setVisibility(View.VISIBLE);
+        toast.announceForAccessibility(text);
+        main.removeCallbacks(hideToast);
+        main.postDelayed(hideToast,2400);
+    }
+
+    private void addChrome(LinearLayout root) {
+        dark = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[]{Color.BLACK,0xff1b2226});
+        titleBar = new LinearLayout(this);
+        titleBar.setGravity(Gravity.CENTER_VERTICAL);
+        titleBar.setBackgroundColor(0xff282828);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(android.R.drawable.ic_dialog_dialer);
+        icon.setPadding(dp(8),dp(8),dp(8),dp(8));
+        titleBar.addView(icon, new LinearLayout.LayoutParams(dp(44),dp(44)));
+        heading = caption("Hydrogen");
+        heading.setTextSize(20);
+        heading.setShadowLayer(0,0,0,0);
+        heading.setTypeface(android.graphics.Typeface.create("sans-serif-light",0));
+        heading.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        titleBar.addView(heading, new LinearLayout.LayoutParams(0,-1,1));
+        TextView more = caption("⋮");
+        more.setContentDescription("More options");
+        more.setTextSize(28);
+        more.setBackground(highlight());
+        more.setSoundEffectsEnabled(false);
+        more.setOnClickListener(v -> {
+            feedback(v);
+            classicDialog().setTitle("Hydrogen").setItems(new String[]{"Import","Home settings","Tools","Lock","Help"},
+                (d,i) -> {
+                    switch(i) {
+                        case 0: pickGame(); break;
+                        case 1: homeSettings(); break;
+                        case 2: tools(); break;
+                        case 3: lockHome(); break;
+                        default: help();
+                    }
+                }).show();
+        });
+        titleBar.addView(more,new LinearLayout.LayoutParams(dp(48),-1));
+        root.addView(titleBar,new LinearLayout.LayoutParams(-1,dp(48)));
+        tabs = new LinearLayout(this);
+        tabs.setBackgroundColor(0xff222222);
+        for(int i=0; i<3; i++){
+            int index=i;
+            TextView tab=caption(new String[]{"APPS","RECENT","TOOLS"}[i]);
+            tab.setTextSize(12);
+            tab.setTextColor(BLUE);
+            tab.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            tab.setBackground(highlight());
+            tab.setSoundEffectsEnabled(false);
+            tab.setOnClickListener(v -> { feedback(v); if(index==2)tools();else show(index==0?2:1); });
+            tabs.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
+            tabLabels[i]=tab;
+        }
+        root.addView(tabs,new LinearLayout.LayoutParams(-1,dp(44)));
+    }
+
+    private void underline(android.widget.EditText field) {
+        field.setBackground(new android.graphics.drawable.Drawable() {
+            final android.graphics.Paint paint = new android.graphics.Paint();
+            @Override public void draw(android.graphics.Canvas c) {
+                paint.setColor(field.isFocused() ? BLUE : 0x99b3e5fc);
+                int b=getBounds().bottom, w=getBounds().width();
+                c.drawRect(0,b-dp(1),w,b,paint);
+                c.drawRect(0,b-dp(6),dp(1),b,paint);
+                c.drawRect(w-dp(1),b-dp(6),w,b,paint);
+            }
+            @Override public void setAlpha(int value){paint.setAlpha(value);}
+            @Override public void setColorFilter(android.graphics.ColorFilter value){paint.setColorFilter(value);}
+            @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
+        });
     }
 
     private void appearance() {
         boolean home = mode == 0 && search.length() == 0;
         boolean tall = getResources().getConfiguration().screenHeightDp >= 520;
+        titleBar.setVisibility(home || !tall ? View.GONE : View.VISIBLE);
+        tabs.setVisibility(!home && search.length()==0 && tall ? View.VISIBLE : View.GONE);
+        heading.setText(search.length()>0 ? "Search" : mode==1 ? "Recent games" : "Applications");
+
+        for (int i=0;i<3;i++) {
+            boolean active = (i==0 && mode==2) || (i==1 && mode==1);
+            android.graphics.drawable.ColorDrawable line=new android.graphics.drawable.ColorDrawable(BLUE);
+            line.setBounds(0,0,dp(96),dp(active?4:1));
+            tabLabels[i].setCompoundDrawables(null,null,null,line);
+            tabLabels[i].setSelected(active);
+        }
         widget.setVisibility(home && tall && option("clock") ? View.VISIBLE : View.GONE);
         utilityRow.setVisibility(mode == 2 && search.length() == 0 && tall ? View.VISIBLE : View.GONE);
         favorites.setVisibility(home && tall && option("favorites") ? View.VISIBLE : View.GONE);
         sky.setColors(option("blue") ? new int[]{0xff24acdc, 0xff068bbe, 0xff03548a, 0xff042148}
                 : new int[]{0xff222433, 0xff434d61, 0xff1b2639, 0xff101318});
         if (home) homeRoot.setBackground(sky);
-        else homeRoot.setBackgroundColor(0xff101010);
+        else homeRoot.setBackground(dark);
     }
 
     private void handoff(Intent intent) {
@@ -148,8 +274,8 @@ public class MainActivity extends Activity {
     }
 
     private void homeSettings() {
-        String[] options = {"Clock widget", "Communication shortcuts", "Ice blue wallpaper", "Home transitions"};
-        String[] keys = {"clock", "favorites", "blue", "motion"};
+        String[] options = {"Clock widget", "Communication shortcuts", "Ice blue wallpaper", "Home transitions", "Sound feedback", "Haptic feedback", "Game navigation bar"};
+        String[] keys = {"clock", "favorites", "blue", "motion", "click", "vibrate", "navigation"};
         boolean[] enabled = new boolean[keys.length];
         for (int i = 0; i < keys.length; i++) enabled[i] = option(keys[i]);
         classicDialog().setTitle("Home settings")
@@ -295,6 +421,7 @@ public class MainActivity extends Activity {
         sky.setGradientRadius(dp(540));
         root.setBackground(sky);
         root.setPadding(dp(6), dp(16), dp(6), dp(8));
+        addChrome(root);
         search = new android.widget.EditText(this);
         search.setHint("Search games");
         search.setSingleLine();
@@ -304,10 +431,8 @@ public class MainActivity extends Activity {
         search.setTypeface(android.graphics.Typeface.SERIF);
         search.setPadding(dp(12), 0, dp(10), 0);
         search.setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.ic_menu_search, 0);
-        android.graphics.drawable.GradientDrawable glass = new android.graphics.drawable.GradientDrawable();
-        glass.setColor(0x18ffffff);
-        glass.setStroke(dp(1.5f), Color.WHITE);
-        search.setBackground(glass);
+        underline(search);
+        search.setTypeface(android.graphics.Typeface.create("sans-serif-light",0));
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(-1, dp(48));
         bar.setMargins(dp(5), 0, dp(5), dp(6));
@@ -350,6 +475,8 @@ public class MainActivity extends Activity {
         root.addView(empty);
         grid = new android.widget.GridView(this);
         grid.setNumColumns(4);
+        grid.setSelector(highlight());
+        grid.setSoundEffectsEnabled(false);
         grid.setVerticalSpacing(dp(8));
         grid.setPadding(0, dp(8), 0, dp(6));
         grid.setStackFromBottom(true);
@@ -360,7 +487,7 @@ public class MainActivity extends Activity {
             }
         };
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener((parent, view, position, id) -> play(adapter.getItem(position)));
+        grid.setOnItemClickListener((parent, view, position, id) -> { feedback(view); play(adapter.getItem(position)); });
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
             settings(adapter.getItem(position));
             return true;
@@ -555,6 +682,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PLAY_GAME && result == RESULT_OK) {
+            show(data != null && data.getBooleanExtra("recent",false) ? 1 : 0);
+            return;
+        }
         if (request != PICK_GAME || result != RESULT_OK || data == null || data.getData() == null) return;
         importGame(data.getData());
     }
@@ -592,6 +723,7 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 progress.dismiss();
                 refresh();
+                if (shown.startsWith("Imported ")) { flash(shown); return; }
                 classicDialog().setMessage(shown).setPositiveButton("OK", null).show();
             });
         }).start();
@@ -615,7 +747,8 @@ public class MainActivity extends Activity {
         i.putExtra("homePath", g.homePath());
         i.putExtra("bundleId", g.bundleId);
         i.putExtra("title", g.title);
-        startActivity(i);
+        i.putExtra("navigation", option("navigation"));
+        startActivityForResult(i, PLAY_GAME);
     }
 
     private void settings(Games.Game g) {

@@ -55,6 +55,8 @@ struct LibraryView: View {
     @State private var router = LaunchRouter.shared
     @State private var path = NavigationPath()
     @State private var running: InstalledApp?
+    @State private var nextBundle: String?
+    @State private var goHome = false
     @State private var detailedRecording = false
     @State private var pickingFile = false
     @State private var query = ""
@@ -106,7 +108,12 @@ struct LibraryView: View {
             Button("OK") { router.message = nil }
         } message: { Text(router.message ?? "") }
         .fullScreenCover(item: $running, onDismiss: gameLeft) { app in
-            RunView(app: app, keepGoing: keepGoing, detailedRecording: detailedRecording)
+            let recent = RecentlyPlayed.apps(recentRaw, from: store.apps).filter { $0.info.runnable && $0.id != app.id }
+            RunView(app: app, keepGoing: keepGoing, detailedRecording: detailedRecording,
+                    recentTitles: recent.map(\.title), leaveFor: { index in
+                        goHome = true
+                        if let index, recent.indices.contains(index) { nextBundle = recent[index].info.bundleIdentifier }
+                    })
                 .alert("Can't open that game", isPresented: Binding(get: { router.message != nil }, set: { if !$0 { router.message = nil } })) {
                     Button("OK") { router.message = nil }
                 } message: { Text(router.message ?? "") }
@@ -142,6 +149,15 @@ struct LibraryView: View {
         detailedRecording = false
         store.savesChanged += 1
         BackupFolder.shared.run()
+        if goHome {
+            goHome = false
+            path = NavigationPath()
+            let bundle = nextBundle
+            nextBundle = nil
+            if let bundle, let game = store.apps.first(where: { $0.info.bundleIdentifier == bundle && $0.info.runnable }) {
+                play(game)
+            }
+        }
     }
 
     /// Once after an update, unless a game is about to open: then it waits for the next start.
@@ -495,7 +511,7 @@ struct LibraryView: View {
                 .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
                     guard abs(value.translation.height) > abs(value.translation.width), !recent.isEmpty else { return }
                     withAnimation(reduceMotion ? nil : .easeInOut) { tray = value.translation.height < 0 }
-                })
+                }, including: recent.isEmpty ? .subviews : .all)
         }
         .alert("Move to folder", isPresented: Binding(get: { filing != nil }, set: { if !$0 { filing = nil } })) {
             TextField("New or existing folder", text: $folderName)

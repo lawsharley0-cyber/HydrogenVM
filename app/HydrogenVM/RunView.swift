@@ -1443,6 +1443,11 @@ private struct SpeedText: View {
 }
 
 struct RunView: View {
+    let recentTitles: [String]
+    let leaveFor: ((Int?) -> Void)?
+    @AppStorage("device.overlayNavigation") private var navEnabled = false
+    @State private var leaving = false
+    @State private var selectingRecent = false
     let app: InstalledApp
     let keepGoing: Bool
     let detailedRecording: Bool
@@ -1477,7 +1482,10 @@ struct RunView: View {
     @AppStorage(ClipRecorder.settingKey) private var savesClips = false
     @Environment(\.dismiss) private var dismiss
 
-    init(app: InstalledApp, keepGoing: Bool, detailedRecording: Bool = false) {
+    init(app: InstalledApp, keepGoing: Bool, detailedRecording: Bool = false,
+         recentTitles: [String] = [], leaveFor: ((Int?) -> Void)? = nil) {
+        self.recentTitles = recentTitles
+        self.leaveFor = leaveFor
         self.detailedRecording = detailedRecording
         self.app = app
         self.keepGoing = keepGoing
@@ -1502,6 +1510,25 @@ struct RunView: View {
         _ = scaleSetting
         _ = defaultScaleSetting
         return PlayerSettings.scaleMode(bundleID: app.info.bundleIdentifier)
+    }
+
+    private var gameNavigation: some View {
+        HStack(spacing: 0) {
+            Button("Back", systemImage: "arrow.uturn.backward", action: model.pressBackButton)
+            Button("Home", systemImage: "house") { leaving = true }
+            Button("Recent games", systemImage: "rectangle.on.rectangle") { selectingRecent = true }
+        }
+        .foregroundStyle(.white).labelStyle(.iconOnly).buttonStyle(HoloPress()).background(.black)
+        .confirmationDialog("Close this game and return Home?", isPresented: $leaving, titleVisibility: .visible) {
+            Button("Save and close") { leaveFor?(nil); model.stop() }
+        }
+        .confirmationDialog(recentTitles.isEmpty ? "No other recent games" : "Save and close before switching to…",
+                            isPresented: $selectingRecent, titleVisibility: .visible) {
+            ForEach(recentTitles.indices, id: \.self) { i in
+                Button(recentTitles[i]) { leaveFor?(i); model.stop() }
+            }
+            Button("Keep playing", role: .cancel) {}
+        }
     }
 
     /// The orientations the phone may take while this game plays. A landscape game
@@ -1664,6 +1691,11 @@ struct RunView: View {
                 }
             }
 
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if navEnabled && app.info.isAndroid && model.inputEnabled && model.keyboard == nil && !choosingSpot && !editingControllerTargets {
+                gameNavigation
+            }
         }
         .overlay(alignment: .top) {
             if let news = model.trophies.first {

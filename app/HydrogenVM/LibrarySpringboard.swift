@@ -139,7 +139,7 @@ struct HomeDock: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
         .padding(.bottom, 5)
-        .background(alignment: .bottom) { GlassShelf().frame(height: verticalSize == .compact ? 36 : 49) }
+        .background(alignment: .bottom) { GlassShelf().allowsHitTesting(false).frame(height: verticalSize == .compact ? 36 : 49) }
         .accessibilityElement(children: .contain)
     }
 

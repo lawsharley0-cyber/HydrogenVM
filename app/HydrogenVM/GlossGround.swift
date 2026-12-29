@@ -91,13 +91,14 @@ private struct LibraryListAppearance: ViewModifier {
     func body(content: Content) -> some View {
         if android {
             content
-                .font(.body)
+                .font(Holo.body)
+                .textFieldStyle(HoloInput())
                 .listStyle(.plain)
                 .toggleStyle(HoloSwitch())
-                .tint(Color(red: 0.2, green: 0.71, blue: 0.9))
+                .tint(Holo.blue)
                 .scrollContentBackground(.hidden)
-                .background(Color(white: 0.08).ignoresSafeArea())
-                .toolbarBackground(Color(white: 0.16), for: .navigationBar, .tabBar)
+                .background(Holo.ground.ignoresSafeArea())
+                .toolbarBackground(Holo.bar, for: .navigationBar, .tabBar)
                 .toolbarBackground(.visible, for: .navigationBar, .tabBar)
                 .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
                 .environment(\.colorScheme, .dark)
@@ -120,9 +121,9 @@ struct GroundHeader<Words: View>: View {
     @Environment(\.androidAppearance) private var android
     var body: some View {
         if android {
-            words.font(.caption.bold()).textCase(.uppercase).foregroundStyle(.cyan)
+            words.font(Holo.section).textCase(.uppercase).foregroundStyle(Holo.blue)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
-                .overlay(alignment: .bottom) { Rectangle().fill(.cyan).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(Holo.blue).frame(height: 2) }
         } else {
             words.font(.old(17, .bold)).textCase(nil).foregroundStyle(Gloss.groundInk)
                 .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
@@ -137,7 +138,7 @@ struct GroundFooter<Words: View>: View {
     @Environment(\.androidAppearance) private var android
     var body: some View {
         if android {
-            words.font(.footnote).foregroundStyle(.secondary).padding(.bottom, 8)
+            words.font(Holo.detail).foregroundStyle(.secondary).padding(.bottom, 8)
         } else {
             words.font(.old(14)).foregroundStyle(Gloss.groundInk)
                 .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
@@ -267,5 +268,45 @@ struct HoloSwitch: ToggleStyle {
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(configuration.isOn ? "On" : "Off")
         .accessibilityAction { configuration.isOn.toggle() }
+    }
+}
+
+enum Holo {
+    static let blue = Color(red: 51/255, green: 181/255, blue: 229/255)
+    static let edge = Color(white: 58/255)
+    static let panel = Color(white: 34/255)
+    static let bar = Color(white: 40/255)
+    static let ground = LinearGradient(colors: [.black, Color(red: 27/255, green: 34/255, blue: 38/255)], startPoint: .top, endPoint: .bottom)
+    static let body = Font.custom("Roboto-Regular", size: 16, relativeTo: .body)
+    static let title = Font.custom("Roboto-Light", size: 21, relativeTo: .title3)
+    static let detail = Font.custom("RobotoCondensed-Regular", size: 14, relativeTo: .footnote)
+    static let section = Font.custom("Roboto-Regular", size: 12, relativeTo: .caption).bold()
+}
+
+struct HoloPanel: View {
+    var body: some View {
+        Holo.panel.overlay(alignment: .top) {
+            Rectangle().fill(Holo.edge).frame(height: 1 / UIScreen.main.scale)
+        }
+    }
+}
+
+struct HoloPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(.rect).background(Holo.blue.opacity(configuration.isPressed ? 0.4 : 0))
+    }
+}
+
+struct HoloInput: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration.textFieldStyle(.plain).padding(.horizontal, 7).frame(minHeight: 44)
+            .overlay(alignment: .bottom) {
+                HStack(spacing: 0) {
+                    Rectangle().frame(width: 1,height: 6)
+                    Rectangle().frame(height: 1).offset(y: 2.5)
+                    Rectangle().frame(width: 1,height: 6)
+                }.foregroundStyle(Holo.blue)
+            }
     }
 }

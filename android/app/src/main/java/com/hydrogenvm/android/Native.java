@@ -28,6 +28,8 @@ final class Native {
     /** phase: 0 began, 1 moved, 3 ended, 4 cancelled. (u, v): position within the picture, 0..1. */
     static native void touch(long session, int phase, float u, float v, int finger);
 
+    static native void back(long session, boolean down);
+
     static native void pause(long session);
 
     static native void resume(long session);

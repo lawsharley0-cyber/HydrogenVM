@@ -49,16 +49,23 @@ struct AndroidHome: View {
                     .accessibilityLabel("Classic iPhone Home")
                 TextField("", text: $query, prompt: Text("Search games").foregroundColor(.white.opacity(0.88)))
                     .textInputAutocapitalization(.never).autocorrectionDisabled().focused($searching)
-                    .submitLabel(.search).font(.system(size: 21, design: .serif))
+                    .submitLabel(.search).font(Holo.title).textFieldStyle(HoloInput())
                     .accessibilityLabel("Search games")
                 Button { if query.isEmpty { searching = true } else { query = "" } } label: {
                     Image(systemName: query.isEmpty ? "magnifyingglass" : "xmark.circle.fill").frame(width: 40, height: 40)
                 }.accessibilityLabel(query.isEmpty ? "Search" : "Clear search")
             }.padding(.horizontal, 3).padding(.vertical, 4)
-                .background(.white.opacity(0.08)).border(.white.opacity(0.95), width: 1.5)
+
                 .shadow(color: .black.opacity(0.35), radius: 2, y: 2)
                 .padding(.horizontal, 12).padding(.top, 18)
-            if drawer || showingRecent || !query.isEmpty {
+            if !normal && query.isEmpty {
+                HoloTabs(titles: ["Apps", "Recent", "System"], active: drawer ? 0 : 1) { index in
+                    desk.tick()
+                    if index == 2 { desk.launcher = true }
+                    else { home(); drawer = index == 0; showingRecent = index == 1 }
+                }
+            }
+            if !query.isEmpty {
                 HStack {
                     Text(!query.isEmpty ? "Results" : drawer ? "All apps" : "Recent games").bold()
                     Spacer()
@@ -69,13 +76,13 @@ struct AndroidHome: View {
                 Button { desk.open(.clock) } label: {
                     TimelineView(.everyMinute) { tick in
                         VStack(alignment: .leading) {
-                            Text(tick.date, style: .time).font(.system(size: 45, weight: .thin)).monospacedDigit()
+                            Text(tick.date, style: .time).font(.custom("Roboto-Light", size: 45, relativeTo: .largeTitle)).monospacedDigit()
                             Text(tick.date, format: .dateTime.weekday(.wide).day().month(.wide)).font(.subheadline)
                         }.shadow(radius: 3).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22)
                     }
                 }.padding(.top, 12)
             }
-            if drawer && query.isEmpty {
+            if drawer && query.isEmpty && vertical != .compact {
                 Button("System applications", systemImage: "square.grid.3x3") { desk.launcher = true }
                     .frame(maxWidth: .infinity, minHeight: 44).background(.black.opacity(0.5))
                     .accessibilityIdentifier("device-apps")
@@ -130,7 +137,7 @@ struct AndroidHome: View {
         .background {
             if normal {
                 if sky == "sky" { HoloSky() } else { WallpaperView(name: sky) }
-            } else { Color(white: 0.07).ignoresSafeArea() }
+            } else { Holo.ground.ignoresSafeArea() }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: normal)
         .onChange(of: query) { page = 0 }
@@ -149,9 +156,10 @@ struct AndroidHome: View {
                                     .overlay(alignment: .topTrailing) {
                                         if !game.info.runnable { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.white, .orange) }
                                     }
-                                Text(game.title).lineLimit(1).font(.system(size: 13)).shadow(radius: 2, y: 1)
+                                Text(game.title).lineLimit(1).font(Holo.detail).shadow(radius: 2, y: 1)
                             }.frame(maxWidth: .infinity).frame(height: height).contentShape(.rect)
                         }
+                        .buttonStyle(HoloPress())
                         .accessibilityHint("Hold for game details")
                         .contextMenu { Button("Game details and tools") { details(game) } }
                         .accessibilityAction(named: "Game details") { details(game) }
@@ -163,7 +171,7 @@ struct AndroidHome: View {
     }
 
     private func shortcut(_ title: String, _ symbol: String, _ color: Color?, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button { desk.tick(); action() } label: {
             VStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: color == nil ? 38 : 27, weight: .medium))
                     .shadow(radius: 1, y: 1).frame(width: 46, height: 46)
@@ -176,6 +184,6 @@ struct AndroidHome: View {
                     }
                 Text(title).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8).shadow(radius: 1, y: 1)
             }.frame(maxWidth: .infinity).contentShape(.rect)
-        }
+        }.accessibilityLabel(title)
     }
 }

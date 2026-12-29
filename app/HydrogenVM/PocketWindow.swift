@@ -29,7 +29,7 @@ struct PocketWindow: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DeskTitle(title: app.title(era), back: { desk.current = nil; desk.sound(.button) })
+            DeskTitle(title: app.title(era), icon: app.art.0, back: { desk.current = nil; desk.sound(.button) })
             ScrollView {
                 VStack(spacing: 14) {
                     panel
@@ -47,9 +47,9 @@ struct PocketWindow: View {
                 }.labelStyle(.iconOnly).buttonStyle(NavKey()).background(.black)
             }
         }
-        .font(era.type).buttonStyle(PocketButton(era: era)).textFieldStyle(.roundedBorder)
+        .font(era.type).buttonStyle(PocketButton(era: era)).modifier(DeviceFields(era: era))
         .tint(era.accent)
-        .background { if era.isHolo { Color(white: 0.085) } else { GroundView() } }
+        .background { if era.isHolo { Holo.ground } else { GroundView() } }
         .environment(\.colorScheme, era.isHolo ? .dark : .light)
         .onChange(of: problem) { _, value in if !value.isEmpty { desk.sound(.alert) } }
     }
@@ -125,6 +125,7 @@ struct PocketWindow: View {
             TextField("Number", text: $digits).keyboardType(.phonePad)
             Button("Save in Hydrogen") {
                 save(people + [PocketContact(name: name, digits: digits)])
+                desk.notify("Contact saved")
                 name = ""; digits = ""
             }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || PocketLink.phone(digits, message: false) == nil)
             ForEach(people) { person in
@@ -225,23 +226,25 @@ struct PocketWindow: View {
             }
             AudioLevels(era: era)
         }.fileImporter(isPresented: $selectMusic, allowedContentTypes: [.audio]) { result in
-            do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 96 << 20 else {
-                    problem = "Choose a track under 96 MB."
-                    return
-                }
-                let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
-                let player = try AVAudioPlayer(data: data)
-                guard player.prepareToPlay() else { throw CocoaError(.fileReadCorruptFile) }
-                desk.player?.stop()
-                desk.player = player
-                desk.track = url.lastPathComponent
-                problem = ""
-                player.play()
-            } catch { problem = error.localizedDescription }
+            Task { @MainActor in
+                do {
+                    let url = try result.get()
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 96 << 20 else {
+                        problem = "Choose a track under 96 MB."
+                        return
+                    }
+                    let data = try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
+                    let player = try AVAudioPlayer(data: data)
+                    guard player.prepareToPlay() else { throw CocoaError(.fileReadCorruptFile) }
+                    desk.player?.stop()
+                    desk.player = player
+                    desk.track = url.lastPathComponent
+                    problem = ""
+                    player.play()
+                } catch { problem = error.localizedDescription }
+            }
         }
     }
 
@@ -333,7 +336,8 @@ private struct PocketButton: ButtonStyle {
             .foregroundStyle(.white)
             .background {
                 if era.isHolo {
-                    shape.fill(pressed || accent ? era.accent : Color(white: 0.24))
+                    shape.fill(accent ? era.accent : Holo.bar)
+                        .overlay { shape.fill(Holo.blue.opacity(pressed ? 0.4 : 0)) }
                 } else {
                     shape.fill(accent ? Color.orange : era.accent)
                         .overlay { shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0.48), location: 0), .init(color: .white.opacity(0.16), location: 0.49), .init(color: .black.opacity(0.15), location: 0.5), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)) }

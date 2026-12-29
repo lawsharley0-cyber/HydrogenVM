@@ -10,6 +10,8 @@ enum LibrarySettings {
 /// Everything that holds for all games, in one place. What belongs to one game is on its page.
 struct SettingsView: View {
     @Environment(\.androidAppearance) private var android
+    @State private var showSounds = false
+    @State private var showAdvanced = false
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
     @AppStorage("library.filter") private var filter = LibraryFilter.all
     @AppStorage("library.forceClassic") private var forceClassic = false
@@ -39,10 +41,28 @@ struct SettingsView: View {
                     ImprovementPackSettingsSection()
                     moreSection
                 }
-                .listRowBackground(android ? Color(white: 0.12) : Gloss.card)
+                .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
             }
             .glossList()
-            .navigationTitle("Settings")
+            .navigationTitle(android ? "" : "Settings")
+            .navigationDestination(isPresented: $showSounds) { DevicePreferences() }
+            .navigationDestination(isPresented: $showAdvanced) { AdvancedSettingsView() }
+            .toolbar {
+                if android {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Label("Settings", systemImage: "gearshape.fill").labelStyle(.titleAndIcon)
+                            .font(Holo.title).foregroundStyle(.white)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("Sounds & Home") { showSounds = true }
+                            Button("Advanced") { showAdvanced = true }
+                        } label: { Text("⋮").font(.title).frame(width: 44, height: 44) }
+                        .accessibilityLabel("More settings")
+                    }
+                }
+            }
+            .overlay(alignment: .top) { if android { Rectangle().fill(Holo.blue).frame(height: 2).allowsHitTesting(false) } }
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -104,7 +124,7 @@ struct SettingsView: View {
         GlossSection {
             NavigationLink("What's new") { WhatsNewView() }
             NavigationLink("Problem reports") {
-                Form { ProblemReportSettings().listRowBackground(android ? Color(white: 0.12) : Gloss.card) }
+                Form { ProblemReportSettings().listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } }) }
                     .glossList()
                     .navigationTitle("Problem reports")
                     .navigationBarTitleDisplayMode(.inline)
@@ -134,7 +154,7 @@ private struct AdvancedSettingsView: View {
 
     var body: some View {
         Form {
-            Group { sections }.listRowBackground(android ? Color(white: 0.12) : Gloss.card)
+            Group { sections }.listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
         }
         .glossList()
         .navigationTitle("Advanced")
@@ -170,12 +190,12 @@ private struct ThanksView: View {
                 Text("\u{201C}Sharper 2D\u{201D} enlarges the picture with AMD's method, written anew for this app.").font(.old(15)).foregroundStyle(Gloss.ink)
                 Text(Self.mit).font(.old(12)).foregroundStyle(Gloss.inkSoft).textSelection(.enabled)
             }
-            .listRowBackground(android ? Color(white: 0.12) : Gloss.card)
+            .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
             GlossSection("Pictures, letters and sounds") {
                 Text("stb_image, stb_truetype and stb_vorbis by Sean Barrett and others, dr_wav by David Reid, and minimp3 by lieff. All three gave their work to the public domain.").font(.old(15))
                     .foregroundStyle(Gloss.ink)
             }
-            .listRowBackground(android ? Color(white: 0.12) : Gloss.card)
+            .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
         }
         .glossList()
         .navigationTitle("Thanks to")
