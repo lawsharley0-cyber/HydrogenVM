@@ -56,8 +56,6 @@ struct LibraryView: View {
     @State private var showingWhatsNew = false
     @State private var dates = SaveDates()
     @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.linen.rawValue
-    /// Which page of the Home screen shows.
-    @State private var homePage = 0
 
     // One property per part: a single long body is too much for the Swift type checker.
     var body: some View {
@@ -79,6 +77,7 @@ struct LibraryView: View {
                     }
                 }
         }
+        .statusStrip()
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: LibraryStore.importContentTypes,
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { urls.forEach { store.importIPA(at: $0) } }
@@ -227,8 +226,8 @@ struct LibraryView: View {
         }
     }
 
-    private func row(_ app: InstalledApp, tile: Bool, icon: CGFloat = 60) -> some View {
-        LibraryAppRow(app: app, tile: tile, icon: icon, isNew: dates.isNew(app) && !recentRaw.split(separator: "\n").contains { $0 == app.info.bundleIdentifier }, saved: SaveCatalog.savedText(dates.last[app.id])) {
+    private func row(_ app: InstalledApp, tile: Bool) -> some View {
+        LibraryAppRow(app: app, tile: tile, isNew: dates.isNew(app) && !recentRaw.split(separator: "\n").contains { $0 == app.info.bundleIdentifier }, saved: SaveCatalog.savedText(dates.last[app.id])) {
             play(app)
         } open: {
             path.append(LibraryRoute.game(app))
@@ -289,25 +288,23 @@ struct LibraryView: View {
         .overlay { noMatch }
     }
 
-    /// The library as an iPhone OS 6 Home screen: pages of icons, and the recently played shelf under them. What the search
-    /// finds is one page that goes down.
+    /// The library as an iPhone OS 6 Home screen: icons in rows, then the recently played shelf.
     private var iconGrid: some View {
-        let games = shownApps, hasLegend = games.contains { !$0.info.runnable }
-        return VStack(spacing: 0) {
-            if !store.importItems.isEmpty { importBanner.padding(.top, 10) }
-            if hasBothKinds && query.isEmpty { filterPicker.padding(.horizontal, 12).padding(.top, 10) }
-            if query.isEmpty {
-                HomeScreenPages(games: games, page: $homePage, hasLegend: hasLegend) { app, icon in row(app, tile: true, icon: icon) }
-                    .padding(.top, 8)
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: HomePages.columns), spacing: 20) {
-                        ForEach(games) { app in row(app, tile: true) }
+        ScrollView {
+            VStack(spacing: 0) {
+                importBanner.padding(.top, 10)
+                filterPicker
+                    .padding(.horizontal, 12)
+                    .padding(.top, 12)
+                if !shownApps.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 20) {
+                        ForEach(shownApps) { app in row(app, tile: true) }
                     }
-                    .padding(.horizontal, 6).padding(.top, 20)
-                    if hasLegend { LibraryLegend().padding(.top, 18) }
+                    .padding(.horizontal, 10).padding(.top, 20)
+                    if shownApps.contains(where: { !$0.info.runnable }) { LibraryLegend().padding(.top, 18) }
                 }
             }
+            .padding(.bottom, 16)
         }
         .background { WallpaperView(name: wallpaper).ignoresSafeArea() }
         .overlay { noMatch.environment(\.colorScheme, .dark) }
@@ -443,7 +440,6 @@ private struct LibraryAppRow: View {
     let app: InstalledApp
     /// Drawn as a Home-screen icon (the icon layout) instead of a list row.
     let tile: Bool
-    let icon: CGFloat
     let isNew: Bool
     /// "Saved 2 minutes ago"
     let saved: String?
@@ -458,7 +454,7 @@ private struct LibraryAppRow: View {
     var body: some View {
         Button(action: open) {
             if tile {
-                LibraryTile(app: app, iconSize: icon, isNew: isNew)
+                LibraryTile(app: app, isNew: isNew)
             } else {
                 AppRow(app: app, play: app.info.runnable ? play : nil, saved: saved)
             }

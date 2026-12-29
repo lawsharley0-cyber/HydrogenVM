@@ -41,7 +41,6 @@ struct HydrogenVMApp: App {
                 Tab(value: Page.settings) { SettingsView() } label: { tab("Settings", "gearshape.fill", .settings) }
             }
             .glossBars()
-            .overlay { OldStatusBar() }
             .task {
                 Enhancement.start()
                 recoveredCrash = CrashReport.recover()

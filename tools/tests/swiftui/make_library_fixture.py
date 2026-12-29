@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Made-up games with saves for LibraryUITests, written as the app stores imported games.
 
-usage: make_library_fixture.py <the app's Documents folder> [--more]
-
---more adds 19 plain games to those that are there, so that the Home screen has a second page.
+usage: make_library_fixture.py <the app's Documents folder>
 
 The games hold no code: the library only reads their names, icons and headers. "Sky Racer" looks like
 an armv7 iPhone game, "Block Quest" like one that is 64-bit only, so both states show up."""
@@ -152,13 +150,7 @@ def main(documents):
     (kept.parents[1] / "play-diary.json.unreadable").write_text("not a diary")
 
 
-def more(documents):
-    for number in range(1, 20):
-        color = (number * 47 % 200 + 40, number * 83 % 200 + 40, number * 29 % 200 + 40)
-        game(Path(documents) / "Apps", f"test.hydrogenvm.more{number}", f"Game {number:02}", False, lambda x, y: color)
-
-
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ["--more"]):
+    if len(sys.argv) != 2:
         sys.exit(__doc__)
-    (more if sys.argv[2:] else main)(sys.argv[1])
+    main(sys.argv[1])
