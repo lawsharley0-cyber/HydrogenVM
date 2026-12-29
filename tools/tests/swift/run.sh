@@ -32,6 +32,7 @@ sources() {   # what each test needs beside itself
     workshop) echo WorkshopTests Workshop Recording GameMuseum SpriteSheet ModPackage ModStore SaveSnapshotStore ZipWriter $RULES ;;
     settings) echo PlaySettingsTests PlaySettings ;;
     player) echo PlayerTests PlayerGeometry PlayerActivity PlayerOverlay PlayerTools ScreenNumber PhotoFrame OutgoingFile HomeScreenLink ;;
+    pages) echo HomePagesTests HomePages ;;
     diary) echo DiaryTests PlayDiary ;;
     numbers) echo NumberTests ScreenNumber ;;
     values) echo ValueTests ValueFile SaveCompression ;;
@@ -47,7 +48,7 @@ sources() {   # what each test needs beside itself
   esac
 }
 
-all="saves files mods settings player numbers values rules playrules diary recent batch museum workshop surfaces enhance"
+all="saves files mods settings player numbers values rules playrules pages diary recent batch museum workshop surfaces enhance"
 [ "$(uname)" = Darwin ] && all="$all editor"   # the editors use Apple's SQLite module
 names=${*:-$all}
 build() {

@@ -711,6 +711,34 @@ final class LibraryUITests: XCTestCase {
     }
 
     /// The workflow runs this one by itself, after it has switched the simulator to dark.
+    /// With 19 more games (`make_library_fixture.py --more`), so Sky Racer is the last one and stands on the second page.
+    func testHomeScreenPages() {
+        let first = button("Block Quest"), last = button("Sky Racer"), dots = app.descendants(matching: .any)["library-pages"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        XCTAssertTrue(dots.waitForExistence(timeout: 5))
+        XCTAssertEqual(dots.value as? String, "1 of 2")
+        XCTAssertFalse(last.exists && last.isHittable, "20 games are on a page.")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Game '")).allElementsBoundByIndex
+            .filter { abs($0.frame.midY - first.frame.midY) < 5 }
+        XCTAssertLessThanOrEqual(row.count, 3, "Four are in a row.")
+        XCTAssertTrue(button("Game 16").isHittable, "Five rows fit.")
+        XCTAssertTrue(clockIsWhite(), "The bar at the top is there.")
+        shot("Home screen, page 1")
+        app.swipeLeft()
+        XCTAssertTrue(last.waitForExistence(timeout: 5) && last.isHittable)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'library-pages' AND value == '2 of 2'")).firstMatch.waitForExistence(timeout: 5))
+        shot("Home screen, page 2")
+        openGame("Sky Racer")
+        back()
+        XCTAssertTrue(last.waitForExistence(timeout: 5) && last.isHittable, "It is the same page as before.")
+        dots.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5), "A tap beside the dots turns the page too.")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        shot("Home screen on its side")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     func testDarkAppearance() {
         openGame("Sky Racer")
         XCTAssertLessThan(brightness(), 0.5, "The app follows the phone's dark appearance.")

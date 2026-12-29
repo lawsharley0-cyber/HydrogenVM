@@ -1,7 +1,8 @@
 # Handoff: home screen pages, the bar at the top, improvement packs
 
 Written 2026-12-28 for whoever takes over next, with or without the chat it came from. The owner asked for all three on that
-day. **None of the three is started.** Read `CLAUDE.md` and `AGENTS.md` first (roles, limits, gates); how to merge is in
+day. **State on 2026-12-29:** #637 is merged; 1 and 2 are written and have to pass GitHub's checks (see the newest pull
+request from `claude/gifted-cray-1zj9v2`); 3 isn't started. Read `CLAUDE.md` and `AGENTS.md` first (roles, limits, gates); how to merge is in
 [MERGING.md](MERGING.md), how to build the app in [HEAD_ENGINEER_HANDOFF.md](HEAD_ENGINEER_HANDOFF.md) §4.
 
 What the owner said:
@@ -12,6 +13,8 @@ What the owner said:
 And "Sure" to finishing improvement packs, so that a pack can be opened in the app.
 
 ## 0. First: finish #637
+
+**Merged on 2026-12-29.** What is left: the link to the app for the owner, and their answer about Clash Royale (steps 3 and 4).
 
 Pull request #637 (branch `claude/gifted-cray-1zj9v2`) holds two fixes and this document:
 
@@ -47,7 +50,11 @@ sideways for the next page, with dots under the icons.
 | Colours, fonts, buttons, bars | `GlossTheme.swift`, `GlossBars.swift` |
 | Icons or list | `LibrarySettings.layoutKey`; the list stays as it is |
 
-**Suggested way:**
+**Written:** `HomePages.swift` (the sums, with `tools/tests/swift/HomePagesTests.swift`), `HomeScreenPages.swift` (pages and
+dots), and `testHomeScreenPages`, which runs by itself after the others with 19 more games. Not looked at yet: a phone as
+small as the iPhone SE.
+
+**The way it was planned:**
 
 1. Put the sums into a small file without SwiftUI (`HomePages.swift`): games in, pages of 20 out, and which page is valid
    after a game was deleted. Test it in `tools/tests/swift/` (0, 1, 20, 21 and 40 games).
@@ -83,7 +90,11 @@ from a game; and pictures of a small phone, a large phone, landscape, light and 
 **Now:** the phone's own status bar shows, in white, over a darker strip: `statusStrip()` and `preferredStatusBarStyle` in
 `GlossBars.swift`. `LibraryView` and `SettingsView` use it.
 
-**Suggested way:** a `StatusBar6` view of our own, in place of `statusStrip()`, with the system's bar hidden
+**Written:** `OldStatusBar.swift`, once over the whole app in `HydrogenVMApp.swift`. A phone without a notch keeps its own bar,
+since the room at the top goes when that one is hidden. To be tried on a phone: Airplane Mode, a charger, a sheet, and the way
+into a game and back.
+
+**The way it was planned:** a `StatusBar6` view of our own, in place of `statusStrip()`, with the system's bar hidden
 (`.statusBarHidden()`) on the pages that show ours.
 
 | Item | Where from | Limit |
