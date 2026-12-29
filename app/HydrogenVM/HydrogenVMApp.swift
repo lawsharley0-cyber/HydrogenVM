@@ -30,7 +30,7 @@ struct HydrogenVMApp: App {
     private enum Page { case library, settings }
     @State private var packs = PackImport()
     @State private var page = Page.library
-    @AppStorage("library.filter") private var filter = LibraryFilter.all
+    @AppStorage("library.filter") private var filter = LibraryFilter.iphone
     @AppStorage("library.forceClassic") private var forceClassic = false
     private var androidHome: Bool {
         filter.usesAndroidHome(layout: layout, games: LibraryStore.shared.apps, forceClassic: forceClassic)

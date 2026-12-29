@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
             image.setBackground(tile);
             image.setPadding(dp(6), dp(6), dp(6), dp(6));
         }
+        style.remember(name, image);
         item.addView(image, new LinearLayout.LayoutParams(dp(46), dp(46)));
         TextView text = caption(name);
         text.setPadding(0, dp(6), 0, 0);
@@ -107,8 +108,9 @@ public class MainActivity extends Activity {
     private android.widget.TextClock widget;
     private android.graphics.drawable.GradientDrawable sky;
     private AlertDialog lockDialog;
+    private HomeStyle style;
 
-    private boolean option(String key) {
+    boolean option(String key) {
         return getPreferences(MODE_PRIVATE).getBoolean(key, !key.equals("navigation") && !key.equals("vibrate"));
     }
 
@@ -121,10 +123,7 @@ public class MainActivity extends Activity {
     private final Runnable hideToast = () -> { if (toast != null) toast.setVisibility(View.GONE); };
 
     private void feedback(View v) {
-        if (option("click")) {
-            android.media.AudioManager audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-            if (audio != null) audio.playSoundEffect(android.media.AudioManager.FX_KEY_CLICK);
-        }
+        style.play(HomeStyle.TOUCH);
         if (option("vibrate")) v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
     }
 
@@ -135,7 +134,7 @@ public class MainActivity extends Activity {
         return bg;
     }
 
-    private void flash(String text) {
+    void flash(String text) {
         if (toast == null) {
             toast = caption("");
             toast.setPadding(dp(20),dp(10),dp(20),dp(10));
@@ -224,7 +223,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void appearance() {
+    void appearance() {
         boolean home = mode == 0 && search.length() == 0;
         boolean tall = getResources().getConfiguration().screenHeightDp >= 520;
         titleBar.setVisibility(home || !tall ? View.GONE : View.VISIBLE);
@@ -243,7 +242,7 @@ public class MainActivity extends Activity {
         favorites.setVisibility(home && tall && option("favorites") ? View.VISIBLE : View.GONE);
         sky.setColors(option("blue") ? new int[]{0xff24acdc, 0xff068bbe, 0xff03548a, 0xff042148}
                 : new int[]{0xff222433, 0xff434d61, 0xff1b2639, 0xff101318});
-        if (home) homeRoot.setBackground(sky);
+        if (home) homeRoot.setBackground(style.background(sky));
         else homeRoot.setBackground(dark);
     }
 
@@ -276,13 +275,17 @@ public class MainActivity extends Activity {
     private void homeSettings() {
         String[] options = {"Clock widget", "Communication shortcuts", "Ice blue wallpaper", "Home transitions", "Sound feedback", "Haptic feedback", "Game navigation bar"};
         String[] keys = {"clock", "favorites", "blue", "motion", "click", "vibrate", "navigation"};
+        if (style.hasWallpaper()) {
+            options[2] = "Use custom wallpaper";
+            keys[2] = "customWallpaper";
+        }
         boolean[] enabled = new boolean[keys.length];
         for (int i = 0; i < keys.length; i++) enabled[i] = option(keys[i]);
         classicDialog().setTitle("Home settings")
             .setMultiChoiceItems(options, enabled, (d,i,on) -> {
                 getPreferences(MODE_PRIVATE).edit().putBoolean(keys[i],on).apply();
                 appearance();
-            }).setNeutralButton("Help", (d,w) -> help())
+            }).setNeutralButton("Personalize", (d,w) -> style.customize())
             .setNegativeButton("Game settings", (d,w) -> chooseSettings())
             .setPositiveButton("Done", null).show();
     }
@@ -321,6 +324,8 @@ public class MainActivity extends Activity {
             }
             return true;
         });
+        style.play(HomeStyle.LOCK);
+        lockDialog.setOnDismissListener(d -> style.play(HomeStyle.UNLOCK));
         lockDialog.show();
         lockDialog.getWindow().setLayout(-1,-1);
     }
@@ -391,7 +396,7 @@ public class MainActivity extends Activity {
         classicDialog().setTitle("Game settings").setItems(titles, (d,i) -> settings(choices.get(i))).show();
     }
 
-    private void help() {
+    void help() {
         classicDialog().setTitle("HydrogenVM")
             .setMessage("Import a game you own. Tap to play or hold for settings. Swipe between pages. Apps shows the full library in alphabetical order.")
             .setPositiveButton("Done", null).setNeutralButton("Share last log", (d,w) -> shareLastLog()).show();
@@ -408,6 +413,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        style = new HomeStyle(this);
         installCrashCatcher(getApplicationContext());
         if (getActionBar() != null) getActionBar().hide();
         LinearLayout root = new LinearLayout(this);
@@ -532,6 +538,7 @@ public class MainActivity extends Activity {
             public void afterTextChanged(android.text.Editable s) { page = 0; populate(); }
         });
         setContentView(root);
+        style.load();
         refresh();
         reportLastCrash();
         testHooks(getIntent());
@@ -672,6 +679,12 @@ public class MainActivity extends Activity {
         makeMissingIcons(games);
     }
 
+    @Override protected void onDestroy() {
+        main.removeCallbacks(hideToast);
+        style.close();
+        super.onDestroy();
+    }
+
     private void pickGame() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -686,6 +699,7 @@ public class MainActivity extends Activity {
             show(data != null && data.getBooleanExtra("recent",false) ? 1 : 0);
             return;
         }
+        if (result == RESULT_OK && data != null && data.getData() != null && style.importChoice(request, data.getData())) return;
         if (request != PICK_GAME || result != RESULT_OK || data == null || data.getData() == null) return;
         importGame(data.getData());
     }
@@ -723,7 +737,7 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 progress.dismiss();
                 refresh();
-                if (shown.startsWith("Imported ")) { flash(shown); return; }
+                if (shown.startsWith("Imported ")) { style.play(HomeStyle.IMPORT); flash(shown); return; }
                 classicDialog().setMessage(shown).setPositiveButton("OK", null).show();
             });
         }).start();

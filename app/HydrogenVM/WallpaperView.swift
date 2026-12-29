@@ -10,6 +10,11 @@ final class WallpaperStore {
     static let shared = WallpaperStore()
     /// The setting's value for the player's own photo.
     nonisolated static let photo = "photo"
+    nonisolated static let holoPhoto = "holo-photo"
+    nonisolated static func isPhoto(_ name: String) -> Bool { name == photo || name == holoPhoto }
+    nonisolated static func file(_ name: String) -> URL {
+        name == holoPhoto ? photoFile.deletingLastPathComponent().appending(path: "HoloWallpaper.jpg") : photoFile
+    }
     nonisolated private static let photoFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "HydrogenVM/Wallpaper.jpg")
     /// Enough for the largest iPhone.
     nonisolated private static let longest = 2800
@@ -22,7 +27,7 @@ final class WallpaperStore {
     func load(_ name: String) async {
         guard pictures[name] == nil else { return }
         let made: UIImage? = await Task.detached(priority: .userInitiated) {
-            if name == Self.photo { return UIImage(contentsOfFile: Self.photoFile.path(percentEncoded: false))?.preparingForDisplay() }
+            if Self.isPhoto(name) { return UIImage(contentsOfFile: Self.file(name).path(percentEncoded: false))?.preparingForDisplay() }
             guard let wallpaper = Wallpaper(rawValue: name), wallpaper.surface == nil else { return nil }
             return SurfaceImage.picture(wallpaper.picture(width: 780, height: 1688), scale: 2)
         }.value
@@ -30,19 +35,21 @@ final class WallpaperStore {
     }
 
     /// Keeps a copy, no larger than a screen, without the place and the camera that a photo names.
-    func use(_ photo: Data) async -> Bool {
+    func use(_ photo: Data, holo: Bool = false) async -> Bool {
+        let name = holo ? Self.holoPhoto : Self.photo
+        let target = Self.file(name)
         let isKept = await Task.detached(priority: .userInitiated) { () -> Bool in
             let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                            kCGImageSourceThumbnailMaxPixelSize: Self.longest] as [CFString: Any] as CFDictionary
             guard let source = CGImageSourceCreateWithData(photo as CFData, nil), let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options),
                   let jpeg = UIImage(cgImage: small).jpegData(compressionQuality: 0.9) else { return false }
             do {
-                try FileManager.default.createDirectory(at: Self.photoFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try jpeg.write(to: Self.photoFile, options: .atomic)
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try jpeg.write(to: target, options: .atomic)
                 return true
             } catch { return false }
         }.value
-        if isKept { pictures[Self.photo] = nil; await load(Self.photo) }
+        if isKept { pictures[name] = nil; await load(name) }
         return isKept
     }
 }
@@ -58,7 +65,7 @@ struct WallpaperView: View {
             .overlay {
                 if let picture = store.picture(name) {
                     Image(uiImage: picture).resizable().scaledToFill()
-                } else if name != WallpaperStore.photo, let surface = (Wallpaper(rawValue: name) ?? .linen).surface {
+                } else if !WallpaperStore.isPhoto(name), let surface = (Wallpaper(rawValue: name) ?? .linen).surface {
                     Image(uiImage: SurfaceImage.tile(surface)).resizable(resizingMode: .tile)
                 }
             }
@@ -70,38 +77,48 @@ struct WallpaperView: View {
 
 /// Settings, Wallpaper: each of them as a small phone.
 struct WallpaperPage: View {
-    @AppStorage(Wallpaper.key) private var name = Wallpaper.ocean.rawValue
+    @AppStorage private var name: String
+    private let holo: Bool
+    private var photoName: String { holo ? WallpaperStore.holoPhoto : WallpaperStore.photo }
+    init(holo: Bool = false) {
+        self.holo = holo
+        _name = AppStorage(wrappedValue: holo ? "sky" : Wallpaper.ocean.rawValue, holo ? "device.wallpaper.holo" : Wallpaper.key)
+    }
     @State private var picked: PhotosPickerItem?
     @State private var isBusy = false
     @State private var hasFailed = false
     private var store: WallpaperStore { .shared }
 
-    static func title(_ name: String) -> String { name == WallpaperStore.photo ? "Your photo" : (Wallpaper(rawValue: name) ?? .linen).title }
+    static func title(_ name: String) -> String { WallpaperStore.isPhoto(name) ? "Your photo" : name == "sky" ? "Ice blue" : (Wallpaper(rawValue: name) ?? .linen).title }
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 14)], spacing: 18) {
+                if holo { choice("sky") }
                 ForEach(Wallpaper.allCases) { one in choice(one.rawValue) }
-                if store.picture(WallpaperStore.photo) != nil { choice(WallpaperStore.photo) }
+                if store.picture(photoName) != nil { choice(photoName) }
             }
             .padding(.horizontal, 18).padding(.top, 20)
             let words = isBusy ? "One moment…" : "Choose a photo"   // the picker's label is made off the main thread
-            PhotosPicker(selection: $picked, matching: .images) { Label(words, systemImage: "photo") }
-            .buttonStyle(GlossButtonStyle(kind: .blue)).disabled(isBusy)
+            Group {
+                let picker = PhotosPicker(selection: $picked, matching: .images) { Label(words, systemImage: "photo") }
+                if holo { picker.buttonStyle(HoloPress()).foregroundStyle(.white).background(Holo.bar) }
+                else { picker.buttonStyle(GlossButtonStyle(kind: .blue)) }
+            }.disabled(isBusy)
             .padding(.horizontal, 16).padding(.top, 24)
             .accessibilityIdentifier("wallpaper-choose")
             GlossFootnote("The app draws these wallpapers itself. A photo of yours is copied into the app, and it stays on this iPhone.").padding(.bottom, 24)
         }
-        .background { GroundView() }
+        .background { if holo { Holo.ground } else { GroundView() } }
         .navigationTitle("Wallpaper")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await store.load(WallpaperStore.photo) }
+        .task { await store.load(photoName) }
         .onChange(of: picked) { _, item in
             guard let item else { return }
             Task {
                 isBusy = true
                 let data = try? await item.loadTransferable(type: Data.self)
-                if let data, await store.use(data) { name = WallpaperStore.photo } else { hasFailed = true }
+                if let data, await store.use(data, holo: holo) { name = photoName } else { hasFailed = true }
                 (isBusy, picked) = (false, nil)
             }
         }
@@ -114,7 +131,7 @@ struct WallpaperPage: View {
         let isChosen = one == name
         return Button { name = one } label: {
             VStack(spacing: 8) {
-                WallpaperView(name: one)
+                Group { if one == "sky" { HoloSky() } else { WallpaperView(name: one) } }
                     .frame(height: 150)
                     .clipShape(.rect(cornerRadius: 8, style: .continuous))
                     .overlay {
@@ -128,7 +145,7 @@ struct WallpaperPage: View {
                         }
                     }
                     .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                Text(Self.title(one)).font(.old(14, .bold)).foregroundStyle(Gloss.groundInk)
+                Text(Self.title(one)).font(holo ? Holo.detail : .old(14, .bold)).foregroundStyle(holo ? Color.white : Gloss.groundInk)
                     .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
             }
             .contentShape(.rect)

@@ -1,13 +1,13 @@
 import Foundation
 
-enum DeviceEra: String, CaseIterable {
+enum DeviceEra: String, CaseIterable, Sendable {
     case classic, holo
     var isHolo: Bool { self == .holo }
     var soundKey: String { "device.audio." + rawValue }
     var wallpaperKey: String { "device.wallpaper." + rawValue }
 }
 
-enum DeviceCue: String, CaseIterable, Identifiable {
+enum DeviceCue: String, CaseIterable, Identifiable, Sendable {
     case lock, unlock, typing, notification, ringtone, message, charging, alert, button, shutter, startup
     var id: String { rawValue }
     var label: String {
@@ -114,5 +114,35 @@ enum PocketLink {
         let digits = number.filter { $0.isASCII && $0.isNumber }
         guard !digits.isEmpty, digits.count <= 15 else { return nil }
         return URL(string: (message ? "sms:" : "tel:") + (number.hasPrefix("+") ? "+" : "") + digits)
+    }
+}
+
+/// All destinations come from app IDs and cue IDs, never from imported filenames.
+struct ThemeFiles: Sendable {
+    let root: URL
+    let era: DeviceEra
+
+    func location(for key: String) -> URL {
+        precondition(!key.isEmpty && key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" })
+        return root.appendingPathComponent(era.rawValue, isDirectory: true).appendingPathComponent(key)
+    }
+
+    func put(_ data: Data, for key: String) throws {
+        let url = location(for: key)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+    }
+
+    func reset(_ key: String) throws {
+        let url = location(for: key)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
+    static func read(_ url: URL, limit: Int) throws -> Data {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let data = try file.read(upToCount: limit + 1) ?? Data()
+        guard !data.isEmpty, data.count <= limit else { throw CocoaError(.fileReadCorruptFile) }
+        return data
     }
 }

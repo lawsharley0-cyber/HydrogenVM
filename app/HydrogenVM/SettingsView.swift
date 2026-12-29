@@ -13,11 +13,12 @@ struct SettingsView: View {
     @State private var showSounds = false
     @State private var showAdvanced = false
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
-    @AppStorage("library.filter") private var filter = LibraryFilter.all
+    @AppStorage("library.filter") private var filter = LibraryFilter.iphone
     @AppStorage("library.forceClassic") private var forceClassic = false
     private var selectedLayout: Binding<String> {
         Binding(get: { android ? "android" : layout }, set: { choice in
-            if choice == "icons" { filter = .all; forceClassic = true }
+            if choice == "icons" { filter = .iphone; forceClassic = true }
+            if choice == "android" { filter = .android }
             layout = choice
         })
     }

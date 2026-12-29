@@ -21,7 +21,7 @@ enum LibraryRoute: Hashable {
 
 /// Which games the library shows. Offered only when both kinds are installed.
 enum LibraryFilter: String, CaseIterable, Identifiable {
-    case all = "All", iphone = "iPhone", android = "Android"
+    case iphone = "iPhone", android = "Android"
     var id: String { rawValue }
 
     func usesAndroidHome(layout: String, games: [InstalledApp], forceClassic: Bool) -> Bool {
@@ -32,7 +32,6 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
 
     func includes(_ app: InstalledApp) -> Bool {
         switch self {
-        case .all: true
         case .iphone: !app.info.isAndroid
         case .android: app.info.isAndroid
         }
@@ -60,7 +59,7 @@ struct LibraryView: View {
     @State private var detailedRecording = false
     @State private var pickingFile = false
     @State private var query = ""
-    @AppStorage("library.filter") private var filter = LibraryFilter.all
+    @AppStorage("library.filter") private var filter = LibraryFilter.iphone
     @AppStorage(LibrarySettings.keepGoingKey) private var keepGoing = false
     /// "icons": the Home-screen grid (default); "list": one row per game.
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
@@ -108,7 +107,7 @@ struct LibraryView: View {
             Button("OK") { router.message = nil }
         } message: { Text(router.message ?? "") }
         .fullScreenCover(item: $running, onDismiss: gameLeft) { app in
-            let recent = RecentlyPlayed.apps(recentRaw, from: store.apps).filter { $0.info.runnable && $0.id != app.id }
+            let recent = RecentlyPlayed.apps(recentRaw, from: platformApps).filter { $0.info.runnable && $0.id != app.id }
             RunView(app: app, keepGoing: keepGoing, detailedRecording: detailedRecording,
                     recentTitles: recent.map(\.title), leaveFor: { index in
                         goHome = true
@@ -121,14 +120,17 @@ struct LibraryView: View {
         .onChange(of: router.pending) { _, _ in openPendingLink() }
         .onChange(of: layout) {
             query = ""; folder = nil; homePage = 0; arranging = false; tray = false
-            if layout == "icons" { forceClassic = true; filter = .all }
-            if layout == "android" { filter = .all }
+            if layout == "icons" { forceClassic = true; filter = .iphone }
+            if layout == "android" { filter = .android }
         }
         .onChange(of: running) { _, app in
             if let app { recentRaw = RecentlyPlayed.noted(app.info.bundleIdentifier, in: recentRaw) }
         }
         .sheet(isPresented: $showingWhatsNew, onDismiss: openPendingLink) { WhatsNewSheet() }
         .task {
+            if UserDefaults.standard.string(forKey: "library.filter") == "All" {
+                filter = androidStyle ? .android : .iphone
+            }
             openPendingLink()
             await offerWhatsNew()
         }
@@ -181,13 +183,13 @@ struct LibraryView: View {
                 if androidStyle {
                     VStack(spacing: 0) {
                         importBanner
-                        AndroidHome(games: ordered, library: store.apps,
-                                    recent: RecentlyPlayed.apps(recentRaw, from: store.apps),
+                        AndroidHome(games: ordered, library: platformApps, mixed: hasBothKinds,
+                                    recent: RecentlyPlayed.apps(recentRaw, from: platformApps),
                                     play: play, details: { path.append(LibraryRoute.game($0)) },
                                     add: { pickingFile = true }, diary: { path.append(LibraryRoute.diary) },
                                     settings: openSettings, switchHome: {
                                         layout = "icons"
-                                        filter = .all
+                                        filter = .iphone
                                         forceClassic = true
                                     })
                     }
@@ -252,11 +254,17 @@ struct LibraryView: View {
         store.apps.contains { $0.info.isAndroid } && store.apps.contains { !$0.info.isAndroid }
     }
 
-    /// What the search finds among all games, or the games of the chosen kind.
+    // With one platform installed keep it reachable in either visual theme.
+    private var platformApps: [InstalledApp] {
+        guard hasBothKinds else { return store.apps }
+        let platform: LibraryFilter = androidStyle ? .android : filter
+        return store.apps.filter(platform.includes)
+    }
+
     private var shownApps: [InstalledApp] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { return store.apps.filter { $0.title.localizedCaseInsensitiveContains(text) } }
-        return hasBothKinds ? store.apps.filter(filter.includes) : store.apps
+        if !text.isEmpty { return platformApps.filter { $0.title.localizedCaseInsensitiveContains(text) } }
+        return platformApps
     }
 
     private var emptyLibrary: some View {
@@ -429,7 +437,7 @@ struct LibraryView: View {
     private var iconGrid: some View {
         let apps = homeApps
         let pages = HomePages.split(apps, rows: era == 6 ? 5 : 4)
-        let playable = store.apps.filter { $0.info.runnable }
+        let playable = platformApps.filter { $0.info.runnable }
         let recent = RecentlyPlayed.apps(recentRaw, from: playable)
         return VStack(spacing: 0) {
             importBanner
@@ -443,7 +451,7 @@ struct LibraryView: View {
                 Color.clear.overlay { noMatch.environment(\.colorScheme, .dark) }
             } else {
                 TabView(selection: $homePage) {
-                    HomeSpotlight(library: store.apps, settings: openSettings).tag(-1)
+                    HomeSpotlight(library: platformApps, settings: openSettings).tag(-1)
                     ForEach(pages.indices, id: \.self) { index in
                         homeGrid(pages[index]).tag(index)
                     }

@@ -1,7 +1,7 @@
 import SwiftUI
 import AVFoundation
 
-enum DeskApp: String, Identifiable, CaseIterable {
+enum DeskApp: String, Identifiable, CaseIterable, Sendable {
     case phone, messages, contacts, calendar, photos, camera, weather, clock, calculator, notes, browser, music, settings
     var id: String { rawValue }
     func title(_ era: DeviceEra) -> String {
@@ -42,6 +42,7 @@ extension DeviceEra {
 @MainActor @Observable
 final class DeviceDesk {
     var era = DeviceEra.classic
+    let choices = ThemeChoices()
     var current: DeskApp?
     var launcher = false
     var shade = false
@@ -64,17 +65,34 @@ final class DeviceDesk {
     @ObservationIgnored private var sounds: [DeviceCue: AVAudioPlayer] = [:]
 
     func select(_ theme: DeviceEra) {
+        choices.load(theme)
         guard era != theme else { return }
         for player in sounds.values { player.stop() }
         sounds.removeAll()
         era = theme
     }
+    func replace(_ part: ThemePart, with data: Data?, for theme: DeviceEra) throws {
+        try choices.update(part, data: data, era: theme)
+        guard era == theme else { return }
+        if case .effect(let cue) = part {
+            sounds.removeValue(forKey: cue)?.stop()
+            sound(cue, preview: true)
+        }
+    }
+
     func sound(_ cue: DeviceCue, preview: Bool = false) {
         let prefs = UserDefaults.standard
         let key = era.soundKey
         guard !prefs.bool(forKey: key + ".mute"),
               preview || !prefs.bool(forKey: key + ".off." + cue.id) else { return }
-        if sounds[cue] == nil { sounds[cue] = try? AVAudioPlayer(data: cue.wave(era)) }
+        if sounds[cue] == nil {
+            let part = ThemePart.effect(cue)
+            if choices.custom.contains(part),
+               let data = try? ThemeFiles.read(era.files.location(for: part.id), limit: part.limit) {
+                sounds[cue] = try? AVAudioPlayer(data: data)
+            }
+            if sounds[cue] == nil { sounds[cue] = try? AVAudioPlayer(data: cue.wave(era)) }
+        }
         guard let audio = sounds[cue] else { return }
         audio.volume = (prefs.object(forKey: key + ".level") as? NSNumber)?.floatValue ?? 0.55
         audio.currentTime = 0
@@ -224,8 +242,12 @@ struct DeskTitle: View {
                 Label("Back", systemImage: "chevron.left").labelStyle(.iconOnly).frame(width: 46, height: 46)
             }.accessibilityIdentifier("desk-back")
             if desk.era.isHolo {
-                Image(systemName: icon).frame(width: 32, height: 32)
-                    .background(Holo.blue.opacity(0.4), in: RoundedRectangle(cornerRadius: 3))
+                if let app = desk.current, let image = desk.choices.icons[app] {
+                    Image(uiImage: image).resizable().scaledToFit().frame(width: 32, height: 32)
+                } else {
+                    Image(systemName: icon).frame(width: 32, height: 32)
+                        .background(Holo.blue.opacity(0.4), in: RoundedRectangle(cornerRadius: 3))
+                }
             } else { Spacer() }
             Text(title).font(desk.era.isHolo ? Holo.title : .old(19,.bold))
                 .shadow(color: .black.opacity(0.6), radius: 1, y: 1).lineLimit(1)
@@ -271,7 +293,9 @@ struct DeskIcon: View {
         let shape = RoundedRectangle(cornerRadius: holo ? 4 : 12)
         VStack(spacing: 5) {
             ZStack {
-                if app == .calendar {
+                if let picture = desk.choices.icons[app] {
+                    Image(uiImage: picture).resizable().scaledToFit()
+                } else if app == .calendar {
                     shape.fill(.white)
                     VStack(spacing: 0) {
                         Text(Date.now, format: .dateTime.weekday(.abbreviated)).font(.caption2.bold())
@@ -290,7 +314,7 @@ struct DeskIcon: View {
                         .frame(width: 56, height: 56).clipShape(shape)
                 }
             }.frame(width: 56, height: 56)
-            .overlay { if !holo { shape.strokeBorder(.white.opacity(0.44)) } }
+            .overlay { if !holo && desk.choices.icons[app] == nil { shape.strokeBorder(.white.opacity(0.44)) } }
             .shadow(color: .black.opacity(0.56), radius: 2, y: 3)
             Text(app.title(desk.era)).font(.system(size: 12, weight: holo ? .regular : .bold))
                 .lineLimit(1).minimumScaleFactor(0.75).shadow(color: .black, radius: 2, y: 1)
@@ -432,29 +456,25 @@ struct DevicePreferences: View {
     @AppStorage("device.overlayNavigation") private var navigation = false
     @AppStorage("device.holo.haptics") private var haptics = false
     @AppStorage("device.widget") private var widget = true
-    @AppStorage("device.wallpaper.holo") private var sky = "sky"
     var body: some View {
         Form {
-            Section("Home") {
+            GlossSection {
                 Toggle("Lock screen on startup", isOn: $lock)
                 if desk.era.isHolo {
                     Toggle("Clock widget", isOn: $widget)
                     Toggle("Navigation bar in Android games", isOn: $navigation)
                     Toggle("Haptic feedback", isOn: $haptics)
-                    Picker("Wallpaper", selection: $sky) {
-                        Text("Ice blue").tag("sky")
-                        ForEach(Wallpaper.allCases) { Text($0.title).tag($0.rawValue) }
-                        if sky == WallpaperStore.photo || WallpaperStore.shared.picture(WallpaperStore.photo) != nil {
-                            Text("Your photo").tag(WallpaperStore.photo)
-                        }
-                    }
                 }
+                NavigationLink("Wallpaper") { WallpaperPage(holo: desk.era.isHolo) }
+                NavigationLink("App icons") { BuiltInIcons() }
                 Text("Tap the status bar for notifications, applications and the screen lock. This lock is for appearance only.").font(.footnote)
+            } header: { Text("Home") }
+            GlossSection { AudioLevels(era: desk.era) } header: {
+                Text(desk.era.isHolo ? "Holo audio" : "Classic audio")
             }
-            Section(desk.era.isHolo ? "Holo audio" : "Classic audio") { AudioLevels(era: desk.era) }
-            Section {
+            GlossSection {
                 ForEach(DeviceCue.allCases) { cue in CueRow(era: desk.era, cue: cue) }
-            } footer: { Text("Preview uses system volume and respects mute. Ringtone plays for in-app alarms. Calls and messages use your phone’s own alerts.") }
+            } footer: { Text("Tap a folder to choose your own sound. Clips can be up to 2 MB and 5 seconds, 1 second for clicks or 15 seconds for the ringtone. Preview respects mute. Ringtone plays for in-app alarms. Calls and messages use your phone’s own alerts.") }
         }.glossList().navigationTitle("Sounds & Home").id(desk.era)
     }
 }
@@ -473,6 +493,7 @@ private struct CueRow: View {
                 Image(systemName: "play.fill").frame(width: 44, height: 44)
             }.buttonStyle(.borderless).accessibilityLabel("Preview " + cue.label)
             Toggle(cue.label, isOn: Binding(get: { !off }, set: { off = !$0 }))
+            ThemePicker(part: .effect(cue), title: cue.label)
         }
     }
 }

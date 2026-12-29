@@ -402,9 +402,10 @@ private struct PhotoDesk: View {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: 340)
                 Button("Set wallpaper") {
+                    let holo = desk.era.isHolo
                     Task {
-                        guard let data = picture.jpegData(compressionQuality: 0.9), await WallpaperStore.shared.use(data) else { status = "Couldn't save this picture."; return }
-                        if desk.era.isHolo { sky = WallpaperStore.photo } else { paper = WallpaperStore.photo }
+                        guard let data = picture.jpegData(compressionQuality: 0.9), await WallpaperStore.shared.use(data, holo: holo) else { status = "Couldn't save this picture."; return }
+                        if holo { sky = WallpaperStore.holoPhoto } else { paper = WallpaperStore.photo }
                         status = "Wallpaper updated"
                         desk.notify(status)
                     }

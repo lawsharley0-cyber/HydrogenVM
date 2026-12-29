@@ -91,6 +91,7 @@ struct HomeDock: View {
     let recent: [InstalledApp]
     let play: (InstalledApp) -> Void
     let add, diary, settings, music: () -> Void
+    @Environment(DeviceDesk.self) private var desk
     @Environment(\.verticalSizeClass) private var verticalSize
     @ScaledMetric private var standardSize: CGFloat = 64
 
@@ -148,7 +149,7 @@ struct HomeDock: View {
     private func tile(_ title: String, _ symbol: String, _ top: Color, _ bottom: Color) -> some View {
         let size = tileSize
         let shape = RoundedRectangle(cornerRadius: size * 0.21, style: .continuous)
-        let icon = shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+        let stock = shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
             .overlay {
                 Image(systemName: symbol).font(.system(size: size * 0.58, weight: .bold))
                     .foregroundStyle(.white).shadow(color: .black.opacity(0.45), radius: 1, y: 2)
@@ -161,6 +162,11 @@ struct HomeDock: View {
             .clipShape(shape)
             .overlay { shape.strokeBorder(.white.opacity(0.45), lineWidth: 0.8) }
             .frame(width: size, height: size)
+        let icon = Group {
+            if let app = DeskApp(rawValue: title.lowercased()), let image = desk.choices.icons[app] {
+                Image(uiImage: image).resizable().scaledToFit().frame(width: size, height: size)
+            } else { stock }
+        }
         return VStack(spacing: 4) {
             icon.shadow(color: .black.opacity(0.65), radius: 2, y: 2)
                 .overlay(alignment: .bottom) {

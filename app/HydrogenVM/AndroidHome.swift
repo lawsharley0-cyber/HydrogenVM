@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// A separate launcher for Android games. The drawer always searches the
-/// whole library, so switching platforms never strands an installed game.
+/// The drawer and search share the selected platform with Home.
 struct AndroidHome: View {
     let games: [InstalledApp]
     let library: [InstalledApp]
+    let mixed: Bool
     let recent: [InstalledApp]
     let play: (InstalledApp) -> Void
     let details: (InstalledApp) -> Void
@@ -44,6 +44,11 @@ struct AndroidHome: View {
         let normal = !drawer && !showingRecent && query.isEmpty
         let pages = HomePages.split(displayed, rows: normal ? 1 : 5)
         VStack(spacing: 0) {
+            if mixed && normal {
+                HoloTabs(titles: ["iPhone", "Android"], active: 1) { index in
+                    if index == 0 { switchHome() }
+                }
+            }
             HStack {
                 Button { switchHome() } label: { Image(systemName: "square.grid.2x2.fill").frame(width: 40, height: 40) }
                     .accessibilityLabel("Classic iPhone Home")
@@ -55,7 +60,6 @@ struct AndroidHome: View {
                     Image(systemName: query.isEmpty ? "magnifyingglass" : "xmark.circle.fill").frame(width: 40, height: 40)
                 }.accessibilityLabel(query.isEmpty ? "Search" : "Clear search")
             }.padding(.horizontal, 3).padding(.vertical, 4)
-
                 .shadow(color: .black.opacity(0.35), radius: 2, y: 2)
                 .padding(.horizontal, 12).padding(.top, 18)
             if !normal && query.isEmpty {
@@ -67,7 +71,7 @@ struct AndroidHome: View {
             }
             if !query.isEmpty {
                 HStack {
-                    Text(!query.isEmpty ? "Results" : drawer ? "All apps" : "Recent games").bold()
+                    Text("Results").bold()
                     Spacer()
                     Button("Home") { home() }
                 }.padding(.horizontal, 18).frame(height: 38)
@@ -173,15 +177,19 @@ struct AndroidHome: View {
     private func shortcut(_ title: String, _ symbol: String, _ color: Color?, _ action: @escaping () -> Void) -> some View {
         Button { desk.tick(); action() } label: {
             VStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: color == nil ? 38 : 27, weight: .medium))
-                    .shadow(radius: 1, y: 1).frame(width: 46, height: 46)
-                    .background {
-                        if let color {
-                            RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [color, color.opacity(0.7), color], startPoint: .top, endPoint: .bottom))
-                                .overlay { RoundedRectangle(cornerRadius: 5).stroke(.white.opacity(0.6)) }
-                                .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+                if let app = DeskApp(rawValue: title.lowercased()), let image = desk.choices.icons[app] {
+                    Image(uiImage: image).resizable().scaledToFit().frame(width: 46, height: 46)
+                } else {
+                    Image(systemName: symbol).font(.system(size: color == nil ? 38 : 27, weight: .medium))
+                        .shadow(radius: 1, y: 1).frame(width: 46, height: 46)
+                        .background {
+                            if let color {
+                                RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [color, color.opacity(0.7), color], startPoint: .top, endPoint: .bottom))
+                                    .overlay { RoundedRectangle(cornerRadius: 5).stroke(.white.opacity(0.6)) }
+                                    .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+                            }
                         }
-                    }
+                }
                 Text(title).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8).shadow(radius: 1, y: 1)
             }.frame(maxWidth: .infinity).contentShape(.rect)
         }.accessibilityLabel(title)

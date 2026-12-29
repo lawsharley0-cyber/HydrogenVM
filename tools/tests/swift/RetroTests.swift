@@ -1,7 +1,24 @@
 import Foundation
 
 @main struct RetroTests {
-    static func main() {
+    static func main() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let classic = ThemeFiles(root: root, era: .classic)
+        let holo = ThemeFiles(root: root, era: .holo)
+        for key in ["icon-settings", "audio-unlock"] {
+            try classic.put(Data([1]), for: key)
+            try holo.put(Data([2,3]), for: key)
+            let url = holo.location(for: key)
+            precondition((try? ThemeFiles.read(url, limit: 1)) == nil)
+            precondition((try? ThemeFiles.read(url, limit: 2)) == Data([2,3]))
+            try holo.put(Data([4]), for: key)
+            precondition((try? ThemeFiles.read(url, limit: 1)) == Data([4]))
+            try holo.reset(key)
+            try holo.reset(key)
+            precondition(!FileManager.default.fileExists(atPath: url.path))
+            precondition((try? ThemeFiles.read(classic.location(for: key), limit: 1)) == Data([1]))
+        }
         var waves: Set<Data> = []
         for era in DeviceEra.allCases {
             for cue in DeviceCue.allCases {
