@@ -102,20 +102,10 @@ struct StatusBar6: View {
             if narrow { Text(time) } else { Image(systemName: "gamecontroller.fill").font(.system(size: 11)).foregroundStyle(Color(white: 0.75)) }
             Spacer(minLength: 4)
             if connection == "Wi-Fi" {
-                Path { path in
-                    path.move(to: CGPoint(x: 8, y: 13))
-                    path.addArc(center: CGPoint(x: 8, y: 13), radius: 12, startAngle: .degrees(228), endAngle: .degrees(312), clockwise: false)
-                    path.closeSubpath()
-                }.fill().frame(width: 16, height: 14)
+                HoloPicture("wifi").frame(width: 19, height: 18)
             } else if !connection.isEmpty { Text("3G").font(.system(size: 10, weight: .bold)) }
             if let level {
-                // It stands upright, and what is left fills it from below.
-                VStack(spacing: 0) {
-                    Rectangle().frame(width: 4, height: 1.5)
-                    Rectangle().opacity(0.3).frame(width: 8, height: 12)
-                        .overlay(alignment: .bottom) { Rectangle().fill(level <= 15 ? Color.red : Holo.blue).frame(height: 12 * CGFloat(level) / 100) }
-                }
-                .overlay { if charging { Image(systemName: "bolt.fill").font(.system(size: 8)).foregroundStyle(.white) } }
+                HoloPicture((charging ? "charge-" : "battery-") + String([100, 85, 71, 57, 43, 28, 15, 0].first { level >= $0 - 7 } ?? 0)).frame(width: 12, height: 18)
             }
             if !narrow { Text(time) }
         }
@@ -190,44 +180,27 @@ struct HoloKeys: View {
     let back, home, recents: () -> Void
     var body: some View {
         HStack(spacing: 0) {
-            key("Back", .back, back)
-            key("Home", .home, home)
-            key(recentName, .recents, recents)
+            key("Back", "key-back", back)
+            key("Home", "key-home", home)
+            key(recentName, "key-recent", recents)
         }
         .padding(.horizontal, 18)
-        .frame(maxWidth: .infinity).frame(height: 46)
+        .frame(maxWidth: .infinity).frame(height: 48)
         .background { Color.black.ignoresSafeArea(edges: [.bottom, .horizontal]) }
     }
-    private func key(_ name: String, _ kind: HoloKeyShape.Kind, _ action: @escaping () -> Void) -> some View {
+    private func key(_ name: String, _ picture: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HoloKeyShape(kind: kind).stroke(style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)).frame(width: 26, height: 20)
+            HoloPicture(picture).frame(width: 80, height: 48)
         }
         .buttonStyle(NavKey()).accessibilityLabel(name)
     }
 }
 
-struct HoloKeyShape: Shape {
-    enum Kind { case back, home, recents }
-    let kind: Kind
-    func path(in area: CGRect) -> Path {
-        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: area.minX + area.width * x, y: area.minY + area.height * y) }
-        return Path { path in
-            switch kind {
-            case .back:   // an arrow that turns around
-                path.move(to: at(0.28, 0.02)); path.addLine(to: at(0.04, 0.30)); path.addLine(to: at(0.28, 0.58))
-                path.move(to: at(0.04, 0.30)); path.addLine(to: at(0.66, 0.30))
-                path.addCurve(to: at(0.66, 0.98), control1: at(1.08, 0.30), control2: at(1.08, 0.98))
-                path.addLine(to: at(0.24, 0.98))
-            case .home:   // a roof on a house
-                path.move(to: at(0.02, 0.52)); path.addLine(to: at(0.5, 0.02)); path.addLine(to: at(0.98, 0.52))
-                path.addLine(to: at(0.82, 0.52)); path.addLine(to: at(0.82, 0.98)); path.addLine(to: at(0.18, 0.98)); path.addLine(to: at(0.18, 0.52))
-                path.closeSubpath()
-            case .recents:   // one window on another
-                path.addRect(CGRect(x: area.minX, y: area.minY + area.height * 0.34, width: area.width * 0.74, height: area.height * 0.64))
-                path.move(to: at(0.22, 0.12)); path.addLine(to: at(0.22, 0.02)); path.addLine(to: at(0.98, 0.02)); path.addLine(to: at(0.98, 0.66)); path.addLine(to: at(0.90, 0.66))
-            }
-        }
-    }
+/// One of Android 4's own pictures, from its open source (AndroidArt).
+struct HoloPicture: View {
+    private let picture: UIImage?
+    init(_ name: String) { picture = UIImage(named: "holo-" + name) }
+    var body: some View { if let picture { Image(uiImage: picture).resizable().scaledToFit() } }
 }
 
 struct NavKey: ButtonStyle {

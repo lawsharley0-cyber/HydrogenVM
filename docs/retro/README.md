@@ -1,8 +1,10 @@
 # Hydrogen device shells
 
 On iPhone select Classic iOS or Classic Android under Settings → Show games as.
-The aim is to look as close to the two phones of 2012 as drawings of our own can:
-no picture, icon or logo of Apple or Google is in the app. The built-ins stand on
+The aim is to look as close to the two phones of 2012 as we may. Android 4's look
+uses its own icons, wallpapers, keys, status symbols and sounds, from the Android
+Open Source Project. Apple's are not free to use, so the iOS look is drawn by us:
+no picture, icon, logo or sound of Apple is in the app. The built-ins stand on
 the last Home page (iOS) or in the Apps drawer by name (Android).
 Pull down from the top of the screen for alerts, recent tools and the lock.
 The lock is visual only. It does not protect data. Recents reopen tools or games,
@@ -47,15 +49,18 @@ Choices are stored in the app's private files. They affect Hydrogen's own
 interface. Phone settings, the real device launcher, external apps and the
 original icons in imported games stay unchanged.
 
-## Sounds
+## Android 4's own pictures and sounds
 
-The iOS look has none: Apple's are not free to use. The Android look, on both
-platforms, plays Android 4.0.4's own touch, lock and unlock sounds from the
-[Android Open Source Project](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-4.0.4_r2.1/data/sounds/effects/ogg/)
-(Apache License 2.0; their
-[notice](../../app/HydrogenVM/AndroidSounds/android-sounds-NOTICE.txt) comes with
-the app). Settings → Home screen → Touch and lock sounds switches them off, and
-so does the phone's silent switch.
+They come from tag `android-4.0.4_r2.1` of the
+[Android Open Source Project](https://android.googlesource.com/platform/)
+(Apache License 2.0). [android-NOTICE.txt](../../app/HydrogenVM/AndroidArt/android-NOTICE.txt)
+lists every file with the place it came from, and ships with the app. Add a file
+there when you add a picture. Not in that project, and so not in the app: Google's
+own apps (Play, Gmail, Maps, YouTube) and their icons. Weather, Notes, Import,
+Recent, Tools and Lock had no open icon either and are drawn by us.
+
+Settings → Home screen → Touch and lock sounds switches the clicks off, and so does
+the phone's silent switch. The iOS look has no sounds.
 
 ## Visual checks
 

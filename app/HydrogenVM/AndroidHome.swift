@@ -15,7 +15,7 @@ struct AndroidHome: View {
     @Environment(DeviceDesk.self) private var desk
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var vertical
-    @AppStorage("device.wallpaper.holo") private var sky = "sky"
+    @AppStorage("device.wallpaper.holo") private var sky = WallpaperStore.holoFirst
     @AppStorage(HoloWidget.key) private var widget = HoloWidget.digital.rawValue
     @State private var drawerPage = 0
     @State private var widgets = false
@@ -60,9 +60,9 @@ struct AndroidHome: View {
                 HStack(spacing: 10) {
                     Text("Search games").font(.custom("Roboto-Light", fixedSize: 18)).foregroundStyle(.white.opacity(0.85))
                     Spacer()
-                    Image(systemName: "magnifyingglass").font(.system(size: 18)).foregroundStyle(.white.opacity(0.85))
+                    HoloPicture("search").frame(width: 32, height: 32)
                 }
-                .padding(.horizontal, 14).frame(height: 44)
+                .padding(.leading, 14).padding(.trailing, 6).frame(height: 44)
                 .background(.black.opacity(0.28)).overlay { Rectangle().strokeBorder(.white.opacity(0.14), lineWidth: 1) }
                 .contentShape(.rect)
             }
@@ -115,13 +115,7 @@ struct AndroidHome: View {
             seat("Import", add) { ShortcutArt(kind: .add, size: 50) }
             seat("Play Diary", diary) { ShortcutArt(kind: .diary, size: 50) }
             seat("Apps", { desk.panel = .drawer }) {
-                // Six dots in a ring.
-                Circle().strokeBorder(.white.opacity(0.9), lineWidth: 2).background { Circle().fill(.black.opacity(0.25)) }
-                    .overlay {
-                        VStack(spacing: 6) {
-                            ForEach(0..<2, id: \.self) { _ in HStack(spacing: 6) { ForEach(0..<3, id: \.self) { _ in Rectangle().frame(width: 6, height: 6) } } }
-                        }
-                    }.frame(width: 52, height: 52)
+                HoloPicture("allapps").frame(width: 52, height: 52)
             }
             seat("Browser", { desk.open(.browser) }) { DeskArt(app: .browser, size: 50) }
             seat("Settings", settings) { DeskArt(app: .settings, size: 50) }

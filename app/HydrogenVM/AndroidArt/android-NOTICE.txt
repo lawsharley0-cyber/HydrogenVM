@@ -1,9 +1,27 @@
-android-tick.wav, android-lock.wav and android-unlock.wav (and android_*.ogg in android/app/src/main/res/raw) are
-Effect_Tick.ogg, Lock.ogg and Unlock.ogg from data/sounds/effects/ogg of the Android Open Source Project, tag
-android-4.0.4_r2.1 (https://android.googlesource.com/platform/frameworks/base). The .wav files are the same recordings,
-decoded because iOS does not play Ogg.
+The files in this folder (but for this one), and the android_* and holo_* files in android/app/src/main/res, are original
+files of the Android Open Source Project, tag android-4.0.4_r2.1 (https://android.googlesource.com/platform). They were
+renamed; the .wav files are the .ogg recordings, decoded because iOS does not play Ogg. Nothing else was changed.
 
-The notice that came with them follows, as its license asks.
+  android-tick, android-lock, android-unlock   frameworks/base: data/sounds/effects/ogg (Effect_Tick, Lock, Unlock)
+  android-key, -delete, -return, -space        the same: KeypressStandard_120, KeypressDelete_120, KeypressReturn_120,
+                                                 KeypressSpacebar_120
+  holo-phone, holo-contacts                    packages/apps/Contacts: ic_launcher_phone, ic_launcher_contacts
+  holo-messages                                packages/apps/Mms: ic_launcher_smsmms
+  holo-browser                                 packages/apps/Browser: ic_launcher_browser
+  holo-camera                                  packages/apps/Camera: ic_launcher_camera
+  holo-photos                                  packages/apps/Gallery2: ic_launcher_gallery
+  holo-music                                   packages/apps/Music: app_music
+  holo-calculator                              packages/apps/Calculator: ic_launcher_calculator
+  holo-clock                                   packages/apps/DeskClock: ic_launcher_alarmclock
+  holo-calendar                                packages/apps/Calendar: ic_launcher_calendar
+  holo-settings                                packages/apps/Settings: ic_launcher_settings
+  holo-allapps, holo-search, holo-wall-*       packages/apps/Launcher2: ic_allapps, ic_home_search_normal_holo, wallpaper_*
+  holo-key-*, holo-clear, holo-battery-*,      frameworks/base: packages/SystemUI (ic_sysbar_*, ic_notify_clear_normal,
+    holo-charge-*, holo-wifi                     stat_sys_battery_*, stat_sys_battery_charge_anim*, stat_sys_wifi_signal_4_fully)
+  holo-lock-*, holo-more                       frameworks/base: core/res (ic_lockscreen_*, ic_menu_moreoverflow_normal_holo_dark)
+
+"Android" is a trademark of Google LLC. This app is not made, endorsed or checked by Google.
+The notice that came with the files follows, as their license, the Apache License 2.0, asks.
 
    =========================================================================
    ==  NOTICE file corresponding to the section 4 d of                    ==

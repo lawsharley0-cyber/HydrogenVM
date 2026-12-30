@@ -397,7 +397,8 @@ private struct PocketKeys: View {
         }.padding(5).background(desk.era.isHolo ? Color.black : Color.gray)
     }
     private func keyView(_ key: String, action: @escaping () -> Void) -> some View {
-        Button { desk.tick(); action() } label: {
+        let sound: AndroidSound = switch key { case "Space": .space; case "↵": .enter; case "⌫": .delete; default: .key }
+        return Button { desk.tick(sound); action() } label: {
             Text(key).lineLimit(1).minimumScaleFactor(0.62).frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(desk.era.isHolo ? .white : .black)
                 .background(desk.era.isHolo ? Color(white: 0.21) : .white, in: RoundedRectangle(cornerRadius: desk.era.isHolo ? 1 : 5))
@@ -410,7 +411,7 @@ private struct PhotoDesk: View {
     let camera: Bool
     @Environment(DeviceDesk.self) private var desk
     @AppStorage(Wallpaper.key) private var paper = Wallpaper.ocean.rawValue
-    @AppStorage("device.wallpaper.holo") private var sky = "sky"
+    @AppStorage("device.wallpaper.holo") private var sky = WallpaperStore.holoFirst
     @State private var selection: PhotosPickerItem?
     @State private var capture = false
     @State private var picture: UIImage?

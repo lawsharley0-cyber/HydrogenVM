@@ -19,6 +19,10 @@ final class WallpaperStore {
     /// Enough for the largest iPhone.
     nonisolated private static let longest = 2800
 
+    /// Android 4's own wallpapers (AndroidArt), its first one first.
+    nonisolated static let holo = ["chroma", "architecture", "bubblegum", "canyon", "escape", "fidelity", "flora", "kepler", "leaf", "noir", "outofthebox"].map { "holo-wall-" + $0 }
+    nonisolated static let holoFirst = "holo-wall-chroma"
+
     private var pictures: [String: UIImage] = [:]
 
     func picture(_ name: String) -> UIImage? { pictures[name] }
@@ -28,6 +32,7 @@ final class WallpaperStore {
         guard pictures[name] == nil else { return }
         let made: UIImage? = await Task.detached(priority: .userInitiated) {
             if Self.isPhoto(name) { return UIImage(contentsOfFile: Self.file(name).path(percentEncoded: false))?.preparingForDisplay() }
+            if Self.holo.contains(name) { return Bundle.main.url(forResource: name, withExtension: "jpg").flatMap { UIImage(contentsOfFile: $0.path(percentEncoded: false)) }?.preparingForDisplay() }
             guard let wallpaper = Wallpaper(rawValue: name), wallpaper.surface == nil else { return nil }
             return SurfaceImage.picture(wallpaper.picture(width: 780, height: 1688), scale: 2)
         }.value
@@ -65,7 +70,7 @@ struct WallpaperView: View {
             .overlay {
                 if let picture = store.picture(name) {
                     Image(uiImage: picture).resizable().scaledToFill()
-                } else if !WallpaperStore.isPhoto(name), let surface = (Wallpaper(rawValue: name) ?? .linen).surface {
+                } else if !WallpaperStore.isPhoto(name), !WallpaperStore.holo.contains(name), let surface = (Wallpaper(rawValue: name) ?? .linen).surface {
                     Image(uiImage: SurfaceImage.tile(surface)).resizable(resizingMode: .tile)
                 }
             }
@@ -82,19 +87,22 @@ struct WallpaperPage: View {
     private var photoName: String { holo ? WallpaperStore.holoPhoto : WallpaperStore.photo }
     init(holo: Bool = false) {
         self.holo = holo
-        _name = AppStorage(wrappedValue: holo ? "sky" : Wallpaper.ocean.rawValue, holo ? "device.wallpaper.holo" : Wallpaper.key)
+        _name = AppStorage(wrappedValue: holo ? WallpaperStore.holoFirst : Wallpaper.ocean.rawValue, holo ? "device.wallpaper.holo" : Wallpaper.key)
     }
     @State private var picked: PhotosPickerItem?
     @State private var isBusy = false
     @State private var hasFailed = false
     private var store: WallpaperStore { .shared }
 
-    static func title(_ name: String) -> String { WallpaperStore.isPhoto(name) ? "Your photo" : name == "sky" ? "Blue lights" : (Wallpaper(rawValue: name) ?? .linen).title }
+    static func title(_ name: String) -> String {
+        if WallpaperStore.holo.contains(name) { return name.hasSuffix("outofthebox") ? "Out of the box" : String(name.dropFirst("holo-wall-".count)).capitalized }
+        return WallpaperStore.isPhoto(name) ? "Your photo" : name == "sky" ? "Blue lights" : (Wallpaper(rawValue: name) ?? .linen).title
+    }
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 14)], spacing: 18) {
-                if holo { choice("sky") }
+                if holo { ForEach(WallpaperStore.holo, id: \.self) { one in choice(one) }; choice("sky") }
                 ForEach(Wallpaper.allCases) { one in choice(one.rawValue) }
                 if store.picture(photoName) != nil { choice(photoName) }
             }
@@ -107,7 +115,7 @@ struct WallpaperPage: View {
             }.disabled(isBusy)
             .padding(.horizontal, 16).padding(.top, 24)
             .accessibilityIdentifier("wallpaper-choose")
-            GlossFootnote("The app draws these wallpapers itself. A photo of yours is copied into the app, and it stays on this iPhone.").padding(.bottom, 24)
+            GlossFootnote((holo ? "The first eleven are Android 4's own; the app draws the others itself. " : "The app draws these wallpapers itself. ") + "A photo of yours is copied into the app, and it stays on this iPhone.").padding(.bottom, 24)
         }
         .background { if holo { Holo.ground.ignoresSafeArea() } else { GroundView() } }
         .toolbar(holo ? .hidden : .automatic, for: .tabBar)

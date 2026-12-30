@@ -19,11 +19,12 @@ extension DeviceEra {
     var type: Font { isHolo ? Holo.body : .old(16, .bold) }
 }
 
-/// Android 4's own sounds, from its open source (see AndroidSounds). They are short system sounds: the silent switch quiets
+/// Android 4's own sounds, from its open source (see AndroidArt). They are short system sounds: the silent switch quiets
 /// them, and they leave a game's music and the player's alone. The iPhone look has none: Apple's are not free to use.
 @MainActor
 enum AndroidSound: String, CaseIterable {
-    case tick, lock, unlock
+    case tick, lock, unlock, key, delete, space
+    case enter = "return"
     static let key = "device.holo.sounds"
     private static var loaded: [AndroidSound: SystemSoundID] = [:]
     static func file(_ sound: AndroidSound) -> URL? { Bundle.main.url(forResource: "android-" + sound.rawValue, withExtension: "wav") }
@@ -69,8 +70,8 @@ final class DeviceDesk {
     var track = ""
 
     /// Android's click, and the small knock under the finger for those who switched it on.
-    func tick() {
-        AndroidSound.tick.play(in: era)
+    func tick(_ sound: AndroidSound = .tick) {
+        sound.play(in: era)
         if era.isHolo && UserDefaults.standard.bool(forKey: "device.holo.haptics") {
             UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
         }
@@ -155,7 +156,7 @@ struct DeviceShell<Content: View>: View {
     @AppStorage("device.lockOnStart") private var lockOnStart = false
     @AppStorage("device.alarm") private var alarm = 0.0
     @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.ocean.rawValue
-    @AppStorage("device.wallpaper.holo") private var sky = "sky"
+    @AppStorage("device.wallpaper.holo") private var sky = WallpaperStore.holoFirst
     @State private var started = false
     @State private var charging = false
 
@@ -313,7 +314,7 @@ struct DeskShade: View {
                 Spacer()
                 Button { desk.shade = false; desk.locked = true } label: { Image(systemName: "lock.fill").frame(width: 34, height: 44) }.accessibilityLabel("Lock")
                 Button { open(.settings) } label: { Image(systemName: "slider.vertical.3").frame(width: 34, height: 44) }.accessibilityLabel("Settings")
-                Button { desk.notices.removeAll() } label: { Image(systemName: "xmark").frame(width: 34, height: 44) }.accessibilityLabel("Clear")
+                Button { desk.notices.removeAll() } label: { HoloPicture("clear").frame(width: 32, height: 44) }.accessibilityLabel("Clear")
                     .opacity(desk.notices.isEmpty ? 0 : 1)
             }.padding(.horizontal, 14).background(Color(white: 0.06))
             Rectangle().fill(Color(white: 0.18)).frame(height: 1)
@@ -476,12 +477,9 @@ struct DeskLock: View {
             slider(ZStack {
                 let moving = drag != .zero
                 Circle().strokeBorder(.white.opacity(moving ? 0.6 : 0.18), lineWidth: 2).frame(width: 236, height: 236)
-                Image(systemName: "lock.open.fill").font(.system(size: 22)).foregroundStyle(moving ? .white : .white.opacity(0.35)).offset(x: 118)
+                HoloPicture("lock-unlock").frame(width: 108, height: 108).opacity(moving ? 1 : 0.5).offset(x: 118)
                     .background { if moving { Circle().fill(.white.opacity(0.18)).frame(width: 62, height: 62).offset(x: 118) } }
-                Circle().fill(RadialGradient(colors: [Holo.blue.opacity(0.45), Holo.blue.opacity(0.06)], center: .center, startRadius: 4, endRadius: 36))
-                    .overlay { Circle().strokeBorder(.white.opacity(0.75), lineWidth: 2) }
-                    .overlay { Image(systemName: "lock.fill").font(.system(size: 21)) }
-                    .frame(width: 70, height: 70).offset(drag)
+                HoloPicture("lock-handle").frame(width: 108, height: 108).contentShape(.circle).offset(drag)
                     .gesture(DragGesture().onChanged { value in
                         let far = hypot(value.translation.width, value.translation.height), part = min(1, 118 / max(1, far))
                         drag = CGSize(width: value.translation.width * part, height: value.translation.height * part)

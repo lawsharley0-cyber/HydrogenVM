@@ -70,13 +70,13 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
             root.addView(frame, new android.widget.LinearLayout.LayoutParams(-1,0,1));
             android.widget.LinearLayout nav = new android.widget.LinearLayout(this);
             nav.setBackgroundColor(Color.BLACK);
-            navigationKey(nav,"↶","Back",() -> {
+            navigationKey(nav,R.drawable.holo_key_back,"Back",() -> {
                 if (session == 0 || finishing) return;
                 Native.back(session,true);
                 main.postDelayed(() -> { if(session!=0 && !finishing) Native.back(session,false); },50);
             });
-            navigationKey(nav,"⌂","Home",() -> confirmExit(false));
-            navigationKey(nav,"▣","Recent games",() -> confirmExit(true));
+            navigationKey(nav,R.drawable.holo_key_home,"Home",() -> confirmExit(false));
+            navigationKey(nav,R.drawable.holo_key_recent,"Recent games",() -> confirmExit(true));
             root.addView(nav, new android.widget.LinearLayout.LayoutParams(-1,
                 Math.round(getResources().getDisplayMetrics().density*48)));
             setContentView(root);
@@ -98,13 +98,11 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         main.post(watch);
     }
 
-    private void navigationKey(android.widget.LinearLayout nav, String glyph, String label, Runnable action) {
-        android.widget.TextView key = new android.widget.TextView(this);
-        key.setText(glyph);
-        key.setTextSize(27);
-        key.setTextColor(Color.WHITE);
+    private void navigationKey(android.widget.LinearLayout nav, int picture, String label, Runnable action) {
+        android.widget.ImageView key = new android.widget.ImageView(this);
+        key.setImageResource(picture);
+        key.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         key.setContentDescription(label);
-        key.setGravity(Gravity.CENTER);
         key.setBackgroundResource(android.R.drawable.list_selector_background);
         key.setOnClickListener(v -> action.run());
         nav.addView(key, new android.widget.LinearLayout.LayoutParams(0,-1,1));

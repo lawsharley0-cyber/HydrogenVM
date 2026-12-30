@@ -13,8 +13,8 @@ struct WhatsNew: Identifiable, Equatable {
     static let all: [WhatsNew] = [
         WhatsNew(id: "2027-01-09", date: "Like the originals", items: [
             Item(icon: "tornado", title: "Corruption Mode", text: "Break a game on purpose, as in the corruption videos: stretched shapes, swapped pictures, wrong colors and broken sound. Switch it on from a game\u{2019}s page, choose how wild it gets, and share the seed so that a friend sees the same mess. It plays on a copy of your save."),
-            Item(icon: "square.grid.3x3.fill", title: "Two real home screens", text: "iOS 6 and Android 4 are drawn again from the ground up, much closer to the phones of 2012. Pull down from the top, open the drawer, swipe a recent game away."),
-            Item(icon: "speaker.wave.2", title: "Real sounds, or none", text: "The made-up theme sounds are gone. The Android look plays Android\u{2019}s own clicks; you can switch them off in Settings under Home screen."),
+            Item(icon: "square.grid.3x3.fill", title: "Two real home screens", text: "iOS 6 and Android 4 are built again from the ground up, much closer to the phones of 2012. Android has its original icons and eleven of its wallpapers. Pull down from the top, open the drawer, swipe a recent game away."),
+            Item(icon: "speaker.wave.2", title: "Android\u{2019}s own sounds", text: "The made-up theme sounds are gone. The Android look plays Android\u{2019}s own clicks; you can switch them off in Settings under Home screen."),
             Item(icon: "square.stack.3d.up", title: "More Android games start", text: "Timers, background work and lists now behave as games expect. Many still don\u{2019}t start; that is what comes next.")
         ]),
         WhatsNew(id: "2027-01-08", date: "Follow a game action", items: [

@@ -186,10 +186,10 @@ private struct GlossArt: View {
     }
 }
 
+/// Android 4's own icons; the two that it had no open one for are drawn here.
 private struct HoloArt: View {
     let app: DeskApp
     let size: CGFloat
-    private var ice: LinearGradient { LinearGradient(colors: [shade(0x8adcf7), shade(0x1487b4)], startPoint: .top, endPoint: .bottom) }
 
     private func mark(_ name: String, _ part: CGFloat, _ fill: LinearGradient) -> some View {
         Image(systemName: name).resizable().scaledToFit().frame(width: size * part, height: size * part).foregroundStyle(fill)
@@ -198,58 +198,15 @@ private struct HoloArt: View {
 
     var body: some View {
         switch app {
-        case .phone: mark("phone.fill", 0.8, ice)
-        case .messages:
-            mark("message.fill", 0.88, ramp(0xb8e56a, 0x5b9a14)).overlay {
-                HStack(spacing: size * 0.07) { ForEach(0..<3, id: \.self) { _ in Circle().fill(.white).frame(width: size * 0.1) } }.offset(y: -size * 0.05)
-            }
-        case .contacts:
-            RoundedRectangle(cornerRadius: size * 0.05).fill(ramp(0x4a4f55, 0x24282c)).frame(width: size * 0.84, height: size * 0.84)
-                .overlay(alignment: .bottom) { mark("person.fill", 0.66, ice) }
-        case .calendar:
-            RoundedRectangle(cornerRadius: size * 0.05).fill(ramp(0xffffff, 0xd2d6da)).frame(width: size * 0.82, height: size * 0.82)
-                .overlay(alignment: .top) { Rectangle().fill(ice).frame(height: size * 0.2) }
-                .overlay { Text(Date.now, format: .dateTime.day()).font(.custom("Roboto-Light", fixedSize: size * 0.48)).foregroundStyle(shade(0x333333)).offset(y: size * 0.1) }
-        case .photos:
-            ZStack {
-                Rectangle().fill(.white).frame(width: size * 0.64, height: size * 0.54).rotationEffect(.degrees(-9)).offset(x: -size * 0.05, y: -size * 0.05)
-                Rectangle().fill(.white).frame(width: size * 0.7, height: size * 0.58).offset(x: size * 0.04, y: size * 0.06).shadow(radius: 1)
-                Rectangle().fill(ramp(0x7fcdf0, 0x2f8f4a)).frame(width: size * 0.61, height: size * 0.49).offset(x: size * 0.04, y: size * 0.06)
-            }
-        case .camera: Lens(size: size * 0.9)
         case .weather:
             ZStack {
                 Circle().fill(ramp(0xffe36b, 0xf59b0b)).frame(width: size * 0.58).offset(x: -size * 0.1, y: -size * 0.1)
                 mark("cloud.fill", 0.72, ramp(0xffffff, 0xb9c4cc)).offset(x: size * 0.08, y: size * 0.14)
             }
-        case .clock: ClockFace(size: size * 0.92, face: shade(0x1b1f22), ink: Holo.blue, second: nil)
-        case .calculator:
-            RoundedRectangle(cornerRadius: size * 0.05).fill(ramp(0x5a6066, 0x2b2f33)).frame(width: size * 0.84, height: size * 0.84).overlay {
-                let keys = ["plus", "minus", "multiply", "equal"]
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(size * 0.34), spacing: size * 0.05), count: 2), spacing: size * 0.05) {
-                    ForEach(0..<4, id: \.self) { i in
-                        Rectangle().fill(i == 3 ? Holo.blue : Color(white: 0.85)).frame(height: size * 0.34)
-                            .overlay { Image(systemName: keys[i]).font(.system(size: size * 0.18, weight: .bold)).foregroundStyle(i == 3 ? .white : shade(0x33383d)) }
-                    }
-                }.frame(width: size * 0.76)
-            }
         case .notes:
             Rectangle().fill(ramp(0xfff6b0, 0xf0d860)).frame(width: size * 0.74, height: size * 0.86)
                 .overlay { Lines(count: 7).stroke(shade(0x8a7a30).opacity(0.5), lineWidth: 1).padding(size * 0.08) }
-        case .browser:
-            Circle().fill(RadialGradient(colors: [shade(0x9fe0fa), shade(0x1275a8), shade(0x07344f)], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: size * 0.62))
-                .overlay { Image(systemName: "globe.americas.fill").resizable().scaledToFit().foregroundStyle(.white.opacity(0.75)).padding(size * 0.02) }
-                .frame(width: size * 0.9, height: size * 0.9)
-        case .music: mark("headphones", 0.86, ramp(0xffb84d, 0xe0650c))
-        case .settings:
-            RoundedRectangle(cornerRadius: size * 0.05).fill(ramp(0x55606a, 0x22282d)).frame(width: size * 0.86, height: size * 0.86).overlay {
-                HStack(spacing: size * 0.12) {
-                    ForEach([0.12, -0.14, 0.04] as [CGFloat], id: \.self) { place in
-                        Rectangle().fill(Color(white: 0.75)).frame(width: size * 0.05, height: size * 0.6)
-                            .overlay { Rectangle().fill(ice).frame(width: size * 0.17, height: size * 0.12).offset(y: size * place) }
-                    }
-                }
-            }
+        default: HoloPicture(app.rawValue)
         }
     }
 }

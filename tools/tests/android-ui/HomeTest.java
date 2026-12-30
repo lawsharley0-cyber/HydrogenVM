@@ -9,7 +9,7 @@ import org.robolectric.*;
 import org.robolectric.annotation.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34, manifest = Config.NONE, qualifiers = "w360dp-h740dp-mdpi")
+@Config(sdk = 34, qualifiers = "w360dp-h740dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class HomeTest {
   @Test
@@ -112,7 +112,7 @@ public class HomeTest {
     Assert.assertNotNull(find(v,"Rings"));
     Assert.assertNull(find(v,"Velvet"));
     Assert.assertNull("Its dock is for Home only", shownOnly(v,"Import"));
-    click(v,"⋮");
+    click(v,"More options");
     var dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
     Assert.assertTrue(dialog.isShowing());
     dialog.dismiss();
@@ -156,7 +156,7 @@ public class HomeTest {
     click(v, "Lock");
     var dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
     Assert.assertTrue(dialog.isShowing());
-    click(dialog.getWindow().getDecorView(), "◎");
+    click(dialog.getWindow().getDecorView(), "Unlock");
     Assert.assertFalse(dialog.isShowing());
   }
 

@@ -154,7 +154,7 @@ final class HomeStyle {
         closed = true;
     }
 
-    private static final class Cover extends Drawable {
+    static final class Cover extends Drawable {
         private final Bitmap image;
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         Cover(Bitmap image) { this.image = image; }

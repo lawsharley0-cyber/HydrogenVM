@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
         item.setGravity(Gravity.CENTER);
         item.setContentDescription(name);
         ImageView image = new ImageView(this);
-        image.setImageDrawable(new HoloIcon(name));
+        image.setImageDrawable(HoloIcon.of(this, name));
         style.remember(name, image);
         item.addView(image, new LinearLayout.LayoutParams(dp(52), dp(52)));
         if (named) {
@@ -155,9 +155,10 @@ public class MainActivity extends Activity {
         heading.setTypeface(android.graphics.Typeface.create("sans-serif-light",0));
         heading.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         titleBar.addView(heading, new LinearLayout.LayoutParams(0,-1,1));
-        TextView more = caption("⋮");
+        ImageView more = new ImageView(this);
+        more.setImageResource(R.drawable.holo_more);
+        more.setPadding(dp(8), dp(8), dp(8), dp(8));
         more.setContentDescription("More options");
-        more.setTextSize(28);
         more.setBackground(highlight());
         more.setSoundEffectsEnabled(false);
         more.setOnClickListener(v -> {
@@ -223,10 +224,22 @@ public class MainActivity extends Activity {
         }
         widget.setVisibility(home && tall && option("clock") ? View.VISIBLE : View.GONE);
         utilityRow.setVisibility(mode == 2 && search.length() == 0 && tall ? View.VISIBLE : View.GONE);
-        sky.setColors(option("blue") ? new int[]{0xff24acdc, 0xff068bbe, 0xff03548a, 0xff042148}
-                : new int[]{0xff222433, 0xff434d61, 0xff1b2639, 0xff101318});
-        if (home) homeRoot.setBackground(style.background(sky));
+        sky.setColors(new int[]{0xff24acdc, 0xff068bbe, 0xff03548a, 0xff042148});
+        if (home) homeRoot.setBackground(style.background(option("blue") ? original() : sky));
         else homeRoot.setBackground(dark);
+    }
+
+    /** Android 4's first wallpaper. */
+    private android.graphics.drawable.Drawable original() {
+        if (chroma == null) chroma = new HomeStyle.Cover(android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.holo_wall));
+        return chroma;
+    }
+    private android.graphics.drawable.Drawable chroma;
+
+    private android.graphics.drawable.Drawable sized(int id, int size) {
+        android.graphics.drawable.Drawable picture = getDrawable(id);
+        picture.setBounds(0, 0, dp(size), dp(size));
+        return picture;
     }
 
     private void handoff(Intent intent) {
@@ -256,7 +269,7 @@ public class MainActivity extends Activity {
     }
 
     private void homeSettings() {
-        String[] options = {"Clock widget", "Blue wallpaper", "Home transitions", "Touch sounds", "Vibrate on touch", "Game navigation bar"};
+        String[] options = {"Clock widget", "Colorful wallpaper", "Home transitions", "Touch sounds", "Vibrate on touch", "Game navigation bar"};
         String[] keys = {"clock", "blue", "motion", "sounds", "vibrate", "navigation"};
         if (style.hasWallpaper()) {
             options[1] = "Use custom wallpaper";
@@ -287,12 +300,10 @@ public class MainActivity extends Activity {
         time.addView(clock("mm", "mm", "sans-serif-thin", 0, 72));
         panel.addView(time);
         panel.addView(caption("Drag the ring to unlock"));
-        TextView ring = caption("◎");
-        ring.setTextSize(48);
-        ring.setTextColor(Color.WHITE);
-        ring.setGravity(Gravity.CENTER);
+        ImageView ring = new ImageView(this);
+        ring.setImageResource(R.drawable.holo_lock_handle);
         ring.setContentDescription("Unlock");
-        panel.addView(ring, new LinearLayout.LayoutParams(dp(96),dp(96)));
+        panel.addView(ring, new LinearLayout.LayoutParams(dp(108),dp(108)));
         lockDialog = classicDialog().setView(panel).setCancelable(false).create();
         ring.setOnClickListener(v -> lockDialog.dismiss());
         ring.setOnTouchListener((v,e) -> {
@@ -424,7 +435,7 @@ public class MainActivity extends Activity {
         search.setTextColor(Color.WHITE);
         search.setTextSize(19);
         search.setPadding(dp(14), 0, dp(10), 0);
-        search.setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.ic_menu_search, 0);
+        search.setCompoundDrawables(null, null, sized(R.drawable.holo_search, 32), null);
         android.graphics.drawable.GradientDrawable pane = new android.graphics.drawable.GradientDrawable();
         pane.setColor(0x47000000);
         pane.setStroke(1, 0x33ffffff);
