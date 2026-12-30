@@ -4,6 +4,7 @@
 #include "runtime/android/dex/GuestScheduler.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/Rest.hpp"
+#include <array>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1592,6 +1593,17 @@ void registerJavaStdlib(Jni& j) {
         const jobject en = makeLocale(j, "en", "", "");
         const jobject root = makeLocale(j, "", "", "");
         const jobject own = makeLocale(j, phone.androidLanguage(), phone.region, "");
+        for (const auto& [name, lang, country] : std::initializer_list<std::array<const char*, 3>>{
+                 {"UK", "en", "GB"}, {"CANADA", "en", "CA"}, {"CANADA_FRENCH", "fr", "CA"}, {"GERMANY", "de", "DE"},
+                 {"GERMAN", "de", ""}, {"FRANCE", "fr", "FR"}, {"FRENCH", "fr", ""}, {"ITALY", "it", "IT"}, {"ITALIAN", "it", ""},
+                 {"JAPAN", "ja", "JP"}, {"JAPANESE", "ja", ""}, {"KOREA", "ko", "KR"}, {"KOREAN", "ko", ""}, {"CHINA", "zh", "CN"},
+                 {"PRC", "zh", "CN"}, {"TAIWAN", "zh", "TW"}, {"CHINESE", "zh", ""}, {"SIMPLIFIED_CHINESE", "zh", "CN"},
+                 {"TRADITIONAL_CHINESE", "zh", "TW"}}) {
+            const jobject one = makeLocale(j, lang, country, "");
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(one)) o->permanent = true;
+            j.staticFields[kLoc + "." + name] = one;
+        }
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         for (jobject h : {us, en, root, own}) if (JObject* o = j.get(h)) o->permanent = true;
         j.staticFields[kLoc + ".US"] = us;

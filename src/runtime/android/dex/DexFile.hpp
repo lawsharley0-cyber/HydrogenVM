@@ -86,7 +86,11 @@ private:
     uint32_t dataOffset_ = 0, methodHandles_ = 0;
 };
 
-struct ClassLocation { std::shared_ptr<const File> file; uint32_t index; };
+struct ClassLocation {
+    std::shared_ptr<const File> file;
+    uint32_t index;
+    bool platform = false;   // from the phone's own library, not the game's
+};
 
 // Reads only the images a lookup reaches, in classes.dex, classes2.dex, … order.
 // The caller supplies names present in the bundle and the corresponding reader.
@@ -95,9 +99,12 @@ public:
     using Reader = std::function<std::vector<uint8_t>(const std::string&)>;
     ClassPath(std::vector<std::string> names, Reader reader);
     std::optional<ClassLocation> find(std::u16string_view descriptor);
+    // The phone's own classes, asked after the game's.
+    void setPlatform(std::shared_ptr<const File> file) { platform_ = std::move(file); }
 private:
     struct Image { std::string name; std::shared_ptr<const File> file; };
     std::vector<Image> images_;
+    std::shared_ptr<const File> platform_;
     Reader reader_;
     std::mutex mutex_;
 };

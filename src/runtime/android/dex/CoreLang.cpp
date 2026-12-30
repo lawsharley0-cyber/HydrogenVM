@@ -280,10 +280,23 @@ void CoreLang::setBuilderText(uint32_t reference, std::u16string text) {
 }
 
 std::u16string CoreLang::formatObject(Heap& heap, uint32_t reference) {
+    if (!reference || !textOf_ || heap.typeOf(reference) == u"Ljava/lang/String;") return plainText(heap, reference);
+    {
+        std::lock_guard lock(mutex_);
+        if (boxed_.contains(reference) || builders_.contains(reference)) return plainTextLocked(heap, reference);
+    }
+    return textOf_(reference);
+}
+
+std::u16string CoreLang::plainText(Heap& heap, uint32_t reference) {
+    if (reference && heap.typeOf(reference) == u"Ljava/lang/String;") return heap.string(reference);
+    std::lock_guard lock(mutex_);
+    return plainTextLocked(heap, reference);
+}
+
+std::u16string CoreLang::plainTextLocked(Heap& heap, uint32_t reference) {
     if (!reference) return u"null";
     const auto type = heap.typeOf(reference);
-    if (type == u"Ljava/lang/String;") return heap.string(reference);
-    std::lock_guard lock(mutex_);
     if (type == u"Ljava/lang/StringBuilder;" || type == u"Ljava/lang/StringBuffer;") {
         if (const auto it = builders_.find(reference); it != builders_.end()) return it->second;
         return {};
@@ -784,7 +797,7 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
         if (actual == u"Ljava/lang/Double;") return word(std::isinf(std::bit_cast<double>(raw)) ? 1u : 0u);
     }
     if (name == u"toString" && sig == u"()Ljava/lang/String;")
-        return ref(heap.newString(formatObject(heap, self)));
+        return ref(heap.newString(plainText(heap, self)));
     if (name == u"compareTo" && args.size() == 2) {
         const uint32_t other = asRef(args[1]);
         if (!other) throw JavaException{u"Ljava/lang/NullPointerException;"};
@@ -1663,7 +1676,7 @@ std::optional<Value> CoreLang::invoke(Heap& heap, std::u16string_view owner, std
             return word(self == asRef(args[1]) ? 1u : 0u);
         if (name == u"hashCode" && signature == u"()I") return word(self);
         if (name == u"toString" && signature == u"()Ljava/lang/String;")
-            return ref(heap.newString(formatObject(heap, self)));
+            return ref(heap.newString(plainText(heap, self)));
         if ((name == u"notify" || name == u"notifyAll") && signature == u"()V") {
             heap.notify(self, name == u"notifyAll");
             return Value{ValueKind::Void};

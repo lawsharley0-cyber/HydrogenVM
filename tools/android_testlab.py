@@ -276,6 +276,10 @@ def main() -> int:
         props["HydrogenVMAndroidLauncherActivity"] = "test.Tasks"
         (tasks_app / "Info.plist").write_bytes(plistlib.dumps(props))
         shutil.copyfile(java / "tasks.dex", tasks_app / "classes.dex")
+        boot_app = build_bundle(work, java / "DexBoot.c", "libgdx.so", "DexBoot.app", "libGDX")
+        props["HydrogenVMAndroidLauncherActivity"] = "test.Boot"
+        (boot_app / "Info.plist").write_bytes(plistlib.dumps(props))
+        shutil.copyfile(java / "boot.dex", boot_app / "classes.dex")
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
         slow_app = build_bundle(work, SLOW_SRC, "libunity.so", "SlowPauseTest.app", "Unity")
         unity4_app = build_bundle(work, java / "Unity4Driver.c", "libunity.so", "Unity4Driver.app", "Unity")
@@ -310,6 +314,11 @@ def main() -> int:
             tasks_home.mkdir()
             runs.append(run_once(args.hvm, tasks_app, tasks_home, phone, args.timeout,
                                  extra_args=["--run-for", "2", "--graceful"], mode_suffix=" (DEX tasks)"))
+            runs[-1]["group"] = "java"
+            boot_home = work / ("boot-home-phone" if phone else "boot-home")
+            boot_home.mkdir()
+            runs.append(run_once(args.hvm, boot_app, boot_home, phone, args.timeout,
+                                 extra_args=["--run-for", "5", "--graceful"], mode_suffix=" (Android's own classes)"))
             runs[-1]["group"] = "java"
             unity4_home = work / ("unity4-home-phone" if phone else "unity4-home")
             unity4_home.mkdir()

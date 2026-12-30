@@ -348,6 +348,38 @@ std::optional<Value> CoreCollections::moreList(Heap& heap, std::u16string_view n
     return {};
 }
 
+std::optional<std::u16string> CoreCollections::text(Heap& heap, uint32_t id) {
+    if (!lang_) return {};
+    std::vector<uint32_t> items;
+    Entries pairs;
+    bool map = false, entry = false;
+    {
+        std::lock_guard lock(mutex_);   // not while the elements are asked: their toString() may be the game's
+        syncView(id);
+        if (const auto e = entries_.find(id); e != entries_.end()) {
+            entry = true;
+            pairs.emplace_back(e->second.key, e->second.value);
+        } else if (const auto m = maps_.find(id); m != maps_.end()) {
+            map = true;
+            pairs = m->second;
+        } else if (lists_.contains(id) || sets_.contains(id)) {
+            items = elementsOf(id);
+        } else {
+            return {};
+        }
+    }
+    const auto one = [&](uint32_t object) { return object == id ? std::u16string(u"(this Collection)") : lang_->formatObject(heap, object); };
+    std::u16string all;
+    for (const auto& [key, value] : pairs) {
+        if (!all.empty()) all += u", ";
+        all += one(key) + u"=" + one(value);
+    }
+    if (entry) return all;
+    if (map) return u"{" + all + u"}";
+    for (size_t i = 0; i < items.size(); ++i) all += (i ? u", " : u"") + one(items[i]);
+    return u"[" + all + u"]";
+}
+
 std::optional<Value> CoreCollections::moreArrays(Heap& heap, std::u16string_view name, std::u16string_view sig,
                                                  std::span<const Value> args) {
     if (args.empty() || sig.size() < 3 || sig[1] != u'[' || args[0].kind != ValueKind::Reference) return {};

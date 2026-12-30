@@ -350,3 +350,7 @@ Except as contained in this notice, the name of a copyright holder
 shall not be used in advertising or otherwise to promote the sale, use
 or other dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+
+The engine also runs classes of Android's own Java library: platform/libcore of the same project and tag, Apache License 2.0,
+and java.util.concurrent, public domain (Doug Lea and the JCP JSR-166 Expert Group). They are listed in
+src/runtime/android/boot of HydrogenVM's source.

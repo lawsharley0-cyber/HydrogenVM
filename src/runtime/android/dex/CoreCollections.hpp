@@ -72,6 +72,7 @@ private:
     std::optional<Value> moreList(Heap& heap, std::u16string_view name, std::u16string_view signature, std::span<const Value> args);
     std::optional<Value> moreArrays(Heap& heap, std::u16string_view name, std::u16string_view signature, std::span<const Value> args);
     std::optional<Value> moreAlgorithm(Heap& heap, std::u16string_view name, std::u16string_view signature, std::span<const Value> args);
+    std::optional<std::u16string> text(Heap& heap, uint32_t id);   // toString(): [a, b], {k=v, k=v} or k=v
     uint32_t makeEntry(Heap& heap, uint32_t map, std::pair<uint32_t, uint32_t> entry);
     // keySet(), values() and entrySet() are the map itself seen another way: what is taken out of one is out of the map.
     void syncView(uint32_t id);

@@ -976,6 +976,8 @@ std::optional<Value> CoreCollections::invoke(Heap& heap, std::u16string_view typ
     if (args.empty()) return {};
     const auto id = reference(args.front());
     if (!id) return {};
+    if (name == u"toString" && args.size() == 1)
+        if (auto all = text(heap, id)) return ref(heap.newString(std::move(*all)));
     const auto receiverType = heap.typeOf(id);
     if (name == u"hasMoreElements" || name == u"nextElement")
         return iteratorMethod(heap, name == u"nextElement" ? u"next" : u"hasNext", name == u"nextElement" ? u"()Ljava/lang/Object;" : u"()Z", args);

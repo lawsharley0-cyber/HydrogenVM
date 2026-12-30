@@ -57,6 +57,13 @@ public:
     Execution readField(std::u16string_view type, std::u16string_view name, uint32_t receiver);
     Execution writeField(std::u16string_view type, std::u16string_view name, uint32_t receiver, Value value);
     Heap& heap();
+    // sun.misc.Unsafe, which Android's own java.util.concurrent is built on: a field has a number instead of a name, an
+    // element of an array its place in bytes. None if there's no such field, or nothing of ours is there.
+    std::optional<int64_t> fieldNumber(std::u16string_view type, std::u16string_view name);
+    static int32_t elementSize(std::u16string_view arrayType);
+    std::optional<Value> valueAt(uint32_t object, int64_t at);
+    bool setValueAt(uint32_t object, int64_t at, Value value);
+    std::optional<bool> swapValueAt(uint32_t object, int64_t at, Value expected, Value next);
     // Every number that the game's own classes and arrays keep: the object (0: the class itself), its name there, its type
     // (B C S I J F D) and its value. Nothing else of the machine may be used in between.
     using NumberVisit = std::function<void(uint32_t object, const std::u16string& name, char16_t type, Value& value)>;

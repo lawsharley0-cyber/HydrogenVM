@@ -224,6 +224,22 @@ void Arena::setElement(uint32_t reference, int32_t index, Value value) {
     backing->write(uint32_t(index), value);
 }
 
+bool Arena::swapElement(uint32_t reference, int32_t index, Value expected, Value next) {
+    auto& array = storage_->get(reference);
+    bounds(array, index);
+    if (next.kind != elementKind(array.type[1])) throw FormatError("array value kind disagrees with descriptor");
+    std::lock_guard lock(array.mutex);
+    // Two threads that swap hold the lock here too; plain writes to such an array go to the native side's memory.
+    if (array.backing) {
+        if (array.backing->read(uint32_t(index)).bits != expected.bits) return false;
+        array.backing->write(uint32_t(index), next);
+        return true;
+    }
+    if (array.elements[index].bits != expected.bits) return false;
+    array.elements[index] = next;
+    return true;
+}
+
 void Arena::bindArray(uint32_t reference, std::shared_ptr<ArrayBacking> backing, bool copyElements) {
     auto& array = storage_->get(reference);
     expectArray(array);
