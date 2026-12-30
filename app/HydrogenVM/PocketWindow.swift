@@ -397,7 +397,7 @@ private struct PocketKeys: View {
         }.padding(5).background(desk.era.isHolo ? Color.black : Color.gray)
     }
     private func keyView(_ key: String, action: @escaping () -> Void) -> some View {
-        let sound: AndroidSound = switch key { case "Space": .space; case "↵": .enter; case "⌫": .delete; default: .key }
+        let sound: AndroidSound = switch key { case "Space": .space; case "↵": .enter; case "⌫": .delete; default: .letter }
         return Button { desk.tick(sound); action() } label: {
             Text(key).lineLimit(1).minimumScaleFactor(0.62).frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(desk.era.isHolo ? .white : .black)

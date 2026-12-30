@@ -23,7 +23,8 @@ extension DeviceEra {
 /// them, and they leave a game's music and the player's alone. The iPhone look has none: Apple's are not free to use.
 @MainActor
 enum AndroidSound: String, CaseIterable {
-    case tick, lock, unlock, key, delete, space
+    case tick, lock, unlock, delete, space
+    case letter = "key"
     case enter = "return"
     static let key = "device.holo.sounds"
     private static var loaded: [AndroidSound: SystemSoundID] = [:]
