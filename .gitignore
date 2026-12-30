@@ -16,6 +16,9 @@ tools/toolchain/
 xcuserdata/
 __pycache__/
 *.png
+# Android 4's own icons, part of the apps (AndroidArt/android-NOTICE.txt).
+!/app/HydrogenVM/AndroidArt/*.png
+!/android/app/src/main/res/drawable*/*.png
 
 # Game archives are owner-supplied fixtures; do not commit additional IPAs.
 # The three historic tracked archives require a separate CI fixture migration.

@@ -22,6 +22,8 @@ work of §2. Look at the pull request first: it may be merged by the time you re
    confirmed by a Mac: a name used twice in `DeviceShell.swift` (`36403ab6`), and `.java` files copied into the app
    (`f778e0b5`, now excluded in `app/project.yml`). Linux can't compile the SwiftUI part, so wait for "iPhone — unsigned
    package", "editor" and "crash journal". GitHub is short of Macs: a job "cancelled" with 0 steps never ran; ask for it again.
+   Also fixed: `.gitignore` skipped `*.png`, so Android's own icons were in neither app until the commit that added them.
+   Check in the pictures that they show.
 2. **Nobody has looked at the newest theme pictures.** Artifact `file-editor-validation` of the editor job has them. Compare
    with the originals; "almost 1:1" is the owner's measure.
 3. Merge, run `ipa.yml` on `main`, and send the link once that build has succeeded. Say to install over the old app: deleting
