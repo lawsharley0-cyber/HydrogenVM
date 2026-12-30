@@ -269,6 +269,9 @@ void registerLibAndroid(Process& p) {
     A(c_navigation, "AConfiguration_getNavigation", "none");
     A(c_sdk, "AConfiguration_getSdkVersion", "19");
     A(c_zero, "AConfiguration_getKeysHidden", "0");
+    for (const char* n : {"AConfiguration_setOrientation", "AConfiguration_setDensity", "AConfiguration_setScreenSize", "AConfiguration_setLanguage",
+                          "AConfiguration_setCountry", "AConfiguration_setSdkVersion", "AConfiguration_copy"})
+        A(c_zero, n, "the configuration stays the phone's own");
     A(c_zero, "AConfiguration_getNavHidden", "0");
     A(c_zero, "AConfiguration_getUiModeType", "0");
     A(c_zero, "AConfiguration_getUiModeNight", "0");

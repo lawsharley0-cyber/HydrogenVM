@@ -100,10 +100,9 @@ void Jni::method(const std::string& cls, const std::string& name, const std::str
 }
 uint32_t Jni::methodId(const std::string& cls, const std::string& name, const std::string& sig, bool isStatic) {
     std::lock_guard<std::recursive_mutex> lk(mu);
-    for (size_t i = 0; i < methods.size(); ++i)
-        if (methods[i].cls == cls && methods[i].name == name && methods[i].sig == sig) return uint32_t(0x100 + i * 4);
-    methods.push_back({cls, name, sig, isStatic});
-    return uint32_t(0x100 + (methods.size() - 1) * 4);
+    const auto [it, fresh] = methodIds.emplace(cls + "." + name + sig, uint32_t(0x100 + methods.size() * 4));
+    if (fresh) methods.push_back({cls, name, sig, isStatic});
+    return it->second;
 }
 uint32_t Jni::fieldId(const std::string& cls, const std::string& name, const std::string& sig, bool isStatic) {
     std::lock_guard<std::recursive_mutex> lk(mu);
@@ -386,7 +385,28 @@ void newObject(Ctx& x, int mode) {
     ret(x, Dex::pendingException(x.proc) ? 0 : obj);
 }
 
-uint64_t fieldGet(Jni& j, jobject obj, uint32_t fid, bool isStatic) {
+// The game's own Java classes keep their fields in the interpreter (true: this one was read or written there).
+bool dexField(Ctx& x, jobject obj, uint32_t fid, bool isStatic, uint64_t* read, const uint64_t* write) {
+    Jni& j = J(x);
+    if (!j.interpretsDex.load(std::memory_order_relaxed)) return false;
+    Jni::FieldInfo f;
+    std::string cls;
+    {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        const uint32_t i = (fid - 0x100) / 4;
+        if (fid < 0x100 || i >= j.fieldInfos.size()) return false;
+        f = j.fieldInfos[i];
+        const JObject* o = isStatic ? nullptr : j.get(obj);
+        if (!isStatic && !o) return false;
+        cls = o ? o->cls : f.cls;
+    }
+    const jobject self = isStatic ? 0 : obj;
+    if (write) return Dex::writeFieldFromJni(j, x, cls, f.name, self, *write);
+    return Dex::readFieldFromJni(j, x, cls, f.name, self, *read);
+}
+uint64_t fieldGet(Ctx& x, jobject obj, uint32_t fid, bool isStatic) {
+    Jni& j = J(x);
+    if (uint64_t v = 0; dexField(x, obj, fid, isStatic, &v, nullptr)) return v;
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     const uint32_t i = (fid - 0x100) / 4;
     if (fid < 0x100 || i >= j.fieldInfos.size()) return 0;
@@ -394,10 +414,19 @@ uint64_t fieldGet(Jni& j, jobject obj, uint32_t fid, bool isStatic) {
     if (isStatic) { auto it = j.staticFields.find(f.cls + "." + f.name); return it == j.staticFields.end() ? 0 : it->second; }
     JObject* o = j.get(obj);
     if (!o) return 0;
+    if (f.cls.starts_with("java/nio/")) {   // a buffer's own fields, by the names Android's class has
+        if (f.name == "_elementSizeShift") {
+            const uint64_t size = o->fields["hvm.elemSize"];
+            return size == 8 ? 3 : size == 4 ? 2 : size == 2 ? 1 : 0;
+        }
+        for (const char* n : {"position", "limit", "capacity", "address"}) if (f.name == n) return o->fields["hvm." + f.name];
+    }
     auto it = o->fields.find(f.name);
     return it == o->fields.end() ? 0 : it->second;
 }
-void fieldSet(Jni& j, jobject obj, uint32_t fid, bool isStatic, uint64_t v) {
+void fieldSet(Ctx& x, jobject obj, uint32_t fid, bool isStatic, uint64_t v) {
+    Jni& j = J(x);
+    if (dexField(x, obj, fid, isStatic, nullptr, &v)) return;
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     const uint32_t i = (fid - 0x100) / 4;
     if (fid < 0x100 || i >= j.fieldInfos.size()) return;
@@ -610,16 +639,16 @@ Jni& jni(Process& p) {
             set(94, "GetFieldID", getField(false));
             set(144, "GetStaticFieldID", getField(true));
             for (int t = 0; t < 9; ++t) {
-                set(95 + t, "Get<T>Field", [](Ctx& x) { ret(x, fieldGet(J(x), arg(x, 1), arg(x, 2), false)); });
-                set(145 + t, "GetStatic<T>Field", [](Ctx& x) { ret(x, fieldGet(J(x), arg(x, 1), arg(x, 2), true)); });
+                set(95 + t, "Get<T>Field", [](Ctx& x) { ret(x, fieldGet(x, arg(x, 1), arg(x, 2), false)); });
+                set(145 + t, "GetStatic<T>Field", [](Ctx& x) { ret(x, fieldGet(x, arg(x, 1), arg(x, 2), true)); });
                 // Set<T>Field(env, obj, id, value): long and double values start at an even register.
                 const bool wide = t == 6 || t == 8;
                 set(104 + t, "Set<T>Field", [wide](Ctx& x) {
-                    fieldSet(J(x), arg(x, 1), arg(x, 2), false, wide ? (uint64_t(arg(x, 5)) << 32 | arg(x, 4)) : arg(x, 3));
+                    fieldSet(x, arg(x, 1), arg(x, 2), false, wide ? (uint64_t(arg(x, 5)) << 32 | arg(x, 4)) : arg(x, 3));
                     ret(x, 0);
                 });
                 set(154 + t, "SetStatic<T>Field", [wide](Ctx& x) {
-                    fieldSet(J(x), arg(x, 1), arg(x, 2), true, wide ? (uint64_t(arg(x, 5)) << 32 | arg(x, 4)) : arg(x, 3));
+                    fieldSet(x, arg(x, 1), arg(x, 2), true, wide ? (uint64_t(arg(x, 5)) << 32 | arg(x, 4)) : arg(x, 3));
                     ret(x, 0);
                 });
             }

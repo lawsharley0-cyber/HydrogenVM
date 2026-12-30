@@ -2,6 +2,7 @@
 // every engine: the activity as a Context (its folders, package, class loader), java.io.File,
 // java.lang.ClassLoader / Class, and SDK classes whose calls change nothing for an offline game
 // (analytics, ads, social). Engine-specific classes live with their driver (App.cpp).
+#include "runtime/android/JavaExtras.hpp"
 #include "runtime/android/Jni.hpp"
 #include <chrono>
 #include <ctime>
@@ -294,6 +295,7 @@ void registerJavaPlatform(Jni& j) {
     registerJavaUi(j);
     registerJavaStdlib(j);
     registerJavaGles(j);
+    registerJavaExtras(j);
 }
 
 } // namespace Hydrogen::Runtime::Android

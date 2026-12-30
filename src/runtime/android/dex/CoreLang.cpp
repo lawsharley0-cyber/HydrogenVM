@@ -1157,6 +1157,13 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
         const auto pos = text.rfind(char16_t(ch));
         return word(pos == std::u16string::npos ? uint32_t(-1) : uint32_t(pos));
     }
+    if (name == u"lastIndexOf" && (sig == u"(Ljava/lang/String;)I" || sig == u"(Ljava/lang/String;I)I")) {
+        const uint32_t other = asRef(args[1]);
+        if (!other) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        const int32_t from = args.size() == 3 ? asInt(args[2]) : int32_t(text.size());
+        const auto pos = from < 0 ? std::u16string::npos : text.rfind(heap.string(other), size_t(from));
+        return word(pos == std::u16string::npos ? uint32_t(-1) : uint32_t(pos));
+    }
     if (name == u"lastIndexOf" && sig == u"(II)I" && args.size() == 3) {
         const int32_t ch = asInt(args[1]);
         const int32_t from = asInt(args[2]);

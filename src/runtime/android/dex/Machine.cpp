@@ -212,7 +212,16 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         if (host.call)
             if (auto value = host.call(owner, symbol.first, symbol.second, isStatic, native, args))
                 return *value;
+        if (!native && host.missing)
+            if (auto value = host.missing(owner, symbol.first, symbol.second, isStatic, args)) return *value;
         throw JavaException{native ? u"Ljava/lang/UnsatisfiedLinkError;" : u"Ljava/lang/NoSuchMethodError;"};
+    }
+
+    // The first class above `cls` that isn't the game's own: a game's Activity is an android/app/Activity.
+    std::u16string platformAncestor(const LinkedClass& cls) const {
+        const LinkedClass* c = &cls;
+        for (int depth = 0; c->super && depth < 256; ++depth) c = c->super;
+        return c->superName;
     }
 
     Value run(const BoundMethod& method, std::span<const Value> args, Budget& budget) {
@@ -482,6 +491,8 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             }
             case InvokeKind::Static: break;
         }
+        if (!resolved && host.missing && kind != InvokeKind::Direct)
+            if (auto value = host.missing(platformAncestor(receiver), key.first, key.second, false, args)) return *value;
         if (!resolved) throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
         if (resolved->method.flags & 8) throw JavaException{u"Ljava/lang/IncompatibleClassChangeError;"};
         return run(*resolved, args, budget);

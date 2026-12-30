@@ -321,7 +321,10 @@ void Arena::notify(uint32_t reference, bool all) {
 bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
     if (from == to || to == u"Ljava/lang/Object;") return true;
     if (from.starts_with(u'[')) {
-        if (to == u"Ljava/lang/Cloneable;" || to == u"Ljava/io/Serializable;") return true;
+        if ((from == u"Ljava/util/TreeMap;" || from == u"Ljava/util/concurrent/ConcurrentSkipListMap;") && (to == u"Ljava/util/NavigableMap;" || to == u"Ljava/util/SortedMap;")) return true;
+    if ((from == u"Ljava/util/TreeSet;" || from == u"Ljava/util/concurrent/ConcurrentSkipListSet;") && (to == u"Ljava/util/NavigableSet;" || to == u"Ljava/util/SortedSet;")) return true;
+    if (from == u"Ljava/util/LinkedList;" && (to == u"Ljava/util/Deque;" || to == u"Ljava/util/Queue;")) return true;
+    if (to == u"Ljava/lang/Cloneable;" || to == u"Ljava/io/Serializable;") return true;
         if (to.starts_with(u'[') && from.size() > 1 && to.size() > 1 &&
             (from[1] == u'L' || from[1] == u'[') && (to[1] == u'L' || to[1] == u'['))
             return assignable(from.substr(1), to.substr(1));
@@ -496,6 +499,14 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/util/LinkedList;", u"Ljava/util/AbstractList;"},
         {u"Ljava/util/Vector;", u"Ljava/util/AbstractList;"},
         {u"Ljava/util/Stack;", u"Ljava/util/Vector;"},
+        {u"Ljava/util/SortedMap;", u"Ljava/util/Map;"}, {u"Ljava/util/NavigableMap;", u"Ljava/util/SortedMap;"},
+        {u"Ljava/util/SortedSet;", u"Ljava/util/Set;"}, {u"Ljava/util/NavigableSet;", u"Ljava/util/SortedSet;"},
+        {u"Ljava/util/concurrent/ConcurrentSkipListMap;", u"Ljava/util/AbstractMap;"},
+        {u"Ljava/util/concurrent/ConcurrentSkipListSet;", u"Ljava/util/AbstractSet;"},
+        {u"Ljava/util/concurrent/ConcurrentLinkedDeque;", u"Ljava/util/Deque;"},
+        {u"Ljava/util/concurrent/BlockingDeque;", u"Ljava/util/concurrent/BlockingQueue;"},
+        {u"Ljava/util/concurrent/LinkedBlockingDeque;", u"Ljava/util/concurrent/BlockingDeque;"},
+        {u"Ljava/util/Collections$ReverseComparator;", u"Ljava/util/Comparator;"},
         {u"Ljava/util/concurrent/CopyOnWriteArrayList;", u"Ljava/util/AbstractList;"},
         {u"Ljava/util/AbstractList;", u"Ljava/util/List;"},
         {u"Ljava/util/List;", u"Ljava/util/Collection;"},

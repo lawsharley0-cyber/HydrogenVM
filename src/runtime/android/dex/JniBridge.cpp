@@ -57,13 +57,21 @@ std::string toMutf8(std::u16string_view text) {
     return out;
 }
 
+// float.class and what a field of type float says are one class: "F" to the machine, "float" to JNI and to the game.
+constexpr std::pair<char16_t, std::string_view> kPrimitives[] = {
+    {u'Z', "boolean"}, {u'B', "byte"}, {u'C', "char"}, {u'S', "short"}, {u'I', "int"},
+    {u'J', "long"}, {u'F', "float"}, {u'D', "double"}, {u'V', "void"}};
+
 std::u16string descriptor(std::string_view cls) {
+    for (const auto& [letter, word] : kPrimitives) if (cls == word) return {letter};
     const auto name = fromUtf8(cls);
     if (name == u"[L") return u"[Ljava/lang/Object;";
     return cls.starts_with('[') ? name : u"L" + name + u";";
 }
 
 std::string className(std::u16string_view type) {
+    if (type.size() == 1)
+        for (const auto& [letter, word] : kPrimitives) if (type[0] == letter) return std::string(word);
     if (type.size() > 2 && type.front() == u'L' && type.back() == u';')
         type = type.substr(1, type.size() - 2);
     return toMutf8(type);
@@ -142,6 +150,7 @@ public:
                 [this](auto type, auto name, auto sig, auto receiver, auto write) {
                     return externalField(type, name, sig, receiver, write);
                 },
+                [this](auto type, auto name, auto sig, bool stat, auto args) { return answerMissing(type, name, sig, stat, args); },
                 [&p] {
                     if (p.stopping()) throw ProcessExit(0, "stopping");
                 },
@@ -159,6 +168,56 @@ public:
                 u"(Ljava/lang/Object;Ljava/lang/Object;)I", callArgs, false);
             if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
             return int32_t(uint32_t(std::get<Value>(exec).bits));
+        });
+        collections.setNatural([this](uint32_t, uint32_t a, uint32_t b) -> int32_t {
+            if (!a || !b) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const Value both[2] = {{ValueKind::Reference, a}, {ValueKind::Reference, b}};
+            const auto type = machine->heap().typeOf(a);
+            if (!machine->classInfo(type).defined || machine->isAssignable(type, u"Ljava/lang/Enum;"))
+                if (const auto by = lang.invoke(machine->heap(), u"Ljava/lang/Comparable;", u"compareTo", u"(Ljava/lang/Object;)I", false, both))
+                    return int32_t(uint32_t(by->bits));
+            const auto exec = machine->callInstance(type, u"compareTo", u"(Ljava/lang/Object;)I", both, false);
+            if (const auto* ex = std::get_if<JavaException>(&exec)) {
+                if (!ex->reference && ex->type == u"Ljava/lang/NoSuchMethodError;") throw JavaException{u"Ljava/lang/ClassCastException;"};
+                throw *ex;
+            }
+            return int32_t(uint32_t(std::get<Value>(exec).bits));
+        });
+        collections.setCall([this](uint32_t object, std::u16string_view name, std::u16string_view signature, std::vector<uint32_t> args) -> Value {
+            if (!object) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            std::vector<Value> all{{ValueKind::Reference, object}};
+            for (const uint32_t a : args) all.push_back({ValueKind::Reference, a});
+            const auto exec = machine->callInstance(machine->heap().typeOf(object), name, signature, all, false);
+            if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
+            return std::get<Value>(exec);
+        });
+        collections.setElements([this](uint32_t collection) -> std::optional<std::vector<uint32_t>> {
+            // A collection that is one of the game's own classes: through its toArray(), as java.util does.
+            const auto type = machine->heap().typeOf(collection);
+            if (!machine->classInfo(type).defined) return std::nullopt;
+            const Value self{ValueKind::Reference, collection};
+            const auto exec = machine->callInstance(type, u"toArray", u"()[Ljava/lang/Object;", {&self, 1}, false);
+            std::vector<uint32_t> items;
+            if (const auto* array = std::get_if<Value>(&exec); array && array->bits) {
+                const int32_t n = int32_t(machine->heap().length(uint32_t(array->bits)));
+                for (int32_t i = 0; i < n; ++i) items.push_back(uint32_t(machine->heap().element(uint32_t(array->bits), i).bits));
+                return items;
+            }
+            const auto made = machine->callInstance(type, u"iterator", u"()Ljava/util/Iterator;", {&self, 1}, false);
+            const auto* iterator = std::get_if<Value>(&made);
+            if (!iterator || !iterator->bits) return std::nullopt;
+            const auto ask = [&](std::u16string_view name, std::u16string_view signature) -> uint64_t {
+                const auto it = machine->heap().typeOf(uint32_t(iterator->bits));
+                if (!machine->classInfo(it).defined) {
+                    const auto value = external(it, name, signature, false, false, {iterator, 1});
+                    return value ? value->bits : 0;
+                }
+                const auto exec = machine->callInstance(it, name, signature, {iterator, 1}, false);
+                if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
+                return std::get<Value>(exec).bits;
+            };
+            while (ask(u"hasNext", u"()Z") & 1) items.push_back(uint32_t(ask(u"next", u"()Ljava/lang/Object;")));
+            return items;
         });
         collections.setFunctionApply([this](uint32_t fn, uint32_t arg) -> uint32_t {
             const Value callArgs[2] = {
@@ -308,7 +367,33 @@ public:
                 (field != j.staticFields.end() && field->first.starts_with(prefix))) return true;
         }
         process.reportMissing("DEX class " + cls);
-        return false;
+        return isAndroid(cls);   // an object that does nothing; its methods go to answerMissing
+    }
+
+    static bool isAndroid(std::string_view cls) { return cls.starts_with("android/"); }
+
+    // A method of Android's that HydrogenVM doesn't have (external() reported it). A library that asks through JNI gets
+    // 0, "" or null and goes on (Jni::invoke); Java code does too, instead of ending the game over a keyboard label or a
+    // clipboard listener. An object is one of the declared type, so that what is then asked of it is answered here as
+    // well, but what looks something up finds nothing. Of the Java library only methods that answer nothing go on: a
+    // number or an object made up there would send the game on with a wrong value.
+    std::optional<Value> answerMissing(std::u16string_view owner, std::u16string_view name,
+                                       std::u16string_view signature, bool stat, std::span<const Value> args) {
+        const auto cls = className(owner), sig = toMutf8(signature);
+        const char type = returnType(sig);
+        const bool android = isAndroid(cls);
+        if (!android && !(type == 'V' && (cls.starts_with("java/") || cls.starts_with("javax/")))) return std::nullopt;
+        if (type != 'L' && type != '[') return Value{kind(type), 0};
+        const std::u16string answer(signature.substr(signature.find(u')') + 1));
+        auto& heap = machine->heap();
+        if (type == '[') return Value{ValueKind::Reference, heap.array(answer, 0)};
+        if (answer == u"Ljava/lang/String;") return Value{ValueKind::Reference, heap.newString(u"")};
+        // setTitle() of a dialog's builder and the like answer the object itself.
+        if (!stat && !args.empty() && answer == owner && !name.starts_with(u"get")) return args.front();
+        for (const auto lookup : {u"find", u"peek", u"poll", u"next", u"query", u"getParent", u"getNext", u"getPrevious", u"getRoot"})
+            if (name.starts_with(lookup)) return Value{ValueKind::Reference, 0};
+        if (!isAndroid(className(answer))) return Value{ValueKind::Reference, 0};
+        return Value{ValueKind::Reference, heap.object(answer)};
     }
 
     std::optional<Value> externalField(std::u16string_view owner, std::u16string_view name,
@@ -343,6 +428,11 @@ public:
                 auto* slot = j.get(object);
                 if (!slot) return std::nullopt;
                 const auto it = slot->fields.find(member);
+                if (it == slot->fields.end() && isAndroid(cls)) {   // one of Android's that nobody has set yet
+                    if (write) slot->fields[member] = written;
+                    else if (member == "metaData") return Value{ValueKind::Reference, machine->heap().object(std::u16string(signature))};
+                    return Value{kind(char(signature.front())), write ? write->bits : 0};
+                }
                 if (it == slot->fields.end()) {
                     process.logf(LogLevel::Warning, "Missing: DEX field %s.%s:%s", cls.c_str(), member.c_str(), toMutf8(signature).c_str());
                     return std::nullopt;
@@ -353,6 +443,7 @@ public:
                 const auto it = j.staticFields.find(cls + "." + member);
                 if (it == j.staticFields.end()) {
                     process.logf(LogLevel::Warning, "Missing: DEX static field %s.%s:%s", cls.c_str(), member.c_str(), toMutf8(signature).c_str());
+                    if (isAndroid(cls)) return Value{kind(char(signature.front())), write ? write->bits : 0};
                     return std::nullopt;
                 }
                 if (write) it->second = written;

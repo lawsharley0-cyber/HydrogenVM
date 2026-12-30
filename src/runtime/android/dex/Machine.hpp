@@ -15,6 +15,10 @@ public:
         std::function<bool(std::u16string_view)> hasClass;
         std::function<std::optional<Value>(std::u16string_view, std::u16string_view, std::u16string_view,
                                           std::optional<uint32_t>, std::optional<Value>)> field;
+        // A platform method that nothing answers: what to go on with, or nothing to raise NoSuchMethodError. Asked last,
+        // when every class that could have it was tried.
+        std::function<std::optional<Value>(std::u16string_view, std::u16string_view, std::u16string_view,
+                                          bool, std::span<const Value>)> missing;
         std::function<void()> checkMonitorStop;
         // Object.wait on a thread that also has to drive other work (Arena's waitPump).
         std::function<bool()> waitPump;
