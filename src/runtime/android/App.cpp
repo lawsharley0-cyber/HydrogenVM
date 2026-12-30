@@ -1,5 +1,6 @@
 // HydrogenVM — an Android game's activity: the Java classes its native code calls, and the
 // lifecycle and frame loop a GLSurfaceView would drive. See Android.hpp.
+#include "SDLLaunch.hpp"
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/android/JavaExtras.hpp"
 #include "runtime/android/Jni.hpp"
@@ -122,6 +123,51 @@ void linkExternalData(Process& p, const std::string& external) {
 }
 
 } // namespace
+
+// SDL calls the native entry directly, without the Java launcher that chooses data paths.
+// Only pass paths within this guest. Keep existing installations in Documents usable.
+std::map<std::string, std::string> prepareSDLLaunch(Process& p, const std::string& library, const std::string& entry, const std::string& libDir) {
+    std::map<std::string, std::string> env;
+    const std::string documents = p.homePath() + "/Documents";
+    if (library == "libxash.so" && entry == "SDL_main") {
+        const auto base = documents + "/xash";
+        if (!p.makeFolder(base + "/valve")) return {};
+        // FWGS asks its concrete SDL activity for the engine assets. A direct
+        // start has no calling mod package or separate mod AssetManager.
+        auto& j = jni(p);
+        const auto activity = j.staticFields.at("hvm.activity"), assets = j.staticFields.at("hvm.assets");
+        const auto& cls = j.get(jobject(activity))->cls;
+        j.method(cls, "getContext", "()Landroid/content/Context;", [activity](Jni&, Ctx&, jobject, const auto&) { return activity; });
+        j.method(cls, "getAssets", "(Z)Landroid/content/res/AssetManager;", [assets](Jni&, Ctx&, jobject, const auto& args) {
+            return !args.empty() && args[0] ? assets : JValue(0);
+        });
+        j.method(cls, "getCallingPackage", "()Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); }); // launched directly
+        linkExternalFiles(p, fs::path(base) / "valve");
+        env["XASH3D_BASEDIR"] = p.guestPath(base);
+        env["XASH3D_GAME"] = "valve";
+        env["XASH3D_GAMELIBDIR"] = p.guestPath(libDir);
+        if (p.makeFolder(base + "/crashes")) env["XASH3D_CRASH_DIR"] = p.guestPath(base + "/crashes");
+    } else if (entry == "LauncherMainAndroid") {
+        if (!p.makeFolder(documents)) return {};
+        const auto native = p.guestPath(libDir);
+        env["APP_LIB_PATH"] = native;
+        env["APP_MOD_LIB"] = native;
+        env["LD_LIBRARY_PATH"] = native;
+        env["APP_DATA_PATH"] = p.guestPath(p.homePath());
+        std::error_code ec;
+        const auto source = documents + "/srceng";
+        auto game = documents;
+        for (const auto& path : {source, documents, externalRoot(p) + "/srceng"}) {
+            if (fs::is_regular_file(p.fenced(path + "/hl2/gameinfo.txt"), ec)) {
+                game = path;
+                break;
+            }
+        }
+        env["GAME_PATH"] = p.guestPath(game);
+        env["VALVE_GAME_PATH"] = p.guestPath(game);
+    }
+    return env;
+}
 
 // The game may name its data folder after another package than the APK's (a repackaged
 // build): link whichever Android/data/<package>/files it looks in.
@@ -1077,13 +1123,6 @@ struct SdlDriver final : Driver {
                 if (lib->so.image.symbols.count("LauncherMainAndroid")) {
                     mainLib = lib->name;
                     mainFn = "LauncherMainAndroid";
-                    const std::string libDir = x.proc.guestPath(x.proc.service<Library>().libDir);
-                    const std::string gameDir = x.proc.guestPath(x.proc.homePath() + "/Documents");
-                    x.proc.makeFolder(x.proc.homePath() + "/Documents");
-                    x.proc.setenv("APP_LIB_PATH", libDir);
-                    x.proc.setenv("APP_MOD_LIB", libDir);
-                    x.proc.setenv("LD_LIBRARY_PATH", libDir);
-                    x.proc.setenv("GAME_PATH", gameDir);
                     break;
                 }
         }
@@ -1094,6 +1133,8 @@ struct SdlDriver final : Driver {
                  [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method("org/libsdl/app/SDLActivity", "messageboxShowMessageBox", "(ILjava/lang/String;Ljava/lang/String;[I[I[Ljava/lang/String;[I)I",
                  [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        for (const auto& [name, value] : prepareSDLLaunch(x.proc, mainLib, mainFn, x.proc.service<Library>().libDir))
+            x.proc.setenv(name, value);
         const uint32_t entry = x.proc.registerHostFunction("__hvm_sdl_main", [this, mainLib, mainFn](Ctx& tx) {
             const jobject args = j.newArray('L', 0);
             if (JObject* o = j.get(args)) o->permanent = true;

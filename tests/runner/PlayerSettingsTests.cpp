@@ -5,6 +5,7 @@
 #include "runtime/Session.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/android/Jni.hpp"
+#include "runtime/android/SDLLaunch.hpp"
 #include "runtime/foundation/Foundation.hpp"
 #include "runtime/uikit/UIKit.hpp"
 
@@ -727,6 +728,34 @@ void musicAndEffects(const Check& check) {
     g.p.mixer().setOtherMusic(true);
     check(quiet == 0 && asks() == 1, "your music: a game that asks whether other music plays gets the true answer");
 }
+void sdlLaunchPaths(const Check& check) {
+    const Folder home("android-sdl");
+    Game g(androidGame(home));
+    const auto lib = home.str() + "/lib";
+    auto env = Android::prepareSDLLaunch(g.p, "libmain.so", "SDL_main", lib);
+    check(env["XASH3D_BASEDIR"].empty() && env["VALVE_GAME_PATH"].empty(), "SDL: unrelated games keep their own environment");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Documents"), "SDL: Source keeps a legacy Documents installation");
+    home.put("Library/Caches/sdcard/srceng/hl2/gameinfo.txt", "test");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Library/Caches/sdcard/srceng"), "SDL: Source also finds the Android external storage layout");
+    env = Android::prepareSDLLaunch(g.p, "libxash.so", "SDL_main", lib);
+    const auto activity = Android::jni(g.p).staticFields["hvm.activity"];
+    check(activity != 0 && g.java("com/ea/blast/MainActivity", "getContext", "()Landroid/content/Context;", Android::jobject(activity)) == activity,
+          "SDL: the concrete activity returns its context");
+    const auto engineAssets = g.java("com/ea/blast/MainActivity", "getAssets", "(Z)Landroid/content/res/AssetManager;", Android::jobject(activity), {1});
+    const auto modAssets = g.java("com/ea/blast/MainActivity", "getAssets", "(Z)Landroid/content/res/AssetManager;", Android::jobject(activity), {0});
+    check(engineAssets && engineAssets == Android::jni(g.p).staticFields["hvm.assets"] && !modAssets,
+          "SDL: direct FWGS launch has engine assets but no calling mod package");
+    const auto root = home.str() + "/Documents/xash";
+    check(env["XASH3D_BASEDIR"] == g.p.guestPath(root) && env["XASH3D_GAME"] == "valve" &&
+          fs::is_directory(root + "/valve"), "SDL: FWGS finds its valve folder under the guest base directory");
+    home.put("Documents/srceng/hl2/gameinfo.txt", "test");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Documents/srceng") &&
+          env["APP_LIB_PATH"] == g.p.guestPath(lib), "SDL: Source finds the srceng installation and native libraries");
+}
+
 void musicInAndroidGame(const Check& check) {
     const Folder home("android-music");
     Game g(androidGame(home));
@@ -753,5 +782,6 @@ int runPlayerSettingsTests(const std::function<void(bool, const char*)>& check) 
     vibrationInAndroidGame(ck);
     musicAndEffects(ck);
     musicInAndroidGame(ck);
+    sdlLaunchPaths(ck);
     return failures;
 }
