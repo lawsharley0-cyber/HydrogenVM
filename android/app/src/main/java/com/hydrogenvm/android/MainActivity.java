@@ -37,7 +37,6 @@ public class MainActivity extends Activity {
     private android.widget.EditText search;
     private android.widget.GridView grid;
     private LinearLayout dots;
-    private TextView drawer;
     private float startX, startY;
     private int page, mode;
     private List<Games.Game> library = new java.util.ArrayList<>();
@@ -55,57 +54,28 @@ public class MainActivity extends Activity {
         return label;
     }
 
-    private TextView shortcut(LinearLayout dock, String name, int icon, int color, Runnable action) {
+    /** One thing to touch, drawn in Android 4's own way: a free shape, no tile around it. In the dock it has no name under it. */
+    private void shortcut(LinearLayout row, String name, boolean named, Runnable action) {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER);
+        item.setContentDescription(name);
         ImageView image = new ImageView(this);
-        if (icon == android.R.drawable.ic_menu_myplaces || icon == android.R.drawable.ic_menu_manage) {
-            Bitmap picture = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
-            android.graphics.Canvas canvas = new android.graphics.Canvas(picture);
-            android.graphics.Paint pen = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            pen.setColor(Color.WHITE);
-            if (icon == android.R.drawable.ic_menu_myplaces) {
-                canvas.drawCircle(48, 29, 21, pen);
-                canvas.drawRoundRect(11, 54, 85, 92, 18, 18, pen);
-            } else {
-                canvas.drawRoundRect(6, 30, 90, 85, 6, 6, pen);
-                pen.setStyle(android.graphics.Paint.Style.STROKE);
-                pen.setStrokeWidth(7);
-                canvas.drawRoundRect(30, 13, 66, 34, 6, 6, pen);
-                pen.setColor(color);
-                canvas.drawLine(6, 54, 90, 54, pen);
-                canvas.drawRect(43, 48, 53, 62, pen);
-            }
-            image.setImageBitmap(picture);
-        } else {
-            image.setImageResource(icon);
-            if (color != 0) image.setColorFilter(Color.WHITE);
-        }
-        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        if (color != 0) {
-            android.graphics.drawable.GradientDrawable tile = new android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{color, color & 0xccffffff, color});
-            tile.setStroke(dp(1), 0x99ffffff);
-            tile.setCornerRadius(dp(4));
-            image.setBackground(tile);
-            image.setPadding(dp(6), dp(6), dp(6), dp(6));
-        }
+        image.setImageDrawable(new HoloIcon(name));
         style.remember(name, image);
-        item.addView(image, new LinearLayout.LayoutParams(dp(46), dp(46)));
-        TextView text = caption(name);
-        text.setPadding(0, dp(6), 0, 0);
-        item.addView(text);
+        item.addView(image, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        if (named) {
+            TextView text = caption(name);
+            text.setPadding(0, dp(5), 0, 0);
+            item.addView(text);
+        }
         item.setBackground(highlight());
         item.setSoundEffectsEnabled(false);
         item.setOnClickListener(v -> { feedback(v); action.run(); });
-        dock.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
-        return text;
+        row.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
     }
 
-    private LinearLayout homeRoot, favorites, utilityRow;
-    private android.widget.TextClock widget;
+    private LinearLayout homeRoot, utilityRow, widget;
     private android.graphics.drawable.GradientDrawable sky;
     private AlertDialog lockDialog;
     private HomeStyle style;
@@ -122,8 +92,23 @@ public class MainActivity extends Activity {
     private TextView toast;
     private final Runnable hideToast = () -> { if (toast != null) toast.setVisibility(View.GONE); };
 
+    /** Android 4's own sounds, from its open source. */
+    private android.media.SoundPool sounds;
+    private int tick, lock, unlock;
+    private void loadSounds() {
+        sounds = new android.media.SoundPool.Builder().setMaxStreams(2).setAudioAttributes(new android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build();
+        tick = sounds.load(this, R.raw.android_tick, 1);
+        lock = sounds.load(this, R.raw.android_lock, 1);
+        unlock = sounds.load(this, R.raw.android_unlock, 1);
+    }
+    private void sound(int id) {
+        if (sounds != null && option("sounds")) sounds.play(id, 1, 1, 0, 0, 1);
+    }
+
     private void feedback(View v) {
-        style.play(HomeStyle.TOUCH);
+        sound(tick);
         if (option("vibrate")) v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
     }
 
@@ -156,10 +141,10 @@ public class MainActivity extends Activity {
 
     private void addChrome(LinearLayout root) {
         dark = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[]{Color.BLACK,0xff1b2226});
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[]{Color.BLACK,Color.BLACK});
         titleBar = new LinearLayout(this);
         titleBar.setGravity(Gravity.CENTER_VERTICAL);
-        titleBar.setBackgroundColor(0xff282828);
+        titleBar.setBackgroundColor(0xff222222);
         ImageView icon = new ImageView(this);
         icon.setImageResource(android.R.drawable.ic_dialog_dialer);
         icon.setPadding(dp(8),dp(8),dp(8),dp(8));
@@ -191,12 +176,11 @@ public class MainActivity extends Activity {
         titleBar.addView(more,new LinearLayout.LayoutParams(dp(48),-1));
         root.addView(titleBar,new LinearLayout.LayoutParams(-1,dp(48)));
         tabs = new LinearLayout(this);
-        tabs.setBackgroundColor(0xff222222);
+        tabs.setBackgroundColor(Color.BLACK);
         for(int i=0; i<3; i++){
             int index=i;
             TextView tab=caption(new String[]{"APPS","RECENT","TOOLS"}[i]);
             tab.setTextSize(12);
-            tab.setTextColor(BLUE);
             tab.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             tab.setBackground(highlight());
             tab.setSoundEffectsEnabled(false);
@@ -207,26 +191,25 @@ public class MainActivity extends Activity {
         root.addView(tabs,new LinearLayout.LayoutParams(-1,dp(44)));
     }
 
-    private void underline(android.widget.EditText field) {
-        field.setBackground(new android.graphics.drawable.Drawable() {
-            final android.graphics.Paint paint = new android.graphics.Paint();
-            @Override public void draw(android.graphics.Canvas c) {
-                paint.setColor(field.isFocused() ? BLUE : 0x99b3e5fc);
-                int b=getBounds().bottom, w=getBounds().width();
-                c.drawRect(0,b-dp(1),w,b,paint);
-                c.drawRect(0,b-dp(6),dp(1),b,paint);
-                c.drawRect(w-dp(1),b-dp(6),w,b,paint);
-            }
-            @Override public void setAlpha(int value){paint.setAlpha(value);}
-            @Override public void setColorFilter(android.graphics.ColorFilter value){paint.setColorFilter(value);}
-            @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
-        });
+    private android.widget.TextClock clock(String day, String half, String face, int weight, float size) {
+        android.widget.TextClock part = new android.widget.TextClock(this);
+        part.setFormat24Hour(day);
+        part.setFormat12Hour(half);
+        part.setTypeface(android.graphics.Typeface.create(face, weight));
+        part.setTextSize(size);
+        part.setIncludeFontPadding(false);
+        part.setPadding(dp(2), 0, dp(2), 0);
+        part.setTextColor(Color.WHITE);
+        part.setShadowLayer(dp(2), 0, dp(1), 0x99000000);
+        return part;
     }
 
     void appearance() {
         boolean home = mode == 0 && search.length() == 0;
         boolean tall = getResources().getConfiguration().screenHeightDp >= 520;
         titleBar.setVisibility(home || !tall ? View.GONE : View.VISIBLE);
+        search.setVisibility(mode == 0 ? View.VISIBLE : View.GONE);
+        dock.setVisibility(home ? View.VISIBLE : View.GONE);
         tabs.setVisibility(!home && search.length()==0 && tall ? View.VISIBLE : View.GONE);
         heading.setText(search.length()>0 ? "Search" : mode==1 ? "Recent games" : "Applications");
 
@@ -235,11 +218,11 @@ public class MainActivity extends Activity {
             android.graphics.drawable.ColorDrawable line=new android.graphics.drawable.ColorDrawable(BLUE);
             line.setBounds(0,0,dp(96),dp(active?4:1));
             tabLabels[i].setCompoundDrawables(null,null,null,line);
+            tabLabels[i].setTextColor(active ? Color.WHITE : 0xff999999);
             tabLabels[i].setSelected(active);
         }
         widget.setVisibility(home && tall && option("clock") ? View.VISIBLE : View.GONE);
         utilityRow.setVisibility(mode == 2 && search.length() == 0 && tall ? View.VISIBLE : View.GONE);
-        favorites.setVisibility(home && tall && option("favorites") ? View.VISIBLE : View.GONE);
         sky.setColors(option("blue") ? new int[]{0xff24acdc, 0xff068bbe, 0xff03548a, 0xff042148}
                 : new int[]{0xff222433, 0xff434d61, 0xff1b2639, 0xff101318});
         if (home) homeRoot.setBackground(style.background(sky));
@@ -273,11 +256,11 @@ public class MainActivity extends Activity {
     }
 
     private void homeSettings() {
-        String[] options = {"Clock widget", "Communication shortcuts", "Ice blue wallpaper", "Home transitions", "Sound feedback", "Haptic feedback", "Game navigation bar"};
-        String[] keys = {"clock", "favorites", "blue", "motion", "click", "vibrate", "navigation"};
+        String[] options = {"Clock widget", "Blue wallpaper", "Home transitions", "Touch sounds", "Vibrate on touch", "Game navigation bar"};
+        String[] keys = {"clock", "blue", "motion", "sounds", "vibrate", "navigation"};
         if (style.hasWallpaper()) {
-            options[2] = "Use custom wallpaper";
-            keys[2] = "customWallpaper";
+            options[1] = "Use custom wallpaper";
+            keys[1] = "customWallpaper";
         }
         boolean[] enabled = new boolean[keys.length];
         for (int i = 0; i < keys.length; i++) enabled[i] = option(keys[i]);
@@ -324,8 +307,8 @@ public class MainActivity extends Activity {
             }
             return true;
         });
-        style.play(HomeStyle.LOCK);
-        lockDialog.setOnDismissListener(d -> style.play(HomeStyle.UNLOCK));
+        lockDialog.setOnDismissListener(d -> sound(unlock));
+        sound(lock);
         lockDialog.show();
         lockDialog.getWindow().setLayout(-1,-1);
     }
@@ -346,6 +329,8 @@ public class MainActivity extends Activity {
         populate();
     }
 
+    private LinearLayout dock;
+
     private void populate() {
         String query = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
         List<Games.Game> shown = new java.util.ArrayList<>(library);
@@ -360,26 +345,28 @@ public class MainActivity extends Activity {
         } else {
             shown.sort((a,b) -> Long.compare(prefs.getLong("played." + b.bundleId, 0), prefs.getLong("played." + a.bundleId, 0)));
         }
-        int capacity = mode == 0 && query.isEmpty() ? 4 : 20;
+        boolean home = mode == 0 && query.isEmpty();
+        int capacity = home ? 8 : 20;
         int count = Math.max(1, (shown.size() + capacity - 1) / capacity);
         page = Math.min(count - 1, Math.max(0, page));
         appearance();
-        grid.setStackFromBottom(capacity == 4);
+        grid.setStackFromBottom(home);
         adapter.clear();
         adapter.addAll(shown.subList(page * capacity, Math.min(shown.size(), (page + 1) * capacity)));
         grid.setSelection(0);
         empty.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
         empty.setText(!query.isEmpty() ? "No matches · Clear search" : mode == 1 ? "No recent games · Home" : "＋  Import an .ipa or .apk");
-        drawer.setText(mode == 2 ? "Home" : "Apps");
         dots.removeAllViews();
         for (int i = Math.max(0, page - 3); i < Math.min(count, page + 4); i++) {
             final int index = i;
-            TextView dot = caption(i == 0 ? "⌂" : "▪");
-            dot.setTextSize(19);
-            dot.setAlpha(page == i ? 1f : 0.5f);
-            dot.setContentDescription("Page " + (i + 1) + " of " + count);
-            dot.setOnClickListener(v -> { page = index; populate(); });
-            dots.addView(dot, new LinearLayout.LayoutParams(dp(44), -1));
+            // A thin line over the dock; its bright part is the page.
+            View line = new View(this);
+            android.graphics.drawable.ColorDrawable color = new android.graphics.drawable.ColorDrawable(page == i && count > 1 ? BLUE : 0x55ffffff);
+            int edge = dp(page == i && count > 1 ? 9 : 10);
+            line.setBackground(new android.graphics.drawable.InsetDrawable(color, 0, edge, 0, edge));
+            line.setContentDescription("Page " + (i + 1) + " of " + count);
+            line.setOnClickListener(v -> { page = index; populate(); });
+            dots.addView(line, new LinearLayout.LayoutParams(0, dp(21), 1));
         }
     }
 
@@ -414,6 +401,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         style = new HomeStyle(this);
+        loadSounds();
         installCrashCatcher(getApplicationContext());
         if (getActionBar() != null) getActionBar().hide();
         LinearLayout root = new LinearLayout(this);
@@ -426,7 +414,7 @@ public class MainActivity extends Activity {
         sky.setGradientCenter(0.30f, 0.37f);
         sky.setGradientRadius(dp(540));
         root.setBackground(sky);
-        root.setPadding(dp(6), dp(16), dp(6), dp(8));
+        root.setPadding(0, dp(8), 0, dp(6));
         addChrome(root);
         search = new android.widget.EditText(this);
         search.setHint("Search games");
@@ -434,43 +422,49 @@ public class MainActivity extends Activity {
         search.setHintTextColor(0xeeffffff);
         search.setTextColor(Color.WHITE);
         search.setTextSize(19);
-        search.setTypeface(android.graphics.Typeface.SERIF);
-        search.setPadding(dp(12), 0, dp(10), 0);
+        search.setPadding(dp(14), 0, dp(10), 0);
         search.setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.ic_menu_search, 0);
-        underline(search);
+        android.graphics.drawable.GradientDrawable pane = new android.graphics.drawable.GradientDrawable();
+        pane.setColor(0x47000000);
+        pane.setStroke(1, 0x33ffffff);
+        search.setBackground(pane);
         search.setTypeface(android.graphics.Typeface.create("sans-serif-light",0));
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(-1, dp(48));
-        bar.setMargins(dp(5), 0, dp(5), dp(6));
+        bar.setMargins(dp(12), 0, dp(12), dp(6));
         root.addView(search, bar);
-        widget = new android.widget.TextClock(this);
-        widget.setTextSize(43);
-        widget.setTextColor(Color.WHITE);
-        widget.setTypeface(android.graphics.Typeface.create("sans-serif-light",0));
-        widget.setShadowLayer(dp(2),0,dp(1),0x99000000);
-        widget.setPadding(dp(12),dp(9),0,0);
+        widget = new LinearLayout(this);
+        widget.setOrientation(LinearLayout.VERTICAL);
+        widget.setGravity(Gravity.CENTER);
+        widget.setPadding(0, dp(26), 0, 0);
+        LinearLayout face = new LinearLayout(this);
+        face.setGravity(Gravity.CENTER);
+        // Bold hours, thin minutes, and the date in small capitals.
+        face.addView(clock("H", "h", "sans-serif", android.graphics.Typeface.BOLD, 84));
+        face.addView(clock("mm", "mm", "sans-serif-thin", 0, 84));
+        widget.addView(face);
+        TextView date = caption(android.text.format.DateFormat.format("EEE, MMMM d", new java.util.Date()).toString().toUpperCase(java.util.Locale.getDefault()));
+        date.setTextSize(14);
+        widget.addView(date);
+        widget.setSoundEffectsEnabled(false);
         widget.setOnClickListener(v -> handoff(new Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)));
         widget.setContentDescription("Open alarms");
         root.addView(widget);
-        favorites = new LinearLayout(this);
-        favorites.setGravity(Gravity.CENTER);
-        shortcut(favorites, "Phone", android.R.drawable.ic_menu_call, 0xff62b22c, () -> handoff(new Intent(Intent.ACTION_DIAL)));
-        shortcut(favorites, "Contacts", android.R.drawable.ic_menu_myplaces, 0xffff8722, () ->
-                handoff(new Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI)));
-        shortcut(favorites, "Messages", android.R.drawable.ic_dialog_email, 0xffe8a623, () ->
-                handoff(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))));
-        shortcut(favorites, "Lock", android.R.drawable.ic_lock_lock, 0xff176391, this::lockHome);
-
         utilityRow = new LinearLayout(this);
-        utilityRow.setPadding(0, dp(12), 0, dp(12));
-        shortcut(utilityRow, "Camera", android.R.drawable.ic_menu_camera, 0xff415269, () ->
-                handoff(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)));
-        shortcut(utilityRow, "Gallery", android.R.drawable.ic_menu_gallery, 0xffcc5577, () ->
-                handoff(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY)));
-        shortcut(utilityRow, "Music", android.R.drawable.ic_media_play, 0xfff09225, () ->
-                handoff(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)));
-        shortcut(utilityRow, "Browser", android.R.drawable.ic_menu_compass, 0xff269dcb, () ->
-                handoff(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)));
+        utilityRow.setOrientation(LinearLayout.VERTICAL);
+        utilityRow.setPadding(0, dp(10), 0, 0);
+        LinearLayout people = new LinearLayout(this), media = new LinearLayout(this);
+        shortcut(people, "Phone", true, () -> handoff(new Intent(Intent.ACTION_DIAL)));
+        shortcut(people, "Contacts", true, () -> handoff(new Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI)));
+        shortcut(people, "Messages", true, () -> handoff(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))));
+        shortcut(people, "Browser", true, () -> handoff(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)));
+        shortcut(media, "Camera", true, () -> handoff(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)));
+        shortcut(media, "Gallery", true, () -> handoff(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY)));
+        shortcut(media, "Music", true, () -> handoff(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)));
+        shortcut(media, "Lock", true, this::lockHome);
+        media.setPadding(0, dp(12), 0, 0);
+        utilityRow.addView(people);
+        utilityRow.addView(media);
         root.addView(utilityRow);
         empty = caption("");
         empty.setPadding(0, dp(10), 0, dp(10));
@@ -514,21 +508,18 @@ public class MainActivity extends Activity {
             return false;
         });
         root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(favorites);
         dots = new LinearLayout(this);
         dots.setGravity(Gravity.CENTER);
-        root.addView(dots, new LinearLayout.LayoutParams(-1, dp(44)));
-        LinearLayout dock = new LinearLayout(this);
+        dots.setPadding(dp(8), 0, dp(8), 0);
+        root.addView(dots, new LinearLayout.LayoutParams(-1, dp(24)));
+        dock = new LinearLayout(this);
         dock.setGravity(Gravity.CENTER);
-        shortcut(dock, "Import", android.R.drawable.stat_sys_download_done, 0xff69bf2d, this::pickGame);
-        shortcut(dock, "Recent", android.R.drawable.ic_menu_recent_history, 0xffff8222, () -> show(1));
-        shortcut(dock, "Settings", android.R.drawable.ic_menu_preferences, 0xff607d8b, this::homeSettings);
-        shortcut(dock, "Tools", android.R.drawable.ic_menu_manage, 0xff1f9ada, this::tools);
-        drawer = shortcut(dock, "Apps", android.R.drawable.ic_dialog_dialer, 0, () -> show(mode == 2 ? 0 : 2));
-        dock.setPadding(0, dp(8), 0, 0);
-        View edge = new View(this);
-        edge.setBackgroundColor(0x66b3e5fc);
-        root.addView(edge, new LinearLayout.LayoutParams(-1, dp(1)));
+        shortcut(dock, "Import", false, this::pickGame);
+        shortcut(dock, "Recent", false, () -> show(1));
+        shortcut(dock, "Apps", false, () -> show(2));
+        shortcut(dock, "Tools", false, this::tools);
+        shortcut(dock, "Settings", false, this::homeSettings);
+        dock.setPadding(dp(6), dp(2), dp(6), 0);
         root.addView(dock);
         root.setFocusableInTouchMode(true);
         root.requestFocus();
@@ -682,6 +673,8 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         main.removeCallbacks(hideToast);
         style.close();
+        sounds.release();
+        sounds = null;
         super.onDestroy();
     }
 
@@ -737,7 +730,7 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 progress.dismiss();
                 refresh();
-                if (shown.startsWith("Imported ")) { style.play(HomeStyle.IMPORT); flash(shown); return; }
+                if (shown.startsWith("Imported ")) { flash(shown); return; }
                 classicDialog().setMessage(shown).setPositiveButton("OK", null).show();
             });
         }).start();

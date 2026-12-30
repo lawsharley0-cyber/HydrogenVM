@@ -89,7 +89,7 @@ struct WallpaperPage: View {
     @State private var hasFailed = false
     private var store: WallpaperStore { .shared }
 
-    static func title(_ name: String) -> String { WallpaperStore.isPhoto(name) ? "Your photo" : name == "sky" ? "Ice blue" : (Wallpaper(rawValue: name) ?? .linen).title }
+    static func title(_ name: String) -> String { WallpaperStore.isPhoto(name) ? "Your photo" : name == "sky" ? "Blue lights" : (Wallpaper(rawValue: name) ?? .linen).title }
 
     var body: some View {
         ScrollView {
@@ -109,7 +109,8 @@ struct WallpaperPage: View {
             .accessibilityIdentifier("wallpaper-choose")
             GlossFootnote("The app draws these wallpapers itself. A photo of yours is copied into the app, and it stays on this iPhone.").padding(.bottom, 24)
         }
-        .background { if holo { Holo.ground } else { GroundView() } }
+        .background { if holo { Holo.ground.ignoresSafeArea() } else { GroundView() } }
+        .toolbar(holo ? .hidden : .automatic, for: .tabBar)
         .navigationTitle("Wallpaper")
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.load(photoName) }

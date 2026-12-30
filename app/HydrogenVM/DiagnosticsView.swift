@@ -11,7 +11,7 @@ struct DiagnosticsView: View {
     @State private var outcome: TestOutcome?
 
     var body: some View {
-        Form {
+        GlossForm {
             GlossSection("Memory for games") {
                 LabeledContent("4 GB of address space") {
                     switch arenaOK {

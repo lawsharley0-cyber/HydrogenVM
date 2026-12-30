@@ -44,10 +44,11 @@ struct HydrogenVMApp: App {
 
     var body: some Scene {
         WindowGroup {
-            DeviceShell(era: androidHome ? .holo : .classic, settings: { page = .settings }) {
+            DeviceShell(era: androidHome ? .holo : .classic, atLibrary: page == .library,
+                        library: { page = .library }, settings: { page = .settings }) {
                 TabView(selection: $page) {
                     Tab(value: Page.library) { LibraryView(openSettings: { page = .settings }) } label: { tab("Library", "square.grid.2x2.fill", .library) }
-                    Tab(value: Page.settings) { SettingsView().environment(\.androidAppearance, androidHome) } label: { tab("Settings", "gearshape.fill", .settings) }
+                    Tab(value: Page.settings) { SettingsView() } label: { tab("Settings", "gearshape.fill", .settings) }
                 }
                 .glossBars()
             }

@@ -1540,12 +1540,7 @@ struct RunView: View {
     }
 
     private var gameNavigation: some View {
-        HStack(spacing: 0) {
-            Button("Back", systemImage: "arrow.uturn.backward", action: model.pressBackButton)
-            Button("Home", systemImage: "house") { leaving = true }
-            Button("Recent games", systemImage: "rectangle.on.rectangle") { selectingRecent = true }
-        }
-        .foregroundStyle(.white).labelStyle(.iconOnly).buttonStyle(HoloPress()).background(.black)
+        HoloKeys(recentName: "Recent games", back: model.pressBackButton, home: { leaving = true }, recents: { selectingRecent = true })
         .confirmationDialog("Close this game and return Home?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Save and close") { leaveFor?(nil); model.stop() }
         }
