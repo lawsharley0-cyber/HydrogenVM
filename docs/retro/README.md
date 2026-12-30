@@ -59,8 +59,9 @@ there when you add a picture. Not in that project, and so not in the app: Google
 own apps (Play, Gmail, Maps, YouTube) and their icons. Weather, Notes, Import,
 Recent, Tools and Lock had no open icon either and are drawn by us.
 
-Settings → Home screen → Touch and lock sounds switches the clicks off, and so does
-the phone's silent switch. The iOS look has no sounds.
+Settings → Home screen has the switch for the clicks, and Android's alarms, ringtones
+and notification sounds to choose from: the Clock's alarm rings with one, and an
+imported game or a sent message plays another. The phone's silent switch quiets all. The iOS look has no sounds.
 
 ## Visual checks
 

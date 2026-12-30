@@ -1,10 +1,13 @@
 The files in this folder (but for this one), and the android_* and holo_* files in android/app/src/main/res, are original
 files of the Android Open Source Project, tag android-4.0.4_r2.1 (https://android.googlesource.com/platform). They were
-renamed; the .wav files are the .ogg recordings, decoded because iOS does not play Ogg. Nothing else was changed.
+renamed; the .wav and .m4a files are the .ogg recordings, converted because iOS does not play Ogg. Nothing else was
+changed.
 
   android-tick, android-lock, android-unlock   frameworks/base: data/sounds/effects/ogg (Effect_Tick, Lock, Unlock)
   android-key, -delete, -return, -space        the same: KeypressStandard_120, KeypressDelete_120, KeypressReturn_120,
                                                  KeypressSpacebar_120
+  Tones/tone-alarms-*, -notifications-*,       the same project: data/sounds/alarms, notifications and ringtones, the
+    -ringtones-*                                 ones that AudioPackage7.mk puts on a phone
   holo-phone, holo-contacts                    packages/apps/Contacts: ic_launcher_phone, ic_launcher_contacts
   holo-messages                                packages/apps/Mms: ic_launcher_smsmms
   holo-browser                                 packages/apps/Browser: ic_launcher_browser

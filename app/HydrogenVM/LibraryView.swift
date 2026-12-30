@@ -142,7 +142,7 @@ struct LibraryView: View {
         .onChange(of: store.apps) { previous, apps in
             Task { await dates.look(at: apps) }
             let old = Set(previous.map(\.id))
-            if apps.count > previous.count { desk.notify("Added to library · " + String(apps.count - previous.count)) }
+            if apps.count > previous.count { desk.notify("Added to library · " + String(apps.count - previous.count), rings: true) }
             if let game = apps.first(where: { !old.contains($0.id) && ImprovementPackStore.active?.games[$0.info.bundleIdentifier] != nil }) {
                 matchNotice = game.title + " has a matching improvement pack. Review it in Game DNA."
             }

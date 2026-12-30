@@ -47,6 +47,7 @@ final class DeviceDesk {
 
     var era = DeviceEra.classic
     let choices = ThemeChoices()
+    let tones = TonePlayer()
     var current: DeskApp?
     var panel = Panel.home
     var page = 0
@@ -86,9 +87,11 @@ final class DeviceDesk {
     func replace(_ part: ThemePart, with data: Data?, for theme: DeviceEra) throws {
         try choices.update(part, data: data, era: theme)
     }
-    func notify(_ text: String) {
+    /// `rings`: with the notification sound, on Android.
+    func notify(_ text: String, rings: Bool = false) {
         notices = [text] + notices.prefix(19)
         guard era.isHolo else { return }
+        if rings { tones.play(UserDefaults.standard.string(forKey: AndroidTone.noticeKey) ?? AndroidTone.noticeFirst) }
         toast = text
         toastTimer?.cancel()
         toastTimer = Task { [weak self] in
@@ -221,7 +224,10 @@ struct DeviceShell<Content: View>: View {
             alarm = 0
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             desk.notify("Clock alarm")
-            desk.shade = true
+            if era.isHolo { desk.tones.ring(UserDefaults.standard.string(forKey: AndroidTone.alarmKey) ?? AndroidTone.alarmFirst) } else { desk.shade = true }
+        }
+        .alert("Alarm", isPresented: Binding(get: { desk.tones.isRinging }, set: { if !$0 { desk.tones.stop() } })) {
+            Button("Dismiss") { desk.tones.stop() }
         }
     }
 
@@ -527,6 +533,8 @@ struct DevicePreferences: View {
                     Toggle("Keys under Android games", isOn: $navigation)
                     Toggle("Touch and lock sounds", isOn: $sounds).accessibilityIdentifier("device-sounds")
                     Toggle("Vibrate on touch", isOn: $haptics)
+                    NavigationLink("Alarm sound") { TonePage(title: "Alarm sound", key: AndroidTone.alarmKey, first: AndroidTone.alarmFirst, kinds: [.alarms, .ringtones]) }
+                    NavigationLink("Notification sound") { TonePage(title: "Notification sound", key: AndroidTone.noticeKey, first: AndroidTone.noticeFirst, kinds: [.notifications]) }
                 }
             } header: { Text("Home screen") } footer: {
                 Text("Pull down from the top of the screen for messages and the lock. The lock is only for the looks: it protects nothing.")

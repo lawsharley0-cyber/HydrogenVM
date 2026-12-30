@@ -104,7 +104,7 @@ struct PocketWindow: View {
         }.sheet(isPresented: $compose) {
             MessageComposer(number: desk.phone, bodyText: draft) { result in
                 compose = false
-                if result == .sent { draft = ""; desk.notify("Message sent") }
+                if result == .sent { draft = ""; desk.notify("Message sent", rings: true) }
                 if result == .failed { problem = "Message could not be sent." }
             }
         }
