@@ -1,19 +1,18 @@
 # Hydrogen device shells
 
 On iPhone select Classic iOS or Classic Android under Settings → Show games as.
-On a new install the built-ins are on Home. With games installed, use the grid
-beside Edit on the classic Home screen or Apps → System applications on Holo.
-Tap or pull down on the status bar for sounds, lock, recent tools and alerts.
+The aim is to look as close to the two phones of 2012 as drawings of our own can:
+no picture, icon or logo of Apple or Google is in the app. The built-ins stand on
+the last Home page (iOS) or in the Apps drawer by name (Android).
+Pull down from the top of the screen for alerts, recent tools and the lock.
 The lock is visual only. It does not protect data. Recents reopen tools or games,
 and do not suspend multiple running guests. The existing Game Bridge still runs
 a second supported title.
 
 ## Host capabilities
 
-The iPhone shell uses DeviceEra for styling and DeviceDesk for presentation and
-audio. Game data, folder membership, imports, profiles and emulator settings
-stay in the existing stores. System volume and individual switches are separate
-per era. Each theme has its own wallpaper, icon and audio choices. Contacts, the note, calendar memos, last address and the message
+The iPhone shell uses DeviceEra for styling and DeviceDesk for presentation. Game data, folder membership, imports, profiles and emulator settings
+stay in the existing stores. Each theme has its own wallpaper and icons. Contacts, the note, calendar memos, last address and the message
 draft stay in local preferences. These are not encrypted vaults.
 
 Phone uses the system dialer. Messages requires the system composer to send.
@@ -32,19 +31,14 @@ absent. No new Android permissions are required.
 
 ## Personalization
 
-On iPhone, open Settings → Sounds & Home. Choose Wallpaper or App icons.
-For a sound, tap the folder on its row and select a local clip. Tap the play
-button to preview. Choose Restore default from the same menu to remove an
-override. The clip limit is 2 MB and 5 seconds, with 1 second for clicks
-and 15 seconds for alarms. All 13 built-ins and 11 in-app cues are supported.
+On iPhone, open Settings → Home screen. Choose Wallpaper or App icons. Choose
+Restore default from the same menu to go back.
 When both platforms are installed the library offers iPhone and Android.
 Home, search, folders, the drawer and recent games follow the chosen platform.
 With only one platform, all its games remain visible in either theme.
 
 On the standalone Android launcher, open Settings → Personalize for the
-wallpaper, 13 Home and drawer shortcuts, and four events (touch, lock, unlock
-and import). The limit is 2 MB and 5 seconds, or 1 second for touch. Enable
-sound feedback and system touch sounds for previews. Images can be up to
+wallpaper and 13 Home and drawer shortcuts. Images can be up to
 24 MB. Choose transparent PNGs for freeform icons. To revert, select the
 same item and Restore default. The Home settings switch can also hide a
 custom wallpaper without deleting it.
@@ -52,6 +46,16 @@ custom wallpaper without deleting it.
 Choices are stored in the app's private files. They affect Hydrogen's own
 interface. Phone settings, the real device launcher, external apps and the
 original icons in imported games stay unchanged.
+
+## Sounds
+
+The iOS look has none: Apple's are not free to use. The Android look, on both
+platforms, plays Android 4.0.4's own touch, lock and unlock sounds from the
+[Android Open Source Project](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-4.0.4_r2.1/data/sounds/effects/ogg/)
+(Apache License 2.0; their
+[notice](../../app/HydrogenVM/AndroidSounds/android-sounds-NOTICE.txt) comes with
+the app). Settings → Home screen → Touch and lock sounds switches them off, and
+so does the phone's silent switch.
 
 ## Visual checks
 
@@ -73,7 +77,7 @@ with empty and synthetic libraries. These renders exclude the Android system bar
 ## Repeatable tests
 
 * Run `bash tools/tests/swift/run.sh` for portable suites. The retro group checks
-  cue uniqueness, PCM lengths, calculator operations and URL handling.
+  theme pictures, calculator operations and URL handling.
 * See [Android walk](../../tools/tests/android-ui/README.md) for launcher actions.
 * On macOS use File editor Apple validation with the input
   `LibraryUITests/testDeviceClassic LibraryUITests/testDeviceHolo`.
@@ -86,14 +90,14 @@ with empty and synthetic libraries. These renders exclude the Android system bar
 
 ## Holo controls and fonts
 
-On iPhone, choose Classic Android → Sounds & Home for the optional Android
+On iPhone, choose Classic Android → Home screen for the optional Android
 game controls and touch feedback. On Android, open Settings from the dock.
 Back sends an Android key event to the game. Home and Recents offer to close
 the running guest first. Switching games does not create a save point.
 
-The iPhone package includes static instances of Roboto Regular, Roboto Light
-and Roboto Condensed Regular from [Google Fonts](https://github.com/google/fonts/tree/main/ofl).
+The iPhone package includes static instances of Roboto Thin, Light, Regular
+and Bold and Roboto Condensed Regular from [Google Fonts](https://github.com/google/fonts/tree/main/ofl).
 Their [Roboto](../../app/HydrogenVM/Type/roboto-OFL.txt) and
 [Roboto Condensed](../../app/HydrogenVM/Type/robotocondensed-OFL.txt)
 SIL Open Font Licenses accompany the fonts. The Android host uses the
-platform sans-serif families and respects the system touch sound and haptic settings.
+platform sans-serif families and respects the system haptic settings.
