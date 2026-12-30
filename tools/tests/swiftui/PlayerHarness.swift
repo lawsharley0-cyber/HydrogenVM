@@ -148,6 +148,7 @@ final class HVMSession {
     var useBlockCache = false
     var resolutionScale = 1
     var displayShortSidePixels = 0
+    var androidScreenHeight = 0
     var safeModeFallback: String?
     var gles1Emulate = false
     var maxTextureSize: UInt32 = 0
