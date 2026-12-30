@@ -738,6 +738,7 @@ final class RunModel {
         // GPU rendering unless the player turned it off for this game (or, from
         // older builds, for every game).
         s.useGPU = !Self.softwareRendering(for: app.info.bundleIdentifier)
+        s.gles1Emulate = s.useGPU && choice.gles1Emulate
         s.allowInternet = Self.allowsInternet(for: app.info.bundleIdentifier)
         s.unlockFrameRate = Self.unlocksFrameRate(for: app.info.bundleIdentifier)
         if Self.higherResolution(for: app.info.bundleIdentifier) {

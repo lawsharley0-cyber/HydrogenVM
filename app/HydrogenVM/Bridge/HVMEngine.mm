@@ -1164,6 +1164,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             cfg.offlineClash = false;
         }
         cfg.glTrace = glTrace;
+        cfg.gles1Emulate = gles1Emulate;
         cfg.internetAccess = allowInternet;
         cfg.unlockFrameRate = unlockFrameRate;
         cfg.clockShiftSeconds = clockShiftSeconds;

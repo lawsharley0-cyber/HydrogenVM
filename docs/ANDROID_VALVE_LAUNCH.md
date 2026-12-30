@@ -58,3 +58,17 @@ verify a frame appears after engine startup, then check touch, pause, resume and
 vibration with the game's own vibration option and Hydrogen's setting enabled.
 A user stop during startup is inconclusive. Check the Xash3D log for the data
 path and any engine dialog before diagnosing a missing library.
+
+## Comparing legacy Half-Life graphics
+
+The legacy Android package `in.celest.xash3d.hl` defaults to OpenGL ES 1
+compatibility. In the game's **Fix a problem** section, leave **Software
+renderer** off. With **OpenGL ES 1 compatibility** on, the log should say
+`OpenGL ES 1.1 runs on an ES 2 context`. Turn compatibility off and relaunch
+to compare with the native ES 1 driver on devices that support it.
+
+Compare the same saved scene in both modes. Check the scientist's face and
+coat, wall panels, floor, and lighting separately. Restore any temporary
+graphics.cfg changes before comparing. The ARM test checks a mipmapped
+base texture multiplied by a light map with the initial ES 1 current color.
+It does not verify the device's native driver or the proprietary game assets.

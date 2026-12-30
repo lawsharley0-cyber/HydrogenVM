@@ -516,7 +516,16 @@ ProgramInfo& program(Gles1Emu& e, bool points) {
     return e.programs.emplace(key, pi).first->second;
 }
 
+void syncCurrent(Gles1Emu& e, int loc);
 void prepareDraw(Gles1Emu& e, bool points) {
+    // The host context is current here, unlike at emulation installation.
+    // ES2 generic attributes start at (0,0,0,1). ES1 starts with white
+    // modulation, a +Z normal and unit point size. Respect earlier setters.
+    if (e.programs.empty()) {
+        syncCurrent(e, LColor);
+        syncCurrent(e, LNormal);
+        syncCurrent(e, LPointSize);
+    }
     Fns& r = e.real;
     ProgramInfo& pi = program(e, points);
     r.glUseProgram(pi.id);
