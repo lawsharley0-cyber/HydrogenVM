@@ -1773,7 +1773,7 @@ struct Xash3dDriver final : Driver {
         const auto base = xashRoot(x.proc);
         x.proc.makeFolder(base + "/valve");
         linkExternalFiles(x.proc, fs::path(base) / "valve");
-        j.method(kAct, "createGLContext", "(II)Z", [this](Jni&, Ctx& tx, jobject, const auto&) {
+        const auto createGL = [this](Jni&, Ctx& tx, jobject, const auto&) {
             if (!glReady && HostGL::enabled(tx.proc)) {
                 const Surface s = surfaceFor(tx.proc);
                 createContext(tx.proc, glSurf, 1);
@@ -1782,18 +1782,20 @@ struct Xash3dDriver final : Driver {
                 setCurrentSurface(&glSurf);
                 glReady = true;
             }
-            return JValue(1);
-        });
-        j.method(kAct, "createGLContext", "()Z", [this](Jni&, Ctx& tx, jobject, const auto&) {
-            if (!glReady && HostGL::enabled(tx.proc)) {
-                const Surface s = surfaceFor(tx.proc);
-                createContext(tx.proc, glSurf, 1);
-                HostGL::contextMakeCurrent(tx.proc, glSurf.context);
-                attachDrawable(tx.proc, tx.cpu, glSurf, s.width, s.height);
-                setCurrentSurface(&glSurf);
-                glReady = true;
-            }
-            return JValue(1);
+            return JValue(glReady);
+        };
+        for (const char* sig : {"()Z", "(I)Z", "(II)Z"}) j.method(kAct, "createGLContext", sig, createGL);
+        j.method(kAct, "getGLAttribute", "(I)I", [this](Jni&, Ctx& tx, jobject, const auto& a) {
+            // EGL_ALPHA_SIZE through EGL_STENCIL_SIZE, queried from the actual ES1 drawable.
+            constexpr uint32_t bits[] = {0x0D55, 0x0D54, 0x0D53, 0x0D52, 0x0D56, 0x0D57};
+            const uint32_t index = uint32_t(a[0]) - 0x3021;
+            if (!glReady || index >= std::size(bits)) return JValue(0);
+            static const char key = 0;
+            auto& scratch = tx.proc.processSlot(&key);
+            if (!scratch) scratch = tx.proc.allocStatic(4);
+            tx.mem.write<uint32_t>(scratch, 0);
+            tx.proc.callGuest(tx.cpu, glFn(tx.proc, "glGetIntegerv"), {bits[index], scratch});
+            return JValue(tx.mem.read<uint32_t>(scratch));
         });
         j.method(kAct, "swapBuffers", "()V", [this](Jni&, Ctx& tx, jobject, const auto&) {
             if (glReady) {
@@ -1804,8 +1806,8 @@ struct Xash3dDriver final : Driver {
             return JValue(0);
         });
         j.method(kAct, "showKeyboard", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kAct, "vibrate", "(S)V", [](Jni&, Ctx& tx, jobject, const auto& a) {
-            const int16_t ms = int16_t(a[0]);
+        for (const char* sig : {"(S)V", "(I)V"}) j.method(kAct, "vibrate", sig, [sig](Jni&, Ctx& tx, jobject, const auto& a) {
+            const int ms = sig[1] == 'S' ? int16_t(a[0]) : std::min<int32_t>(int32_t(a[0]), 60000);
             if (ms > 0) tx.proc.vibrate({.pattern = {0, uint32_t(ms)}});
             return JValue(0);
         });
@@ -1815,10 +1817,14 @@ struct Xash3dDriver final : Driver {
         });
         j.method(kAct, "getAndroidID", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) { return JValue(jni.newString("00000000")); });
         j.method(kAct, "getCallingPackage", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) { return JValue(jni.newString("in.celest.xash3d.hl")); });
-        const std::string guestBase = x.proc.guestPath(base);
-        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_BASEDIR"), j.newString(guestBase), 1});
-        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_GAMEDIR"), j.newString("valve"), 1});
-        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_EXTRAS_PAK1"), j.newString(x.proc.guestPath(assetsDir(x.proc) + "/extras.pak")), 1});
+        // The Java launcher's native setenv shim only sets process variables.
+        // Set them directly for builds that package the shim separately.
+        const auto native = x.proc.guestPath(x.proc.service<Library>().libDir);
+        x.proc.setenv("XASH3D_BASEDIR", x.proc.guestPath(base));
+        x.proc.setenv("XASH3D_ENGLIBDIR", native);
+        x.proc.setenv("XASH3D_GAMELIBDIR", native);
+        x.proc.setenv("XASH3D_GAMEDIR", "valve");
+        x.proc.setenv("XASH3D_EXTRAS_PAK1", x.proc.guestPath(assetsDir(x.proc) + "/extras.pak"));
     }
     void surfaceReady(Ctx& x, const Surface& s) override {
         const std::string kAct = "in/celest/xash3d/XashActivity";

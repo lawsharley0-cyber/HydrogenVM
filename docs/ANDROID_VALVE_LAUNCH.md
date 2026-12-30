@@ -39,3 +39,22 @@ proprietary archives, install a separate mod APK or provide the launcher's
 additional VPK. Paths were checked with synthetic files only. Record the port
 version, ABI, first missing asset or method and first frame before declaring
 a specific build compatible.
+
+## Legacy activity regression check
+
+The [FWGS Android activity](https://github.com/FWGS/xash3d-android-project/blob/v0.19.1/src/in/celest/xash3d/XashActivity.java)
+uses a single integer for the requested stencil depth and for vibration in
+milliseconds. The [engine](https://github.com/FWGS/xash3d/blob/v0.19.2/engine/platform/android/android_nosdl.c)
+asks the activity for the selected framebuffer attributes. The Android Test Lab
+uses a small ARM guest to call those graphics methods and read the launch
+environment in both desktop and phone modes.
+
+```sh
+python3 tools/android_testlab.py --phone --hvm build/hvm
+```
+
+This checks a real drawable and the paths exposed to the guest. On an iPhone,
+verify a frame appears after engine startup, then check touch, pause, resume and
+vibration with the game's own vibration option and Hydrogen's setting enabled.
+A user stop during startup is inconclusive. Check the Xash3D log for the data
+path and any engine dialog before diagnosing a missing library.
