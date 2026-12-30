@@ -9,6 +9,7 @@
 #include "runtime/graphics/Graphics.hpp"
 #include "runtime/objc/ObjC.hpp"
 
+#include <array>
 #include <new>
 #include <cmath>
 #include <cstring>
@@ -34,7 +35,9 @@ struct Game {
     CPU::Cpu& cpu;
     uint32_t context = 0, buffer;
     explicit Game(const fs::path& home, std::shared_ptr<HostGL::Platform> egl, int api = 2)
-        : home(home), folder(home / "pictures"), p(config(home, std::move(egl))), cpu(p.mainThread().cpu) {
+        : Game(home, config(home, std::move(egl)), api) {}
+    Game(const fs::path& home, ProcessConfig cfg, int api)
+        : home(home), folder(home / "pictures"), p(std::move(cfg)), cpu(p.mainThread().cpu) {
         p.mainThread().stackBase = p.heap().allocZeroed(65536);
         p.mainThread().stackSize = 65536;
         cpu.r[CPU::kSP] = p.mainThread().stackBase + 65536 - 1024;
@@ -324,6 +327,94 @@ void effects(const Check& check, const std::shared_ptr<HostGL::Platform>& egl) {
     fs::remove_all(home);
 }
 
+// Corruption Mode (runtime/gl/Glitch.hpp): what is drawn goes wrong, and the game's own things don't.
+void glitches(const Check& check, const std::shared_ptr<HostGL::Platform>& egl) {
+    constexpr int w = 128, h = 128;
+    const fs::path home = fs::temp_directory_path() / ("hvm-glitches-" + std::to_string(::getpid()));
+    {
+        auto cfg = Game::config(home, egl);
+        cfg.corruption.enabled = true;
+        cfg.corruption.intervalSeconds = 1000;
+        cfg.corruption.seed = 0xAB3F;
+        cfg.corruption.affectMemory = cfg.corruption.affectAudio = false;
+        Game g(home, std::move(cfg), 1);
+        if (!g.host()) { check(false, "glitches: the game has a context"); return; }
+        const auto& f = g.host()->fn;
+        uint32_t fbo = 0, rb = 0;
+        f.glGenFramebuffers(1, &fbo);
+        f.glBindFramebuffer(0x8D40, fbo);
+        f.glGenRenderbuffers(1, &rb);
+        f.glBindRenderbuffer(0x8D41, rb);
+        f.glRenderbufferStorage(0x8D41, 0x8058, w, h);
+        f.glFramebufferRenderbuffer(0x8D40, 0x8CE0, 0x8D41, rb);
+        g.gl("glViewport", {0, 0, w, h});
+        const uint32_t name = g.texture();
+        g.filters();
+        const auto drawn = hero(32, 32);
+        g.image(0, 32, 32, kRgba, kByte, drawn);
+        g.gl("glEnable", {k2D});
+        g.gl("glEnableClientState", {0x8074});
+        g.gl("glEnableClientState", {0x8078});
+        // A level: 8 by 8 tiles, each with its own corners and its own place on the picture.
+        std::vector<float> corners;
+        for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
+            const float l = float(x) / 4 - 1, b = float(y) / 4 - 1, r = l + 0.22f, t = b + 0.22f, u = float(x) / 8, v = float(y) / 8, d = 0.125f;
+            for (const auto& [px, py, tx, ty] : {std::array{l, b, u, v}, {r, b, u + d, v}, {l, t, u, v + d}, {l, t, u, v + d}, {r, b, u + d, v}, {r, t, u + d, v + d}})
+                corners.insert(corners.end(), {px, py, 0, tx, ty});
+        }
+        const uint32_t bytes = uint32_t(corners.size() * 4), memory = g.p.heap().alloc(bytes);
+        g.p.mem().copyIn(memory, corners.data(), bytes);
+        g.gl("glGenBuffers", {1, g.buffer});
+        const uint32_t vbo = g.p.mem().read<uint32_t>(g.buffer);
+        g.gl("glBindBuffer", {0x8892, vbo});
+        g.gl("glBufferData", {0x8892, bytes, memory, 0x88E4});
+        const auto picture = [&](bool inBuffer) {
+            g.gl("glBindBuffer", {0x8892, inBuffer ? vbo : 0});
+            const uint32_t at = inBuffer ? 0 : memory;
+            f.glClearColor(0, 0, 0, 1);
+            f.glClear(0x4000);
+            g.gl("glVertexPointer", {3, 0x1406, 20, at});
+            g.gl("glTexCoordPointer", {2, 0x1406, 20, at + 12});
+            for (uint32_t row = 0; row < 8; ++row) g.gl("glDrawArrays", {4, row * 48, 48});
+            std::vector<uint8_t> out(size_t(w) * h * 4);
+            f.glReadPixels(0, 0, w, h, kRgba, kByte, out.data());
+            g.p.corruptor().tick(g.p);
+            return out;
+        };
+        const auto off = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+            size_t n = 0;
+            for (size_t i = 0; i < a.size(); i += 4) n += std::memcmp(&a[i], &b[i], 4) != 0;
+            return n;
+        };
+        for (int i = 0; i < 3; ++i) picture(true);
+        const auto clean = picture(true), cleanToo = picture(false);
+        size_t shows = 0;
+        for (size_t i = 0; i < clean.size(); i += 4) shows += clean[i] || clean[i + 1] || clean[i + 2];
+        check(shows > w * h / 2 && !off(clean, cleanToo) && !g.p.corruptor().activeCount(), "glitches: a game starts clean");
+        std::vector<size_t> bad;
+        for (int i = 0; i < 16; ++i) { g.p.corruptor().blastNow(g.p); bad.push_back(off(clean, picture(true))); }
+        const auto broken = picture(true);
+        check(bad.back() > 400, "glitches: after a while the picture is far from the game's");
+        check(!off(broken, picture(true)), "glitches: what is broken stays broken the same way");
+        check(off(clean, picture(false)) > 400, "glitches: also where a game draws from its own memory");
+        std::vector<float> now(corners.size());
+        g.p.mem().copyOut(now.data(), memory, bytes);
+        check(now == corners && g.shown(name, 32, 32) == drawn && uint32_t(HostGL::hgGetInt(g.host(), 0x8069)) == name && !f.glGetError(),
+              "glitches: the game's own corners, picture and bindings are as it left them, without an error");
+        f.glBindFramebuffer(0x8D40, fbo);
+        for (int i = 0; i < 16; ++i) g.p.corruptor().undo(g.p);
+        check(!off(clean, picture(true)) && !off(clean, picture(false)), "glitches: with each of them undone the picture is the game's again");
+        for (int i = 0; i < 6; ++i) g.p.corruptor().blastNow(g.p);
+        picture(true);
+        g.gl("glBindBuffer", {0x8892, vbo});
+        g.gl("glBufferSubData", {0x8892, 0, bytes, memory});   // the game fills its buffer again while it is broken
+        picture(true);
+        g.p.corruptor().clear(g.p);
+        check(!off(clean, picture(true)), "glitches: Clear brings all of it back");
+    }
+    fs::remove_all(home);
+}
+
 void sounds(const Check& check) {
     using Audio::SoundEffect;
     constexpr float kRate = 44100;
@@ -370,7 +461,7 @@ int runPlayEffectTests(const std::function<void(bool, const char*)>& check) {
     std::string why;
     const auto egl = HostGL::createEglPlatform(&why);
     if (!egl) std::printf("    no OpenGL here (%s): pictures aren't caught\n", why.c_str());
-    if (egl) pictures(check, egl);
+    if (egl) { pictures(check, egl); glitches(check, egl); }
     effects(check, egl);
     sounds(check);
     return 0;

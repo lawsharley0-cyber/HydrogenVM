@@ -200,6 +200,7 @@ private:
         double pos = 0;   // in frames of the front buffer
         double playedSeconds = 0;   // queued stream: duration of the buffers already finished
         VoiceParams p;
+        float glitch = 1;  // Corruption Mode: how much faster or slower than the game wants it
         float above = 0;   // how much louder than the player's level it still is, on its way there
         bool paused = false, stream = false, finishedMix = false, likelyMix = false, autoRelease = false, done = false, heard = false;
         // Anti-imaging filter for a voice whose sample rate (times pitch) is below the mixer's:

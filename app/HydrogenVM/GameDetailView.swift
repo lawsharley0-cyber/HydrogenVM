@@ -32,6 +32,8 @@ struct GameDetailView: View {
     @AppStorage private var corruptMemory: Bool
     @AppStorage private var corruptGraphics: Bool
     @AppStorage private var corruptAudio: Bool
+    @AppStorage private var corruptStrength: Int
+    @AppStorage private var corruptCode: String
     /// The languages that the game brings along; empty until they were looked up.
     @State private var languages: [String] = []
     @State private var playerCount = 1
@@ -72,6 +74,8 @@ struct GameDetailView: View {
         _corruptMemory = AppStorage(wrappedValue: true, PlaySettings.key(.corruptMemory, id))
         _corruptGraphics = AppStorage(wrappedValue: true, PlaySettings.key(.corruptGraphics, id))
         _corruptAudio = AppStorage(wrappedValue: true, PlaySettings.key(.corruptAudio, id))
+        _corruptStrength = AppStorage(wrappedValue: 2, PlaySettings.key(.corruptStrength, id))
+        _corruptCode = AppStorage(wrappedValue: "", PlaySettings.key(.corruptCode, id))
         _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: id))
         _virtualControllerEnabled = AppStorage(wrappedValue: false, VirtualControllerLayout.enabledKey(id))
     }
@@ -390,33 +394,47 @@ struct GameDetailView: View {
     @ViewBuilder private var corruptionCard: some View {
         GlossSectionLabel("Corruption mode")
         GlossCard {
-            GlossToggleRow(title: "Progressive corruptions",
-                           hint: "Starts clean and gradually stacks glitches across memory, graphics, and sound. Just for fun — may crash the game.",
+            GlossToggleRow(title: "Corrupt this game",
+                           hint: "It starts clean, then falls apart piece by piece: models burst into spikes, textures turn to garbage, sounds get stuck. It plays on a copy of your save, so your real one is safe. The game may crash. That's part of the fun.",
                            isOn: $corruptEnabled)
             if corruptEnabled {
                 GlossRule()
                 VStack(alignment: .leading, spacing: 8) {
+                    Text("How bad").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
+                    Picker("How bad", selection: $corruptStrength) {
+                        Text("A little").tag(1)
+                        Text("Wild").tag(2)
+                        Text("Total chaos").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("corrupt-strength")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                GlossRule()
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Speed").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
+                        Text("A new glitch").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
                         Spacer()
-                        Text(String(format: "Every %.1f s", corruptInterval))
+                        Text(String(format: "every %.1f s", corruptInterval))
                             .font(.old(14, .semibold))
                             .foregroundStyle(Gloss.link)
                     }
                     Slider(value: $corruptInterval, in: 0.5...30.0, step: 0.5)
                         .tint(Gloss.link)
+                        .accessibilityLabel("Seconds between two glitches")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 GlossRule()
-                GlossToggleRow(title: "Limit corruptions",
-                               hint: corruptLimit == 0 ? "Unlimited: keeps adding glitches until you stop." : "Stops adding new glitches after \(corruptLimit).",
+                GlossToggleRow(title: "Stop at some point",
+                               hint: corruptLimit == 0 ? "It goes on until nothing is left to break." : "No new glitches after \(corruptLimit).",
                                isOn: Binding(get: { corruptLimit > 0 }, set: { corruptLimit = $0 ? max(10, corruptLimit) : 0 }))
                 if corruptLimit > 0 {
                     GlossRule()
                     Stepper(value: $corruptLimit, in: 1...200, step: 1) {
                         HStack {
-                            Text("Max corruptions").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
+                            Text("Most glitches").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
                             Spacer()
                             Text("\(corruptLimit)").font(.old(15, .semibold)).foregroundStyle(Gloss.link)
                         }
@@ -425,17 +443,36 @@ struct GameDetailView: View {
                     .frame(minHeight: 48)
                 }
                 GlossRule()
-                GlossToggleRow(title: "Memory & physics",
-                               hint: "Mutates and freezes live game values in RAM.",
-                               isOn: $corruptMemory)
-                GlossRule()
-                GlossToggleRow(title: "Graphics & textures",
-                               hint: "Swaps textures and warps transforms, matrices, and colors.",
+                GlossToggleRow(title: "Models and textures",
+                               hint: "Spikes, stretched limbs, garbage pictures, wrong colors.",
                                isOn: $corruptGraphics)
                 GlossRule()
-                GlossToggleRow(title: "Audio & pitch",
-                               hint: "Stutters, bitcrushes, and warps sound (always volume-limited).",
+                GlossToggleRow(title: "Sounds",
+                               hint: "Wrong, stuck, slow or torn. Never louder than usual.",
                                isOn: $corruptAudio)
+                GlossRule()
+                GlossToggleRow(title: "Numbers in the game",
+                               hint: "Places, speeds and sizes that are off. This is what crashes games most.",
+                               isOn: $corruptMemory)
+                GlossRule()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Code").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
+                        Spacer()
+                        TextField("New each time", text: $corruptCode)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .font(.old(15, .semibold))
+                            .accessibilityIdentifier("corrupt-code")
+                    }
+                    Text(corruptCode.isEmpty || PlaySettings.corruptSeed(corruptCode) != nil
+                         ? "Type a friend's code to get the same glitches. You find yours in the game's controls."
+                         : "A code has six characters, 0 to 9 and A to F. Until it does, the glitches are new each time.")
+                        .font(.old(13)).foregroundStyle(Gloss.inkSoft)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
             }
         }
     }

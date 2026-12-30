@@ -15872,56 +15872,137 @@ int runFullSubsystemTests() {
               "_sys_icache_invalidate retires stale blocks safely under concurrent execution");
     }
     {
-        // Progressive Real-Time Corruption Mode: off by default, bounded when maxCorruptions > 0,
-        // unlimited when 0, affects memory + graphics + audio with soft-limiting, and restores on clear().
+        // Corruption Mode (runtime/Corruptor.hpp). What it does to pictures and models is in PlayEffectTests.cpp.
+        const auto corrupted = [](const char* home, int most) {
+            ProcessConfig c;
+            c.homePath = home;
+            c.corruption.enabled = true;
+            c.corruption.intervalSeconds = 1000.0f;
+            c.corruption.maxCorruptions = most;
+            c.corruption.seed = 42;
+            return c;
+        };
         ProcessConfig cOff;
         cOff.homePath = "/tmp/hvm_corrupt_off";
         Process pOff(cOff);
+        pOff.corruptor().ask(Corruptor::Ask::Blast);
         pOff.corruptor().tick(pOff);
-        check(!pOff.corruptor().enabled() && pOff.corruptor().activeCount() == 0 &&
-              pOff.corruptor().filterTexture(7) == 7,
-              "Corruptor is off by default and passes textures through unchanged");
+        const auto beep = std::make_shared<const std::vector<int16_t>>(8820, int16_t(900));
+        int rate = 44100;
+        float pitch = 1;
+        check(!pOff.corruptor().enabled() && pOff.corruptor().activeCount() == 0 && pOff.corruptor().filterSound(beep, rate, pitch) == beep && pitch == 1,
+              "corruption: off by default, and then nothing changes");
 
-        ProcessConfig cOn;
-        cOn.homePath = "/tmp/hvm_corrupt_on";
-        cOn.corruption.enabled = true;
-        cOn.corruption.intervalSeconds = 1.0f;
-        cOn.corruption.maxCorruptions = 5;
-        cOn.corruption.seed = 42;
-        Process pOn(cOn);
+        Process pOn(corrupted("/tmp/hvm_corrupt_on", 5));
+        Corruptor& c = pOn.corruptor();
         const uint32_t blk = pOn.heap().alloc(256);
-        for (uint32_t i = 0; i < 64; ++i) pOn.mem().write<float>(blk + i * 4, 1.5f + float(i) * 0.25f);
-        for (uint32_t t = 10; t <= 40; t += 10) (void)pOn.corruptor().filterTexture(t);
+        const auto fill = [&](uint32_t at) { for (uint32_t i = 0; i < 64; ++i) pOn.mem().write<float>(at + i * 4, 1.5f + float(i) * 0.25f); };
+        const auto intact = [&](uint32_t at) {
+            for (uint32_t i = 0; i < 64; ++i) if (pOn.mem().read<float>(at + i * 4) != 1.5f + float(i) * 0.25f) return false;
+            return true;
+        };
+        fill(blk);
         int added = 0;
-        for (int i = 0; i < 8; ++i) if (pOn.corruptor().blastNow(pOn)) ++added;
-        check(added == 5 && pOn.corruptor().activeCount() == 5,
-              "Corruptor respects maxCorruptions cap");
-        check(pOn.corruptor().memoryCount() > 0 && pOn.corruptor().graphicsCount() > 0 &&
-              pOn.corruptor().audioCount() > 0,
-              "Corruptor distributes blasts across memory, graphics, and audio");
+        for (int i = 0; i < 8; ++i) if (c.blastNow(pOn)) ++added;
+        check(added == 5 && c.activeCount() == 5, "corruption: no more than the player's limit");
         std::vector<float> L(512), R(512);
         for (size_t i = 0; i < 512; ++i) { L[i] = 2.5f * std::sin(float(i) * 0.1f); R[i] = -2.5f * std::cos(float(i) * 0.1f); }
-        pOn.corruptor().filterAudio(L.data(), R.data(), 512);
+        c.filterAudio(L.data(), R.data(), 512);
         bool audioSafe = true;
-        for (size_t i = 0; i < 512; ++i) {
-            if (!std::isfinite(L[i]) || !std::isfinite(R[i]) || std::abs(L[i]) > 0.96f || std::abs(R[i]) > 0.96f)
-                audioSafe = false;
-        }
-        check(audioSafe, "Corruptor audio DSP filter stays finite and soft-limited");
-        pOn.corruptor().clear(pOn);
-        bool restored = true;
-        for (uint32_t i = 0; i < 64; ++i) {
-            if (pOn.mem().read<float>(blk + i * 4) != 1.5f + float(i) * 0.25f) restored = false;
-        }
-        check(pOn.corruptor().activeCount() == 0 && !pOn.corruptor().hasGraphics() &&
-              !pOn.corruptor().hasAudio() && restored,
-              "Corruptor clear() resets counts and restores original guest memory");
+        for (size_t i = 0; i < 512; ++i) if (!std::isfinite(L[i]) || !std::isfinite(R[i]) || std::abs(L[i]) > 0.96f || std::abs(R[i]) > 0.96f) audioSafe = false;
+        check(audioSafe, "corruption: never louder than the limit");
+        c.clear(pOn);
+        check(c.activeCount() == 0 && !c.hasGraphics() && !c.hasAudio() && c.lastName().empty() && intact(blk), "corruption: Clear brings everything back");
 
-        CorruptionConfig unlim = cOn.corruption;
-        unlim.maxCorruptions = 0;
-        pOn.corruptor().configure(unlim);
-        for (int i = 0; i < 12; ++i) pOn.corruptor().blastNow(pOn);
-        check(pOn.corruptor().activeCount() == 12, "Corruptor allows unlimited stacking when maxCorruptions == 0");
+        // The numbers in memory.
+        CorruptionConfig numbers = pOn.corruptor().config();
+        numbers.maxCorruptions = 0;
+        numbers.affectGraphics = numbers.affectAudio = false;
+        c.configure(numbers);
+        for (int i = 0; i < 12; ++i) c.blastNow(pOn);
+        check(c.activeCount() == 12 && c.memoryCount() == 12 && c.lastName() == "Wrong numbers", "corruption: without a limit it goes on");
+        const auto wrong = *c.glitches();
+        bool sane = true;
+        for (const auto& g : wrong) {
+            float was, now;
+            std::memcpy(&was, &g.original, 4); std::memcpy(&now, &g.corrupted, 4);
+            if (!std::isfinite(now) || std::signbit(now) != std::signbit(was)) sane = false;
+        }
+        check(sane, "corruption: a number stays one, on its side of zero");
+        c.undo(pOn);
+        check(c.activeCount() == 11 && pOn.mem().read<uint32_t>(wrong.back().addr) == wrong.back().original, "corruption: Undo takes the newest one back");
+        // A number that the game has changed since is the game's.
+        const auto& mine = c.glitches()->front();
+        const uint32_t mineAt = mine.addr;
+        pOn.mem().write<float>(mineAt, 77.0f);
+        c.clear(pOn);
+        check(pOn.mem().read<float>(mineAt) == 77.0f, "corruption: Clear leaves what the game wrote since");
+
+        // Memory that the game gave back belongs to whoever gets it next.
+        bool own = true, reused = false;
+        for (int round = 0; round < 20; ++round) {
+            const uint32_t gone = pOn.heap().alloc(256);
+            fill(gone);
+            for (int i = 0; i < 12; ++i) c.blastNow(pOn);
+            pOn.heap().free(gone);
+            uint32_t next = 0;   // the heap waits a while before it gives a block out again
+            for (int k = 0; k < 20000 && next != gone; ++k) { if (next) pOn.heap().free(next); next = pOn.heap().alloc(256); }
+            if (next == gone) reused = true;
+            fill(next);
+            c.ask(Corruptor::Ask::Undo);   // so tick has work even without its time having come
+            c.tick(pOn);
+            if (next == gone && !intact(next)) own = false;
+            c.clear(pOn);
+            if (next == gone && !intact(next)) own = false;
+            pOn.heap().free(next);
+        }
+        check(reused && own, "corruption: memory that the game freed and used again is never touched");
+
+        // The same code, the same glitches in the same order.
+        const auto kinds = [&](const char* home, uint32_t code) {
+            auto cfg = corrupted(home, 0);
+            cfg.corruption.seed = code;
+            cfg.corruption.affectMemory = false;
+            Process p(cfg);
+            for (int i = 0; i < 14; ++i) p.corruptor().blastNow(p);
+            std::vector<std::pair<int, uint32_t>> all;
+            for (const auto& g : *p.corruptor().glitches()) all.emplace_back(int(g.kind), g.seed);
+            return all;
+        };
+        const auto first = kinds("/tmp/hvm_corrupt_a", 0xAB3F);
+        check(first.size() == 14 && first == kinds("/tmp/hvm_corrupt_b", 0xAB3F) && first != kinds("/tmp/hvm_corrupt_c", 0xAB40), "corruption: a code gives the same glitches, another one others");
+        Process pNew([&] { auto cfg = corrupted("/tmp/hvm_corrupt_d", 0); cfg.corruption.seed = 0; return cfg; }());
+        check(pNew.corruptor().seed() != 0 && pNew.corruptor().seed() <= 0xFFFFFF, "corruption: without a code it makes one, of six characters");
+
+        // The player's buttons are pressed on another thread.
+        std::thread([&] { pNew.corruptor().ask(Corruptor::Ask::Blast); }).join();
+        check(pNew.corruptor().activeCount() == 0, "corruption: a button waits for the game's next picture");
+        pNew.corruptor().tick(pNew);
+        check(pNew.corruptor().activeCount() == 1, "corruption: and then does it");
+        std::thread([&] { pNew.corruptor().ask(Corruptor::Ask::Clear); }).join();
+        pNew.corruptor().tick(pNew);
+        check(pNew.corruptor().activeCount() == 0, "corruption: Clear, too");
+
+        // Sounds: other ones, but a stream's buffer stays as long as it is, or the game would lose its time.
+        auto loud = corrupted("/tmp/hvm_corrupt_e", 0);
+        loud.corruption.affectMemory = loud.corruption.affectGraphics = false;
+        Process pLoud(loud);
+        for (int i = 0; i < 10; ++i) pLoud.corruptor().blastNow(pLoud);
+        bool sameLength = true;
+        int others = 0;
+        for (int i = 0; i < 40; ++i) {
+            std::vector<int16_t> wave(size_t(2000 + i * 200) * 2);
+            for (size_t k = 0; k < wave.size(); ++k) wave[k] = int16_t(k * size_t(i + 3) % 9000);
+            const auto pcm = std::make_shared<const std::vector<int16_t>>(std::move(wave));
+            const auto part = pLoud.corruptor().filterStream(pcm);
+            if (!part || part->size() != pcm->size()) sameLength = false;
+            int hz = 44100;
+            float speed = 1;
+            const auto heard = pLoud.corruptor().filterSound(pcm, hz, speed);
+            if (!heard || heard->empty() || heard->size() % 2 || hz <= 0 || !(speed > 0)) sameLength = false;
+            if (heard != pcm || speed != 1) ++others;
+        }
+        check(sameLength && others > 0, "corruption: sounds go wrong, a stream keeps its time");
     }
     std::printf("fulltest: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;

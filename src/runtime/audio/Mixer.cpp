@@ -17,11 +17,14 @@ std::vector<Mixer::Captured> Mixer::collectSounds(bool enable) {
 }
 
 uint32_t Mixer::play(Pcm pcm, int rate, const VoiceParams& p, double startSeconds, bool autoRelease) {
+    float glitch = 1;
+    if (Corruptor* c = corruptor_.load(std::memory_order_acquire)) pcm = c->filterSound(std::move(pcm), rate, glitch);
     std::lock_guard<std::mutex> lk(mu_);
     const uint32_t id = next_++;
     Voice& v = voices_[id];
     v.p = p;
     v.autoRelease = autoRelease;
+    v.glitch = glitch;
     if (pcm && !pcm->empty()) {
         // A bounded batch of distinct static clips. Queued streams may
         // be the game's entire mixed output and are deliberately excluded.
@@ -77,6 +80,7 @@ void Mixer::likelyMixesAreMusic() {
 }
 
 void Mixer::enqueue(uint32_t voice, Pcm pcm, int rate, uint64_t tag) {
+    if (Corruptor* c = corruptor_.load(std::memory_order_acquire)) pcm = c->filterStream(std::move(pcm));
     std::lock_guard<std::mutex> lk(mu_);
     auto it = voices_.find(voice);
     if (it == voices_.end()) return;
@@ -293,7 +297,7 @@ void Mixer::render(float* left, float* right, size_t frames) {
         const float pan = std::clamp(v.p.pan, -1.0f, 1.0f);
         const float gl = g * (pan > 0 ? 1.0f - pan : 1.0f) * kScale;
         const float gr = g * (pan < 0 ? 1.0f + pan : 1.0f) * kScale;
-        const float pitch = std::clamp(v.p.pitch, 0.05f, 8.0f) * speed;
+        const float pitch = std::clamp(v.p.pitch * v.glitch, 0.05f, 8.0f) * speed;
         size_t i = 0;
         while (i < frames && (source ? !v.done : !v.queue.empty())) {
             const Buffer* b = source ? nullptr : &v.queue.front();

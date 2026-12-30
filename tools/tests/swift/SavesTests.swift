@@ -280,6 +280,16 @@ struct SavesTests {
         try SaveBackup.create(of: ben.save)
         check(all(first.home) == before, "nothing any of them does reaches the first save")
 
+        // Corruption Mode plays on a copy.
+        try store.fillGlitched(from: first)
+        let broken = store.glitched.home.appendingPathComponent("Documents/a.sav")
+        check(text(broken) == "mine" && text(store.glitched.home.appendingPathComponent(data)) == "game data", "Corruption Mode begins where the player is")
+        try put("garbage", broken)
+        check(all(first.home) == before && store.all.map(\.name) == ["First save", "Anna", "Ben"], "its glitches stay out of the real save, and it is no save of the player's")
+        try store.fillGlitched(from: ben.save)
+        check(text(broken) == "Ben's", "the next time it is a fresh copy, of the save that is played then")
+        check(trouble { try store.fillGlitched(from: game("nobody")) } != nil && !isThere(broken) && isThere(store.glitched.home.appendingPathComponent("Documents")), "without a save to copy the game begins anew")
+
         check(trouble { try store.add(" ") } as? PlayerSaves.Trouble == .noName && trouble { try store.add("ANNA") } as? PlayerSaves.Trouble == .nameTaken("Anna")
               && trouble { try store.rename(ben, to: "ánna") } as? PlayerSaves.Trouble == .nameTaken("Anna"), "each needs a name of its own")
         try store.rename(ben, to: "ben")

@@ -1,6 +1,7 @@
 // HydrogenVM — OpenGL ES forwarded to the host GPU. See HostGL.hpp.
 #include "runtime/gl/HostGL.hpp"
 #include "runtime/gl/MobileShaderSource.hpp"
+#include "runtime/gl/Glitch.hpp"
 #include "runtime/gl/PictureCatcher.hpp"
 #include "runtime/gl/ScreenEffect.hpp"
 #include "runtime/gl/HostGLInternal.hpp"
@@ -669,9 +670,21 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #define hg_glBlitFramebuffer hg_glBlitFramebufferGenerated
 #define hg_glDeleteFramebuffers hg_glDeleteFramebuffersGenerated
 #define hg_glDeleteFramebuffersOES hg_glDeleteFramebuffersOESGenerated
+#define hg_glActiveTexture hg_glActiveTextureGenerated
+#define hg_glBufferData hg_glBufferDataGenerated
+#define hg_glBufferSubData hg_glBufferSubDataGenerated
+#define hg_glDeleteBuffers hg_glDeleteBuffersGenerated
+#define hg_glVertexPointer hg_glVertexPointerGenerated
+#define hg_glTexCoordPointer hg_glTexCoordPointerGenerated
 #define HOSTGL_WRAPPERS
 #include "runtime/gl/HostGLTable.inc"
 #undef HOSTGL_WRAPPERS
+#undef hg_glActiveTexture
+#undef hg_glBufferData
+#undef hg_glBufferSubData
+#undef hg_glDeleteBuffers
+#undef hg_glVertexPointer
+#undef hg_glTexCoordPointer
 #undef hg_glViewport
 #undef hg_glScissor
 #undef hg_glFramebufferTexture2D
@@ -692,11 +705,36 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #undef hg_glCopyTexSubImage2D
 #undef hg_glDeleteTextures
 #undef hg_glBindTexture
+static HostContext* glitched(Ctx& x) { return x.proc.corruptor().enabled() ? hgCurrent(x) : nullptr; }
 void hg_glBindTexture(Ctx& x, uint32_t target, uint32_t texture) {
     if (x.proc.pictures().watching() && target == 0x0DE1) if (HostContext* hc = hgCurrent(x)) x.proc.pictures().binds(hc->guestSharegroup, texture);
-    if (target == 0x0DE1 && x.proc.corruptor().enabled())
-        texture = x.proc.corruptor().filterTexture(texture);
+    if (target == 0x0DE1) if (HostContext* hc = glitched(x)) x.proc.glitcher().bindsTexture(hc, texture);
     hg_glBindTextureGenerated(x, target, texture);
+}
+// Corruption Mode (gl/Glitch.hpp) has to know what the game's buffers and pictures are.
+void hg_glActiveTexture(Ctx& x, uint32_t unit) {
+    if (HostContext* hc = glitched(x)) x.proc.glitcher().activeTexture(hc, unit);
+    hg_glActiveTextureGenerated(x, unit);
+}
+void hg_glBufferData(Ctx& x, uint32_t target, int32_t size, GuestPtr data, uint32_t usage) {
+    if (HostContext* hc = glitched(x); hc && size >= 0) x.proc.glitcher().fillsBuffer(hc, target, size_t(size), HG_PTR(x, data));
+    hg_glBufferDataGenerated(x, target, size, data, usage);
+}
+void hg_glBufferSubData(Ctx& x, uint32_t target, int32_t offset, int32_t size, GuestPtr data) {
+    if (HostContext* hc = glitched(x); hc && offset >= 0 && size > 0) x.proc.glitcher().fillsPart(hc, target, size_t(offset), size_t(size), HG_PTR(x, data));
+    hg_glBufferSubDataGenerated(x, target, offset, size, data);
+}
+void hg_glDeleteBuffers(Ctx& x, int32_t n, GuestPtr names) {
+    if (HostContext* hc = glitched(x); hc && names) for (int32_t i = 0; i < n; ++i) x.proc.glitcher().deletesBuffer(hc, x.mem.read<uint32_t>(names + uint32_t(i) * 4));
+    hg_glDeleteBuffersGenerated(x, n, names);
+}
+void hg_glVertexPointer(Ctx& x, int32_t size, uint32_t type, int32_t stride, GuestPtr data) {
+    if (HostContext* hc = glitched(x)) x.proc.glitcher().points(hc, false, size, type, stride, hgArrayPtr(x, data));
+    hg_glVertexPointerGenerated(x, size, type, stride, data);
+}
+void hg_glTexCoordPointer(Ctx& x, int32_t size, uint32_t type, int32_t stride, GuestPtr data) {
+    if (HostContext* hc = glitched(x)) x.proc.glitcher().points(hc, true, size, type, stride, hgArrayPtr(x, data));
+    hg_glTexCoordPointerGenerated(x, size, type, stride, data);
 }
 #undef hg_glUniformMatrix4fv
 void hg_glUniformMatrix4fv(Ctx& x, int32_t location, int32_t count, uint32_t transpose, GuestPtr value) {
@@ -704,8 +742,8 @@ void hg_glUniformMatrix4fv(Ctx& x, int32_t location, int32_t count, uint32_t tra
         if (HostContext* hc = hgCurrent(x); hc && hc->fn.glUniformMatrix4fv) {
             std::vector<float> mats(size_t(count) * 16);
             x.mem.copyOut(mats.data(), value, mats.size() * sizeof(float));
-            for (int32_t i = 0; i < count; ++i)
-                x.proc.corruptor().filterMatrix4(location + i, &mats[size_t(i) * 16]);
+            const uint32_t key = x.proc.glitcher().key(hc);
+            for (int32_t i = 0; i < count; ++i) x.proc.corruptor().filterMatrix4(key, &mats[size_t(i) * 16], i, count);
             hc->fn.glUniformMatrix4fv(location, count, uint8_t(transpose), mats.data());
             return;
         }
@@ -714,21 +752,18 @@ void hg_glUniformMatrix4fv(Ctx& x, int32_t location, int32_t count, uint32_t tra
 }
 #undef hg_glUniform4f
 void hg_glUniform4f(Ctx& x, int32_t location, float v0, float v1, float v2, float v3) {
-    if (x.proc.corruptor().hasGraphics()) {
-        float v[4] = {v0, v1, v2, v3};
-        x.proc.corruptor().filterVec4(location, v);
-        v0 = v[0]; v1 = v[1]; v2 = v[2]; v3 = v[3];
-    }
-    hg_glUniform4fGenerated(x, location, v0, v1, v2, v3);
+    float v[4] = {v0, v1, v2, v3};
+    if (x.proc.corruptor().hasGraphics()) if (HostContext* hc = hgCurrent(x)) x.proc.corruptor().filterVec4(x.proc.glitcher().key(hc), v);
+    hg_glUniform4fGenerated(x, location, v[0], v[1], v[2], v[3]);
 }
 #undef hg_glUniform4fv
 void hg_glUniform4fv(Ctx& x, int32_t location, int32_t count, GuestPtr value) {
-    if (x.proc.corruptor().hasGraphics() && count > 0 && count <= 256 && value) {
+    if (x.proc.corruptor().hasGraphics() && count > 0 && count <= 1024 && value) {
         if (HostContext* hc = hgCurrent(x); hc && hc->fn.glUniform4fv) {
             std::vector<float> vecs(size_t(count) * 4);
             x.mem.copyOut(vecs.data(), value, vecs.size() * sizeof(float));
-            for (int32_t i = 0; i < count; ++i)
-                x.proc.corruptor().filterVec4(location + i, &vecs[size_t(i) * 4]);
+            const uint32_t key = x.proc.glitcher().key(hc);
+            for (int32_t i = 0; i < count; ++i) x.proc.corruptor().filterVec4(key, &vecs[size_t(i) * 4], i, count);
             hc->fn.glUniform4fv(location, count, vecs.data());
             return;
         }
@@ -737,14 +772,12 @@ void hg_glUniform4fv(Ctx& x, int32_t location, int32_t count, GuestPtr value) {
 }
 #undef hg_glColor4f
 void hg_glColor4f(Ctx& x, float r, float g, float b, float a) {
-    if (x.proc.corruptor().hasGraphics())
-        x.proc.corruptor().filterColor4(r, g, b, a);
+    if (x.proc.corruptor().hasGraphics()) if (HostContext* hc = hgCurrent(x)) x.proc.corruptor().filterColor4(r, g, b, a, x.proc.glitcher().key(hc));
     hg_glColor4fGenerated(x, r, g, b, a);
 }
 #undef hg_glScalef
 void hg_glScalef(Ctx& x, float sx, float sy, float sz) {
-    if (x.proc.corruptor().hasGraphics())
-        x.proc.corruptor().filterScale3(sx, sy, sz);
+    if (x.proc.corruptor().hasGraphics()) x.proc.corruptor().filterScale3(sx, sy, sz);
     hg_glScalefGenerated(x, sx, sy, sz);
 }
 #undef hg_glTexStorage2DEXT
@@ -897,7 +930,11 @@ void forgetTexture(Process& p, HostContext* hc, uint32_t texture) {
 }
 void hg_glDeleteTextures(Ctx& x, int32_t n, GuestPtr names) {
     if (HostContext* hc = hgCurrent(x); hc && names)
-        for (int32_t i = 0; i < n; ++i) x.proc.pictures().deletes(hc->guestSharegroup, x.mem.read<uint32_t>(names + uint32_t(i) * 4));
+        for (int32_t i = 0; i < n; ++i) {
+            const uint32_t name = x.mem.read<uint32_t>(names + uint32_t(i) * 4);
+            x.proc.pictures().deletes(hc->guestSharegroup, name);
+            if (x.proc.corruptor().enabled()) x.proc.glitcher().deletesTexture(hc, name);
+        }
     if (HostContext* hc = hgCurrent(x); hc && resolutionFactor(x.proc) > 1 && names)
         for (int32_t i = 0; i < n; ++i) forgetTexture(x.proc, hc, x.mem.read<uint32_t>(names + uint32_t(i) * 4));
     hg_glDeleteTexturesGenerated(x, n, names);
@@ -971,10 +1008,16 @@ void hg_glClear(Ctx& x, uint32_t mask) {
     if (!leavesOut(hc)) hg_glClearGenerated(x, mask);
 }
 void hg_glDrawArrays(Ctx& x, uint32_t mode, int32_t first, int32_t count) {
-    if (!leavesOut(currentHostContext())) hg_glDrawArraysGenerated(x, mode, first, count);
+    if (leavesOut(currentHostContext())) return;
+    const auto draw = [&] { hg_glDrawArraysGenerated(x, mode, first, count); };
+    if (HostContext* hc = glitched(x); hc && first >= 0 && count > 0) x.proc.glitcher().draws(hc, {first, count, 0, nullptr}, draw);
+    else draw();
 }
 void hg_glDrawElements(Ctx& x, uint32_t mode, int32_t count, uint32_t type, GuestPtr indices) {
-    if (!leavesOut(currentHostContext())) hg_glDrawElementsGenerated(x, mode, count, type, indices);
+    if (leavesOut(currentHostContext())) return;
+    const auto draw = [&] { hg_glDrawElementsGenerated(x, mode, count, type, indices); };
+    if (HostContext* hc = glitched(x); hc && count > 0) x.proc.glitcher().draws(hc, {0, count, type, hgIndexPtr(x, indices)}, draw);
+    else draw();
 }
 
 int drawnScale(Process& p) {
@@ -1342,6 +1385,10 @@ static bool catches(Ctx& x, HostContext* hc, uint32_t target, int32_t level, int
     if (target != 0x0DE1 || level < 0 || width <= 0 || height <= 0) return false;
     const uint32_t name = uint32_t(hgGetInt(hc, 0x8069));   // TEXTURE_BINDING_2D
     if (!name) return false;
+    if (x.proc.corruptor().enabled() && level == 0) {
+        if (part) x.proc.glitcher().changesTexture(hc, name);
+        else x.proc.glitcher().uploadsTexture(hc, name, width, height, data != 0);
+    }
     PictureCatcher::Upload up{level, width, height, internalformat, format, type, nullptr, bytes};
     if (format) {
         const int pixel = pixelBytes(format, type);
@@ -1767,6 +1814,7 @@ bool hg_glUnmapBufferOES(Ctx& x, uint32_t target) {
     } else if (m.host) {
         if ((m.access & kMapWriteBit) && !(m.access & kMapFlushExplicitBit))
             std::memcpy(m.host, x.mem.host(m.guest), size_t(m.length));
+        if (x.proc.corruptor().enabled() && (m.access & kMapWriteBit)) x.proc.glitcher().fillsPart(hc, target, size_t(m.offset), size_t(m.length), x.mem.host(m.guest));
         if (hc->fn.glUnmapBuffer) ok = hc->fn.glUnmapBuffer(target) != 0;
         else if (hc->fn.glUnmapBufferOES) ok = hc->fn.glUnmapBufferOES(target) != 0;
     } else if (m.access & kMapWriteBit) {

@@ -405,15 +405,25 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 /// the names. nil: the game as it is.
 @property (nonatomic, copy, nullable) NSString *screenEffect;
 @property (nonatomic, copy, nullable) NSString *soundEffect;
-/// Progressive Real-Time Corruption Mode (runtime/Corruptor.hpp). Off by default. Set before start.
+/// Corruption Mode (runtime/Corruptor.hpp). Off by default. Set before start.
 @property (nonatomic) BOOL corruptionEnabled;
 @property (nonatomic) float corruptionIntervalSeconds;
 @property (nonatomic) NSInteger corruptionMaxCount;
 @property (nonatomic) BOOL corruptionAffectMemory;
 @property (nonatomic) BOOL corruptionAffectGraphics;
 @property (nonatomic) BOOL corruptionAffectAudio;
+/// 1 a little, 2 wild, 3 total chaos.
+@property (nonatomic) NSInteger corruptionStrength;
+/// The same number gives the same glitches in the same order. 0: new ones.
+@property (nonatomic) uint32_t corruptionSeed;
+/// The one that this game goes by, 0 before it runs.
+@property (nonatomic, readonly) uint32_t runningCorruptionSeed;
 @property (nonatomic, readonly) NSInteger activeCorruptions;
+/// The newest one, in words. Empty without any.
+@property (nonatomic, readonly) NSString *lastCorruption;
+/// These three happen with the game's next picture.
 - (void)triggerCorruptionBlast;
+- (void)undoCorruption;
 - (void)clearCorruptions;
 @property (nonatomic, copy, nullable) void (^onLog)(NSString *line, HVMLogLevel level);
 /// exitCode is the guest's exit status; crashReport is non-nil when it crashed (or failed to load).

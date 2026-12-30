@@ -106,6 +106,22 @@ struct PlayerSaves: Sendable {
         }
     }
 
+    /// Where Corruption Mode plays: a copy of a save, made anew each time, so that no glitch ever reaches a real one. It is not
+    /// among the saves that the player sees, and has no backups.
+    var glitched: GameSave { Self.save(in: folder.appendingPathComponent("glitched", isDirectory: true)) }
+    /// Before the game starts. If it can't be copied, the game begins without a save, never with the real one.
+    func fillGlitched(from original: GameSave) throws {
+        let own = folder.appendingPathComponent("glitched", isDirectory: true), fm = FileManager.default
+        try SaveSnapshotStore.working.withLock {
+            if fm.fileExists(atPath: own.path) { try fm.moveItem(at: own, to: folder.appendingPathComponent(".old-" + UUID().uuidString)) }
+            tidy()
+            do { try SaveSnapshotStore.create(home: original.home, destination: glitched.home, .everything) } catch {
+                try SaveSnapshotStore.createEmpty(glitched.home, withDataOf: first.home)
+                throw error
+            }
+        }
+    }
+
     /// A new save out of one that came as a file, played from now on. The file's contents stay as its first backup too.
     @discardableResult
     func add(_ name: String, from incoming: SavePackage.Incoming) throws -> PlayerSave {
