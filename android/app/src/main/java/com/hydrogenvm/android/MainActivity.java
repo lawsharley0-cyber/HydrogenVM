@@ -279,10 +279,12 @@ public class MainActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setGravity(Gravity.CENTER);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(0xff091829);
-        android.widget.TextClock time = new android.widget.TextClock(this);
-        time.setTextSize(44);
-        time.setTextColor(0xff33b5e5);
+        panel.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0xff0b4a6e, 0xff041626}));
+        LinearLayout time = new LinearLayout(this);
+        time.setGravity(Gravity.CENTER);
+        time.addView(clock("H", "h", "sans-serif", android.graphics.Typeface.BOLD, 72));
+        time.addView(clock("mm", "mm", "sans-serif-thin", 0, 72));
         panel.addView(time);
         panel.addView(caption("Drag the ring to unlock"));
         TextView ring = caption("◎");
@@ -350,7 +352,6 @@ public class MainActivity extends Activity {
         int count = Math.max(1, (shown.size() + capacity - 1) / capacity);
         page = Math.min(count - 1, Math.max(0, page));
         appearance();
-        grid.setStackFromBottom(home);
         adapter.clear();
         adapter.addAll(shown.subList(page * capacity, Math.min(shown.size(), (page + 1) * capacity)));
         grid.setSelection(0);
@@ -479,7 +480,6 @@ public class MainActivity extends Activity {
         grid.setSoundEffectsEnabled(false);
         grid.setVerticalSpacing(dp(8));
         grid.setPadding(0, dp(8), 0, dp(6));
-        grid.setStackFromBottom(true);
         grid.setGravity(Gravity.CENTER);
         adapter = new ArrayAdapter<Games.Game>(this, 0) {
             @Override public View getView(int position, View convert, ViewGroup parent) {
