@@ -1,29 +1,29 @@
-# HydrogenVM report — 3e53ae7
+# HydrogenVM report — 14ab07b
 
-2026-12-29T00:17:14+00:00 · Intel(R) Xeon(R) 6975P-C (x86_64, Linux 7.0.0-1018-aws)
+2026-12-30T00:22:40+00:00 · INTEL(R) XEON(R) PLATINUM 8573C (x86_64, Linux 7.0.0-1020-azure)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 354.5s |
-| tools | 1 | 0 | 0 | 5.3s |
-| cpu | 15 | 0 | 0 | 0.4s |
-| ios | 6 | 0 | 0 | 2.1s |
-| bench | 5 | 0 | 0 | 18.6s |
+| build | 1 | 0 | 0 | 477.7s |
+| tools | 1 | 0 | 0 | 6.1s |
+| cpu | 15 | 0 | 0 | 0.6s |
+| ios | 6 | 0 | 0 | 2.2s |
+| bench | 5 | 0 | 0 | 19.4s |
 
 ## Speed
 
-CoreMark **2812.3** iterations/s (940.8 guest MIPS)
+CoreMark **2186.3** iterations/s (730.7 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **195.3%** | 1172 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **146.5%** | 1172 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **117.2%** | 937 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **61.8%** | 804 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **151.8%** | 911 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **113.9%** | 911 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **91.1%** | 729 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **48.0%** | 625 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 660 MIPS, ctests_arm 690 MIPS, ftests_vfp_thumb_softfp 830 MIPS, ftests_neon_thumb 732 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 491 MIPS, ctests_arm 526 MIPS, ftests_vfp_thumb_softfp 602 MIPS, ftests_neon_thumb 470 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
@@ -31,14 +31,14 @@ Raw interpreter speed (CPU test programs): ctests_thumb 660 MIPS, ctests_arm 690
 | CTestLegacy | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | BinPlist | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | ObjCTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
-| FoundationTest | 0.66s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.04s | 61 | 0.22 ms | 4.05 ms | 0 |
+| FoundationTest | 0.67s | 0 | 0.00 ms | 0.00 ms | 0 |
+| UIKitTest | 1.04s | 61 | 0.38 ms | 6.53 ms | 0 |
 
 ## Problems (48)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 61.8% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 48.0% of iPhone 5 single-core speed (goal: 100%)
 
 ### Warnings (47)
 
@@ -46,7 +46,7 @@ Raw interpreter speed (CPU test programs): ctests_thumb 660 MIPS, ctests_arm 690
 - **build / compiler**: src/runtime/android/JavaServices.cpp:324:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/android/Looper.cpp:32:35: warning: unused variable 'kPollCallback' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/android/OpenSLES.cpp:36:85: warning: unused variable 'kLocatorOutputMix' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:454:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
+- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:497:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/Collections.cpp:1321:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/CompatibilityClasses.cpp:240:42: warning: missing field 'retained' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/NSNumber.cpp:153:9: warning: variable 'depth' set but not used [-Wunused-but-set-variable]
@@ -73,10 +73,10 @@ Raw interpreter speed (CPU test programs): ctests_thumb 660 MIPS, ctests_arm 690
 - **build / compiler**: src/runtime/graphics/Text.cpp:69:133: warning: '&&' within '||' [-Wlogical-op-parentheses]
 - **build / compiler**: src/runtime/libc/LibStdcxx.cpp:38:40: warning: unused variable 'kBinary' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/libc/LibStdcxxStreams.cpp:102:35: warning: unused variable 'kIosSize' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/libc/LibcxxStreams.cpp:688:9: warning: unused function 'wsbEof' [-Wunused-function]
-- **build / compiler**: src/runtime/libc/LibcxxStreams.cpp:689:9: warning: unused function 'wsbEofChar' [-Wunused-function]
+- **build / compiler**: src/runtime/libc/LibcxxStreams.cpp:729:9: warning: unused function 'wsbEof' [-Wunused-function]
+- **build / compiler**: src/runtime/libc/LibcxxStreams.cpp:730:9: warning: unused function 'wsbEofChar' [-Wunused-function]
 - **build / compiler**: src/runtime/libc/Net.cpp:583:10: warning: unused function 'n_nullHost' [-Wunused-function]
-- **build / compiler**: src/runtime/libc/Posix.cpp:65:64: warning: unused variable 'KERN_ABORTED' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/libc/Posix.cpp:66:64: warning: unused variable 'KERN_ABORTED' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/objc/Runtime.cpp:102:10: warning: 'atomic_store<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
 - **build / compiler**: src/runtime/objc/Runtime.cpp:11:46: warning: unused variable 'RO_HAS_CXX_STRUCTORS' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/objc/Runtime.cpp:984:10: warning: 'atomic_store<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
