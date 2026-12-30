@@ -304,6 +304,8 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 @property (nonatomic) NSInteger resolutionScale;
 /// With resolutionScale > 1: the display's short side in pixels, so the factor stops at what it can show.
 @property (nonatomic) NSInteger displayShortSidePixels;
+/// Android window height at a 320-point portrait width. Zero retains the standard 16:9 window.
+@property (nonatomic) NSInteger androidScreenHeight;
 /// "Sharper 2D": the game's picture is enlarged along its edges, not across them. And the look: "vivid", "old-tv",
 /// "comic", "protan", "deutan" or "tritan"; "" is none. Both need displayShortSidePixels, and leave the game itself
 /// alone (runtime/gl/Finish.hpp). With the software renderer only a look's colours show.

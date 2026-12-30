@@ -328,6 +328,16 @@ void registerJavaServices(Jni& j) {
     Process& p = j.proc;
     const Surface surf = surfaceFor(p);
 
+    j.method("com/helper/NDKHelper", "getApplicationName", "()Ljava/lang/String;", [](Jni& j, Ctx& x, jobject, const auto&) {
+        const auto* info = x.proc.infoPlist();
+        return JValue(j.newString(info ? info->getString("CFBundleDisplayName", packageName(x.proc)) : packageName(x.proc)));
+    });
+    j.method("java/lang/String", "equals", "(Ljava/lang/Object;)Z", [](Jni& j, Ctx&, jobject self, const auto& a) {
+        std::lock_guard<std::recursive_mutex> lock(j.mu);
+        auto* other = j.get(jobject(a[0]));
+        return JValue(other && other->cls == "java/lang/String" && other->str == j.string(self));
+    });
+
     // android.os.Build: a generic ARM phone on Android 4.4.
     const std::map<std::string, std::string> build = {
         {"MODEL", "HydrogenVM"}, {"MANUFACTURER", "HydrogenVM"}, {"BRAND", "hydrogen"}, {"DEVICE", "hvm"},
@@ -660,8 +670,9 @@ void registerJavaServices(Jni& j) {
     j.method(kDm, "<init>", "()V", [fillMetrics](Jni& j, Ctx&, jobject self, const auto&) { fillMetrics(j, self); return JValue(0); });
     for (const char* n : {"getWidth"}) j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.width)); });
     for (const char* n : {"getHeight"}) j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.height)); });
-    for (const char* n : {"getRotation", "getOrientation", "getDisplayId"})
-        j.method(kDisp, n, "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method(kDisp, "getDisplayId", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    for (const char* n : {"getRotation", "getOrientation"})
+        j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(surf.portrait ? 0 : 1); });
     j.method(kDisp, "getRefreshRate", "()F", [](Jni&, Ctx&, jobject, const auto&) { return jfloat(60.0f); });
     j.method(kDisp, "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("Built-in Screen")); });
     j.method("android/content/res/Resources", "getDisplayMetrics", "()Landroid/util/DisplayMetrics;", [fillMetrics, kDm](Jni& j, Ctx&, jobject, const auto&) {

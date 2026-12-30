@@ -7,8 +7,11 @@ installation. Keep the APK and all game content outside the repository.
 
 The [FWGS continuous APK](https://github.com/FWGS/xash3d-fwgs/releases/tag/continuous)
 exports SDL_main in libxash.so. It uses SDL2, unlike the older in.celest activity.
-Place the valve directory under Documents/xash in this game's private home.
-The path should end in Documents/xash/valve, without a second valve folder.
+For either launcher, go to Files & Saves → Documents → Add folder… and
+select your valve directory. Both launchers check Documents/xash/valve,
+Documents/valve, then xash/valve and valve on the virtual SD card. An empty
+folder from a previous launch does not take precedence over a valid installation.
+Check for an extra nested valve directory or a renamed copy after importing.
 Keep gameinfo.txt or liblist.gam and the original game archives together.
 
 To reproduce the engine-only check, place xash3d-fwgs-android.apk outside
@@ -30,7 +33,7 @@ The [nillerusr engine](https://github.com/nillerusr/source-engine) and the
 For builds exporting LauncherMainAndroid, put the installation under
 Documents/srceng, with hl2/gameinfo.txt beneath that and the accompanying
 platform and VPK data intact. The launcher also checks legacy Documents/hl2
-and the virtual SD card's srceng/hl2. A versioned OBB installed under
+and the virtual SD card's srceng/hl2 and hl2. A versioned OBB installed under
 Android/obb is not a mounted Source installation. This change does not mount
 proprietary archives, install a separate mod APK or provide the launcher's
 additional VPK. Paths were checked with synthetic files only. Record the port

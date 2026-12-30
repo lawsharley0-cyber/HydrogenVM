@@ -333,6 +333,10 @@ struct PlayerTests {
               "inset beyond the runtime limit refused")
         let screenSuite = UserDefaults(suiteName: "hvm.player.tests.281b")!
         screenSuite.removePersistentDomain(forName: "hvm.player.tests.281b")
+        let crossy = "com.yodo1.crossyroad"
+        check(GuestScreenSettings.effectiveVirtualScreen(bundleID: crossy, defaults: screenSuite), "Crossy Road starts with phone-shaped display")
+        GuestScreenSettings.setVirtualScreen(false, bundleID: crossy, defaults: screenSuite)
+        check(!GuestScreenSettings.effectiveVirtualScreen(bundleID: crossy, defaults: screenSuite), "Crossy Road respects a saved 16:9 override")
         let gid = "com.example.game"
         var env: [String: String?] = [:]
         func launch() {

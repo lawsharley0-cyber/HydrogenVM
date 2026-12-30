@@ -783,6 +783,9 @@ final class RunModel {
         GuestScreenSettings.apply(bundleID: app.info.bundleIdentifier, display: display,
                                   insets: portraitInsets,
                                   orientation: .portrait) { name, value in
+            if app.info.isAndroid && name == GuestScreenSettings.heightVariable {
+                s.androidScreenHeight = Int(value ?? "") ?? 0
+            }
             if let value { setenv(name, value, 1) } else { unsetenv(name) }
         }
         // The bridge delivers every callback on the main queue.

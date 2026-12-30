@@ -728,6 +728,38 @@ void musicAndEffects(const Check& check) {
     g.p.mixer().setOtherMusic(true);
     check(quiet == 0 && asks() == 1, "your music: a game that asks whether other music plays gets the true answer");
 }
+void androidLaunchEvents(const Check& check) {
+    const Folder home("android-events");
+    Game g(androidGame(home));
+    const auto loop = g.call("android:ALooper_prepare", {1});
+    const auto buf = g.p.heap().allocZeroed(32);
+    if (g.call("android:pipe", {buf}) != 0) { check(false, "Android: create activity pipe"); return; }
+    auto word = [&](unsigned off) { return g.p.mem().read<uint32_t>(buf + off); };
+    const auto rd = word(0), wr = word(4);
+    auto poll = [&] { return int32_t(g.call("android:ALooper_pollOnce", {0, buf+8, buf+12, buf+16})); };
+    g.call("android:ALooper_addFd", {loop, rd, 1, 1, 0, 99});
+    check(poll() == -3, "Android: activity pipe starts empty");
+    g.call("android:ALooper_addFd", {loop, rd, 2, 1, 0, 88});
+    g.call("android:write", {wr, buf, 1});
+    check(poll() == 2 && word(8) == rd && word(12) == 1 && word(16) == 88, "Android: native activity wakes up with latest registration");
+    g.call("android:read", {rd, buf+20, 1});
+    check(poll() == -3, "Android: drained pipe no longer wakes activity");
+    g.call("android:close", {wr});
+    check(poll() == 2 && (word(12) & 8), "Android: looper reports pipe hangup");
+    g.call("android:ALooper_removeFd", {loop, rd});
+    check(poll() == -3, "Android: looper stops watching removed descriptor");
+    g.call("android:close", {rd});
+    auto& j = Android::jni(g.p);
+    const auto mounted = j.newString("mounted");
+    check(g.java("java/lang/String", "equals", "(Ljava/lang/Object;)Z", mounted, {j.newString("mounted")}) &&
+          !g.java("java/lang/String", "equals", "(Ljava/lang/Object;)Z", mounted, {0}), "Android: mounted storage compares by value");
+    const auto display = j.newObject("android/view/Display");
+    check(g.java("android/view/Display", "getRotation", "()I", display) == 1 &&
+          g.java("android/view/Display", "getDisplayId", "()I", display) == 0, "Android: landscape rotation is independent of display ID");
+    const char* uri = "android/net/Uri";
+    auto encoded = g.java(uri, "encode", "(Ljava/lang/String;)Ljava/lang/String;", j.classFor(uri), {j.newString("a+b /é")});
+    check(j.string(Android::jobject(encoded)) == "a%2Bb%20%2F%C3%A9", "Android: URI encoding uses escaped UTF-8 bytes");
+}
 void sdlLaunchPaths(const Check& check) {
     const Folder home("android-sdl");
     Game g(androidGame(home));
@@ -750,6 +782,9 @@ void sdlLaunchPaths(const Check& check) {
     const auto root = home.str() + "/Documents/xash";
     check(env["XASH3D_BASEDIR"] == g.p.guestPath(root) && env["XASH3D_GAME"] == "valve" &&
           fs::is_directory(root + "/valve"), "SDL: FWGS finds its valve folder under the guest base directory");
+    home.put("Library/Caches/sdcard/xash/valve/liblist.gam", "test");
+    env = Android::prepareSDLLaunch(g.p, "libxash.so", "SDL_main", lib);
+    check(env["XASH3D_BASEDIR"] == g.p.guestPath(home.str() + "/Library/Caches/sdcard/xash"), "FWGS: empty default folder does not hide SD card data");
     home.put("Documents/srceng/hl2/gameinfo.txt", "test");
     env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
     check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Documents/srceng") &&
@@ -782,6 +817,7 @@ int runPlayerSettingsTests(const std::function<void(bool, const char*)>& check) 
     vibrationInAndroidGame(ck);
     musicAndEffects(ck);
     musicInAndroidGame(ck);
+    androidLaunchEvents(ck);
     sdlLaunchPaths(ck);
     return failures;
 }

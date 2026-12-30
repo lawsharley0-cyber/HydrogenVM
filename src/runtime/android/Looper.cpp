@@ -31,7 +31,7 @@ namespace {
 using clock = GuestClock;
 constexpr int32_t kPollWake = -1, kPollCallback = -2, kPollTimeout = -3;
 
-struct Source { int32_t fd = -1, ident = 0; uint32_t callback = 0, data = 0; uint32_t object = 0; };
+struct Source { int32_t fd = -1, ident = 0; uint32_t callback = 0, data = 0; uint32_t object = 0; int32_t events = 1; };
 struct Looper { std::vector<Source> sources; bool woken = false; };
 struct Event {
     int32_t type = 2;                    // AINPUT_EVENT_TYPE_MOTION (1: key)
@@ -101,13 +101,18 @@ void l_wake(Ctx& x, GuestPtr l) {
     }
     s.cv.notify_all();
 }
-int32_t l_addFd(Ctx& x, GuestPtr l, int32_t fd, int32_t ident, int32_t, GuestPtr callback, GuestPtr data) {
+int32_t l_addFd(Ctx& x, GuestPtr l, int32_t fd, int32_t ident, int32_t events, GuestPtr callback, GuestPtr data) {
+    if (fd < 0 || (!callback && ident < 0)) return -1;
     auto& s = P(x.proc);
     std::lock_guard<std::mutex> lk(s.mu);
     auto it = s.loopers.find(l);
     if (it == s.loopers.end()) return -1;
-    it->second.sources.push_back({fd, ident, callback, data, 0});
-    x.proc.reportDefaulted("ALooper_addFd: descriptor " + std::to_string(fd) + " is never reported ready");
+    auto& sources = it->second.sources;
+    const Source watch{fd, ident, callback, data, 0, events};
+    auto prior = std::find_if(sources.begin(), sources.end(), [fd](const Source& src) { return !src.object && src.fd == fd; });
+    if (prior == sources.end()) sources.push_back(watch);
+    else *prior = watch;
+    s.cv.notify_all();
     return 1;
 }
 int32_t l_removeFd(Ctx& x, GuestPtr l, int32_t fd) {
@@ -120,9 +125,16 @@ int32_t l_removeFd(Ctx& x, GuestPtr l, int32_t fd) {
     v.erase(std::remove_if(v.begin(), v.end(), [&](const Source& src) { return src.fd == fd && !src.object; }), v.end());
     return before != v.size() ? 1 : 0;
 }
+// ALooper uses different bits from Linux poll for output, error, hangup and invalid.
+int32_t descriptorEvents(Process& p, const Source& src) {
+    const int mask = (src.events & 1) | ((src.events & 2) << 1);
+    const int result = pollDescriptor(p, src.fd, mask);
+    return (result & 1) | ((result & (4 | 8 | 16 | 32)) >> 1);
+}
+
 // pollAll(timeoutMillis, outFd, outEvents, outData): an ident with events, or WAKE / TIMEOUT.
 // Callback sources are called here (and polling goes on, as pollAll does).
-int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents, GuestPtr outData) {
+int32_t pollLoop(Ctx& x, bool once, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents, GuestPtr outData) {
     auto& s = P(x.proc);
     const uint32_t l = l_forThread(x);
     const auto due = timeoutMs < 0 ? clock::time_point::max() : clock::now() + std::chrono::milliseconds(timeoutMs);
@@ -140,10 +152,11 @@ int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents,
         bool calledBack = false;
         for (size_t i = 0; i < lp.sources.size(); ++i) {
             const Source src = lp.sources[i];
-            if (!ready(s, src)) continue;
+            const int32_t events = src.object ? int32_t(ready(s, src)) : descriptorEvents(x.proc, src);
+            if (!events) continue;
             if (src.callback) {
                 lk.unlock();
-                const int32_t keep = int32_t(x.proc.callGuest(x.cpu, src.callback, {uint32_t(src.fd), 1u, src.data}));
+                const int32_t keep = int32_t(x.proc.callGuest(x.cpu, src.callback, {uint32_t(src.fd), uint32_t(events), src.data}));
                 lk.lock();
                 if (!keep) {
                     auto& v = s.loopers[l].sources;
@@ -153,11 +166,11 @@ int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents,
                 break;
             }
             if (outFd) x.mem.write<int32_t>(outFd, src.fd);
-            if (outEvents) x.mem.write<int32_t>(outEvents, 1);   // ALOOPER_EVENT_INPUT
+            if (outEvents) x.mem.write<int32_t>(outEvents, events);
             if (outData) x.mem.write<uint32_t>(outData, src.data);
             return src.ident;
         }
-        if (calledBack) continue;
+        if (calledBack && once) return kPollCallback;
         if (clock::now() >= due) return kPollTimeout;
         if (x.proc.stopping()) throw ProcessExit(0, "stopping");
         if (x.cpu.async_pending.load(std::memory_order_acquire)) {
@@ -165,11 +178,14 @@ int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents,
             x.proc.engine().runSafepoint(x.cpu);
             lk.lock();
         }
-        restFor(s.cv, lk, clock::until(due, std::chrono::milliseconds(5)));
+        if (!calledBack) restFor(s.cv, lk, clock::until(due, std::chrono::milliseconds(5)));
     }
 }
+int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents, GuestPtr outData) {
+    return pollLoop(x, false, timeoutMs, outFd, outEvents, outData);
+}
 int32_t l_pollOnce(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents, GuestPtr outData) {
-    return l_pollAll(x, timeoutMs, outFd, outEvents, outData);
+    return pollLoop(x, true, timeoutMs, outFd, outEvents, outData);
 }
 
 // ------------------------------------------------------------- input queue ---
@@ -512,10 +528,10 @@ void registerLooper(Process& p) {
     R(l_acquire, "ALooper_acquire", "loopers live as long as the game");
     R(l_release, "ALooper_release", "loopers live as long as the game");
     R(l_wake, "ALooper_wake", "ends a poll");
-    A(l_addFd, "ALooper_addFd", "kept; plain descriptors are never reported ready");
+    A(l_addFd, "ALooper_addFd", "descriptor readiness checked at each queue scan");
     R(l_removeFd, "ALooper_removeFd", "drops it");
     R(l_pollAll, "ALooper_pollAll", "input and sensor queues, wake, timeout");
-    R(l_pollOnce, "ALooper_pollOnce", "as pollAll");
+    R(l_pollOnce, "ALooper_pollOnce", "returns after a callback");
     R(q_attach, "AInputQueue_attachLooper", "touches go to the looper");
     R(q_detach, "AInputQueue_detachLooper", "detached");
     R(q_hasEvents, "AInputQueue_hasEvents", "touch events waiting");

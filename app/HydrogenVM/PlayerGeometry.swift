@@ -316,7 +316,9 @@ enum GuestScreenSettings {
     static let safeAreaVariable = "HVM_SAFE_AREA"
 
     static func virtualScreen(bundleID: String, defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: PlayerSettings.perGameKey(virtualKey, bundleID: bundleID))
+        let key = PlayerSettings.perGameKey(virtualKey, bundleID: bundleID)
+        // The Android release renders a narrow 640x1136 surface even on taller phones.
+        return defaults.object(forKey: key) as? Bool ?? (bundleID == "com.yodo1.crossyroad")
     }
 
     static func setVirtualScreen(_ on: Bool, bundleID: String, defaults: UserDefaults = .standard) {

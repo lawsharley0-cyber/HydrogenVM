@@ -17,6 +17,7 @@ struct FolderView: View {
     @State private var newName = ""
     @State private var deleting: [URL] = []
     @State private var importing = false
+    @State private var importingFolder = false
     @State private var editing: FileItem?
     @State private var error: String?
 
@@ -119,7 +120,8 @@ struct FolderView: View {
             Menu {
                 Button("Select", systemImage: "checkmark.circle") { selecting = true }.disabled(shown.isEmpty)
                 Section {
-                    Button("Add files…", systemImage: "square.and.arrow.down") { importing = true }
+                    Button("Add files…", systemImage: "square.and.arrow.down") { importingFolder = false; importing = true }
+                    Button("Add folder…", systemImage: "folder") { importingFolder = true; importing = true }
                     Button("New folder…", systemImage: "folder.badge.plus") { startNaming(.folder) }
                     Button("New file…", systemImage: "doc.badge.plus") { startNaming(.file) }
                 }
@@ -160,7 +162,7 @@ struct FolderView: View {
         let folder = folder
         return FolderDialogs(naming: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), title: naming?.title ?? "",
                       newName: $newName, commitName: commitName, deleting: $deleting, delete: delete,
-                      importing: $importing, add: { urls in change { try FileChanges.copy(urls, into: folder) } },
+                      importing: $importing, importingFolder: importingFolder, add: { urls in change { try FileChanges.copy(urls, into: folder) } },
                       editing: $editing, closedEditor: { Task { await reload() } }, error: $error)
     }
 
@@ -225,6 +227,7 @@ private struct FolderDialogs: ViewModifier {
     @Binding var deleting: [URL]
     let delete: ([URL]) -> Void
     @Binding var importing: Bool
+    let importingFolder: Bool
     let add: ([URL]) -> Void
     @Binding var editing: FileItem?
     let closedEditor: () -> Void
@@ -242,8 +245,11 @@ private struct FolderDialogs: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: $editing, onDismiss: closedEditor) { FileEditorSheet(item: $0) }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result { add(urls) }
+            .fileImporter(isPresented: $importing, allowedContentTypes: importingFolder ? [.folder] : [.item], allowsMultipleSelection: !importingFolder) { result in
+                switch result {
+                case .success(let urls): add(urls)
+                case .failure(let failure): error = failure.localizedDescription
+                }
             }
             .alert(title, isPresented: $naming) {
                 TextField("Name", text: $newName)
