@@ -29,6 +29,9 @@ struct LiveTweaksPage: View {
 
     var body: some View {
         List {
+            // Keep the result within reach as the editor closes. The capture
+            // and bridge controls can fill several screens on their own.
+            if !book.rules.isEmpty { rules }
             Section {
                 Button("Inspect an item", systemImage: "scope") {
                     tooltip = []
@@ -47,7 +50,7 @@ struct LiveTweaksPage: View {
                 capturePanel
             }
             BridgeControls(bridge: director.bridge, currentID: model.app.info.bundleIdentifier, rules: director.book.rules, still: numbers.picture, close: close)
-            rules
+            if book.rules.isEmpty { rules }
         }
         .glossList()
         .navigationTitle("Game tweaks")
