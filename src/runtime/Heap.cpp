@@ -361,4 +361,24 @@ Heap::Stats Heap::stats() const {
     return stats_;
 }
 
+std::vector<std::pair<uint32_t, uint32_t>> Heap::liveBlocks() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<std::pair<uint32_t, uint32_t>> out;
+    out.reserve(std::min<size_t>(size_t(stats_.liveBlocks), 8192));
+    for (const auto& [addr, sz] : live_) {
+        out.emplace_back(addr, sz);
+        if (out.size() >= 8192) return out;
+    }
+    for (size_t r = 0; r < runClass_.size() && out.size() < 8192; ++r) {
+        const uint32_t cls = uint32_t(runClass_[r]) * kAlign;
+        if (!cls) continue;
+        const uint32_t runBase = base_ + uint32_t(r << kRunShift);
+        for (uint32_t off = 0; off + cls <= kRun && out.size() < 8192; off += cls) {
+            const uint32_t addr = runBase + off;
+            if (smallLive(addr)) out.emplace_back(addr, cls);
+        }
+    }
+    return out;
+}
+
 } // namespace Hydrogen::Runtime

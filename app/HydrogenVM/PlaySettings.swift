@@ -2,7 +2,10 @@ import Foundation
 
 /// What the player chose for one game: what it is told about the phone, how it looks, feels and sounds. No UI here: tools/tests/swift/PlaySettingsTests.swift tests it.
 enum PlaySettings {
-    enum Name: String, CaseIterable { case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance, speed }
+    enum Name: String, CaseIterable {
+        case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance, speed
+        case corruptEnabled, corruptInterval, corruptLimit, corruptMemory, corruptGraphics, corruptAudio
+    }
 
     static func key(_ name: Name, _ bundleID: String) -> String { "play.\(name.rawValue).\(bundleID)" }
 
@@ -21,6 +24,15 @@ enum PlaySettings {
         var look = PictureLook.none
         /// How many times its own resolution a game draws in with "Higher resolution": 2 or 3.
         var scale = 3
+        /// Progressive Real-Time Corruption Mode: off by default.
+        var corruptEnabled = false
+        /// Seconds between newly added corruptions (0.5...30).
+        var corruptInterval = 5.0
+        /// Maximum stacked corruptions (0 = unlimited).
+        var corruptLimit = 0
+        var corruptMemory = true
+        var corruptGraphics = true
+        var corruptAudio = true
     }
 
     static func choice(_ bundleID: String, defaults: UserDefaults = .standard) -> Choice {
@@ -39,10 +51,15 @@ enum PlaySettings {
             return level.isFinite ? min(max(level, 0), 1) : 1
         }
         let usual = Choice()
+        let rawInterval: Double = value(.corruptInterval, usual.corruptInterval)
+        let interval = rawInterval.isFinite ? min(max(rawInterval, 0.5), 30.0) : usual.corruptInterval
+        let limit = max(0, min(value(.corruptLimit, usual.corruptLimit), 500))
         return Choice(vibration: value(.vibration, usual.vibration), dateDays: value(.dateDays, 0), language: value(.language, ""),
                       tabletVersion: value(.tabletVersion, false), trophies: value(.trophies, false),
                       musicLevel: level(.musicLevel), effectLevel: level(.effectLevel),
-                      sharp2D: value(.sharp2D, sharpDefault), look: PictureLook(rawValue: value(.look, "")) ?? .none, scale: value(.scale, 3) == 2 ? 2 : 3)
+                      sharp2D: value(.sharp2D, sharpDefault), look: PictureLook(rawValue: value(.look, "")) ?? .none, scale: value(.scale, 3) == 2 ? 2 : 3,
+                      corruptEnabled: value(.corruptEnabled, false), corruptInterval: interval, corruptLimit: limit,
+                      corruptMemory: value(.corruptMemory, true), corruptGraphics: value(.corruptGraphics, true), corruptAudio: value(.corruptAudio, true))
     }
 
     /// Nothing of a deleted game stays behind.

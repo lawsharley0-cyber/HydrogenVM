@@ -2,6 +2,7 @@
 // image, host-implemented system libraries, guest threads, logging.
 #pragma once
 #include "NumberRule.hpp"
+#include "Corruptor.hpp"
 #include "runtime/Session.hpp"
 #include <deque>
 #include "Abi.hpp"
@@ -151,6 +152,8 @@ struct ProcessConfig {
     bool gles1Emulate = false;
     uint32_t maxTextureSize = 0;       // 0: default (4096)
     std::string safeModeFallback;
+    // Progressive Real-Time Corruption Mode (off by default).
+    CorruptionConfig corruption;
     // Audio: the platform pulls mixed sound from Process::mixer() (see audio/Audio.hpp).
 };
 
@@ -658,13 +661,15 @@ public:
     // went, and its replay goes by that and by nothing else: false then, unless it comes from there.
     bool setSpeed(double times, bool fromRecording = false);
     double wantedSpeed() const { return governor_.wanted(); }
-    void noteTick() { if (governor_.wanted() > 1) noteFrame(true); if (numbersHeld.load(std::memory_order_relaxed)) keepNumbers(); }     // a turn of a loop that runs at 60 Hz
-    void noteShown() { if (governor_.wanted() > 1) noteFrame(false); if (numbersHeld.load(std::memory_order_relaxed)) keepNumbers(); }   // the game showed a picture
+    void noteTick() { if (governor_.wanted() > 1) noteFrame(true); if (numbersHeld.load(std::memory_order_relaxed)) keepNumbers(); if (corruptor_ && corruptor_->enabled()) corruptor_->tick(*this); }     // a turn of a loop that runs at 60 Hz
+    void noteShown() { if (governor_.wanted() > 1) noteFrame(false); if (numbersHeld.load(std::memory_order_relaxed)) keepNumbers(); if (corruptor_ && corruptor_->enabled()) corruptor_->tick(*this); }   // the game showed a picture
     // "Change a number": coins, lives, whatever the player sees (runtime/NumberFinder.hpp).
     NumberFinder& numbers() { return *numbers_; }
     ScreenEffects& effects() { return *effects_; }     // over the finished picture (runtime/gl/ScreenEffect.hpp)
     PictureCatcher& pictures() { return *pictures_; }   // "Catch pictures" (runtime/gl/PictureCatcher.hpp)
     NumberRules& rules() { return *rules_; }   // "Rule hunter" (runtime/NumberRules.hpp)
+    Corruptor& corruptor() { return *corruptor_; }
+    const Corruptor& corruptor() const { return *corruptor_; }
     std::atomic<bool> numbersHeld{false};   // one of them has to stay what it is
     // The processor time used so far, for clock(). Games measure their frames with it, so it goes by the speed too.
     uint64_t processorMicros();
@@ -830,6 +835,7 @@ private:
     std::unique_ptr<NumberRules> rules_;
     std::unique_ptr<PictureCatcher> pictures_;
     std::unique_ptr<ScreenEffects> effects_;
+    std::unique_ptr<Corruptor> corruptor_;
     void keepNumbers();
     std::mutex speedMu_;
     bool speedUsed_ = false;                        // these three are guarded by speedMu_

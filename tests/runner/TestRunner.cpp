@@ -15871,6 +15871,58 @@ int runFullSubsystemTests() {
         check(icacheFn != 0 && first == 11 && second == 22 && joined && workerRet == 0,
               "_sys_icache_invalidate retires stale blocks safely under concurrent execution");
     }
+    {
+        // Progressive Real-Time Corruption Mode: off by default, bounded when maxCorruptions > 0,
+        // unlimited when 0, affects memory + graphics + audio with soft-limiting, and restores on clear().
+        ProcessConfig cOff;
+        cOff.homePath = "/tmp/hvm_corrupt_off";
+        Process pOff(cOff);
+        pOff.corruptor().tick(pOff);
+        check(!pOff.corruptor().enabled() && pOff.corruptor().activeCount() == 0 &&
+              pOff.corruptor().filterTexture(7) == 7,
+              "Corruptor is off by default and passes textures through unchanged");
+
+        ProcessConfig cOn;
+        cOn.homePath = "/tmp/hvm_corrupt_on";
+        cOn.corruption.enabled = true;
+        cOn.corruption.intervalSeconds = 1.0f;
+        cOn.corruption.maxCorruptions = 5;
+        cOn.corruption.seed = 42;
+        Process pOn(cOn);
+        const uint32_t blk = pOn.heap().alloc(256);
+        for (uint32_t i = 0; i < 64; ++i) pOn.mem().write<float>(blk + i * 4, 1.5f + float(i) * 0.25f);
+        for (uint32_t t = 10; t <= 40; t += 10) (void)pOn.corruptor().filterTexture(t);
+        int added = 0;
+        for (int i = 0; i < 8; ++i) if (pOn.corruptor().blastNow(pOn)) ++added;
+        check(added == 5 && pOn.corruptor().activeCount() == 5,
+              "Corruptor respects maxCorruptions cap");
+        check(pOn.corruptor().memoryCount() > 0 && pOn.corruptor().graphicsCount() > 0 &&
+              pOn.corruptor().audioCount() > 0,
+              "Corruptor distributes blasts across memory, graphics, and audio");
+        std::vector<float> L(512), R(512);
+        for (size_t i = 0; i < 512; ++i) { L[i] = 2.5f * std::sin(float(i) * 0.1f); R[i] = -2.5f * std::cos(float(i) * 0.1f); }
+        pOn.corruptor().filterAudio(L.data(), R.data(), 512);
+        bool audioSafe = true;
+        for (size_t i = 0; i < 512; ++i) {
+            if (!std::isfinite(L[i]) || !std::isfinite(R[i]) || std::abs(L[i]) > 0.96f || std::abs(R[i]) > 0.96f)
+                audioSafe = false;
+        }
+        check(audioSafe, "Corruptor audio DSP filter stays finite and soft-limited");
+        pOn.corruptor().clear(pOn);
+        bool restored = true;
+        for (uint32_t i = 0; i < 64; ++i) {
+            if (pOn.mem().read<float>(blk + i * 4) != 1.5f + float(i) * 0.25f) restored = false;
+        }
+        check(pOn.corruptor().activeCount() == 0 && !pOn.corruptor().hasGraphics() &&
+              !pOn.corruptor().hasAudio() && restored,
+              "Corruptor clear() resets counts and restores original guest memory");
+
+        CorruptionConfig unlim = cOn.corruption;
+        unlim.maxCorruptions = 0;
+        pOn.corruptor().configure(unlim);
+        for (int i = 0; i < 12; ++i) pOn.corruptor().blastNow(pOn);
+        check(pOn.corruptor().activeCount() == 12, "Corruptor allows unlimited stacking when maxCorruptions == 0");
+    }
     std::printf("fulltest: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }

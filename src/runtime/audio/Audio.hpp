@@ -19,6 +19,7 @@
 #include <unordered_map>
 #include <vector>
 
+namespace Hydrogen::Runtime { class Corruptor; }
 namespace Hydrogen::Runtime::Audio {
 
 struct DecodedAudio {
@@ -156,6 +157,7 @@ public:
     // Slow motion and fast forward: everything plays that much slower or faster, and deeper or higher, as on a tape.
     void setSpeed(double times) { speed_.store(float(times), std::memory_order_relaxed); }
     void setEffect(SoundEffect::Kind kind) { effect_.set(kind); }   // over all of it (SoundEffect.hpp)
+    void setCorruptor(Corruptor* c) { corruptor_.store(c, std::memory_order_release); }
     void setAllPaused(bool paused);   // app in the background: silence everything, keep positions
     void stopAll();
 
@@ -228,6 +230,7 @@ private:
     float limiter_ = 1.0f;   // bus limiter gain, 1 = no reduction; guarded by mu_
     std::atomic<bool> allPaused_{false}, otherMusic_{false};
     std::atomic<float> speed_{1};
+    std::atomic<Corruptor*> corruptor_{nullptr};
     SoundEffect effect_;
     struct Level { float now = 1, wanted = 1; };
     Level musicLevel_, effectLevel_;   // the player's; guarded by mu_

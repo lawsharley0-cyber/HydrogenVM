@@ -1909,7 +1909,8 @@ void gl_deleteTextures(Ctx& x, int32_t n, GuestPtr ids) {
     }
 }
 void gl_bindTexture(Ctx& x, uint32_t target, uint32_t tex) {
-    (void)target;
+    if (target == GL_TEXTURE_2D && x.proc.corruptor().enabled())
+        tex = x.proc.corruptor().filterTexture(tex);
     ContextData* c = currentCtx(x);
     SharegroupData* sg = currentSg(x, c);
     if (!c || !sg) return;
@@ -2266,6 +2267,7 @@ void gl_translatef(Ctx& x, float tx, float ty, float tz) {
 }
 void gl_translatex(Ctx& x, int32_t tx, int32_t ty, int32_t tz) { gl_translatef(x, tx / 65536.0f, ty / 65536.0f, tz / 65536.0f); }
 void gl_scalef(Ctx& x, float sx, float sy, float sz) {
+    if (x.proc.corruptor().hasGraphics()) x.proc.corruptor().filterScale3(sx, sy, sz);
     if (auto* c = currentCtx(x)) {
         Mat4 m = Mat4::identity();
         m.m[0] = sx; m.m[5] = sy; m.m[10] = sz;
@@ -2291,7 +2293,10 @@ void gl_rotatex(Ctx& x, int32_t angle, int32_t rx, int32_t ry, int32_t rz) {
     gl_rotatef(x, angle / 65536.0f, rx / 65536.0f, ry / 65536.0f, rz / 65536.0f);
 }
 
-void gl_color4f(Ctx& x, float r, float g, float b, float a) { if (auto* c = currentCtx(x)) c->currentColor = {r, g, b, a}; }
+void gl_color4f(Ctx& x, float r, float g, float b, float a) {
+    if (x.proc.corruptor().hasGraphics()) x.proc.corruptor().filterColor4(r, g, b, a);
+    if (auto* c = currentCtx(x)) c->currentColor = {r, g, b, a};
+}
 void gl_color4x(Ctx& x, int32_t r, int32_t g, int32_t b, int32_t a) { gl_color4f(x, r / 65536.0f, g / 65536.0f, b / 65536.0f, a / 65536.0f); }
 void gl_color4ub(Ctx& x, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
     gl_color4f(x, (r & 0xFF) / 255.0f, (g & 0xFF) / 255.0f, (b & 0xFF) / 255.0f, (a & 0xFF) / 255.0f);
@@ -2873,6 +2878,11 @@ void gl_uniform3f(Ctx& x, int32_t loc, float v0, float v1, float v2) {
     }
 }
 void gl_uniform4f(Ctx& x, int32_t loc, float v0, float v1, float v2, float v3) {
+    if (x.proc.corruptor().hasGraphics()) {
+        float v[4] = {v0, v1, v2, v3};
+        x.proc.corruptor().filterVec4(loc, v);
+        v0 = v[0]; v1 = v[1]; v2 = v[2]; v3 = v[3];
+    }
     if (auto* u = progUniform(x, loc)) {
         u->f[0] = v0; u->f[1] = v1; u->f[2] = v2; u->f[3] = v3;
     }
@@ -2918,6 +2928,7 @@ void gl_uniformMatrix4fv(Ctx& x, int32_t loc, int32_t count, uint32_t transpose,
                 for (int c = r + 1; c < 4; ++c)
                     std::swap(u->f[c * 4 + r], u->f[r * 4 + c]);
         }
+        if (x.proc.corruptor().hasGraphics()) x.proc.corruptor().filterMatrix4(loc, u->f);
     }
 }
 void gl_uniformMatrix3fv(Ctx& x, int32_t loc, int32_t count, uint32_t transpose, GuestPtr value) {

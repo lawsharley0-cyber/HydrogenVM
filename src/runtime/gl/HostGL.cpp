@@ -660,6 +660,11 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #define hg_glCopyTexSubImage2D hg_glCopyTexSubImage2DGenerated
 #define hg_glDeleteTextures hg_glDeleteTexturesGenerated
 #define hg_glBindTexture hg_glBindTextureGenerated
+#define hg_glUniformMatrix4fv hg_glUniformMatrix4fvGenerated
+#define hg_glUniform4f hg_glUniform4fGenerated
+#define hg_glUniform4fv hg_glUniform4fvGenerated
+#define hg_glColor4f hg_glColor4fGenerated
+#define hg_glScalef hg_glScalefGenerated
 #define hg_glTexStorage2DEXT hg_glTexStorage2DEXTGenerated
 #define hg_glBlitFramebuffer hg_glBlitFramebufferGenerated
 #define hg_glDeleteFramebuffers hg_glDeleteFramebuffersGenerated
@@ -689,7 +694,58 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #undef hg_glBindTexture
 void hg_glBindTexture(Ctx& x, uint32_t target, uint32_t texture) {
     if (x.proc.pictures().watching() && target == 0x0DE1) if (HostContext* hc = hgCurrent(x)) x.proc.pictures().binds(hc->guestSharegroup, texture);
+    if (target == 0x0DE1 && x.proc.corruptor().enabled())
+        texture = x.proc.corruptor().filterTexture(texture);
     hg_glBindTextureGenerated(x, target, texture);
+}
+#undef hg_glUniformMatrix4fv
+void hg_glUniformMatrix4fv(Ctx& x, int32_t location, int32_t count, uint32_t transpose, GuestPtr value) {
+    if (x.proc.corruptor().hasGraphics() && count > 0 && count <= 256 && value) {
+        if (HostContext* hc = hgCurrent(x); hc && hc->fn.glUniformMatrix4fv) {
+            std::vector<float> mats(size_t(count) * 16);
+            x.mem.copyOut(mats.data(), value, mats.size() * sizeof(float));
+            for (int32_t i = 0; i < count; ++i)
+                x.proc.corruptor().filterMatrix4(location + i, &mats[size_t(i) * 16]);
+            hc->fn.glUniformMatrix4fv(location, count, uint8_t(transpose), mats.data());
+            return;
+        }
+    }
+    hg_glUniformMatrix4fvGenerated(x, location, count, transpose, value);
+}
+#undef hg_glUniform4f
+void hg_glUniform4f(Ctx& x, int32_t location, float v0, float v1, float v2, float v3) {
+    if (x.proc.corruptor().hasGraphics()) {
+        float v[4] = {v0, v1, v2, v3};
+        x.proc.corruptor().filterVec4(location, v);
+        v0 = v[0]; v1 = v[1]; v2 = v[2]; v3 = v[3];
+    }
+    hg_glUniform4fGenerated(x, location, v0, v1, v2, v3);
+}
+#undef hg_glUniform4fv
+void hg_glUniform4fv(Ctx& x, int32_t location, int32_t count, GuestPtr value) {
+    if (x.proc.corruptor().hasGraphics() && count > 0 && count <= 256 && value) {
+        if (HostContext* hc = hgCurrent(x); hc && hc->fn.glUniform4fv) {
+            std::vector<float> vecs(size_t(count) * 4);
+            x.mem.copyOut(vecs.data(), value, vecs.size() * sizeof(float));
+            for (int32_t i = 0; i < count; ++i)
+                x.proc.corruptor().filterVec4(location + i, &vecs[size_t(i) * 4]);
+            hc->fn.glUniform4fv(location, count, vecs.data());
+            return;
+        }
+    }
+    hg_glUniform4fvGenerated(x, location, count, value);
+}
+#undef hg_glColor4f
+void hg_glColor4f(Ctx& x, float r, float g, float b, float a) {
+    if (x.proc.corruptor().hasGraphics())
+        x.proc.corruptor().filterColor4(r, g, b, a);
+    hg_glColor4fGenerated(x, r, g, b, a);
+}
+#undef hg_glScalef
+void hg_glScalef(Ctx& x, float sx, float sy, float sz) {
+    if (x.proc.corruptor().hasGraphics())
+        x.proc.corruptor().filterScale3(sx, sy, sz);
+    hg_glScalefGenerated(x, sx, sy, sz);
 }
 #undef hg_glTexStorage2DEXT
 #undef hg_glBlitFramebuffer

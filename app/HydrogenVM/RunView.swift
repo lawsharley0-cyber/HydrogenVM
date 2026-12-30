@@ -108,6 +108,11 @@ final class RunModel {
         if session.speed != wanted { session.speed = wanted }
     }
 
+    var corruptionEnabled: Bool { session?.corruptionEnabled ?? false }
+    var activeCorruptions: Int { session?.activeCorruptions ?? 0 }
+    func triggerCorruptionBlast() { session?.triggerCorruptionBlast() }
+    func clearCorruptions() { session?.clearCorruptions() }
+
     func setFinger(_ next: HelpingFinger) {
         let changed = next.mode != finger.mode || next.spot != finger.spot
         if finger.letsGo(for: next), let down = activeTouches[HelpingFinger.index] { touch(.ended, at: down, finger: HelpingFinger.index) }
@@ -728,6 +733,12 @@ final class RunModel {
         }
         s.sharpPicture = choice.sharp2D
         s.look = choice.look.rawValue
+        s.corruptionEnabled = choice.corruptEnabled
+        s.corruptionIntervalSeconds = Float(choice.corruptInterval)
+        s.corruptionMaxCount = choice.corruptLimit
+        s.corruptionAffectMemory = choice.corruptMemory
+        s.corruptionAffectGraphics = choice.corruptGraphics
+        s.corruptionAffectAudio = choice.corruptAudio
         if choice.sharp2D || choice.look != .none {
             let native = UIScreen.main.nativeBounds.size
             s.displayShortSidePixels = Int(min(native.width, native.height))
@@ -1954,6 +1965,25 @@ struct RunView: View {
                         .accessibilityIdentifier("player-finger-again")
                 } else {
                     note("Holds one spot of the game for you, or taps it ten times a second.")
+                }
+            }
+
+            if model.corruptionEnabled {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Corruption mode (\(model.activeCorruptions) active)").font(.old(13, .bold))
+                    HStack(spacing: 8) {
+                        Button("Blast now", systemImage: "bolt.fill") {
+                            model.triggerCorruptionBlast()
+                        }
+                        .glassButton()
+                        .accessibilityIdentifier("player-corrupt-blast")
+                        Button("Clear all", systemImage: "arrow.uturn.backward") {
+                            model.clearCorruptions()
+                        }
+                        .glassButton()
+                        .accessibilityIdentifier("player-corrupt-clear")
+                    }
+                    note("Adds one glitch immediately or restores original memory and graphics.")
                 }
             }
 

@@ -26,6 +26,12 @@ struct GameDetailView: View {
     @AppStorage private var oldPhone: Bool
     @AppStorage private var sharp2D: Bool
     @AppStorage private var look: String
+    @AppStorage private var corruptEnabled: Bool
+    @AppStorage private var corruptInterval: Double
+    @AppStorage private var corruptLimit: Int
+    @AppStorage private var corruptMemory: Bool
+    @AppStorage private var corruptGraphics: Bool
+    @AppStorage private var corruptAudio: Bool
     /// The languages that the game brings along; empty until they were looked up.
     @State private var languages: [String] = []
     @State private var playerCount = 1
@@ -60,6 +66,12 @@ struct GameDetailView: View {
         _trophies = AppStorage(wrappedValue: false, PlaySettings.key(.trophies, id))
         _sharp2D = AppStorage(wrappedValue: ImprovementPackStore.sharp(id), PlaySettings.key(.sharp2D, id))
         _look = AppStorage(wrappedValue: "", PlaySettings.key(.look, id))
+        _corruptEnabled = AppStorage(wrappedValue: false, PlaySettings.key(.corruptEnabled, id))
+        _corruptInterval = AppStorage(wrappedValue: 5.0, PlaySettings.key(.corruptInterval, id))
+        _corruptLimit = AppStorage(wrappedValue: 0, PlaySettings.key(.corruptLimit, id))
+        _corruptMemory = AppStorage(wrappedValue: true, PlaySettings.key(.corruptMemory, id))
+        _corruptGraphics = AppStorage(wrappedValue: true, PlaySettings.key(.corruptGraphics, id))
+        _corruptAudio = AppStorage(wrappedValue: true, PlaySettings.key(.corruptAudio, id))
         _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: id))
         _virtualControllerEnabled = AppStorage(wrappedValue: false, VirtualControllerLayout.enabledKey(id))
     }
@@ -75,6 +87,7 @@ struct GameDetailView: View {
                 pictureCard
                 worldCard
                 controlsCard
+                corruptionCard
                 GameFixCard(app: app, fastLaunchCache: $fastLaunchCache, softwareRenderer: $softwareRenderer,
                             record: record, reinstall: reinstall)
                 manageCard
@@ -372,6 +385,59 @@ struct GameDetailView: View {
                            isOn: $allowInternet)
         }
         GlossFootnote("Changes apply the next time the game starts.")
+    }
+
+    @ViewBuilder private var corruptionCard: some View {
+        GlossSectionLabel("Corruption mode")
+        GlossCard {
+            GlossToggleRow(title: "Progressive corruptions",
+                           hint: "Starts clean and gradually stacks glitches across memory, graphics, and sound. Just for fun — may crash the game.",
+                           isOn: $corruptEnabled)
+            if corruptEnabled {
+                GlossRule()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Speed").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
+                        Spacer()
+                        Text(String(format: "Every %.1f s", corruptInterval))
+                            .font(.old(14, .semibold))
+                            .foregroundStyle(Gloss.link)
+                    }
+                    Slider(value: $corruptInterval, in: 0.5...30.0, step: 0.5)
+                        .tint(Gloss.link)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                GlossRule()
+                GlossToggleRow(title: "Limit corruptions",
+                               hint: corruptLimit == 0 ? "Unlimited: keeps adding glitches until you stop." : "Stops adding new glitches after \(corruptLimit).",
+                               isOn: Binding(get: { corruptLimit > 0 }, set: { corruptLimit = $0 ? max(10, corruptLimit) : 0 }))
+                if corruptLimit > 0 {
+                    GlossRule()
+                    Stepper(value: $corruptLimit, in: 1...200, step: 1) {
+                        HStack {
+                            Text("Max corruptions").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
+                            Spacer()
+                            Text("\(corruptLimit)").font(.old(15, .semibold)).foregroundStyle(Gloss.link)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                }
+                GlossRule()
+                GlossToggleRow(title: "Memory & physics",
+                               hint: "Mutates and freezes live game values in RAM.",
+                               isOn: $corruptMemory)
+                GlossRule()
+                GlossToggleRow(title: "Graphics & textures",
+                               hint: "Swaps textures and warps transforms, matrices, and colors.",
+                               isOn: $corruptGraphics)
+                GlossRule()
+                GlossToggleRow(title: "Audio & pitch",
+                               hint: "Stutters, bitcrushes, and warps sound (always volume-limited).",
+                               isOn: $corruptAudio)
+            }
+        }
     }
 
     @ViewBuilder private var manageCard: some View {

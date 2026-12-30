@@ -405,6 +405,16 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 /// the names. nil: the game as it is.
 @property (nonatomic, copy, nullable) NSString *screenEffect;
 @property (nonatomic, copy, nullable) NSString *soundEffect;
+/// Progressive Real-Time Corruption Mode (runtime/Corruptor.hpp). Off by default. Set before start.
+@property (nonatomic) BOOL corruptionEnabled;
+@property (nonatomic) float corruptionIntervalSeconds;
+@property (nonatomic) NSInteger corruptionMaxCount;
+@property (nonatomic) BOOL corruptionAffectMemory;
+@property (nonatomic) BOOL corruptionAffectGraphics;
+@property (nonatomic) BOOL corruptionAffectAudio;
+@property (nonatomic, readonly) NSInteger activeCorruptions;
+- (void)triggerCorruptionBlast;
+- (void)clearCorruptions;
 @property (nonatomic, copy, nullable) void (^onLog)(NSString *line, HVMLogLevel level);
 /// exitCode is the guest's exit status; crashReport is non-nil when it crashed (or failed to load).
 @property (nonatomic, copy, nullable) void (^onExit)(NSInteger exitCode, NSString *_Nullable crashReport);

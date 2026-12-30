@@ -1048,6 +1048,10 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         _firstRules = @[];
         _musicLevel = 1;
         _effectLevel = 1;
+        _corruptionIntervalSeconds = 5.0f;
+        _corruptionAffectMemory = YES;
+        _corruptionAffectGraphics = YES;
+        _corruptionAffectAudio = YES;
     }
     return self;
 }
@@ -1083,6 +1087,13 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     const bool tabletVersion = _tabletVersion, vibrates = _onVibrate != nil;
     const auto numberRules = rulesOf(_firstRules);
     const std::string pictureFolder = _pictureFolder.fileSystemRepresentation ?: "";
+    RT::CorruptionConfig corruptionCfg;
+    corruptionCfg.enabled = _corruptionEnabled;
+    corruptionCfg.intervalSeconds = std::max(0.2f, _corruptionIntervalSeconds);
+    corruptionCfg.maxCorruptions = int(std::max<NSInteger>(0, _corruptionMaxCount));
+    corruptionCfg.affectMemory = _corruptionAffectMemory;
+    corruptionCfg.affectGraphics = _corruptionAffectGraphics;
+    corruptionCfg.affectAudio = _corruptionAffectAudio;
 
     auto flushLogs = [core, weakSelf]() {
         std::vector<std::pair<std::string, RT::LogLevel>> batch;
@@ -1158,6 +1169,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         cfg.playerName = playerName;
         cfg.numberRules = numberRules;
         cfg.pictureSwaps = pictureFolder;
+        cfg.corruption = corruptionCfg;
         if (vibrates)
             cfg.vibrate = [weakSelf](const RT::Vibration &v) {
                 HVMVibration *vibration = [[HVMVibration alloc] initWith:v];
@@ -1691,6 +1703,17 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
 - (void)setSoundEffect:(NSString *)name {
     _soundEffect = [name copy];
     if (const auto p = [self runningGame]) p->mixer().setEffect(RT::Audio::SoundEffect::named(name.UTF8String ?: ""));
+}
+
+- (NSInteger)activeCorruptions {
+    if (const auto p = [self runningGame]) return NSInteger(p->corruptor().activeCount());
+    return 0;
+}
+- (void)triggerCorruptionBlast {
+    if (const auto p = [self runningGame]) p->corruptor().blastNow(*p);
+}
+- (void)clearCorruptions {
+    if (const auto p = [self runningGame]) p->corruptor().clear(*p);
 }
 
 - (void)keepNextFrame {

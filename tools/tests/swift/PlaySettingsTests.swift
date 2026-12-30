@@ -49,6 +49,13 @@ struct PlaySettingsTests {
         set("loud", .musicLevel); set(Double.nan, .effectLevel)
         check(now().musicLevel == 1 && now().effectLevel == 1, "something else there is no level")
         set(0.5, .musicLevel); set(0.5, .effectLevel)
+        set(true, .corruptEnabled); set(1.5, .corruptInterval); set(25, .corruptLimit)
+        set(false, .corruptMemory); set(true, .corruptGraphics); set(false, .corruptAudio)
+        let corr = now()
+        check(corr.corruptEnabled && corr.corruptInterval == 1.5 && corr.corruptLimit == 25 &&
+              !corr.corruptMemory && corr.corruptGraphics && !corr.corruptAudio, "corruption settings round-trip")
+        set(-5.0, .corruptInterval); set(-10, .corruptLimit)
+        check(now().corruptInterval == 0.5 && now().corruptLimit == 0, "corruption interval and limit clamp safely")
         PlaySettings.forget(id, defaults: defaults)
         check(now() == PlaySettings.Choice(), "a game that was deleted and comes back starts like a new one")
         check(Set(PlaySettings.Name.allCases.map { PlaySettings.key($0, id) }).count == PlaySettings.Name.allCases.count, "no two choices share a place")

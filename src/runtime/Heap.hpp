@@ -60,6 +60,8 @@ public:
 
     struct Stats { uint64_t liveBytes = 0, liveBlocks = 0, committed = 0, badFrees = 0; };
     Stats stats() const;
+    // Snapshot of currently live heap allocations as (guestAddr, byteSize) pairs.
+    std::vector<std::pair<uint32_t, uint32_t>> liveBlocks() const;
 
 private:
     static constexpr uint32_t kAlign = 16;

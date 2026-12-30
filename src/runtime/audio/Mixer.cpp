@@ -1,5 +1,6 @@
 // HydrogenVM — the software mixer (see Audio.hpp).
 #include "Audio.hpp"
+#include "runtime/Corruptor.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -401,6 +402,8 @@ void Mixer::render(float* left, float* right, size_t frames) {
     if (effectHeard) stats_.effectFrames += frames;
     stats_.peak = std::max(stats_.peak, callPeak);
     effect_.process(left, right, frames, float(kRate));
+    if (Corruptor* c = corruptor_.load(std::memory_order_acquire); c && c->hasAudio())
+        c->filterAudio(left, right, frames);
     // Summed voices can exceed full scale (two loud tracks, or a voice with gain above 1). Clamping
     // that flattens every crest, which is harsh crackle on a speaker. Instead a peak limiter scales
     // the bus: it reacts at once to a peak over the ceiling (so no sample gets past it) and lets go
