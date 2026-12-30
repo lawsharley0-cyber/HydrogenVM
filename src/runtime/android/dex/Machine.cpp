@@ -1,6 +1,7 @@
 #include "runtime/android/dex/Machine.hpp"
 #include "runtime/Rest.hpp"
 
+#include <algorithm>
 #include <condition_variable>
 #include <map>
 #include <set>
