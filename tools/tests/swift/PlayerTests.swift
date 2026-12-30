@@ -13,6 +13,21 @@ struct PlayerTests {
     }
     static func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.00001 }
     static func main() {
+        let tracedSize = CGSize(width: 320, height: 480)
+        for facing in GuestOrientation.allCases {
+            var trace = ActionTrace(area: CGRect(x: 0.1, y: 0.6, width: 0.2, height: 0.2), facing: facing)
+            let target = NormalizedTargetPoint(u: 0.2, v: 0.7)
+            let point = target.guestPoint(guestSize: tracedSize, orientation: facing)
+            trace.begin(0, at: .zero, size: tracedSize)
+            trace.begin(11, at: point, size: tracedSize)
+            check(trace.finger == nil, "outside and automated touches ignored")
+            trace.begin(2, at: point, size: tracedSize)
+            check(trace.finish(1, cancelled: false) == nil && trace.finger == 2, "different finger")
+            check(trace.finish(2, cancelled: true) == nil && trace.finger == nil, "cancel and retry")
+            trace.begin(0, at: point, size: tracedSize)
+            let hit = trace.finish(0, cancelled: false)!
+            check(near(hit.u, target.u) && near(hit.v, target.v), "trace orientation")
+        }
         let guest = CGSize(width: 320, height: 480)
         let pixels = CGSize(width: 640, height: 960)
         // Independent quarter-point expectations, not round trips through a

@@ -164,6 +164,8 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     rules_ = std::make_unique<NumberRules>(*this);
     pictures_ = std::make_unique<PictureCatcher>(*this);
     effects_ = std::make_unique<ScreenEffects>(*this);
+    corruptor_ = std::make_unique<Corruptor>(cfg_.corruption);
+    mixer_->setCorruptor(corruptor_.get());
     if (const char* enabled = std::getenv("HVM_THREAD_LIVENESS"); enabled && std::strcmp(enabled, "1") == 0)
         cfg_.threadLiveness = true;
     if (const char* gl = std::getenv("HVM_GUEST_LIBS"); gl && std::strcmp(gl, "1") == 0)
@@ -295,6 +297,7 @@ Process::~Process() {
         std::lock_guard<std::mutex> lk(liveness_->mu);
         liveness_->alive = false;
     }
+    if (mixer_) mixer_->setCorruptor(nullptr);
     requestStop();
     // Wait (bounded) for guest threads to notice.
     bool alive = false;
@@ -751,7 +754,7 @@ void Process::load() {
         cfg_.loopbackAliases.push_back("game.clashofclans.com");
         cfg_.loopbackPortOverrides[9339] = village.port();
         onExit([&village] { village.stop(); });
-    } else Offline::mendClashGuest(*this);
+    } else Offline::mendClashGuest(*this, executableHash_);
 
     // Old (pre-dyld-info) binaries call through __DATA,__dyld.
     if (const auto* s = image_.findSection("__DATA", "__dyld"); s && s->size >= 8) {

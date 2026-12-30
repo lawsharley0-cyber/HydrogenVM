@@ -250,12 +250,12 @@ extension View {
     /// For a menu on a bar.
     func barMenu() -> some View { menuStyle(.button).buttonStyle(GlossBarButtonStyle()) }
 
-    /// The clock and the battery stand on a darker strip over the bar.
     func statusStrip() -> some View {
-        overlay(alignment: .top) {
-            Color.clear.frame(height: 0).background(Color.black.opacity(0.5), ignoresSafeAreaEdges: .top)
-                .allowsHitTesting(false).accessibilityHidden(true)
+        VStack(spacing: 0) {
+            StatusBar6()
+            self.frame(maxHeight: .infinity)
         }
+        .statusBarHidden()
     }
 
     /// The bars change with light and dark mode.

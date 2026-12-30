@@ -109,6 +109,15 @@ struct VirtualControllerLayout: Codable, Equatable {
         if let data = defaults.data(forKey: storageKey(bundleID)),
            let decoded = try? JSONDecoder().decode(VirtualControllerLayout.self, from: data) {
             layout = decoded
+        } else if let targets = ImprovementPackStore.profile(bundleID)?.controls {
+            for (name, pair) in targets where pair.count == 2 {
+                let point = NormalizedTargetPoint(u: pair[0], v: pair[1])
+                if name == "Stick" {
+                    layout.stickCenter = point
+                } else if let button = VirtualControllerButton.allCases.first(where: { $0.shortLabel == name }) {
+                    layout.setTarget(point, for: button)
+                }
+            }
         }
         if defaults.object(forKey: enabledKey(bundleID)) != nil {
             layout.enabled = defaults.bool(forKey: enabledKey(bundleID))
@@ -124,9 +133,8 @@ struct VirtualControllerLayout: Codable, Equatable {
     }
 
     static func setEnabled(_ isOn: Bool, bundleID: String, defaults: UserDefaults = .standard) {
-        var current = load(bundleID: bundleID, defaults: defaults)
-        current.enabled = isOn
-        current.save(bundleID: bundleID, defaults: defaults)
+        // Enabling the controller alone must not persist a pack's button positions.
+        defaults.set(isOn, forKey: enabledKey(bundleID))
     }
 }
 
@@ -512,7 +520,6 @@ struct VirtualControllerConfigSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        layout.save(bundleID: bundleID)
                         dismiss()
                     }
                     .barButton(.done)

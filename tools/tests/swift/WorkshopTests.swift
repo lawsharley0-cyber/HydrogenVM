@@ -9,7 +9,7 @@ private extension Workshop {
         try undo(places) { try restore($0, $1, $2).map(Made.file) }
     }
     func remixing(_ remix: Remix, of museum: GameMuseum, convert: @escaping @Sendable (URL, Remix.Look) -> Data?, progress: @escaping @Sendable (Double) -> Bool) throws {
-        try self.remix(remix, of: museum, with: Hands(paint: { file, _, look in look.flatMap { convert(file, $0) }.map(Made.file) }, sound: { _, _, _ in nil }), progress: progress)
+        try self.remix(remix, of: museum, with: Hands(paint: { file, _, look, _ in look.flatMap { convert(file, $0) }.map(Made.file) }, sound: { _, _, _ in nil }), progress: progress)
     }
 }
 
@@ -30,6 +30,76 @@ struct WorkshopTests {
             return bundle
         }
         let mine = try game("a", "com.a", "1.0"), friends = try game("b", "com.a", "1.0"), newer = try game("c", "com.a", "1.1"), other = try game("d", "com.d", "1.0")
+        var fixtures = GameMuseum()
+        fixtures.exhibits[.picture] = ["HeroIdle.png", "characters/A.png", "hud/icon.png", "unknown.png"].map {
+            Exhibit(kind: .picture, title: $0, places: [.init(path: $0, bytes: 512)], width: 64, height: 64)
+        }
+        fixtures.exhibits[.sound] = ["music/menu.wav", "theme.caf", "step.wav"].map {
+            Exhibit(kind: .sound, title: $0, places: [.init(path: $0, bytes: 128)], seconds: 3)
+        }
+        var rng = SeededRandom(7)
+        var atlas = GameMuseum()
+        func frames(_ actor: String, _ action: String, shared: Bool = false) -> [Exhibit] {
+            [10, 2, 1].map { i in
+                let name = actor + "_" + action + String(i)
+                let frame = Figure(name: name, x: i*16, y: shared && actor == "enemy" ? 16 : 0, width: 16, height: 16)
+                return Exhibit(kind: .figure, title: name, places: [.init(path: shared ? "actors.png" : actor + ".png", figure: frame, bytes: 512)], width: 16, height: 16)
+            }
+        }
+        atlas.exhibits[.figure] = frames("hero","run") + frames("villain","run") + frames("enemy","jump")
+        let sequence = atlas.animation(containing: atlas.all(.figure)[0])
+        check(sequence.map { $0.best.figure!.x } == [16,32,160], "inspector orders one sequence by numeric suffix")
+        check(Remix.Scope.character.includes(sequence[0]) && !Remix.Scope.environment.includes(sequence[0]), "subject scopes exclude unrelated assets")
+        let sheets = Remix.shuffled((mine, atlas), focused: true, using: &rng)
+        check(sheets.count == 2 && sheets.allSatisfy { sheet in sheet.puts.count == 3 && sheet.puts.allSatisfy { $0.from.place.path != sheet.sheet.path && $0.figure?.x == $0.from.place.figure?.x } }, "one matching sheet per animation in numeric frame order")
+        let swaps = Remix.shuffled((mine, fixtures), focused: true, using: &rng)
+        check(swaps.count == 2 && swaps.allSatisfy { ["HeroIdle.png","characters/A.png"].contains($0.sheet.path) }, "only character pairs")
+        let loans = Remix.focusedSounds((mine, fixtures), from: [], using: &rng)
+        check(loans.count == 2 && loans.allSatisfy { $0.key.fileKind != $0.value.place.fileKind }, "music uses convertible formats, skips footsteps")
+        var families = GameMuseum()
+        families.exhibits[.picture] = ["Falcon_blue01.png", "Falcon_red02.png", "Rock.png"].map {
+            Exhibit(kind: .picture, title: $0, places: [.init(path: $0, bytes: 512)], width: 64, height: 64)
+        }
+        var anonymous = GameMuseum()
+        anonymous.exhibits[.picture] = [35, 38, 235].enumerated().map { index, level in
+            Exhibit(kind: .picture, title: "Texture \(index)", places: [.init(path: "\(index).png", bytes: 512)], width: 64, height: 64,
+                    preview: Array(repeating: UInt8(level), count: 144))
+        }
+        let similar = Remix.shuffled((mine, anonymous), focused: true, using: &rng)
+        check(similar.count == 2 && similar.allSatisfy { $0.sheet.path != "2.png" }, "unnamed sprites need similar silhouettes and color")
+        let loose = Remix.shuffled((mine, families), focused: true, strictness: 0, using: &rng)
+        check(loose.count == 3, "more swaps permits a compatible unknown family")
+        let paired = Remix.shuffled((mine, families), focused: true, strictness: 1, using: &rng)
+        check(paired.count == 2 && paired.allSatisfy { $0.sheet.path.hasPrefix("Falcon") }, "unknown related textures")
+        families.exhibits[.sound] = [("Hit1",0.4), ("Hit2",0.42), ("Hit3",0.9), ("Jump",0.41)].map { name, duration in
+            Exhibit(kind: .sound, title: name, places: [.init(path: name + ".wav", bytes: 60)], seconds: duration)
+        }
+        let effects = Remix.focusedSounds((mine, families), from: [], using: &rng)
+        check(effects[families.all(.sound)[0].best]?.place.path == "Hit2.wav", "nearest matching sound")
+        check(effects[families.all(.sound)[3].best] == nil, "no unrelated sound")
+        var looseSounds = GameMuseum()
+        looseSounds.exhibits[.sound] = ["blip", "whizz"].map {
+            Exhibit(kind: .sound, title: $0, places: [.init(path: $0 + ".wav", bytes: 64)], seconds: 0.5)
+        }
+        check(Remix.focusedSounds((mine, looseSounds), from: [], using: &rng).count == 2, "unknown effect names can swap")
+        check(Remix.focusedSounds((mine, looseSounds), from: [], strictness: 1, using: &rng).isEmpty, "strict effects require shared family")
+        var shared = GameMuseum()
+        shared.exhibits[.figure] = frames("hero","run", shared: true) + frames("enemy","run", shared: true)
+        let within = Remix.shuffled((mine, shared), focused: true, using: &rng)
+        check(within.count == 1 && within[0].puts.count == 6 && within[0].puts.allSatisfy { $0.figure?.y != $0.from.place.figure?.y && $0.figure?.x == $0.from.place.figure?.x }, "different animation strips on the same sheet swap in order")
+        var unequal = GameMuseum()
+        unequal.exhibits[.figure] = frames("hero","run") + frames("enemy","run").suffix(2)
+        let flexible = Remix.shuffled((mine, unequal), focused: true, using: &rng)
+        check(flexible.count == 2 && flexible.map { $0.puts.count }.sorted() == [2,3], "adapt animation length while preserving target frame slots")
+        check(Remix.shuffled((mine, unequal), focused: true, strictness: 1, using: &rng).isEmpty, "strict animation requires matching frame count")
+        let focused = Remix(mixedSounds: true, mixedPictures: true, seed: 12, focused: true)
+        var studio = focused
+        studio.strictness = 0.7
+        studio.locked = ["hero.png"]
+        studio.rolls = ["music.wav": 1]
+        let saved = try JSONDecoder().decode(Remix.self, from: JSONEncoder().encode(studio))
+        check(saved == studio && RemixCode(studio, for: mine) == nil, "studio recipe preserves controls without lossy short code")
+        check(RemixCode(text: RemixCode(focused, for: mine)!.text)?.remix == focused, "focused code round trip")
         var good = true, texts: Set<String> = []
         for look in [nil] + Remix.Look.allCases.map(Optional.some) {
             for (pictures, sounds) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -345,7 +415,7 @@ struct WorkshopTests {
 
         // Made into a mod.
         func played(_ path: String) -> String? { own.launch.flatMap { fm.text($0.bundle.appendingPathComponent(path)) } }
-        let hands = Workshop.Hands(paint: { file, repaint, look in
+        let hands = Workshop.Hands(paint: { file, repaint, look, _ in
             let text = repaint.puts.map { "\($0.figure?.name ?? "all")=\($0.from.bundle.path.contains("away") ? "away" : "own")" }.sorted().joined(separator: ",") + (look.map { "/" + $0.rawValue } ?? "")
             guard let part = repaint.sheet.part else { return .file(Data(text.utf8)) }
             return .patches([.init(at: UInt64(part.dropFirst(3).prefix(1))!, bytes: Data("P".utf8))])
@@ -354,6 +424,36 @@ struct WorkshopTests {
             return part == "-f@4+1" ? nil : .patches([.init(at: UInt64(part.dropFirst(3).prefix(1))!, bytes: Data("S".utf8))])
         })
         let workshop = Workshop(store: own)
+        // A failed conversion must try another compatible donor. Make the
+        // first choice predictable by giving it the closest name and duration.
+        var target = GameMuseum(), donors = GameMuseum()
+        target.exhibits = [.picture: [one(.picture, whole("hero.png"))],
+                           .sound: [one(.sound, whole("a.wav"), seconds: 1)]]
+        target.exhibits[.sound]![0] = Exhibit(kind: .sound, title: "Footstep", places: [whole("a.wav")], seconds: 1)
+        donors.exhibits = [.picture: [one(.picture, whole("hero1.png")), one(.picture, whole("player2.png")), one(.picture, whole("menu.png"))],
+                           .sound: [one(.sound, whole("footstep.ogg"), seconds: 1), one(.sound, whole("steps.caf"), seconds: 1.5), one(.sound, whole("hit.wav"), seconds: 1)]]
+        let retry = Remix(mixedSounds: true, mixedPictures: true, source: .library, seed: 123, focused: true)
+        let attempts = Workshop.Hands(paint: { _, paint, _, _ in
+            guard paint.puts.first?.from.place.path == "player2.png" else { return .patches([]) }
+            return .file(Data("new hero".utf8))
+        }, sound: { _, _, loan in
+            loan.place.path == "steps.caf" ? .file(Data("new step".utf8)) : .file(Data())
+        })
+        let result = try workshop.remix(retry, of: target, from: [(away.bundle, donors)], with: attempts) { _ in true }
+        check(result.pictures == 1 && result.sounds == 1 && played("hero.png") == "new hero" && played("a.wav") == "new step", "retry both failed encodings")
+        let partial = Workshop.Hands(paint: attempts.paint, sound: { _, _, _ in nil })
+        let report = try workshop.remix(retry, of: target, from: [(away.bundle, donors)], with: partial) { _ in true }
+        check(report.skippedSounds == 1 && report.pictures == 1 && played("a.wav") == "a", "report partial conversion")
+        var withLook = retry
+        withLook.look = .night
+        target.exhibits[.picture]?.append(one(.picture, whole("sheet.png"), isWriting: true))
+        let filtersOnly = Workshop.Hands(paint: { _, _, _, drawn in drawn = 0; return .file(Data("filter".utf8)) }, sound: { _, _, _ in nil })
+        do {
+            try workshop.remix(withLook, of: target, from: [(away.bundle, donors)], with: filtersOnly) { _ in true }
+            check(false, "a filter is not a swap")
+        } catch {
+            check(error as? WorkshopError == .conversionFailed && played("hero.png") == "new hero", "failed swaps preserve prior remix")
+        }
         for name in ["wide.png", "font.png"] { try Data(name.utf8).write(to: own.bundle.appendingPathComponent(name)) }
         try workshop.remix(Remix(mixedPictures: true), of: museum, with: hands) { _ in true }
         check(played("hero.png") == "all=own" && played("sheet.png") == "blue=own,red=own" && played("pack") == "0P23456789" && played("a.wav") == "a" && played("font.png") == "font.png" && own.mods.map(\.info.name) == ["Remix: Mixed-up pictures"], "pictures of the game itself")
@@ -375,7 +475,7 @@ struct WorkshopTests {
         var many60 = GameMuseum(), packed = GameMuseum()
         many60.exhibits = [.sound: (0..<60).map { one(.sound, whole("s\($0).wav"), seconds: 1) }]
         packed.exhibits = [.sound: (0..<60).map { one(.sound, .init(path: "pack\($0 % 3)", part: "bw1.1.1.1@\($0)+1", bytes: 5, type: "wav"), seconds: 1) }]
-        try workshop.remix(Remix(mixedSounds: true, source: .library), of: many60, from: [(away.bundle, packed)], with: .init(paint: { _, _, _ in nil }, sound: { _, _, loan in
+        try workshop.remix(Remix(mixedSounds: true, source: .library), of: many60, from: [(away.bundle, packed)], with: .init(paint: { _, _, _, _ in nil }, sound: { _, _, loan in
             opened.now(loan.place.path)
             return .file(Data("s".utf8))
         })) { _ in true }
@@ -449,6 +549,15 @@ struct WorkshopTests {
                 check(mixed.count == groups.reduce(0) { $0 + ($1.count > 1 ? $1.count : 0) } && mixed.isEmpty != museum.canMixSounds && mixed.allSatisfy { $0 != $1 }, "and who is alone stays")
             }
         }
+
+        var music = GameMuseum()
+        music.exhibits = [.song: [one(.song, "only.caf"), one(.song, "LOUD.WAV")]]
+        let hands = Workshop.Hands(paint: { _, _, _, _ in nil }, sound: { _, place, loan in
+            .file(Data("\(loan.place.fileKind) to \(place.fileKind)".utf8))
+        })
+        try workshop.remix(Remix(mixedSounds: true, focused: true), of: music, with: hands) { _ in true }
+        check(played("only.caf") == "wav to caf" && played("LOUD.WAV") == "caf to wav", "convert even within the same game")
+        try workshop.remix(Remix(), of: music, with: hands) { _ in true }
 
         // A change of the player's own first.
         try workshop.changing([.init(path: "a.png", bytes: 1)]) { _, _ in Data("mine".utf8) }

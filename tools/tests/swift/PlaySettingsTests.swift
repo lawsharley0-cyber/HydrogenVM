@@ -32,6 +32,11 @@ struct PlaySettingsTests {
 
         check(now() == PlaySettings.Choice(vibration: true, dateDays: 0, language: "", tabletVersion: false, trophies: false, musicLevel: 1, effectLevel: 1, sharp2D: false, look: .none),
               "a game that nobody changed: it vibrates, and all else is as it always was")
+        check(PlaySettings.choice(id, defaults: defaults, sharpDefault: true).sharp2D, "pack default applies")
+        set(false, .sharp2D)
+        check(!PlaySettings.choice(id, defaults: defaults, sharpDefault: true).sharp2D, "explicit off beats the pack")
+        defaults.removeObject(forKey: PlaySettings.key(.sharp2D, id))
+        check(!now().sharp2D, "rollback restores the built-in default")
         set(false, .vibration); set(-40, .dateDays); set("pt-BR", .language); set(true, .tabletVersion); set(true, .trophies); set(0.25, .musicLevel); set(0.5, .effectLevel)
         set(true, .sharp2D); set("old-tv", .look)
         check(now() == PlaySettings.Choice(vibration: false, dateDays: -40, language: "pt-BR", tabletVersion: true, trophies: true, musicLevel: 0.25, effectLevel: 0.5, sharp2D: true, look: .oldTV),
@@ -44,6 +49,13 @@ struct PlaySettingsTests {
         set("loud", .musicLevel); set(Double.nan, .effectLevel)
         check(now().musicLevel == 1 && now().effectLevel == 1, "something else there is no level")
         set(0.5, .musicLevel); set(0.5, .effectLevel)
+        set(true, .corruptEnabled); set(1.5, .corruptInterval); set(25, .corruptLimit)
+        set(false, .corruptMemory); set(true, .corruptGraphics); set(false, .corruptAudio)
+        let corr = now()
+        check(corr.corruptEnabled && corr.corruptInterval == 1.5 && corr.corruptLimit == 25 &&
+              !corr.corruptMemory && corr.corruptGraphics && !corr.corruptAudio, "corruption settings round-trip")
+        set(-5.0, .corruptInterval); set(-10, .corruptLimit)
+        check(now().corruptInterval == 0.5 && now().corruptLimit == 0, "corruption interval and limit clamp safely")
         PlaySettings.forget(id, defaults: defaults)
         check(now() == PlaySettings.Choice(), "a game that was deleted and comes back starts like a new one")
         check(Set(PlaySettings.Name.allCases.map { PlaySettings.key($0, id) }).count == PlaySettings.Name.allCases.count, "no two choices share a place")

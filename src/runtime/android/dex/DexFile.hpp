@@ -41,6 +41,7 @@ struct Class {
     std::vector<EncodedField> staticFields, instanceFields;
     std::vector<EncodedMethod> directMethods, virtualMethods;
     std::vector<EncodedValue> staticValues;
+    std::u16string genericSignature;
 };
 struct Catch { uint32_t type, address; }; // noIndex denotes catch-all.
 struct TryBlock {

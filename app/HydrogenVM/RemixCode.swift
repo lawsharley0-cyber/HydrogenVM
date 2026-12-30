@@ -13,7 +13,7 @@ struct RemixCode: Equatable, Sendable {
 
     /// nil: it has things of other games in it, and a friend has other games.
     init?(_ remix: Remix, for bundle: URL) {
-        guard !remix.isNothing, !remix.isMixed || remix.source == .thisGame, !remix.isMixed || remix.seed != nil else { return nil }
+        guard remix.scope == .all, remix.locked.isEmpty, remix.rolls.isEmpty, remix.strictness == 0, !remix.isNothing, !remix.isMixed || remix.source == .thisGame, !remix.isMixed || remix.seed != nil else { return nil }
         self.remix = remix
         game = Self.mark(bundle)
     }
@@ -26,7 +26,7 @@ struct RemixCode: Equatable, Sendable {
     /// 2 bits version, 4 look, 2 what is mixed, 24 seed, 12 game, 6 to notice a wrong letter: 50.
     var text: String {
         let look = remix.look.flatMap { Remix.Look.allCases.firstIndex(of: $0) }.map { UInt64($0 + 1) } ?? 0
-        var bits = Self.version << 42 | look << 38 | (remix.mixedPictures ? 1 << 37 : 0) | (remix.mixedSounds ? 1 << 36 : 0)
+        var bits = (remix.focused ? UInt64(2) : Self.version) << 42 | look << 38 | (remix.mixedPictures ? 1 << 37 : 0) | (remix.mixedSounds ? 1 << 36 : 0)
         bits |= UInt64((remix.seed ?? 0) & 0xFFFFFF) << 12 | UInt64(game)
         bits = bits << 6 | Self.check(bits)
         let all = (0..<10).map { Self.letters[Int(bits >> (45 - UInt64($0) * 5) & 31)] }
@@ -41,10 +41,10 @@ struct RemixCode: Equatable, Sendable {
             count += 1
         }
         let all = bits >> 6, look = Int(all >> 38 & 15)
-        guard count == 10, bits & 63 == Self.check(all), all >> 42 == Self.version, look <= Remix.Look.allCases.count else { return nil }
-        remix = Remix(look: look == 0 ? nil : Remix.Look.allCases[look - 1], mixedSounds: all >> 36 & 1 == 1, mixedPictures: all >> 37 & 1 == 1, seed: UInt32(all >> 12 & 0xFFFFFF))
+        guard count == 10, bits & 63 == Self.check(all), (all >> 42 == Self.version || all >> 42 == 2), look <= Remix.Look.allCases.count else { return nil }
+        remix = Remix(look: look == 0 ? nil : Remix.Look.allCases[look - 1], mixedSounds: all >> 36 & 1 == 1, mixedPictures: all >> 37 & 1 == 1, seed: UInt32(all >> 12 & 0xFFFFFF), focused: all >> 42 == 2)
         game = UInt32(all & 0xFFF)
-        guard !remix.isNothing else { return nil }
+        guard remix.scope == .all, remix.locked.isEmpty, remix.rolls.isEmpty, remix.strictness == 0, !remix.isNothing else { return nil }
     }
     private static func check(_ bits: UInt64) -> UInt64 {
         var random = SeededRandom(bits)

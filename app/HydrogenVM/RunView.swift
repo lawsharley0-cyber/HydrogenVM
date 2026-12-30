@@ -79,7 +79,13 @@ final class RunModel {
     @ObservationIgnored private var activeTouches: [Int: CGPoint] = [:]
     var controllerLayout: VirtualControllerLayout {
         didSet {
-            controllerLayout.save(bundleID: app.info.bundleIdentifier)
+            var previous = oldValue
+            previous.enabled = controllerLayout.enabled
+            if previous == controllerLayout {
+                VirtualControllerLayout.setEnabled(controllerLayout.enabled, bundleID: app.info.bundleIdentifier)
+            } else {
+                controllerLayout.save(bundleID: app.info.bundleIdentifier)
+            }
             syncVirtualController()
         }
     }
@@ -90,6 +96,7 @@ final class RunModel {
         for (finger, point) in activeTouches {
             session?.touch(.cancelled, x: Float(point.x), y: Float(point.y), finger: UInt(finger))
         }
+        if let index = trace?.finger { _ = trace?.finish(index, cancelled: true) }
         activeTouches.removeAll()
     }
 
@@ -97,9 +104,14 @@ final class RunModel {
     /// comes back.
     private func applySpeed() {
         guard let session else { return }
-        let wanted = running && !closing && activity.acceptsInput ? min(max(speed.now * play.effects.speed, GameSpeed.choices[0]), GameSpeed.choices.last!) : 1
+        let wanted = running && !closing && activity.acceptsInput ? min(max(speed.now * (play.bridge.slowing ? 0.5 : 1), GameSpeed.choices[0]), GameSpeed.choices.last!) : 1
         if session.speed != wanted { session.speed = wanted }
     }
+
+    var corruptionEnabled: Bool { session?.corruptionEnabled ?? false }
+    var activeCorruptions: Int { session?.activeCorruptions ?? 0 }
+    func triggerCorruptionBlast() { session?.triggerCorruptionBlast() }
+    func clearCorruptions() { session?.clearCorruptions() }
 
     func setFinger(_ next: HelpingFinger) {
         let changed = next.mode != finger.mode || next.spot != finger.spot
@@ -139,6 +151,31 @@ final class RunModel {
         reconcileActivity()
         syncVirtualController()
         if !activity.userPaused { refreshMoment() }
+        if activity.userPaused, UserDefaults.standard.bool(forKey: "museum.auto." + app.info.bundleIdentifier) {
+            Task { [weak self] in
+                guard let self, self.activity.userPaused, !self.catcher.isBusy else { return }
+                await self.catcher.look()
+                guard self.activity.userPaused else { return }
+                await self.catcher.keepInMuseum()
+            }
+        } else if !activity.userPaused { catcher.stop() }
+    }
+
+    @ObservationIgnored private var nextCollection = Date.distantPast
+    @ObservationIgnored private var collecting = false
+    @ObservationIgnored private var audioEnabled = false
+    private func collectMuseum(_ game: HVMSession, finish: Bool = false) {
+        let id = app.info.bundleIdentifier
+        let enabled = !finish && UserDefaults.standard.bool(forKey: "museum.auto." + id)
+        guard enabled || audioEnabled else { return }
+        guard finish || !collecting && Date() >= nextCollection else { return }
+        nextCollection = Date().addingTimeInterval(6)
+        audioEnabled = enabled
+        collecting = true
+        game.collectSounds(enabled) { [weak self] clips in
+            self?.collecting = false
+            if !clips.isEmpty { Task.detached(priority: .utility) { MuseumClips.keep(clips, game: id) } }
+        }
     }
 
     private func reconcileActivity() {
@@ -155,7 +192,8 @@ final class RunModel {
         case nil: break
         }
         if inputEnabled && !motion.isAccelerometerActive { startSensors() }
-        if inputEnabled { play.pass() } else { play.paused() }
+        play.bridge.syncLocal(playing: inputEnabled)
+        if inputEnabled { play.pass(); collectMuseum(session) }
         applySpeed()
         syncVirtualController()
     }
@@ -207,8 +245,6 @@ final class RunModel {
         self.finger = HelpingFinger.load(app.info.bundleIdentifier)
         play = PlayDirector(game: app.info.bundleIdentifier)
         catcher = PictureHunter(game: app.info.bundleIdentifier)
-        play.speedChanged = { [weak self] in self?.applySpeed() }
-        play.buzz = { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
     }
 
     /// CI hook: HVM_AUTORUN=<bundle id> launches that app at startup (see LibraryView);
@@ -309,7 +345,7 @@ final class RunModel {
     func controlsClosed() {
         hasControls = false
         clips.letGo()
-        if !activity.userPaused, !opensNumbers { moment = nil }
+        if !activity.userPaused, !opensNumbers, !opensPage { moment = nil }
     }
     /// The game went on after a pause: with the controls still open, this is the moment for the next photo.
     private func refreshMoment() {
@@ -319,7 +355,7 @@ final class RunModel {
     // MARK: Change a number
 
     let numbers = NumberHunter()
-    /// Chaos mode, the player's rules, and presents from other games.
+    /// Live tweaks for the current game.
     let play: PlayDirector
     let catcher: PictureHunter
     /// The page is open, and the game waits meanwhile.
@@ -354,14 +390,163 @@ final class RunModel {
     // MARK: Rules and pictures
 
     /// A page over the game, which waits meanwhile.
-    enum PlayPage { case rules, pictures }
+    enum PlayPage { case tweaks, pictures }
     private(set) var page: PlayPage?
     @ObservationIgnored private var pausedForPage = false
     @ObservationIgnored private var opensPage = false
 
+    private(set) var trace: ActionTrace?
+    private(set) var tracedSpot: NormalizedTargetPoint?
+    private(set) var previousSpots: [NumberSpot] = []
+    private var tracingID = UUID()
+    private(set) var guidedValue: NumberSpot?
+    private(set) var guidedArea: CGRect?
+    private(set) var traceMessage = ""
+    private(set) var preparingTrace = false
+
+    func beginGuidedTrace(_ spot: NumberSpot, area: CGRect) async {
+        guard page == .tweaks, canTrace, !numbers.isBusy, !preparingTrace, numbers.hunt.step == .ask else { return }
+        preparingTrace = true
+        defer { preparingTrace = false }
+        cancelTrace()
+        let token = tracingID
+        numbers.choose(spot)
+        await numbers.search()
+        guard token == tracingID, page == .tweaks else { return }
+        guard numbers.hunt.step == .play else {
+            traceMessage = numbers.hunt.note?.text ?? numbers.hunt.hint(hasPicture: true)
+            return
+        }
+        guidedValue = spot
+        guidedArea = area
+        await repeatGuidedTrace()
+    }
+
+    func repeatGuidedTrace() async {
+        guard !play.isHunting, let area = guidedArea, let spot = guidedValue, canTrace, page == .tweaks else { return }
+        let token = tracingID
+        if numbers.hunt.places > 0 && numbers.hunt.places <= 16 {
+            let problem = await play.startHunt(of: 0, name: "Counter " + spot.number.text)
+            guard token == tracingID, page == .tweaks else { return }
+            if let problem { traceMessage = problem; return }
+        }
+        numbers.moreRounds()
+        previousSpots = numbers.spots
+        tracedSpot = nil
+        traceMessage = ""
+        trace = ActionTrace(area: area, facing: turned ?? orientation)
+        pausedForPage = true
+        closePage()
+    }
+
+    func evaluateTrace() async {
+        let token = tracingID
+        await play.takeClues()
+        guard token == tracingID, page == .tweaks, let spot = guidedValue, tracedSpot != nil else { return }
+        await numbers.waitForReading()
+        guard token == tracingID, page == .tweaks, !Task.isCancelled else { return }
+        if case .found = play.hunt {
+            numbers.startOver()
+            cancelTrace()
+            return
+        }
+        if case .nothing = play.hunt { play.endHunt() }
+        var readings = numbers.spots
+        if !spot.place.isEmpty, spot.later(in: readings) == nil, let picture = numbers.picture {
+            let area = spot.place.insetBy(dx: -0.04, dy: -0.018)
+            readings = await NumberReader.shared.read(picture, part: area)
+            guard token == tracingID, page == .tweaks, !Task.isCancelled else { return }
+        }
+        guard !spot.place.isEmpty, let next = spot.observedChange(in: readings) else {
+            traceMessage = "No clear change at that position. Repeat the action or enter the current value manually."
+            return
+        }
+        await refineGuidedTrace(next)
+    }
+
+    func refineGuidedTrace(_ next: NumberSpot) async {
+        guard let spot = guidedValue, !numbers.isBusy, canTrace, page == .tweaks else { return }
+        let token = tracingID
+        numbers.moreRounds()
+        numbers.huntReturned()
+        numbers.choose(next)
+        await numbers.search()
+        guard token == tracingID, page == .tweaks else { return }
+        if numbers.hunt.note != nil {
+            if numbers.hunt.step == .ask { cancelTrace() }
+            traceMessage = numbers.hunt.note?.text ?? numbers.hunt.hint(hasPicture: true)
+        } else {
+            guidedValue = next
+            traceMessage = spot.number.text + " → " + next.number.text + " · " + String(numbers.hunt.places) + " possible locations"
+        }
+    }
+
+    func stopGuidedTrace() {
+        if guidedValue != nil { numbers.startOver() }
+        cancelTrace()
+    }
+    var canTrace: Bool { session?.allowInternet == false }
+
+    func cancelTrace() {
+        tracingID = UUID()
+        guidedValue = nil
+        guidedArea = nil
+        traceMessage = ""
+        trace = nil
+        tracedSpot = nil
+        previousSpots = []
+    }
+
+    func startTrace(_ area: CGRect) {
+        guard canTrace, page == .tweaks, !numbers.isReading else { return }
+        cancelTrace()
+        previousSpots = numbers.spots
+        trace = ActionTrace(area: area, facing: turned ?? orientation)
+        pausedForPage = true
+        closePage()
+    }
+
+    private func observeTouch(_ phase: HVMTouchPhase, at point: CGPoint, index: Int) {
+        guard let facing = trace?.facing else { return }
+        guard canTrace, facing == (turned ?? orientation) else { cancelTrace(); return }
+        if phase == .began { trace?.begin(index, at: point, size: screenSize) }
+        guard phase == .ended || phase == .cancelled,
+              let spot = trace?.finish(index, cancelled: phase == .cancelled) else { return }
+        trace = nil
+        tracedSpot = spot
+        let id = tracingID
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self, self.tracingID == id, self.inputEnabled, !self.hasControls,
+                  facing == (self.turned ?? self.orientation) else { return }
+            self.open(.tweaks)
+        }
+    }
+
+    func useTrace(_ mode: HelpingFinger.Mode) {
+        guard canTrace, let spot = tracedSpot else { return }
+        var next = finger
+        next.mode = mode
+        next.spot = spot
+        next.button = ToolButton()
+        setFinger(next)
+        cancelTrace()
+        closePage()
+    }
+
     func open(_ next: PlayPage) {
         guard running, !closing, !changesNumbers, !opensNumbers, !opensPage, page == nil, photo == nil else { return }
-        guard next == .pictures, !activity.userPaused else { return show(next) }
+        guard !activity.userPaused else { return show(next) }
+        if next == .tweaks {
+            opensPage = true
+            moment = nil
+            takePicture(.forNumbers) { [weak self, weak game = session] in
+                guard let self, self.session === game else { return }
+                self.opensPage = false
+                if self.running, !self.closing { self.show(.tweaks) }
+            }
+            return
+        }
         // What the game draws with in the next moment is what is on the screen.
         opensPage = true
         session?.watchPictures()
@@ -377,6 +562,17 @@ final class RunModel {
         pausedForPage = !activity.userPaused
         if pausedForPage { togglePause() }
         if next == .pictures { Task { await catcher.look() } }
+        else { numbers.opened(with: uprightMoment) }
+    }
+
+    // Hand off the existing paused frame without resuming between the two tools.
+    func captureValue(_ spot: NumberSpot?) {
+        cancelTrace()
+        if let spot { numbers.choose(spot) }
+        pausedForNumbers = pausedForPage
+        pausedForPage = false
+        page = nil
+        changesNumbers = true
     }
     func closePage() {
         page = nil
@@ -386,6 +582,8 @@ final class RunModel {
     /// From "Change a number": the game goes on, and the engine looks what changes it.
     func hunt(_ id: Int, name: String) async -> String? {
         if let problem = await play.startHunt(of: id, name: name) { return problem }
+        numbers.startOver()
+        pausedForNumbers = true
         closeNumbers()
         return nil
     }
@@ -423,7 +621,7 @@ final class RunModel {
                 try? await Task.sleep(for: .milliseconds(20))
                 let told = GuestOrientation(rawValue: session.interfaceOrientation) ?? orientation   // once: the game may turn at any time
                 guard let picture = session.newStillPicture(withOverlay: overlay, orientation: told.rawValue, longSide: longSide) else { continue }
-                if isMoment, hasControls || opensNumbers { moment = (Still(image: picture), told) }
+                if isMoment, hasControls || opensNumbers || opensPage { moment = (Still(image: picture), told) }
                 // A save that is being deleted would come back as a folder with only this in it.
                 guard PlayerSaves.started(save) else { break }
                 // Waited for: the page behind the game looks at the picture as soon as the game has ended.
@@ -468,6 +666,7 @@ final class RunModel {
         visit = Visit(game: app.info.bundleIdentifier, title: app.title, start: Date(), seconds: 0)
         visitBegun = DiaryFile.usual.begin(app.info.bundleIdentifier)
         speed = GameSpeed()
+        play.bridge.reloadVisitor()
         finger.button = ToolButton()
         moment = nil
         let fallback = activeFallback ?? Self.compatFallback(for: app.info.bundleIdentifier)
@@ -480,9 +679,11 @@ final class RunModel {
         if modded != nil { PlayerSaves.started(save) }
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
                            homePath: save.home.path(percentEncoded: false))
+        cancelTrace()
         numbers.reset(for: s)
         opensNumbers = false
         play.begin(s)
+        play.bridge.primary = s
         catcher.session = s
         (page, opensPage, pausedForPage) = (nil, false, false)
         activeMods = modded?.mods ?? []
@@ -515,7 +716,6 @@ final class RunModel {
         s.onTrophy = { [weak self] title, message, achievement in
             MainActor.assumeIsolated {
                 self?.show(TrophyNews(title: title, message: message, isAchievement: achievement))
-                if achievement { self?.play.trophy() }
             }
         }
         s.keepGoing = keepGoing
@@ -533,6 +733,12 @@ final class RunModel {
         }
         s.sharpPicture = choice.sharp2D
         s.look = choice.look.rawValue
+        s.corruptionEnabled = choice.corruptEnabled
+        s.corruptionIntervalSeconds = Float(choice.corruptInterval)
+        s.corruptionMaxCount = choice.corruptLimit
+        s.corruptionAffectMemory = choice.corruptMemory
+        s.corruptionAffectGraphics = choice.corruptGraphics
+        s.corruptionAffectAudio = choice.corruptAudio
         if choice.sharp2D || choice.look != .none {
             let native = UIScreen.main.nativeBounds.size
             s.displayShortSidePixels = Int(min(native.width, native.height))
@@ -613,6 +819,7 @@ final class RunModel {
         s.onExit = { [weak self] code, crash in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.play.bridge.stop()
                 self.keyboard = nil
                 self.photoPicker = nil
                 self.documentPicker = nil
@@ -644,6 +851,17 @@ final class RunModel {
                         .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
                     fields["summary"] = fields["summary"] ?? crash.components(separatedBy: "\n").first
                     fields["report"] = crash
+                    // The issue composer only gets the first 1000 characters of the JSON.
+                    // Include the offline guest's last request number without dumping its payload.
+                    if self.app.info.bundleIdentifier == "com.hydrogenvm.clashroyale.guestdev" {
+                        let marker = "GuestOffline: outgoing kind="
+                        for line in self.log.reversed() {
+                            guard let range = line.text.range(of: marker),
+                                  let kind = UInt16(line.text[range.upperBound...].prefix(while: { $0.isNumber })) else { continue }
+                            fields["appLastOfflineRequest"] = Int(kind)
+                            break
+                        }
+                    }
                     fields["bundleId"] = self.app.info.bundleIdentifier
                     fields["recordingPath"] = self.session?.recordingPath ?? self.save.home.appending(path: "Library/HydrogenVM/last-session.hvmrec").path(percentEncoded: false)
                     fields["memorySamples"] = self.memorySamples
@@ -741,7 +959,7 @@ final class RunModel {
                 self.fps = presented >= self.lastPresented ? max(Int(presented - self.lastPresented), self.frameCount) : self.frameCount
                 self.lastPresented = presented
                 self.frameCount = 0
-                self.meter.add(frames: self.fps, isPlaying: self.inputEnabled && self.speed.now == 1 && self.play.effects.speed == 1 && self.keyboard == nil && self.photoPicker == nil && self.documentPicker == nil)
+                self.meter.add(frames: self.fps, isPlaying: self.inputEnabled && self.speed.now == 1 && self.keyboard == nil && self.photoPicker == nil && self.documentPicker == nil)
                 // On the GPU path onFrame rarely fires, so follow the guest's
                 // orientation here too (landscape games rotate at startup).
                 self.syncOrientation()
@@ -814,7 +1032,8 @@ final class RunModel {
     nonisolated static func softwareRendering(for bundleID: String) -> Bool {
         let d = UserDefaults.standard
         if d.object(forKey: softwareRenderingKey(bundleID)) != nil { return d.bool(forKey: softwareRenderingKey(bundleID)) }
-        return d.bool(forKey: "softwareRenderer")
+        return (d.object(forKey: "softwareRenderer") as? Bool)
+            ?? ImprovementPackStore.profile(bundleID)?.softwareRenderer ?? false
     }
 
     /// Per-game "Allow internet" switch; key "internet.<bundle id>", off unless the player turns it on.
@@ -825,7 +1044,8 @@ final class RunModel {
     /// Per-game "Higher resolution": draw the game's picture at up to 3x (just enough for this display).
     nonisolated static func higherResolutionKey(_ bundleID: String) -> String { "higherResolution.\(bundleID)" }
     nonisolated static func higherResolution(for bundleID: String) -> Bool {
-        UserDefaults.standard.bool(forKey: higherResolutionKey(bundleID))
+        (UserDefaults.standard.object(forKey: higherResolutionKey(bundleID)) as? Bool)
+            ?? ImprovementPackStore.profile(bundleID)?.higherResolution ?? false
     }
     nonisolated static func unlocksFrameRate(for bundleID: String) -> Bool {
         UserDefaults.standard.bool(forKey: unlockFPSKey(bundleID))
@@ -937,6 +1157,8 @@ final class RunModel {
     /// saves, then stops (onExit follows). The session force-stops a hung app after a few seconds.
     func stop() {
         guard running, !closing else { return }
+        if let session { collectMuseum(session, finish: true) }
+        play.bridge.stop()
         cancelActiveTouches()
         virtualController?.disconnect()
         // A game that stands still because it has crashed isn't closed by the player: what happened is shown, and it counts.
@@ -1057,7 +1279,9 @@ final class RunModel {
         guard phase == .began || activeTouches[finger] != nil else { return }
         if phase == .ended || phase == .cancelled { activeTouches[finger] = nil }
         else { activeTouches[finger] = p }
+        if phase == .began, play.bridge.shareActions { play.bridge.send(.action) }
         session?.touch(phase, x: Float(p.x), y: Float(p.y), finger: UInt(finger))
+        if trace != nil { observeTouch(phase, at: p, index: finger) }
     }
 
     private func append(_ line: String, _ level: HVMLogLevel) {
@@ -1230,6 +1454,11 @@ private struct SpeedText: View {
 }
 
 struct RunView: View {
+    let recentTitles: [String]
+    let leaveFor: ((Int?) -> Void)?
+    @AppStorage("device.overlayNavigation") private var navEnabled = false
+    @State private var leaving = false
+    @State private var selectingRecent = false
     let app: InstalledApp
     let keepGoing: Bool
     let detailedRecording: Bool
@@ -1264,7 +1493,10 @@ struct RunView: View {
     @AppStorage(ClipRecorder.settingKey) private var savesClips = false
     @Environment(\.dismiss) private var dismiss
 
-    init(app: InstalledApp, keepGoing: Bool, detailedRecording: Bool = false) {
+    init(app: InstalledApp, keepGoing: Bool, detailedRecording: Bool = false,
+         recentTitles: [String] = [], leaveFor: ((Int?) -> Void)? = nil) {
+        self.recentTitles = recentTitles
+        self.leaveFor = leaveFor
         self.detailedRecording = detailedRecording
         self.app = app
         self.keepGoing = keepGoing
@@ -1273,7 +1505,7 @@ struct RunView: View {
                                        RunModel.softwareRenderingKey(app.info.bundleIdentifier))
         _allowInternet = AppStorage(wrappedValue: false, RunModel.internetKey(app.info.bundleIdentifier))
         _unlockFrameRate = AppStorage(wrappedValue: false, RunModel.unlockFPSKey(app.info.bundleIdentifier))
-        _higherResolution = AppStorage(wrappedValue: false, RunModel.higherResolutionKey(app.info.bundleIdentifier))
+        _higherResolution = AppStorage(wrappedValue: RunModel.higherResolution(for: app.info.bundleIdentifier), RunModel.higherResolutionKey(app.info.bundleIdentifier))
         _oldPhone = AppStorage(wrappedValue: false, PlayerSettings.perGameKey(GuestScreenSettings.oldPhoneKey, bundleID: app.info.bundleIdentifier))
         _scaleSetting = AppStorage(PlayerSettings.perGameKey(PlayerSettings.scaleModeKey, bundleID: app.info.bundleIdentifier))
         _cropFocusSetting = AppStorage(wrappedValue: PlayerSettings.cropFocus(bundleID: app.info.bundleIdentifier).rawValue,
@@ -1289,6 +1521,25 @@ struct RunView: View {
         _ = scaleSetting
         _ = defaultScaleSetting
         return PlayerSettings.scaleMode(bundleID: app.info.bundleIdentifier)
+    }
+
+    private var gameNavigation: some View {
+        HStack(spacing: 0) {
+            Button("Back", systemImage: "arrow.uturn.backward", action: model.pressBackButton)
+            Button("Home", systemImage: "house") { leaving = true }
+            Button("Recent games", systemImage: "rectangle.on.rectangle") { selectingRecent = true }
+        }
+        .foregroundStyle(.white).labelStyle(.iconOnly).buttonStyle(HoloPress()).background(.black)
+        .confirmationDialog("Close this game and return Home?", isPresented: $leaving, titleVisibility: .visible) {
+            Button("Save and close") { leaveFor?(nil); model.stop() }
+        }
+        .confirmationDialog(recentTitles.isEmpty ? "No other recent games" : "Save and close before switching to…",
+                            isPresented: $selectingRecent, titleVisibility: .visible) {
+            ForEach(recentTitles.indices, id: \.self) { i in
+                Button(recentTitles[i]) { leaveFor?(i); model.stop() }
+            }
+            Button("Keep playing", role: .cancel) {}
+        }
     }
 
     /// The orientations the phone may take while this game plays. A landscape game
@@ -1336,8 +1587,6 @@ struct RunView: View {
                                    focus: focusPoint) { phase, point, finger in
                         model.touch(phase, at: point, finger: finger)
                     }
-                    .modifier(EffectPose(play: model.play, area: area.size))
-                    LightsOut(play: model.play)
                     if editingControllerTargets {
                         VirtualControllerTargetEditorOverlay(
                             layout: $model.controllerLayout,
@@ -1345,6 +1594,34 @@ struct RunView: View {
                         ) {
                             editingControllerTargets = false
                         }
+                    }
+                    if model.play.bridge.second != nil, model.inputEnabled, !choosingSpot, !editingControllerTargets {
+                        let rect = playerGeo.rect
+                        LocalBridgePane(bridge: model.play.bridge)
+                            .frame(width: rect.width * 0.4, height: rect.height * 0.4, alignment: .top)
+                            .position(x: rect.minX + rect.width * (model.play.bridge.left ? 0.22 : 0.78), y: rect.minY + rect.height * 0.22)
+                    }
+                    if let spot = model.play.bridge.position, model.inputEnabled {
+                        Button {
+                            if model.play.bridge.previewing { model.play.bridge.receive(.rebound, preview: true) }
+                            else { model.play.bridge.send(.rebound) }
+                        } label: {
+                            if let visitor = model.play.bridge.visitor {
+                                Image(decorative: visitor.image, scale: 1).resizable().interpolation(.none)
+                                    .scaledToFit().frame(width: 48, height: 48).shadow(radius: 3)
+                            } else {
+                                Image(systemName: "bolt.circle.fill").font(.system(size: 40))
+                                    .symbolRenderingMode(.palette).foregroundStyle(.white, .cyan).shadow(radius: 5)
+                            }
+                        }.accessibilityLabel("Return bridge visitor")
+                        .position(x: playerGeo.rect.minX + spot.x * playerGeo.rect.width, y: playerGeo.rect.minY + spot.y * playerGeo.rect.height)
+                    }
+                    if let trace = model.trace {
+                        let rect = playerGeo.rect
+                        RoundedRectangle(cornerRadius: 6).stroke(.yellow, lineWidth: 2)
+                            .frame(width: rect.width * trace.area.width, height: rect.height * trace.area.height)
+                            .position(x: rect.minX + rect.width * trace.area.midX, y: rect.minY + rect.height * trace.area.midY)
+                            .allowsHitTesting(false)
                     }
                     if model.finger.works, let spot = model.finger.spot { HelpingFingerMark(spot: spot, picture: playerGeo.rect) }
                     if choosingSpot { HelpingFingerSpot(picture: playerGeo.rect) { helpAt($0) } }
@@ -1426,6 +1703,11 @@ struct RunView: View {
             }
 
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if navEnabled && app.info.isAndroid && model.inputEnabled && model.keyboard == nil && !choosingSpot && !editingControllerTargets {
+                gameNavigation
+            }
+        }
         .overlay(alignment: .top) {
             if let news = model.trophies.first {
                 TrophyBanner(news: news).id(news.id)
@@ -1435,7 +1717,6 @@ struct RunView: View {
             }
         }
         .animation(.easeOut(duration: 0.3), value: model.trophies.first?.id)
-        .overlay(alignment: .top) { PlayBanner(play: model.play).padding(.top, model.trophies.isEmpty ? 20 : 90).padding(.horizontal, 20) }
         .overlay(alignment: .topTrailing) {
             if showsControls {
                 floatingHUDPill
@@ -1447,9 +1728,12 @@ struct RunView: View {
         // Not a cover of its own: this page must not go away, as it ends the game when it does.
         .overlay {
             if let photo = model.photo { PhotoPage(app: app, game: photo) { model.closePhoto() } }
-            if model.changesNumbers { NumberPage(hunter: model.numbers, close: { model.closeNumbers() }) { await model.hunt($0, name: $1) } }
+            if model.changesNumbers { NumberPage(app: model.app, hunter: model.numbers, close: { model.closeNumbers() }) { await model.hunt($0, name: $1) } }
             switch model.page {
-            case .rules: NavigationStack { RulesPage(game: app.info.bundleIdentifier, director: model.play) { model.closePage() } }
+            case .tweaks: NavigationStack {
+                LiveTweaksPage(model: model, director: model.play, numbers: model.numbers,
+                               capture: model.captureValue, close: model.closePage)
+            }
             case .pictures: CatchPage(hunter: model.catcher) { model.closePage() }
             case nil: EmptyView()
             }
@@ -1552,9 +1836,9 @@ struct RunView: View {
                         Image(systemName: model.finger.mode == .hold ? "hand.point.up.left.fill" : "hand.tap.fill").font(.title3)
                     }
                 }
-                if model.play.isHunting {
-                    FloatingTool("My rules", value: "Looking at what changes the number", tool: "rules", usual: NumberHunt.usualPlace,
-                                 bundleID: app.info.bundleIdentifier, screen: geo.size, button: $numberButton, opens: { model.open(.rules) }) {
+                if model.play.isHunting || model.guidedValue != nil {
+                    FloatingTool("Game tweaks", value: "Looking at what changes the number", tool: "rules", usual: NumberHunt.usualPlace,
+                                 bundleID: app.info.bundleIdentifier, screen: geo.size, button: $numberButton, opens: { model.open(.tweaks) }) {
                         Image(systemName: "scope").font(.title3)
                     }
                 } else if model.numbers.hunt.isUnderway {
@@ -1643,24 +1927,12 @@ struct RunView: View {
                 Button {
                     hudExpanded = false
                     overlay.minimize()
-                    model.open(.rules)
-                } label: { Label("My rules", systemImage: "scope") }
+                    model.open(.tweaks)
+                } label: { Label("Game tweaks", systemImage: "scope") }
                 .glassButton(isWide: true)
-                .accessibilityIdentifier("player-rules")
+                .accessibilityIdentifier("player-tweaks")
             }
             .disabled(!model.running || model.closing)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: Binding { model.play.isChaos } set: { model.play.setChaos(on: $0) }) { Text("Chaos mode").font(.old(13, .bold)) }
-                    .accessibilityIdentifier("player-chaos")
-                if model.play.isChaos {
-                    Picker("Something else every", selection: Binding { model.play.chaosEvery } set: { model.play.setChaos(every: $0) }) {
-                        ForEach(ChaosMode.choices, id: \.self) { Text("\($0) s").accessibilityLabel("\($0) seconds").tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                note("Something else every few seconds: upside down, slow motion, giant pixels, squeaky voices\u{2026}")
-            }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Speed").font(.old(13, .bold))
@@ -1693,6 +1965,25 @@ struct RunView: View {
                         .accessibilityIdentifier("player-finger-again")
                 } else {
                     note("Holds one spot of the game for you, or taps it ten times a second.")
+                }
+            }
+
+            if model.corruptionEnabled {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Corruption mode (\(model.activeCorruptions) active)").font(.old(13, .bold))
+                    HStack(spacing: 8) {
+                        Button("Blast now", systemImage: "bolt.fill") {
+                            model.triggerCorruptionBlast()
+                        }
+                        .glassButton()
+                        .accessibilityIdentifier("player-corrupt-blast")
+                        Button("Clear all", systemImage: "arrow.uturn.backward") {
+                            model.clearCorruptions()
+                        }
+                        .glassButton()
+                        .accessibilityIdentifier("player-corrupt-clear")
+                    }
+                    note("Adds one glitch immediately or restores original memory and graphics.")
                 }
             }
 

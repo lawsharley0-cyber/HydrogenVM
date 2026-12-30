@@ -64,7 +64,23 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         });
         // The frame takes every touch itself (not left to fall through to the activity).
         frame.setOnTouchListener((v, e) -> onGameTouch(e));
-        setContentView(frame);
+        if (getIntent().getBooleanExtra("navigation",false)) {
+            android.widget.LinearLayout root = new android.widget.LinearLayout(this);
+            root.setOrientation(android.widget.LinearLayout.VERTICAL);
+            root.addView(frame, new android.widget.LinearLayout.LayoutParams(-1,0,1));
+            android.widget.LinearLayout nav = new android.widget.LinearLayout(this);
+            nav.setBackgroundColor(Color.BLACK);
+            navigationKey(nav,"↶","Back",() -> {
+                if (session == 0 || finishing) return;
+                Native.back(session,true);
+                main.postDelayed(() -> { if(session!=0 && !finishing) Native.back(session,false); },50);
+            });
+            navigationKey(nav,"⌂","Home",() -> confirmExit(false));
+            navigationKey(nav,"▣","Recent games",() -> confirmExit(true));
+            root.addView(nav, new android.widget.LinearLayout.LayoutParams(-1,
+                Math.round(getResources().getDisplayMetrics().density*48)));
+            setContentView(root);
+        } else setContentView(frame);
         hideSystemBars();
 
         String bundleId = getIntent().getStringExtra("bundleId");
@@ -80,6 +96,18 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
                 Games.flag(this, Games.HIGHER_RESOLUTION, bundleId), shortSide,
                 Games.flag(this, Games.UNLOCK_FPS, bundleId), virtualHeight, Games.lastLog(this).getAbsolutePath());
         main.post(watch);
+    }
+
+    private void navigationKey(android.widget.LinearLayout nav, String glyph, String label, Runnable action) {
+        android.widget.TextView key = new android.widget.TextView(this);
+        key.setText(glyph);
+        key.setTextSize(27);
+        key.setTextColor(Color.WHITE);
+        key.setContentDescription(label);
+        key.setGravity(Gravity.CENTER);
+        key.setBackgroundResource(android.R.drawable.list_selector_background);
+        key.setOnClickListener(v -> action.run());
+        nav.addView(key, new android.widget.LinearLayout.LayoutParams(0,-1,1));
     }
 
     private void hideSystemBars() {
@@ -167,9 +195,16 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        new AlertDialog.Builder(this)
-                .setMessage("Close the game? It gets the chance to save first.")
-                .setPositiveButton("Close", (d, w) -> closeGame())
+        confirmExit(false);
+    }
+
+    private void confirmExit(boolean recent) {
+        new AlertDialog.Builder(this, AlertDialog.THEME_HOLO_DARK)
+                .setMessage(recent ? "Close this game and show recent games?" : "Close the game? It gets the chance to save first.")
+                .setPositiveButton("Close", (d, w) -> {
+                    setResult(RESULT_OK,new android.content.Intent().putExtra("recent",recent));
+                    closeGame();
+                })
                 .setNegativeButton("Keep playing", null)
                 .show();
     }

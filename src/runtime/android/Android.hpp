@@ -45,6 +45,7 @@ struct Library {
     std::string name;                               // main's file name
     std::string libDir;                             // host folder of the libraries
     uint32_t nextBase = kLibraryBase;
+    bool gles3Loaded = false;                       // set when a guest explicitly dlopens libGLESv3.so
     std::recursive_mutex mu;
 
     // A symbol any of the game's libraries defines, in load order.

@@ -499,17 +499,19 @@ final class LibraryStore {
 }
 
 struct AppIcon: View {
+    @Environment(\.androidAppearance) private var holo
     let path: String?
     var body: some View {
         Group {
             if let path, let image = AppIcon.load(path) {
-                Image(uiImage: image).resizable()
+                Image(uiImage: image).resizable().scaledToFit()
             } else {
                 Image(systemName: "app.dashed").resizable().padding(10).foregroundStyle(.secondary)
             }
         }
         .frame(width: 52, height: 52)
-        .clipShape(.rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: holo ? 0 : 12))
+        .shadow(color: .black.opacity(holo ? 0.45 : 0), radius: 2, y: 2)
     }
 
     /// Decoded icons by file path. Reading and decoding an icon on every redraw made the

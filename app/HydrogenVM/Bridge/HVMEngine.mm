@@ -112,7 +112,7 @@ static NSString *str(const std::string &s) {
         _iconPath = a.iconPaths.empty() ? nil : str(a.iconPaths.front());
         _runnable = a.runnable;
         _encrypted = a.encrypted;
-        _isAndroid = !a.androidLibrary.empty();
+        _isAndroid = !a.androidLibrary.empty() || a.minimumOS == "Android";
         _engine = str(a.engine);
         _engineSupported = a.engineSupport == "driver";
         _problem = str(a.problem);
@@ -1048,6 +1048,10 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         _firstRules = @[];
         _musicLevel = 1;
         _effectLevel = 1;
+        _corruptionIntervalSeconds = 5.0f;
+        _corruptionAffectMemory = YES;
+        _corruptionAffectGraphics = YES;
+        _corruptionAffectAudio = YES;
     }
     return self;
 }
@@ -1083,6 +1087,13 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     const bool tabletVersion = _tabletVersion, vibrates = _onVibrate != nil;
     const auto numberRules = rulesOf(_firstRules);
     const std::string pictureFolder = _pictureFolder.fileSystemRepresentation ?: "";
+    RT::CorruptionConfig corruptionCfg;
+    corruptionCfg.enabled = _corruptionEnabled;
+    corruptionCfg.intervalSeconds = std::max(0.2f, _corruptionIntervalSeconds);
+    corruptionCfg.maxCorruptions = int(std::max<NSInteger>(0, _corruptionMaxCount));
+    corruptionCfg.affectMemory = _corruptionAffectMemory;
+    corruptionCfg.affectGraphics = _corruptionAffectGraphics;
+    corruptionCfg.affectAudio = _corruptionAffectAudio;
 
     auto flushLogs = [core, weakSelf]() {
         std::vector<std::pair<std::string, RT::LogLevel>> batch;
@@ -1158,6 +1169,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         cfg.playerName = playerName;
         cfg.numberRules = numberRules;
         cfg.pictureSwaps = pictureFolder;
+        cfg.corruption = corruptionCfg;
         if (vibrates)
             cfg.vibrate = [weakSelf](const RT::Vibration &v) {
                 HVMVibration *vibration = [[HVMVibration alloc] initWith:v];
@@ -1642,6 +1654,23 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     return all;
 }
 
+- (void)collectSounds:(BOOL)enabled then:(void (^)(NSArray<NSData *> *))then {
+    [self withGame:^(RT::Process *game) {
+        NSMutableArray<NSData *> *clips = [NSMutableArray array];
+        if (game) {
+            try {
+                for (const auto &clip : game->mixer().collectSounds(enabled)) {
+                    RT::Audio::DecodedAudio decoded;
+                    decoded.sampleRate = clip.rate;
+                    decoded.stereoPcm = *clip.pcm;
+                    auto wave = RT::Audio::waveFile(decoded);
+                    if (!wave.empty()) [clips addObject:[NSData dataWithBytes:wave.data() length:wave.size()]];
+                }
+            } catch (const std::exception &e) { NSLog(@"Museum audio: %s", e.what()); }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ then(clips); });
+    }];
+}
 - (void)watchPictures {
     if (const auto p = [self runningGame]) p->pictures().watch();
 }
@@ -1674,6 +1703,17 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
 - (void)setSoundEffect:(NSString *)name {
     _soundEffect = [name copy];
     if (const auto p = [self runningGame]) p->mixer().setEffect(RT::Audio::SoundEffect::named(name.UTF8String ?: ""));
+}
+
+- (NSInteger)activeCorruptions {
+    if (const auto p = [self runningGame]) return NSInteger(p->corruptor().activeCount());
+    return 0;
+}
+- (void)triggerCorruptionBlast {
+    if (const auto p = [self runningGame]) p->corruptor().blastNow(*p);
+}
+- (void)clearCorruptions {
+    if (const auto p = [self runningGame]) p->corruptor().clear(*p);
 }
 
 - (void)keepNextFrame {

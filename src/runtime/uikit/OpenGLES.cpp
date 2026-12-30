@@ -87,6 +87,11 @@ enum : uint32_t {
     GL_CCW = 0x0901,
 
     GL_CULL_FACE = 0x0B44,
+    GL_HALF_FLOAT_OES = 0x8D61,
+    GL_HALF_FLOAT = 0x140B,
+    GL_POLYGON_OFFSET_FILL = 0x8037,
+    GL_POLYGON_OFFSET_FACTOR = 0x8038,
+    GL_POLYGON_OFFSET_UNITS = 0x2A00,
     GL_DEPTH_TEST = 0x0B71,
     GL_STENCIL_TEST = 0x0B90,
     GL_ALPHA_TEST = 0x0BC0,
@@ -486,6 +491,8 @@ struct ContextData : ObjC::HostObject {
 
     // Capabilities & Raster state
     bool blend = false;
+    bool offsetFill = false;
+    float offsetFactor = 0, offsetUnits = 0;
     bool depthTest = false;
     bool scissorTest = false;
     bool cullFace = false;
@@ -1030,8 +1037,8 @@ GuestPtr gl_getString(Ctx& x, uint32_t name) {
     switch (name) {
         case GL_VENDOR: return x.proc.internCString("Apple Inc.");
         case GL_RENDERER: return x.proc.internCString("Apple A6 GPU (HydrogenVM)");
-        case GL_VERSION: return x.proc.internCString(api == 1 ? "OpenGL ES-CM 1.1 Apple A6" : "OpenGL ES 2.0 Apple A6");
-        case GL_SHADING_LANGUAGE_VERSION: return x.proc.internCString("OpenGL ES GLSL ES 1.00");
+        case GL_VERSION: return x.proc.internCString(api >= 3 ? "OpenGL ES 3.2 Apple A6" : api == 1 ? "OpenGL ES-CM 1.1 Apple A6" : "OpenGL ES 2.0 Apple A6");
+        case GL_SHADING_LANGUAGE_VERSION: return x.proc.internCString(api >= 3 ? "OpenGL ES GLSL ES 3.20" : "OpenGL ES GLSL ES 1.00");
         case GL_EXTENSIONS: {
             std::string list =
                 "GL_OES_framebuffer_object GL_OES_rgb8_rgba8 GL_OES_texture_npot "
@@ -1055,6 +1062,7 @@ GuestPtr gl_getString(Ctx& x, uint32_t name) {
 void setCap(ContextData& c, uint32_t cap, bool en) {
     switch (cap) {
         case GL_BLEND: c.blend = en; break;
+        case GL_POLYGON_OFFSET_FILL: c.offsetFill = en; break;
         case GL_DEPTH_TEST: c.depthTest = en; break;
         case GL_SCISSOR_TEST: c.scissorTest = en; break;
         case GL_CULL_FACE: c.cullFace = en; break;
@@ -1072,6 +1080,7 @@ bool gl_isEnabled(Ctx& x, uint32_t cap) {
     if (!c) return false;
     switch (cap) {
         case GL_BLEND: return c->blend;
+        case GL_POLYGON_OFFSET_FILL: return c->offsetFill;
         case GL_DEPTH_TEST: return c->depthTest;
         case GL_SCISSOR_TEST: return c->scissorTest;
         case GL_CULL_FACE: return c->cullFace;
@@ -1294,6 +1303,12 @@ void gl_blendColor(Ctx& x, float r, float g, float b, float a) {
         c->blendColor[3] = std::clamp(a, 0.0f, 1.0f);
     }
 }
+void gl_polygonOffset(Ctx& x, float factor, float units) {
+    if (auto* c = currentCtx(x)) { c->offsetFactor = factor; c->offsetUnits = units; }
+}
+void gl_polygonOffsetx(Ctx& x, int32_t factor, int32_t units) {
+    gl_polygonOffset(x, factor / 65536.0f, units / 65536.0f);
+}
 void gl_depthFunc(Ctx& x, uint32_t func) { if (auto* c = currentCtx(x)) c->depthFunc = func; }
 void gl_depthMask(Ctx& x, uint32_t flag) { if (auto* c = currentCtx(x)) c->depthMask = (flag & 0xFF) != 0; }
 void gl_depthRangef(Ctx& x, float zNear, float zFar) {
@@ -1382,6 +1397,8 @@ void gl_getFloatv(Ctx& x, uint32_t pname, GuestPtr params) {
     ContextData* c = currentCtx(x);
     auto wr = [&](float v, int idx = 0) { x.mem.write<float>(params + uint32_t(idx * 4), v); };
     switch (pname) {
+        case GL_POLYGON_OFFSET_FACTOR: if (c) wr(c->offsetFactor); break;
+        case GL_POLYGON_OFFSET_UNITS: if (c) wr(c->offsetUnits); break;
         case GL_COLOR_CLEAR_VALUE: if (c) for (int i = 0; i < 4; ++i) wr(c->clearColor[i], i); break;
         case GL_MODELVIEW_MATRIX: if (c) for (int i = 0; i < 16; ++i) wr(c->modelviewStack.back().m[i], i); break;
         case GL_PROJECTION_MATRIX: if (c) for (int i = 0; i < 16; ++i) wr(c->projectionStack.back().m[i], i); break;
@@ -1892,7 +1909,8 @@ void gl_deleteTextures(Ctx& x, int32_t n, GuestPtr ids) {
     }
 }
 void gl_bindTexture(Ctx& x, uint32_t target, uint32_t tex) {
-    (void)target;
+    if (target == GL_TEXTURE_2D && x.proc.corruptor().enabled())
+        tex = x.proc.corruptor().filterTexture(tex);
     ContextData* c = currentCtx(x);
     SharegroupData* sg = currentSg(x, c);
     if (!c || !sg) return;
@@ -1985,6 +2003,65 @@ void gl_texImage2D(Ctx& x, uint32_t target, int32_t level, int32_t internalforma
         std::snprintf(name, sizeof name, "%s/tex%03d_%dx%d_f%x_t%x.rgba", dir, n++, width, height, format, type);
         if (std::FILE* f = std::fopen(name, "wb")) { std::fwrite(tx.rgba.data(), 1, tx.rgba.size(), f); std::fclose(f); }
     }
+}
+
+// Like texture uploads, the software sampler keeps the base level in RGBA8.
+// Snapshot before changing storage, including when the source is a texture FBO.
+void copyFramebuffer(Ctx& x, uint32_t target, int32_t level, uint32_t format, int32_t xo, int32_t yo,
+                     int32_t sx, int32_t sy, int32_t w, int32_t h, int32_t border, bool sub) {
+    auto* c = currentCtx(x);
+    auto* sg = currentSg(x, c);
+    if (!c || !sg || level > 0) return;
+    if (target != GL_TEXTURE_2D) { c->lastError = GL_INVALID_ENUM; return; }
+    const auto limit = x.proc.config().maxTextureSize;
+    const int cap = limit ? int(limit) : 4096;
+    if (level < 0 || border || xo < 0 || yo < 0 || w < 0 || h < 0 || w > cap || h > cap) {
+        c->lastError = GL_INVALID_VALUE; return;
+    }
+    const auto id = c->boundTextures[c->activeTexture & 7];
+    if (!id) return;
+    auto& tex = sg->textures[id];
+    if (sub) {
+        if (xo > tex.width - w || yo > tex.height - h || tex.rgba.size() < size_t(tex.width) * tex.height * 4) {
+            c->lastError = GL_INVALID_VALUE; return;
+        }
+        format = tex.format;
+    } else if (format != GL_RGBA && format != GL_RGB && format != GL_ALPHA &&
+               format != GL_LUMINANCE && format != GL_LUMINANCE_ALPHA) {
+        c->lastError = GL_INVALID_ENUM; return;
+    }
+    const auto rt = activeTarget(x, *c, *sg);
+    if (!rt.rgba) { c->lastError = GL_INVALID_OPERATION; return; }
+    std::vector<uint8_t> pixels(size_t(w) * h * 4);
+    for (int y = 0; y < h; ++y) {
+        const int64_t row = int64_t(sy) + y;
+        if (row < 0 || row >= rt.height) continue;
+        const int64_t left = std::max(0, sx), right = std::min<int64_t>(rt.width, int64_t(sx) + w);
+        if (left >= right) continue;
+        auto* dst = pixels.data() + (size_t(y) * w + size_t(left - sx)) * 4;
+        std::memcpy(dst, rt.rgba + (size_t(row) * rt.width + size_t(left)) * 4, size_t(right - left) * 4);
+        if (format != GL_RGBA) for (auto i = left; i < right; ++i, dst += 4) {
+            if (format == GL_RGB || format == GL_LUMINANCE) dst[3] = 255;
+            if (format == GL_LUMINANCE || format == GL_LUMINANCE_ALPHA) dst[1] = dst[2] = dst[0];
+            if (format == GL_ALPHA) dst[0] = dst[1] = dst[2] = 0;
+        }
+    }
+    if (!sub) {
+        tex.width = w; tex.height = h; tex.format = format;
+        tex.rgba = std::move(pixels);
+    } else if (w) {
+        for (int y = 0; y < h; ++y)
+            std::memcpy(tex.rgba.data() + (size_t(yo + y) * tex.width + xo) * 4,
+                        pixels.data() + size_t(y) * w * 4, size_t(w) * 4);
+    }
+}
+void gl_copyTexImage2D(Ctx& x, uint32_t target, int32_t level, uint32_t format, int32_t sx, int32_t sy,
+                       int32_t w, int32_t h, int32_t border) {
+    copyFramebuffer(x, target, level, format, 0, 0, sx, sy, w, h, border, false);
+}
+void gl_copyTexSubImage2D(Ctx& x, uint32_t target, int32_t level, int32_t xo, int32_t yo, int32_t sx,
+                          int32_t sy, int32_t w, int32_t h) {
+    copyFramebuffer(x, target, level, 0, xo, yo, sx, sy, w, h, 0, true);
 }
 
 void gl_texSubImage2D(Ctx& x, uint32_t target, int32_t level, int32_t xoffset, int32_t yoffset, int32_t width, int32_t height,
@@ -2190,6 +2267,7 @@ void gl_translatef(Ctx& x, float tx, float ty, float tz) {
 }
 void gl_translatex(Ctx& x, int32_t tx, int32_t ty, int32_t tz) { gl_translatef(x, tx / 65536.0f, ty / 65536.0f, tz / 65536.0f); }
 void gl_scalef(Ctx& x, float sx, float sy, float sz) {
+    if (x.proc.corruptor().hasGraphics()) x.proc.corruptor().filterScale3(sx, sy, sz);
     if (auto* c = currentCtx(x)) {
         Mat4 m = Mat4::identity();
         m.m[0] = sx; m.m[5] = sy; m.m[10] = sz;
@@ -2215,7 +2293,10 @@ void gl_rotatex(Ctx& x, int32_t angle, int32_t rx, int32_t ry, int32_t rz) {
     gl_rotatef(x, angle / 65536.0f, rx / 65536.0f, ry / 65536.0f, rz / 65536.0f);
 }
 
-void gl_color4f(Ctx& x, float r, float g, float b, float a) { if (auto* c = currentCtx(x)) c->currentColor = {r, g, b, a}; }
+void gl_color4f(Ctx& x, float r, float g, float b, float a) {
+    if (x.proc.corruptor().hasGraphics()) x.proc.corruptor().filterColor4(r, g, b, a);
+    if (auto* c = currentCtx(x)) c->currentColor = {r, g, b, a};
+}
 void gl_color4x(Ctx& x, int32_t r, int32_t g, int32_t b, int32_t a) { gl_color4f(x, r / 65536.0f, g / 65536.0f, b / 65536.0f, a / 65536.0f); }
 void gl_color4ub(Ctx& x, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
     gl_color4f(x, (r & 0xFF) / 255.0f, (g & 0xFF) / 255.0f, (b & 0xFF) / 255.0f, (a & 0xFF) / 255.0f);
@@ -2797,6 +2878,11 @@ void gl_uniform3f(Ctx& x, int32_t loc, float v0, float v1, float v2) {
     }
 }
 void gl_uniform4f(Ctx& x, int32_t loc, float v0, float v1, float v2, float v3) {
+    if (x.proc.corruptor().hasGraphics()) {
+        float v[4] = {v0, v1, v2, v3};
+        x.proc.corruptor().filterVec4(loc, v);
+        v0 = v[0]; v1 = v[1]; v2 = v[2]; v3 = v[3];
+    }
     if (auto* u = progUniform(x, loc)) {
         u->f[0] = v0; u->f[1] = v1; u->f[2] = v2; u->f[3] = v3;
     }
@@ -2842,6 +2928,7 @@ void gl_uniformMatrix4fv(Ctx& x, int32_t loc, int32_t count, uint32_t transpose,
                 for (int c = r + 1; c < 4; ++c)
                     std::swap(u->f[c * 4 + r], u->f[r * 4 + c]);
         }
+        if (x.proc.corruptor().hasGraphics()) x.proc.corruptor().filterMatrix4(loc, u->f);
     }
 }
 void gl_uniformMatrix3fv(Ctx& x, int32_t loc, int32_t count, uint32_t transpose, GuestPtr value) {
@@ -2892,7 +2979,7 @@ struct ShadedVertex {
 int typeBytes(uint32_t type) {
     switch (type) {
         case GL_BYTE: case GL_UNSIGNED_BYTE: return 1;
-        case GL_SHORT: case GL_UNSIGNED_SHORT: return 2;
+        case GL_HALF_FLOAT: case GL_HALF_FLOAT_OES: case GL_SHORT: case GL_UNSIGNED_SHORT: return 2;
         default: return 4;
     }
 }
@@ -2918,6 +3005,15 @@ Vec4 fetchAttribute(Ctx& x, SharegroupData& sg, const ArrayPointer& ap, int vert
         const uint8_t* p = src + i * elemBytes;
         float val = 0;
         switch (ap.type) {
+            case GL_HALF_FLOAT: case GL_HALF_FLOAT_OES: {
+                uint16_t bits;
+                std::memcpy(&bits, p, 2);
+                const int exponent = (bits >> 10) & 31, fraction = bits & 1023;
+                if (exponent == 31) val = fraction ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity();
+                else val = exponent ? std::ldexp(float(1024 + fraction), exponent - 25) : std::ldexp(float(fraction), -24);
+                if (bits & 0x8000) val = -val;
+                break;
+            }
             case GL_FLOAT: std::memcpy(&val, p, 4); break;
             case GL_FIXED: { int32_t fx; std::memcpy(&fx, p, 4); val = fx / 65536.0f; break; }
             case GL_BYTE: { int8_t b = int8_t(*p); val = ap.normalized ? std::max(-1.0f, b / 127.0f) : float(b); break; }
@@ -3398,6 +3494,16 @@ void rasterizeTriangle(ContextData& c, SharegroupData& sg, RenderTarget& rt,
     if (minX > maxX || minY > maxY) return;
 
     const float invArea = 1.0f / area;
+    // GLES polygon bias uses the steepest window-space depth derivative.
+    // The software target advertises a 24-bit depth buffer.
+    float bias = 0;
+    if (c.offsetFill) {
+        const float dz1 = v1.screenZ - v0.screenZ, dz2 = v2.screenZ - v0.screenZ;
+        const float dx = (dz1 * (v2.screenY - v0.screenY) - dz2 * (v1.screenY - v0.screenY)) * invArea;
+        const float dy = (dz2 * (v1.screenX - v0.screenX) - dz1 * (v2.screenX - v0.screenX)) * invArea;
+        bias = c.offsetFactor * std::max(std::abs(dx), std::abs(dy)) + c.offsetUnits / 16777215.0f;
+    }
+    const auto biased = [bias](float z) { return bias == 0 ? z : std::clamp(z + bias, 0.0f, 1.0f); };
     const Texture2D* tex = boundTextureForDraw(c, sg);
     // Debugging aid: HVM_TRACE_TRI=<w>x<h> prints triangles drawn with a texture of that size.
     if (static const char* tr = std::getenv("HVM_TRACE_TRI"); tr && tex) {
@@ -3439,7 +3545,7 @@ void rasterizeTriangle(ContextData& c, SharegroupData& sg, RenderTarget& rt,
                     bary(px[lane], py[lane], w0[lane], w1[lane], w2[lane]);
                     const bool inClip = px[lane] >= clipX0 && px[lane] < clipX1 && py[lane] >= clipY0 && py[lane] < clipY1;
                     covered[lane] = inClip && w0[lane] >= -1e-4f && w1[lane] >= -1e-4f && w2[lane] >= -1e-4f;
-                    z[lane] = w0[lane] * v0.screenZ + w1[lane] * v1.screenZ + w2[lane] * v2.screenZ;
+                    z[lane] = biased(w0[lane] * v0.screenZ + w1[lane] * v1.screenZ + w2[lane] * v2.screenZ);
                     any = any || covered[lane];
                 }
                 if (!any) continue;
@@ -3477,7 +3583,7 @@ void rasterizeTriangle(ContextData& c, SharegroupData& sg, RenderTarget& rt,
             bary(px, py, w0, w1, w2);
             if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
 
-            const float z = w0 * v0.screenZ + w1 * v1.screenZ + w2 * v2.screenZ;
+            const float z = biased(w0 * v0.screenZ + w1 * v1.screenZ + w2 * v2.screenZ);
             if (shaded) {
                 if (auto frag = executeFragment(c, sg, v0, v1, v2, w0, w1, w2, px, py, z, isFront, 0, 0, budget))
                     writeFragment(c, rt, px, py, z, *frag, isFront);
@@ -3859,8 +3965,8 @@ void registerOpenGLES(Process& p, ObjC::Runtime& r) {
     p.def<&gl_noop>("_glFlush");
     p.def<&gl_noop>("_glFinish");
     p.def<&gl_noop2>("_glHint");
-    p.def<&gl_noop2>("_glPolygonOffset");
-    p.def<&gl_noop2>("_glPolygonOffsetx");
+    p.def<&gl_polygonOffset>("_glPolygonOffset");
+    p.def<&gl_polygonOffsetx>("_glPolygonOffsetx");
     p.def<&gl_noop2>("_glSampleCoverage");
     p.def<&gl_noop2>("_glSampleCoveragex");
     p.def<&gl_stencilFunc>("_glStencilFunc");
@@ -3872,6 +3978,8 @@ void registerOpenGLES(Process& p, ObjC::Runtime& r) {
     p.def<&gl_getIntegerv>("_glGetIntegerv");
     p.def<&gl_getFloatv>("_glGetFloatv");
     p.def<&gl_getBooleanv>("_glGetBooleanv");
+    p.def<&gl_copyTexImage2D>("_glCopyTexImage2D");
+    p.def<&gl_copyTexSubImage2D>("_glCopyTexSubImage2D");
     p.def<&gl_readPixels>("_glReadPixels");
 
     // FBOs & Renderbuffers (Core + OES)

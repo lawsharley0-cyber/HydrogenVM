@@ -1,4 +1,4 @@
-# CodeRabbit: first-pass reviewer and fixer for every PR (use its Autofix on findings). Who merges, and when: docs/MERGING.md.
+# Review ready PRs once. Request another review manually when needed.
 # Docs: https://docs.coderabbit.ai/reference/configuration
 language: en-US
 reviews:
@@ -10,8 +10,8 @@ reviews:
   poem: false
   auto_review:
     enabled: true
-    auto_pause_after_reviewed_commits: 0  # keep reviewing every fix commit
-    drafts: true                      # nearly every agent PR here opens as a draft
+    auto_incremental_review: false
+    drafts: false
     base_branches: ["main"]
     ignore_title_keywords: ["do not merge", "[WIP]"]
   pre_merge_checks:

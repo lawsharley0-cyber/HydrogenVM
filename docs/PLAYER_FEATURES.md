@@ -9,12 +9,12 @@ owner has played with rounds 1 to 4 on a phone; what came of it is under [round 
 - **Picture:** Higher resolution (up to 3x), Sharper 2D, looks, Fill the screen, Unlock frame rate, Old phone look, and
   "Enhance for me", which finds the best of them.
 - **Playing:** slow motion and fast forward, a helping finger, game controllers and a placeable on-screen controller,
-  vibration, music and effects apart, "Save that!", photo mode, chaos mode.
+  vibration, music and effects apart, "Save that!" and photo mode.
 - **What the game sees:** its day (Time machine), its language, the iPad version it may bring.
 - **Saves:** a save for each player, backups by hand and automatic ones, with a picture; swapping saves; a folder that
   gets a copy of every backup; an easy save editor, and one for every file with a value scanner.
 - **Making things:** the **Mod creator** on a game's page: the game museum with its workshop, Remix and its codes, game
-  tweaks, the player's own rules, and worlds that connect. While playing: catch pictures, and the rule hunter.
+  tweaks and captured textures. While playing, Catch pictures can save textures and Game tweaks can capture behavior.
 - **More:** the play diary, mods, trophies and scores, Home Screen icons, a per-game internet switch, stand-ins for some closed game
   servers, and Test All Games. Quick save has engine code (E4) but no button.
 
@@ -167,13 +167,12 @@ be read. All of it stays on this iPhone.
 | What | How it works, and its limits |
 |---|---|
 | **Catch pictures** | From the first look on, the engine remembers each picture that the game hands to the graphics chip, by a fingerprint of its pixels (`PictureCatcher.cpp`). The player's own one goes to the chip in its place, now and at every start. Pictures that a game changes all the time, or draws with its own program, can't be caught |
-| **Chaos mode** | 22 effects (`PlayEffect.swift`) in five kinds: picture (a shader over the finished one, `ScreenEffect.cpp`), sound (`SoundEffect.hpp`), time, place and darkness. Never the same kind twice in a row. The game knows nothing of it, so its save is safe |
 | **Remix codes** | Ten letters: the look, what is mixed, the number that chance starts from, a mark of the game and its version, and a check (`RemixCode.swift`). The friend's app makes the remix from the friend's own copy, so nothing of the game is shared. A remix with other games' art has no code |
-| **Rule hunter** | It starts from a number that "Change a number" has. While the game goes on, the engine sees which line of the program writes there (`NumberRules.cpp`), and the player says which change was meant. The rule is the emulator's: whenever that line writes, the change is halved, doubled, turned round or left out. No byte of the program is touched, a rule knows its line by a check of the code around it, and it is off in a game that may use the internet |
-| **When this, then that** | Moments (below, reaches, goes down, goes up, a trophy, minutes played) and deeds (an effect, a buzz, words on the screen, a sound of the player's, a gift to another rule), in `PlayRules.swift` |
-| **Worlds that connect** | The same moments. The gift waits in a parcel until the other game is played, and is handed over at the first number that its rule writes |
+| **Focused remix** | Match characters, scenery and other recognized roles by name, shape and size. Music and effects use separate pools. The workshop converts compatible formats and leaves unsupported assets alone. |
+| **Captured textures** | Tap Add to museum in Catch pictures. The museum keeps up to 512 textures or 128 MB per game locally. Replacements made from the gallery apply on the next launch. |
+| **Live game tweaks** | Open Game tweaks in the player controls. Tap a detected number or enter it, play until it changes, then confirm the new value. Choose Capture behavior, repeat the action and use the floating scope to review and adjust the change. Tweaks are offline only. |
 
-What the rule hunter can't do:
+Limits of live game tweaks
 
 - **Enemies may share a line with the player.** Then a rule for "damage" holds for both. The page says so when it sees it.
 - **Games that run scripts** (Lua, Flash) write every number with the same few lines, and some games hide theirs. There is no
@@ -183,7 +182,7 @@ What the rule hunter can't do:
 - **The game is slower while the hunt goes on.** Afterwards it isn't.
 - **It isn't for purchases.** Nothing here looks at a price or a licence.
 
-Next steps: rewards that go into a save, and sharing a rule as a few letters.
+Earlier saved numeric tweaks remain available. Automated actions and cross-game rewards no longer run.
 
 ## Open ideas
 
@@ -378,3 +377,35 @@ For the ten ideas for files, enhancements and mods (read on 2026-12-25):
   [muting a game's music while other music plays](https://developer.apple.com/documentation/avfaudio/avaudiosession/secondaryaudioshouldbesilencedhint)
 - [The license of AMD's FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR/blob/master/license.txt)
 - [PPSSPP's picture settings](https://www.ppsspp.org/docs/settings/graphics/)
+
+## Interaction traces
+
+In Game tweaks, **Trace a counter** starts a search before you act. Try a nonzero ammunition count while offline. Choose the detected number, highlight just the digits, or type the starting value. Next draw a box around the control that fires the weapon. Tap it during play. The game pauses after the touch. If you typed the baseline or the new reading is ambiguous, enter the current value and tap **Narrow matches**.
+
+Repeat on the same control until at most 16 candidate locations remain. **Watch the next action** checks which game instructions change those locations. Inspect the values and direction before saving a rule. Stop tracking to abandon the search. This can miss counters implemented by scripts, values calculated only for display and effects without a numeric counter. A match can also reflect a timer or another event that occurred during the action.
+
+In an offline game open Game tweaks, choose Trace an interaction, and draw a box on the paused frame. Touch inside that box to play the action once. After release the player waits 600 ms, captures a second frame and pauses. The comparison looks across the screen so a hit near the center can affect a health counter in a corner. The results are candidates. Confirm a number by changing it again before adjusting its behavior. For a control without a counter, set up repeated taps or a hold at the captured point. The floating finger starts off. This works in screen coordinates and cannot follow an object that moves or infer its game code.
+
+Focused Remix enables available swaps on selection. It checks names, folders, aspect ratios and up to 2,048 tiny RGBA previews per game, including individual atlas sprites. Untagged textures need a close visual match. Sound roles and duration guide selection. Conversions remain limited to supported formats. There is no guarantee that every asset will have a match.
+
+The Home Screen keeps installed recent games in play order. Swipe between Import and Settings to reach older entries. Games already dropped by the earlier eight-entry list appear after you play them again.
+
+Remix tries up to two other compatible sources when the first conversion fails and alternatives exist. The result lists successful texture and sound replacements against attempted matches. Images receiving only a filter are counted separately. If every attempted swap fails, the previous remix stays in place. Fixed assets and unmatched items are outside the attempted counts. A later mod can still override a remixed file.
+
+## PR 639 device test guide
+
+- On Home, drag to an icon or page dot. Long press a game to assign it to a named folder. Use the same name for more games. Search includes games inside folders. Check that the order survives relaunch.
+- Open Game DNA to inspect the current installation, editable records, enabled pack matches and the last 100 local reports grouped by signature for that bundle. Doctor suggestions are based on report text. They are troubleshooting leads, not verified fixes.
+- Time Machine makes a new player save from a checkpoint. Switch back in Players. It covers saved progress only. Game date controls the calendar separately.
+- Open Game tweaks during offline play and select a tooltip or type the item name. Verify the file and change a single field. A trace can also suggest records whose property equals the observed change. Matches need confirmation. Hard-coded stats and dynamic objects without readable records need an engine adapter.
+- In Focused Remix, compare a numbered animation with another sheet. Confirm the action and frame order and try a rotated frame. Studio compares installed changes to originals. Lock and reroll operate per file. Paste a shared same-game recipe into the code field. Recipes carry settings and relative filenames, never file contents.
+- The museum uses the app’s standard pinstripes. Deep scan checks additional containers and tries platform image and audio readers. It runs automatically for empty results or reported unread resources. Enable collection for the game, then play and pause at different scenes. Inspect Captured textures and Sounds. The runtime collector saves individual buffered PCM effects and textures seen by the graphics engine. Streams, finished mixes, unvisited levels and unsupported formats may remain absent. No automatic level execution.
+- Game Bridge is experimental. Both players opt in from Game tweaks on nearby devices. Host and join use encrypted Multipeer Connectivity. Confirm the displayed player and enable a trigger. Test a tap, a traced change and a return tap on the visiting orb. Only a one-byte event type crosses the link. Slowdown is optional and local. The orb bounces inside the viewport. Transferring real game entities, terrain and cameras still requires engine adapters.
+
+## Classic Home and creative tools
+
+- On iPhone, choose Classic Android in Settings. Search titles or package names, open Apps for the entire library and hold a game for details. Use the top-left grid to return to iPhone Home. On the Android host, swipe through recent games and open Apps for the alphabetical drawer. Launcher changes do not add game runtime support.
+- Try a sandbox copy before experimenting. The sandbox separates save data. Game-wide settings and mods are shared. In Game tweaks, compare two readable items and verify the property name and numeric type before copying a value.
+- In the museum, try picture similarity, animation previews, sound loops and a small loose Wavefront OBJ model. The model viewer shows wireframes. Focused Remix can limit swaps to selected categories.
+- Pick a local visitor picture and preview a bounce in Game Bridge. Marked platforms stay fixed on the screen as the camera moves. Pictures stay on each phone.
+- In Photo mode, hide controls to frame a shot and tap Show controls to return. The composition grid only appears in the preview.

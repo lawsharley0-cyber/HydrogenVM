@@ -393,6 +393,7 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 @property (nonatomic, copy, nullable) NSString *pictureFolder;
 /// What the game draws from now on counts as "on the screen".
 - (void)watchPictures;
+- (void)collectSounds:(BOOL)enabled then:(void (^)(NSArray<NSData *> *clips))then NS_SWIFT_NAME(collectSounds(_:then:));
 /// While the game is paused, answered on the main thread.
 - (void)lookAtPictures:(void (^)(NSArray<HVMCaughtPicture *> *pictures))then NS_SWIFT_NAME(lookAtPictures(then:));
 /// Writes the game's own picture into the folder.
@@ -400,10 +401,20 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 /// The files in the folder changed.
 - (void)reloadPictures:(void (^)(NSInteger changed))then NS_SWIFT_NAME(reloadPictures(then:));
 
-/// What chaos mode and the player's own rules do for a while: see runtime/gl/ScreenEffect.hpp and audio/SoundEffect.hpp for
+/// What the player's own rules do for a while: see runtime/gl/ScreenEffect.hpp and audio/SoundEffect.hpp for
 /// the names. nil: the game as it is.
 @property (nonatomic, copy, nullable) NSString *screenEffect;
 @property (nonatomic, copy, nullable) NSString *soundEffect;
+/// Progressive Real-Time Corruption Mode (runtime/Corruptor.hpp). Off by default. Set before start.
+@property (nonatomic) BOOL corruptionEnabled;
+@property (nonatomic) float corruptionIntervalSeconds;
+@property (nonatomic) NSInteger corruptionMaxCount;
+@property (nonatomic) BOOL corruptionAffectMemory;
+@property (nonatomic) BOOL corruptionAffectGraphics;
+@property (nonatomic) BOOL corruptionAffectAudio;
+@property (nonatomic, readonly) NSInteger activeCorruptions;
+- (void)triggerCorruptionBlast;
+- (void)clearCorruptions;
 @property (nonatomic, copy, nullable) void (^onLog)(NSString *line, HVMLogLevel level);
 /// exitCode is the guest's exit status; crashReport is non-nil when it crashed (or failed to load).
 @property (nonatomic, copy, nullable) void (^onExit)(NSInteger exitCode, NSString *_Nullable crashReport);

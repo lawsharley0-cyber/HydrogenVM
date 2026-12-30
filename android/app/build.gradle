@@ -48,3 +48,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+// Native-graphics launcher walk, independent of guest binaries.
+android.sourceSets.test.java.srcDir '../../tools/tests/android-ui'
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}

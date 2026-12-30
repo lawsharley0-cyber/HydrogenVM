@@ -304,6 +304,18 @@ static void test_bionic_gaps(void) {
           fh == 0 && fs == 0 && fenv_frame.canary[0] == 0xDEADBEEFu &&
               fenv_frame.canary[1] == 0xCAFEBABEu && fenv_frame.canary[2] == 0x12345678u,
           "canary0", (long)fenv_frame.canary[0]);
+
+    /* Linux ARMv7 kuser helpers at [vectors] (0xFFFF0000..0xFFFF0FFF). */
+    const unsigned kuser_ver = *(const volatile unsigned*)0xFFFF0FFCu;
+    typedef void (*kuser_dmb_fn)(void);
+    typedef int (*kuser_cmpxchg_fn)(int oldval, int newval, volatile int* ptr);
+    ((kuser_dmb_fn)0xFFFF0FA0u)();
+    volatile int kuser_slot = 41;
+    const int cas_ok = ((kuser_cmpxchg_fn)0xFFFF0FC0u)(41, 42, &kuser_slot);
+    const int cas_fail = ((kuser_cmpxchg_fn)0xFFFF0FC0u)(41, 99, &kuser_slot);
+    check("Linux ARMv7 kuser helpers (version, dmb, cmpxchg)",
+          kuser_ver >= 3 && cas_ok == 0 && cas_fail != 0 && kuser_slot == 42,
+          "slot", kuser_slot);
 }
 
 /* --------------------------------------------------------------- audio --- */

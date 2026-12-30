@@ -1,8 +1,7 @@
 # HydrogenVM Test Lab
 
 A 32-bit ARMv7 iOS guest app for compatibility testing and performance measurement.
-Version 1.0 · 39 automated cases (TL-A–TL-AM) · schema version 1.
-Version 1.0 · 35 automated cases (TL-A–TL-AG plus TL-AO/TL-AP) · schema version 1.
+Version 1.0 · 45 automated cases through TL-AS · schema version 1.
 
 ## Contents
 
@@ -24,14 +23,7 @@ toolchain as the other iOS guests (`tools/ios_build.py`).  When imported into
 HydrogenVM on an iPhone it shows a menu; in automated mode each case runs as a
 separate process with an external timeout.
 
-The automated suite now covers 39 case IDs, including import integrity, CPU
-correctness, graphics, audio, persistence, threading, input, and lifecycle.
-TL-L is a host-driven termination check; 38 cases are guest-selectable.
-The automated suite now covers 35 case IDs, including import integrity, CPU
-correctness, graphics, audio, persistence, threading, input, and lifecycle.
-TL-L is a host-driven termination check and TL-AO uses an iPad-only fixture; 33 cases are guest-selectable.
-
----
+The automated suite covers 45 cases. TL-L and TL-AQ use host-driven termination checks. TL-AO uses an iPad fixture.
 
 ## Test cases
 
@@ -54,7 +46,8 @@ TL-L is a host-driven termination check and TL-AO uses an iPad-only fixture; 33 
 | TL-O | RemoteIO mixing | Registers a RemoteIO render callback, starts output, and independently requires callback delivery plus non-silent mixer PCM; guards the callback/mixer path used by Angry Birds and Hungry Shark |
 | TL-P | VFP VCMP | Checks ordered/unordered VCMP condition flags against the ARM architecture definition; passed before any runtime change and adds isolated coverage |
 | TL-Q | RemoteIO thread timing | Requires audio callbacks to continue while the main thread sleeps; proven red with the old main-run-loop timer and green with the guest audio thread |
-| TL-R | Depth/stencil & root view | Requires depth24/stencil8/packed renderbuffers with correct bit counts, real stencil reject/write behavior, and replacement of an installed root controller's view; both graphics and root-view checks were red before their fixes for Minion Rush |
+| TL-AS | Legacy app launch | Round-trip UIKit label spacing, field accessories and editing state, validate Darwin descriptor statistics, verify independent libc++ facet identities and custom lookup, check PNG signature in a mutable ImageIO destination. |
+| TL-R | Depth/stencil & root view | Version 2 also checks a red coplanar decal with negative depth bias, yellow half-float vertices and a blue framebuffer copy with one green texel. Requires depth24/stencil8/packed renderbuffers with correct bit counts, real stencil reject/write behavior, and replacement of an installed root controller's view; both graphics and root-view checks were red before their fixes for Minion Rush |
 | TL-X | Player-item readiness | Requires Initial KVO to report Unknown before player creation, followed by an observed ReadyToPlay transition that can start the assigned player; reproduces the UE3 startup-movie wait in Goat Simulator. Oracle: Apple's documented AVPlayerItem status lifecycle |
 | TL-Y | libstdc++ 4.2 ABI | Calls the GCC 4.2 libstdc++ entry points directly: std::string COW `_Rep` (empty rep, refcopy, dispose), `std::list` node hook/unhook, red-black tree insert/rebalance and increment, and the SJLJ unwinder frame chain. Oracle: the libstdc++ 4.2 ABI layouts the app binaries are compiled against |
 | TL-Z | Custom UIKeyInput | A UIView implementing UIKeyInput focuses, handles its own insert/delete, resigns and observes software-keyboard show/hide notifications. Proven red on main ff24df3 (focus/text/resign succeed, shown=hidden=0). The guest deletion also exercises NSString composed ranges for accents/surrogates; the fulltest covers joined emoji, flags, Hangul, CRLF and rejected bounds. Separate fulltest cases verify host requests, Unicode protocol forwarding, traits, focus identity and refused resignation. Phone keyboard presentation remains a device check. |

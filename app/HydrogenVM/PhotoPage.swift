@@ -21,6 +21,8 @@ struct PhotoPage: View {
     @State private var pinched: CGFloat?
     @State private var isPacking = false
     @State private var sent: OutgoingFile?
+    @State private var guides = false
+    @State private var controlsHidden = false
     @State private var problem: String?
 
     init(app: InstalledApp, game: Still, close: @escaping () -> Void) {
@@ -36,14 +38,22 @@ struct PhotoPage: View {
             let isWide = page.size.width > page.size.height
             let parts = isWide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             VStack(spacing: 0) {
-                bar
+                if !controlsHidden { bar }
                 parts {
                     preview.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    ScrollView { choices.padding(16) }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .frame(maxWidth: isWide ? min(360, page.size.width * 0.45) : .infinity, maxHeight: isWide ? .infinity : 300)
-                        .nightGround()
+                    if !controlsHidden {
+                        ScrollView { choices.padding(16) }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(maxWidth: isWide ? min(360, page.size.width * 0.45) : .infinity, maxHeight: isWide ? .infinity : 300)
+                            .nightGround()
+                    }
                 }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if controlsHidden {
+                Button("Show controls") { controlsHidden = false }
+                    .padding(8).background(.black.opacity(0.6), in: Capsule()).padding()
             }
         }
         .background(Color.black.ignoresSafeArea())
@@ -94,6 +104,22 @@ struct PhotoPage: View {
                 let whole = paper.layout(CGSize(width: cut.width, height: cut.height)).paper
                 let width = min(space.size.width, space.size.height * whole.width / whole.height)
                 PhotoPrint(picture: cut, paper: paper, words: words, icon: icon, width: width)
+                    .overlay {
+                        if guides {
+                            Canvas { context, size in
+                                var path = Path()
+                                for i in 1...2 {
+                                    let x = size.width * CGFloat(i) / 3
+                                    let y = size.height * CGFloat(i) / 3
+                                    path.move(to: CGPoint(x: x, y: 0))
+                                    path.addLine(to: CGPoint(x: x, y: size.height))
+                                    path.move(to: CGPoint(x: 0, y: y))
+                                    path.addLine(to: CGPoint(x: size.width, y: y))
+                                }
+                                context.stroke(path, with: .color(.white.opacity(0.75)), lineWidth: 1)
+                            }.allowsHitTesting(false)
+                        }
+                    }
                     .contentShape(.rect)
                     .gesture(DragGesture(minimumDistance: 3)
                         .onChanged { drag in
@@ -125,6 +151,10 @@ struct PhotoPage: View {
 
     private var choices: some View {
         VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Toggle("Composition grid", isOn: $guides)
+                Button("Hide controls") { controlsHidden = true }.glassChip(isOn: false)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(PictureLook.allCases.filter { !$0.helpsToSee || $0 == look }) { one in

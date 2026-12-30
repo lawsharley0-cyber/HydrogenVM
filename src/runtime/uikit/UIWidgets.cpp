@@ -1458,6 +1458,44 @@ void tf_setAutocap(Ctx& x, id self, SEL, int32_t v) { TFD(x, self).autocap = v; 
 int32_t tf_autocap(Ctx& x, id self, SEL) { return TFD(x, self).autocap; }
 void tf_setAutocorrect(Ctx& x, id self, SEL, int32_t v) { TFD(x, self).autocorrect = v; }
 int32_t tf_autocorrect(Ctx& x, id self, SEL) { return TFD(x, self).autocorrect; }
+bool accessoryVisible(int mode, bool editing) {
+    return mode == 3 || (mode == 1 && editing) || (mode == 2 && !editing);
+}
+void tf_layout(Ctx& x, id self, SEL) {
+    const auto& d = TFD(x, self);
+    const auto b = boundsOf(x, self);
+    for (bool left : {true, false}) {
+        const id view = left ? d.leftView : d.rightView;
+        if (!view) continue;
+        const bool show = accessoryVisible(left ? d.leftViewMode : d.rightViewMode, d.editing);
+        if (!show) {
+            if (rt(x).send(x.cpu, view, "superview") == self) rt(x).send(x.cpu, view, "removeFromSuperview");
+            continue;
+        }
+        if (rt(x).send(x.cpu, view, "superview") != self) rt(x).send(x.cpu, self, "addSubview:", {view});
+        const auto a = boundsOf(x, view);
+        sendRect(x, view, rt(x).sel("setFrame:"), {left ? 0.f : b.w - a.w, (b.h - a.h) / 2, a.w, a.h});
+    }
+}
+void tf_refresh(Ctx& x, id self) {
+    rt(x).send(x.cpu, self, "setNeedsLayout");
+    rt(x).send(x.cpu, self, "setNeedsDisplay");
+}
+template<bool L> id tf_side(Ctx& x, id self, SEL) { return L ? TFD(x,self).leftView : TFD(x,self).rightView; }
+template<bool L> void tf_setSide(Ctx& x, id self, SEL, id view) {
+    auto& d = TFD(x,self);
+    id& slot = L ? d.leftView : d.rightView;
+    if (slot == view || self == view) return;
+    if (slot && rt(x).send(x.cpu, slot, "superview") == self) rt(x).send(x.cpu, slot, "removeFromSuperview");
+    setRetained(x, slot, view);
+    tf_refresh(x, self);
+}
+template<bool L> int32_t tf_mode(Ctx& x, id self, SEL) { return L ? TFD(x,self).leftViewMode : TFD(x,self).rightViewMode; }
+template<bool L> void tf_setMode(Ctx& x, id self, SEL, int32_t mode) {
+    auto& d = TFD(x,self);
+    (L ? d.leftViewMode : d.rightViewMode) = mode;
+    tf_refresh(x, self);
+}
 void tf_ignoreObj(Ctx&, id, SEL, id) {}
 void tf_ignoreInt(Ctx&, id, SEL, int32_t) {}
 void tf_ignoreBool(Ctx&, id, SEL, bool) {}
@@ -1602,7 +1640,7 @@ bool tf_become(Ctx& x, id self, SEL s) {
     const bool ok = (uint32_t(rt(x).sendSuper(x.cpu, self, ui(x).responder, s)) & 0xFF) != 0;
     if (ok) {
         TextFieldData& d = TFD(x, self);
-        d.editing = true;
+        d.editing = true; tf_refresh(x, self);
         if (d.clearsOnBegin) tf_setText(x, self, 0, makeString(x, ""));
         if (d.delegate && rt(x).respondsTo(d.delegate, rt(x).sel("textFieldDidBeginEditing:")))
             rt(x).send(x.cpu, d.delegate, "textFieldDidBeginEditing:", {self});
@@ -1621,7 +1659,7 @@ bool tf_resign(Ctx& x, id self, SEL s) {
         if (!sendBool(x, d.delegate, "textFieldShouldEndEditing:", {self})) return false;
     const bool ok = (uint32_t(rt(x).sendSuper(x.cpu, self, ui(x).responder, s)) & 0xFF) != 0;
     if (ok && d.editing) {
-        d.editing = false;
+        d.editing = false; tf_refresh(x, self);
         if (d.delegate && rt(x).respondsTo(d.delegate, rt(x).sel("textFieldDidEndEditing:")))
             rt(x).send(x.cpu, d.delegate, "textFieldDidEndEditing:", {self});
         Foundation::postNotification(x, "UITextFieldTextDidEndEditingNotification", self);
@@ -1651,16 +1689,19 @@ void tf_drawRect(Ctx& x, id self, SEL, CGRect) {
         CG::fillRect(x, ctx, {0, 0, 1, b.h}, {0.7f, 0.7f, 0.75f, 1});
         CG::fillRect(x, ctx, {b.w - 1, 0, 1, b.h}, {0.7f, 0.7f, 0.75f, 1});
     }
+    const float left = 6 + (d.leftView && accessoryVisible(d.leftViewMode, d.editing) ? boundsOf(x, d.leftView).w : 0);
+    const float right = 6 + (d.rightView && accessoryVisible(d.rightViewMode, d.editing) ? boundsOf(x, d.rightView).w : 0);
+    const float available = std::max(0.f, b.w - left - right);
     std::string txt = textOf(x, d.text);
     const G::FontDesc fd = d.font ? uiFont(x, d.font) : G::FontDesc{"Helvetica", 14, false, false};
     if (!txt.empty()) {
         if (d.secure) txt.assign(txt.size(), '*');
-        drawText(x, ctx, txt, fd, {6, (b.h - fd.size - 4) / 2, b.w - 12, fd.size + 4},
+        drawText(x, ctx, txt, fd, {left, (b.h - fd.size - 4) / 2, available, fd.size + 4},
                  d.textColor ? uiColor(x, d.textColor) : G::Color{0, 0, 0, 1}, 4, d.alignment, 1);
     } else if (d.placeholder) {
         const std::string ph = textOf(x, d.placeholder);
         if (!ph.empty())
-            drawText(x, ctx, ph, fd, {6, (b.h - fd.size - 4) / 2, b.w - 12, fd.size + 4}, {0.7f, 0.7f, 0.73f, 1}, 4, d.alignment, 1);
+            drawText(x, ctx, ph, fd, {left, (b.h - fd.size - 4) / 2, available, fd.size + 4}, {0.7f, 0.7f, 0.73f, 1}, 4, d.alignment, 1);
     }
 }
 
@@ -2480,6 +2521,11 @@ void registerUIWidgets(Process& p, ObjC::Runtime& r) {
       .m<&tf_setAutocap>("setAutocapitalizationType:", "v@:i").m<&tf_autocap>("autocapitalizationType", "i@:")
       .m<&tf_touchesEnded>("touchesEnded:withEvent:", "v@:@@")
       .m<&tf_ignoreInt>("setSpellCheckingType:", "v@:i").m<&tf_ignoreBool>("setEnablesReturnKeyAutomatically:", "v@:c")
+      .m<&tf_layout>("layoutSubviews", "v@:")
+      .m<&tf_side<true>>("leftView").m<&tf_setSide<true>>("setLeftView:", "v@:@")
+      .m<&tf_side<false>>("rightView").m<&tf_setSide<false>>("setRightView:", "v@:@")
+      .m<&tf_mode<true>>("leftViewMode", "i@:").m<&tf_setMode<true>>("setLeftViewMode:", "v@:i")
+      .m<&tf_mode<false>>("rightViewMode", "i@:").m<&tf_setMode<false>>("setRightViewMode:", "v@:i")
       .m<&tf_ignoreInt>("setClearButtonMode:", "v@:i").m<&tf_ignoreBool>("setClearsOnBeginEditing:", "v@:c")
       .m<&tf_ignoreInt>("setContentVerticalAlignment:", "v@:i").m<&tf_ignoreInt>("setContentHorizontalAlignment:", "v@:i")
       .m<&tf_ignoreObj>("setInputView:", "v@:@").m<&tf_ignoreObj>("setInputAccessoryView:", "v@:@")

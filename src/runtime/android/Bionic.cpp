@@ -302,6 +302,16 @@ int32_t b_stat(Ctx& x, GuestPtr path, GuestPtr out) {
     noteExternalPath(x.proc, x.proc.hostPath(gp));
     if (::stat(x.proc.hostPath(gp).c_str(), &st) < 0) {
         const int e = errno;
+        std::string g = gp;
+        while (g.size() > 1 && g.back() == '/') g.pop_back();
+        const std::string& home = x.proc.guestHomePath();
+        if (!g.empty() && home.size() >= g.size() && home.compare(0, g.size(), g) == 0 &&
+            (home.size() == g.size() || home[g.size()] == '/' || g == "/")) {
+            std::memset(&st, 0, sizeof st);
+            st.st_mode = S_IFDIR | 0755;
+            storeStat(x, out, st);
+            return 0;
+        }
         x.proc.recordFileOpen(gp, "stat", e, -1, 0, false);
         errno = e;
         return failHost<int32_t>(x);
@@ -903,6 +913,30 @@ void registerBionic(Process& p) {
     }
     defineCtype(p);
     p.mem().write<uint32_t>(p.defineDataBlock("android:__page_size", 4), 4096);
+    // Linux ARMv7 [vectors] page (0xFFFF0000..0xFFFF0FFF) with kuser helpers.
+    {
+        constexpr uint32_t kVectors = 0xFFFF0000u;
+        auto& m = p.mem();
+        m.map(kVectors, 4096, Memory::kProtRW);
+        // __kuser_memory_barrier (0xFFFF0FA0): dmb sy; bx lr
+        m.write<uint32_t>(kVectors + 0xFA0u, 0xF57FF05Fu);
+        m.write<uint32_t>(kVectors + 0xFA4u, 0xE12FFF1Eu);
+        // __kuser_cmpxchg (0xFFFF0FC0): r0=old, r1=new, r2=ptr -> r0=0 & C=1 on swap
+        m.write<uint32_t>(kVectors + 0xFC0u, 0xF57FF05Fu); // dmb sy
+        m.write<uint32_t>(kVectors + 0xFC4u, 0xE1923F9Fu); // ldrex r3, [r2]
+        m.write<uint32_t>(kVectors + 0xFC8u, 0xE0533000u); // subs r3, r3, r0
+        m.write<uint32_t>(kVectors + 0xFCCu, 0x01823F91u); // strexeq r3, r1, [r2]
+        m.write<uint32_t>(kVectors + 0xFD0u, 0x03330001u); // teqeq r3, #1
+        m.write<uint32_t>(kVectors + 0xFD4u, 0x0AFFFFFAu); // beq 0xFFFF0FC4
+        m.write<uint32_t>(kVectors + 0xFD8u, 0xE2730000u); // rsbs r0, r3, #0
+        m.write<uint32_t>(kVectors + 0xFDCu, 0xE12FFF1Eu); // bx lr
+        // __kuser_get_tls (0xFFFF0FE0): mrc p15, 0, r0, c13, c0, 3; bx lr
+        m.write<uint32_t>(kVectors + 0xFE0u, 0xEE1D0F70u);
+        m.write<uint32_t>(kVectors + 0xFE4u, 0xE12FFF1Eu);
+        // __kuser_helper_version (0xFFFF0FFC): version 3 (barrier + cmpxchg + get_tls)
+        m.write<uint32_t>(kVectors + 0xFFCu, 3u);
+        m.protect(kVectors, 4096, Memory::kProtRX);
+    }
     p.defineDataBlock("android:__dso_handle", 4);
     p.defineDataBlock("android:timezone", 4);
     {

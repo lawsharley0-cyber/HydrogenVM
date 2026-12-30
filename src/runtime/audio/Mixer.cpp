@@ -1,10 +1,20 @@
 // HydrogenVM — the software mixer (see Audio.hpp).
 #include "Audio.hpp"
+#include "runtime/Corruptor.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
 namespace Hydrogen::Runtime::Audio {
+
+std::vector<Mixer::Captured> Mixer::collectSounds(bool enable) {
+    std::lock_guard<std::mutex> lk(mu_);
+    captureSounds_ = enable;
+    retainedSamples_ = 0;
+    std::vector<Captured> result;
+    result.swap(captured_);
+    return result;
+}
 
 uint32_t Mixer::play(Pcm pcm, int rate, const VoiceParams& p, double startSeconds, bool autoRelease) {
     std::lock_guard<std::mutex> lk(mu_);
@@ -13,6 +23,16 @@ uint32_t Mixer::play(Pcm pcm, int rate, const VoiceParams& p, double startSecond
     v.p = p;
     v.autoRelease = autoRelease;
     if (pcm && !pcm->empty()) {
+        // A bounded batch of distinct static clips. Queued streams may
+        // be the game's entire mixed output and are deliberately excluded.
+        if (captureSounds_ && rate >= 1000 && rate <= 192000 && pcm->size() % 2 == 0 &&
+            captured_.size() < 32 && pcm->size() <= (4u << 20) - retainedSamples_ &&
+            std::none_of(captured_.begin(), captured_.end(), [&](const Captured& clip) {
+                return clip.pcm == pcm && clip.rate == rate;
+            })) {
+            captured_.push_back({pcm, rate});
+            retainedSamples_ += pcm->size();
+        }
         v.queue.push_back({std::move(pcm), std::max(1, rate), 0});
         v.pos = std::max(0.0, startSeconds) * double(std::max(1, rate));
     }
@@ -382,6 +402,8 @@ void Mixer::render(float* left, float* right, size_t frames) {
     if (effectHeard) stats_.effectFrames += frames;
     stats_.peak = std::max(stats_.peak, callPeak);
     effect_.process(left, right, frames, float(kRate));
+    if (Corruptor* c = corruptor_.load(std::memory_order_acquire); c && c->hasAudio())
+        c->filterAudio(left, right, frames);
     // Summed voices can exceed full scale (two loud tracks, or a voice with gain above 1). Clamping
     // that flattens every crest, which is harsh crackle on a speaker. Instead a peak limiter scales
     // the bus: it reacts at once to a peak over the ceiling (so no sample gets past it) and lets go

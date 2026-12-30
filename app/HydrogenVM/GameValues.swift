@@ -24,7 +24,7 @@ enum ValueKind: String, CaseIterable, Identifiable, Codable, Sendable {
         case .damage: (["damage", "dmg", "attack", "atk", "strength", "power", "hurt", "hit", "firepower"], ["damage"])
         case .blast: (["blast", "splash", "radius", "range", "reach"], ["explo", "radius"])
         case .health: (["health", "hp", "hitpoints", "life", "lives", "armor", "armour", "shield", "defense", "defence", "energy", "stamina"], ["health"])
-        case .speed: (["speed", "velocity", "vel", "accel", "acceleration", "gravity", "jump", "thrust", "force", "rate", "friction"], ["speed", "velocity", "gravity"])
+        case .speed: (["knockback", "recoil", "firerate", "usespeed", "speed", "velocity", "vel", "accel", "acceleration", "gravity", "jump", "thrust", "force", "rate", "friction"], ["speed", "velocity", "gravity"])
         case .time: (["time", "timer", "duration", "delay", "cooldown", "reload", "interval", "seconds", "secs", "sec", "minutes", "hours", "wait", "lifetime", "lifespan"], ["duration", "cooldown"])
         case .price: (["price", "cost", "costs"], ["price"])
         case .reward: (["reward", "rewards", "bonus", "prize", "pay", "payout", "income", "profit", "multiplier", "coins", "gold", "gems", "points", "score", "xp"], ["reward"])
@@ -47,6 +47,9 @@ enum ValueKind: String, CaseIterable, Identifiable, Codable, Sendable {
         let first = name.firstIndex(of: "per").map { Array(name[..<$0]) } ?? name
         let own = first.indices.filter { $0 == 0 || !units.contains(first[$0]) || !first[$0 - 1].allSatisfy(\.isNumber) }.map { first[$0] }, all = own.joined()
         if all.contains("hitpoint") { return .health }
+        if ["knockback", "kickback", "pushback", "firerate", "rateoffire", "usespeed", "shootspeed"].contains(where: { all.contains($0) }) { return .speed }
+        if ["usetime", "useanimation", "attackinterval", "firedelay"].contains(all) { return .time }
+        if ["hitboxwidth", "hitboxheight", "projectilesize", "itemscale", "weaponscale"].contains(all) { return .size }
         if own.last == "rate", ValueKind.chance.fits(own) { return .chance }
         // Words that say little by themselves come last: "health max", "damage percent", "jump power".
         let weak: Set = ["max", "min", "percent", "percentage", "multiplier", "points", "power", "strength"]

@@ -56,6 +56,9 @@ struct SoundPage: View {
 
     private var listen: some View {
         GlossSection {
+            Toggle("Loop preview", isOn: $player.looping)
+            LabeledContent("Playback speed", value: player.speed.formatted(.percent))
+            Slider(value: $player.speed, in: 0.5...2, step: 0.25)
             listenRow(model.isMine(exhibit) ? "Yours, in the game now" : "In the game now", "now") { player.play("now", model.sound(exhibit)) }
             if model.isMine(exhibit) {
                 listenRow("The game's own", "own") { player.play("own", model.originalSound(exhibit)) }
@@ -258,7 +261,8 @@ enum SoundFiles {
     /// Any sound that iOS reads, as a .wav with 16 bits a sample.
     private static func wave(_ sound: Data) -> Data? {
         inFolder { folder in
-            let from = folder.appendingPathComponent("from"), to = folder.appendingPathComponent("to.wav")
+            let suffix = SoundHead.kind(sound) ?? (sound.starts(with: [0xff, 0xf1]) || sound.starts(with: [0xff, 0xf9]) ? "aac" : "audio")
+            let from = folder.appendingPathComponent("from." + suffix), to = folder.appendingPathComponent("to.wav")
             try sound.write(to: from)
             return try copy(from, to: to, [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false])
         }
@@ -278,12 +282,15 @@ enum SoundFiles {
         let channels = min(format.channelCount, 2)
         guard format.channelCount == channels, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65_536) else { throw WorkshopError.noSound }
         let target = try AVAudioFile(forWriting: to, settings: kind.merging([AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: Int(channels)]) { $1 })
+        var wroteFrames = false
         while source.framePosition < source.length {
             try source.read(into: buffer)
             guard buffer.frameLength > 0 else { break }
             try target.write(from: buffer)
+            wroteFrames = true
         }
         target.close()
+        guard wroteFrames else { throw WorkshopError.noSound }
         return try Data(contentsOf: to)
     }
 

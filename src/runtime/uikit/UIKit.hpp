@@ -111,7 +111,8 @@ struct VCData : ObjC::HostObject {
     id nibName = 0, nibBundle = 0, title = 0;   // retained
     id parent = 0, presented = 0, presenting = 0;   // presented: retained
     std::vector<id> children;        // retained
-    id navigationItem = 0, tabBarItem = 0;     // retained
+    bool editing = false;
+    id navigationItem = 0, tabBarItem = 0, editItem = 0;     // retained
     id storyboard = 0;               // retained; set by the storyboard that loaded it
     id segueTemplates = 0;           // retained NSArray of UIStoryboardSegueTemplate, from the nib
     id externalObjects = 0;          // retained: a storyboard view nib's UpstreamPlaceholder-N objects

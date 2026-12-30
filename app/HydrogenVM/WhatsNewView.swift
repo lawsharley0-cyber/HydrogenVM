@@ -11,17 +11,50 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-08", date: "Follow a game action", items: [
+            Item(icon: "scope", title: "Trace a counter", text: "Open Game tweaks offline. Highlight a number or enter its value, then mark the spot you tap. Repeat the action to narrow the results. Review any matches before saving a rule."),
+            Item(icon: "gearshape", title: "Android Settings", text: "Classic Android now carries its dark panels and blue accents into Settings."),
+            Item(icon: "square.stack.3d.up", title: "Older apps and graphics", text: "This build supports more startup calls and adds software rendering for overlapping surfaces, packed positions and screen copies.")
+        ]),
+        WhatsNew(id: "2027-01-07", date: "Two ways home", items: [
+            Item(icon: "square.grid.3x3.fill", title: "Classic Android", text: "Pick Classic Android in Settings for a blue Home screen with search, recent games and an Apps drawer. Hold a game for details."),
+            Item(icon: "magnifyingglass", title: "Explore the museum", text: "Find similar pictures, preview animation frames, loop sounds and rotate supported OBJ models."),
+            Item(icon: "scope", title: "Compare items", text: "Inspect two items in Game tweaks and copy matching properties. Try changes in a separate sandbox save."),
+            Item(icon: "person.crop.square", title: "Game Bridge visitors", text: "Choose a visitor picture in the museum, mark a platform and try a bounce on your screen."),
+            Item(icon: "grid", title: "Photo composition", text: "Turn on a framing grid or hide the controls. Guides stay out of saved photos.")
+        ]),
+        WhatsNew(id: "2027-01-06", date: "Explore your games", items: [
+            Item(icon: "scope", title: "Inspect an item", text: "Select a tooltip in Game tweaks or search by name. Check matching properties before making a mod."),
+            Item(icon: "rectangle.stack", title: "Remix Studio", text: "Focused remixes keep numbered sprite frames together. Compare results, lock files and reroll individual matches."),
+            Item(icon: "waveform", title: "Asset discovery", text: "In the museum, try Deep scan or turn on collection. Play through a level and pause to save loaded textures. Individual sound clips are collected as they play."),
+            Item(icon: "clock.arrow.circlepath", title: "Time Machine", text: "Start a new save from an earlier checkpoint. The calendar setting is now called Game date."),
+            Item(icon: "bolt.circle", title: "Try Game Bridge", text: "Open Game tweaks on two nearby phones. Host on one and join from the other to exchange live pulses."),
+            Item(icon: "folder", title: "Organize Home", text: "Drag games between icons or onto page dots. Hold a game to move it to a folder. Open Game DNA for compatibility advice.")
+        ]),
+        WhatsNew(id: "2027-01-05", date: "Trace an interaction", items: [
+            Item(icon: "viewfinder", title: "Trace an object", text: "Open Game tweaks while playing offline. Mark an area, touch the object and review changes. Use the floating finger to hold or repeat the touch."),
+            Item(icon: "shuffle", title: "Closer matches", text: "Focused Remix switches on available swaps. It compares texture previews, names and shapes, and looks for similar sounds by purpose and length. Failed conversions try other matches. The results show how many swaps worked."),
+            Item(icon: "clock", title: "All your recent games", text: "Swipe between Import and Settings to find games you played. The book by the page dots opens your Play Diary.")
+        ]),
+        WhatsNew(id: "2027-01-04", date: "Make the game yours", items: [
+            Item(icon: "square.grid.2x2", title: "A glass dock", text: "Open the diary, import games, play recent games or open Settings from the dock. Tap the magnifying glass by the page dots to search."),
+            Item(icon: "shuffle", title: "Focused remix", text: "Try swapping characters with characters and songs with songs. Choose Random for a surprise."),
+            Item(icon: "photo.stack", title: "Captured textures", text: "Open Catch pictures during play and tap Add to museum. You can revisit those textures even when the museum cannot open the original game files."),
+            Item(icon: "scope", title: "Live game tweaks", text: "Choose Game tweaks in the controls. Find a number, watch it change, then adjust how much you gain or lose. This replaces My rules. Cross-game gifts have been retired."),
+        ]),
+        WhatsNew(id: "2027-01-03", date: "Improvement packs", items: [
+            Item(icon: "shippingbox", title: "Community improvement packs", text: "Open a community pack in Settings to preview rendering, resolution and control changes for your games. You can roll back at any time."),
+        ]),
+        WhatsNew(id: "2027-01-02", date: "Home screen", items: [
+            Item(icon: "square.grid.3x3.fill", title: "Swipe between pages", text: "Each page holds 20 games. Use the glass dock to import games, open your diary, play recent games or change settings. The black bar shows the time, connection and battery."),
+        ]),
         WhatsNew(id: "2027-01-01", date: "Christmas 2026, part eight", items: [
             Item(icon: "house.lodge", title: "Clash of Clans 1.70 starts", text: "It stopped before it reached its village. Now it goes in, without the internet."),
             Item(icon: "crown", title: "Clash Royale gets past its first battle", text: "The offline version crashed at every start after you had left the first training battle. You don\u{2019}t have to build it again, and your save stays."),
         ]),
         WhatsNew(id: "2026-12-31", date: "Christmas 2026, part seven", items: [
             Item(icon: "photo.on.rectangle.angled", title: "Catch pictures", text: "Play until you see something you want to change, open the controls and tap \u{201C}Catch pictures\u{201D}. Everything the game has drawn is there: tap one, and put in a photo or another picture of the game. It works in games that the museum can\u{2019}t open, too."),
-            Item(icon: "dice", title: "Chaos mode", text: "Something else every 30 seconds: upside down, giant pixels, slow motion, squeaky voices, lights out. In almost any game. It is in the controls while you play."),
             Item(icon: "keyboard", title: "Remix codes", text: "Ten letters say how your remix was made. A friend with the same version of the game types them in, and plays the very same one."),
-            Item(icon: "scope", title: "Rule hunter", text: "Got a number with \u{201C}Change a number\u{201D}? Tap \u{201C}Change its rule\u{201D} and play on. The app finds what takes it away or adds to it: half the damage, five times the coins, or none at all. It stays that way next time."),
-            Item(icon: "arrow.triangle.branch", title: "When this, then that", text: "When my health drops below 20: slow motion, and my own scream. Put it together from blocks, under \u{201C}My rules\u{201D}."),
-            Item(icon: "gift", title: "Worlds that connect", text: "A deed in one game is rewarded in another: finish a level here, and find coins there."),
         ]),
         WhatsNew(id: "2026-12-30", date: "Christmas 2026, part six", items: [
             Item(icon: "square.grid.3x3.fill", title: "The look of 2012", text: "Glossy bars, linen, wood and felt, as on the phones that these games were made for, and blue glass for the controls over a game. Rain or a night sky behind your games? Choose a wallpaper in Settings, or take a photo of yours."),

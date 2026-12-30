@@ -1,11 +1,13 @@
+import CryptoKit
 import PhotosUI
+import ImageIO
 import SwiftUI
 
 /// "Catch pictures", between its page and the engine (runtime/gl/PictureCatcher.hpp): every picture that the game handed to the
 /// graphics chip, also from a packed game that the museum can't open. What the player puts in stays, for the next start too.
 @MainActor @Observable
 final class PictureHunter {
-    struct Caught: Identifiable, Equatable {
+    struct Caught: Identifiable, Equatable, Sendable {
         let id: String
         let width: Int, height: Int
         let onScreen: Bool
@@ -18,6 +20,69 @@ final class PictureHunter {
     /// 0...1 while all are mixed.
     private(set) var progress: Double?
     var problem: String?
+    private(set) var keptMessage: String?
+    var inMuseum: Bool { session == nil }
+    private var gallery: URL { folder.appendingPathComponent("museum", isDirectory: true) }
+    private func kept(_ id: String) -> URL { gallery.appendingPathComponent(id + ".png") }
+
+    /// Save only on request. A texture may be large, so avoid keeping its pixels in memory.
+    func keepInMuseum() async {
+        guard !isBusy, session != nil else { return }
+        isBusy = true
+        defer { isBusy = false }
+        let fm = FileManager.default
+        do { try fm.createDirectory(at: gallery, withIntermediateDirectories: true) }
+        catch { problem = error.localizedDescription; return }
+        let previous = (try? fm.contentsOfDirectory(at: gallery, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        var space = (128 << 20) - previous.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        var count = previous.count, added = 0
+        stops = false
+        progress = 0
+        for (i, one) in pictures.enumerated() {
+            if stops || Task.isCancelled || count >= 512 { break }
+            progress = Double(i + 1) / Double(pictures.count)
+            guard !isThere(kept(one.id)), one.width > 0, one.height > 0,
+                  one.width <= 8192, one.height <= 8192, one.width * one.height <= 16_777_216 else { continue }
+            let original = own(one.id), existed = isThere(original)
+            guard await save(one.id) else { continue }
+            defer { if !existed && !one.swapped { try? fm.removeItem(at: original) } }
+            guard let size = try? original.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= space else { continue }
+            do {
+                try fm.copyItem(at: original, to: kept(one.id))
+                space -= size
+                added += 1
+                count += 1
+            } catch { problem = error.localizedDescription; break }
+        }
+        progress = nil
+        keptMessage = "Added \(added) pictures. \(count) kept in the museum (up to 512 or 128 MB per game)."
+    }
+
+    func loadGallery() async {
+        isLooking = true
+        defer { isLooking = false }
+        let gallery = gallery, folder = folder
+        pictures = await Task.detached(priority: .userInitiated) {
+            let files = (try? FileManager.default.contentsOfDirectory(at: gallery, includingPropertiesForKeys: nil)) ?? []
+            return files.sorted { $0.lastPathComponent < $1.lastPathComponent }.prefix(512).compactMap { file -> Caught? in
+                guard file.pathExtension == "png", let original = CGImageSourceCreateWithURL(file as CFURL, nil),
+                      let info = CGImageSourceCopyPropertiesAtIndex(original, 0, nil) as? [CFString: Any],
+                      let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
+                let override = folder.appendingPathComponent(file.lastPathComponent)
+                let replacement = FileManager.default.fileExists(atPath: override.path) ? CGImageSourceCreateWithURL(override as CFURL, nil) : nil
+                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 144] as [CFString: Any]
+                let small = CGImageSourceCreateThumbnailAtIndex(replacement ?? original, 0, options as CFDictionary)
+                return Caught(id: file.deletingPathExtension().lastPathComponent, width: width, height: height, onScreen: false,
+                              swapped: replacement != nil, small: small.map { Still(image: $0) })
+            }
+        }.value
+    }
+
+    func clearGallery() {
+        guard !isBusy else { return }
+        do { try FileManager.default.removeItem(at: gallery); pictures = [] }
+        catch { problem = error.localizedDescription }
+    }
     @ObservationIgnored weak var session: HVMSession?
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private var stops = false
@@ -42,12 +107,16 @@ final class PictureHunter {
         isLooking = false
     }
     private func save(_ key: String) async -> Bool {
-        guard let session else { return false }
         if isThere(own(key)) { return true }
+        guard let session else {
+            // Reloading a live game needs the original even after the gallery is cleared.
+            do { try FileManager.default.copyItem(at: kept(key), to: own(key)); return true }
+            catch { return false }
+        }
         return await withCheckedContinuation { go in session.savePicture(key) { go.resume(returning: $0) } }
     }
     private func reload() async {
-        guard let session else { return }
+        guard let session else { await loadGallery(); return }
         _ = await withCheckedContinuation { (go: CheckedContinuation<Int, Never>) in session.reloadPictures { go.resume(returning: $0) } }
         await look()
     }
@@ -65,9 +134,9 @@ final class PictureHunter {
     func swap(_ one: Caught, with other: Caught) async {
         guard !isBusy else { return }
         isBusy = true
-        let isSaved = await save(other.id)
+        let isSaved = inMuseum ? isThere(kept(other.id)) : await save(other.id)
         isBusy = false
-        guard isSaved, let data = try? Data(contentsOf: own(other.id)) else { problem = "The game doesn\u{2019}t have this picture any more."; return }
+        guard isSaved, let data = try? Data(contentsOf: inMuseum ? kept(other.id) : own(other.id)) else { problem = "The game doesn\u{2019}t have this picture any more."; return }
         await swap(one, with: data)
     }
     func putBack(_ some: [Caught]) async {
@@ -86,7 +155,7 @@ final class PictureHunter {
         progress = 0
         let pairs = Self.mixed(pictures.filter { !isThere(mine($0.id)) || isThere(mix($0.id)) }.map { ($0.id, $0.width, $0.height) })
         for (index, pair) in pairs.enumerated() where !stops {
-            if await save(pair.0), await save(pair.1), let data = try? Data(contentsOf: own(pair.1)), (try? Data().write(to: mix(pair.0))) != nil {
+            if await save(pair.0), (inMuseum ? isThere(kept(pair.1)) : await save(pair.1)), let data = try? Data(contentsOf: inMuseum ? kept(pair.1) : own(pair.1)), (try? Data().write(to: mix(pair.0))) != nil {
                 try? data.write(to: mine(pair.0), options: .atomic)
             }
             progress = Double(index + 1) / Double(max(pairs.count, 1))
@@ -115,27 +184,35 @@ struct CatchPage: View {
     let close: () -> Void
     @State private var chosen: PictureHunter.Caught?
     @State private var asksMix = false
+    @State private var asksClear = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let progress = hunter.progress {
-                        ProgressView(value: progress) { Text("Mixing the pictures\u{2026}") }
+                        ProgressView(value: progress) { Text("Processing pictures…") }
                         Button("Stop", role: .destructive) { hunter.stop() }
                     } else if hunter.isLooking, hunter.pictures.isEmpty {
                         ProgressView("Looking at what the game draws with\u{2026}").frame(maxWidth: .infinity).padding(40)
                     } else if hunter.pictures.isEmpty {
-                        Text("Nothing was caught. The game draws in a way that the app can\u{2019}t look at, or hasn\u{2019}t drawn anything yet. Play a little and try again.").padding(.top, 20)
+                        Text(hunter.inMuseum ? "While playing, open Catch pictures and tap Add to museum. Visit different levels to discover more textures." : "Nothing was caught. The game draws in a way that the app can\u{2019}t look at, or hasn\u{2019}t drawn anything yet. Play a little and try again.").padding(.top, 20)
                     } else {
-                        Text("Tap a picture to put another one in its place. It works at once, and stays for the next time.").foregroundStyle(Gloss.groundInk)
+                        Text(hunter.inMuseum ? "Tap a texture to replace it on the next launch." : "Tap a picture to replace it or keep these textures for later.").foregroundStyle(Gloss.groundInk)
+                        if hunter.inMuseum {
+                            Button("Clear gallery", role: .destructive) { asksClear = true }
+                        } else {
+                            Button("Add to museum", systemImage: "building.columns") { Task { await hunter.keepInMuseum() } }
+                                .accessibilityIdentifier("catch-keep")
+                            if let message = hunter.keptMessage { Text(message).font(.footnote) }
+                        }
                         HStack {
                             Button("Mix them all up", systemImage: "shuffle") { asksMix = true }.accessibilityIdentifier("catch-mix")
                             if hunter.hasSwaps { Button("Put all back", systemImage: "arrow.uturn.backward") { Task { await hunter.putBack(hunter.pictures) } }.accessibilityIdentifier("catch-back-all") }
                         }
                         .buttonStyle(.bordered)
                         grid("On the screen now", hunter.pictures.filter(\.onScreen))
-                        grid("Also in the game", hunter.pictures.filter { !$0.onScreen })
+                        grid(hunter.inMuseum ? "Captured textures" : "Also in the game", hunter.pictures.filter { !$0.onScreen })
                     }
                 }
                 .padding(16)
@@ -143,9 +220,13 @@ struct CatchPage: View {
             }
             .disabled(hunter.isBusy && hunter.progress == nil)
             .background { GroundView() }
-            .navigationTitle("Catch pictures")
+            .navigationTitle(hunter.inMuseum ? "Captured textures" : "Catch pictures")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).barButton().disabled(hunter.isBusy).accessibilityIdentifier("catch-close") } }
+        }
+        .task { if hunter.inMuseum { await hunter.loadGallery() } }
+        .confirmationDialog("Remove the saved originals? Active replacements will stay in the game.", isPresented: $asksClear, titleVisibility: .visible) {
+            Button("Clear gallery", role: .destructive) { hunter.clearGallery() }
         }
         .sheet(item: $chosen) { one in CaughtPicture(hunter: hunter, one: one) }
         .confirmationDialog("Mix up all pictures?", isPresented: $asksMix, titleVisibility: .visible) {
@@ -264,5 +345,32 @@ private struct CaughtPicture: View {
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             UIImage(cgImage: still.image).draw(in: CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height))
         }.cgImage.map(Still.init)
+    }
+}
+
+enum MuseumClips {
+    private static let lock = NSLock()
+    static func folder(_ game: String) -> URL {
+        PlayRuleStore().pictures(game).appendingPathComponent("museum-clips", isDirectory: true)
+    }
+    static func files(_ game: String) -> [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: folder(game), includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return all.filter { $0.pathExtension == "wav" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+    static func keep(_ clips: [Data], game: String) {
+        lock.withLock {
+            let root = folder(game)
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let previous = files(game)
+            var count = previous.count
+            var bytes = previous.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            for clip in clips where clip.count > 44 && count < 256 && clip.count <= (64 << 20) - bytes {
+                let key = SHA256.hash(data: clip).map { String(format: "%02x", $0) }.joined()
+                let file = root.appendingPathComponent(key + ".wav")
+                guard !FileManager.default.fileExists(atPath: file.path) else { continue }
+                do { try clip.write(to: file, options: .atomic); bytes += clip.count; count += 1 }
+                catch { break }
+            }
+        }
     }
 }

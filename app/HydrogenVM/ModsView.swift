@@ -27,7 +27,7 @@ struct ModsView: View {
             helpSection
         }
         .glossList()
-        .navigationTitle("Mods")
+        .navigationTitle("Game Workshop")
         .navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottom) { if let doing = model.working { ModsWorking(text: doing) } }
         .fileImporter(isPresented: $adding, allowedContentTypes: [.zip]) { result in
@@ -141,7 +141,7 @@ struct ModsView: View {
             .accessibilityIdentifier("mods-remix")
             NavigationLink(value: LibraryRoute.tweaks(app)) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Tweak the rules").foregroundStyle(Gloss.ink)
+                    Text("Game tweaks").foregroundStyle(Gloss.ink)
                     Text("How hard things hit, how fast they are, and what they cost.").font(.old(13)).foregroundStyle(Gloss.inkSoft)
                 }
             }

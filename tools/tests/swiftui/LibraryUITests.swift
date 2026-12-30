@@ -16,6 +16,85 @@ final class LibraryUITests: XCTestCase {
         app.launch()
     }
 
+    func testDeviceClassic() { walkDevice("icons") }
+    func testDeviceHolo() { walkDevice("android") }
+
+    private func walkDevice(_ layout: String) {
+        app.terminate()
+        app.launchArguments += ["-library.layout", layout, "-device.lockOnStart", "NO"]
+        app.launch()
+        if layout == "android" {
+            let drawer = app.buttons["Apps"].firstMatch
+            XCTAssertTrue(drawer.waitForExistence(timeout: 15))
+            shot(layout + " Home")
+            drawer.tap()
+        }
+        let launcher = app.buttons["device-apps"].firstMatch
+        XCTAssertTrue(launcher.waitForExistence(timeout: 15))
+        shot(layout + " before opening applications")
+        launcher.tap()
+        XCTAssertTrue(app.buttons["desk-calculator"].waitForExistence(timeout: 5))
+        shot(layout + " applications")
+        for item in ["calculator","notes","clock","weather","music","photos","camera","messages","contacts","calendar","browser","phone"] {
+            let tile = app.buttons["desk-" + item].firstMatch
+            scroll(to: tile)
+            tile.tap()
+            let close = app.buttons["desk-back"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            if item == "calculator" {
+                for key in ["C","3","+","4","="] { app.buttons[key].firstMatch.tap() }
+                XCTAssertEqual(app.staticTexts["calculation"].label, "7")
+            }
+            shot(layout + " " + item)
+            close.tap()
+            XCTAssertTrue(app.buttons["desk-calculator"].waitForExistence(timeout: 5))
+        }
+        let settings = app.buttons["desk-settings"].firstMatch
+        scroll(to: settings)
+        settings.tap()
+        let audio = app.buttons["device-preferences"].firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 8))
+        shot(layout + " settings")
+        audio.tap()
+        XCTAssertTrue(app.switches["Mute system sounds"].waitForExistence(timeout: 5))
+        shot(layout + " system sounds")
+    }
+
+    func testRecentShelf() {
+        app.terminate()
+        let games = (0..<10).map { "test.hydrogenvm.zone\($0)" }.joined(separator: "\n")
+        app.launchArguments += ["-library.recentlyPlayed", games]
+        app.launch()
+        let first = app.buttons["recent-test.hydrogenvm.zone0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        shot("Recent games in the glass dock")
+        let last = app.buttons["recent-test.hydrogenvm.zone9"]
+        for _ in 0..<10 where !last.isHittable {
+            let y = first.exists ? first.frame.midY : app.buttons["dock-settings"].frame.midY
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: y / app.frame.height))
+            start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y / app.frame.height)))
+        }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertTrue(app.buttons["dock-import"].isHittable && app.buttons["dock-settings"].isHittable)
+    }
+
+    func testHomePages() {
+        XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
+        let dock = app.buttons["dock-import"]
+        XCTAssertTrue(dock.isHittable)
+        XCTAssertTrue(app.buttons["dock-settings"].isHittable)
+        XCTAssertFalse(app.tabBars.firstMatch.exists && app.tabBars.firstMatch.isHittable)
+        let position = dock.frame
+        shot("Ocean home screen")
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["Page 2 of 2"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertEqual(dock.frame, position)
+        shot("Second home page")
+        openGame("Zone 19")
+        back()
+        XCTAssertTrue(button("Zone 19").waitForExistence(timeout: 5))
+    }
+
     func testWhatsNewShowsOnceAfterAnUpdate() {
         app.terminate()
         app.launchArguments = ["-whatsNew.seen", "2000-01-01"]
@@ -339,32 +418,25 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
     }
 
-    /// The player's own rules, and what one game gives another, before any number was caught. That takes two games that run, so
-    /// it comes before `testDeletingAGameAsksFirst`.
-    func testConnectedWorldsAndRules() {
+    func testCapturedTexturesAndFocusedRemix() {
         openGame("Sky Racer")
-        openRow("game-rules")
-        let add = app.buttons["rules-add-happening"]
-        XCTAssertTrue(add.waitForExistence(timeout: 5))
-        shot("My rules, on the game's page")
-        bring(add)
-        add.tap()
-        let use = app.buttons["happening-save"]
-        XCTAssertTrue(use.waitForExistence(timeout: 5))
-        shot("When this, then that, on the game's page")
-        use.tap()
-        XCTAssertTrue(app.switches["rules-happening"].waitForExistence(timeout: 5))
-        back()
-        openRow("game-worlds")
-        let link = app.buttons["worlds-add"]
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
-        link.tap()
-        let done = app.buttons["world-save"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        shot("Worlds that connect")
-        done.tap()
-        XCTAssertTrue(app.switches["worlds-link"].waitForExistence(timeout: 5))
-        shot("Worlds that connect, one link")
+        openRow("game-museum")
+        let gallery = app.buttons["museum-captured"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
+        gallery.tap()
+        XCTAssertTrue(app.navigationBars["Captured textures"].waitForExistence(timeout: 5))
+        app.buttons["catch-close"].tap()
+        let remix = app.buttons["museum-remix"]
+        XCTAssertTrue(remix.waitForExistence(timeout: 10))
+        remix.tap()
+        let focused = app.buttons["Focused"]
+        bring(focused)
+        focused.tap()
+        XCTAssertTrue(focused.isSelected)
+        let pictures = app.switches["remix-pictures"].firstMatch
+        bring(pictures)
+        XCTAssertTrue(pictures.comesTo("1"), "Focused should actually turn on picture swaps")
+        shot("Focused remix")
     }
 
     func testRemix() {
@@ -575,7 +647,8 @@ final class LibraryUITests: XCTestCase {
     }
 
     func testSettingsHoldsEverythingForAllGames() {
-        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.buttons["dock-settings"].waitForExistence(timeout: 15))
+        app.buttons["dock-settings"].tap()
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.switches["Retry crashed games in Safe Mode"].exists)
         shot("Settings")
@@ -603,13 +676,13 @@ final class LibraryUITests: XCTestCase {
 
     func testTheWallpaperChanges() {
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
-        app.tabBars.buttons["Settings"].tap()
+        app.buttons["dock-settings"].tap()
         let row = app.buttons["settings-wallpaper"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
         let rain = app.buttons["wallpaper-rain"]
         XCTAssertTrue(rain.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["wallpaper-linen"].isSelected)
+        XCTAssertTrue(app.buttons["wallpaper-ocean"].isSelected)
         rain.tap()
         XCTAssertTrue(rain.wait(for: \.isSelected, toEqual: true, timeout: 5))
         shot("Wallpapers")
@@ -835,11 +908,14 @@ final class LibraryUITests: XCTestCase {
 
     private func back() { app.buttons["BackButton"].firstMatch.tap() }
 
-    /// More white than black where the clock is.
+    /// White digits on black in the middle of the custom status strip.
     private func clockIsWhite() -> Bool {
         guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return false }
-        let all = CGSize(width: screen.width, height: screen.height)
-        guard let part = screen.cropping(to: CGRect(x: all.width * 0.13, y: all.height * 0.015, width: all.width * 0.12, height: all.height * 0.032)) else { return false }
+        let strip = app.descendants(matching: .any)["device-status"].firstMatch
+        guard strip.exists else { return false }
+        let scale = CGFloat(screen.width) / app.frame.width
+        let clock = CGRect(x: strip.frame.midX - 34, y: strip.frame.minY, width: 68, height: strip.frame.height)
+        guard let part = screen.cropping(to: clock.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return false }
         let wide = part.width, high = part.height
         var greys = [UInt8](repeating: 128, count: wide * high)
         let isDrawn = greys.withUnsafeMutableBytes { bytes in
@@ -848,7 +924,7 @@ final class LibraryUITests: XCTestCase {
             paper.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: high))
             return true
         }
-        return isDrawn && greys.count(where: { $0 > 225 }) > greys.count(where: { $0 < 30 })
+        return isDrawn && greys.count(where: { $0 > 225 }) > 10 && greys.count(where: { $0 < 30 }) > greys.count / 2
     }
 
     private func shot(_ name: String) {

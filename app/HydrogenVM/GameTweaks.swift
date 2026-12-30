@@ -48,6 +48,7 @@ struct GameRules: Sendable {
         let title: String
         let kind: ValueKind
         let values: [GameValue]
+        var labels: [[String]: String] = [:]
         /// What means "always" for a chance: 1 where all of them are fractions, 100 for percent, and nil for one in thousands.
         let certain: Double?
         var id: String { file + "/" + title }
@@ -77,7 +78,7 @@ struct GameRules: Sendable {
         let parts = path.lowercased().split(separator: "/").map(String.init), name = parts.last ?? ""
         if ["info.plist", "resourcerules.plist", "entitlements.plist", "coderesources", "itunesmetadata.plist", "version.plist", "archived-expanded-entitlements.xcent", "androidmanifest.xml"].contains(name) { return true }
         // Its texts, its signature, its settings page, and other people's parts of it.
-        if parts.dropLast().contains(where: { $0.hasSuffix(".lproj") || $0.hasSuffix(".bundle") || $0.hasSuffix(".framework") || $0.hasSuffix(".nib") || $0.hasSuffix(".storyboardc") || ["_codesignature", "sc_info", "meta-inf"].contains($0) }) { return true }
+        if parts.dropLast().contains(where: { $0.hasSuffix(".lproj") || $0.hasSuffix(".framework") || $0.hasSuffix(".nib") || $0.hasSuffix(".storyboardc") || ["_codesignature", "sc_info", "meta-inf"].contains($0) }) { return true }
         return ["license", "licence", "readme", "credits", "changelog", "billing", "iap", "products"].contains { name.hasPrefix($0) } || ["particle", "emitter"].contains { name.contains($0) }
     }
     /// About the machine and not about the game: with half of its memory a game doesn't behave otherwise, it stops.
@@ -117,13 +118,22 @@ struct GameRules: Sendable {
 
     static func families(in file: ValueFile, path: String) -> [Family] {
         var order: [String] = [], all: [String: [GameValue]] = [:]
+        var labels: [[String]: String] = [:]
         for value in GameValue.all(in: file, kinds: ValueKind.rules) {
+            if !value.isNoise, case .text(let text) = value.value, !text.isEmpty, text.count <= 120,
+               ["name", "displayname", "itemname", "title"].contains(ValueName.words(value.entry.name).joined()) {
+                labels[value.entry.path] = text
+            }
             guard let kind = value.kind, value.value.number != nil, !isTechnical(value) else { continue }
             let title = kind.rawValue + "/" + value.title
             if all[title] == nil { order.append(title) }
             all[title, default: []].append(value)
         }
-        return order.map { title in Family(file: path, title: all[title]![0].title, kind: all[title]![0].kind!, values: all[title]!) }
+        return order.map { title in
+            var family = Family(file: path, title: all[title]![0].title, kind: all[title]![0].kind!, values: all[title]!)
+            family.labels = labels
+            return family
+        }
     }
 }
 
@@ -210,5 +220,110 @@ struct TweakMaker: Sendable {
             guard changed > 0 else { throw Failure.nothing }
             return Mod(id: "", info: ModInfo(name: "Tweaks: " + tweaks.name), versions: nil, isOn: true, files: 0, madeWith: GameFolder.version(of: store.bundle), tweaks: tweaks)
         }
+    }
+}
+
+extension GameRules {
+    struct Item: Identifiable, Sendable {
+        struct Key: Hashable, Sendable {
+            let file: String
+            let path: [String]
+        }
+        let id: Key
+        let name: String
+        var fields: [GameValue] = []
+    }
+
+    // The HUD delta can suggest an item, but never establishes its identity.
+    func candidates(delta: Double) -> [Item] {
+        guard delta.isFinite, delta != 0 else { return [] }
+        return items.filter { item in
+            item.fields.contains { field in
+                guard let number = field.value.number else { return false }
+                return abs(abs(number) - abs(delta)) < 0.0001
+            }
+        }
+    }
+
+    // Never combine two objects because their display names happen to agree.
+    var items: [Item] {
+        var grouped: [Item.Key: Item] = [:]
+        for family in families {
+            for value in family.values {
+                var path = value.entry.path
+                if ValueName.words(value.entry.name).allSatisfy(ValueName.sayNothing.contains), !path.isEmpty {
+                    path.removeLast()
+                }
+                while let last = path.last, ["stats", "properties", "combat", "attributes"].contains(last.lowercased()) {
+                    path.removeLast()
+                }
+                let key = Item.Key(file: family.file, path: path)
+                let place = path.map(ValueName.title).joined(separator: ", ")
+                let name = family.labels[path] ?? (place.isEmpty ? (family.file as NSString).lastPathComponent : place)
+                grouped[key, default: Item(id: key, name: name)].fields.append(value)
+            }
+        }
+        return grouped.values.sorted { ($0.name, $0.id.file, $0.fields[0].index) < ($1.name, $1.id.file, $1.fields[0].index) }
+    }
+}
+
+extension GameRules.Item {
+    /// Only offer a copy between unambiguous fields of the same semantic kind,
+    /// name and numeric storage. Never carry over the source field identifier.
+    func counterpart(for target: GameValue) -> GameValue? {
+        let matching = fields.filter { other in
+            guard target.kind == other.kind,
+                  ValueName.words(target.title) == ValueName.words(other.title) else { return false }
+            switch (target.value, other.value) {
+            case (.whole, .whole), (.broken, .broken): return true
+            default: return false
+            }
+        }
+        return matching.count == 1 ? matching[0] : nil
+    }
+}
+
+extension GameRules.Item {
+    static func search(_ query: String, in list: [Self]) -> [Self] {
+        let terms = ValueName.words(query)
+        guard !terms.isEmpty else { return Array(list.prefix(31)) }
+        let compact = terms.joined()
+        let number = Double(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        func rank(_ item: Self) -> Int? {
+            if let number {
+                return item.fields.contains { $0.value.number == number } ? 100 : nil
+            }
+            let name = ValueName.words(item.name).joined()
+            if name == compact { return 1000 }
+            if name.contains(compact) { return 800 }
+            if name.count >= 3 && compact.contains(name) { return 600 + min(100, name.count) }
+            let keys = item.fields.map { ValueName.words($0.title).joined() }
+            if keys.contains(compact) || (["knockback", "kickback", "pushback"].contains(compact) &&
+                keys.contains(where: { ["knockback", "kickback", "pushback"].contains($0) })) { return 500 }
+            let haystack = name + " " + item.id.file.lowercased() + " " + keys.joined(separator: " ")
+            if terms.allSatisfy({ haystack.contains($0) }) { return 400 }
+            let hits = terms.filter { $0.count >= 3 && name.contains($0) }.count
+            return hits == 0 ? nil : hits
+        }
+        return list.enumerated().compactMap { index, item in rank(item).map { (-$0, index) } }
+            .sorted { $0 < $1 }.prefix(31).map { list[$0.1] }
+    }
+}
+
+enum ItemProperty {
+    static func help(_ label: String) -> String? {
+        let key = label.lowercased().filter(\.isLetter)
+        func has(_ parts: String...) -> Bool { parts.contains { key.contains($0) } }
+        if has("knockback", "kickback", "pushback") { return "How hard a hit pushes the target away. Resistant targets may move less." }
+        if has("recoil") { return "How far firing pushes the user or weapon back." }
+        if has("usetime", "cooldown", "interval", "useanimation", "delay") { return "Time per use or animation. Smaller values usually allow faster attacks." }
+        if has("shootspeed", "projectilespeed", "velocity") { return "How fast the projectile travels, independent of how often you fire." }
+        if has("crit") { return "Critical hit chance affects how often a hit deals bonus damage." }
+        if has("damage", "dmg") { return "Hit strength. Armor, ammunition and bonuses can change the damage you see." }
+        if has("hitbox") { return "Collision bounds. Larger values can let hits connect from farther away." }
+        if has("size", "scale", "width", "height") { return "Object dimensions. Scaling a picture may leave the collision area unchanged." }
+        if has("speed", "firerate", "rateoffire") { return "Higher attack speed usually means more attacks per second. Movement speed affects travel instead." }
+        if has("range", "reach") { return "How far the attack can reach." }
+        return nil
     }
 }

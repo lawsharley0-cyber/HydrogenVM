@@ -28,6 +28,8 @@ struct Exhibit: Identifiable, Hashable, Sendable {
     var seconds: Double?
     /// Letters and digits: whoever mixes pictures up leaves them, or nothing can be read any more.
     var isWriting = false
+    /// A small premultiplied RGBA thumbnail, only while making a focused remix.
+    var preview: [UInt8]? = nil
 
     var best: Place { places[0] }
     var id: String { "\(kind.rawValue)/\(best.path)" + (best.part.map { "|" + $0 } ?? "") + (best.figure.map { "#\($0.name)/\($0.x)/\($0.y)" } ?? "") }
@@ -97,13 +99,13 @@ struct GameMuseum: Sendable {
     static let mostListed = 256 << 20, mostFigures = 100_000
 
     /// Texts and programs, in which nobody has to look for pictures.
-    private static let otherKinds: Set<String> = ["plist", "json", "xml", "atlas", "txt", "strings", "nib", "html", "css", "js", "fnt", "ttf", "otf", "mp4", "m4v", "mov", "dex", "so", "dylib"]
+    private static let otherKinds: Set<String> = ["plist", "json", "xml", "atlas", "txt", "strings", "nib", "html", "css", "js", "fnt", "ttf", "otf", "mp4", "m4v", "mov", "dex", "so", "dylib", "arsc", "prof", "profm", "class", "kotlin_module"]
 
     /// A picture that figures may lie on. `path`: also that of a file in an archive, as if the archive were a folder.
     private typealias Sheet = (place: Exhibit.Place, path: String)
 
     /// `finder` looks into the files that are something else, or nothing that its name would tell.
-    static func look(in bundle: URL, with finder: Finder = .none) -> GameMuseum {
+    static func look(in bundle: URL, with finder: Finder = .none, deep: Bool = false) -> GameMuseum {
         var museum = GameMuseum()
         var files: [(path: String, bytes: Int)] = [], lists: [(path: String, bytes: Int)] = [], others: [String] = [], letters: Set<String> = []
         FolderWalk.files(below: bundle, skipping: { ["_CodeSignature", "SC_Info", "META-INF"].contains($0) || ($0 as NSString).lastPathComponent.hasPrefix("._") }) { path, attributes in
@@ -111,7 +113,7 @@ struct GameMuseum: Sendable {
             if pictureKinds.contains(kind) || soundKinds.contains(kind) { files.append((path, bytes)) }
             else if SpriteSheet.kinds.contains(kind), bytes < 4 << 20 { lists.append((path, bytes)) }
             else if kind == "fnt" { letters.insert(stem(path)) }
-            else if bytes >= 64, !otherKinds.contains(kind) { others.append(path) }
+            else if bytes >= 64, !otherKinds.contains(kind) || (deep && ["mp4","m4v","mov","nib","strings","html","js","css","xml","json","plist","txt"].contains(kind)) { others.append(path) }
         }
         var pictures = Groups(), figures = Groups(), sounds = Groups(), songs = Groups()
         var sheets: [String: Sheet] = [:]   // each picture by its path in lower case
@@ -145,7 +147,26 @@ struct GameMuseum: Sendable {
             let isOther = kind == "dat" && autoreleasepool { text(list.path).map { SpriteSheet.read($0, kind: kind).isEmpty } ?? true }
             if isOther { others.append(list.path) } else { texts.append((list.path, kind, list.path, "", list.bytes)) }
         }
-        let inside = finder.look(bundle, others.sorted())
+        if deep {
+            // Lists can themselves be binary containers with misleading extensions.
+            others += lists.map(\.path)
+        }
+        let inside = finder.look(bundle, Set(others).sorted())
+        // Some engines rename loose textures and audio. Only inspect headers the archive
+        // reader did not identify, and never mistake a whole gzip container for an image.
+        let handled = Set(inside.finds.map(\.file))
+        for path in Set(others).sorted() where !handled.contains(path) {
+            let file = bundle.appendingPathComponent(path)
+            let header = start(of: file)
+            guard let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }
+            if let size = PictureHead.read(header), let w = size.width, let h = size.height, min(w,h) >= 8 {
+                let place = Exhibit.Place(path: path, bytes: bytes)
+                pictures.add(place, .file(path), width: w, height: h, isWriting: isWriting(path))
+                sheets[path.lowercased()] = (place, path)
+            } else if let kind = SoundHead.kind(header), let seconds = SoundHead.seconds(header, bytes: bytes, kind: kind) {
+                add(Exhibit.Place(path: path, bytes: bytes, type: kind), name: .file(path), seconds: seconds)
+            }
+        }
         museum.unread = inside.unread
         // Without a name of their own they are counted: "Level data 1", "Level data 2".
         var nameless: [String: Int] = [:], counted: [String: Int] = [:]
@@ -418,5 +439,26 @@ enum SoundHead {
             at += 1
         }
         return nil
+    }
+}
+
+extension GameMuseum {
+    /// Limit a preview to one numbered sequence in one physical atlas.
+    func animation(containing selected: Exhibit) -> [Exhibit] {
+        func sequence(_ frame: Exhibit) -> (String, Int)? {
+            guard let name = frame.best.figure?.name else { return nil }
+            let stem = (name as NSString).deletingPathExtension
+            let digits = stem.reversed().prefix { $0.isNumber }
+            guard let index = Int(String(digits.reversed())) else { return nil }
+            return (String(stem.dropLast(digits.count)), index)
+        }
+        guard let (key, _) = sequence(selected) else { return [] }
+        let sheet = selected.best.sheet
+        let matches: [(Int, Exhibit)] = all(.figure).compactMap { item in
+            guard item.best.sheet == sheet, let (group, number) = sequence(item), group == key else { return nil }
+            return (number, item)
+        }
+        guard matches.count > 1, matches.count <= 240, Set(matches.map { $0.0 }).count == matches.count else { return [] }
+        return matches.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 }

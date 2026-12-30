@@ -188,3 +188,12 @@ struct PlayerSaves: Sendable {
         }
     }
 }
+
+extension PlayerSaves {
+    func branch(_ name: String, at checkpoint: SaveBackup) throws -> PlayerSave {
+        try make(name) { new in
+            try SaveSnapshotStore.createEmpty(new.home, withDataOf: first.home)
+            try checkpoint.restore(to: new, keepingCurrent: false)
+        }
+    }
+}

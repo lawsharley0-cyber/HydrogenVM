@@ -299,9 +299,11 @@ uint32_t e_createContext(Ctx& x, uint32_t, uint32_t config, uint32_t share, Gues
     if (attribs)
         for (uint32_t a = attribs; x.mem.read<uint32_t>(a) != EGL_NONE; a += 8)
             if (x.mem.read<uint32_t>(a) == 0x3098 /*CONTEXT_CLIENT_VERSION*/) version = int(x.mem.read<uint32_t>(a + 4));
-    // ES 3 needs entry points HydrogenVM does not have (glGetStringi, ...). A device without
-    // ES 3 refuses the version, and engines then retry with 2 (Unity 2017: Pixel Gun 3D).
-    if (version >= 3) return fail(EGL_BAD_MATCH);
+    // ES 3 is offered only when HostGL is active and the guest explicitly links/dlopens libGLESv3.so.
+    // Otherwise refuse with EGL_BAD_MATCH so engines without explicit ES 3 (Unity 2017) fall back to ES 2.
+    auto& lib = x.proc.service<Library>();
+    const bool allowEs3 = HostGL::enabled(x.proc) && (lib.gles3Loaded || lib.needs("libGLESv3.so"));
+    if (version >= 3 && !allowEs3) return fail(EGL_BAD_MATCH);
     uint32_t shareGroup = 0;
     if (share) {
         auto it = e.contexts.find(share);
@@ -311,7 +313,7 @@ uint32_t e_createContext(Ctx& x, uint32_t, uint32_t config, uint32_t share, Gues
     EglContext c;
     c.config = config;
     c.version = version;
-    createContext(x.proc, c.g, version == 2 ? 2 : 1, shareGroup);
+    createContext(x.proc, c.g, version >= 3 ? 3 : (version == 2 ? 2 : 1), shareGroup);
     const uint32_t h = c.g.context;
     e.contexts[h] = c;
     return ok(h);
