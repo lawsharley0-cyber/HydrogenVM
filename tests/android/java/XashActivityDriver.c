@@ -3,6 +3,9 @@
 #include "../hvm_android.h"
 #define SAY(text) write(1, text, sizeof(text) - 1)
 extern char* getenv(const char*);
+extern void glTexEnvi(unsigned, unsigned, int);
+extern void glGetIntegerv(unsigned, int*);
+extern unsigned glGetError(void);
 extern void glViewport(int, int, int, int);
 extern void glEnable(unsigned);
 extern void glEnableClientState(unsigned);
@@ -44,6 +47,23 @@ static int texturedSurface(void) {
     unsigned char left[4] = {0}, right[4] = {0};
     glReadPixels(3,3,1,1,0x1908,0x1401,left);
     glReadPixels(12,3,1,1,0x1908,0x1401,right);
+    // FWGS R_SetLightmap with overbright enabled.
+    glTexEnvi(0x2300, 0x2200, 0x8570); // COMBINE
+    glTexEnvi(0x2300, 0x8571, 0x2100); // MODULATE
+    glTexEnvi(0x2300, 0x8580, 0x8578); // PREVIOUS
+    glTexEnvi(0x2300, 0x8581, 0x1702); // TEXTURE
+    glTexEnvi(0x2300, 0x8573, 2);      // RGB_SCALE
+    glDrawArrays(5, 0, 4);
+    unsigned char bright[4] = {0};
+    glReadPixels(3,3,1,1,0x1908,0x1401,bright);
+    if (bright[0] < 234 || bright[0] > 246 || bright[1] > 45) { SAY("FAIL overbright light map\n"); return 0; }
+    // A probe beyond the ES1 limit must not move the underlying ES2 binding.
+    int units = 0, active = 0;
+    glGetIntegerv(0x84e2, &units);
+    glGetError();
+    glActiveTexture(0x84c0 + units);
+    glGetIntegerv(0x84e0, &active);
+    if (active != 0x84c1 || glGetError() != 0x500) { SAY("FAIL texture unit probe\n"); return 0; }
     return left[0] >= 116 && left[0] <= 124 && left[1] < 25 &&
            right[1] >= 106 && right[1] <= 114 && right[0] < 15;
 }

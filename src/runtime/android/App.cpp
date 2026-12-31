@@ -133,6 +133,40 @@ std::string xashRoot(Process& p) {
     p.log(LogLevel::Warning, "Xash3D: no valve/liblist.gam or valve/gameinfo.txt found. Add Half-Life data in Files & Saves under Documents/xash/valve.");
     return primary;
 }
+// The iOS Files app exposes the package home as well as Documents. Android
+// launchers expect the parent of hl2, even when the copied folder has a wrapper.
+std::string sourceRoot(Process& p) {
+    const auto& home = p.homePath();
+    const auto docs = home + "/Documents", card = externalRoot(p);
+    const auto appFiles = card + "/Android/data/com.valvesoftware.source/files";
+    std::error_code ec;
+    auto valid = [&](const std::string& root) {
+        std::error_code markerError;
+        const auto marker = p.hostPath(p.guestPath(root) + "/hl2/gameinfo.txt");
+        return fs::is_regular_file(marker, markerError) && fs::file_size(marker, markerError) > 0 && !markerError;
+    };
+    for (const auto& root : {docs + "/srceng", docs, home + "/srceng", home,
+                             card + "/srceng", card, appFiles + "/srceng", appFiles})
+        if (valid(root)) return root;
+
+    // Only look below Documents, never in backups or other players' homes.
+    // Accept a single unambiguous installation and cap the work at startup.
+    std::string found;
+    size_t budget = 128;
+    for (fs::directory_iterator it(p.fenced(docs), ec), end; !ec && it != end && budget; it.increment(ec), --budget) {
+        if (!fs::is_directory(it->symlink_status(ec))) continue;
+        const auto child = docs + "/" + it->path().filename().string();
+        for (const auto& root : {child, child + "/srceng"}) {
+            if (!valid(root)) continue;
+            if (!found.empty()) {
+                p.log(LogLevel::Warning, "Source: multiple installations. Put the intended hl2 and platform folders in Documents/srceng.");
+                return {};
+            }
+            found = root;
+        }
+    }
+    return found;
+}
 void linkExternalData(Process& p, const std::string& external) {
     std::ifstream in(p.config().bundlePath + "/AndroidManifest.xml", std::ios::binary);
     const std::vector<uint8_t> m((std::istreambuf_iterator<char>(in)), {});
@@ -174,18 +208,17 @@ std::map<std::string, std::string> prepareSDLLaunch(Process& p, const std::strin
         env["LD_LIBRARY_PATH"] = native;
         env["APP_DATA_PATH"] = p.guestPath(p.homePath());
         std::error_code ec;
-        const auto source = documents + "/srceng";
-        auto game = documents;
-        bool found = false;
-        for (const auto& path : {source, documents, externalRoot(p) + "/srceng", externalRoot(p)}) {
-            if (fs::is_regular_file(p.fenced(path + "/hl2/gameinfo.txt"), ec)) {
-                game = path;
-                found = true;
-                break;
-            }
+        const auto extras = assetsDir(p) + "/extras_dir.vpk";
+        if (fs::is_regular_file(p.fenced(extras), ec)) env["EXTRAS_VPK_PATH"] = p.guestPath(extras);
+        auto game = sourceRoot(p);
+        if (!game.empty()) {
+            p.log(LogLevel::Info, "Source: found " + game.substr(p.homePath().size()) + "/hl2/gameinfo.txt");
+            if (!fs::is_directory(p.fenced(game + "/platform"), ec))
+                p.log(LogLevel::Warning, "Source: put the platform folder beside hl2 for engine resources.");
+        } else {
+            p.log(LogLevel::Warning, "Source: missing hl2/gameinfo.txt. Put hl2 and platform together inside Documents or beside Documents.");
+            game = documents;
         }
-        if (found) p.log(LogLevel::Info, "Source: found " + game.substr(p.homePath().size()) + "/hl2/gameinfo.txt");
-        else p.log(LogLevel::Warning, "Source: missing hl2/gameinfo.txt. Add the extracted game in Files & Saves under Documents/srceng.");
         env["GAME_PATH"] = p.guestPath(game);
         env["VALVE_GAME_PATH"] = p.guestPath(game);
     }
@@ -1161,6 +1194,15 @@ struct SdlDriver final : Driver {
         for (const auto& [name, value] : prepareSDLLaunch(x.proc, mainLib, mainFn, x.proc.service<Library>().libDir))
             x.proc.setenv(name, value);
         const uint32_t entry = x.proc.registerHostFunction("__hvm_sdl_main", [this, mainLib, mainFn](Ctx& tx) {
+            // LauncherMainAndroid rebuilds argv from ValveActivity2.setArgs,
+            // ignoring SDL's argv. Reduce texture residency on 32-bit guests.
+            if (mainFn == "LauncherMainAndroid" &&
+                tx.proc.service<Library>().find("Java_com_valvesoftware_ValveActivity2_setArgs")) {
+                const std::string cls = "com/valvesoftware/ValveActivity2";
+                const auto options = j.newString("-game hl2 -novid +mat_picmip 2 +mat_antialias 0 +mat_hdr_level 0");
+                if (j.callNative(tx, cls, "setArgs", j.classFor(cls), {options}))
+                    tx.proc.log(LogLevel::Info, "Source: requested reduced texture detail, HDR and MSAA off");
+            }
             const jobject args = j.newArray('L', 0);
             if (JObject* o = j.get(args)) o->permanent = true;
             j.callNative(tx, "org/libsdl/app/SDLActivity", "nativeRunMain", actCls,
@@ -1331,6 +1373,19 @@ struct NativeActivityDriver final : Driver {
         for (const std::string& folder : {internal, external, obb}) x.proc.makeFolder(folder);
         linkExternalData(x.proc, externalRoot(x.proc));
 
+        // ANativeActivity.clazz holds the activity instance. Preserve its
+        // identity but expose the manifest class to GetObjectClass and JNI.
+        {
+            std::string cls = x.proc.infoPlist() ? x.proc.infoPlist()->getString("HydrogenVMAndroidLauncherActivity") : "";
+            if (cls.empty()) cls = "android.app.NativeActivity";
+            if (cls.front() == '.') cls = pkg + cls;
+            else if (cls.find_first_of("./") == std::string::npos) cls = pkg + "." + cls;
+            std::replace(cls.begin(), cls.end(), '.', '/');
+            std::lock_guard lock(j.mu);
+            if (auto* activity = j.get(jobject(j.staticFields["hvm.activity"]))) activity->cls = cls;
+            if (cls != "android/app/NativeActivity" && cls != "android/app/Activity" && cls != "java/lang/Object")
+                j.superclasses.try_emplace(cls, "android/app/NativeActivity");
+        }
         callbacksPtr = x.proc.allocStatic(64);
         activityPtr = x.proc.allocStatic(40);
         x.mem.write<uint32_t>(activityPtr + 0, callbacksPtr);

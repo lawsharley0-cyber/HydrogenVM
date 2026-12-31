@@ -656,6 +656,7 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #define hg_glClear hg_glClearGenerated
 #define hg_glDrawArrays hg_glDrawArraysGenerated
 #define hg_glDrawElements hg_glDrawElementsGenerated
+#define hg_glDrawRangeElementsBaseVertex hg_glDrawRangeElementsBaseVertexGenerated
 #define hg_glLineWidth hg_glLineWidthGenerated
 #define hg_glCopyTexImage2D hg_glCopyTexImage2DGenerated
 #define hg_glCopyTexSubImage2D hg_glCopyTexSubImage2DGenerated
@@ -700,6 +701,7 @@ static uint32_t toGuest(Ctx& x, const void* p) {
 #undef hg_glClear
 #undef hg_glDrawArrays
 #undef hg_glDrawElements
+#undef hg_glDrawRangeElementsBaseVertex
 #undef hg_glLineWidth
 #undef hg_glCopyTexImage2D
 #undef hg_glCopyTexSubImage2D
@@ -713,6 +715,18 @@ void hg_glBindTexture(Ctx& x, uint32_t target, uint32_t texture) {
 }
 // Corruption Mode (gl/Glitch.hpp) has to know what the game's buffers and pictures are.
 void hg_glActiveTexture(Ctx& x, uint32_t unit) {
+    // Some native drivers accept combined shader image units beyond their
+    // ES1 fixed-function limit. Keep the guest and driver on the same unit.
+    constexpr uint32_t texture0 = 0x84C0;
+    if (unit - texture0 >= 2 && x.proc.isAndroid()) {
+        if (auto* hc = hgCurrent(x); hc && hc->api == 1) {
+            const auto limit = hgGetInt(hc, 0x84E2 /*MAX_TEXTURE_UNITS*/);
+            if (limit > 0 && unit - texture0 >= uint32_t(limit)) {
+                if (!hc->guestError) hc->guestError = 0x0500;
+                return;
+            }
+        }
+    }
     if (HostContext* hc = glitched(x)) x.proc.glitcher().activeTexture(hc, unit);
     hg_glActiveTextureGenerated(x, unit);
 }
@@ -1013,6 +1027,69 @@ void hg_glDrawArrays(Ctx& x, uint32_t mode, int32_t first, int32_t count) {
     if (HostContext* hc = glitched(x); hc && first >= 0 && count > 0) x.proc.glitcher().draws(hc, {first, count, 0, nullptr}, draw);
     else draw();
 }
+// Source's desktop GL shim uses this entry point even for an unshifted
+// index buffer. The range is a hint, so ordinary ES draws are exact at base 0.
+void hg_glDrawRangeElementsBaseVertex(Ctx& x, uint32_t mode, uint32_t first, uint32_t last,
+                                      int32_t count, uint32_t type, GuestPtr indices, int32_t base) {
+    auto* hc = hgCurrent(x);
+    if (!hc || hc->fn.glDrawRangeElementsBaseVertex || !x.proc.isAndroid())
+        return hg_glDrawRangeElementsBaseVertexGenerated(x, mode, first, last, count, type, indices, base);
+    if (!base)
+        return hg_glDrawElementsGenerated(x, mode, count, type, indices);
+    // Shift the offsets of all enabled per-vertex VBOs, leaving the index
+    // buffer untouched. Validate the entire layout before changing any state.
+    auto& gl = hc->fn;
+    struct Attribute {
+        uint32_t slot;
+        int32_t buffer, size, type, normalized, stride;
+        void* ptr = nullptr;
+        uintptr_t shifted = 0;
+    };
+    std::vector<Attribute> attrs;
+    const auto fallback = [&] { hgMissing(x, hc, "glDrawRangeElementsBaseVertex (unsupported layout)"); };
+    if (!gl.glGetVertexAttribiv || !gl.glGetVertexAttribPointerv || !gl.glVertexAttribPointer ||
+        !gl.glBindBuffer || !gl.glDrawElements) return fallback();
+    const int limit = hgGetInt(hc, 0x8869);
+    if (limit <= 0 || limit > 64) return fallback();
+    for (int i = 0; i < limit; ++i) {
+        auto get = [&](uint32_t key) { int32_t v = 0; gl.glGetVertexAttribiv(i, key, &v); return v; };
+        if (!get(0x8622)) continue;
+        if (hc->api >= 3 && get(0x88FE)) continue; // instanced
+        if (hc->api >= 3 && get(0x88FD)) return fallback(); // integer input
+        Attribute a{uint32_t(i), get(0x889F), get(0x8623), get(0x8625), get(0x886A), get(0x8624)};
+        if (!a.buffer) return fallback();
+        gl.glGetVertexAttribPointerv(i, 0x8645, &a.ptr);
+        int stride = a.stride;
+        if (!stride) {
+            switch (a.type) {
+                case 0x1400: case 0x1401: stride = a.size; break;
+                case 0x1402: case 0x1403: case 0x140B: case 0x8D61: stride = a.size * 2; break;
+                case 0x1406: case 0x140C: stride = a.size * 4; break;
+                default: return fallback();
+            }
+        }
+        const auto offset = reinterpret_cast<uintptr_t>(a.ptr);
+        if (offset > UINT32_MAX) return fallback();
+        const auto shifted = int64_t(offset) + int64_t(base) * stride;
+        if (shifted < 0 || shifted > UINT32_MAX) return fallback();
+        a.shifted = uintptr_t(shifted);
+        attrs.push_back(a);
+    }
+    const auto* elements = hgIndexPtr(x, indices);
+    const auto bound = hgGetInt(hc, kArrayBufferBinding);
+    auto apply = [&](bool shift) {
+        for (const auto& a : attrs) {
+            gl.glBindBuffer(0x8892, a.buffer);
+            gl.glVertexAttribPointer(a.slot, a.size, a.type, uint8_t(a.normalized), a.stride,
+                                     shift ? reinterpret_cast<const void*>(a.shifted) : a.ptr);
+        }
+        gl.glBindBuffer(0x8892, bound);
+    };
+    apply(true);
+    gl.glDrawElements(mode, count, type, elements);
+    apply(false);
+}
+
 void hg_glDrawElements(Ctx& x, uint32_t mode, int32_t count, uint32_t type, GuestPtr indices) {
     if (leavesOut(currentHostContext())) return;
     const auto draw = [&] { hg_glDrawElementsGenerated(x, mode, count, type, indices); };
@@ -1712,6 +1789,48 @@ void hg_glLinkProgram(Ctx& x, uint32_t program) {
     char log[2048] = {};
     int32_t n = 0;
     hc->fn.glGetProgramInfoLog(program, int32_t(sizeof log) - 1, &n, log);
+    // Some Android drivers accept different default precision in the two
+    // stages. Retry only Apple's specific error, preserving the guest shaders
+    // for any other program that shares them.
+    auto& gl = hc->fn;
+    const std::string message(log), marker = "Uniform precision mismatch '";
+    const auto at = message.find(marker);
+    if (x.proc.isAndroid() && at != std::string::npos && gl.glGetAttachedShaders &&
+        gl.glGetShaderSource && gl.glGetShaderiv && gl.glShaderSource && gl.glCompileShader) {
+        const auto begin = at + marker.size(), end = message.find('\'', begin);
+        const auto name = message.substr(begin, end - begin);
+        uint32_t ids[2] = {};
+        int32_t count = 0;
+        gl.glGetAttachedShaders(program, 2, &count, ids);
+        std::string original[2], fixed[2];
+        bool retry = count == 2 && end != std::string::npos;
+        for (int i = 0; retry && i < 2; ++i) {
+            int32_t len = 0;
+            gl.glGetShaderiv(ids[i], 0x8B88, &len);
+            if (len <= 1 || len > 1024 * 1024) { retry = false; break; }
+            original[i].resize(len);
+            int32_t written = 0;
+            gl.glGetShaderSource(ids[i], len, &written, original[i].data());
+            original[i].resize(written);
+            fixed[i] = Shader::matchUniformPrecision(original[i], name);
+            retry = fixed[i] != original[i];
+        }
+        if (retry) {
+            auto compile = [&](int i, const std::string& text) {
+                const char* src = text.c_str();
+                gl.glShaderSource(ids[i], 1, &src, nullptr);
+                gl.glCompileShader(ids[i]);
+            };
+            for (int i = 0; i < 2; ++i) compile(i, fixed[i]);
+            gl.glLinkProgram(program);
+            gl.glGetProgramiv(program, 0x8B82, &ok);
+            for (int i = 0; i < 2; ++i) compile(i, original[i]);
+            if (ok) {
+                x.proc.log(LogLevel::Info, "GPU: linked after matching precision for " + name);
+                return;
+            }
+        }
+    }
     x.proc.log(LogLevel::Warning, std::string("GPU: program ") + std::to_string(program) + " failed to link: " + log);
 }
 

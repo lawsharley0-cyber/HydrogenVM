@@ -248,7 +248,7 @@ JValue Jni::invoke(Ctx& x, uint32_t id, jobject self, const std::vector<JValue>&
             proxy = it != o->fields.end() && it->second;
         }
     }
-    if (proxy) return invokeProxy(*this, x, self, m.name, m.sig, args);
+    if (proxy) return invokeProxy(*this, x, self, m.cls, m.name, m.sig, args);
     JValue interpreted = 0;
     if (interpretsDex.load(std::memory_order_relaxed) &&
         Dex::invokeFromJni(*this, x, m, self, args, objCls, nonvirtual, interpreted)) return interpreted;

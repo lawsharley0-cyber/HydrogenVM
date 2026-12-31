@@ -47,6 +47,12 @@ struct Player {
     uint32_t callback = 0, context = 0;
     uint32_t queued = 0, played = 0;      // buffers enqueued and not yet finished; total finished
     uint64_t nextTag = 1;
+    // Android's IBufferQueue retains the pointer. Legacy FWGS enqueues
+    // its next buffer inside the refill callback, then writes its samples.
+    // Keep it only until that same callback returns, under the player lock.
+    std::thread::id refillThread;
+    struct Pending { GuestPtr data; uint32_t bytes; };
+    std::vector<Pending> pending;
     float gain = 1.0f, pan = 0.0f;
     bool muted = false, loop = false;
     std::shared_ptr<Audio::AudioSource> file;
@@ -341,6 +347,7 @@ uint32_t p_setPlayState(Ctx& x, GuestPtr self, uint32_t state) {
     } else if (state == kPlayStopped) {
         mixer.stop(p->voice);
         mixer.takeProcessed(p->voice);
+        p->pending.clear();
         p->queued = 0;   // stopping clears the queue
     }
     mixer.setPaused(p->voice, state != kPlayPlaying);
@@ -435,7 +442,10 @@ uint32_t q_enqueue(Ctx& x, GuestPtr self, GuestPtr data, uint32_t bytes) {
     Player* p = playerOf(x, self);
     if (!p) return kParameterInvalid;
     if (!data || !bytes) return kParameterInvalid;
-    x.proc.mixer().enqueue(p->voice, toStereo16(x, *p, data, bytes), int(p->rate), p->nextTag++);
+    if (p->refillThread == std::this_thread::get_id())
+        p->pending.push_back({data, bytes});
+    else
+        x.proc.mixer().enqueue(p->voice, toStereo16(x, *p, data, bytes), int(p->rate), p->nextTag++);
     ++p->queued;
     return kOk;
 }
@@ -446,6 +456,7 @@ uint32_t q_clear(Ctx& x, GuestPtr self) {
     if (!p) return kParameterInvalid;
     x.proc.mixer().stop(p->voice);
     x.proc.mixer().takeProcessed(p->voice);
+    p->pending.clear();
     p->queued = 0;
     return kOk;
 }
@@ -472,6 +483,7 @@ uint32_t q_registerCallback(Ctx& x, GuestPtr self, GuestPtr cb, GuestPtr ctx) {
 void pumpThread(Ctx& x, uint32_t) {
     if (GuestThread* t = x.proc.currentThreadIfGuest()) t->role.store("OpenSL ES callback thread: refills the game's buffer queues");
     auto& s = S(x);
+    const bool lateFill = x.proc.service<Library>().find("Java_in_celest_xash3d_XashActivity_nativeInit").has_value();
     while (!x.proc.stopping()) {
         std::vector<std::pair<uint32_t, uint32_t>> calls;   // (callback, buffer-queue interface), context below
         std::vector<uint32_t> contexts;
@@ -489,8 +501,28 @@ void pumpThread(Ctx& x, uint32_t) {
                 }
             }
         }
-        for (size_t i = 0; i < calls.size(); ++i) x.proc.callGuest(x.cpu, calls[i].first, {calls[i].second, contexts[i]});
-        restFor(std::chrono::milliseconds(calls.empty() ? 4 : 1));
+        for (size_t i = 0; i < calls.size(); ++i) {
+            const auto queue = calls[i].second;
+            if (!lateFill) {
+                x.proc.callGuest(x.cpu, calls[i].first, {queue, contexts[i]});
+                continue;
+            }
+            {
+                std::lock_guard<std::recursive_mutex> lk(s.mu);
+                Player* p = playerOf(x, queue);
+                if (!p || p->callback != calls[i].first || p->context != contexts[i]) continue;
+                p->refillThread = std::this_thread::get_id();
+            }
+            x.proc.callGuest(x.cpu, calls[i].first, {queue, contexts[i]});
+            std::lock_guard<std::recursive_mutex> lk(s.mu);
+            Player* p = playerOf(x, queue);
+            if (!p || p->refillThread != std::this_thread::get_id()) continue;
+            p->refillThread = {};
+            for (const auto& buf : p->pending)
+                x.proc.mixer().enqueue(p->voice, toStereo16(x, *p, buf.data, buf.bytes), int(p->rate), p->nextTag++);
+            p->pending.clear();
+        }
+        restFor(std::chrono::milliseconds(lateFill || !calls.empty() ? 1 : 4));
     }
 }
 

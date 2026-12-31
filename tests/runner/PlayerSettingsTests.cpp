@@ -762,15 +762,36 @@ void androidLaunchEvents(const Check& check) {
 }
 void sdlLaunchPaths(const Check& check) {
     const Folder home("android-sdl");
-    Game g(androidGame(home));
+    auto config = androidGame(home);
+    config.bundlePath = home.str() + "/Source Engine.app";
+    fs::create_directory(config.bundlePath);
+    fs::copy_file(home.path / "classes.dex", config.bundlePath + "/classes.dex");
+    Game g(config);
     const auto lib = home.str() + "/lib";
     auto env = Android::prepareSDLLaunch(g.p, "libmain.so", "SDL_main", lib);
     check(env["XASH3D_BASEDIR"].empty() && env["VALVE_GAME_PATH"].empty(), "SDL: unrelated games keep their own environment");
     env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
     check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Documents"), "SDL: Source keeps a legacy Documents installation");
+    home.put("Documents/Half-Life 2/srceng/hl2/gameinfo.txt", "test");
+    home.put("Source Engine.app/assets/extras_dir.vpk", "extras");
+    const auto apk = g.p.guestPath(config.bundlePath + "/base.apk");
+    check(g.p.hostPath(apk) == config.bundlePath + "/base.apk" &&
+          g.p.hostPath(apk + "/assets/extras_dir.vpk") == config.bundlePath + "/assets/extras_dir.vpk" &&
+          g.p.hostPath(apk + "/assetsX") == config.bundlePath + "/base.apk/assetsX",
+          "Android: virtual APK asset paths leave the ZIP and unrelated paths alone");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Documents/Half-Life 2/srceng") &&
+          env["EXTRAS_VPK_PATH"] == g.p.guestPath(config.bundlePath + "/assets/extras_dir.vpk"), "Source: nested installation and launcher extras");
+    fs::remove_all(home.path / "Documents/Half-Life 2");
     home.put("Library/Caches/sdcard/srceng/hl2/gameinfo.txt", "test");
     env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
     check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Library/Caches/sdcard/srceng"), "SDL: Source also finds the Android external storage layout");
+    home.put("hl2/gameinfo.txt", "test");
+    home.put("platform/platform_misc_dir.vpk", "test");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestHomePath() &&
+          g.p.hostPath(env["GAME_PATH"] + "/hl2/gameinfo.txt") == home.str() + "/hl2/gameinfo.txt",
+          "Source: iPhone Files layout with hl2 and platform alongside Documents wins over cached data");
     env = Android::prepareSDLLaunch(g.p, "libxash.so", "SDL_main", lib);
     const auto activity = Android::jni(g.p).staticFields["hvm.activity"];
     check(activity != 0 && g.java("com/ea/blast/MainActivity", "getContext", "()Landroid/content/Context;", Android::jobject(activity)) == activity,

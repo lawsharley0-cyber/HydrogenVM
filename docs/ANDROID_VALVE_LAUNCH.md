@@ -32,11 +32,12 @@ The [nillerusr engine](https://github.com/nillerusr/source-engine) and the
 [Android launcher](https://github.com/nillerusr/srceng-android) are separate.
 For builds exporting LauncherMainAndroid, put the installation under
 Documents/srceng, with hl2/gameinfo.txt beneath that and the accompanying
-platform and VPK data intact. The launcher also checks legacy Documents/hl2
-and the virtual SD card's srceng/hl2 and hl2. A versioned OBB installed under
-Android/obb is not a mounted Source installation. This change does not mount
-proprietary archives, install a separate mod APK or provide the launcher's
-additional VPK. Paths were checked with synthetic files only. Record the port
+platform and VPK data intact. Documents/hl2, hl2 beside Documents, the
+virtual SD card and a single wrapper folder under Documents are also supported.
+Keep platform beside hl2. Hydrogen passes through the APK's assets/extras_dir.vpk
+when present. Builds exposing ValveActivity2.setArgs receive lower texture detail
+and disabled HDR and MSAA at launch to reduce memory pressure. A versioned OBB
+under Android/obb still needs to be unpacked by the user for this port. Paths were checked with synthetic files only. Record the port
 version, ABI, first missing asset or method and first frame before declaring
 a specific build compatible.
 
@@ -72,3 +73,19 @@ coat, wall panels, floor, and lighting separately. Restore any temporary
 graphics.cfg changes before comparing. The ARM test checks a mipmapped
 base texture multiplied by a light map with the initial ES 1 current color.
 It does not verify the device's native driver or the proprietary game assets.
+
+## Android 4.0.4 reference behavior
+
+Use the same AOSP tag as the Java boot library, android-4.0.4_r2.1.
+
+- [libagl texture state](https://android.googlesource.com/platform/frameworks/base/+/android-4.0.4_r2.1/opengl/libagl/texture.cpp)
+  keeps texture selection and deletion consistent across units. The ARM check also
+  exercises the two-stage overbright combine from FWGS R_SetLightmap and reads pixels.
+- [OpenSL ES IBufferQueue](https://android.googlesource.com/platform/system/media/+/android-4.0.4_r2.1/wilhelm/src/itf/IBufferQueue.c)
+  stores an address and length. Legacy FWGS writes samples after enqueueing in
+  [its callback](https://github.com/FWGS/xash3d/blob/v0.19.2/engine/platform/android/snd_opensles.c).
+  Hydrogen copies those samples when the callback returns. Listen for gaps on
+  device during movement, gunfire, pause and resume.
+- For HL2, retain the final Source error and the adjacent guest heap and host
+  memory readings. Verify text, touch controls, a loaded map and movement
+  independently. A black first frame or a loaded server library alone is inconclusive.

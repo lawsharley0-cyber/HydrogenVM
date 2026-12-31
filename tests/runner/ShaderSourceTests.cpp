@@ -5,6 +5,11 @@
 
 using namespace Hydrogen::Runtime;
 int main() {
+    if (Shader::matchUniformPrecision("uniform vec4 uColor; uniform vec4 uColor2;", "uColor") !=
+            "uniform mediump vec4 uColor; uniform vec4 uColor2;" ||
+        Shader::matchUniformPrecision("uniform lowp vec4 uColor;", "uColor") != "uniform mediump vec4 uColor;") {
+        std::puts("FAIL: target only the mismatched uniform"); return 1;
+    }
     const std::string extension = "#extension GL_OES_standard_derivatives : enable\n";
     const std::string shader = "precision mediump float;\nuniform vec4 tint;\n" + extension +
         "void main(){ gl_FragColor = tint * fwidth(gl_FragCoord.x); }\n";

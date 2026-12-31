@@ -177,7 +177,7 @@ struct GameFilesView: View {
         } footer: {
             if app.isModded(save) { Text("The files of the game itself are on its normal Files & Saves page.") }
             if app.info.bundleIdentifier == "com.valvesoftware.source" {
-                Text("Half-Life 2 needs your game files. In Documents, choose Add folder… and select srceng with hl2/gameinfo.txt, the VPK files and the platform folder. A loose OBB file won’t load.")
+                Text("Keep hl2 and platform together beside Documents, inside Documents, or inside Documents/srceng. Check that hl2 contains gameinfo.txt and the game archives.")
             } else if ["in.celest.xash3d.hl", "su.xash.engine", "su.xash.engine.test"].contains(app.info.bundleIdentifier) {
                 Text("Half-Life needs your game files. In Documents, choose Add folder… and select your valve folder, including liblist.gam or gameinfo.txt and the game archives. Avoid nesting valve inside valve.")
             }
