@@ -623,6 +623,15 @@ void registerOpenSLES(Process& p) {
         {"SL_IID_PLAYBACKRATE", Itf::Unknown}, {"SL_IID_PITCH", Itf::Unknown}, {"SL_IID_MUTESOLO", Itf::Unknown},
         {"SL_IID_DYNAMICINTERFACEMANAGEMENT", Itf::Unknown}, {"SL_IID_ANDROIDEFFECT", Itf::Unknown},
         {"SL_IID_ANDROIDEFFECTSEND", Itf::Unknown}, {"SL_IID_METADATAEXTRACTION", Itf::Unknown}, {"SL_IID_NULL", Itf::Unknown},
+        // What is left of the standard's list.
+        {"SL_IID_AUDIOIODEVICECAPABILITIES", Itf::Unknown}, {"SL_IID_AUDIODECODERCAPABILITIES", Itf::Unknown},
+        {"SL_IID_AUDIOENCODERCAPABILITIES", Itf::Unknown}, {"SL_IID_AUDIOENCODER", Itf::Unknown}, {"SL_IID_ENGINECAPABILITIES", Itf::Unknown},
+        {"SL_IID_DEVICEVOLUME", Itf::Unknown}, {"SL_IID_LED", Itf::Unknown}, {"SL_IID_VIBRA", Itf::Unknown}, {"SL_IID_THREADSYNC", Itf::Unknown},
+        {"SL_IID_VISUALIZATION", Itf::Unknown}, {"SL_IID_METADATATRAVERSAL", Itf::Unknown}, {"SL_IID_PLAYLIST", Itf::Unknown},
+        {"SL_IID_RATEPITCH", Itf::Unknown}, {"SL_IID_MIDIMESSAGE", Itf::Unknown}, {"SL_IID_MIDIMUTESOLO", Itf::Unknown},
+        {"SL_IID_MIDITEMPO", Itf::Unknown}, {"SL_IID_MIDITIME", Itf::Unknown}, {"SL_IID_DYNAMICSOURCE", Itf::Unknown},
+        {"SL_IID_OUTPUTMIXINFO", Itf::Unknown}, {"SL_IID_3DCOMMIT", Itf::Unknown}, {"SL_IID_3DGROUPING", Itf::Unknown},
+        {"SL_IID_3DLOCATION", Itf::Unknown}, {"SL_IID_3DDOPPLER", Itf::Unknown}, {"SL_IID_3DSOURCE", Itf::Unknown}, {"SL_IID_3DMACROSCOPIC", Itf::Unknown},
     };
     uint32_t serial = 1;
     for (const auto& [name, kind] : ids) {

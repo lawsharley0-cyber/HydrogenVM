@@ -157,6 +157,52 @@ public class Boot extends android.app.Activity {
         try { throw new java.net.UnknownHostException("host"); }
         catch (java.io.IOException e) { kind = "host".equals(e.getMessage()); }
         say(kind);
+
+        java.io.StreamTokenizer words = new java.io.StreamTokenizer(new java.io.StringReader("size 12.5 'a b' # no\nend"));
+        words.commentChar('#');
+        say(words.nextToken() == java.io.StreamTokenizer.TT_WORD && "size".equals(words.sval)
+            && words.nextToken() == java.io.StreamTokenizer.TT_NUMBER && words.nval == 12.5 && words.nextToken() == '\'' && "a b".equals(words.sval)
+            && words.nextToken() == java.io.StreamTokenizer.TT_WORD && words.lineno() == 2 && words.nextToken() == java.io.StreamTokenizer.TT_EOF);
+    }
+
+    static int compared;
+    static class Key {
+        final int x, y;
+        Key(int x, int y) { this.x = x; this.y = y; }
+        @Override public int hashCode() { return x * 31 + y; }
+        @Override public boolean equals(Object o) { compared++; return o instanceof Key && ((Key) o).x == x && ((Key) o).y == y; }
+    }
+
+    /** A map finds a key by its hash, and is as right as it is quick. */
+    static void maps() {
+        java.util.HashMap<Key, Integer> map = new java.util.HashMap<Key, Integer>();
+        for (int i = 0; i < 2000; i++) map.put(new Key(i % 50, i / 50), i);
+        boolean right = map.size() == 2000;
+        for (int i = 0; i < 2000; i += 3) right &= map.remove(new Key(i % 50, i / 50)) == i;
+        for (int i = 0; i < 2000; i++) {
+            Integer found = map.get(new Key(i % 50, i / 50));
+            right &= i % 3 == 0 ? found == null : found == i;
+        }
+        for (int i = 0; i < 2000; i += 3) map.put(new Key(i % 50, i / 50), -i);
+        for (int i = 0; i < 2000; i++) right &= map.get(new Key(i % 50, i / 50)) == (i % 3 == 0 ? -i : i);
+        java.util.Iterator<Key> keys = map.keySet().iterator();
+        while (keys.hasNext()) if (keys.next().x != 7) keys.remove();
+        say(right && map.size() == 40 && map.containsKey(new Key(7, 3)) && !map.containsKey(new Key(8, 3)));
+        say(compared < 2000 * 50);
+
+        java.util.HashMap<Object, String> mixed = new java.util.HashMap<Object, String>();
+        java.util.HashSet<String> names = new java.util.HashSet<String>();
+        for (int i = 0; i < 300; i++) {
+            mixed.put(i, "int");
+            mixed.put((long) i, "long");
+            mixed.put("" + i, "text");
+            names.add("n" + i);
+        }
+        mixed.put(null, "none");
+        right = mixed.size() == 901 && names.size() == 300 && !names.add("n" + 17) && names.contains("n299") && !names.contains("n300");
+        right &= mixed.get(250).equals("int") && mixed.get(250L).equals("long") && mixed.get("250").equals("text") && mixed.get(null).equals("none");
+        names.clear();
+        say(right && !names.contains("n17") && names.add("n17") && names.size() == 1);
     }
 
     static void all() {
@@ -164,10 +210,11 @@ public class Boot extends android.app.Activity {
             locks();
             queue();
             rest();
+            maps();
         } catch (Exception e) {
             say(false);
         }
-        if (!desktop) check(0, count == 20);
+        if (!desktop) check(0, count == 24);
     }
 
     public void onCreate(android.os.Bundle state) { all(); }

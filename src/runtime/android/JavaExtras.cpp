@@ -246,6 +246,27 @@ void registerIntents(Jni& j) {
         if (const auto mine = field(j, self, "hvm.action")) return JValue(mine);
         return old ? old(j, x, self, a) : JValue(0);
     });
+    // As Android writes it for people to read: Intent { act=android.intent.action.VIEW cmp=game.pkg/.Screen (has extras) }
+    j.method(i, "toString", "()Ljava/lang/String;", [](Jni& j, Ctx& x, jobject self, const auto&) {
+        std::string out = "Intent { ", cls;
+        if (const jobject action = jobject(j.invoke(x, j.methodId("android/content/Intent", "getAction", "()Ljava/lang/String;", false), self, {})))
+            out += "act=" + str(j, action) + " ";
+        bool extras = false;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(self)) {
+                cls = o->str;
+                for (const auto& [field, _] : o->fields) extras |= field.starts_with("extra.");
+            }
+        }
+        if (!cls.empty()) {
+            std::replace(cls.begin(), cls.end(), '/', '.');
+            const auto* info = x.proc.infoPlist();
+            const std::string package = info ? info->getString("CFBundleIdentifier", "app") : "app";
+            out += "cmp=" + package + "/" + (cls.starts_with(package + ".") ? cls.substr(package.size()) : cls) + " ";
+        }
+        return JValue(j.newString(out + (extras ? "(has extras) }" : "}")));
+    });
     for (const char* type : {"Ljava/lang/String;", "I", "Z", "J", "F", "D", "B", "S", "C", "Ljava/lang/CharSequence;", "Ljava/io/Serializable;", "Landroid/os/Parcelable;",
                              "Landroid/os/Bundle;", "[Ljava/lang/String;", "[I", "[B", "[F"})
         j.method(i, "putExtra", "(Ljava/lang/String;" + std::string(type) + ")Landroid/content/Intent;", [object = std::strchr("L[", type[0]) != nullptr](Jni& j, Ctx&, jobject self, const auto& a) {

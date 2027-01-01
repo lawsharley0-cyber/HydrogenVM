@@ -250,6 +250,15 @@ public:
         collections.setClassType([this](uint32_t clsRef) -> std::optional<std::u16string> {
             return machine->classMirrorType(clsRef);
         });
+        collections.setHash([this](uint32_t object) -> std::optional<uint32_t> {
+            const auto type = machine->heap().typeOf(object);
+            if (!machine->hasMethod(type, u"equals", u"(Ljava/lang/Object;)Z", false)) return object;   // it equals only itself
+            if (!machine->hasMethod(type, u"hashCode", u"()I", false)) return std::nullopt;
+            const Value self{ValueKind::Reference, object};
+            const auto exec = machine->callInstance(type, u"hashCode", u"()I", {&self, 1}, false);
+            if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
+            return uint32_t(std::get<Value>(exec).bits);
+        });
         collections.setEquals([this](uint32_t lhs, uint32_t rhs) -> bool {
             const auto t = machine->heap().typeOf(lhs);
             if (!machine->hasMethod(t, u"equals", u"(Ljava/lang/Object;)Z", false)) return false;

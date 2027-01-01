@@ -833,7 +833,7 @@ std::optional<Value> CoreCollections::listAlgorithm(Heap& heap, std::u16string_v
     if (name == u"singleton" && sig == u"(Ljava/lang/Object;)Ljava/util/Set;" && args.size() == 1) {
         const uint32_t setId = heap.object(u"Ljava/util/HashSet;");
         std::lock_guard lock(mutex_);
-        sets_[setId] = {reference(args[0])};
+        sets_.insert_or_assign(setId, Hashed<uint32_t>{reference(args[0])});
         return ref(setId);
     }
     if (name == u"singletonList" && sig == u"(Ljava/lang/Object;)Ljava/util/List;" && args.size() == 1) {
@@ -845,7 +845,7 @@ std::optional<Value> CoreCollections::listAlgorithm(Heap& heap, std::u16string_v
     if (name == u"singletonMap" && sig == u"(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map;" && args.size() == 2) {
         const uint32_t mapId = heap.object(u"Ljava/util/HashMap;");
         std::lock_guard lock(mutex_);
-        maps_[mapId] = {{reference(args[0]), reference(args[1])}};
+        maps_.insert_or_assign(mapId, Entries{{reference(args[0]), reference(args[1])}});
         return ref(mapId);
     }
     if ((name == u"unmodifiableList" || name == u"synchronizedList") && sig == u"(Ljava/util/List;)Ljava/util/List;" && args.size() == 1) {

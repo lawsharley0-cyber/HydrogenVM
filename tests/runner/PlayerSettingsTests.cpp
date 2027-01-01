@@ -759,6 +759,15 @@ void androidLaunchEvents(const Check& check) {
     const char* uri = "android/net/Uri";
     auto encoded = g.java(uri, "encode", "(Ljava/lang/String;)Ljava/lang/String;", j.classFor(uri), {j.newString("a+b /é")});
     check(j.string(Android::jobject(encoded)) == "a%2Bb%20%2F%C3%A9", "Android: URI encoding uses escaped UTF-8 bytes");
+    const char* intents = "android/content/Intent";
+    const auto intent = j.newObject(intents);
+    g.java(intents, "<init>", "(Ljava/lang/String;)V", intent, {j.newString("game.PLAY")});
+    g.java(intents, "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", intent, {j.newString("p"), j.newString("other.Screen")});
+    g.java(intents, "putExtra", "(Ljava/lang/String;I)Landroid/content/Intent;", intent, {j.newString("level"), 3});
+    const auto written = j.string(Android::jobject(g.java(intents, "toString", "()Ljava/lang/String;", intent)));
+    check(written.starts_with("Intent { act=game.PLAY cmp=") && written.ends_with("/other.Screen (has extras) }"), "Android: an Intent says what is in it");
+    check(g.java("android/util/Log", "println", "(ILjava/lang/String;Ljava/lang/String;)I", j.classFor("android/util/Log"), {5, j.newString("tag"), j.newString("text")}) == 10,
+          "Android: a log line with its level as a number");
 }
 void sdlLaunchPaths(const Check& check) {
     const Folder home("android-sdl");

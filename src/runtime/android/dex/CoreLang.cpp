@@ -331,6 +331,11 @@ bool CoreLang::sameBoxed(Heap& heap, uint32_t lhs, uint32_t rhs) {
     return v1 && v2 && *v1 == *v2;
 }
 
+std::optional<uint64_t> CoreLang::boxedBits(uint32_t object) {
+    std::lock_guard lock(mutex_);
+    return boxedValueLocked(object);
+}
+
 std::optional<Value> CoreLang::staticField(Heap& heap, std::u16string_view owner,
                                            std::u16string_view name, std::u16string_view sig) {
     if (owner == u"Ljava/lang/Boolean;" && sig == u"Ljava/lang/Boolean;") {

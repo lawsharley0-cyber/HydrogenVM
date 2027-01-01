@@ -28,6 +28,7 @@ public:
     std::u16string plainText(Heap& heap, uint32_t reference);
     void setTextOf(std::function<std::u16string(uint32_t)> textOf) { textOf_ = std::move(textOf); }
     bool sameBoxed(Heap& heap, uint32_t lhs, uint32_t rhs);
+    std::optional<uint64_t> boxedBits(uint32_t object);   // what an Integer, a Boolean ... holds
     std::optional<Value> staticField(Heap& heap, std::u16string_view owner,
                                      std::u16string_view name, std::u16string_view sig);
     void setBuilderText(uint32_t reference, std::u16string text);
