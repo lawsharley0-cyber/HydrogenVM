@@ -41,3 +41,8 @@ Launching a game stays the default.
 - Compiled with everything they refer to, the widgets bring all of Android along: the web browser, the process that starts apps, debugging.
   So there has to be a border. From source: `android.view`, `android.widget`, `android.view.animation`, `android.text` and the few
   `com.android.internal` classes they use. HydrogenVM's own on the other side: `android.app`, `android.os`, `android.content`, windows and input.
+- All of `core/java`, `graphics/java` and what it refers to then compiles: 3,331 classes, no errors. It took plain Java interfaces
+  made from the `.aidl` files, `com.android.internal.R` with every resource (aapt2 with `--custom-package` and without
+  `--private-symbols`), and empty stand-ins for phone numbers, certificates, the web view and the old XML readers.
+- The part to ship (`view`, `widget`, `text`, `animation` and their internal helpers) is 925 classes, 1.4 MB as DEX and 0.6 MB compressed.
+  Next: run it, with HydrogenVM's own windows, input and resources below it. Nothing of it has run yet.
