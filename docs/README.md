@@ -19,6 +19,7 @@ old plans and handoffs are in [archive/](archive/README.md).
 |---|---|
 | Know the rules and the test commands | [AGENTS.md](../AGENTS.md) |
 | **What is open now**, for whoever takes over (Astra) | [HANDOFF_ASTRA.md](HANDOFF_ASTRA.md) |
+| What to improve in the Android engine, from Android's own source | [ANDROID_ENGINE_PLAN.md](ANDROID_ENGINE_PLAN.md) |
 | Why the home screen pages, status bar and improvement packs are as they are (done) | [HANDOFF_HOME_SCREEN_AND_PACKS.md](HANDOFF_HOME_SCREEN_AND_PACKS.md) |
 | Pick work | [EXPANSION_PLAN.md](EXPANSION_PLAN.md), the current plan; [PLAN.md](PLAN.md) has the working rules for several agents |
 | Get a change merged | [MERGING.md](MERGING.md) |
