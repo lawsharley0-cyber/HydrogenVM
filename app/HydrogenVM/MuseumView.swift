@@ -39,10 +39,11 @@ struct MuseumView: View {
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Button("Captured textures", systemImage: "photo.stack") { player.stop(); captured = true }
-                Button("Sounds", systemImage: "waveform") { player.stop(); soundsCaptured = true }
+                    .accessibilityIdentifier("museum-captured")
+                Button("Captured sounds", systemImage: "waveform") { player.stop(); soundsCaptured = true }
             }
                 .buttonStyle(GlossButtonStyle(kind: .blue, height: 40))
-                .padding(.horizontal, 16).padding(.vertical, 6).accessibilityIdentifier("museum-captured")
+                .padding(.horizontal, 16).padding(.vertical, 6)
         }
         .sheet(isPresented: $showingModels) { ModelShelf(bundle: app.bundleDir) }
         .sheet(isPresented: $soundsCaptured) { ClipLibrary(game: app.info.bundleIdentifier) }

@@ -327,7 +327,12 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
     std::optional<JavaException> pending;
     std::optional<Value> result;
     uint32_t pc = 0;
-    while (budget.remaining != 0) {
+    for (;;) {
+        if (budget.remaining == 0) {
+            if (!budget.endless || !linkage) throw FormatError("Dalvik instruction limit exceeded");
+            linkage->newRound();
+            budget.remaining = Budget::kRound;
+        }
         --budget.remaining;
         const auto first = unit(code, pc);
         const unsigned op = first & 255, a8 = first >> 8, a4 = a8 & 15, b4 = a8 >> 4;
@@ -571,7 +576,6 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
         }
         pc = next;
     }
-    throw FormatError("Dalvik instruction limit exceeded");
 }
 
 Execution execute(Heap& heap, const File& file, const EncodedMethod& method,

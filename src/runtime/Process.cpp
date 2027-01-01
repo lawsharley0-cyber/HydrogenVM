@@ -9,6 +9,7 @@
 #include "libc/Unwind.hpp"
 #include "runtime/objc/ObjC.hpp"
 #include "runtime/gl/HostGL.hpp"
+#include "runtime/gl/Glitch.hpp"
 #include "runtime/gl/PictureCatcher.hpp"
 #include "runtime/gl/ScreenEffect.hpp"
 #include <cerrno>
@@ -165,6 +166,7 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     pictures_ = std::make_unique<PictureCatcher>(*this);
     effects_ = std::make_unique<ScreenEffects>(*this);
     corruptor_ = std::make_unique<Corruptor>(cfg_.corruption);
+    glitcher_ = std::make_unique<Glitcher>(*this);
     mixer_->setCorruptor(corruptor_.get());
     if (const char* enabled = std::getenv("HVM_THREAD_LIVENESS"); enabled && std::strcmp(enabled, "1") == 0)
         cfg_.threadLiveness = true;

@@ -18,7 +18,8 @@ old plans and handoffs are in [archive/](archive/README.md).
 | You want to | Read |
 |---|---|
 | Know the rules and the test commands | [AGENTS.md](../AGENTS.md) |
-| Take over the newest work (home screen pages, status bar, improvement packs) | [HANDOFF_HOME_SCREEN_AND_PACKS.md](HANDOFF_HOME_SCREEN_AND_PACKS.md) |
+| **What is open now**, for whoever takes over (Astra) | [HANDOFF_ASTRA.md](HANDOFF_ASTRA.md) |
+| Why the home screen pages, status bar and improvement packs are as they are (done) | [HANDOFF_HOME_SCREEN_AND_PACKS.md](HANDOFF_HOME_SCREEN_AND_PACKS.md) |
 | Pick work | [EXPANSION_PLAN.md](EXPANSION_PLAN.md), the current plan; [PLAN.md](PLAN.md) has the working rules for several agents |
 | Get a change merged | [MERGING.md](MERGING.md) |
 | Understand the engine | [ARCHITECTURE.md](ARCHITECTURE.md), then [dev-system/ARCHITECTURE_MAP.md](dev-system/ARCHITECTURE_MAP.md) for who owns which files |

@@ -1,5 +1,6 @@
-import SwiftUI
+import AudioToolbox
 import AVFoundation
+import SwiftUI
 
 enum DeskApp: String, Identifiable, CaseIterable, Sendable {
     case phone, messages, contacts, calendar, photos, camera, weather, clock, calculator, notes, browser, music, settings
@@ -8,106 +9,95 @@ enum DeskApp: String, Identifiable, CaseIterable, Sendable {
         if self == .photos && era.isHolo { return "Gallery" }
         return rawValue.capitalized
     }
-    var art: (String, Color) {
-        switch self {
-        case .phone: ("phone.fill", .green)
-        case .messages: ("message.fill", Color(red: 0.28, green: 0.82, blue: 0.14))
-        case .contacts: ("person.crop.rectangle.fill", .orange)
-        case .calendar: ("calendar", .red)
-        case .photos: ("camera.macro", .yellow)
-        case .camera: ("camera.fill", .gray)
-        case .weather: ("cloud.sun.fill", .blue)
-        case .clock: ("clock.fill", .black)
-        case .calculator: ("plus.forwardslash.minus", .orange)
-        case .notes: ("note.text", .yellow)
-        case .browser: ("globe.americas.fill", .cyan)
-        case .music: ("music.note", .orange)
-        case .settings: ("gearshape.fill", .gray)
-        }
-    }
 }
 
 extension DeviceEra {
     var accent: Color { isHolo ? Holo.blue : Color(red: 0.19, green: 0.35, blue: 0.57) }
-    var bar: LinearGradient {
-        LinearGradient(colors: isHolo ? [Color(white: 0.2), Color(white: 0.14)] :
-            [Color(white: 0.78), Color(red: 0.48, green: 0.58, blue: 0.71), accent], startPoint: .top, endPoint: .bottom)
-    }
     var radius: CGFloat { isHolo ? 1 : 10 }
     var motion: Animation { isHolo ? .easeOut(duration: 0.19) : .spring(duration: 0.36, bounce: 0.1) }
-    var applicationTransition: AnyTransition { isHolo ? .move(edge: .trailing).combined(with: .opacity) : .scale(scale: 0.45).combined(with: .opacity) }
+    var applicationTransition: AnyTransition { isHolo ? .scale(scale: 0.9).combined(with: .opacity) : .scale(scale: 0.25).combined(with: .opacity) }
     var type: Font { isHolo ? Holo.body : .old(16, .bold) }
 }
 
+/// Android 4's own sounds, from its open source (see AndroidArt). They are short system sounds: the silent switch quiets
+/// them, and they leave a game's music and the player's alone. The iPhone look has none: Apple's are not free to use.
+@MainActor
+enum AndroidSound: String, CaseIterable {
+    case tick, lock, unlock, delete, space
+    case letter = "key"
+    case enter = "return"
+    static let key = "device.holo.sounds"
+    private static var loaded: [AndroidSound: SystemSoundID] = [:]
+    static func file(_ sound: AndroidSound) -> URL? { Bundle.main.url(forResource: "android-" + sound.rawValue, withExtension: "wav") }
+
+    func play(in era: DeviceEra) {
+        guard era.isHolo, UserDefaults.standard.object(forKey: Self.key) as? Bool ?? true else { return }
+        if Self.loaded[self] == nil, let file = Self.file(self) {
+            var id: SystemSoundID = 0
+            if AudioServicesCreateSystemSoundID(file as CFURL, &id) == noErr { Self.loaded[self] = id }
+        }
+        if let id = Self.loaded[self] { AudioServicesPlaySystemSound(id) }
+    }
+}
+
+/// What the phone around the games shows now.
 @MainActor @Observable
 final class DeviceDesk {
+    /// Android's places on Home. iOS has its recent games under the dock.
+    enum Panel { case home, drawer, recents, search }
+
     var era = DeviceEra.classic
     let choices = ThemeChoices()
+    let tones = TonePlayer()
     var current: DeskApp?
-    var launcher = false
+    var panel = Panel.home
+    var page = 0
     var shade = false
-    var locked = false
+    var locked = false { didSet { if locked != oldValue { (locked ? AndroidSound.lock : .unlock).play(in: era) } } }
     var recent: [DeskApp] = []
     var notices: [String] = []
     var toast: String?
+    /// The library shows its Home screen, not one of its pages.
+    var onHome = true
+    /// Goes up when the Home key is pressed.
+    var wentHome = 0
+    /// The library, whatever tab is open.
+    @ObservationIgnored var toLibrary: () -> Void = {}
     @ObservationIgnored private var toastTimer: Task<Void, Never>?
-    func tick() {
-        if era.isHolo && UserDefaults.standard.bool(forKey: "device.holo.haptics") {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
-        }
-        sound(.button)
-    }
+
     var phone = ""
     var math = PocketMath()
     var day = Date()
     var player: AVAudioPlayer?
     var track = ""
-    @ObservationIgnored private var sounds: [DeviceCue: AVAudioPlayer] = [:]
 
+    /// Android's click, and the small knock under the finger for those who switched it on.
+    func tick(_ sound: AndroidSound = .tick) {
+        sound.play(in: era)
+        if era.isHolo && UserDefaults.standard.bool(forKey: "device.holo.haptics") {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        }
+    }
     func select(_ theme: DeviceEra) {
         choices.load(theme)
         guard era != theme else { return }
-        for player in sounds.values { player.stop() }
-        sounds.removeAll()
         era = theme
+        panel = .home
+        page = 0
     }
     func replace(_ part: ThemePart, with data: Data?, for theme: DeviceEra) throws {
         try choices.update(part, data: data, era: theme)
-        guard era == theme else { return }
-        if case .effect(let cue) = part {
-            sounds.removeValue(forKey: cue)?.stop()
-            sound(cue, preview: true)
-        }
     }
-
-    func sound(_ cue: DeviceCue, preview: Bool = false) {
-        let prefs = UserDefaults.standard
-        let key = era.soundKey
-        guard !prefs.bool(forKey: key + ".mute"),
-              preview || !prefs.bool(forKey: key + ".off." + cue.id) else { return }
-        if sounds[cue] == nil {
-            let part = ThemePart.effect(cue)
-            if choices.custom.contains(part),
-               let data = try? ThemeFiles.read(era.files.location(for: part.id), limit: part.limit) {
-                sounds[cue] = try? AVAudioPlayer(data: data)
-            }
-            if sounds[cue] == nil { sounds[cue] = try? AVAudioPlayer(data: cue.wave(era)) }
-        }
-        guard let audio = sounds[cue] else { return }
-        audio.volume = (prefs.object(forKey: key + ".level") as? NSNumber)?.floatValue ?? 0.55
-        audio.currentTime = 0
-        audio.play()
-    }
-    func notify(_ text: String, cue: DeviceCue = .notification) {
+    /// `rings`: with the notification sound, on Android.
+    func notify(_ text: String, rings: Bool = false) {
         notices = [text] + notices.prefix(19)
-        sound(cue)
-        if era.isHolo {
-            toast = text
-            toastTimer?.cancel()
-            toastTimer = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(2.4))
-                if !Task.isCancelled { self?.toast = nil }
-            }
+        guard era.isHolo else { return }
+        if rings { tones.play(UserDefaults.standard.string(forKey: AndroidTone.noticeKey) ?? AndroidTone.noticeFirst) }
+        toast = text
+        toastTimer?.cancel()
+        toastTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.4))
+            if !Task.isCancelled { self?.toast = nil }
         }
     }
     func open(_ app: DeskApp) {
@@ -117,16 +107,52 @@ final class DeviceDesk {
         shade = false
         current = app
     }
+
+    // MARK: The three keys
+
     func home() {
-        current = nil
-        shade = false
-        launcher = false
-        sound(.button)
+        tick()
+        (current, shade, panel, page) = (nil, false, .home, 0)
+        wentHome += 1
+        toLibrary()
+    }
+    func showRecents() {
+        let again = panel == .recents && current == nil && !shade
+        home()
+        if !again { panel = .recents }
+    }
+    /// `inSettings`: the settings' first page leads back to Home.
+    func back(inSettings: Bool) {
+        tick()
+        if shade { shade = false }
+        else if current != nil { current = nil }
+        else if PageStack.back() { return }
+        else if inSettings { toLibrary() }
+        else if panel != .home { panel = .home }
+        else { page = 0 }
+    }
+}
+
+/// The pages that lie on each other in the open tab. The Back key goes through them whatever put them there.
+@MainActor
+enum PageStack {
+    static func back() -> Bool {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let root = window?.rootViewController, let stack = open(in: root) else { return false }
+        return stack.popViewController(animated: true) != nil
+    }
+    private static func open(in page: UIViewController) -> UINavigationController? {
+        if let stack = page as? UINavigationController, stack.viewIfLoaded?.window != nil { return stack }
+        if let tabs = page as? UITabBarController { return tabs.selectedViewController.flatMap(open(in:)) }
+        for child in page.children { if let stack = open(in: child) { return stack } }
+        return nil
     }
 }
 
 struct DeviceShell<Content: View>: View {
     let era: DeviceEra
+    let atLibrary: Bool
+    let library: () -> Void
     let settings: () -> Void
     @ViewBuilder let content: Content
     @State private var desk = DeviceDesk()
@@ -134,74 +160,58 @@ struct DeviceShell<Content: View>: View {
     @AppStorage("device.lockOnStart") private var lockOnStart = false
     @AppStorage("device.alarm") private var alarm = 0.0
     @AppStorage(Wallpaper.key) private var wallpaper = Wallpaper.ocean.rawValue
-    @AppStorage("device.wallpaper.holo") private var sky = "sky"
+    @AppStorage("device.wallpaper.holo") private var sky = WallpaperStore.holoFirst
     @State private var started = false
     @State private var charging = false
 
     private func open(_ app: DeskApp) {
-        if app == .settings { desk.home(); settings() } else { desk.open(app) }
+        if app == .settings { desk.current = nil; desk.shade = false; settings() } else { desk.open(app) }
     }
 
     var body: some View {
+        let covered = desk.current != nil || desk.shade || desk.locked
         VStack(spacing: 0) {
-            if !desk.locked {
-                StatusBar6()
-                    .contentShape(.rect)
-                    .onTapGesture { desk.shade.toggle() }
-                    .gesture(DragGesture(minimumDistance: 6).onEnded { if $0.translation.height > 0 { desk.shade = true } })
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Open notifications and quick settings")
-            }
             ZStack {
-                content.frame(maxHeight: .infinity)
-                    .accessibilityHidden(desk.current != nil || desk.launcher || desk.shade || desk.locked)
-                    .disabled(desk.current != nil || desk.launcher || desk.shade || desk.locked)
-                if desk.launcher {
-                    VStack(spacing: 0) {
-                        DeskTitle(title: era.isHolo ? "APPS" : "Applications", back: desk.home)
-                        DeskGrid(open: open)
-                    }.background { backdrop }.transition(era.applicationTransition).zIndex(1)
-                    .accessibilityHidden(desk.shade || desk.locked || desk.current != nil)
-                }
+                // Up to the edges of the screen: the bars and lists inside know themselves what to keep free.
+                content.ignoresSafeArea(.container).accessibilityHidden(covered).disabled(covered)
                 if let current = desk.current {
                     PocketWindow(app: current).id(current).transition(era.applicationTransition).zIndex(2)
                         .accessibilityHidden(desk.shade || desk.locked)
                 }
-                if desk.shade {
-                    DeskShade(open: open).transition(.move(edge: .top)).zIndex(3)
-                }
-                if desk.locked {
-                    DeskLock().background { backdrop }.transition(.opacity).zIndex(4)
-                }
-            }.clipped()
+                if desk.shade { DeskShade(open: open).transition(.move(edge: .top)).zIndex(3) }
+                if desk.locked { DeskLock().background { backdrop.ignoresSafeArea() }.transition(.opacity).zIndex(4) }
+            }
+            .frame(maxHeight: .infinity)
+            if era.isHolo && !desk.locked {
+                HoloKeys(back: { desk.back(inSettings: !atLibrary) }, home: desk.home, recents: desk.showRecents)
+            }
         }
+        .modifier(StatusRow(look: look, pull: desk.locked ? nil : { desk.shade.toggle() }))
         .overlay(alignment: .bottom) {
             if let toast = desk.toast, era.isHolo, !desk.locked {
                 Text(toast).font(Holo.detail).foregroundStyle(.white)
                     .padding(.horizontal, 18).padding(.vertical, 10)
-                    .background(Holo.panel.opacity(0.8), in: Capsule())
-                    .padding(.bottom, 55).allowsHitTesting(false)
+                    .background(Holo.panel.opacity(0.9), in: Capsule())
+                    .padding(.bottom, 120).allowsHitTesting(false)
             }
         }
         .environment(desk)
         .environment(\.androidAppearance, era.isHolo)
-        .statusBarHidden()
         .animation(reduceMotion ? nil : era.motion, value: desk.current)
-        .animation(reduceMotion ? nil : era.motion, value: desk.launcher)
         .animation(reduceMotion ? nil : era.motion, value: desk.shade)
         .animation(reduceMotion ? nil : era.motion, value: desk.locked)
         .onChange(of: era, initial: true) { _, theme in desk.select(theme) }
         .onAppear {
+            desk.toLibrary = library
             guard !started else { return }
             started = true
             desk.select(era)
             desk.locked = lockOnStart
-            desk.sound(.startup)
             charging = UIDevice.current.batteryState == .charging
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
             let now = UIDevice.current.batteryState == .charging
-            if now && !charging { desk.notify("Charging", cue: .charging) }
+            if now && !charging { desk.notify("Charging") }
             charging = now
         }
         .onChange(of: desk.locked) { _, value in
@@ -213,9 +223,19 @@ struct DeviceShell<Content: View>: View {
             catch { return }
             guard !Task.isCancelled else { return }
             alarm = 0
-            desk.notify("Clock alarm", cue: .ringtone)
-            desk.shade = true
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            desk.notify("Clock alarm")
+            if era.isHolo { desk.tones.ring(UserDefaults.standard.string(forKey: AndroidTone.alarmKey) ?? AndroidTone.alarmFirst) } else { desk.shade = true }
         }
+        .alert("Alarm", isPresented: Binding(get: { desk.tones.isRinging }, set: { if !$0 { desk.tones.stop() } })) {
+            Button("Dismiss") { desk.tones.stop() }
+        }
+    }
+
+    private var look: StatusBar6.Look {
+        if era.isHolo || desk.shade { return .black }
+        if desk.locked { return .glass }
+        return desk.current == nil && atLibrary && desk.onHome ? .glass : .tinted
     }
     @ViewBuilder private var backdrop: some View {
         if era.isHolo && sky == "sky" { HoloSky() }
@@ -223,298 +243,319 @@ struct DeviceShell<Content: View>: View {
     }
 }
 
+/// Blue light drifting through the dark, after the wallpapers that phones of that year came with.
 struct HoloSky: View {
     var body: some View {
-        LinearGradient(colors: [Color(red: 0.04, green: 0.19, blue: 0.34), Color(red: 0, green: 0.49, blue: 0.74), Color(red: 0.01, green: 0.13, blue: 0.31)], startPoint: .topTrailing, endPoint: .bottomLeading)
-            .overlay { RadialGradient(colors: [.cyan.opacity(0.53), .clear], center: UnitPoint(x: 0.21, y: 0.33), startRadius: 0, endRadius: 350) }
-            .ignoresSafeArea()
-    }
-}
-
-struct DeskTitle: View {
-    let title: String
-    var icon: String = "square.grid.3x3.fill"
-    let back: () -> Void
-    @Environment(DeviceDesk.self) private var desk
-    var body: some View {
-        HStack {
-            Button(action: back) {
-                Label("Back", systemImage: "chevron.left").labelStyle(.iconOnly).frame(width: 46, height: 46)
-            }.accessibilityIdentifier("desk-back")
-            if desk.era.isHolo {
-                if let app = desk.current, let image = desk.choices.icons[app] {
-                    Image(uiImage: image).resizable().scaledToFit().frame(width: 32, height: 32)
-                } else {
-                    Image(systemName: icon).frame(width: 32, height: 32)
-                        .background(Holo.blue.opacity(0.4), in: RoundedRectangle(cornerRadius: 3))
-                }
-            } else { Spacer() }
-            Text(title).font(desk.era.isHolo ? Holo.title : .old(19,.bold))
-                .shadow(color: .black.opacity(0.6), radius: 1, y: 1).lineLimit(1)
-            Spacer()
-            if desk.era.isHolo {
-                Menu {
-                    Button("Notifications") { desk.shade = true }
-                    Button("Applications") { desk.home(); desk.launcher = true }
-                    Button("Home") { desk.home() }
-                } label: { Text("⋮").font(.title).frame(width: 46, height: 46) }
-                .accessibilityLabel("More options")
-            } else {
-                Button { desk.shade = true } label: {
-                    Image(systemName: "line.3.horizontal").frame(width: 46, height: 46)
-                }.accessibilityLabel("Notifications")
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+                Gradient(colors: [Color(red: 0.01, green: 0.07, blue: 0.16), Color(red: 0.01, green: 0.28, blue: 0.47), Color(red: 0, green: 0.05, blue: 0.13)]),
+                startPoint: CGPoint(x: size.width, y: 0), endPoint: CGPoint(x: 0, y: size.height)))
+            // The same lights each time, without keeping a picture.
+            var seed: UInt64 = 0x2012
+            func next() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat(seed >> 40) / CGFloat(1 << 24) }
+            let long = max(size.width, size.height)
+            context.blendMode = .plusLighter
+            for _ in 0..<9 {   // beams from above
+                let x = next() * size.width * 1.4 - size.width * 0.2, wide = 14 + next() * 60
+                var beam = Path()
+                beam.move(to: CGPoint(x: x, y: -10))
+                beam.addLine(to: CGPoint(x: x + wide, y: -10))
+                beam.addLine(to: CGPoint(x: x + wide * 1.8 - long * 0.35, y: size.height))
+                beam.addLine(to: CGPoint(x: x - long * 0.35, y: size.height))
+                context.fill(beam, with: .linearGradient(Gradient(colors: [Holo.blue.opacity(0.15), .clear]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height * 0.9)))
             }
-        }.buttonStyle(.plain).foregroundStyle(.white).background(desk.era.bar)
-        .overlay(alignment: .bottom) { Rectangle().fill(desk.era.isHolo ? desk.era.accent : .black.opacity(0.5)).frame(height: 2) }
+            for _ in 0..<70 {
+                let across = 3 + next() * next() * long * 0.09, at = CGPoint(x: next() * size.width, y: next() * size.height)
+                let spot = CGRect(x: at.x - across / 2, y: at.y - across / 2, width: across, height: across)
+                context.fill(Path(ellipseIn: spot), with: .radialGradient(Gradient(colors: [Holo.blue.opacity(0.10 + 0.25 * next()), Holo.blue.opacity(0.03)]),
+                                                                       center: at, startRadius: 0, endRadius: across / 2))
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
-struct DeskGrid: View {
-    let open: (DeskApp) -> Void
-    @Environment(DeviceDesk.self) private var desk
+/// Bold hours and thin minutes, with the date in small capitals.
+struct HoloClock: View {
+    var size: CGFloat = 84
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 17) {
-                ForEach(DeskApp.allCases) { app in
-                    Button { open(app) } label: { DeskIcon(app: app) }
-                        .accessibilityIdentifier("desk-" + app.id)
-                }
-            }.frame(maxWidth: 580).padding(.vertical, 18)
-        }.scrollBounceBehavior(.basedOnSize).buttonStyle(.plain)
+        TimelineView(.everyMinute) { tick in
+            // 24 hours or AM and PM, as the phone has it.
+            let parts = tick.date.formatted(date: .omitted, time: .shortened).split(whereSeparator: { !$0.isNumber })
+            VStack(spacing: 0) {
+                HStack(spacing: size * 0.05) {
+                    Text(parts.first.map(String.init) ?? "").font(.custom("Roboto-Bold", fixedSize: size))
+                    Text(parts.dropFirst().first.map(String.init) ?? "").font(.custom("Roboto-Thin", fixedSize: size))
+                }.lineLimit(1).minimumScaleFactor(0.5)
+                Text(tick.date.formatted(.dateTime.weekday(.abbreviated).month(.wide).day()).uppercased())
+                    .font(.custom("Roboto-Regular", fixedSize: size * 0.17)).kerning(0.6).opacity(0.9)
+            }
+            .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+            .accessibilityElement(children: .ignore).accessibilityLabel(tick.date.formatted(date: .complete, time: .shortened))
+        }
     }
 }
 
-struct DeskIcon: View {
-    let app: DeskApp
-    @Environment(DeviceDesk.self) private var desk
-    var body: some View {
-        let holo = desk.era.isHolo
-        let color = app.art.1
-        let shape = RoundedRectangle(cornerRadius: holo ? 4 : 12)
-        VStack(spacing: 5) {
-            ZStack {
-                if let picture = desk.choices.icons[app] {
-                    Image(uiImage: picture).resizable().scaledToFit()
-                } else if app == .calendar {
-                    shape.fill(.white)
-                    VStack(spacing: 0) {
-                        Text(Date.now, format: .dateTime.weekday(.abbreviated)).font(.caption2.bold())
-                            .frame(maxWidth: .infinity).background(holo ? Color.green : Color.red)
-                        Text(Date.now, format: .dateTime.day()).font(.system(size: 31, weight: .semibold)).foregroundStyle(.black)
-                    }.clipShape(shape)
-                } else if holo {
-                    Image(systemName: app.art.0).resizable().scaledToFit().symbolRenderingMode(.palette)
-                        .foregroundStyle(color == .black ? .white : color, .white).padding(3)
-                } else {
-                    shape.fill(LinearGradient(colors: [color, color, .black.opacity(0.63)], startPoint: .top, endPoint: .bottom))
-                        .background(color, in: shape)
-                    Image(systemName: app.art.0).font(.system(size: 32, weight: .medium))
-                        .foregroundStyle(app == .notes ? Color.brown : Color.white)
-                    Ellipse().fill(.white.opacity(0.27)).frame(width: 88, height: 51).offset(y: -22)
-                        .frame(width: 56, height: 56).clipShape(shape)
-                }
-            }.frame(width: 56, height: 56)
-            .overlay { if !holo && desk.choices.icons[app] == nil { shape.strokeBorder(.white.opacity(0.44)) } }
-            .shadow(color: .black.opacity(0.56), radius: 2, y: 3)
-            Text(app.title(desk.era)).font(.system(size: 12, weight: holo ? .regular : .bold))
-                .lineLimit(1).minimumScaleFactor(0.75).shadow(color: .black, radius: 2, y: 1)
-        }.foregroundStyle(.white).frame(maxWidth: .infinity).contentShape(.rect)
-    }
-}
+// MARK: - Pulled down from the top
 
 struct DeskShade: View {
     let open: (DeskApp) -> Void
     @Environment(DeviceDesk.self) private var desk
-    @AppStorage("device.widget") private var widget = true
+
     var body: some View {
-        let era = desk.era
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text(Date.now, format: .dateTime.weekday(.wide).month().day()).font(.headline)
-                    Spacer()
-                    Button("Close") { desk.shade = false }.frame(minHeight: 44)
-                }
-                HStack {
-                    Button("Apps") { desk.current = nil; desk.launcher = true; desk.shade = false }
-                    Spacer()
-                    Button("Settings") { open(.settings) }
-                    Spacer()
-                    Button("Lock", systemImage: "lock.fill") { desk.sound(.lock); desk.shade = false; desk.locked = true }
-                }.frame(minHeight: 44).padding(.horizontal, 10).background(.black.opacity(0.45))
-                AudioLevels(era: era)
-                if era.isHolo { Toggle("Clock widget", isOn: $widget) }
-                if !desk.recent.isEmpty {
-                    Text("Recent apps").font(.headline)
-                    if era.isHolo {
-                        ForEach(desk.recent) { app in
-                            Button { open(app) } label: {
-                                Label(app.title(era), systemImage: app.art.0).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                                    .padding(.horizontal).background(Color(white: 0.18))
-                            }
-                        }
-                    } else {
-                        ScrollView(.horizontal) {
-                            HStack { ForEach(desk.recent) { app in Button { open(app) } label: { DeskIcon(app: app).frame(width: 78) } } }
-                        }
+        VStack(spacing: 0) {
+            if desk.era.isHolo { ice } else { classic }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .buttonStyle(.plain).environment(\.colorScheme, .dark).foregroundStyle(.white)
+        .gesture(DragGesture(minimumDistance: 30).onEnded { if $0.translation.height < -40 { desk.shade = false } })
+    }
+
+    // MARK: Android 4: the date, two buttons, the messages, and a handle
+
+    private var ice: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 18) {
+                Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()).uppercased()).font(.custom("Roboto-Regular", fixedSize: 13)).foregroundStyle(Color(white: 0.75))
+                Spacer()
+                Button { desk.shade = false; desk.locked = true } label: { Image(systemName: "lock.fill").frame(width: 34, height: 44) }.accessibilityLabel("Lock")
+                Button { open(.settings) } label: { Image(systemName: "slider.vertical.3").frame(width: 34, height: 44) }.accessibilityLabel("Settings")
+                Button { desk.notices.removeAll() } label: { HoloPicture("clear").frame(width: 32, height: 44) }.accessibilityLabel("Clear")
+                    .opacity(desk.notices.isEmpty ? 0 : 1)
+            }.padding(.horizontal, 14).background(Color(white: 0.06))
+            Rectangle().fill(Color(white: 0.18)).frame(height: 1)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(desk.notices.indices, id: \.self) { i in row("gamecontroller.fill", desk.notices[i]) {} }
+                    ForEach(desk.recent.prefix(5)) { app in
+                        Button { open(app) } label: { line { DeskArt(app: app, size: 38).frame(width: 64, height: 64).background(Color(white: 0.16)) } words: { app.title(.holo) } under: { "Recent" } }
                     }
                 }
-                HStack {
-                    Text("Notifications").bold()
-                    Spacer()
-                    if !desk.notices.isEmpty { Button("Clear") { desk.notices.removeAll() }.frame(minHeight: 44) }
+            }
+            if desk.notices.isEmpty && desk.recent.isEmpty {
+                Text("No notifications").font(Holo.body).foregroundStyle(Color(white: 0.5)).padding(.bottom, 60)
+            }
+            Button { desk.shade = false } label: {
+                Rectangle().fill(Color(white: 0.10)).frame(height: 30)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Holo.blue).frame(height: 2) }
+                    .overlay { Capsule().fill(Color(white: 0.45)).frame(width: 40, height: 3) }
+            }.accessibilityLabel("Close")
+        }.background(Color.black.opacity(0.94).ignoresSafeArea())
+    }
+    private func row(_ symbol: String, _ text: String, _ action: @escaping () -> Void) -> some View {
+        line { Image(systemName: symbol).font(.system(size: 22)).frame(width: 64, height: 64).background(Color(white: 0.16)) } words: { text } under: { "HydrogenVM" }
+    }
+    private func line<Picture: View>(@ViewBuilder _ picture: () -> Picture, words: () -> String, under: () -> String) -> some View {
+        HStack(spacing: 12) {
+            picture()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(words()).font(Holo.body).lineLimit(2)
+                Text(under()).font(Holo.detail).foregroundStyle(Color(white: 0.6))
+            }
+            Spacer(minLength: 8)
+        }
+        .frame(minHeight: 64).background(Color(white: 0.07))
+        .overlay(alignment: .bottom) { Rectangle().fill(Color(white: 0.2)).frame(height: 1) }
+        .contentShape(.rect)
+    }
+
+    // MARK: iOS 6: linen, with a strip of glass over each part
+
+    private var classic: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    strip("Today", symbol: "calendar", clear: nil)
+                    Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.old(17, .bold))
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    strip("HydrogenVM", symbol: "gamecontroller.fill", clear: desk.notices.isEmpty ? nil : { desk.notices.removeAll() })
+                    if desk.notices.isEmpty { Text("No New Notifications").font(.old(16, .bold)).foregroundStyle(Color(white: 0.6)).padding(18) }
+                    ForEach(desk.notices.indices, id: \.self) { i in
+                        Text(desk.notices[i]).font(.old(15, .bold)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 12)
+                            .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.4)).frame(height: 1).shadow(color: .white.opacity(0.18), radius: 0, y: 1) }
+                    }
+                    if !desk.recent.isEmpty {
+                        strip("Recent apps", symbol: "clock.fill", clear: nil)
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 6) { ForEach(desk.recent) { app in Button { open(app) } label: { DeskIcon(app: app, size: 54).frame(width: 78) } } }.padding(12)
+                        }.scrollIndicators(.hidden)
+                    }
+                    HStack(spacing: 10) {
+                        Button("Settings") { open(.settings) }.barButton()
+                        Button("Lock") { desk.shade = false; desk.locked = true }.barButton()
+                    }.padding(16)
                 }
-                if desk.notices.isEmpty { Text("No new notifications").foregroundStyle(.secondary) }
-                ForEach(desk.notices.indices, id: \.self) { i in
-                    Text(desk.notices[i]).padding().frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: era.radius))
-                }
-            }.padding().frame(maxWidth: 600)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { if era.isHolo { Color(white: 0.07) } else { GroundView(.leather) } }
-        .buttonStyle(.plain).environment(\.colorScheme, .dark).foregroundStyle(.white).tint(era.isHolo ? era.accent : .blue)
+            }
+            // The handle to push it up again.
+            Button { desk.shade = false } label: {
+                VStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Capsule().fill(.white.opacity(0.45)).frame(width: 34, height: 2) } }
+                    .frame(maxWidth: .infinity).frame(height: 32)
+                    .background { LinearGradient(colors: [Color(white: 0.24), Color(white: 0.10)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .bottom) }
+                    .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.25)).frame(height: 1) }
+            }.accessibilityLabel("Close")
+        }.background { LinenView().ignoresSafeArea() }
+    }
+    private func strip(_ title: String, symbol: String, clear: (() -> Void)?) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .bold)).frame(width: 22)
+            Text(title).font(.old(15, .bold))
+            Spacer()
+            if let clear { Button(action: clear) { Image(systemName: "xmark.circle.fill").font(.system(size: 17)).frame(width: 40, height: 28) }.accessibilityLabel("Clear") }
+        }
+        .shadow(color: .black.opacity(0.7), radius: 0, y: -1)
+        .padding(.leading, 8).frame(height: 28)
+        .background(LinearGradient(colors: [Color(white: 0.42).opacity(0.75), Color(white: 0.18).opacity(0.75)], startPoint: .top, endPoint: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.28)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.6)).frame(height: 1) }
     }
 }
+
+/// The dark cloth under everything in iOS 5 and 6.
+struct LinenView: View {
+    var body: some View {
+        Image(uiImage: SurfaceImage.tile(.linen)).resizable(resizingMode: .tile).accessibilityHidden(true)
+    }
+}
+
+// MARK: - The lock screen
 
 struct DeskLock: View {
     @Environment(DeviceDesk.self) private var desk
     @State private var drag = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduce
-    private func unlock() { desk.locked = false; desk.sound(.unlock) }
+    private func unlock() { desk.locked = false }
+
     var body: some View {
-        let holo = desk.era.isHolo
-        VStack {
+        Group { if desk.era.isHolo { ice } else { classic } }
+            .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func slider(_ content: some View) -> some View {
+        content.accessibilityElement(children: .ignore).accessibilityLabel("Unlock").accessibilityAddTraits(.isButton).accessibilityAction { unlock() }
+    }
+
+    private var classic: some View {
+        VStack(spacing: 0) {
             TimelineView(.everyMinute) { tick in
-                VStack {
-                    Text(tick.date, style: .time).font(.system(size: 61, weight: .thin)).minimumScaleFactor(0.5).lineLimit(1)
-                    Text(tick.date, format: .dateTime.weekday(.wide).month(.wide).day())
-                }.frame(maxWidth: .infinity, alignment: holo ? .leading : .center)
-                .padding().background(.black.opacity(holo ? 0.08 : 0.49))
+                VStack(spacing: 2) {
+                    Text(tick.date.formatted(date: .omitted, time: .shortened).filter { $0.isNumber || $0.isPunctuation })
+                        .font(.custom("HelveticaNeue-Light", fixedSize: 66)).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(tick.date.formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.old(fixed: 17))
+                }
+                .shadow(color: .black, radius: 0, y: -1)
+                .padding(.vertical, 8).frame(maxWidth: .infinity).background { blackGlass }
             }
-            if let latest = desk.notices.first { Text(latest).lineLimit(2).padding(8).background(.black.opacity(0.55)) }
+            if let latest = desk.notices.first {
+                Text(latest).font(.old(16, .bold)).lineLimit(2).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8)).padding(14)
+            }
             Spacer(minLength: 4)
-            GeometryReader { proxy in
-                let reach = max(1, proxy.size.width - 62)
-                ZStack(alignment: holo ? .center : .leading) {
-                    if holo {
-                        Circle().stroke(.white.opacity(0.45), lineWidth: 2)
-                        Image(systemName: "lock.open").offset(x: 58)
-                    } else {
-                        RoundedRectangle(cornerRadius: 13).fill(.black.opacity(0.65)).frame(height: 60)
-                        Text("slide to unlock").padding(.leading, 66).frame(maxWidth: .infinity).opacity(1 - drag.width/reach)
-                    }
-                    Image(systemName: holo ? "lock.fill" : "arrow.right").font(.title)
-                        .frame(width: 58, height: 54).foregroundStyle(holo ? .white : .gray)
-                        .background(holo ? desk.era.accent : Color(white: 0.94), in: RoundedRectangle(cornerRadius: holo ? 27 : 10))
-                        .offset(drag)
-                        .gesture(DragGesture().onChanged { value in
-                            let d = value.translation
-                            let scale = min(1, 60 / max(1, hypot(d.width,d.height)))
-                            drag = holo ? CGSize(width: d.width*scale, height: d.height*scale) : CGSize(width: min(reach,max(0,d.width)), height: 0)
-                        }.onEnded { _ in
-                            if holo ? hypot(drag.width,drag.height) > 42 : drag.width > reach*0.72 { unlock() }
+            GeometryReader { place in
+                let reach = max(1, place.size.width - 74)
+                slider(ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 12).fill(LinearGradient(colors: [.black.opacity(0.85), Color(white: 0.16).opacity(0.8)], startPoint: .top, endPoint: .bottom))
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.16)) }
+                    SlideWords().padding(.leading, 70).frame(maxWidth: .infinity).opacity(1 - 2.2 * drag.width / reach)
+                    RoundedRectangle(cornerRadius: 9).fill(LinearGradient(stops: [.init(color: .white, location: 0), .init(color: Color(white: 0.86), location: 0.5), .init(color: Color(white: 0.72), location: 0.5), .init(color: Color(white: 0.82), location: 1)], startPoint: .top, endPoint: .bottom))
+                        .overlay { Image(systemName: "arrow.right").font(.system(size: 26, weight: .heavy)).foregroundStyle(Color(white: 0.45)).shadow(color: .white, radius: 0, y: 1) }
+                        .frame(width: 68, height: 46).padding(3).offset(x: drag.width)
+                        .gesture(DragGesture().onChanged { drag.width = min(reach, max(0, $0.translation.width)) }.onEnded { _ in
+                            if drag.width > reach * 0.85 { unlock() }
                             withAnimation(reduce ? nil : .spring) { drag = .zero }
                         })
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.frame(height: holo ? 124 : 64).padding(14).background(.black.opacity(holo ? 0 : 0.4))
-            .accessibilityElement(children: .ignore).accessibilityLabel("Unlock").accessibilityAddTraits(.isButton)
-            .accessibilityAction { unlock() }
-        }.foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-struct AudioLevels: View {
-    @AppStorage private var muted: Bool
-    @AppStorage private var level: Double
-    @Environment(DeviceDesk.self) private var desk
-    init(era: DeviceEra) {
-        _muted = AppStorage(wrappedValue: false, era.soundKey + ".mute")
-        _level = AppStorage(wrappedValue: 0.55, era.soundKey + ".level")
-    }
-    var body: some View {
-        Toggle("Mute system sounds", isOn: $muted)
-        if desk.era.isHolo {
-            DeviceVolume(level: $level) { desk.sound(.button, preview: true) }.disabled(muted)
-        } else {
-            Slider(value: $level, in: 0...1) {
-                Text("System volume")
-            } minimumValueLabel: {
-                Image(systemName: "speaker.fill")
-            } maximumValueLabel: {
-                Image(systemName: "speaker.wave.3.fill")
-            } onEditingChanged: { editing in
-                if !editing { desk.sound(.button, preview: true) }
+                })
             }
-            .disabled(muted)
+            .frame(height: 52).padding(.horizontal, 20).padding(.vertical, 22).background { blackGlass.ignoresSafeArea(edges: .bottom) }
+        }
+    }
+    private var blackGlass: some View {
+        LinearGradient(stops: [.init(color: .white.opacity(0.24), location: 0), .init(color: .white.opacity(0.10), location: 0.5), .init(color: .clear, location: 0.5)], startPoint: .top, endPoint: .bottom)
+            .background(.black.opacity(0.55))
+            .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.25)).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.7)).frame(height: 1) }
+    }
+
+    private var ice: some View {
+        VStack(spacing: 0) {
+            HoloClock(size: 96).padding(.top, 60)
+            if let latest = desk.notices.first { Text(latest).font(Holo.body).lineLimit(2).padding(.top, 22).padding(.horizontal, 24) }
+            Spacer(minLength: 4)
+            slider(ZStack {
+                let moving = drag != .zero
+                Circle().strokeBorder(.white.opacity(moving ? 0.6 : 0.18), lineWidth: 2).frame(width: 236, height: 236)
+                HoloPicture("lock-unlock").frame(width: 108, height: 108).opacity(moving ? 1 : 0.5).offset(x: 118)
+                    .background { if moving { Circle().fill(.white.opacity(0.18)).frame(width: 62, height: 62).offset(x: 118) } }
+                HoloPicture("lock-handle").frame(width: 108, height: 108).contentShape(.circle).offset(drag)
+                    .gesture(DragGesture().onChanged { value in
+                        let far = hypot(value.translation.width, value.translation.height), part = min(1, 118 / max(1, far))
+                        drag = CGSize(width: value.translation.width * part, height: value.translation.height * part)
+                    }.onEnded { _ in
+                        if hypot(drag.width, drag.height) > 92 { unlock() }
+                        withAnimation(reduce ? nil : .spring) { drag = .zero }
+                    })
+            }).padding(.bottom, 46)
         }
     }
 }
+
+/// "slide to unlock", with a light that runs over it.
+private struct SlideWords: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        let words = Text("slide to unlock").font(.custom("HelveticaNeue-Light", fixedSize: 23)).lineLimit(1).minimumScaleFactor(0.6)
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduce)) { tick in
+            let at = reduce ? 0.5 : tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6 * 1.6 - 0.3
+            words.foregroundStyle(LinearGradient(stops: [.init(color: Color(white: 0.36), location: max(0, min(1, at - 0.22))), .init(color: .white, location: max(0, min(1, at))),
+                                                         .init(color: Color(white: 0.36), location: max(0, min(1, at + 0.22)))], startPoint: .leading, endPoint: .trailing))
+        }
+    }
+}
+
+// MARK: - Settings
 
 struct DevicePreferences: View {
     @Environment(DeviceDesk.self) private var desk
     @AppStorage("device.lockOnStart") private var lock = false
     @AppStorage("device.overlayNavigation") private var navigation = false
     @AppStorage("device.holo.haptics") private var haptics = false
-    @AppStorage("device.widget") private var widget = true
+    @AppStorage(AndroidSound.key) private var sounds = true
+    @AppStorage(HoloWidget.key) private var widget = HoloWidget.digital.rawValue
     var body: some View {
-        Form {
+        GlossForm {
             GlossSection {
-                Toggle("Lock screen on startup", isOn: $lock)
-                if desk.era.isHolo {
-                    Toggle("Clock widget", isOn: $widget)
-                    Toggle("Navigation bar in Android games", isOn: $navigation)
-                    Toggle("Haptic feedback", isOn: $haptics)
-                }
                 NavigationLink("Wallpaper") { WallpaperPage(holo: desk.era.isHolo) }
                 NavigationLink("App icons") { BuiltInIcons() }
-                Text("Tap the status bar for notifications, applications and the screen lock. This lock is for appearance only.").font(.footnote)
-            } header: { Text("Home") }
-            GlossSection { AudioLevels(era: desk.era) } header: {
-                Text(desk.era.isHolo ? "Holo audio" : "Classic audio")
+                if desk.era.isHolo {
+                    Picker("Clock on Home", selection: $widget) { ForEach(HoloWidget.allCases) { Text($0.title).tag($0.rawValue) } }
+                }
+                Toggle("Lock screen when the app starts", isOn: $lock).accessibilityIdentifier("device-lock-on-start")
+                if desk.era.isHolo {
+                    Toggle("Keys under Android games", isOn: $navigation)
+                    Toggle("Touch and lock sounds", isOn: $sounds).accessibilityIdentifier("device-sounds")
+                    Toggle("Vibrate on touch", isOn: $haptics)
+                    NavigationLink("Alarm sound") { TonePage(title: "Alarm sound", key: AndroidTone.alarmKey, first: AndroidTone.alarmFirst, kinds: [.alarms, .ringtones]) }
+                    NavigationLink("Notification sound") { TonePage(title: "Notification sound", key: AndroidTone.noticeKey, first: AndroidTone.noticeFirst, kinds: [.notifications]) }
+                }
+            } header: { Text("Home screen") } footer: {
+                Text("Pull down from the top of the screen for messages and the lock. The lock is only for the looks: it protects nothing.")
             }
-            GlossSection {
-                ForEach(DeviceCue.allCases) { cue in CueRow(era: desk.era, cue: cue) }
-            } footer: { Text("Tap a folder to choose your own sound. Clips can be up to 2 MB and 5 seconds, 1 second for clicks or 15 seconds for the ringtone. Preview respects mute. Ringtone plays for in-app alarms. Calls and messages use your phone’s own alerts.") }
-        }.glossList().navigationTitle("Sounds & Home").id(desk.era)
+            .listRowBackground(GlossRow())
+        }.glossList().navigationTitle("Home screen").navigationBarTitleDisplayMode(.inline).id(desk.era)
     }
 }
 
-private struct CueRow: View {
-    let cue: DeviceCue
-    @AppStorage private var off: Bool
-    @Environment(DeviceDesk.self) private var desk
-    init(era: DeviceEra, cue: DeviceCue) {
-        self.cue = cue
-        _off = AppStorage(wrappedValue: false, era.soundKey + ".off." + cue.id)
-    }
-    var body: some View {
-        HStack {
-            Button { desk.sound(cue, preview: true) } label: {
-                Image(systemName: "play.fill").frame(width: 44, height: 44)
-            }.buttonStyle(.borderless).accessibilityLabel("Preview " + cue.label)
-            Toggle(cue.label, isOn: Binding(get: { !off }, set: { off = !$0 }))
-            ThemePicker(part: .effect(cue), title: cue.label)
+/// The clock on Android's Home screen.
+enum HoloWidget: String, CaseIterable, Identifiable {
+    case digital, analog, none
+    static let key = "device.widget.kind"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .digital: "Digital"
+        case .analog: "Analog"
+        case .none: "None"
         }
-    }
-}
-
-struct HoloTabs: View {
-    let titles: [String]
-    let active: Int
-    let select: (Int) -> Void
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(titles.indices, id: \.self) { i in
-                Button { select(i) } label: {
-                    Text(titles[i].uppercased()).font(Holo.section)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity,minHeight: 44)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(Holo.blue).frame(height: i == active ? 4 : 1)
-                        }
-                }.accessibilityAddTraits(i == active ? .isSelected : [])
-            }
-        }.buttonStyle(HoloPress()).background(Holo.bar)
     }
 }
 
@@ -523,32 +564,5 @@ struct DeviceFields: ViewModifier {
     func body(content: Content) -> some View {
         if era.isHolo { content.textFieldStyle(HoloInput()).toggleStyle(HoloSwitch()) }
         else { content.textFieldStyle(.roundedBorder).toggleStyle(GlossSwitchStyle()) }
-    }
-}
-
-struct DeviceVolume: View {
-    @Binding var level: Double
-    let preview: () -> Void
-    var body: some View {
-        GeometryReader { proxy in
-            let span = max(1, proxy.size.width - 32)
-            let x = level * span
-            ZStack(alignment: .leading) {
-                Rectangle().fill(Holo.edge).frame(width: span, height: 2).offset(x: 16)
-                Rectangle().fill(Holo.blue).frame(width: x, height: 3).offset(x: 16)
-                Circle().fill(Holo.blue.opacity(0.3)).frame(width: 32,height: 32)
-                    .overlay { Circle().fill(Holo.blue).frame(width: 13,height: 13).shadow(color: Holo.blue,radius: 5) }
-                    .offset(x: x)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(.rect)
-            .gesture(DragGesture(minimumDistance: 0).onChanged { point in
-                level = min(1, max(0, (point.location.x-16)/span))
-            }.onEnded { _ in preview() })
-        }.frame(height: 44)
-        .accessibilityElement(children: .ignore).accessibilityLabel("System volume")
-        .accessibilityValue(level.formatted(.percent))
-        .accessibilityAdjustableAction { direction in
-            level = min(1, max(0,level + (direction == .increment ? 0.05 : -0.05)))
-            preview()
-        }
     }
 }

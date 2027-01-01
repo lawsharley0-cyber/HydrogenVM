@@ -581,4 +581,24 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
     return std::nullopt;
 }
 
+std::optional<uint32_t> CoreRegex::namedLocale(Heap& heap, std::u16string_view name) {
+    static const std::map<std::u16string_view, std::pair<std::u16string_view, std::u16string_view>> all{
+        {u"US", {u"en", u"US"}}, {u"UK", {u"en", u"GB"}}, {u"ENGLISH", {u"en", u""}}, {u"ROOT", {u"", u""}},
+        {u"CANADA", {u"en", u"CA"}}, {u"CANADA_FRENCH", {u"fr", u"CA"}}, {u"GERMANY", {u"de", u"DE"}}, {u"GERMAN", {u"de", u""}},
+        {u"FRANCE", {u"fr", u"FR"}}, {u"FRENCH", {u"fr", u""}}, {u"ITALY", {u"it", u"IT"}}, {u"ITALIAN", {u"it", u""}},
+        {u"JAPAN", {u"ja", u"JP"}}, {u"JAPANESE", {u"ja", u""}}, {u"KOREA", {u"ko", u"KR"}}, {u"KOREAN", {u"ko", u""}},
+        {u"CHINA", {u"zh", u"CN"}}, {u"PRC", {u"zh", u"CN"}}, {u"SIMPLIFIED_CHINESE", {u"zh", u"CN"}}, {u"CHINESE", {u"zh", u""}},
+        {u"TAIWAN", {u"zh", u"TW"}}, {u"TRADITIONAL_CHINESE", {u"zh", u"TW"}},
+    };
+    const auto it = all.find(name);
+    if (it == all.end()) return std::nullopt;
+    std::lock_guard lock(mutex_);
+    auto& made = named_[std::u16string(name)];
+    if (!made) {
+        made = heap.object(u"Ljava/util/Locale;");
+        locales_[made] = {std::u16string(it->second.first), std::u16string(it->second.second), u""};
+    }
+    return made;
+}
+
 } // namespace Hydrogen::Runtime::Android::Dex

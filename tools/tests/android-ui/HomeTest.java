@@ -9,7 +9,7 @@ import org.robolectric.*;
 import org.robolectric.annotation.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34, manifest = Config.NONE, qualifiers = "w360dp-h740dp-mdpi")
+@Config(sdk = 34, qualifiers = "w360dp-h740dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class HomeTest {
   @Test
@@ -62,7 +62,7 @@ public class HomeTest {
     draw(v,360,740,"personal");
     click(v,"Settings");
     var prefs = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-    Assert.assertEquals("Use custom wallpaper", prefs.getListView().getItemAtPosition(2).toString());
+    Assert.assertEquals("Use custom wallpaper", prefs.getListView().getItemAtPosition(1).toString());
     prefs.dismiss();
     c.pause().stop().destroy();
   }
@@ -111,14 +111,18 @@ public class HomeTest {
     draw(v,360,740,"played");
     Assert.assertNotNull(find(v,"Rings"));
     Assert.assertNull(find(v,"Velvet"));
-    click(v,"⋮");
+    Assert.assertNull("Its dock is for Home only", shownOnly(v,"Import"));
+    click(v,"More options");
     var dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
     Assert.assertTrue(dialog.isShowing());
     dialog.dismiss();
+    a.onBackPressed();
+    Assert.assertNotNull(shownOnly(v,"Import"));
     click(v,"Settings");
     var settings = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
     draw(settings.getWindow().getDecorView(),360,520,"home-settings");
     settings.dismiss();
+    click(v,"Apps");
     click(v,"Lock");
     var lock = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
     draw(lock.getWindow().getDecorView(),360,310,"ring");
@@ -135,7 +139,7 @@ public class HomeTest {
     draw(v, 360, 740, "normal");
     click(v, "Apps");
     draw(v, 360, 740, "drawer");
-    click(v, "Home");
+    a.onBackPressed();
     click(v, "Recent");
     draw(v, 360, 740, "recent");
     a.onBackPressed();
@@ -146,11 +150,13 @@ public class HomeTest {
     panel.getListView().performItemClick(null, 0, 0);
     Assert.assertFalse(a.getPreferences(0).getBoolean("clock", true));
     panel.dismiss();
+    Assert.assertNull(shownOnly(v, "Open alarms"));
     draw(v, 360, 740, "no-clock");
+    click(v, "Apps");
     click(v, "Lock");
     var dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
     Assert.assertTrue(dialog.isShowing());
-    click(dialog.getWindow().getDecorView(), "◎");
+    click(dialog.getWindow().getDecorView(), "Unlock");
     Assert.assertFalse(dialog.isShowing());
   }
 
@@ -161,7 +167,16 @@ public class HomeTest {
     item.performClick();
   }
 
+  /** Null while it, or something around it, is hidden. */
+  View shownOnly(View group, String name) {
+    View item = find(group, name);
+    for (View v = item; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null)
+      if (v.getVisibility() != View.VISIBLE) return null;
+    return item;
+  }
+
   View find(View v, String name) {
+    if (name.contentEquals(v.getContentDescription() == null ? "" : v.getContentDescription())) return v;
     if (v instanceof android.widget.TextView
         && ((android.widget.TextView) v).getText().toString().equals(name)) return v;
     if (v instanceof ViewGroup) {

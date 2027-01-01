@@ -4,7 +4,7 @@ import Foundation
 enum PlaySettings {
     enum Name: String, CaseIterable {
         case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance, speed
-        case corruptEnabled, corruptInterval, corruptLimit, corruptMemory, corruptGraphics, corruptAudio
+        case corruptEnabled, corruptInterval, corruptLimit, corruptMemory, corruptGraphics, corruptAudio, corruptStrength, corruptCode
     }
 
     static func key(_ name: Name, _ bundleID: String) -> String { "play.\(name.rawValue).\(bundleID)" }
@@ -33,7 +33,19 @@ enum PlaySettings {
         var corruptMemory = true
         var corruptGraphics = true
         var corruptAudio = true
+        /// 1 a little, 2 wild, 3 total chaos.
+        var corruptStrength = 2
+        /// Six characters: the same ones give the same glitches in the same order. "": new ones each time.
+        var corruptCode = ""
     }
+
+    /// The number behind a code, or nil for one that can't be right. A code is what "Copy code" gives: six digits or A to F.
+    static func corruptSeed(_ code: String) -> UInt32? {
+        let clean = code.filter { !$0.isWhitespace && $0 != "-" }
+        guard clean.count == 6, let seed = UInt32(clean, radix: 16), seed != 0, !clean.hasPrefix("+") else { return nil }
+        return seed
+    }
+    static func corruptCode(_ seed: UInt32) -> String { String(format: "%06X", seed & 0xFFFFFF) }
 
     static func choice(_ bundleID: String, defaults: UserDefaults = .standard) -> Choice {
         #if os(iOS)
@@ -59,7 +71,8 @@ enum PlaySettings {
                       musicLevel: level(.musicLevel), effectLevel: level(.effectLevel),
                       sharp2D: value(.sharp2D, sharpDefault), look: PictureLook(rawValue: value(.look, "")) ?? .none, scale: value(.scale, 3) == 2 ? 2 : 3,
                       corruptEnabled: value(.corruptEnabled, false), corruptInterval: interval, corruptLimit: limit,
-                      corruptMemory: value(.corruptMemory, true), corruptGraphics: value(.corruptGraphics, true), corruptAudio: value(.corruptAudio, true))
+                      corruptMemory: value(.corruptMemory, true), corruptGraphics: value(.corruptGraphics, true), corruptAudio: value(.corruptAudio, true),
+                      corruptStrength: min(max(value(.corruptStrength, usual.corruptStrength), 1), 3), corruptCode: value(.corruptCode, ""))
     }
 
     /// Nothing of a deleted game stays behind.

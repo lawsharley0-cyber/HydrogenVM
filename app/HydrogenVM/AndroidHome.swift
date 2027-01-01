@@ -1,197 +1,328 @@
 import SwiftUI
 
-/// The drawer and search share the selected platform with Home.
+/// Android 4's Home screen: a search bar, a clock and the games on a wallpaper, five things without names at the bottom,
+/// and the black drawer with everything in it.
 struct AndroidHome: View {
     let games: [InstalledApp]
     let library: [InstalledApp]
+    /// iPhone games are installed too; the drawer has an icon that leads to them.
     let mixed: Bool
     let recent: [InstalledApp]
     let play: (InstalledApp) -> Void
     let details: (InstalledApp) -> Void
-    let add: () -> Void
-    let diary: () -> Void
-    let settings: () -> Void
-    let switchHome: () -> Void
+    let forget: (InstalledApp) -> Void
+    let add, diary, settings, switchHome: () -> Void
     @Environment(DeviceDesk.self) private var desk
-    @AppStorage("device.wallpaper.holo") private var sky = "sky"
-    @AppStorage("device.widget") private var widget = true
-    @Environment(\.verticalSizeClass) private var vertical
-    @State private var page = 0
-    @State private var query = ""
-    @State private var drawer = false
-    @State private var showingRecent = false
-    @FocusState private var searching: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var displayed: [InstalledApp] {
-        if !query.isEmpty {
-            return library.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.info.bundleIdentifier.localizedCaseInsensitiveContains(query) }
-        }
-        if drawer { return library }
-        if showingRecent { return recent }
-        return games
-    }
-
-    private func home() {
-        query = ""
-        drawer = false
-        showingRecent = false
-        searching = false
-        page = 0
-    }
+    @Environment(\.verticalSizeClass) private var vertical
+    @AppStorage("device.wallpaper.holo") private var sky = WallpaperStore.holoFirst
+    @AppStorage(HoloWidget.key) private var widget = HoloWidget.digital.rawValue
+    @State private var drawerPage = 0
+    @State private var widgets = false
+    @State private var query = ""
+    @FocusState private var searching: Bool
 
     var body: some View {
-        let normal = !drawer && !showingRecent && query.isEmpty
-        let pages = HomePages.split(displayed, rows: normal ? 1 : 5)
-        VStack(spacing: 0) {
-            if mixed && normal {
-                HoloTabs(titles: ["iPhone", "Android"], active: 1) { index in
-                    if index == 0 { switchHome() }
-                }
+        ZStack {
+            switch desk.panel {
+            case .home: home.transition(.opacity)
+            case .drawer: drawer.transition(.scale(scale: 0.86).combined(with: .opacity))
+            case .recents: recents.transition(.opacity)
+            case .search: search.transition(.opacity)
             }
-            HStack {
-                Button { switchHome() } label: { Image(systemName: "square.grid.2x2.fill").frame(width: 40, height: 40) }
-                    .accessibilityLabel("Classic iPhone Home")
-                TextField("", text: $query, prompt: Text("Search games").foregroundColor(.white.opacity(0.88)))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($searching)
-                    .submitLabel(.search).font(Holo.title).textFieldStyle(HoloInput())
-                    .accessibilityLabel("Search games")
-                Button { if query.isEmpty { searching = true } else { query = "" } } label: {
-                    Image(systemName: query.isEmpty ? "magnifyingglass" : "xmark.circle.fill").frame(width: 40, height: 40)
-                }.accessibilityLabel(query.isEmpty ? "Search" : "Clear search")
-            }.padding(.horizontal, 3).padding(.vertical, 4)
-                .shadow(color: .black.opacity(0.35), radius: 2, y: 2)
-                .padding(.horizontal, 12).padding(.top, 18)
-            if !normal && query.isEmpty {
-                HoloTabs(titles: ["Apps", "Recent", "System"], active: drawer ? 0 : 1) { index in
-                    desk.tick()
-                    if index == 2 { desk.launcher = true }
-                    else { home(); drawer = index == 0; showingRecent = index == 1 }
-                }
-            }
-            if !query.isEmpty {
-                HStack {
-                    Text("Results").bold()
+        }
+        .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { ground }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: desk.panel)
+        .onChange(of: desk.panel) { _, panel in
+            if panel != .search { query = "" }
+            if panel == .home { (drawerPage, widgets) = (0, false) }
+        }
+    }
+
+    @ViewBuilder private var ground: some View {
+        if desk.panel == .drawer || desk.panel == .search { Color.black.ignoresSafeArea() }
+        else {
+            Group { if sky == "sky" { HoloSky() } else { WallpaperView(name: sky).ignoresSafeArea() } }
+                .overlay { if desk.panel == .recents { Color.black.opacity(0.8).ignoresSafeArea() } }
+        }
+    }
+
+    // MARK: Home
+
+    private var home: some View {
+        let clock = widget != HoloWidget.none.rawValue && vertical != .compact
+        // The clock takes the first page's upper half.
+        let first = Array(games.prefix(clock ? 8 : 16)), pages = [first[...]] + HomePages.split(Array(games.dropFirst(first.count)), rows: 4)
+        return VStack(spacing: 0) {
+            Button { desk.tick(); desk.panel = .search } label: {
+                HStack(spacing: 10) {
+                    Text("Search games").font(.custom("Roboto-Light", fixedSize: 18)).foregroundStyle(.white.opacity(0.85))
                     Spacer()
-                    Button("Home") { home() }
-                }.padding(.horizontal, 18).frame(height: 38)
+                    HoloPicture("search").frame(width: 32, height: 32)
+                }
+                .padding(.leading, 14).padding(.trailing, 6).frame(height: 44)
+                .background(.black.opacity(0.28)).overlay { Rectangle().strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+                .contentShape(.rect)
             }
-            if normal && widget && vertical != .compact {
-                Button { desk.open(.clock) } label: {
-                    TimelineView(.everyMinute) { tick in
-                        VStack(alignment: .leading) {
-                            Text(tick.date, style: .time).font(.custom("Roboto-Light", size: 45, relativeTo: .largeTitle)).monospacedDigit()
-                            Text(tick.date, format: .dateTime.weekday(.wide).day().month(.wide)).font(.subheadline)
-                        }.shadow(radius: 3).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22)
-                    }
-                }.padding(.top, 12)
-            }
-            if drawer && query.isEmpty && vertical != .compact {
-                Button("System applications", systemImage: "square.grid.3x3") { desk.launcher = true }
-                    .frame(maxWidth: .infinity, minHeight: 44).background(.black.opacity(0.5))
-                    .accessibilityIdentifier("device-apps")
-            }
-            if normal && library.isEmpty {
-                DeskGrid { if $0 == .settings { settings() } else { desk.open($0) } }
-            } else if pages.isEmpty {
+            .accessibilityLabel("Search games")
+            .padding(.horizontal, 12).padding(.top, 10)
+            if games.isEmpty {
                 Spacer()
-                Text(query.isEmpty ? "No games here yet" : "No games found").font(.headline)
-                if query.isEmpty { Button("Import a game", action: add).buttonStyle(.bordered) }
-                Spacer()
+                if clock { face }
+                Button(action: add) {
+                    Text("Touch here to import a game").font(Holo.body).padding(.horizontal, 20).frame(minHeight: 48).background(.black.opacity(0.4))
+                }.padding(.top, 30)
+                Spacer(); Spacer()
             } else {
-                TabView(selection: $page) {
+                TabView(selection: Bindable(desk).page) {
                     ForEach(pages.indices, id: \.self) { index in
-                        grid(pages[index]).tag(index)
+                        VStack(spacing: 0) {
+                            if index == 0 && clock { face.frame(maxHeight: .infinity) }
+                            grid(pages[index].map(Entry.game), rows: index == 0 && clock ? 2 : 4)
+                        }.tag(index)
                     }
                 }.tabViewStyle(.page(indexDisplayMode: .never))
             }
+            pageLine(pages.count, chosen: desk.page) { desk.page = $0 }
+            hotseat
+        }
+        .onChange(of: pages.count) { _, count in desk.page = HomePages.valid(desk.page, count: count) }
+    }
+
+    @ViewBuilder private var face: some View {
+        Button { desk.open(.clock) } label: {
+            if widget == HoloWidget.analog.rawValue { ClockFace(size: 170, face: .black.opacity(0.35), ink: .white, second: nil) } else { HoloClock() }
+        }.accessibilityHint("Opens the clock")
+    }
+
+    /// A thin line over the dock; the bright part of it is the page.
+    private func pageLine(_ count: Int, chosen: Int, choose: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 0) {
+            ForEach(0..<max(1, count), id: \.self) { index in
+                Button { withAnimation(reduceMotion ? nil : .easeInOut) { choose(index) } } label: {
+                    Rectangle().fill(index == chosen && count > 1 ? Holo.blue : .white.opacity(0.28)).frame(height: index == chosen && count > 1 ? 3 : 1)
+                        .frame(maxWidth: .infinity).frame(height: 20).contentShape(.rect)
+                }
+                .accessibilityLabel("Page \(index + 1) of \(max(1, count))").accessibilityAddTraits(index == chosen ? .isSelected : [])
+            }
+        }.padding(.horizontal, 8)
+    }
+
+    private var hotseat: some View {
+        HStack(spacing: 0) {
+            seat("Import", add) { ShortcutArt(kind: .add, size: 50) }
+            seat("Play Diary", diary) { ShortcutArt(kind: .diary, size: 50) }
+            seat("Apps", { desk.panel = .drawer }) {
+                HoloPicture("allapps").frame(width: 52, height: 52)
+            }
+            seat("Browser", { desk.open(.browser) }) { DeskArt(app: .browser, size: 50) }
+            seat("Settings", settings) { DeskArt(app: .settings, size: 50) }
+        }.padding(.horizontal, 6).padding(.bottom, 8)
+    }
+    private func seat(_ name: String, _ action: @escaping () -> Void, @ViewBuilder _ art: () -> some View) -> some View {
+        Button { desk.tick(); action() } label: { art().frame(maxWidth: .infinity).frame(height: 62).contentShape(.rect) }.accessibilityLabel(name)
+    }
+
+    // MARK: Icons
+
+    private enum Entry: Identifiable {
+        case game(InstalledApp), app(DeskApp), iphone
+        var id: String {
+            switch self {
+            case .game(let game): "game-" + game.id
+            case .app(let app): "desk-" + app.id
+            case .iphone: "iphone-games"
+            }
+        }
+        var title: String {
+            switch self {
+            case .game(let game): game.title
+            case .app(let app): app.title(.holo)
+            case .iphone: "iPhone games"
+            }
+        }
+    }
+
+    private func grid(_ entries: [Entry], rows: Int) -> some View {
+        GeometryReader { place in
+            let height = place.size.height / CGFloat(rows)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: HomePages.columns), spacing: 0) {
+                ForEach(entries) { entry in icon(entry, size: max(34, min(58, height - 26))).frame(height: height) }
+            }.padding(.horizontal, 6)
+        }
+    }
+
+    @ViewBuilder private func icon(_ entry: Entry, size: CGFloat) -> some View {
+        switch entry {
+        case .game(let game):
+            Button { desk.tick(); play(game) } label: {
+                VStack(spacing: 4) {
+                    HoloGameIcon(game: game, size: size)
+                    HoloIconName(text: game.title)
+                }.frame(maxWidth: .infinity).contentShape(.rect)
+            }
+            .accessibilityHint("Hold for game details")
+            .contextMenu { Button("Game details and tools", systemImage: "info.circle") { details(game) } }
+            .accessibilityAction(named: "Game details") { details(game) }
+        case .app(let app):
+            Button { if app == .settings { settings() } else { desk.open(app) } } label: { DeskIcon(app: app, size: size) }
+                .accessibilityIdentifier("desk-" + app.id)
+        case .iphone:
+            Button(action: switchHome) {
+                VStack(spacing: 4) {
+                    ShortcutArt(kind: .phone, size: size)
+                    HoloIconName(text: entry.title)
+                }.frame(maxWidth: .infinity).contentShape(.rect)
+            }
+        }
+    }
+
+    // MARK: The drawer
+
+    private var drawer: some View {
+        let all = (library.map(Entry.game) + DeskApp.allCases.map(Entry.app) + (mixed ? [.iphone] : [])).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        let pages = stride(from: 0, to: all.count, by: 20).map { Array(all[$0...].prefix(20)) }
+        return VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ForEach(pages.indices, id: \.self) { index in
-                    if abs(page - index) <= 3 {
-                        Button { withAnimation(reduceMotion ? nil : .easeInOut) { page = index } } label: {
-                            Image(systemName: index == 0 ? "house.fill" : "square.fill")
-                                .font(.system(size: index == 0 ? 11 : 8)).opacity(index == page ? 1 : 0.5)
-                                .frame(width: 30, height: 36)
-                        }.accessibilityLabel("Page \(index + 1) of \(pages.count)")
-                    }
-                }
-            }.shadow(radius: 2)
-            HStack(spacing: 1) {
-                shortcut("Import", "arrow.down.to.line", .green, add)
-                shortcut("Recent", "clock.fill", .orange) { home(); showingRecent = true }
-                shortcut("Diary", "book.closed.fill", .yellow, diary)
-                shortcut("Settings", "gearshape.fill", .blue, settings)
-                shortcut(drawer ? "Home" : "Apps", drawer ? "house.fill" : "square.grid.3x3.fill", nil) {
-                    let open = !drawer
-                    home()
-                    drawer = open
-                }
-            }.padding(.horizontal, 4).padding(.bottom, 6)
-            HStack {
-                Button("Back", systemImage: "arrow.uturn.backward") {
-                    if searching || !normal { home() }
-                    else if page > 0 { page -= 1 }
-                    else { desk.shade = true }
-                }
-                Button("Home", systemImage: "house") { home() }
-                Button("Recent apps", systemImage: "rectangle.on.rectangle") { home(); showingRecent = true }
-            }.labelStyle(.iconOnly).buttonStyle(NavKey()).background(.black)
+                tab("Apps", chosen: !widgets) { widgets = false }
+                tab("Widgets", chosen: widgets) { widgets = true }
+                Spacer()
+                Button(action: add) { Image(systemName: "plus").font(.system(size: 20)).frame(width: 52, height: 46) }.accessibilityLabel("Import a game")
+            }
+            .background(alignment: .bottom) { Rectangle().fill(Holo.blue.opacity(0.55)).frame(height: 1) }
+            if widgets { clocks } else {
+                TabView(selection: $drawerPage) {
+                    ForEach(pages.indices, id: \.self) { index in grid(pages[index], rows: 5).padding(.top, 8).tag(index) }
+                }.tabViewStyle(.page(indexDisplayMode: .never))
+                pageLine(pages.count, chosen: drawerPage) { drawerPage = $0 }
+            }
         }
-        .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
-        .background {
-            if normal {
-                if sky == "sky" { HoloSky() } else { WallpaperView(name: sky) }
-            } else { Holo.ground.ignoresSafeArea() }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: normal)
-        .onChange(of: query) { page = 0 }
-        .onChange(of: pages.count) { _, count in page = HomePages.valid(page, count: count) }
+        .onChange(of: pages.count) { _, count in drawerPage = HomePages.valid(drawerPage, count: count) }
     }
-
-    private func grid(_ apps: ArraySlice<InstalledApp>) -> some View {
-        GeometryReader { size in
-            let height = max(78, min(104, (size.size.height - 12) / 5))
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
-                    ForEach(apps) { game in
-                        Button { play(game) } label: {
-                            VStack(spacing: 6) {
-                                AppIcon(path: game.info.iconPath)
-                                    .overlay(alignment: .topTrailing) {
-                                        if !game.info.runnable { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.white, .orange) }
-                                    }
-                                Text(game.title).lineLimit(1).font(Holo.detail).shadow(radius: 2, y: 1)
-                            }.frame(maxWidth: .infinity).frame(height: height).contentShape(.rect)
-                        }
-                        .buttonStyle(HoloPress())
-                        .accessibilityHint("Hold for game details")
-                        .contextMenu { Button("Game details and tools") { details(game) } }
-                        .accessibilityAction(named: "Game details") { details(game) }
-                    }
-                }.padding(.horizontal, 4)
-                .frame(minHeight: max(0, size.size.height - 8), alignment: drawer || showingRecent || !query.isEmpty ? .top : .bottom)
-            }.scrollBounceBehavior(.basedOnSize)
-        }
-    }
-
-    private func shortcut(_ title: String, _ symbol: String, _ color: Color?, _ action: @escaping () -> Void) -> some View {
+    private func tab(_ title: String, chosen: Bool, _ action: @escaping () -> Void) -> some View {
         Button { desk.tick(); action() } label: {
-            VStack(spacing: 6) {
-                if let app = DeskApp(rawValue: title.lowercased()), let image = desk.choices.icons[app] {
-                    Image(uiImage: image).resizable().scaledToFit().frame(width: 46, height: 46)
-                } else {
-                    Image(systemName: symbol).font(.system(size: color == nil ? 38 : 27, weight: .medium))
-                        .shadow(radius: 1, y: 1).frame(width: 46, height: 46)
-                        .background {
-                            if let color {
-                                RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [color, color.opacity(0.7), color], startPoint: .top, endPoint: .bottom))
-                                    .overlay { RoundedRectangle(cornerRadius: 5).stroke(.white.opacity(0.6)) }
-                                    .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+            Text(title.uppercased()).font(.custom("Roboto-Bold", fixedSize: 13)).foregroundStyle(chosen ? .white : Color(white: 0.6))
+                .padding(.horizontal, 22).frame(height: 46)
+                .overlay(alignment: .bottom) { if chosen { Rectangle().fill(Holo.blue).frame(height: 4) } }.contentShape(.rect)
+        }.accessibilityAddTraits(chosen ? .isSelected : []).accessibilityIdentifier("drawer-" + title.lowercased())
+    }
+
+    /// A touch puts the clock on Home.
+    private var clocks: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)], spacing: 2) {
+                ForEach(HoloWidget.allCases) { kind in
+                    Button { desk.tick(); widget = kind.rawValue; desk.home() } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Group {
+                                switch kind {
+                                case .digital: HoloClock(size: 44)
+                                case .analog: ClockFace(size: 92, face: .clear, ink: .white, second: nil)
+                                case .none: Image(systemName: "nosign").font(.system(size: 34)).foregroundStyle(Color(white: 0.5))
+                                }
+                            }.frame(maxWidth: .infinity).frame(height: 116)
+                            HStack {
+                                Text(kind == .none ? "No clock" : kind.title + " clock").font(Holo.detail)
+                                Spacer()
+                                Text(kind == widget_ ? "ON HOME" : kind == .none ? "" : "4 × 2").font(Holo.detail).foregroundStyle(kind == widget_ ? Holo.blue : Color(white: 0.6))
                             }
-                        }
+                        }.padding(10).background(Color(white: 0.09)).contentShape(.rect)
+                    }
                 }
-                Text(title).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.8).shadow(radius: 1, y: 1)
-            }.frame(maxWidth: .infinity).contentShape(.rect)
-        }.accessibilityLabel(title)
+            }.padding(2)
+        }
+    }
+    private var widget_: HoloWidget { HoloWidget(rawValue: widget) ?? .digital }
+
+    // MARK: Recent apps
+
+    private var recents: some View {
+        ScrollView {
+            LazyVStack(spacing: 20) {
+                ForEach(recent.prefix(12)) { game in
+                    RecentCard(title: game.title, play: { play(game) }, remove: { forget(game) }) {
+                        HoloGameIcon(game: game, size: 118).scaleEffect(1.7).blur(radius: 12).opacity(0.55).overlay { HoloGameIcon(game: game, size: 56) }
+                    }
+                }
+                ForEach(desk.recent) { app in
+                    RecentCard(title: app.title(.holo), play: { desk.open(app) }, remove: { desk.recent.removeAll { $0 == app } }) {
+                        Holo.ground.overlay { DeskArt(app: app, size: 56) }
+                    }
+                }
+            }.padding(.vertical, 26).padding(.horizontal, 14)
+        }
+        .defaultScrollAnchor(.bottom)
+        .overlay { if recent.isEmpty && desk.recent.isEmpty { Text("Your recent screens appear here").font(Holo.title).foregroundStyle(Color(white: 0.6)) } }
+    }
+
+    // MARK: Search
+
+    private var search: some View {
+        let words = query.trimmingCharacters(in: .whitespaces)
+        let games = library.filter { words.isEmpty ? recent.prefix(6).contains($0) : $0.title.localizedCaseInsensitiveContains(words) || $0.info.bundleIdentifier.localizedCaseInsensitiveContains(words) }
+        let apps = words.isEmpty ? [] : DeskApp.allCases.filter { $0.title(.holo).localizedCaseInsensitiveContains(words) }
+        return VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                TextField("", text: $query, prompt: Text("Search games").foregroundStyle(.white.opacity(0.6)))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).focused($searching)
+                    .font(Holo.title).textFieldStyle(HoloInput()).accessibilityLabel("Search games")
+                if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel("Clear search") }
+            }.padding(.horizontal, 10).padding(.vertical, 6)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(games) { game in
+                        row(game.title, { play(game) }) { HoloGameIcon(game: game, size: 42) }.contextMenu { Button("Game details and tools") { details(game) } }
+                    }
+                    ForEach(apps) { app in row(app.title(.holo), { if app == .settings { settings() } else { desk.open(app) } }) { DeskArt(app: app, size: 42) } }
+                }
+                if !words.isEmpty && games.isEmpty && apps.isEmpty { Text("No matches").font(Holo.body).foregroundStyle(Color(white: 0.6)).padding(40) }
+            }.scrollDismissesKeyboard(.interactively)
+        }.onAppear { searching = true }
+    }
+    private func row(_ title: String, _ action: @escaping () -> Void, @ViewBuilder _ art: () -> some View) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) { art(); Text(title).font(Holo.body).lineLimit(1); Spacer() }
+                .padding(.horizontal, 14).frame(height: 60).contentShape(.rect)
+                .overlay(alignment: .bottom) { Rectangle().fill(Color(white: 0.2)).frame(height: 1) }
+        }
+    }
+}
+
+/// Square, with no shine: Android left the shape of an icon to the game.
+private struct HoloGameIcon: View {
+    let game: InstalledApp
+    let size: CGFloat
+    var body: some View {
+        AppIcon(path: game.info.iconPath, size: size)
+            .overlay(alignment: .topTrailing) {
+                if !game.info.runnable { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: size * 0.3)).foregroundStyle(.black, .yellow).offset(x: 4, y: -4) }
+            }
+    }
+}
+
+/// A picture of what was open. A push to the side throws it away.
+private struct RecentCard<Picture: View>: View {
+    let title: String
+    let play, remove: () -> Void
+    @ViewBuilder let picture: Picture
+    @State private var push: CGFloat = 0
+
+    var body: some View {
+        Button(action: play) {
+            HStack(alignment: .top, spacing: 14) {
+                Text(title).font(Holo.body).lineLimit(2).multilineTextAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.top, 6)
+                    .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.25)).frame(height: 1).offset(y: 6) }
+                Rectangle().fill(Color(white: 0.12)).overlay { picture }.frame(width: 196, height: 122).clipped()
+                    .overlay { Rectangle().strokeBorder(.white.opacity(0.35), lineWidth: 1) }
+            }.contentShape(.rect)
+        }
+        .offset(x: push).opacity(1 - min(0.9, Double(abs(push)) / 260))
+        .simultaneousGesture(DragGesture(minimumDistance: 24)
+            .onChanged { if abs($0.translation.width) > abs($0.translation.height) { push = $0.translation.width } }
+            .onEnded { _ in if abs(push) > 120 { remove() } else { withAnimation(.easeOut(duration: 0.15)) { push = 0 } } })
+        .accessibilityLabel(title).accessibilityAction(named: "Remove from list", remove)
     }
 }

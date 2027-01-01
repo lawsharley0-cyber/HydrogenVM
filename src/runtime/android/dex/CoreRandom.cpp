@@ -120,8 +120,10 @@ std::optional<Value> CoreRandom::invoke(Heap& heap, std::u16string_view type,
         states_[id] = State{initialScramble(static_cast<uint64_t>(wideInt(args[1]))), 0.0, false};
         return Value{ValueKind::Void};
     }
-    const auto found = states_.find(id);
-    if (found == states_.end()) throw FormatError("Random used before its constructor");
+    // A subclass may ask before Random's own constructor has run, and SecureRandom.getInstance() has none: a seed of its own.
+    auto found = states_.find(id);
+    if (found == states_.end()) found = states_.emplace(id, State{initialScramble((seedUniquifier_ *= kUniquifierMultiplier) ^
+        static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())), 0.0, false}).first;
     auto& state = found->second;
 
     if (name == u"setSeed" && sig == u"(J)V") {

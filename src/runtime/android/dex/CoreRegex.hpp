@@ -3,6 +3,8 @@
 #include "runtime/android/dex/CoreLang.hpp"
 #include "runtime/android/dex/Heap.hpp"
 
+#include <map>
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -38,6 +40,8 @@ class CoreRegex {
 public:
     static bool hasClass(std::u16string_view descriptor);
     // What Locale.getDefault() answers. Set before the first class runs.
+    // Locale.GERMANY and the like, one object each.
+    std::optional<uint32_t> namedLocale(Heap& heap, std::u16string_view name);
     void setDefaultLocale(std::u16string language, std::u16string country) {
         phoneLocale_ = {std::move(language), std::move(country), u""};
     }
@@ -75,6 +79,7 @@ private:
     std::unordered_map<uint32_t, MatcherState> matchers_;
     std::unordered_map<uint32_t, LocaleData> locales_;
     uint32_t defaultLocale_ = 0;
+    std::map<std::u16string, uint32_t, std::less<>> named_;
     LocaleData phoneLocale_{u"en", u"US", u""};
 };
 

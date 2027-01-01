@@ -30,14 +30,17 @@ bool isMapType(std::u16string_view t) {
            t == u"Ljava/util/TreeMap;" || t == u"Ljava/util/WeakHashMap;" ||
            t == u"Ljava/util/IdentityHashMap;" || t == u"Ljava/util/EnumMap;" ||
            t == u"Ljava/util/concurrent/ConcurrentHashMap;" || t == u"Ljava/util/concurrent/ConcurrentMap;" ||
-           t == u"Ljava/util/Hashtable;" ||
+           t == u"Ljava/util/Hashtable;" || t == u"Ljava/util/SortedMap;" || t == u"Ljava/util/NavigableMap;" ||
+           t == u"Ljava/util/concurrent/ConcurrentSkipListMap;" ||
            t == u"Ljava/util/AbstractMap;" || t == u"Ljava/util/Map;";
 }
 
 bool isSetType(std::u16string_view t) {
     return t == u"Ljava/util/HashSet;" || t == u"Ljava/util/LinkedHashSet;" ||
            t == u"Ljava/util/TreeSet;" || t == u"Ljava/util/EnumSet;" ||
-           t == u"Ljava/util/concurrent/CopyOnWriteArraySet;" ||
+           t == u"Ljava/util/concurrent/CopyOnWriteArraySet;" || t == u"Ljava/util/AbstractSet;" ||
+           t == u"Ljava/util/SortedSet;" || t == u"Ljava/util/NavigableSet;" ||
+           t == u"Ljava/util/concurrent/ConcurrentSkipListSet;" ||
            t == u"Ljava/util/Set;";
 }
 
@@ -49,7 +52,8 @@ bool isListType(std::u16string_view t) {
            t == u"Ljava/util/ArrayDeque;" || t == u"Ljava/util/List;" ||
            t == u"Ljava/util/Collection;" || t == u"Ljava/util/Deque;" ||
            t == u"Ljava/util/Queue;" || t == u"Ljava/util/AbstractList;" ||
-           t == u"Ljava/util/AbstractCollection;";
+           t == u"Ljava/util/concurrent/ConcurrentLinkedQueue;" || t == u"Ljava/util/concurrent/ConcurrentLinkedDeque;" ||
+           t == u"Ljava/util/AbstractSequentialList;" || t == u"Ljava/util/AbstractCollection;";
 }
 
 uint32_t copyToArray(Heap& heap, const std::vector<uint32_t>& items, uint32_t targetArr) {
@@ -82,7 +86,7 @@ bool CoreCollections::equal(Heap& heap, uint32_t lhs, uint32_t rhs) const {
 bool CoreCollections::hasClass(std::u16string_view type) {
     return type == u"Ljava/util/Arrays;" || type == u"Ljava/util/Collections;" ||
            type == u"Ljava/util/Iterator;" || type == u"Ljava/util/ListIterator;" ||
-           type == u"Ljava/util/Map$Entry;" ||
+           type == u"Ljava/util/Map$Entry;" || type == u"Ljava/util/Collections$ReverseComparator;" ||
            type == u"Ljava/util/stream/Stream;" ||
            isMapType(type) || isSetType(type) || isListType(type);
 }
@@ -90,6 +94,7 @@ bool CoreCollections::hasClass(std::u16string_view type) {
 std::vector<uint32_t> CoreCollections::elementsOf(uint32_t id) const {
     if (auto it = lists_.find(id); it != lists_.end()) return it->second;
     if (auto it = sets_.find(id); it != sets_.end()) return it->second;
+    if (id && foreign_) if (auto items = foreign_(id)) return *std::move(items);
     return {};
 }
 
@@ -238,13 +243,11 @@ std::optional<Value> CoreCollections::arraysMethod(Heap& heap, std::u16string_vi
         const uint32_t from = (args.size() == 4) ? uint32_t(std::max<int32_t>(0, integer(args[1]))) : 0u;
         const uint32_t to = (args.size() == 4) ? std::min<uint32_t>(length, uint32_t(std::max<int32_t>(0, integer(args[2])))) : length;
         const uint32_t cmpId = reference(args.back());
-        if (to > from + 1 && cmpId && compare_) {
+        if (to > from + 1) {
             std::vector<uint32_t> items;
             items.reserve(to - from);
             for (uint32_t i = from; i < to; ++i) items.push_back(reference(heap.element(a, int32_t(i))));
-            std::stable_sort(items.begin(), items.end(), [&](uint32_t x, uint32_t y) {
-                return compare_(cmpId, x, y) < 0;
-            });
+            sortItems(items, cmpId);
             for (uint32_t i = 0; i < items.size(); ++i) heap.setElement(a, int32_t(from + i), ref(items[i]));
         }
         return Value{ValueKind::Void};
@@ -273,7 +276,7 @@ std::optional<Value> CoreCollections::arraysMethod(Heap& heap, std::u16string_vi
         }
         return word(h);
     }
-    return {};
+    return moreArrays(heap, name, sig, args);
 }
 
 std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view name,
@@ -285,17 +288,29 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
             if (sig != u"()V" && integer(args[1]) < 0)
                 throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
             maps_.try_emplace(id);
+            noteSorted(heap, id, 0);
+            return Value{ValueKind::Void};
+        }
+        if (sig == u"(Ljava/util/Comparator;)V") {
+            maps_.try_emplace(id);
+            noteSorted(heap, id, reference(args[1]));
             return Value{ValueKind::Void};
         }
         if (sig == u"(Ljava/lang/Class;)V") {
             maps_.try_emplace(id);
+            noteSorted(heap, id, 0);   // an EnumMap: in the order the constants are declared
             return Value{ValueKind::Void};
         }
-        if (sig == u"(Ljava/util/Map;)V") {
-            auto& dst = maps_[id];
-            dst.clear();
+        if (sig == u"(Ljava/util/Map;)V" || sig == u"(Ljava/util/SortedMap;)V") {
             const uint32_t srcId = reference(args[1]);
-            if (auto it = maps_.find(srcId); it != maps_.end()) dst = it->second;
+            const auto from = maps_.find(srcId);
+            const Entries copy = from == maps_.end() ? Entries{} : from->second;
+            maps_[id].clear();
+            const auto was = sorted_.find(srcId);
+            noteSorted(heap, id, sig == u"(Ljava/util/SortedMap;)V" && was != sorted_.end() ? was->second : 0);
+            if (!sorted_.contains(id)) maps_[id] = copy;
+            else for (const auto& entry : copy)
+                if (const auto [at, there] = placeInMap(heap, id, entry.first); !there) maps_[id].insert(maps_[id].begin() + std::ptrdiff_t(at), entry);
             return Value{ValueKind::Void};
         }
         return {};
@@ -309,22 +324,16 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
     if (name == u"size" && sig == u"()I") return word(uint32_t(entries.size()));
     if (name == u"putIfAbsent" && sig == u"(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;" && args.size() == 3) {
         const uint32_t key = reference(args[1]), val = reference(args[2]);
-        for (auto& [k, v] : entries) {
-            if (equal(heap, k, key)) return ref(v);
-        }
-        entries.push_back({key, val});
+        const auto [at, there] = placeInMap(heap, id, key);
+        if (there) return ref(entries[at].second);
+        entries.insert(entries.begin() + std::ptrdiff_t(at), {key, val});
         return ref(0);
     }
     if (name == u"computeIfAbsent" &&
         sig == u"(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;" && args.size() == 3) {
         const uint32_t key = reference(args[1]), fn = reference(args[2]);
         if (!fn) throw JavaException{u"Ljava/lang/NullPointerException;"};
-        for (auto& [k, v] : entries) {
-            if (equal(heap, k, key)) {
-                if (v != 0) return ref(v);
-                break;
-            }
-        }
+        if (const auto [at, there] = placeInMap(heap, id, key); there && entries[at].second) return ref(entries[at].second);
         if (!functionApply_) return ref(0);
         mutex_.unlock();
         uint32_t computed = 0;
@@ -337,9 +346,8 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
         mutex_.lock();
         if (computed != 0) {
             auto& cur = maps_[id];
-            auto it = std::find_if(cur.begin(), cur.end(), [&](const auto& e) { return equal(heap, e.first, key); });
-            if (it == cur.end()) cur.push_back({key, computed});
-            else it->second = computed;
+            if (const auto [at, there] = placeInMap(heap, id, key); there) cur[at].second = computed;
+            else cur.insert(cur.begin() + std::ptrdiff_t(at), {key, computed});
         }
         return ref(computed);
     }
@@ -352,6 +360,7 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
         const uint32_t copy = heap.object(heap.typeOf(id));
         const Entries dup = entries;
         maps_[copy] = dup;
+        if (const auto s = sorted_.find(id); s != sorted_.end()) sorted_[copy] = s->second;
         return ref(copy);
     }
     if (name == u"putAll" && sig == u"(Ljava/util/Map;)V" && args.size() == 2) {
@@ -359,9 +368,8 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
         if (auto sit = maps_.find(srcId); sit != maps_.end()) {
             const auto copy = sit->second;
             for (const auto& kv : copy) {
-                auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& e) { return equal(heap, kv.first, e.first); });
-                if (it == entries.end()) entries.emplace_back(kv.first, kv.second);
-                else it->second = kv.second;
+                if (const auto [at, there] = placeInMap(heap, id, kv.first); there) entries[at].second = kv.second;
+                else entries.insert(entries.begin() + std::ptrdiff_t(at), kv);
             }
         }
         return Value{ValueKind::Void};
@@ -371,6 +379,7 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
         std::vector<uint32_t> keys;
         keys.reserve(entries.size());
         for (const auto& [k, _] : entries) keys.push_back(k);
+        views_[setId] = {id, View::Keys, keys};
         sets_.insert_or_assign(setId, std::move(keys));
         return ref(setId);
     }
@@ -379,6 +388,7 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
         std::vector<uint32_t> vals;
         vals.reserve(entries.size());
         for (const auto& [_, v] : entries) vals.push_back(v);
+        views_[listId] = {id, View::Values, vals};
         lists_.insert_or_assign(listId, std::move(vals));
         return ref(listId);
     }
@@ -391,6 +401,7 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
             entries_.insert_or_assign(eid, EntryState{id, k, v});
             es.push_back(eid);
         }
+        views_[setId] = {id, View::Entries, es};
         sets_.insert_or_assign(setId, std::move(es));
         return ref(setId);
     }
@@ -399,16 +410,17 @@ std::optional<Value> CoreCollections::mapMethod(Heap& heap, std::u16string_view 
     const bool remove = name == u"remove" && sig == u"(Ljava/lang/Object;)Ljava/lang/Object;";
     const bool containsKey = name == u"containsKey" && sig == u"(Ljava/lang/Object;)Z";
     const bool containsValue = name == u"containsValue" && sig == u"(Ljava/lang/Object;)Z";
-    if (!put && !get && !remove && !containsKey && !containsValue) return {};
+    if (!put && !get && !remove && !containsKey && !containsValue) return moreMap(heap, name, sig, args);
     const auto key = reference(args[1]);
-    const auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
-        return equal(heap, key, containsValue ? entry.second : entry.first);
-    });
+    auto it = entries.end();
+    size_t at = entries.size();
+    if (containsValue) it = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) { return equal(heap, key, entry.second); });
+    else if (const auto found = placeInMap(heap, id, key); at = found.first, found.second) it = entries.begin() + std::ptrdiff_t(at);
     if (containsKey || containsValue) return word(it != entries.end());
     const uint32_t previous = it == entries.end() ? 0 : it->second;
     if (put) {
         const uint32_t value = reference(args[2]);
-        if (it == entries.end()) entries.emplace_back(key, value);
+        if (it == entries.end()) entries.insert(entries.begin() + std::ptrdiff_t(at), {key, value});
         else it->second = value;
     } else if (remove && it != entries.end()) {
         entries.erase(it);
@@ -425,15 +437,21 @@ std::optional<Value> CoreCollections::setMethod(Heap& heap, std::u16string_view 
             if (sig != u"()V" && integer(args[1]) < 0)
                 throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
             sets_.try_emplace(id);
+            noteSorted(heap, id, 0);
             return Value{ValueKind::Void};
         }
-        if (sig == u"(Ljava/util/Collection;)V") {
-            auto& dst = sets_[id];
-            dst.clear();
-            for (uint32_t el : elementsOf(reference(args[1]))) {
-                if (std::none_of(dst.begin(), dst.end(), [&](uint32_t e) { return equal(heap, el, e); }))
-                    dst.push_back(el);
-            }
+        if (sig == u"(Ljava/util/Comparator;)V") {
+            sets_.try_emplace(id);
+            noteSorted(heap, id, reference(args[1]));
+            return Value{ValueKind::Void};
+        }
+        if (sig == u"(Ljava/util/Collection;)V" || sig == u"(Ljava/util/SortedSet;)V") {
+            const auto items = elementsOf(reference(args[1]));
+            sets_[id].clear();
+            const auto was = sorted_.find(reference(args[1]));
+            noteSorted(heap, id, sig == u"(Ljava/util/SortedSet;)V" && was != sorted_.end() ? was->second : 0);
+            for (uint32_t el : items)
+                if (const auto [at, there] = placeInSet(heap, id, el); !there) sets_[id].insert(sets_[id].begin() + std::ptrdiff_t(at), el);
             return Value{ValueKind::Void};
         }
         return {};
@@ -450,6 +468,7 @@ std::optional<Value> CoreCollections::setMethod(Heap& heap, std::u16string_view 
         const uint32_t copy = heap.object(heap.typeOf(id));
         const std::vector<uint32_t> dup = entries;
         sets_[copy] = dup;
+        if (const auto s = sorted_.find(id); s != sorted_.end()) sorted_[copy] = s->second;
         return ref(copy);
     }
     if (name == u"iterator" && sig == u"()Ljava/util/Iterator;") {
@@ -470,8 +489,8 @@ std::optional<Value> CoreCollections::setMethod(Heap& heap, std::u16string_view 
     if (name == u"addAll" && sig == u"(Ljava/util/Collection;)Z") {
         bool changed = false;
         for (uint32_t el : elementsOf(reference(args[1]))) {
-            if (std::none_of(entries.begin(), entries.end(), [&](uint32_t e) { return equal(heap, el, e); })) {
-                entries.push_back(el);
+            if (const auto [at, there] = placeInSet(heap, id, el); !there) {
+                entries.insert(entries.begin() + std::ptrdiff_t(at), el);
                 changed = true;
             }
         }
@@ -486,13 +505,12 @@ std::optional<Value> CoreCollections::setMethod(Heap& heap, std::u16string_view 
         return word(entries.size() != before ? 1u : 0u);
     }
     if (sig != u"(Ljava/lang/Object;)Z" ||
-        (name != u"contains" && name != u"add" && name != u"remove")) return {};
+        (name != u"contains" && name != u"add" && name != u"remove")) return moreSet(heap, name, sig, args);
     const auto value = reference(args[1]);
-    const auto it = std::find_if(entries.begin(), entries.end(),
-                                 [&](uint32_t entry) { return equal(heap, value, entry); });
-    const bool present = it != entries.end();
+    const auto [at, present] = placeInSet(heap, id, value);
+    const auto it = entries.begin() + std::ptrdiff_t(at);
     if (name == u"add") {
-        if (!present) entries.push_back(value);
+        if (!present) entries.insert(it, value);
         return word(!present);
     }
     if (name == u"remove" && present) entries.erase(it);
@@ -509,29 +527,61 @@ std::optional<Value> CoreCollections::listMethod(Heap& heap, std::u16string_view
             if (sig == u"(I)V" && (args.size() != 2 || integer(args[1]) < 0))
                 throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
             lists_.try_emplace(list);
+            noteSorted(heap, list, 0);
             return Value{ValueKind::Void};
         }
         if (sig == u"(Ljava/util/Collection;)V") {
-            lists_.insert_or_assign(list, elementsOf(reference(args[1])));
+            auto items = elementsOf(reference(args[1]));
+            noteSorted(heap, list, 0);
+            if (sorted_.contains(list)) sortItems(items, 0);
+            lists_.insert_or_assign(list, std::move(items));
             return Value{ValueKind::Void};
         }
         if (sig == u"(Ljava/util/Comparator;)V" || sig == u"(ILjava/util/Comparator;)V") {
             lists_.try_emplace(list);
+            noteSorted(heap, list, reference(args.back()));
             return Value{ValueKind::Void};
         }
         return {};
     }
     if (lists_.find(list) == lists_.end()) lists_.try_emplace(list);
     auto& contents = lists_[list];
+    const auto sorted = sorted_.find(list);
+    if (sorted != sorted_.end() && args.size() == 2 && (name == u"add" || name == u"offer" || name == u"addAll")) {
+        // A PriorityQueue: the least first, and those that are equal as they came.
+        const auto items = name == u"addAll" ? elementsOf(reference(args[1])) : std::vector<uint32_t>{reference(args[1])};
+        for (const uint32_t item : items) {
+            size_t low = 0;
+            for (size_t high = contents.size(); low < high;) {
+                const size_t mid = (low + high) / 2;
+                if (order(sorted->second, item, contents[mid]) < 0) high = mid; else low = mid + 1;
+            }
+            contents.insert(contents.begin() + std::ptrdiff_t(low), item);
+        }
+        return word(!items.empty());
+    }
+    // A Stack takes from its end; a Deque's push() and pop() are at its front.
+    if (name == u"push" || name == u"pop" || name == u"peek" || name == u"empty" || name == u"search")
+        if (receiverType == u"Ljava/util/Stack;" || heap.assignable(receiverType, u"Ljava/util/Stack;")) {
+            if (name == u"push") { contents.push_back(reference(args[1])); return args[1]; }
+            if (name == u"empty") return word(contents.empty());
+            if (name == u"search") {
+                for (size_t i = contents.size(); i-- > 0;)
+                    if (equal(heap, contents[i], reference(args[1]))) return word(uint32_t(contents.size() - i));
+                return word(UINT32_MAX);
+            }
+            if (contents.empty()) throw JavaException{u"Ljava/util/EmptyStackException;"};
+            const uint32_t top = contents.back();
+            if (name == u"pop") contents.pop_back();
+            return ref(top);
+        }
     if (name == u"sort" && sig == u"(Ljava/util/Comparator;)V" && args.size() == 2) {
         const uint32_t cmpId = reference(args[1]);
         std::vector<uint32_t> items = contents;
-        if (items.size() > 1 && cmpId && compare_) {
+        if (items.size() > 1) {
             mutex_.unlock();
             try {
-                std::stable_sort(items.begin(), items.end(), [&](uint32_t a, uint32_t b) {
-                    return compare_(cmpId, a, b) < 0;
-                });
+                sortItems(items, cmpId);
             } catch (...) {
                 mutex_.lock();
                 throw;
@@ -676,10 +726,7 @@ std::optional<Value> CoreCollections::listMethod(Heap& heap, std::u16string_view
     const bool get = name == u"get" && sig == u"(I)Ljava/lang/Object;";
     const bool set = name == u"set" && sig == u"(ILjava/lang/Object;)Ljava/lang/Object;";
     const bool remove = name == u"remove" && sig == u"(I)Ljava/lang/Object;";
-    if (!insert && !get && !set && !remove) {
-        (void)receiverType;
-        return {};
-    }
+    if (!insert && !get && !set && !remove) return moreList(heap, name, sig, args);
     if (args.size() != (insert || set ? 3 : 2)) throw FormatError("invalid List indexed arguments");
     const auto index = integer(args[1]);
     checkIndex(index, contents.size(), insert);
@@ -755,6 +802,7 @@ std::optional<Value> CoreCollections::iteratorMethod(Heap& heap, std::u16string_
                 if (pos != v.end()) v.erase(pos);
             }
         }
+        syncView(st.ownerId);
         return Value{ValueKind::Void};
     }
     return {};
@@ -844,10 +892,8 @@ std::optional<Value> CoreCollections::listAlgorithm(Heap& heap, std::u16string_v
             std::lock_guard lock(mutex_);
             if (auto it = lists_.find(listId); it != lists_.end()) items = it->second;
         }
-        if (items.size() > 1 && cmpId && compare_) {
-            std::stable_sort(items.begin(), items.end(), [&](uint32_t a, uint32_t b) {
-                return compare_(cmpId, a, b) < 0;
-            });
+        if (items.size() > 1) {
+            sortItems(items, cmpId);
             std::lock_guard lock(mutex_);
             lists_[listId] = std::move(items);
         }
@@ -876,6 +922,7 @@ std::optional<Value> CoreCollections::listAlgorithm(Heap& heap, std::u16string_v
         }
         return word(changed ? 1u : 0u);
     }
+    if (auto value = moreAlgorithm(heap, name, sig, args)) return value;
     const bool reverse = name == u"reverse" && sig == u"(Ljava/util/List;)V";
     const bool swap = name == u"swap" && sig == u"(Ljava/util/List;II)V";
     const bool shuffle = name == u"shuffle" && (sig == u"(Ljava/util/List;)V" || sig == u"(Ljava/util/List;Ljava/util/Random;)V");
@@ -929,7 +976,11 @@ std::optional<Value> CoreCollections::invoke(Heap& heap, std::u16string_view typ
     if (args.empty()) return {};
     const auto id = reference(args.front());
     if (!id) return {};
+    if (name == u"toString" && args.size() == 1)
+        if (auto all = text(heap, id)) return ref(heap.newString(std::move(*all)));
     const auto receiverType = heap.typeOf(id);
+    if (name == u"hasMoreElements" || name == u"nextElement")
+        return iteratorMethod(heap, name == u"nextElement" ? u"next" : u"hasNext", name == u"nextElement" ? u"()Ljava/lang/Object;" : u"()Z", args);
     if (receiverType == u"Ljava/util/Iterator;" || type == u"Ljava/util/Iterator;" ||
         receiverType == u"Ljava/util/ListIterator;" || type == u"Ljava/util/ListIterator;")
         return iteratorMethod(heap, name, sig, args);
@@ -941,10 +992,20 @@ std::optional<Value> CoreCollections::invoke(Heap& heap, std::u16string_view typ
         }
         return {};
     }
+    if (receiverType == u"Ljava/util/Collections$ReverseComparator;" && name == u"compare" && args.size() == 3)
+        return word(uint32_t(order(id, reference(args[1]), reference(args[2]))));
+    const bool takes = name.starts_with(u"remove") || name == u"retainAll" || name == u"clear" || name.starts_with(u"poll") || name == u"pop";
+    std::optional<Value> value;
+    // A set that someone else made keeps its elements in sets_, a List that is one of the game's own keeps its own:
+    // Collection's methods go by what the object is, not by the type the call names.
     if (isMapType(receiverType) || isMapType(type)) return mapMethod(heap, name, sig, args);
-    if (isSetType(receiverType) || isSetType(type)) return setMethod(heap, name, sig, args);
-    if (isListType(receiverType) || isListType(type)) return listMethod(heap, receiverType, name, sig, args);
-    return {};
+    if (isSetType(receiverType) || isSetType(type)) value = setMethod(heap, name, sig, args);
+    else if (isListType(receiverType) || isListType(type)) value = listMethod(heap, receiverType, name, sig, args);
+    if (takes && value) {
+        std::lock_guard lock(mutex_);
+        syncView(id);
+    }
+    return value;
 }
 
 } // namespace Hydrogen::Runtime::Android::Dex

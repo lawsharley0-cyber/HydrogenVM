@@ -1,41 +1,21 @@
-import AVFoundation
 import ImageIO
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
 enum ThemePart: Identifiable, Hashable, Sendable {
-    case icon(DeskApp), effect(DeviceCue)
+    case icon(DeskApp)
     var id: String {
         switch self {
         case .icon(let app): "icon-" + app.id
-        case .effect(let cue): "audio-" + cue.id
         }
     }
-    var audio: Bool { if case .effect = self { true } else { false } }
-    var limit: Int { audio ? 2 << 20 : 24 << 20 }
-    var duration: Double {
-        switch self {
-        case .effect(.typing), .effect(.button): 1
-        case .effect(.ringtone): 15
-        default: 5
-        }
-    }
-    var hint: String {
-        audio ? "Choose a playable clip up to \(Int(duration)) s and 2 MB." :
-            "Choose an image up to 24 MB. Transparent PNGs keep their shape."
-    }
+    var limit: Int { 24 << 20 }
+    var hint: String { "Choose an image up to 24 MB. Transparent PNGs keep their shape." }
 
     // Only write files after decoding. A failed replacement keeps the previous choice.
     func prepare(_ raw: Data) throws -> Data {
         guard !raw.isEmpty, raw.count <= limit else { throw CocoaError(.fileReadCorruptFile) }
-        if audio {
-            let player = try AVAudioPlayer(data: raw)
-            guard player.duration > 0, player.duration <= duration, player.prepareToPlay() else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            return raw
-        }
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                        kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: 256] as [CFString: Any] as CFDictionary
@@ -70,10 +50,6 @@ final class ThemeChoices {
                 icons[app] = image
                 custom.insert(part)
             }
-        }
-        for cue in DeviceCue.allCases {
-            let part = ThemePart.effect(cue)
-            if FileManager.default.fileExists(atPath: era.files.location(for: part.id).path) { custom.insert(part) }
         }
     }
 
@@ -119,7 +95,7 @@ struct ThemePicker: View {
     var body: some View {
         let custom = desk.choices.custom.contains(part)
         Menu {
-            if !part.audio { Button("Photos") { photos = true } }
+            Button("Photos") { photos = true }
             Button("Choose from Files") { files = true }
             if custom {
                 Button("Restore default", role: .destructive) {
@@ -129,16 +105,14 @@ struct ThemePicker: View {
             }
         } label: {
             if busy { ProgressView() }
-            else if part.audio {
-                Image(systemName: custom ? "waveform.circle.fill" : "folder").frame(width: 44, height: 44)
-            } else {
+            else {
                 Text(custom ? "Change" : "Choose").frame(minHeight: 44)
             }
         }
         .buttonStyle(.borderless).disabled(busy)
         .accessibilityLabel("Customize " + title)
         .accessibilityValue(custom ? "Custom" : "Default")
-        .fileImporter(isPresented: $files, allowedContentTypes: part.audio ? [.audio] : [.image]) { result in
+        .fileImporter(isPresented: $files, allowedContentTypes: [.image]) { result in
             guard let url = try? result.get() else { failed = true; return }
             let limit = part.limit
             install {

@@ -29,6 +29,15 @@ struct LiveTweaksPage: View {
 
     var body: some View {
         List {
+            // On return from a touch, show its result before saved rules or
+            // setup controls, even with large text and an existing play book.
+            if case .none = director.hunt, model.guidedValue == nil,
+               model.canTrace, numbers.hunt.step == .ask, model.tracedSpot != nil {
+                actionPanel
+            }
+            // Keep the result within reach as the editor closes. The capture
+            // and bridge controls can fill several screens on their own.
+            if !book.rules.isEmpty { rules }
             Section {
                 Button("Inspect an item", systemImage: "scope") {
                     tooltip = []
@@ -43,11 +52,11 @@ struct LiveTweaksPage: View {
             if model.canTrace { guided } else { Text("Turn off internet access for this game and relaunch it to trace behaviors.") }
             found(director)
             if case .none = director.hunt, model.guidedValue == nil {
-                if model.canTrace && numbers.hunt.step == .ask { actionPanel }
+                if model.canTrace && numbers.hunt.step == .ask && model.tracedSpot == nil { actionPanel }
                 capturePanel
             }
             BridgeControls(bridge: director.bridge, currentID: model.app.info.bundleIdentifier, rules: director.book.rules, still: numbers.picture, close: close)
-            rules
+            if book.rules.isEmpty { rules }
         }
         .glossList()
         .navigationTitle("Game tweaks")

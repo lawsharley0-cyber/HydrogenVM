@@ -54,6 +54,11 @@ struct PlaySettingsTests {
         let corr = now()
         check(corr.corruptEnabled && corr.corruptInterval == 1.5 && corr.corruptLimit == 25 &&
               !corr.corruptMemory && corr.corruptGraphics && !corr.corruptAudio, "corruption settings round-trip")
+        check(corr.corruptStrength == 2 && corr.corruptCode.isEmpty, "corruption is wild, with new glitches each time")
+        set(9, .corruptStrength); set("00aB3F", .corruptCode)
+        check(now().corruptStrength == 3 && PlaySettings.corruptSeed(now().corruptCode) == 0xAB3F && PlaySettings.corruptCode(0xAB3F) == "00AB3F", "a code comes back as the number it was made of")
+        check(PlaySettings.corruptSeed("00 AB-3F") == 0xAB3F, "however it is written")
+        check(["", "12345", "1234567", "GHIJKL", "000000", "+12345"].allSatisfy { PlaySettings.corruptSeed($0) == nil }, "and what is no code is none")
         set(-5.0, .corruptInterval); set(-10, .corruptLimit)
         check(now().corruptInterval == 0.5 && now().corruptLimit == 0, "corruption interval and limit clamp safely")
         PlaySettings.forget(id, defaults: defaults)

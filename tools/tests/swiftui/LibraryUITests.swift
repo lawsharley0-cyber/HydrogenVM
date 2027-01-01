@@ -23,22 +23,18 @@ final class LibraryUITests: XCTestCase {
         app.terminate()
         app.launchArguments += ["-library.layout", layout, "-device.lockOnStart", "NO"]
         app.launch()
-        if layout == "android" {
-            let drawer = app.buttons["Apps"].firstMatch
-            XCTAssertTrue(drawer.waitForExistence(timeout: 15))
-            shot(layout + " Home")
-            drawer.tap()
-        }
-        let launcher = app.buttons["device-apps"].firstMatch
-        XCTAssertTrue(launcher.waitForExistence(timeout: 15))
-        shot(layout + " before opening applications")
-        launcher.tap()
-        XCTAssertTrue(app.buttons["desk-calculator"].waitForExistence(timeout: 5))
+        let holo = layout == "android"
+        let home = holo ? app.buttons["Apps"].firstMatch : app.buttons["dock-settings"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 15))
+        shot(layout + " Home")
+        if holo { home.tap() }
+        // iOS keeps the phone's own apps on the last Home page, Android in the drawer, by name.
+        turn(to: "calculator")
         shot(layout + " applications")
-        for item in ["calculator","notes","clock","weather","music","photos","camera","messages","contacts","calendar","browser","phone"] {
-            let tile = app.buttons["desk-" + item].firstMatch
-            scroll(to: tile)
-            tile.tap()
+        let apps = holo ? ["browser", "calculator", "calendar", "camera", "clock", "contacts", "photos", "messages", "music", "notes", "phone", "weather"]
+                        : ["calculator", "notes", "clock", "weather", "music", "photos", "camera", "messages", "contacts", "calendar", "browser", "phone"]
+        for item in apps {
+            turn(to: item).tap()
             let close = app.buttons["desk-back"].firstMatch
             XCTAssertTrue(close.waitForExistence(timeout: 5))
             if item == "calculator" {
@@ -47,17 +43,25 @@ final class LibraryUITests: XCTestCase {
             }
             shot(layout + " " + item)
             close.tap()
-            XCTAssertTrue(app.buttons["desk-calculator"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["desk-" + item].firstMatch.waitForExistence(timeout: 5))
         }
-        let settings = app.buttons["desk-settings"].firstMatch
-        scroll(to: settings)
-        settings.tap()
-        let audio = app.buttons["device-preferences"].firstMatch
-        XCTAssertTrue(audio.waitForExistence(timeout: 8))
+        turn(to: "settings").tap()
+        let looks = app.buttons["device-preferences"].firstMatch
+        XCTAssertTrue(looks.waitForExistence(timeout: 8))
         shot(layout + " settings")
-        audio.tap()
-        XCTAssertTrue(app.switches["Mute system sounds"].waitForExistence(timeout: 5))
-        shot(layout + " system sounds")
+        looks.tap()
+        XCTAssertTrue(app.switches["device-lock-on-start"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.switches["device-sounds"].exists, holo, "Only Android has sounds that are free to use.")
+        shot(layout + " Home screen settings")
+    }
+
+    /// The icon of one of the phone's own apps, after the pages are turned to it.
+    @discardableResult private func turn(to item: String) -> XCUIElement {
+        let icon = app.buttons["desk-" + item].firstMatch
+        for _ in 0..<6 where !(icon.waitForExistence(timeout: 1) && icon.isHittable) { app.swipeLeft() }
+        for _ in 0..<6 where !(icon.exists && icon.isHittable) { app.swipeRight() }
+        XCTAssertTrue(icon.isHittable, "desk-" + item)
+        return icon
     }
 
     func testRecentShelf() {
@@ -87,7 +91,7 @@ final class LibraryUITests: XCTestCase {
         let position = dock.frame
         shot("Ocean home screen")
         app.swipeLeft()
-        XCTAssertTrue(app.buttons["Page 2 of 2"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["Page 2 of 3"].wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertEqual(dock.frame, position)
         shot("Second home page")
         openGame("Zone 19")
@@ -856,8 +860,8 @@ final class LibraryUITests: XCTestCase {
 
     /// Down the page until it can be tapped: a list only has the rows that show, and the bar at the bottom covers some.
     private func scroll(to element: XCUIElement, in list: XCUIElement? = nil) {
-        for _ in 0..<(list == nil ? 5 : 12) where !(element.exists && element.isHittable) {
-            // A swipe through a short list would go past it.
+        for _ in 0..<(list == nil ? 5 : 12) where !(element.exists && element.isHittable && (list == nil || element.frame.maxY < app.frame.maxY - 40)) {
+            // At the lower edge the phone takes the touch itself. A swipe through a short list would go past it.
             if let list { drag(list, from: CGVector(dx: 0.5, dy: 0.6), to: CGVector(dx: 0.5, dy: 0.35)) } else { app.swipeUp() }
         }
     }
@@ -908,13 +912,13 @@ final class LibraryUITests: XCTestCase {
 
     private func back() { app.buttons["BackButton"].firstMatch.tap() }
 
-    /// White digits on black in the middle of the custom status strip.
+    /// White digits on the dark status strip, wherever they stand beside the camera.
     private func clockIsWhite() -> Bool {
         guard let screen = XCUIScreen.main.screenshot().image.cgImage else { return false }
         let strip = app.descendants(matching: .any)["device-status"].firstMatch
         guard strip.exists else { return false }
         let scale = CGFloat(screen.width) / app.frame.width
-        let clock = CGRect(x: strip.frame.midX - 34, y: strip.frame.minY, width: 68, height: strip.frame.height)
+        let clock = strip.frame
         guard let part = screen.cropping(to: clock.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return false }
         let wide = part.width, high = part.height
         var greys = [UInt8](repeating: 128, count: wide * high)
@@ -924,7 +928,7 @@ final class LibraryUITests: XCTestCase {
             paper.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: high))
             return true
         }
-        return isDrawn && greys.count(where: { $0 > 225 }) > 10 && greys.count(where: { $0 < 30 }) > greys.count / 2
+        return isDrawn && greys.count(where: { $0 > 225 }) > 10 && greys.count(where: { $0 < 170 }) > greys.count / 2
     }
 
     private func shot(_ name: String) {

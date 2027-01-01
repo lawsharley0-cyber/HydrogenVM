@@ -32,6 +32,7 @@ targetTemplates:
           - "**/LICENSE.*"
           - "**/*.txt"
           - "**/*.inc"   # textual includes (gl/HostGLTable.inc), not resources
+          - "**/*.java"  # sources of runtime/android/boot/boot.inc
     preBuildScripts:
       - name: Record emulator revision
         basedOnDependencyAnalysis: false

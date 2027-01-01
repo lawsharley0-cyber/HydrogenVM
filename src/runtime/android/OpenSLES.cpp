@@ -585,6 +585,12 @@ void registerOpenSLES(Process& p) {
         {"SL_IID_ANDROIDSIMPLEBUFFERQUEUE", Itf::BufferQueue}, {"SL_IID_VOLUME", Itf::Volume},
         {"SL_IID_ANDROIDCONFIGURATION", Itf::AndroidConfiguration}, {"SL_IID_SEEK", Itf::Seek},
         {"SL_IID_PREFETCHSTATUS", Itf::PrefetchStatus}, {"SL_IID_RECORD", Itf::Record},
+        // Effects the mixer doesn't have: the ids exist (a game reads them), asking a player for one answers "unsupported".
+        {"SL_IID_EFFECTSEND", Itf::Unknown}, {"SL_IID_ENVIRONMENTALREVERB", Itf::Unknown}, {"SL_IID_PRESETREVERB", Itf::Unknown},
+        {"SL_IID_BASSBOOST", Itf::Unknown}, {"SL_IID_EQUALIZER", Itf::Unknown}, {"SL_IID_VIRTUALIZER", Itf::Unknown},
+        {"SL_IID_PLAYBACKRATE", Itf::Unknown}, {"SL_IID_PITCH", Itf::Unknown}, {"SL_IID_MUTESOLO", Itf::Unknown},
+        {"SL_IID_DYNAMICINTERFACEMANAGEMENT", Itf::Unknown}, {"SL_IID_ANDROIDEFFECT", Itf::Unknown},
+        {"SL_IID_ANDROIDEFFECTSEND", Itf::Unknown}, {"SL_IID_METADATAEXTRACTION", Itf::Unknown}, {"SL_IID_NULL", Itf::Unknown},
     };
     uint32_t serial = 1;
     for (const auto& [name, kind] : ids) {

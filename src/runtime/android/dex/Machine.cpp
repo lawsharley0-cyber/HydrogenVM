@@ -1,6 +1,7 @@
 #include "runtime/android/dex/Machine.hpp"
 #include "runtime/Rest.hpp"
 
+#include <algorithm>
 #include <condition_variable>
 #include <map>
 #include <set>
@@ -30,6 +31,7 @@ struct LinkedClass {
     LinkedClass* super = nullptr;
     std::vector<LinkedClass*> interfaces;
     std::vector<std::u16string> externalInterfaces;
+    bool platform = false;
     std::map<Symbol, BoundMethod> local;
     std::map<Symbol, BoundMethod> vtable;
     std::map<Symbol, BoundField> fields;
@@ -92,6 +94,8 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
     std::map<std::u16string, uint32_t> mirrors;
     std::map<uint32_t, std::u16string> mirrorTypes;
     std::map<std::pair<uint32_t, const BoundField*>, Value> instanceFields;
+    std::vector<const BoundField*> numbered;   // for Unsafe: a field's number is where it is here
+    std::vector<std::u16string> numberedTypes;
 
     struct Worker {
         std::mutex mutex;
@@ -124,6 +128,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         made->name = type;
         made->file = location->file;
         made->flags = cls.flags;
+        made->platform = location->platform;
         made->genericSignature = cls.genericSignature;
         if (cls.super != noIndex) {
             made->superName = file.type(cls.super);
@@ -185,6 +190,8 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         return classes.emplace(std::u16string(type), std::move(made)).first->second.get();
     }
 
+    void newRound() override { if (host.checkMonitorStop) host.checkMonitorStop(); }
+
     LinkedClass& requireClass(std::u16string_view type) {
         if (auto* cls = link(type)) return *cls;
         throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
@@ -212,7 +219,16 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         if (host.call)
             if (auto value = host.call(owner, symbol.first, symbol.second, isStatic, native, args))
                 return *value;
+        if (!native && host.missing)
+            if (auto value = host.missing(owner, symbol.first, symbol.second, isStatic, args)) return *value;
         throw JavaException{native ? u"Ljava/lang/UnsatisfiedLinkError;" : u"Ljava/lang/NoSuchMethodError;"};
+    }
+
+    // The first class above `cls` that isn't the game's own: a game's Activity is an android/app/Activity.
+    std::u16string platformAncestor(const LinkedClass& cls) const {
+        const LinkedClass* c = &cls;
+        for (int depth = 0; c->super && depth < 256; ++depth) c = c->super;
+        return c->superName;
     }
 
     Value run(const BoundMethod& method, std::span<const Value> args, Budget& budget) {
@@ -367,7 +383,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         }
         auto work = [self = shared_from_this(), task, method = entry->second, reference] {
             try {
-                Budget budget{50'000'000};
+                Budget budget{.endless = true};
                 const Value argument{ValueKind::Reference, reference};
                 self->run(method, {&argument, 1}, budget);
             } catch (const JavaException&) {
@@ -482,6 +498,8 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             }
             case InvokeKind::Static: break;
         }
+        if (!resolved && host.missing && kind != InvokeKind::Direct)
+            if (auto value = host.missing(platformAncestor(receiver), key.first, key.second, false, args)) return *value;
         if (!resolved) throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
         if (resolved->method.flags & 8) throw JavaException{u"Ljava/lang/IncompatibleClassChangeError;"};
         return run(*resolved, args, budget);
@@ -504,6 +522,75 @@ Machine::~Machine() = default;
 Heap& Machine::heap() { return state_->arena; }
 
 namespace {
+constexpr int64_t kFirstField = 0x10000000, kFirstElement = 16;
+}
+
+std::optional<int64_t> Machine::fieldNumber(std::u16string_view type, std::u16string_view name) {
+    auto* cls = state_->link(type);
+    if (!cls) return std::nullopt;
+    for (const auto& [symbol, field] : cls->fields) {
+        if (symbol.first != name || field.isStatic) continue;
+        std::lock_guard data(state_->dataMutex);
+        auto& all = state_->numbered;
+        const auto known = std::find(all.begin(), all.end(), &field);
+        const auto place = known - all.begin();
+        if (known == all.end()) {
+            all.push_back(&field);
+            state_->numberedTypes.push_back(symbol.second);
+        }
+        return kFirstField + 8 * place;
+    }
+    return std::nullopt;
+}
+
+int32_t Machine::elementSize(std::u16string_view arrayType) {
+    if (arrayType.size() < 2 || arrayType[0] != u'[') return 0;
+    switch (arrayType[1]) {
+        case u'Z': case u'B': return 1;
+        case u'C': case u'S': return 2;
+        case u'J': case u'D': return 8;
+        default: return 4;
+    }
+}
+
+std::optional<Value> Machine::valueAt(uint32_t object, int64_t at) {
+    State& s = *state_;
+    if (const int32_t size = elementSize(s.arena.typeOf(object))) return s.arena.element(object, int32_t((at - kFirstElement) / size));
+    std::lock_guard data(s.dataMutex);
+    const size_t place = size_t(at - kFirstField) / 8;
+    if (at < kFirstField || place >= s.numbered.size()) return std::nullopt;
+    const auto it = s.instanceFields.find({object, s.numbered[place]});
+    return it == s.instanceFields.end() ? s.numbered[place]->initial : it->second;
+}
+
+bool Machine::setValueAt(uint32_t object, int64_t at, Value value) {
+    State& s = *state_;
+    if (const int32_t size = elementSize(s.arena.typeOf(object))) {
+        s.arena.setElement(object, int32_t((at - kFirstElement) / size), value);
+        return true;
+    }
+    std::lock_guard data(s.dataMutex);
+    const size_t place = size_t(at - kFirstField) / 8;
+    if (at < kFirstField || place >= s.numbered.size()) return false;
+    s.instanceFields[{object, s.numbered[place]}] = narrowed(s.numberedTypes[place], value);
+    return true;
+}
+
+std::optional<bool> Machine::swapValueAt(uint32_t object, int64_t at, Value expected, Value next) {
+    State& s = *state_;
+    if (const int32_t size = elementSize(s.arena.typeOf(object)))
+        return s.arena.swapElement(object, int32_t((at - kFirstElement) / size), expected, next);
+    std::lock_guard data(s.dataMutex);
+    const size_t place = size_t(at - kFirstField) / 8;
+    if (at < kFirstField || place >= s.numbered.size()) return std::nullopt;
+    const auto it = s.instanceFields.find({object, s.numbered[place]});
+    const Value now = it == s.instanceFields.end() ? s.numbered[place]->initial : it->second;
+    if (now.bits != expected.bits) return false;
+    s.instanceFields[{object, s.numbered[place]}] = narrowed(s.numberedTypes[place], next);
+    return true;
+}
+
+namespace {
 bool isNumberType(const std::u16string& type) { return type.size() == 1 && std::u16string_view(u"BCSIJFD").find(type[0]) != std::u16string_view::npos; }
 std::u16string digits(uint32_t v) {
     const std::string s = std::to_string(v);
@@ -520,7 +607,7 @@ void Machine::numbers(const NumberVisit& visit) {
         std::lock_guard linking(s.linkMutex);
         std::lock_guard data(s.dataMutex);
         for (auto& [className, cls] : s.classes) for (auto& [symbol, field] : cls->fields) {
-            if (!isNumberType(symbol.second)) continue;
+            if (cls->platform || !isNumberType(symbol.second)) continue;   // a lock's state is not the game's number
             auto name = className + u"." + symbol.first + u":" + symbol.second;
             if (field.isStatic) visit(0, name, symbol.second[0], field.initial);
             else names.emplace(&field, std::pair{std::move(name), symbol.second[0]});
@@ -562,7 +649,7 @@ bool Machine::hasMethod(std::u16string_view type, std::u16string_view name,
 
 Execution Machine::callInstance(std::u16string_view type, std::u16string_view name,
                                 std::u16string_view signature, std::span<const Value> args, bool nonvirtual) {
-    Budget budget{50'000'000};
+    Budget budget{.endless = true};
     try {
         if (args.empty() || !args[0].bits) throw JavaException{u"Ljava/lang/NullPointerException;"};
         auto& cls = state_->requireClass(nonvirtual ? type : state_->arena.typeOf(uint32_t(args[0].bits)));
@@ -628,7 +715,7 @@ bool Machine::isAssignable(std::u16string_view from, std::u16string_view to) {
 
 Execution Machine::instantiate(std::u16string_view type, std::u16string_view ctorSig,
                                std::span<const Value> ctorArgs) {
-    Budget budget{50'000'000};
+    Budget budget{.endless = true};
     try {
         const uint32_t obj = state_->newInstance(std::u16string(type), budget);
         auto* cls = state_->link(type);
@@ -646,7 +733,7 @@ Execution Machine::instantiate(std::u16string_view type, std::u16string_view cto
 }
 
 Execution Machine::readField(std::u16string_view type, std::u16string_view name, uint32_t receiver) {
-    Budget budget{50'000'000};
+    Budget budget{.endless = true};
     try {
         auto* cls = state_->link(type);
         if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
@@ -670,7 +757,7 @@ Execution Machine::readField(std::u16string_view type, std::u16string_view name,
 }
 
 Execution Machine::writeField(std::u16string_view type, std::u16string_view name, uint32_t receiver, Value value) {
-    Budget budget{50'000'000};
+    Budget budget{.endless = true};
     try {
         auto* cls = state_->link(type);
         if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};

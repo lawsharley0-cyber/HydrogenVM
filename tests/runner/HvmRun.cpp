@@ -242,6 +242,7 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--corrupt-interval") && i + 1 < argc) { cfg.corruption.enabled = true; cfg.corruption.intervalSeconds = std::max(0.2f, float(std::atof(argv[++i]))); }
         else if (!std::strcmp(argv[i], "--corrupt-limit") && i + 1 < argc) { cfg.corruption.enabled = true; cfg.corruption.maxCorruptions = std::max(0, std::atoi(argv[++i])); }
         else if (!std::strcmp(argv[i], "--corrupt-seed") && i + 1 < argc) { cfg.corruption.enabled = true; cfg.corruption.seed = uint32_t(std::strtoul(argv[++i], nullptr, 0)); }
+        else if (!std::strcmp(argv[i], "--corrupt-strength") && i + 1 < argc) { cfg.corruption.enabled = true; cfg.corruption.strength = std::atoi(argv[++i]); }
         else if (!std::strcmp(argv[i], "--corrupt-no-memory")) cfg.corruption.affectMemory = false;
         else if (!std::strcmp(argv[i], "--corrupt-no-graphics")) cfg.corruption.affectGraphics = false;
         else if (!std::strcmp(argv[i], "--corrupt-no-audio")) cfg.corruption.affectAudio = false;

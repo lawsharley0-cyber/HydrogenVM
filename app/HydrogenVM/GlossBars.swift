@@ -16,10 +16,11 @@ enum GlossBars {
     private static let night = Tone(top: 0x4b5a70, middle: 0x36445a, lower: 0x2f3c50, bottom: 0x242f40)
     /// The dark bar's, for the pages over a game (GlossGlass.swift).
     static let nightShades = [night.top, night.middle, night.lower, night.bottom].map { Color(uiColor: Gloss.rgb($0)) }
+    static let dayShades = [day.top, day.middle, day.lower, day.bottom].map { Color(uiColor: Gloss.rgb($0)) }
 
     /// For every bar from now on, and for those that are on the screen.
-    static func install(dark: Bool) {
-        let top = topBar(dark ? night : day), bottom = tabBar()
+    static func install(dark: Bool, holo: Bool = false) {
+        let top = holo ? actionBar() : topBar(dark ? night : day), bottom = tabBar()
         let bars = UINavigationBar.appearance(), tabs = UITabBar.appearance()
         // The bar is dark, so the clock above it is white.
         bars.barStyle = .black
@@ -91,6 +92,26 @@ enum GlossBars {
             return bar
         }
         return (appearance(height: 44), appearance(height: 32))
+    }
+
+    /// Android 4's: flat and dark, with a blue line under it, and a plain arrow to go back.
+    private static func actionBar() -> (standard: UINavigationBarAppearance, compact: UINavigationBarAppearance) {
+        let bar = UINavigationBarAppearance()
+        bar.configureWithOpaqueBackground()
+        bar.backgroundColor = Gloss.rgb(0x222222)
+        bar.shadowImage = picture(CGSize(width: 1, height: 2), fixed: .zero) { context, size in
+            fill(context, CGRect(origin: .zero, size: size), [(0x33b5e5, 0), (0x33b5e5, 1)])
+        }.withRenderingMode(.alwaysOriginal)
+        let words: [NSAttributedString.Key: Any] = [.foregroundColor: UIColor.white, .font: UIFont(name: "Roboto-Regular", size: 18) ?? .systemFont(ofSize: 18)]
+        bar.titleTextAttributes = words
+        bar.largeTitleTextAttributes = words
+        let item = UIBarButtonItemAppearance(style: .plain)
+        item.normal.titleTextAttributes = [.foregroundColor: UIColor.white, .font: UIFont(name: "Roboto-Light", size: 17) ?? .systemFont(ofSize: 17)]
+        bar.buttonAppearance = item
+        bar.backButtonAppearance = item
+        let arrow = UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
+        bar.setBackIndicatorImage(arrow, transitionMaskImage: arrow)
+        return (bar, bar)
     }
 
     private static func tabBar() -> UITabBarAppearance {
@@ -250,15 +271,7 @@ extension View {
     /// For a menu on a bar.
     func barMenu() -> some View { menuStyle(.button).buttonStyle(GlossBarButtonStyle()) }
 
-    func statusStrip() -> some View {
-        VStack(spacing: 0) {
-            StatusBar6()
-            self.frame(maxHeight: .infinity)
-        }
-        .statusBarHidden()
-    }
-
-    /// The bars change with light and dark mode.
+    /// The bars change with light and dark mode, and with the phone that the app looks like.
     func glossBars() -> some View { modifier(BarsFollowMode()) }
 }
 
@@ -300,7 +313,8 @@ private struct BackName: UIViewControllerRepresentable {
 
 private struct BarsFollowMode: ViewModifier {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.androidAppearance) private var holo
     func body(content: Content) -> some View {
-        content.onChange(of: scheme, initial: true) { _, scheme in GlossBars.install(dark: scheme == .dark) }
+        content.onChange(of: [scheme == .dark, holo], initial: true) { GlossBars.install(dark: scheme == .dark, holo: holo) }
     }
 }

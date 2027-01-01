@@ -10,7 +10,7 @@ enum LibrarySettings {
 /// Everything that holds for all games, in one place. What belongs to one game is on its page.
 struct SettingsView: View {
     @Environment(\.androidAppearance) private var android
-    @State private var showSounds = false
+    @State private var showHome = false
     @State private var showAdvanced = false
     @AppStorage(LibrarySettings.layoutKey) private var layout = "icons"
     @AppStorage("library.filter") private var filter = LibraryFilter.iphone
@@ -34,7 +34,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            GlossForm {
                 Group {
                     librarySection
                     playingSection
@@ -42,11 +42,11 @@ struct SettingsView: View {
                     ImprovementPackSettingsSection()
                     moreSection
                 }
-                .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
+                .listRowBackground(GlossRow())
             }
             .glossList()
             .navigationTitle(android ? "" : "Settings")
-            .navigationDestination(isPresented: $showSounds) { DevicePreferences() }
+            .navigationDestination(isPresented: $showHome) { DevicePreferences() }
             .navigationDestination(isPresented: $showAdvanced) { AdvancedSettingsView() }
             .toolbar {
                 if android {
@@ -56,14 +56,13 @@ struct SettingsView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button("Sounds & Home") { showSounds = true }
+                            Button("Home screen") { showHome = true }
                             Button("Advanced") { showAdvanced = true }
                         } label: { Text("⋮").font(.title).frame(width: 44, height: 44) }
                         .accessibilityLabel("More settings")
                     }
                 }
             }
-            .overlay(alignment: .top) { if android { Rectangle().fill(Holo.blue).frame(height: 2).allowsHitTesting(false) } }
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -84,7 +83,7 @@ struct SettingsView: View {
                 NavigationLink { WallpaperPage() } label: { LabeledContent("Wallpaper", value: WallpaperPage.title(wallpaper)) }
                     .accessibilityIdentifier("settings-wallpaper")
             }
-            NavigationLink("Sounds & Home") { DevicePreferences() }.accessibilityIdentifier("device-preferences")
+            NavigationLink("Home screen") { DevicePreferences() }.accessibilityIdentifier("device-preferences")
             NavigationLink("Compatibility Library") { CompatibilityLibrary() }
             Toggle("Keep imported files", isOn: $keepOriginals)
         } header: {
@@ -125,7 +124,7 @@ struct SettingsView: View {
         GlossSection {
             NavigationLink("What's new") { WhatsNewView() }
             NavigationLink("Problem reports") {
-                Form { ProblemReportSettings().listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } }) }
+                GlossForm { ProblemReportSettings().listRowBackground(GlossRow()) }
                     .glossList()
                     .navigationTitle("Problem reports")
                     .navigationBarTitleDisplayMode(.inline)
@@ -148,14 +147,13 @@ struct SettingsView: View {
 
 /// Tools for finding out why a game fails.
 private struct AdvancedSettingsView: View {
-    @Environment(\.androidAppearance) private var android
     @AppStorage(LibrarySettings.keepGoingKey) private var keepGoing = false
     @AppStorage("hvm.zombies") private var zombies = false
     @State private var testingAllGames = false
 
     var body: some View {
-        Form {
-            Group { sections }.listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
+        GlossForm {
+            Group { sections }.listRowBackground(GlossRow())
         }
         .glossList()
         .navigationTitle("Advanced")
@@ -184,19 +182,18 @@ private struct AdvancedSettingsView: View {
 
 /// What others made that is in this app, with the words that their licenses ask for.
 private struct ThanksView: View {
-    @Environment(\.androidAppearance) private var android
     var body: some View {
         List {
             GlossSection("AMD FidelityFX Super Resolution 1.0") {
                 Text("\u{201C}Sharper 2D\u{201D} enlarges the picture with AMD's method, written anew for this app.").font(.old(15)).foregroundStyle(Gloss.ink)
                 Text(Self.mit).font(.old(12)).foregroundStyle(Gloss.inkSoft).textSelection(.enabled)
             }
-            .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
+            .listRowBackground(GlossRow())
             GlossSection("Pictures, letters and sounds") {
                 Text("stb_image, stb_truetype and stb_vorbis by Sean Barrett and others, dr_wav by David Reid, and minimp3 by lieff. All three gave their work to the public domain.").font(.old(15))
                     .foregroundStyle(Gloss.ink)
             }
-            .listRowBackground(Group { if android { HoloPanel() } else { Gloss.card } })
+            .listRowBackground(GlossRow())
         }
         .glossList()
         .navigationTitle("Thanks to")

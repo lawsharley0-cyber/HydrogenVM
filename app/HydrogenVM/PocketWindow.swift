@@ -29,7 +29,7 @@ struct PocketWindow: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DeskTitle(title: app.title(era), icon: app.art.0, back: { desk.current = nil; desk.sound(.button) })
+            DeskTitle(app: app)
             ScrollView {
                 VStack(spacing: 14) {
                     panel
@@ -39,19 +39,11 @@ struct PocketWindow: View {
                     }
                 }.padding(14).frame(maxWidth: 580).frame(maxWidth: .infinity)
             }.scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
-            if era.isHolo {
-                HStack {
-                    Button("Back", systemImage: "arrow.uturn.backward") { desk.current = nil }
-                    Button("Home", systemImage: "house") { desk.home() }
-                    Button("Recent", systemImage: "rectangle.on.rectangle") { desk.shade = true }
-                }.labelStyle(.iconOnly).buttonStyle(NavKey()).background(.black)
-            }
         }
         .font(era.type).buttonStyle(PocketButton(era: era)).modifier(DeviceFields(era: era))
         .tint(era.accent)
-        .background { if era.isHolo { Holo.ground } else { GroundView() } }
+        .background { if era.isHolo { Holo.ground.ignoresSafeArea() } else { GroundView() } }
         .environment(\.colorScheme, era.isHolo ? .dark : .light)
-        .onChange(of: problem) { _, value in if !value.isEmpty { desk.sound(.alert) } }
     }
 
     @ViewBuilder private var panel: some View {
@@ -78,7 +70,6 @@ struct PocketWindow: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
                 ForEach(Array("123456789+0⌫"), id: \.self) { digit in
                     Button(String(digit)) {
-                        desk.sound(.typing)
                         if digit == "⌫" { if !desk.phone.isEmpty { desk.phone.removeLast() } }
                         else if desk.phone.count < 16 && (digit != "+" || desk.phone.isEmpty) { desk.phone.append(digit) }
                     }.font(.title2)
@@ -108,12 +99,12 @@ struct PocketWindow: View {
                 }
                 compose = true
             }.disabled(draft.isEmpty)
-            Button("Copy draft") { UIPasteboard.general.string = draft; desk.notify("Draft copied", cue: .message) }.disabled(draft.isEmpty)
+            Button("Copy draft") { UIPasteboard.general.string = draft; desk.notify("Draft copied") }.disabled(draft.isEmpty)
             Text("Drafts stay on this device. Review recipients and send in the system composer.").font(.footnote)
         }.sheet(isPresented: $compose) {
             MessageComposer(number: desk.phone, bodyText: draft) { result in
                 compose = false
-                if result == .sent { draft = ""; desk.notify("Message sent", cue: .message) }
+                if result == .sent { draft = ""; desk.notify("Message sent", rings: true) }
                 if result == .failed { problem = "Message could not be sent." }
             }
         }
@@ -152,7 +143,7 @@ struct PocketWindow: View {
                 .accessibilityIdentifier("calculation")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) {
                 ForEach(["C","±","%","÷","7","8","9","×","4","5","6","−","1","2","3","+","0",".","="], id: \.self) { key in
-                    Button(key) { desk.math.press(key); desk.sound(.typing) }.font(.title2)
+                    Button(key) { desk.math.press(key); desk.tick() }.font(.title2)
                         .buttonStyle(PocketButton(era: era, accent: "÷×−+=".contains(key)))
                 }
             }
@@ -209,7 +200,7 @@ struct PocketWindow: View {
 
     private var music: some View {
         VStack(spacing: 14) {
-            Image(systemName: "music.note.list").font(.system(size: 76)).padding(30).background(era.bar).foregroundStyle(.white)
+            Image(systemName: "music.note.list").font(.system(size: 76)).padding(30).background(Color(white: 0.2)).foregroundStyle(.white)
             Text(desk.track.isEmpty ? "Choose a local audio file" : desk.track).lineLimit(2)
             Button("Choose audio") { selectMusic = true }
             if let player = desk.player {
@@ -224,7 +215,6 @@ struct PocketWindow: View {
                     }
                 }
             }
-            AudioLevels(era: era)
         }.fileImporter(isPresented: $selectMusic, allowedContentTypes: [.audio]) { result in
             Task { @MainActor in
                 do {
@@ -265,6 +255,41 @@ struct PocketWindow: View {
             Text(forecast).font(.title2)
             Link("Weather by Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
             Text("Checking sends the city name and matching coordinates to Open-Meteo. No device location is requested.").font(.footnote)
+        }
+    }
+}
+
+/// The bar of one of them: a button back to Home on iOS, and the app's own icon with an arrow on Android.
+private struct DeskTitle: View {
+    let app: DeskApp
+    @Environment(DeviceDesk.self) private var desk
+
+    var body: some View {
+        let title = app.title(desk.era)
+        if desk.era.isHolo {
+            HStack(spacing: 8) {
+                Button { desk.back(inSettings: false) } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold)).foregroundStyle(Color(white: 0.7))
+                        DeskArt(app: app, size: 32)
+                    }.frame(height: 48).padding(.leading, 6).contentShape(.rect)
+                }.accessibilityLabel("Back").accessibilityIdentifier("desk-back")
+                Text(title).font(.custom("Roboto-Regular", size: 18, relativeTo: .headline)).lineLimit(1)
+                Spacer()
+            }
+            .buttonStyle(.plain).foregroundStyle(.white).background(Holo.panel)
+            .overlay(alignment: .bottom) { Rectangle().fill(Holo.blue).frame(height: 2) }
+        } else {
+            ZStack {
+                Text(title).font(.old(20, .bold)).shadow(color: .black.opacity(0.5), radius: 0, y: -1).lineLimit(1)
+                HStack {
+                    Button("Home") { desk.current = nil }.barButton().accessibilityIdentifier("desk-back")
+                    Spacer()
+                }.padding(.horizontal, 6)
+            }
+            .foregroundStyle(.white).frame(height: 44)
+            .background { LinearGradient(colors: GlossBars.dayShades, startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .horizontal) }
+            .overlay(alignment: .bottom) { Rectangle().fill(.black.opacity(0.5)).frame(height: 1) }
         }
     }
 }
@@ -347,13 +372,6 @@ private struct PocketButton: ButtonStyle {
     }
 }
 
-struct NavKey: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(configuration.isPressed ? .cyan : .white).contentShape(.rect)
-    }
-}
-
 private struct PocketKeys: View {
     @Binding var text: String
     @State private var caps = false
@@ -379,7 +397,8 @@ private struct PocketKeys: View {
         }.padding(5).background(desk.era.isHolo ? Color.black : Color.gray)
     }
     private func keyView(_ key: String, action: @escaping () -> Void) -> some View {
-        Button { desk.sound(.typing); action() } label: {
+        let sound: AndroidSound = switch key { case "Space": .space; case "↵": .enter; case "⌫": .delete; default: .letter }
+        return Button { desk.tick(sound); action() } label: {
             Text(key).lineLimit(1).minimumScaleFactor(0.62).frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(desk.era.isHolo ? .white : .black)
                 .background(desk.era.isHolo ? Color(white: 0.21) : .white, in: RoundedRectangle(cornerRadius: desk.era.isHolo ? 1 : 5))
@@ -392,7 +411,7 @@ private struct PhotoDesk: View {
     let camera: Bool
     @Environment(DeviceDesk.self) private var desk
     @AppStorage(Wallpaper.key) private var paper = Wallpaper.ocean.rawValue
-    @AppStorage("device.wallpaper.holo") private var sky = "sky"
+    @AppStorage("device.wallpaper.holo") private var sky = WallpaperStore.holoFirst
     @State private var selection: PhotosPickerItem?
     @State private var capture = false
     @State private var picture: UIImage?
@@ -436,7 +455,7 @@ private struct PhotoDesk: View {
         .fullScreenCover(isPresented: $capture) {
             CameraCapture { image in
                 capture = false
-                if let image { picture = image; desk.sound(.shutter); status = "" }
+                if let image { picture = image; status = "" }
             }.ignoresSafeArea()
         }
     }

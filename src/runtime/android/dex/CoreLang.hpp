@@ -2,6 +2,7 @@
 #pragma once
 #include "runtime/android/dex/Heap.hpp"
 
+#include <functional>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -21,7 +22,11 @@ public:
                                 std::span<const Value> args);
 
     // Optional formatting helper for Object.toString / StringBuilder.append(Object).
+    // What String.valueOf(object) answers: the object's own toString(), through setTextOf's function.
     std::u16string formatObject(Heap& heap, uint32_t reference);
+    // The same without asking the object: Object's and Enum's own toString().
+    std::u16string plainText(Heap& heap, uint32_t reference);
+    void setTextOf(std::function<std::u16string(uint32_t)> textOf) { textOf_ = std::move(textOf); }
     bool sameBoxed(Heap& heap, uint32_t lhs, uint32_t rhs);
     std::optional<Value> staticField(Heap& heap, std::u16string_view owner,
                                      std::u16string_view name, std::u16string_view sig);
@@ -59,6 +64,8 @@ private:
     std::u16string charSequenceText(Heap& heap, uint32_t reference);
     std::optional<uint64_t> boxedValueLocked(uint32_t reference) const;
 
+    std::u16string plainTextLocked(Heap& heap, uint32_t reference);
+    std::function<std::u16string(uint32_t)> textOf_;
     std::mutex mutex_;
     std::unordered_map<uint32_t, uint64_t> boxed_;
     std::unordered_map<uint32_t, std::u16string> builders_;

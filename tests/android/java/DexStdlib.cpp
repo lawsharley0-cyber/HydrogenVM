@@ -177,6 +177,42 @@ int main(int argc, char** argv) {
     }
     check("Machine classMirror, classInfo, isAssignable, and instantiate work on DEX classes", reflOk);
 
+    // 6. Sorted collections, queues and arrays keep Java's order.
+    collections.setNatural([&](uint32_t, uint32_t a, uint32_t b) { return int32_t(heap.string(a).compare(heap.string(b))); });
+    const auto call = [&](const char16_t* type, const char16_t* name, const char16_t* sig, bool isStatic, std::vector<Value> args) {
+        return collections.invoke(heap, type, name, sig, isStatic, args);
+    };
+    const auto text = [&](const std::optional<Value>& v) { return v && v->bits ? heap.string(uint32_t(v->bits)) : std::u16string(u"-"); };
+    const uint32_t pear = heap.newString(u"pear"), fig = heap.newString(u"fig"), plum = heap.newString(u"plum");
+    const uint32_t tree = heap.object(u"Ljava/util/TreeMap;");
+    call(u"Ljava/util/TreeMap;", u"<init>", u"()V", false, {ref(tree)});
+    for (const uint32_t key : {pear, plum, fig})
+        call(u"Ljava/util/Map;", u"put", u"(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false, {ref(tree), ref(key), ref(key)});
+    std::vector<std::u16string> order;
+    for (const auto& [key, value] : collections.copyMapEntries(tree)) order.push_back(heap.string(key));
+    check("TreeMap is sorted by its keys, with a first and a last one",
+          order == std::vector<std::u16string>{u"fig", u"pear", u"plum"} &&
+          text(call(u"Ljava/util/TreeMap;", u"firstKey", u"()Ljava/lang/Object;", false, {ref(tree)})) == u"fig" &&
+          text(call(u"Ljava/util/TreeMap;", u"lastKey", u"()Ljava/lang/Object;", false, {ref(tree)})) == u"plum");
+
+    const uint32_t queue = heap.object(u"Ljava/util/PriorityQueue;");
+    call(u"Ljava/util/PriorityQueue;", u"<init>", u"()V", false, {ref(queue)});
+    for (const uint32_t item : {plum, fig, pear}) call(u"Ljava/util/PriorityQueue;", u"add", u"(Ljava/lang/Object;)Z", false, {ref(queue), ref(item)});
+    order.clear();
+    for (int i = 0; i < 4; ++i) order.push_back(text(call(u"Ljava/util/PriorityQueue;", u"poll", u"()Ljava/lang/Object;", false, {ref(queue)})));
+    check("PriorityQueue gives the least first, and null when it is empty", order == std::vector<std::u16string>{u"fig", u"pear", u"plum", u"-"});
+
+    const uint32_t numbers = heap.array(u"[F", 3);
+    const float unsorted[] = {2.5f, -1.0f, 0.5f};
+    for (int i = 0; i < 3; ++i) heap.setElement(numbers, i, {ValueKind::Word, std::bit_cast<uint32_t>(unsorted[i])});
+    call(u"Ljava/util/Arrays;", u"sort", u"([F)V", true, {ref(numbers)});
+    const auto real = [&](int i) { return std::bit_cast<float>(uint32_t(heap.element(numbers, i).bits)); };
+    check("Arrays.sort knows negative fractions", real(0) == -1.0f && real(1) == 0.5f && real(2) == 2.5f);
+
+    const auto last = lang.invoke(heap, u"Ljava/lang/String;", u"lastIndexOf", u"(Ljava/lang/String;)I", false,
+                                  std::array{ref(heap.newString(u"a/b/c.png")), ref(heap.newString(u"/"))});
+    check("String.lastIndexOf finds a text", last && int32_t(last->bits) == 3);
+
     std::cout << "done: DexStdlib (" << failures << " failures)\n";
     return failures ? 1 : 0;
 }

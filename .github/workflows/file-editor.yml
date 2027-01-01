@@ -52,7 +52,9 @@ jobs:
       - name: Exercise save and close flows on an iPhone simulator
         # Also after a failed step above: the walk's findings are worth having at the same time.
         if: ${{ !cancelled() && steps.walk.outcome == 'success' }}
-        timeout-minutes: 40
+        # Both theme walks and the player tests share this simulator. Leave
+        # time for the dark pass and a finalized xcresult on slower runners.
+        timeout-minutes: 75
         env:
           ONLY: ${{ inputs.only }}
         run: |

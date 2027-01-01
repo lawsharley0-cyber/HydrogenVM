@@ -112,6 +112,9 @@ final class RunModel {
     var activeCorruptions: Int { session?.activeCorruptions ?? 0 }
     func triggerCorruptionBlast() { session?.triggerCorruptionBlast() }
     func clearCorruptions() { session?.clearCorruptions() }
+    func undoCorruption() { session?.undoCorruption() }
+    var lastCorruption: String { session?.lastCorruption ?? "" }
+    var corruptionCode: String { PlaySettings.corruptCode(session?.runningCorruptionSeed ?? 0) }
 
     func setFinger(_ next: HelpingFinger) {
         let changed = next.mode != finger.mode || next.spot != finger.spot
@@ -302,6 +305,14 @@ final class RunModel {
             guard let save else { return }
             do { try SaveBackup.automatic(of: save) }
             catch { console("[backup] automatic backup failed: \(error.localizedDescription)") }
+        }
+    }
+
+    private nonisolated static func prepare(_ mods: ModStore, copying own: GameSave, into saves: PlayerSaves) -> @Sendable () -> Void {
+        {
+            mods.removeOldCopies()
+            do { try saves.fillGlitched(from: own) }
+            catch { console("[corruption] the save couldn't be copied, so the game begins anew: \(error.localizedDescription)") }
         }
     }
 
@@ -675,8 +686,11 @@ final class RunModel {
         let store = app.modStore
         let modded = store.start()
         let player = modded == nil ? app.saves.startCurrent() : app.saves.current
-        save = modded?.save ?? player.save
-        if modded != nil { PlayerSaves.started(save) }
+        let own = modded?.save ?? player.save
+        if modded != nil { PlayerSaves.started(own) }
+        // Corruption Mode never touches a real save: it gets a copy of its own.
+        let glitches = PlaySettings.choice(app.info.bundleIdentifier).corruptEnabled
+        save = glitches ? app.saves.glitched : own
         let s = HVMSession(bundlePath: modded?.bundle.path(percentEncoded: false) ?? app.info.bundlePath,
                            homePath: save.home.path(percentEncoded: false))
         cancelTrace()
@@ -689,8 +703,8 @@ final class RunModel {
         activeMods = modded?.mods ?? []
         if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
         else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
-        s.beforeLaunch = Self.prepare(store, backingUp: SaveBackup.automaticIsOn ? save : nil)
-        s.afterExit = Self.release(modded, save)
+        s.beforeLaunch = glitches ? Self.prepare(store, copying: own, into: app.saves) : Self.prepare(store, backingUp: SaveBackup.automaticIsOn ? own : nil)
+        s.afterExit = Self.release(modded, own)
         let id = app.info.bundleIdentifier, choice = PlaySettings.choice(id)
         enhancement = Enhancement.valid(id)
         setup = Enhancement.current(id)
@@ -699,7 +713,7 @@ final class RunModel {
         s.clockShiftSeconds = GameDate.seconds(choice.dateDays)
         s.language = choice.language.isEmpty ? nil : choice.language
         s.tabletVersion = choice.tabletVersion && app.info.hasTabletVersion
-        if choice.trophies {
+        if choice.trophies, !glitches {
             s.trophyFile = save.trophies.path(percentEncoded: false)
             s.playerName = player.isFirst && player.name == PlayerSaves.firstName ? "Player" : player.name
         }
@@ -739,6 +753,8 @@ final class RunModel {
         s.corruptionAffectMemory = choice.corruptMemory
         s.corruptionAffectGraphics = choice.corruptGraphics
         s.corruptionAffectAudio = choice.corruptAudio
+        s.corruptionStrength = choice.corruptStrength
+        s.corruptionSeed = PlaySettings.corruptSeed(choice.corruptCode) ?? 0
         if choice.sharp2D || choice.look != .none {
             let native = UIScreen.main.nativeBounds.size
             s.displayShortSidePixels = Int(min(native.width, native.height))
@@ -1524,12 +1540,7 @@ struct RunView: View {
     }
 
     private var gameNavigation: some View {
-        HStack(spacing: 0) {
-            Button("Back", systemImage: "arrow.uturn.backward", action: model.pressBackButton)
-            Button("Home", systemImage: "house") { leaving = true }
-            Button("Recent games", systemImage: "rectangle.on.rectangle") { selectingRecent = true }
-        }
-        .foregroundStyle(.white).labelStyle(.iconOnly).buttonStyle(HoloPress()).background(.black)
+        HoloKeys(recentName: "Recent games", back: model.pressBackButton, home: { leaving = true }, recents: { selectingRecent = true })
         .confirmationDialog("Close this game and return Home?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Save and close") { leaveFor?(nil); model.stop() }
         }
@@ -1969,21 +1980,30 @@ struct RunView: View {
             }
 
             if model.corruptionEnabled {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Corruption mode (\(model.activeCorruptions) active)").font(.old(13, .bold))
-                    HStack(spacing: 8) {
-                        Button("Blast now", systemImage: "bolt.fill") {
-                            model.triggerCorruptionBlast()
+                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    VStack(alignment: .leading, spacing: 6) {
+                        let count = model.activeCorruptions
+                        Text(count == 0 ? "Corruption Mode: still clean" : "Corruption Mode: \(count) \(count == 1 ? "glitch" : "glitches"), last: \(model.lastCorruption.lowercased())")
+                            .font(.old(13, .bold))
+                            .accessibilityIdentifier("player-corrupt-state")
+                        HStack(spacing: 8) {
+                            Button("More", systemImage: "bolt.fill") { model.triggerCorruptionBlast() }
+                                .glassButton()
+                                .accessibilityIdentifier("player-corrupt-blast")
+                            Button("Undo", systemImage: "arrow.uturn.backward") { model.undoCorruption() }
+                                .glassButton()
+                                .disabled(count == 0)
+                                .accessibilityIdentifier("player-corrupt-undo")
+                            Button("Clear", systemImage: "sparkles") { model.clearCorruptions() }
+                                .glassButton()
+                                .disabled(count == 0)
+                                .accessibilityIdentifier("player-corrupt-clear")
                         }
-                        .glassButton()
-                        .accessibilityIdentifier("player-corrupt-blast")
-                        Button("Clear all", systemImage: "arrow.uturn.backward") {
-                            model.clearCorruptions()
-                        }
-                        .glassButton()
-                        .accessibilityIdentifier("player-corrupt-clear")
+                        Button("Copy code \(model.corruptionCode)", systemImage: "doc.on.doc") { UIPasteboard.general.string = model.corruptionCode }
+                            .glassButton()
+                            .accessibilityIdentifier("player-corrupt-code")
+                        note("They show when the game goes on. A friend who plays with this code gets the same glitches in the same order.")
                     }
-                    note("Adds one glitch immediately or restores original memory and graphics.")
                 }
             }
 

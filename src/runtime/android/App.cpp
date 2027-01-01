@@ -1,6 +1,7 @@
 // HydrogenVM — an Android game's activity: the Java classes its native code calls, and the
 // lifecycle and frame loop a GLSurfaceView would drive. See Android.hpp.
 #include "runtime/android/BionicInternal.hpp"
+#include "runtime/android/JavaExtras.hpp"
 #include "runtime/android/Jni.hpp"
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
@@ -193,7 +194,11 @@ void registerJavaClasses(Jni& j) {
         const std::string path = x.proc.fenced(assetsDir(x.proc) + "/" + name);
         const int fd = ::open(path.c_str(), O_RDONLY);
         x.proc.recordFileOpen("assets/" + name, "AssetManager.openFd", fd >= 0 ? 0 : errno, -1, 0, fd >= 0);
-        if (fd < 0) return JValue(0);
+        if (fd < 0) {
+            if (j.interpretsDex.load(std::memory_order_relaxed)) throw Dex::JavaException{u"Ljava/io/FileNotFoundException;"};
+            Dex::pendingException(x.proc) = j.newObject("java/io/FileNotFoundException");   // SDL looks for it, then opens the asset another way
+            return JValue(0);
+        }
         JObject fdo;
         fdo.cls = "java/io/FileDescriptor";
         fdo.fields["descriptor"] = uint32_t(fd);
@@ -1016,9 +1021,13 @@ struct SdlDriver final : Driver {
     const char* name() const override { return sdl3 ? "SDL3" : "SDL2"; }
     bool ownsGl() const override { return true; }
     static bool matches(const Library& l) {
-        for (const auto& lib : l.libs)
+        bool own = false;   // SDL built into the game's own library
+        for (const auto& lib : l.libs) {
             if (lib->name == "libSDL2.so" || lib->name == "libSDL3.so") return true;
-        return false;
+            const auto& symbols = lib->so.image.symbols;
+            own |= symbols.count("SDL_main") && symbols.count("Java_org_libsdl_app_SDLActivity_nativeRunMain");
+        }
+        return own;
     }
     void create(Ctx& x) override {
         actCls = j.classFor("org/libsdl/app/SDLActivity");
@@ -1033,6 +1042,12 @@ struct SdlDriver final : Driver {
         j.callNative(x, "org/libsdl/app/SDLActivity", "nativeSetupJNI", actCls, {});
         j.callNative(x, "org/libsdl/app/SDLAudioManager", "nativeSetupJNI", j.classFor("org/libsdl/app/SDLAudioManager"), {});
         j.callNative(x, "org/libsdl/app/SDLControllerManager", "nativeSetupJNI", j.classFor("org/libsdl/app/SDLControllerManager"), {});
+        // SDL asks its gamepad manager for USB pads; it has to know the manager first (SDL_Init ended the game without).
+        const std::string pads = "org/libsdl/app/HIDDeviceManager";
+        j.method(pads, "initialize", "(ZZ)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });   // no USB or Bluetooth pads this way
+        const jobject manager = j.newObject(pads);
+        if (JObject* o = j.get(manager)) o->permanent = true;
+        j.callNative(x, pads, "HIDDeviceRegisterCallback", manager, {});
         j.callNative(x, "org/libsdl/app/SDLActivity", "nativeInitMainThread", actCls, {});
         j.callNative(x, "org/libsdl/app/SDLActivity", "nativeAddTouch", actCls, {0, j.newString("touch")});
         bool resSdl3 = sdl3;
@@ -1072,6 +1087,9 @@ struct SdlDriver final : Driver {
                     break;
                 }
         }
+        bool hasMain = mainFn != "SDL_main";
+        for (const auto& lib : x.proc.service<Library>().libs) hasMain |= lib->so.image.symbols.count("SDL_main") != 0;
+        if (!hasMain) askActivity(x, mainLib, mainFn);
         j.method("com/ea/blast/MainActivity", "messageboxShowMessageBox", "(ILjava/lang/String;Ljava/lang/String;[I[I[Ljava/lang/String;[I)I",
                  [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method("org/libsdl/app/SDLActivity", "messageboxShowMessageBox", "(ILjava/lang/String;Ljava/lang/String;[I[I[Ljava/lang/String;[I)I",
@@ -1084,6 +1102,27 @@ struct SdlDriver final : Driver {
             exited.store(true);
         });
         x.proc.startThread(entry, 0, 2u << 20, true);
+    }
+    // A game whose start isn't called SDL_main: its activity says what it is called (getMainFunction) and in which of
+    // its libraries it is (the last one of getLibraries).
+    void askActivity(Ctx& x, std::string& mainLib, std::string& mainFn) {
+        const auto* info = x.proc.infoPlist();
+        const auto* key = info ? info->get("HydrogenVMAndroidLauncherActivity") : nullptr;
+        if (!key || key->type != Plist::Value::Type::String) return;
+        std::string launcher = key->s;
+        std::replace(launcher.begin(), launcher.end(), '.', '/');
+        const jobject self = j.newObject(launcher);
+        const auto ask = [&](const char* name, const char* sig) {
+            JValue answer = 0;
+            if (!Dex::invokeFromJni(j, x, {launcher, name, sig, false}, self, {}, launcher, false, answer)) answer = 0;
+            if (std::exchange(Dex::pendingException(x.proc), 0u)) answer = 0;
+            return jobject(answer);
+        };
+        if (const std::string fn = j.string(ask("getMainFunction", "()Ljava/lang/String;")); !fn.empty()) mainFn = fn;
+        const jobject libs = ask("getLibraries", "()[Ljava/lang/String;");
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (const JObject* o = j.get(libs); o && !o->refs.empty())
+            if (const std::string last = j.string(o->refs.back()); !last.empty()) mainLib = "lib" + last + ".so";
     }
     void frame(Ctx&) override {}
     void touch(Ctx& x, TouchPhase ph, float px, float py, uint32_t id, uint32_t) override {
@@ -1807,6 +1846,7 @@ struct DexActivityDriver final : Driver {
     }
 
     void create(Ctx& x) override {
+        startMainQueue(x.proc);
         if (const auto* info = x.proc.infoPlist()) {
             if (const auto* appKey = info->get("HydrogenVMAndroidApplication");
                 appKey && appKey->type == Plist::Value::Type::String && !appKey->s.empty()) {
@@ -1822,10 +1862,18 @@ struct DexActivityDriver final : Driver {
                 Dex::invokeActivity(j, x, appCls, appObj, "onCreate", "()V", {});
             }
         }
+        open(x);
+    }
+
+    void open(Ctx& x) {
         activity = j.newObject(launcher);
         {
             std::lock_guard lock(j.mu);
             j.staticFields["hvm.activity"] = activity;
+            if (JObject* o = j.get(activity)) {
+                o->permanent = true;
+                o->fields["hvm.intent"] = std::exchange(j.staticFields["hvm.nextIntent"], 0);
+            }
         }
         require(x, "<init>", "()V", {});
         require(x, "onCreate", "(Landroid/os/Bundle;)V", {0});
@@ -1834,14 +1882,41 @@ struct DexActivityDriver final : Driver {
         Dex::invokeActivity(j, x, launcher, activity, "onWindowFocusChanged", "(Z)V", {1});
     }
 
+    // The game asked for its next screen (startActivity): a title screen or a loader that hands over to the game. One that
+    // draws and stays keeps the phone's screen; what it wanted to put on top (a web page, a shop) isn't shown.
+    void follow(Ctx& x) {
+        for (int hop = 0; hop < 8; ++hop) {
+            jobject intent = 0;
+            std::string next;
+            {
+                std::lock_guard lock(j.mu);
+                intent = jobject(j.staticFields["hvm.nextIntent"]);
+                if (const JObject* o = j.get(intent)) next = o->str;
+                const JObject* now = j.get(activity);
+                const bool leaving = now && now->fields.contains("hvm.finishing");
+                if (intent && glReady && !leaving) intent = 0;
+                if (!intent) { j.staticFields["hvm.nextIntent"] = 0; return; }
+                j.staticFields["hvm.activityFinished"] = 0;
+            }
+            lifecycle(x, "onPause");
+            const jobject before = glSurfaceViewRenderer(x.proc);
+            launcher = next;
+            x.proc.log(LogLevel::Info, "Android: the game went on to " + next);
+            open(x);
+            if (glSurfaceViewRenderer(x.proc) != before) surfaceReady(x, surf);
+        }
+    }
+
     void surfaceReady(Ctx& x, const Surface& s) override {
         surf = s;
         const jobject renderer = glSurfaceViewRenderer(x.proc);
         if (!renderer || !HostGL::enabled(x.proc)) return;
-        createContext(x.proc, glSurf, 2);
-        HostGL::contextMakeCurrent(x.proc, glSurf.context);
-        attachDrawable(x.proc, x.cpu, glSurf, s.width, s.height);
-        setCurrentSurface(&glSurf);
+        if (!glReady) {
+            createContext(x.proc, glSurf, 2);
+            HostGL::contextMakeCurrent(x.proc, glSurf.context);
+            attachDrawable(x.proc, x.cpu, glSurf, s.width, s.height);
+            setCurrentSurface(&glSurf);
+        }
         gl10 = j.newObject("javax/microedition/khronos/opengles/GL10");
         const jobject cfg = j.newObject("javax/microedition/khronos/egl/EGLConfig");
         {
@@ -1876,6 +1951,9 @@ struct DexActivityDriver final : Driver {
     }
 
     void frame(Ctx& x) override {
+        drainMainQueue(j, x);
+        checkPendingException(x, "main thread's queue");
+        follow(x);
         if (!glReady) return;
         const jobject renderer = glSurfaceViewRenderer(x.proc);
         if (!renderer) return;
@@ -1907,7 +1985,7 @@ struct DexActivityDriver final : Driver {
 
     bool wantsExit(Ctx&) override {
         std::lock_guard lock(j.mu);
-        return j.staticFields["hvm.activityFinished"] != 0;
+        return j.staticFields["hvm.activityFinished"] != 0 && !j.staticFields["hvm.nextIntent"];
     }
 
     bool ownsGl() const override { return true; }

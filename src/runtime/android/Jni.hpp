@@ -94,6 +94,7 @@ public:
     std::recursive_mutex mu;
     struct MethodInfo { std::string cls, name, sig; bool isStatic; };
     std::vector<MethodInfo> methods;
+    std::unordered_map<std::string, uint32_t> methodIds;  // "class.name(sig)" -> id
     struct FieldInfo { std::string cls, name, sig; bool isStatic; };
     std::vector<FieldInfo> fieldInfos;
     std::map<std::string, uint64_t> staticFields;        // "class.name"

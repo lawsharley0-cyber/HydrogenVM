@@ -1049,6 +1049,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         _musicLevel = 1;
         _effectLevel = 1;
         _corruptionIntervalSeconds = 5.0f;
+        _corruptionStrength = 2;
         _corruptionAffectMemory = YES;
         _corruptionAffectGraphics = YES;
         _corruptionAffectAudio = YES;
@@ -1094,6 +1095,8 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     corruptionCfg.affectMemory = _corruptionAffectMemory;
     corruptionCfg.affectGraphics = _corruptionAffectGraphics;
     corruptionCfg.affectAudio = _corruptionAffectAudio;
+    corruptionCfg.strength = int(_corruptionStrength);
+    corruptionCfg.seed = _corruptionSeed;
 
     auto flushLogs = [core, weakSelf]() {
         std::vector<std::pair<std::string, RT::LogLevel>> batch;
@@ -1710,10 +1713,21 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     return 0;
 }
 - (void)triggerCorruptionBlast {
-    if (const auto p = [self runningGame]) p->corruptor().blastNow(*p);
+    if (const auto p = [self runningGame]) p->corruptor().ask(RT::Corruptor::Ask::Blast);
+}
+- (void)undoCorruption {
+    if (const auto p = [self runningGame]) p->corruptor().ask(RT::Corruptor::Ask::Undo);
 }
 - (void)clearCorruptions {
-    if (const auto p = [self runningGame]) p->corruptor().clear(*p);
+    if (const auto p = [self runningGame]) p->corruptor().ask(RT::Corruptor::Ask::Clear);
+}
+- (NSString *)lastCorruption {
+    if (const auto p = [self runningGame]) return @(p->corruptor().lastName().c_str());
+    return @"";
+}
+- (uint32_t)runningCorruptionSeed {
+    if (const auto p = [self runningGame]) return p->corruptor().seed();
+    return 0;
 }
 
 - (void)keepNextFrame {

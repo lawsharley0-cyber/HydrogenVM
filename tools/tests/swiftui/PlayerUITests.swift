@@ -326,7 +326,7 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(live.waitForExistence(timeout: 5))
         live.tap()
         let capture = app.buttons["tweaks-capture"]
-        for _ in 0..<4 where !capture.isHittable { app.swipeUp() }
+        for _ in 0..<12 where !(capture.exists && capture.isHittable) { app.swipeUp() }
         XCTAssertTrue(capture.waitForExistence(timeout: 8))
         capture.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 5))

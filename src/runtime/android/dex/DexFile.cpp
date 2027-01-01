@@ -425,6 +425,8 @@ std::optional<ClassLocation> ClassPath::find(std::u16string_view descriptor) {
         if (!image.file) image.file = std::make_shared<File>(reader_(image.name));
         if (auto id = image.file->findClass(descriptor)) return ClassLocation{image.file, *id};
     }
+    if (platform_)
+        if (auto id = platform_->findClass(descriptor)) return ClassLocation{platform_, *id, true};
     return {};
 }
 

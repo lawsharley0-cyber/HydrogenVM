@@ -67,6 +67,8 @@ public:
     uint32_t length(uint32_t reference) const override;
     Value element(uint32_t reference, int32_t index) const override;
     void setElement(uint32_t reference, int32_t index, Value value) override;
+    // Puts `next` there if `expected` is there, as one step. False if something else is.
+    bool swapElement(uint32_t reference, int32_t index, Value expected, Value next);
     void bindArray(uint32_t reference, std::shared_ptr<ArrayBacking> backing, bool copyElements) override;
     void enter(uint32_t reference) override;
     void leave(uint32_t reference, bool requireOwner = true) override;

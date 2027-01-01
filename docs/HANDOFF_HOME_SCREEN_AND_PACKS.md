@@ -1,7 +1,8 @@
 # Handoff: home screen pages, the bar at the top, improvement packs
 
 Written 2026-12-28 for whoever takes over next, with or without the chat it came from. The owner asked for all three on that
-day. **None of the three is started.** Read `CLAUDE.md` and `AGENTS.md` first (roles, limits, gates); how to merge is in
+day. **All three are done** and merged; both home screens were
+rebuilt since (see [retro/README.md](retro/README.md)). This page stays for the reasons behind them. Read `CLAUDE.md` and `AGENTS.md` first (roles, limits, gates); how to merge is in
 [MERGING.md](MERGING.md), how to build the app in [HEAD_ENGINEER_HANDOFF.md](HEAD_ENGINEER_HANDOFF.md) §4.
 
 What the owner said:

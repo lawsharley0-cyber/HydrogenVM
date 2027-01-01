@@ -98,10 +98,9 @@ private struct LibraryListAppearance: ViewModifier {
                 .tint(Holo.blue)
                 .scrollContentBackground(.hidden)
                 .background(Holo.ground.ignoresSafeArea())
-                .toolbarBackground(Holo.bar, for: .navigationBar, .tabBar)
-                .toolbarBackground(.visible, for: .navigationBar, .tabBar)
-                .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
+                .toolbar(.hidden, for: .tabBar)   // Back and Home are at the bottom of the screen
                 .environment(\.colorScheme, .dark)
+                .backName()
         } else {
             content.toggleStyle(GlossSwitchStyle())
                 .labeledContentStyle(GlossValueStyle())
@@ -122,8 +121,9 @@ struct GroundHeader<Words: View>: View {
     var body: some View {
         if android {
             words.font(Holo.section).textCase(.uppercase).foregroundStyle(Holo.blue)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
-                .overlay(alignment: .bottom) { Rectangle().fill(Holo.blue).frame(height: 2) }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 14).padding(.bottom, 5)
+                .overlay(alignment: .bottom) { Rectangle().fill(Color(white: 0.28)).frame(height: 1) }
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)).listRowSeparator(.hidden)
         } else {
             words.font(.old(17, .bold)).textCase(nil).foregroundStyle(Gloss.groundInk)
                 .shadow(color: Gloss.emboss, radius: 0, x: 0, y: 1)
@@ -244,7 +244,7 @@ struct GlossSearchBar: View {
     }
 }
 
-/// The Holo switch has a square thumb and a visible state even without color.
+/// A dark track with a square thumb that says ON in blue, or OFF.
 struct HoloSwitch: ToggleStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
@@ -252,13 +252,13 @@ struct HoloSwitch: ToggleStyle {
             configuration.label
             Spacer(minLength: 6)
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                Rectangle().fill(Color(white: 0.23)).frame(width: 78, height: 23)
+                Rectangle().fill(Color(white: 0.14)).frame(width: 92, height: 24)
                 Text(configuration.isOn ? "ON" : "OFF")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 43, height: 27)
+                    .frame(width: 46, height: 24)
                     .background(configuration.isOn ? Color(red: 0, green: 0.52, blue: 0.74) : Color(white: 0.35))
-                    .overlay { Rectangle().strokeBorder(.white.opacity(0.32)) }
+                    .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.25)).frame(height: 1) }
             }.animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: configuration.isOn)
             .accessibilityHidden(true)
         }
@@ -273,7 +273,6 @@ struct HoloSwitch: ToggleStyle {
 
 enum Holo {
     static let blue = Color(red: 51/255, green: 181/255, blue: 229/255)
-    static let edge = Color(white: 58/255)
     static let panel = Color(white: 34/255)
     static let bar = Color(white: 40/255)
     static let ground = LinearGradient(colors: [.black, Color(red: 27/255, green: 34/255, blue: 38/255)], startPoint: .top, endPoint: .bottom)
@@ -283,12 +282,17 @@ enum Holo {
     static let section = Font.custom("Roboto-Regular", size: 12, relativeTo: .caption).bold()
 }
 
-struct HoloPanel: View {
-    var body: some View {
-        Holo.panel.overlay(alignment: .top) {
-            Rectangle().fill(Holo.edge).frame(height: 1 / UIScreen.main.scale)
-        }
-    }
+/// Settings and other forms: cards on iOS, and rows from edge to edge on Android.
+struct GlossForm<Rows: View>: View {
+    @ViewBuilder let rows: Rows
+    @Environment(\.androidAppearance) private var android
+    var body: some View { if android { List { rows } } else { Form { rows } } }
+}
+
+/// What a row of them lies on.
+struct GlossRow: View {
+    @Environment(\.androidAppearance) private var android
+    var body: some View { if android { Color.clear } else { Gloss.card } }
 }
 
 struct HoloPress: ButtonStyle {

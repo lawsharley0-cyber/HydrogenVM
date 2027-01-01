@@ -43,6 +43,7 @@ namespace HostGL { class Platform; }
 class NumberFinder;
 class NumberRules;
 class PictureCatcher;
+class Glitcher;
 class ScreenEffects;
 struct TlsBridge;
 struct HttpClient;
@@ -669,6 +670,7 @@ public:
     PictureCatcher& pictures() { return *pictures_; }   // "Catch pictures" (runtime/gl/PictureCatcher.hpp)
     NumberRules& rules() { return *rules_; }   // "Rule hunter" (runtime/NumberRules.hpp)
     Corruptor& corruptor() { return *corruptor_; }
+    Glitcher& glitcher() { return *glitcher_; }   // Corruption Mode, of what is drawn (runtime/gl/Glitch.hpp)
     const Corruptor& corruptor() const { return *corruptor_; }
     std::atomic<bool> numbersHeld{false};   // one of them has to stay what it is
     // The processor time used so far, for clock(). Games measure their frames with it, so it goes by the speed too.
@@ -836,6 +838,7 @@ private:
     std::unique_ptr<PictureCatcher> pictures_;
     std::unique_ptr<ScreenEffects> effects_;
     std::unique_ptr<Corruptor> corruptor_;
+    std::unique_ptr<Glitcher> glitcher_;
     void keepNumbers();
     std::mutex speedMu_;
     bool speedUsed_ = false;                        // these three are guarded by speedMu_

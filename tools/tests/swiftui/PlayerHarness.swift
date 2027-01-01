@@ -176,6 +176,20 @@ final class HVMSession {
     var musicLevel: Float = 1
     var effectLevel: Float = 1
     var otherMusicPlays = false
+    var corruptionEnabled = false
+    var corruptionIntervalSeconds: Float = 5
+    var corruptionMaxCount = 0
+    var corruptionStrength = 2
+    var corruptionSeed: UInt32 = 0
+    var corruptionAffectMemory = true
+    var corruptionAffectGraphics = true
+    var corruptionAffectAudio = true
+    private(set) var activeCorruptions = 0
+    var runningCorruptionSeed: UInt32 { corruptionSeed == 0 ? 0xAB3F : corruptionSeed }
+    var lastCorruption: String { activeCorruptions == 0 ? "" : "Broken models" }
+    func triggerCorruptionBlast() { activeCorruptions += 1 }
+    func undoCorruption() { activeCorruptions = max(0, activeCorruptions - 1) }
+    func clearCorruptions() { activeCorruptions = 0 }
     var speed = 1.0 { didSet { if speed != oldValue { PlayerProbe.shared.speeds.append(speed) } } }
     var currentSpeed: Double { speed }
     let diagnostics: [String: NSNumber] = [:]
