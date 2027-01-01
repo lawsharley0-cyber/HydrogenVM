@@ -1,10 +1,10 @@
 #include "Apk.hpp"
 #include "Zip.hpp"
 #include "runtime/android/dex/DexName.hpp"
-#include <map>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <cctype>
 
 namespace fs = std::filesystem;
@@ -74,9 +74,11 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
         bool enabled = true;
         bool main = false;
         bool launcher = false;
+        std::string orientation;
     };
     std::vector<Element> elements;
     bool sawActivity = false;
+    std::map<std::string, std::string> orientations;   // of each activity, by its name as written
     for (size_t at = 8; at + 8 <= d.size();) {
         const uint32_t type = r.u16(at), size = r.u32(at + 4);
         if (size < 8 || at + size > d.size()) break;
@@ -117,14 +119,16 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
                 }
                 if (name == "application" && attr == "label") { if (dataType == 1) m.labelRes = data; else m.label = rawStr; }
                 if (name == "application" && attr == "icon" && dataType == 1) m.iconRes = data;
-                if (name == "activity" && !sawActivity && attr == "screenOrientation") {
+                if (name == "activity" && attr == "screenOrientation") {
                     // android:screenOrientation is an enum: 0 landscape, 1 portrait, 6 sensorLandscape, ...
                     static const char* kNames[] = {"landscape", "portrait", "user", "behind", "sensor", "nosensor",
-                                                   "sensorLandscape", "sensorPortrait", "reverseLandscape", "reversePortrait"};
-                    m.screenOrientation = dataType == 3 ? rawStr : data < 10 ? kNames[data] : "";
+                                                   "sensorLandscape", "sensorPortrait", "reverseLandscape", "reversePortrait",
+                                                   "fullSensor", "userLandscape", "userPortrait", "fullUser", "locked"};
+                    element.orientation = dataType == 3 ? rawStr : data < std::size(kNames) ? kNames[data] : "";
                 }
             }
-            if (name == "activity") sawActivity = true;
+            if (name == "activity" && !sawActivity) sawActivity = true, m.screenOrientation = element.orientation;
+            if (name == "activity") orientations[element.activity] = element.orientation;
             elements.push_back(std::move(element));
         } else if (type == 0x0103 && size >= 24 && !elements.empty()) {
             const uint32_t nameIdx = r.u32(at + 20);
@@ -141,11 +145,13 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
         }
         at += size;
     }
-    if (!m.launcherActivity.empty() && !m.package.empty()) {
-        if (m.launcherActivity.front() == '.') m.launcherActivity = m.package + m.launcherActivity;
-        else if (m.launcherActivity.find('.') == std::string::npos)
-            m.launcherActivity = m.package + "." + m.launcherActivity;
-    }
+    const auto whole = [&](const std::string& name) {
+        if (name.empty() || m.package.empty()) return name;
+        return name.front() == '.' ? m.package + name : name.find('.') == std::string::npos ? m.package + "." + name : name;
+    };
+    m.launcherActivity = whole(m.launcherActivity);
+    for (const auto& [name, orientation] : orientations)
+        if (!name.empty() && whole(name) == m.launcherActivity) m.screenOrientation = orientation;   // what the player sees first
     return m;
 }
 

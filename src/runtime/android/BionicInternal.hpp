@@ -35,6 +35,7 @@ void registerLibAndroid(Process& p);
 void registerOpenSLES(Process& p);
 void registerLibdl(Process& p);
 void registerEgl(Process& p);
+void registerJniGraphics(Process& p);
 void registerSyscalls(Process& p);
 void registerSignals(Process& p);
 void registerFmodBridge(Process& p);

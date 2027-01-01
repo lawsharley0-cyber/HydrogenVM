@@ -1,0 +1,78 @@
+# Tests of tests.zip that fail, each group below its reason (tools/android_library_tests.py reads this).
+
+# memory is not given back yet (garbage collection is the next part of docs/ANDROID_ENGINE_PLAN.md)
+libcore.java.lang.OldSystemTest.test_gc
+libcore.java.lang.StringTest.testStringCopiesAvoidHeapRetention
+libcore.java.lang.StringTest.testSubstringSharesBackingArray
+libcore.java.lang.ThreadTest.testLeakingStartedThreads
+libcore.java.lang.ThreadTest.testLeakingUnstartedThreads
+tests.api.java.util.WeakHashMapTest.test_entrySet
+tests.api.java.util.WeakHashMapTest.test_keySet
+tests.api.java.util.WeakHashMapTest.test_values
+
+# depends on the time zone files of this machine, which are newer than the phones of that time (or have fewer zones)
+libcore.java.text.DateFormatSymbolsTest.test_getZoneStrings_UTC
+libcore.java.util.TimeZoneTest.testPreHistoricOffsets
+libcore.java.util.TimeZoneTest.testZeroTransitionZones
+
+# few time zones have a name: the others are written as GMT+01:00
+libcore.java.text.OldSimpleDateFormatTest.test_timeZoneFormatting
+libcore.java.text.SimpleDateFormatTest.testDstZoneWithNonDstTimestampForNonHourDstZone
+libcore.java.text.SimpleDateFormatTest.testFormattingUncommonTimeZoneAbbreviations
+libcore.java.text.SimpleDateFormatTest.testNonDstZoneWithDstTimestampForNonHourDstZone
+libcore.java.text.SimpleDateFormatTest.testObsoleteDstZoneName
+libcore.java.text.SimpleDateFormatTest.testParsingUncommonTimeZoneAbbreviations
+
+# the list of languages, countries and currencies is a short one
+libcore.java.text.OldDecimalFormatTest.test_formatDLjava_lang_StringBufferLjava_text_FieldPosition
+libcore.java.text.SimpleDateFormatTest.testStandAloneNames
+libcore.java.util.FormatterTest.test_uppercaseConversions
+tests.api.java.util.CalendarTest.test_getInstance
+tests.api.java.util.CurrencyTest.test_getInstanceLjava_util_Locale
+tests.api.java.util.CurrencyTest.test_getSymbol
+tests.api.java.util.LocaleTest.test_getDisplayCountry
+tests.api.java.util.LocaleTest.test_getDisplayLanguage
+tests.api.java.util.LocaleTest.test_getISO3Country
+tests.api.java.util.LocaleTest.test_getISO3Language
+tests.api.java.util.LocaleTest.test_getISOCountries
+tests.api.java.util.LocaleTest.test_getISOLanguages
+tests.api.java.util.LocaleTest.test_setDefaultLjava_util_Locale
+
+# an exact text or type that no game has been seen to need
+libcore.java.lang.OldStringBufferTest.test_ensureCapacityI
+libcore.java.lang.OldStringTest.test_subSequence
+libcore.java.lang.OldThreadTest.test_dumpStack
+libcore.java.lang.OldThrowableTest.test_setStackTrace
+libcore.java.lang.StringTest.testInternBeforeLiteralIsLoaded
+libcore.java.lang.SystemTest.testArrayCopyArrayTypeMismatch
+libcore.java.lang.SystemTest.testArrayCopyElementTypeMismatch
+libcore.java.lang.SystemTest.testArrayCopyNull
+libcore.java.lang.SystemTest.testArrayCopySourceNotArray
+libcore.java.lang.SystemTest.testArrayCopyTargetNotArray
+libcore.java.lang.SystemTest.testLineSeparator
+libcore.java.text.OldAttributedCharacterIteratorAttributeTest.test_readResolve
+libcore.java.text.OldAttributedCharacterIteratorAttributeTest.test_toString
+libcore.java.text.OldDecimalFormatSymbolsTest.test_RIHarmony_compatible
+libcore.java.text.OldDecimalFormatTest.test_applyPatternLjava_lang_String2
+libcore.java.text.OldDecimalFormatTest.test_parseLjava_lang_StringLjava_text_ParsePosition
+libcore.java.text.OldMessageFormatFieldTest.test_readResolve
+libcore.java.text.OldNumberFormatFieldTest.test_readResolve
+libcore.java.util.OldTreeMapTest.test_headMapLjava_lang_Object
+tests.api.java.util.EnumSetTest.test_addAll_LCollection
+
+# a method or a case that is not there yet
+libcore.java.lang.CharacterTest.test_getName
+libcore.java.lang.OldCharacterTest.test_codePointCountLjava_lang_CharArrayII
+libcore.java.lang.OldCharacterTest.test_getDirectionality
+libcore.java.lang.OldSystemTest.test_getProperties
+libcore.java.lang.OldSystemTest.test_getenv
+libcore.java.lang.OldSystemTest.test_getenvLString
+libcore.java.lang.OldSystemTest.test_inheritedChannel
+libcore.java.lang.OldSystemTest.test_load
+libcore.java.lang.OldSystemTest.test_loadLibrary
+libcore.java.lang.OldThreadTest.test_getState
+libcore.java.lang.OldThreadTest.test_setContextClassLoader
+libcore.java.lang.StringTest.testGetBytes_MaliciousCharset
+libcore.java.lang.StringTest.testStringFromCharset_MaliciousCharset
+libcore.java.lang.StringTest.test_getBytes_bad
+libcore.java.lang.OldThreadTest.test_ConstructorLjava_lang_ThreadGroupLjava_lang_RunnableLjava_lang_StringL$L

@@ -3,6 +3,7 @@
 #include "runtime/android/dex/Heap.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -17,9 +18,13 @@ public:
     std::optional<Value> invoke(Heap& heap, std::u16string_view type,
                                 std::u16string_view name, std::u16string_view signature,
                                 bool isStatic, std::span<const Value> args);
+    // How the Java class of a Random answers next(bits) when it has its own; empty for one that hasn't.
+    using Next = std::function<int32_t(int32_t bits)>;
+    void setNextOf(std::function<Next(uint32_t object)> nextOf) { nextOf_ = std::move(nextOf); }
 
 private:
     struct State {
+        const Next* own = nullptr;
         uint64_t seed = 0;
         double nextNextGaussian = 0.0;
         bool haveNextNextGaussian = false;
@@ -32,6 +37,7 @@ private:
     static double nextDouble(State& state);
     static double nextGaussian(State& state);
 
+    std::function<Next(uint32_t)> nextOf_;
     std::mutex mutex_;
     uint64_t seedUniquifier_ = 8682522807148012ULL;
     std::map<uint32_t, State> states_;

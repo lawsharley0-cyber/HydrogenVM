@@ -6,6 +6,12 @@ public final class R {
         public static final int drawable = 0x01010199;
     }
     public static final class styleable {
+        public static final int[] TextAppearance = {0x01010095, 0x01010096, 0x01010097, 0x01010098, 0x0101009b};
+        public static final int TextAppearance_textSize = 0;
+        public static final int TextAppearance_typeface = 1;
+        public static final int TextAppearance_textStyle = 2;
+        public static final int TextAppearance_textColor = 3;
+        public static final int TextAppearance_textColorLink = 4;
         public static final int[] AnimatedRotateDrawable = {0x01010194, 0x01010199, 0x010101b5, 0x010101b6, 0x01030001, 0x01030002};
         public static final int AnimatedRotateDrawable_visible = 0;
         public static final int AnimatedRotateDrawable_drawable = 1;

@@ -540,7 +540,6 @@ void registerNioBuffers(Jni& j) {
 
 void registerJavaUi(Jni& j) {
     Process& p = j.proc;
-    const Surface surf = surfaceFor(p);
 
     // Superclass hierarchy for Android views, layouts, widgets, and OS classes.
     j.superclasses["android/opengl/GLSurfaceView"] = "android/view/SurfaceView";
@@ -664,7 +663,7 @@ void registerJavaUi(Jni& j) {
             return JValue(j.newString(result));
         });
     }
-    j.method(kAct, "setRequestedOrientation", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method(kAct, "setRequestedOrientation", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) { requestOrientation(x.proc, int32_t(a[0])); return JValue(0); });
     // No options menu is ever shown here, so there is none to make again.
     j.method(kAct, "invalidateOptionsMenu", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "setVolumeControlStream", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -771,31 +770,6 @@ void registerJavaUi(Jni& j) {
         }
         return JValue(j.newString(out));
     });
-    j.superclasses["android/content/res/Configuration"] = "java/lang/Object";
-    j.method("android/content/res/Configuration", "<init>", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) {
-            o->fields["orientation"] = 2; // ORIENTATION_LANDSCAPE
-            o->fields["uiMode"] = 0x10;   // UI_MODE_NIGHT_NO
-            o->fields["screenLayout"] = 2;
-            o->fields["densityDpi"] = 320;
-            o->fields["fontScale"] = 0x3F800000u; // 1.0f
-        }
-        return JValue(0);
-    });
-    j.method("android/content/res/Configuration", "<init>", "(Landroid/content/res/Configuration;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* src = j.get(jobject(a[0])))
-            if (JObject* dst = j.get(self)) dst->fields = src->fields;
-        return JValue(0);
-    });
-    j.method("android/content/res/Resources", "getConfiguration", "()Landroid/content/res/Configuration;", [](Jni& j, Ctx& x, jobject, const auto&) {
-        const jobject cfg = j.newObject("android/content/res/Configuration");
-        j.invoke(x, j.methodId("android/content/res/Configuration", "<init>", "()V", false), cfg, {});
-        return JValue(cfg);
-    });
-    j.method("android/content/res/Resources", "updateConfiguration", "(Landroid/content/res/Configuration;Landroid/util/DisplayMetrics;)V",
-             [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/content/pm/ActivityInfo"] = "java/lang/Object";
     j.method("android/content/pm/PackageManager", "getActivityInfo", "(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;",
              [](Jni& j, Ctx&, jobject, const auto&) {
@@ -1339,7 +1313,8 @@ void registerJavaUi(Jni& j) {
         return JValue(singleton(j, "android/view/ViewTreeObserver"));
     });
     j.method(kView, "getWindowToken", "()Landroid/os/IBinder;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kView, "getWindowVisibleDisplayFrame", "(Landroid/graphics/Rect;)V", [surf](Jni& j, Ctx& x, jobject, const auto& a) {
+    j.method(kView, "getWindowVisibleDisplayFrame", "(Landroid/graphics/Rect;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        const Surface surf = surfaceFor(x.proc);
         for (const auto& [side, value] : {std::pair{"left", 0}, {"top", 0}, {"right", surf.width}, {"bottom", surf.height}}) Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Rect", side, value);
         return JValue(0);
     });
@@ -1462,7 +1437,8 @@ void registerJavaUi(Jni& j) {
         if (JObject* o = j.get(self)) { o->fields["x"] = uint32_t(a[0]); o->fields["y"] = uint32_t(a[1]); }
         return JValue(0);
     });
-    j.method("android/view/Display", "getSize", "(Landroid/graphics/Point;)V", [surf](Jni& j, Ctx& x, jobject, const auto& a) {
+    j.method("android/view/Display", "getSize", "(Landroid/graphics/Point;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        const Surface surf = surfaceFor(x.proc);
         Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Point", "x", surf.width), Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Point", "y", surf.height);
         return JValue(0);
     });
@@ -1487,27 +1463,6 @@ void registerJavaUi(Jni& j) {
     j.method("android/graphics/Typeface", "createFromAsset",
              "(Landroid/content/res/AssetManager;Ljava/lang/String;)Landroid/graphics/Typeface;",
              [](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, "android/graphics/Typeface")); });
-
-    // android.content.res.Resources.getConfiguration()
-    j.method("android/content/res/Resources", "getConfiguration", "()Landroid/content/res/Configuration;", [surf](Jni& j, Ctx&, jobject, const auto&) {
-        const jobject cfg = j.newObject("android/content/res/Configuration");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(cfg)) {
-            o->fields["orientation"] = surf.portrait ? 1u : 2u;   // PORTRAIT=1, LANDSCAPE=2
-            o->fields["keyboard"] = 1u;                           // KEYBOARD_NOKEYS=1
-            o->fields["keyboardHidden"] = 2u;                     // KEYBOARDHIDDEN_YES=2
-            o->fields["hardKeyboardHidden"] = 2u;                 // HARDKEYBOARDHIDDEN_YES=2
-            o->fields["navigation"] = 1u;                         // NAVIGATION_NONAV=1
-            o->fields["navigationHidden"] = 2u;
-            o->fields["touchscreen"] = 3u;                        // TOUCHSCREEN_FINGER=3
-            o->fields["screenLayout"] = 2u;                       // SCREENLAYOUT_SIZE_NORMAL=2
-            o->fields["uiMode"] = 1u;                             // UI_MODE_TYPE_NORMAL=1
-            o->fields["densityDpi"] = 320u;
-            o->fields["fontScale"] = jfloat(1.0f);
-            o->fields["locale"] = singleton(j, "java/util/Locale");
-        }
-        return JValue(cfg);
-    });
 
     // android.os.Handler, Looper, HandlerThread, SystemClock, Trace, Process, Vibrator, BaseBundle
     j.method("android/os/Looper", "getMainLooper", "()Landroid/os/Looper;", [](Jni& j, Ctx&, jobject, const auto&) {

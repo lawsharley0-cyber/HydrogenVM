@@ -15,6 +15,30 @@
 
 namespace Hydrogen::Runtime::Android::Dex {
 namespace {
+// Character.getDirectionality, from the character's kind and the blocks of the scripts that are written from the right.
+int32_t directionality(uint32_t c, int kind) {
+    if (kind == 0) return -1;
+    if (c >= 0x202A && c <= 0x202E) { static constexpr int8_t kMarks[] = {14, 16, 18, 15, 17}; return kMarks[c - 0x202A]; }
+    if (c == 0x200E) return 0;
+    if (c == 0x200F) return 1;
+    if (kind == 6 || kind == 7) return 8;                                              // marks on a letter
+    if (c >= '0' && c <= '9') return 3;
+    if ((c >= 0x660 && c <= 0x669) || c == 0x66B || c == 0x66C) return 6;
+    const bool letter = (kind >= 1 && kind <= 5) || (kind >= 8 && kind <= 10);
+    if (letter || kind == 24) {
+        if ((c >= 0x590 && c <= 0x5FF) || (c >= 0x7C0 && c <= 0x85F) || (c >= 0xFB1D && c <= 0xFB4F) || (c >= 0x10800 && c <= 0x10FFF)) return 1;
+        if ((c >= 0x600 && c <= 0x7BF && !(c >= 0x6F0 && c <= 0x6F9)) || (c >= 0x8A0 && c <= 0x8FF) || (c >= 0xFB50 && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFE)) return 2;
+        if (c >= 0x6F0 && c <= 0x6F9) return 3;
+    }
+    if (letter) return 0;
+    if (c == '\n' || c == '\r' || (c >= 0x1C && c <= 0x1E) || c == 0x85 || c == 0x2029) return 10;
+    if (c == '\t' || c == 0x0B || c == 0x1F) return 11;
+    if (c == '+' || c == '-' || c == 0x2212) return 4;
+    if (c == '#' || c == '%' || c == 0xB0 || c == 0xB1 || c == 0x2030 || kind == 26) return 5;
+    if (c == ',' || c == '.' || c == '/' || c == ':' || c == 0xA0) return 7;
+    if (c == 0x0C || kind == 12 || kind == 13) return 12;
+    return kind == 15 || kind == 16 ? 9 : 13;
+}
 
 Value word(uint32_t bits) { return {ValueKind::Word, bits}; }
 Value wide(uint64_t bits) { return {ValueKind::Wide, bits}; }
@@ -596,6 +620,7 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
                     if (name == u"isTitleCase") return word(kind == 3);
                     if (name == u"isDefined") return word(kind != 0);
                     if (name == u"getType") return word(uint32_t(kind));
+                    if (name == u"getDirectionality") return word(uint32_t(directionality(c, kind)));
                     if (name == u"getNumericValue") return word(uint32_t(JavaText::numericValue(c)));
                     if (name == u"toLowerCase") return word(JavaText::lower(c));
                     if (name == u"toUpperCase" || name == u"toTitleCase") return word(JavaText::upper(c));
@@ -800,6 +825,16 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
                 for (uint32_t i = 0; i < n; ++i) out.push_back(char16_t(heap.element(arr, int32_t(i)).bits));
                 return ref(heap.newString(std::move(out)));
             }
+        }
+        if (((name == u"valueOf" || name == u"copyValueOf") && sig == u"([CII)Ljava/lang/String;" && args.size() == 3) ||
+            (name == u"copyValueOf" && sig == u"([C)Ljava/lang/String;" && args.size() == 1)) {
+            const uint32_t from = asRef(args[0]);
+            if (!from) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const int64_t size = heap.length(from), start = args.size() == 3 ? asInt(args[1]) : 0, count = args.size() == 3 ? asInt(args[2]) : size;
+            if (start < 0 || count < 0 || start + count > size) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            std::u16string out;
+            for (int64_t i = start; i < start + count; ++i) out.push_back(char16_t(heap.element(from, int32_t(i)).bits));
+            return ref(heap.newString(std::move(out)));
         }
         if (name == u"format" &&
             ((sig == u"(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;" && args.size() == 2) ||
@@ -1043,6 +1078,15 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
         for (int32_t i = srcBegin; i < srcEnd; ++i)
             heap.setElement(dst, dstBegin + (i - srcBegin), word(text[size_t(i)]));
+        return Value{ValueKind::Void};
+    }
+    if (name == u"getBytes" && sig == u"(II[BI)V" && args.size() == 5) {   // the low half of each letter
+        const int32_t from = asInt(args[1]), to = asInt(args[2]), at = asInt(args[4]);
+        const uint32_t out = asRef(args[3]);
+        if (from < 0 || to > int32_t(text.size()) || from > to) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+        if (!out) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        if (at < 0 || int64_t(at) + to - from > int64_t(heap.length(out))) throw JavaException{u"Ljava/lang/ArrayIndexOutOfBoundsException;"};
+        for (int32_t i = from; i < to; ++i) heap.setElement(out, at + (i - from), word(uint32_t(int32_t(int8_t(text[size_t(i)])))));
         return Value{ValueKind::Void};
     }
     if (name == u"trim" && sig == u"()Ljava/lang/String;") {
@@ -1526,6 +1570,10 @@ std::optional<Value> CoreLang::invoke(Heap& heap, std::u16string_view owner, std
     }
     if (isBoxedClass(owner)) return boxedMethod(heap, owner, name, signature, isStatic, args);
     if (owner == u"Ljava/lang/String;") return stringMethod(heap, name, signature, isStatic, args);
+    if (!isStatic && owner == u"Ljava/lang/Appendable;" && name == u"append" && !args.empty() && asRef(args[0])) {
+        const auto& actual = heap.typeOf(asRef(args[0]));
+        if (actual == u"Ljava/lang/StringBuilder;" || actual == u"Ljava/lang/StringBuffer;") return builderMethod(heap, name, signature, args);
+    }
     if (!isStatic && (owner == u"Ljava/lang/StringBuilder;" || owner == u"Ljava/lang/StringBuffer;"))
         return builderMethod(heap, name, signature, args);
     if (owner == u"Ljava/lang/System;") return systemMethod(heap, name, signature, isStatic, args);

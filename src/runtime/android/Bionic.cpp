@@ -945,6 +945,7 @@ void registerBionic(Process& p) {
     registerOpenSLES(p);
     registerLibdl(p);
     registerEgl(p);
+    registerJniGraphics(p);
     registerSyscalls(p);
     registerSignals(p);
     registerFmodBridge(p);

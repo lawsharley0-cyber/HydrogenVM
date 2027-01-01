@@ -1,0 +1,9 @@
+Android's own tests of its Java library
+=======================================
+
+tests.zip holds the compiled tests named in list.txt: platform/libcore, tag android-4.0.4_r2.1 (luni/src/test/java,
+support/src/test/java) of the Android Open Source Project, changed only so that classes can be extended ("final" taken off).
+Copyright (C) The Android Open Source Project and The Apache Software Foundation, under the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0. They include software developed as part of the Apache Harmony project.
+
+own/, Generate.java and known.txt are HydrogenVM's. tools/android_library_tests.py builds and runs all this.

@@ -19,7 +19,7 @@ struct ApkManifest {
     std::string label;          // literal text, or "" when it's a resource (see labelRes)
     uint32_t labelRes = 0;      // @string/... id of the application label
     uint32_t iconRes = 0;       // @drawable/... id of the application icon
-    std::string screenOrientation;   // of the first activity: "landscape", "portrait", "sensorLandscape", ... or ""
+    std::string screenOrientation;   // of the activity that a phone starts, or the first: "landscape", "portrait", "sensorLandscape", ... or ""
     int minSdkVersion = 0;           // <uses-sdk android:minSdkVersion="...">, or 0 if absent
 };
 

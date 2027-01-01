@@ -313,7 +313,6 @@ void offerNumbers(Jni& j) {
 
 void registerJavaServices(Jni& j) {
     Process& p = j.proc;
-    const Surface surf = surfaceFor(p);
 
     j.method("com/helper/NDKHelper", "getApplicationName", "()Ljava/lang/String;", [](Jni& j, Ctx& x, jobject, const auto&) {
         const auto* info = x.proc.infoPlist();
@@ -401,8 +400,9 @@ void registerJavaServices(Jni& j) {
             }
             return JValue(win);
         });
-        j.method(ctx, "getRequestedOrientation", "()I", [surf](Jni&, Ctx&, jobject, const auto&) {
-            return JValue(surf.portrait ? 1 : 0);
+        j.method(ctx, "getRequestedOrientation", "()I", [](Jni&, Ctx& x, jobject, const auto&) {
+            const int32_t asked = requestedOrientation(x.proc);
+            return JValue(uint32_t(asked != -1 ? asked : surfaceFor(x.proc).portrait ? 1 : 0));
         });
         j.method(ctx, "checkCallingOrSelfPermission", "(Ljava/lang/String;)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method(ctx, "checkSelfPermission", "(Ljava/lang/String;)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -633,7 +633,8 @@ void registerJavaServices(Jni& j) {
         if (JObject* a = j.get(arr)) a->refs[0] = d;
         return JValue(arr);
     });
-    auto fillMetrics = [surf](Jni& j, jobject m) {
+    auto fillMetrics = [](Jni& j, jobject m) {
+        const Surface surf = surfaceFor(j.proc);
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         JObject* o = j.get(m);
         if (!o) return;
@@ -652,11 +653,11 @@ void registerJavaServices(Jni& j) {
             return JValue(0);
         });
     j.method(kDm, "<init>", "()V", [fillMetrics](Jni& j, Ctx&, jobject self, const auto&) { fillMetrics(j, self); return JValue(0); });
-    for (const char* n : {"getWidth"}) j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.width)); });
-    for (const char* n : {"getHeight"}) j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.height)); });
+    for (const char* n : {"getWidth"}) j.method(kDisp, n, "()I", [](Jni&, Ctx& x, jobject, const auto&) { return JValue(uint32_t(surfaceFor(x.proc).width)); });
+    for (const char* n : {"getHeight"}) j.method(kDisp, n, "()I", [](Jni&, Ctx& x, jobject, const auto&) { return JValue(uint32_t(surfaceFor(x.proc).height)); });
     j.method(kDisp, "getDisplayId", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     for (const char* n : {"getRotation", "getOrientation"})
-        j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(surf.portrait ? 0 : 1); });
+        j.method(kDisp, n, "()I", [](Jni&, Ctx& x, jobject, const auto&) { return JValue(surfaceFor(x.proc).portrait ? 0 : 1); });
     j.method(kDisp, "getRefreshRate", "()F", [](Jni&, Ctx&, jobject, const auto&) { return jfloat(60.0f); });
     j.method(kDisp, "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("Built-in Screen")); });
     j.method("android/content/res/Resources", "getDisplayMetrics", "()Landroid/util/DisplayMetrics;", [fillMetrics, kDm](Jni& j, Ctx&, jobject, const auto&) {
@@ -664,10 +665,6 @@ void registerJavaServices(Jni& j) {
         fillMetrics(j, m);
         return JValue(m);
     });
-    for (const char* ctx : {"android/content/Context", "android/app/Activity"})
-        j.method(ctx, "getResources", "()Landroid/content/res/Resources;", [](Jni& j, Ctx&, jobject, const auto&) {
-            return JValue(singleton(j, "android/content/res/Resources"));
-        });
 
     // Telephony: no SIM; connectivity: offline (no active network).
     const std::string kTm = "android/telephony/TelephonyManager";
@@ -806,7 +803,7 @@ void registerJavaServices(Jni& j) {
         return JValue(0);
     });
     for (const char* ctx : {"android/content/Context", "android/app/Activity"})
-        j.method(ctx, "setRequestedOrientation", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        j.method(ctx, "setRequestedOrientation", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) { requestOrientation(x.proc, int32_t(a[0])); return JValue(0); });
     // ReflectionHelper.getMethodID(class, name, signature, isStatic): a Method for FromReflectedMethod.
     j.method("com/unity3d/player/ReflectionHelper", "getMethodID", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/reflect/Method;",
              [](Jni& j, Ctx&, jobject, const auto& a) {

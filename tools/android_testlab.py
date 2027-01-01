@@ -26,6 +26,9 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_library_tests  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "tests" / "android" / "testlab.c"
 NA_SRC = ROOT / "tests" / "android" / "native_activity_test.c"
@@ -158,7 +161,7 @@ def launcher_manifest() -> bytes:
         for key, value in attrs.items():
             attr_name = string(key)
             attr_value = string(value) if isinstance(value, str) else 0xffffffff
-            kind, data = (3, attr_value) if isinstance(value, str) else (0x12, int(value))
+            kind, data = (3, attr_value) if isinstance(value, str) else (0x12 if isinstance(value, bool) else 0x10, int(value))
             start += struct.pack("<IIIHBBI", 0xffffffff, attr_name, attr_value, 8, 0, kind, data)
         return node(0x0102, start) + b"".join(children) + node(0x0103, struct.pack("<II", 0xffffffff, name))
 
@@ -166,10 +169,10 @@ def launcher_manifest() -> bytes:
     category = element("category", {"name": "android.intent.category.LAUNCHER"})
     launcher = element("intent-filter", children=(action, category))
     app = element("application", children=(
-        element("activity", {"name": ".SplitFilters"}, (
+        element("activity", {"name": ".SplitFilters", "screenOrientation": 0}, (
             element("intent-filter", children=(action,)), element("intent-filter", children=(category,)))),
         element("activity", {"name": ".Disabled", "enabled": False}, (launcher,)),
-        element("activity", {"name": ".Play"}),
+        element("activity", {"name": "com.example.launcher.Play", "screenOrientation": 12}),   # userPortrait
         element("activity-alias", {"name": ".FromHome", "targetActivity": ".Play"}, (launcher,)),
     ))
     body = element("manifest", {"package": "com.example.launcher"}, (app,))
@@ -227,7 +230,9 @@ def run_import_check(hvm: str, work: Path, timeout: int) -> dict:
             info = plistlib.loads((bundles[0] / "Info.plist").read_bytes())
             activity = info.get("HydrogenVMAndroidLauncherActivity")
         else:
-            activity = None
+            activity, info = None, {}
+        cases.append({"name": f"import {source.suffix} takes the screen's direction from the activity a phone starts",
+                      "passed": info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], "detail": str(info.get("UISupportedInterfaceOrientations"))})
         cases.append({"name": f"import {source.suffix} retains the enabled MAIN/LAUNCHER alias target",
                       "passed": activity == "com.example.launcher.Play", "detail": str(activity or "")})
         cases.append({"name": f"import {source.suffix} preserves canonical DEX images in order",
@@ -333,8 +338,9 @@ def main() -> int:
         shutil.copytree(screens_app, draw_app)
         props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Draw"
         (draw_app / "Info.plist").write_bytes(plistlib.dumps(props))
-        views_app, menu_app = work / "DexViews.app", work / "DexMenu.app"   # views that draw themselves, with and without OpenGL
-        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu")):
+        words_app, turn_app = work / "DexWords.app", work / "DexTurn.app"
+        views_app, menu_app, pixels_app = work / "DexViews.app", work / "DexMenu.app", work / "DexPixels.app"   # what is drawn without OpenGL too
+        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu"), (pixels_app, "Pixels"), (words_app, "Words"), (turn_app, "Turn")):
             shutil.copytree(screens_app, made)
             props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens." + activity
             (made / "Info.plist").write_bytes(plistlib.dumps(props))
@@ -356,6 +362,9 @@ def main() -> int:
         objects = compile_java_checks(work, args.timeout, list(checks))
         runs = [run_import_check(args.hvm, work, args.timeout),
                 *(run_java_check(work, args.timeout, objects, source, label) for source, label in checks.items())]
+        cases = android_library_tests.run(str(Path(args.hvm).resolve()), work, seconds=args.timeout)
+        runs.append({"mode": "desktop (Android's own library tests)", "group": "java", "exitCode": 0, "finished": True, "log": "",
+                     "cases": [{key: case[key] for key in ("name", "passed", "detail")} for case in cases]})
         for phone in ([False, True] if args.phone else [False]):
             home = work / ("home-phone" if phone else "home")
             home.mkdir()
@@ -400,17 +409,25 @@ def main() -> int:
             runs.append(run_once(args.hvm, draw_app, draw_home, phone, args.timeout,
                                  extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (pictures, shapes and letters)"))
             runs[-1]["group"] = "java"
+            words_home = work / ("words-home-phone" if phone else "words-home")
+            words_home.mkdir()
+            runs.append(run_once(args.hvm, words_app, words_home, phone, args.timeout,
+                                 extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (styled text, and what libraries over views ask for)"))
+            runs[-1]["group"] = "java"
             red, green, blue, half = (255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 128, 128)
-            for made, what, name, colors in (
-                    (views_app, "views that draw themselves", "views lie over the game's own picture", (red, green, green, half)),
-                    (menu_app, "a screen without OpenGL", "a screen made of views alone is seen", (red, blue, blue, blue))):
+            quarters, across = ((.25, .25), (.75, .25), (.25, .75), (.75, .75)), ((.1, .5), (.4, .1), (.4, .9), (.75, .5))
+            for made, what, name, places, colors in (
+                    (views_app, "views that draw themselves", "views lie over the game's own picture", quarters, (red, green, green, half)),
+                    (menu_app, "a screen without OpenGL", "a screen made of views alone is seen", quarters, (red, blue, blue, blue)),
+                    (pixels_app, "pictures from native code", "what native code draws in the window is seen", across, (blue, red, red, green)),
+                    (turn_app, "a game that turns the screen", "the screen is upright", quarters, (red, red, blue, blue))):
                 home = work / (made.stem + ("-home-phone" if phone else "-home"))
                 home.mkdir()
                 shown = home / "shown.png"
                 runs.append(run_once(args.hvm, made, home, phone, args.timeout,
                                      extra_args=["--run-for", "3", "--graceful", "--screenshot", str(shown)], mode_suffix=f" ({what})"))
                 runs[-1]["group"] = "java"
-                check_picture(runs[-1], shown, name, dict(zip(((.25, .25), (.75, .25), (.25, .75), (.75, .75)), colors)))
+                check_picture(runs[-1], shown, name, dict(zip(places, colors)))
             xash_home = work / ("xash-home-phone" if phone else "xash-home")
             xash_home.mkdir()
             runs.append(run_once(args.hvm, xash_app, xash_home, phone, args.timeout, mode_suffix=" (XashActivity)"))

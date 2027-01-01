@@ -11,6 +11,9 @@
 #include "runtime/gl/HostGL.hpp"
 #include "runtime/Support.hpp"
 #include <map>
+#include "runtime/android/JavaViews.hpp"
+#include "runtime/graphics/Graphics.hpp"
+#include <algorithm>
 #include <tuple>
 #include <mutex>
 #include <unordered_map>
@@ -29,6 +32,10 @@ constexpr uint32_t EGL_WIDTH = 0x3057, EGL_HEIGHT = 0x3056, EGL_CONFIG_ID = 0x30
 struct Window {
     int bufferW = 0, bufferH = 0, format = 1;   // setBuffersGeometry; 0 = the screen's size
     int refs = 1;
+    jobject surface = 0;                        // the Java Surface it is for; 0 = the screen's
+    GuestPtr pixels = 0;                        // what the game draws without OpenGL (ANativeWindow_lock)
+    int pixelsW = 0, pixelsH = 0, pixelsFormat = 0;
+    bool locked = false;
 };
 
 struct Config {
@@ -93,7 +100,7 @@ uint32_t w_fromSurface(Ctx& x, GuestPtr, GuestPtr jsurface) {
         }
         const uint32_t h = x.proc.allocStatic(64);
         x.mem.write<uint32_t>(h, 0x5F776E64);   // '_wnd', ANativeWindow's magic
-        e.windows[h] = Window{};
+        e.windows[h].surface = jsurface;
         o->fields["hvm.window"] = h;
         return h;
     }
@@ -136,13 +143,84 @@ int32_t w_setGeometry(Ctx& x, GuestPtr h, int32_t width, int32_t height, int32_t
     if (format > 0) w->format = format;
     return 0;
 }
-// Software drawing into the window (ANativeWindow_lock) isn't offered: games of the GL era
-// don't use it, and the error makes the rest fall back to GL.
-int32_t w_lock(Ctx& x, GuestPtr, GuestPtr, GuestPtr) {
-    x.proc.reportDefaulted("ANativeWindow_lock (software window drawing) -> error");
-    return -22;
+// Drawing into the window without OpenGL. The picture stays from one frame to the next, so what a game leaves out
+// (everything but its `bounds`) is as it was.
+constexpr int32_t kBadValue = -22, kInvalidOperation = -38, kNoMemory = -12;
+int bytesPerPixel(int format) { return format == 1 || format == 2 ? 4 : format == 3 ? 3 : format == 4 ? 2 : 0; }   // RGBA, RGBX, RGB, 565
+int32_t w_lock(Ctx& x, GuestPtr h, GuestPtr out, GuestPtr bounds) {
+    auto& e = E(x);
+    Place place{};
+    jobject surface = 0, view = 0;
+    {
+        std::lock_guard<std::recursive_mutex> lk(e.mu);
+        if (const Window* w = windowOf(e, h)) surface = w->surface;
+    }
+    const bool own = surface && surfacePlace(jni(x.proc), surface, view, place);
+    std::lock_guard<std::recursive_mutex> lk(e.mu);
+    Window* w = windowOf(e, h);
+    if (!w || !out) return kBadValue;
+    if (w->locked) return kInvalidOperation;
+    auto [width, height] = windowSize(x, *w);
+    if (own && !w->bufferW) width = place.w, height = place.h;
+    const int each = bytesPerPixel(w->format);
+    if (!each || width <= 0 || height <= 0 || width > 8192 || height > 8192) return kBadValue;
+    const bool fresh = !w->pixels || w->pixelsW != width || w->pixelsH != height || w->pixelsFormat != w->format;
+    if (fresh) {
+        x.proc.heap().free(w->pixels);
+        w->pixels = x.proc.heap().allocZeroed(uint32_t(width * height * each));
+        if (!w->pixels) return kNoMemory;
+        w->pixelsW = width, w->pixelsH = height, w->pixelsFormat = w->format;
+    }
+    const uint32_t values[] = {uint32_t(width), uint32_t(height), uint32_t(width), uint32_t(w->format), w->pixels, 0, 0, 0, 0, 0, 0};
+    for (uint32_t i = 0; i < std::size(values); ++i) x.mem.write<uint32_t>(out + i * 4, values[i]);
+    if (bounds) {   // what it has to draw: all of a new picture
+        const int32_t all[] = {0, 0, width, height};
+        for (uint32_t i = 0; i < 4; ++i) {
+            const int32_t asked = x.mem.read<int32_t>(bounds + i * 4);
+            x.mem.write<int32_t>(bounds + i * 4, fresh ? all[i] : std::clamp(asked, 0, i & 1 ? height : width));
+        }
+    }
+    w->locked = true;
+    return 0;
 }
-int32_t w_unlockAndPost(Ctx&, GuestPtr) { return -22; }
+int32_t w_unlockAndPost(Ctx& x, GuestPtr h) {
+    auto& e = E(x);
+    Graphics::Image shown;
+    jobject surface = 0, view = 0;
+    {
+        std::lock_guard<std::recursive_mutex> lk(e.mu);
+        Window* w = windowOf(e, h);
+        if (!w) return kBadValue;
+        if (!w->locked) return kInvalidOperation;
+        w->locked = false;
+        surface = w->surface;
+        const int each = bytesPerPixel(w->pixelsFormat);
+        const size_t n = size_t(w->pixelsW) * size_t(w->pixelsH);
+        std::vector<uint8_t> raw(n * size_t(each));
+        if (!x.mem.copyOut(w->pixels, raw.data(), raw.size(), Memory::kProtRead)) return kBadValue;
+        shown.width = w->pixelsW, shown.height = w->pixelsH, shown.opaque = true;
+        shown.rgba.resize(n * 4);
+        for (size_t i = 0; i < n; ++i) {
+            uint8_t* to = shown.rgba.data() + i * 4;
+            const uint8_t* from = raw.data() + i * size_t(each);
+            if (each == 2) {
+                const unsigned v = from[0] | unsigned(from[1]) << 8, r = v >> 11, g = v >> 5 & 63, b = v & 31;
+                to[0] = uint8_t(r << 3 | r >> 2), to[1] = uint8_t(g << 2 | g >> 4), to[2] = uint8_t(b << 3 | b >> 2);
+            } else {
+                to[0] = from[0], to[1] = from[1], to[2] = from[2];
+            }
+            to[3] = 255;
+        }
+    }
+    Place place{};
+    if (surface && !surfacePlace(jni(x.proc), surface, view, place) && view) return 0;   // its view isn't on the screen now
+    if (!view) {
+        const Surface s = surfaceFor(x.proc);
+        place = {0, 0, s.width, s.height};
+    }
+    showSurface(x.proc, view, shown, place);
+    return 0;
+}
 
 // --------------------------------------------------------------------- EGL ---
 
@@ -460,8 +538,8 @@ void registerEgl(Process& p) {
     R(w_height, "ANativeWindow_getHeight", "buffer size or the screen's");
     R(w_format, "ANativeWindow_getFormat", "buffer format");
     R(w_setGeometry, "ANativeWindow_setBuffersGeometry", "the size GL draws at; the screen scales it");
-    A(w_lock, "ANativeWindow_lock", "no software drawing: error");
-    A(w_unlockAndPost, "ANativeWindow_unlockAndPost", "no software drawing: error");
+    R(w_lock, "ANativeWindow_lock", "the window's picture in the game's memory (RGBA, RGBX, RGB, 565)");
+    R(w_unlockAndPost, "ANativeWindow_unlockAndPost", "shows that picture where the surface lies");
     R(e_getDisplay, "eglGetDisplay", "the one display");
     R(e_initialize, "eglInitialize", "EGL 1.4");
     R(e_terminate, "eglTerminate", "accepted");

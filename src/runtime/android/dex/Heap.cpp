@@ -503,6 +503,9 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
             return assignable(from.substr(1), to.substr(1));
         return false;
     }
+    if (to == u"Ljava/lang/Appendable;" && (from == u"Ljava/lang/StringBuilder;" || from == u"Ljava/lang/StringBuffer;" || from == u"Ljava/io/PrintStream;" || from.ends_with(u"Writer;")) &&
+        from.starts_with(u"Ljava/"))
+        return true;
     if (to == u"Ljava/lang/CharSequence;" &&
         (from == u"Ljava/lang/String;" || from == u"Ljava/lang/StringBuilder;" || from == u"Ljava/lang/StringBuffer;"))
         return true;

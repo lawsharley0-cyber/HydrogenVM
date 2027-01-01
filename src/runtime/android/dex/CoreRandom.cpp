@@ -43,6 +43,7 @@ uint64_t CoreRandom::initialScramble(uint64_t seed) {
 }
 
 int32_t CoreRandom::nextBits(State& state, int32_t bits) {
+    if (state.own) return (*state.own)(bits);
     state.seed = (state.seed * kMultiplier + kAddend) & kMask;
     const unsigned shift = static_cast<unsigned>(48 - bits) & 63u;
     return std::bit_cast<int32_t>(static_cast<uint32_t>(state.seed >> shift));
@@ -106,25 +107,45 @@ std::optional<Value> CoreRandom::invoke(Heap& heap, std::u16string_view type,
     if (type != u"Ljava/util/Random;" && type != u"Ljava/security/SecureRandom;" &&
         actual != u"Ljava/util/Random;" && actual != u"Ljava/security/SecureRandom;") return {};
 
-    std::lock_guard lock(mutex_);
+    const Next own = nextOf_ && name.starts_with(u"next") && name != u"next" && actual != u"Ljava/util/Random;" && actual != u"Ljava/security/SecureRandom;" ? nextOf_(id) : Next{};
+    std::unique_lock lock(mutex_);
     if (name == u"<init>" && sig == u"()V") {
         if (args.size() != 1) throw FormatError("invalid Random() arguments");
         seedUniquifier_ *= kUniquifierMultiplier;
         const uint64_t now = static_cast<uint64_t>(
             std::chrono::steady_clock::now().time_since_epoch().count());
-        states_[id] = State{initialScramble(seedUniquifier_ ^ now), 0.0, false};
+        states_[id] = State{nullptr, initialScramble(seedUniquifier_ ^ now), 0.0, false};
         return Value{ValueKind::Void};
     }
     if (name == u"<init>" && sig == u"(J)V") {
         if (args.size() != 2) throw FormatError("invalid Random(long) arguments");
-        states_[id] = State{initialScramble(static_cast<uint64_t>(wideInt(args[1]))), 0.0, false};
+        states_[id] = State{nullptr, initialScramble(static_cast<uint64_t>(wideInt(args[1]))), 0.0, false};
         return Value{ValueKind::Void};
     }
     // A subclass may ask before Random's own constructor has run, and SecureRandom.getInstance() has none: a seed of its own.
     auto found = states_.find(id);
-    if (found == states_.end()) found = states_.emplace(id, State{initialScramble((seedUniquifier_ *= kUniquifierMultiplier) ^
+    if (found == states_.end()) found = states_.emplace(id, State{nullptr, initialScramble((seedUniquifier_ *= kUniquifierMultiplier) ^
         static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())), 0.0, false}).first;
-    auto& state = found->second;
+    // With a next(bits) of the game's own, which may ask this class again: nothing is locked while it runs.
+    State with = found->second;
+    auto& state = own ? with : found->second;
+    struct Keep {
+        CoreRandom& random;
+        State& with;
+        const uint32_t id;
+        const bool on;
+        ~Keep() {
+            if (!on) return;
+            std::lock_guard again(random.mutex_);
+            auto& kept = random.states_[id];
+            kept.nextNextGaussian = with.nextNextGaussian;
+            kept.haveNextNextGaussian = with.haveNextNextGaussian;
+        }
+    } const keep{*this, with, id, bool(own)};
+    if (own) {
+        with.own = &own;
+        lock.unlock();
+    }
 
     if (name == u"setSeed" && sig == u"(J)V") {
         if (args.size() != 2) throw FormatError("invalid Random.setSeed arguments");

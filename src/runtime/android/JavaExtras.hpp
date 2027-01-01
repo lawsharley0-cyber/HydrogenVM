@@ -9,6 +9,8 @@ namespace Hydrogen::Runtime::Android {
 void registerJavaExtras(Jni& j);
 void registerJavaExtrasMore(Jni& j);
 void registerJavaThreads(Jni& j);
+void registerTimeZones(Jni& j);
+void registerBigNumbers(Jni& j);
 void registerJavaGenerics(Jni& j);
 // What a field's or a method's own generic signature says: a Type, or a Type[] for the parameters.
 enum class GenericPart { Field, Returns, Parameters };

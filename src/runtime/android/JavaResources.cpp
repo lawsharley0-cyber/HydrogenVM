@@ -387,6 +387,7 @@ jobject newTheme(Jni& j, ThemeValues values = {}) {
 
 void registerThemes(Jni& j) {
     j.superclasses[kTheme] = "java/lang/Object";
+    j.method(kRes, "getAssets", "()Landroid/content/res/AssetManager;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.staticFields["hvm.assets"]); });
     j.method(kRes, "newTheme", "()Landroid/content/res/Resources$Theme;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(newTheme(j)); });
     j.method(kTheme, "applyStyle", "(IZ)V", [](Jni& j, Ctx& x, jobject self, const auto& a) { res(x).apply(*themeValues(j, self), uint32_t(a[0]), a[1]); return JValue(0); });
     j.method(kTheme, "setTo", "(Landroid/content/res/Resources$Theme;)V", [](Jni& j, Ctx&, jobject self, const auto& a) { *themeValues(j, self) = *themeValues(j, jobject(a[0])); return JValue(0); });
@@ -424,6 +425,51 @@ void registerThemes(Jni& j) {
     for (const char* cls : {"android/content/Context", "android/app/Activity"}) {
         j.method(cls, "getTheme", "()Landroid/content/res/Resources$Theme;", [](Jni& j, Ctx& x, jobject self, const auto&) { return JValue(themeOf(j, x, self)); });
         j.method(cls, "setTheme", "(I)V", [](Jni& j, Ctx& x, jobject self, const auto& a) { res(x).apply(*themeValues(j, themeOf(j, x, self)), uint32_t(a[0]), true); return JValue(0); });
+    }
+    // How the phone is now. Resources made for another configuration (createConfigurationContext) keep what is asked for
+    // on top of it; texts and pictures come in the phone's language and size all the same.
+    const std::string kConfig = "android/content/res/Configuration", ofConfig = "(L" + kConfig + ";)";
+    j.superclasses.try_emplace(kConfig, "java/lang/Object");
+    j.method(kRes, "getConfiguration", ("()L" + kConfig + ";").c_str(), [kConfig, ofConfig](Jni& j, Ctx& x, jobject self, const auto&) {
+        jobject made = 0;
+        const bool java = Dex::instantiateFromJni(j, x, kConfig, "()V", {}, made);
+        if (!java) made = j.newObject(kConfig);
+        const Surface screen = surfaceFor(x.proc);
+        const int32_t width = int32_t(float(screen.width) / screen.scale), height = int32_t(float(screen.height) / screen.scale), least = std::min(width, height);
+        const int32_t size = least >= 720 ? 4 : least >= 480 ? 3 : 2;   // SCREENLAYOUT_SIZE_*
+        for (const auto& [name, value] : std::initializer_list<std::pair<const char*, int32_t>>{
+                 {"orientation", screen.portrait ? 1 : 2}, {"keyboard", 1}, {"keyboardHidden", 2}, {"hardKeyboardHidden", 2}, {"navigation", 1}, {"navigationHidden", 2},
+                 {"touchscreen", 3}, {"screenLayout", size | (width * 3 > height * 5 || height * 3 > width * 5 ? 0x20 : 0x10) | 0x40}, {"uiMode", 0x11},
+                 {"densityDpi", int32_t(screen.scale * 160)}, {"screenWidthDp", width}, {"screenHeightDp", height}, {"smallestScreenWidthDp", least}})
+            Tree::putNumber(j, x, made, kConfig, name, value);
+        if (!Dex::writeFieldFromJni(j, x, kConfig, "fontScale", made, jfloat(1))) Tree::put(j, made, "fontScale", jfloat(1));
+        if (java) j.invoke(x, j.methodId(kConfig, "usePhonesLocale", "()V", false), made, {});
+        else Tree::put(j, made, "locale", singleton(j, "java/util/Locale"), true);
+        if (const jobject asked = jobject(Tree::get(j, self, "hvm.config")); asked && java) j.invoke(x, j.methodId(kConfig, "updateFrom", (ofConfig + "I").c_str(), false), made, {asked});
+        return JValue(made);
+    });
+    j.method(kRes, "updateConfiguration", ("(L" + kConfig + ";Landroid/util/DisplayMetrics;)V").c_str(), [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    for (const char* cls : {"android/content/Context", "android/app/Activity"}) {
+        j.method(cls, "getResources", "()Landroid/content/res/Resources;", [](Jni& j, Ctx&, jobject self, const auto&) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            for (int depth = 0; depth < 32; ++depth) {
+                const JObject* o = j.get(self);
+                if (!o) break;
+                if (const auto own = o->fields.find("hvm.resources"); own != o->fields.end()) return own->second;
+                const auto base = o->fields.find("hvm.base");
+                if (base == o->fields.end()) break;
+                self = jobject(base->second);
+            }
+            return JValue(singleton(j, kRes));
+        });
+        j.method(cls, "createConfigurationContext", (ofConfig + "Landroid/content/Context;").c_str(), [](Jni& j, Ctx&, jobject self, const auto& a) {
+            if (!a[0]) return JValue(0);
+            const jobject made = j.newObject("android/content/ContextWrapper"), own = j.newObject(kRes);
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            j.get(own)->fields["hvm.config"] = a[0], j.get(made)->fields["hvm.base"] = self, j.get(made)->fields["hvm.resources"] = own;
+            for (const jobject o : {made, own, self, jobject(a[0])}) if (JObject* kept = j.get(o)) kept->permanent = true;
+            return JValue(made);
+        });
     }
     // A context around another one: what it isn't told, the other one knows.
     for (const char* cls : {"android/content/ContextWrapper", "android/view/ContextThemeWrapper"}) {
@@ -537,7 +583,10 @@ ResValue GameResources::resolve(const ThemeValues* theme, ResValue value) {
             if (const auto color = found ? std::nullopt : androidsColor(value.data)) return {ResValue::FirstColor, *color, {}, value.data};
             if (!found) return value;     // a style, or one of Android's own
             value = *found;
-            if (value.type == ResValue::Reference) return value;
+            if (value.type == ResValue::Reference) {   // on to one of Android's own
+                if (const auto color = androidsColor(value.data)) return {ResValue::FirstColor, *color, {}, value.data};
+                return value;
+            }
         } else {
             return value;
         }

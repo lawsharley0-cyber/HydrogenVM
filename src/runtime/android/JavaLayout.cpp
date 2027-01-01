@@ -239,9 +239,11 @@ JValue measureText(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
     const bool button = isA(j, classOf(j, self), "android/widget/Button"), box = isA(j, classOf(j, self), "android/widget/CompoundButton");
     if (button && !box && !pad.left) pad.left = pad.right = 24;   // what its picture brings along
     if (box) pad.left += 64;
+    const Beside beside = besideWords(j, x, self);
+    pad.left += beside.room[0], pad.top += beside.room[1], pad.right += beside.room[2], pad.bottom += beside.room[3];
     const auto text = measureWords(j, x, self, modeOf(w) == kUnspecified ? 0 : std::max(1, sizeOf(w) - pad.left - pad.right));
-    const int32_t high = std::max(text.second + pad.top + pad.bottom, button ? 96 : 0);   // 48dp, for a finger
-    measured(j, x, self, resolved(atLeast(j, self, "hvm.minWidth", std::max(text.first + pad.left + pad.right, button && !box ? 128 : 0)), w), resolved(atLeast(j, self, "hvm.minHeight", high), h));
+    const int32_t high = std::max({text.second + pad.top + pad.bottom, button ? 96 : 0, std::max(beside.h[0], beside.h[2]) + pad.top + pad.bottom});   // 48dp, for a finger
+    measured(j, x, self, resolved(atLeast(j, self, "hvm.minWidth", std::max({text.first + pad.left + pad.right, button && !box ? 128 : 0, std::max(beside.w[1], beside.w[3]) + pad.left + pad.right})), w), resolved(atLeast(j, self, "hvm.minHeight", high), h));
     return 0;
 }
 JValue measureImage(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
@@ -416,6 +418,10 @@ JValue lockCanvas(Jni& j, Ctx& x, jobject handle, jobject dirty) {
     if (auto* kept = surfaceBy(j, handle)) kept->bitmap = one.bitmap, kept->canvas = one.canvas, kept->saves = one.saves;
     return one.canvas;
 }
+Place placeOf(Jni& j, jobject view) {
+    const auto [left, top] = positionInWindow(j, view);
+    return {left, top, number(j, view, "hvm.right") - number(j, view, "hvm.left"), number(j, view, "hvm.bottom") - number(j, view, "hvm.top")};
+}
 JValue postCanvas(Jni& j, Ctx& x, jobject handle) {
     Surfaces::One one{};
     {
@@ -424,8 +430,7 @@ JValue postCanvas(Jni& j, Ctx& x, jobject handle) {
     }
     if (!one.saves) throw Dex::JavaException{u"Ljava/lang/IllegalStateException;", 0, u"Surface was not locked"};
     run(j, x, one.canvas, "android/graphics/Canvas", "restoreToCount", "(I)V", {uint32_t(one.saves)});
-    const auto [left, top] = positionInWindow(j, one.view);
-    const Place place{left, top, number(j, one.view, "hvm.right") - number(j, one.view, "hvm.left"), number(j, one.view, "hvm.bottom") - number(j, one.view, "hvm.top")};
+    const Place place = placeOf(j, one.view);
     if (const auto picture = Dex::pictureFromJni(x.proc, j, one.bitmap); picture && one.there && place.w > 0 && place.h > 0) showSurface(x.proc, one.view, *picture->image, place);
     return 0;
 }
@@ -954,8 +959,11 @@ void updateViews(Jni& j, Ctx& x, int width, int height) {
     try {
         if (decor && wanted.layout.exchange(false)) {
             attach(j, x, decor);
+            struct Placing { std::atomic<bool>& on; ~Placing() { on = false; } } placing{wanted.placing};
+            wanted.placing = true;
             measure(j, x, decor, spec(width, kExactly), spec(height, kExactly));
             layout(j, x, decor, 0, 0, width, height);
+            wanted.placing = false;
             wanted.draw = true;
             std::vector<jobject> listeners;
             { std::lock_guard<std::recursive_mutex> lk(j.mu); listeners = surfaces(j).placed; }
@@ -971,6 +979,13 @@ void updateViews(Jni& j, Ctx& x, int width, int height) {
         }
         if (decor) drawViews(j, x, decor, width, height);
     } catch (const Thrown&) {}   // the caller looks
+}
+bool surfacePlace(Jni& j, jobject surface, jobject& view, Place& place) {
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    const auto* one = surfaceBy(j, surface);
+    if (!one) return false;
+    view = one->view, place = placeOf(j, view);
+    return one->there && place.w > 0 && place.h > 0;
 }
 void dropSurfaces(Jni& j, Ctx& x) {
     try { updateSurfaces(j, x, 0, false); } catch (const Thrown&) {}
