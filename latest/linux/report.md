@@ -1,29 +1,29 @@
-# HydrogenVM report — 14ab07b
+# HydrogenVM report — bdd7398
 
-2026-12-30T00:22:40+00:00 · INTEL(R) XEON(R) PLATINUM 8573C (x86_64, Linux 7.0.0-1020-azure)
+2027-01-01T07:08:29+00:00 · AMD EPYC 9V45 96-Core Processor (x86_64, Linux 7.0.0-1020-azure)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 477.7s |
-| tools | 1 | 0 | 0 | 6.1s |
+| build | 1 | 0 | 0 | 371.1s |
+| tools | 1 | 0 | 0 | 5.9s |
 | cpu | 15 | 0 | 0 | 0.6s |
 | ios | 6 | 0 | 0 | 2.2s |
-| bench | 5 | 0 | 0 | 19.4s |
+| bench | 5 | 0 | 0 | 16.8s |
 
 ## Speed
 
-CoreMark **2186.3** iterations/s (730.7 guest MIPS)
+CoreMark **3131.4** iterations/s (1044.8 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **151.8%** | 911 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **113.9%** | 911 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **91.1%** | 729 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **48.0%** | 625 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **217.5%** | 1305 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **163.1%** | 1305 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **130.5%** | 1044 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **68.8%** | 895 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 491 MIPS, ctests_arm 526 MIPS, ftests_vfp_thumb_softfp 602 MIPS, ftests_neon_thumb 470 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 831 MIPS, ctests_arm 927 MIPS, ftests_vfp_thumb_softfp 928 MIPS, ftests_neon_thumb 696 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
@@ -31,14 +31,14 @@ Raw interpreter speed (CPU test programs): ctests_thumb 491 MIPS, ctests_arm 526
 | CTestLegacy | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | BinPlist | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | ObjCTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
-| FoundationTest | 0.67s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.04s | 61 | 0.38 ms | 6.53 ms | 0 |
+| FoundationTest | 0.66s | 0 | 0.00 ms | 0.00 ms | 0 |
+| UIKitTest | 1.04s | 61 | 0.25 ms | 6.15 ms | 0 |
 
 ## Problems (48)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 48.0% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 68.8% of iPhone 5 single-core speed (goal: 100%)
 
 ### Warnings (47)
 
@@ -46,7 +46,7 @@ Raw interpreter speed (CPU test programs): ctests_thumb 491 MIPS, ctests_arm 526
 - **build / compiler**: src/runtime/android/JavaServices.cpp:324:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/android/Looper.cpp:32:35: warning: unused variable 'kPollCallback' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/android/OpenSLES.cpp:36:85: warning: unused variable 'kLocatorOutputMix' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:497:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
+- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:690:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/Collections.cpp:1321:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/CompatibilityClasses.cpp:240:42: warning: missing field 'retained' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/NSNumber.cpp:153:9: warning: variable 'depth' set but not used [-Wunused-but-set-variable]
@@ -63,13 +63,13 @@ Raw interpreter speed (CPU test programs): ctests_thumb 491 MIPS, ctests_arm 526
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:80:20: warning: unused variable 'kCurrentProgram' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:81:20: warning: unused variable 'kFramebuffer' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:81:43: warning: unused variable 'kRenderbuffer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:40:44: warning: unused variable 'kPackAlignment' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:48:20: warning: unused variable 'kVertexArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:48:50: warning: unused variable 'kNormalArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:48:80: warning: unused variable 'kColorArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:49:20: warning: unused variable 'kTexCoordArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:49:52: warning: unused variable 'kPointSizeArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:616:16: warning: unused function 'hgGetIntFwd' [-Wunused-function]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:41:44: warning: unused variable 'kPackAlignment' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:49:20: warning: unused variable 'kVertexArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:49:50: warning: unused variable 'kNormalArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:49:80: warning: unused variable 'kColorArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:50:20: warning: unused variable 'kTexCoordArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:50:52: warning: unused variable 'kPointSizeArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:617:16: warning: unused function 'hgGetIntFwd' [-Wunused-function]
 - **build / compiler**: src/runtime/graphics/Text.cpp:69:133: warning: '&&' within '||' [-Wlogical-op-parentheses]
 - **build / compiler**: src/runtime/libc/LibStdcxx.cpp:38:40: warning: unused variable 'kBinary' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/libc/LibStdcxxStreams.cpp:102:35: warning: unused variable 'kIosSize' [-Wunused-const-variable]
