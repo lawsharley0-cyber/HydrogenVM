@@ -59,6 +59,8 @@ void dropSurfaces(Jni& j, Ctx& x);   // the activity went to the background
 struct Place { int x, y, w, h; };
 void showSurface(Process& p, jobject view, const Graphics::Image& picture, Place place);
 void dropSurface(Process& p, jobject view);
+// Where a Java Surface lies in the window, and its view (0: not a view's). False while nobody would see it.
+bool surfacePlace(Jni& j, jobject surface, jobject& view, Place& place);
 // The window itself, over its surfaces: over the game's own frames if it draws with OpenGL. Null: nothing in it is seen.
 void showWindow(Process& p, std::shared_ptr<const Graphics::Image> picture);
 bool overGl(Process& p);

@@ -416,6 +416,10 @@ JValue lockCanvas(Jni& j, Ctx& x, jobject handle, jobject dirty) {
     if (auto* kept = surfaceBy(j, handle)) kept->bitmap = one.bitmap, kept->canvas = one.canvas, kept->saves = one.saves;
     return one.canvas;
 }
+Place placeOf(Jni& j, jobject view) {
+    const auto [left, top] = positionInWindow(j, view);
+    return {left, top, number(j, view, "hvm.right") - number(j, view, "hvm.left"), number(j, view, "hvm.bottom") - number(j, view, "hvm.top")};
+}
 JValue postCanvas(Jni& j, Ctx& x, jobject handle) {
     Surfaces::One one{};
     {
@@ -424,8 +428,7 @@ JValue postCanvas(Jni& j, Ctx& x, jobject handle) {
     }
     if (!one.saves) throw Dex::JavaException{u"Ljava/lang/IllegalStateException;", 0, u"Surface was not locked"};
     run(j, x, one.canvas, "android/graphics/Canvas", "restoreToCount", "(I)V", {uint32_t(one.saves)});
-    const auto [left, top] = positionInWindow(j, one.view);
-    const Place place{left, top, number(j, one.view, "hvm.right") - number(j, one.view, "hvm.left"), number(j, one.view, "hvm.bottom") - number(j, one.view, "hvm.top")};
+    const Place place = placeOf(j, one.view);
     if (const auto picture = Dex::pictureFromJni(x.proc, j, one.bitmap); picture && one.there && place.w > 0 && place.h > 0) showSurface(x.proc, one.view, *picture->image, place);
     return 0;
 }
@@ -971,6 +974,13 @@ void updateViews(Jni& j, Ctx& x, int width, int height) {
         }
         if (decor) drawViews(j, x, decor, width, height);
     } catch (const Thrown&) {}   // the caller looks
+}
+bool surfacePlace(Jni& j, jobject surface, jobject& view, Place& place) {
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    const auto* one = surfaceBy(j, surface);
+    if (!one) return false;
+    view = one->view, place = placeOf(j, view);
+    return one->there && place.w > 0 && place.h > 0;
 }
 void dropSurfaces(Jni& j, Ctx& x) {
     try { updateSurfaces(j, x, 0, false); } catch (const Thrown&) {}

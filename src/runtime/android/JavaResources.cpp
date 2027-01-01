@@ -387,6 +387,7 @@ jobject newTheme(Jni& j, ThemeValues values = {}) {
 
 void registerThemes(Jni& j) {
     j.superclasses[kTheme] = "java/lang/Object";
+    j.method(kRes, "getAssets", "()Landroid/content/res/AssetManager;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.staticFields["hvm.assets"]); });
     j.method(kRes, "newTheme", "()Landroid/content/res/Resources$Theme;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(newTheme(j)); });
     j.method(kTheme, "applyStyle", "(IZ)V", [](Jni& j, Ctx& x, jobject self, const auto& a) { res(x).apply(*themeValues(j, self), uint32_t(a[0]), a[1]); return JValue(0); });
     j.method(kTheme, "setTo", "(Landroid/content/res/Resources$Theme;)V", [](Jni& j, Ctx&, jobject self, const auto& a) { *themeValues(j, self) = *themeValues(j, jobject(a[0])); return JValue(0); });
