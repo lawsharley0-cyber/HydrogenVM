@@ -475,6 +475,8 @@ void registerJavaExtrasMore(Jni& j) {
     registerBundle(j);
     registerPlaces(j);
     registerDates(j);
+    registerTimeZones(j);
+    registerBigNumbers(j);
     registerSmall(j);
 }
 

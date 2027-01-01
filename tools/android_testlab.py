@@ -26,6 +26,9 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_library_tests  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "tests" / "android" / "testlab.c"
 NA_SRC = ROOT / "tests" / "android" / "native_activity_test.c"
@@ -359,6 +362,9 @@ def main() -> int:
         objects = compile_java_checks(work, args.timeout, list(checks))
         runs = [run_import_check(args.hvm, work, args.timeout),
                 *(run_java_check(work, args.timeout, objects, source, label) for source, label in checks.items())]
+        cases = android_library_tests.run(str(Path(args.hvm).resolve()), work, seconds=args.timeout)
+        runs.append({"mode": "desktop (Android's own library tests)", "group": "java", "exitCode": 0, "finished": True, "log": "",
+                     "cases": [{key: case[key] for key in ("name", "passed", "detail")} for case in cases]})
         for phone in ([False, True] if args.phone else [False]):
             home = work / ("home-phone" if phone else "home")
             home.mkdir()

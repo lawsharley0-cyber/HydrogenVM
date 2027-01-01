@@ -826,6 +826,16 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
                 return ref(heap.newString(std::move(out)));
             }
         }
+        if (((name == u"valueOf" || name == u"copyValueOf") && sig == u"([CII)Ljava/lang/String;" && args.size() == 3) ||
+            (name == u"copyValueOf" && sig == u"([C)Ljava/lang/String;" && args.size() == 1)) {
+            const uint32_t from = asRef(args[0]);
+            if (!from) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const int64_t size = heap.length(from), start = args.size() == 3 ? asInt(args[1]) : 0, count = args.size() == 3 ? asInt(args[2]) : size;
+            if (start < 0 || count < 0 || start + count > size) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            std::u16string out;
+            for (int64_t i = start; i < start + count; ++i) out.push_back(char16_t(heap.element(from, int32_t(i)).bits));
+            return ref(heap.newString(std::move(out)));
+        }
         if (name == u"format" &&
             ((sig == u"(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;" && args.size() == 2) ||
              (sig == u"(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;" && args.size() == 3))) {
@@ -1068,6 +1078,15 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
         for (int32_t i = srcBegin; i < srcEnd; ++i)
             heap.setElement(dst, dstBegin + (i - srcBegin), word(text[size_t(i)]));
+        return Value{ValueKind::Void};
+    }
+    if (name == u"getBytes" && sig == u"(II[BI)V" && args.size() == 5) {   // the low half of each letter
+        const int32_t from = asInt(args[1]), to = asInt(args[2]), at = asInt(args[4]);
+        const uint32_t out = asRef(args[3]);
+        if (from < 0 || to > int32_t(text.size()) || from > to) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+        if (!out) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        if (at < 0 || int64_t(at) + to - from > int64_t(heap.length(out))) throw JavaException{u"Ljava/lang/ArrayIndexOutOfBoundsException;"};
+        for (int32_t i = from; i < to; ++i) heap.setElement(out, at + (i - from), word(uint32_t(int32_t(int8_t(text[size_t(i)])))));
         return Value{ValueKind::Void};
     }
     if (name == u"trim" && sig == u"()Ljava/lang/String;") {
@@ -1551,6 +1570,10 @@ std::optional<Value> CoreLang::invoke(Heap& heap, std::u16string_view owner, std
     }
     if (isBoxedClass(owner)) return boxedMethod(heap, owner, name, signature, isStatic, args);
     if (owner == u"Ljava/lang/String;") return stringMethod(heap, name, signature, isStatic, args);
+    if (!isStatic && owner == u"Ljava/lang/Appendable;" && name == u"append" && !args.empty() && asRef(args[0])) {
+        const auto& actual = heap.typeOf(asRef(args[0]));
+        if (actual == u"Ljava/lang/StringBuilder;" || actual == u"Ljava/lang/StringBuffer;") return builderMethod(heap, name, signature, args);
+    }
     if (!isStatic && (owner == u"Ljava/lang/StringBuilder;" || owner == u"Ljava/lang/StringBuffer;"))
         return builderMethod(heap, name, signature, args);
     if (owner == u"Ljava/lang/System;") return systemMethod(heap, name, signature, isStatic, args);

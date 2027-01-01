@@ -2302,7 +2302,7 @@ void registerJavaStdlib(Jni& j) {
     j.method(kCls, "isLocalClass", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kCls, "isPrimitive", "()Z", [classTarget](Jni& j, Ctx&, jobject self, const auto&) {
         const std::string nm = classTarget(j, self);
-        return JValue((nm == "boolean" || nm == "byte" || nm == "char" || nm == "short" ||
+        return JValue((nm.size() == 1 || nm == "boolean" || nm == "byte" || nm == "char" || nm == "short" ||
                        nm == "int" || nm == "long" || nm == "float" || nm == "double" || nm == "void") ? 1 : 0);
     });
     j.method(kCls, "isEnum", "()Z", [classTarget](Jni& j, Ctx& x, jobject self, const auto&) {

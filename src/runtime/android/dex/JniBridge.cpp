@@ -255,10 +255,17 @@ public:
         });
         lang.setMillisOf([this](uint32_t object) -> std::optional<int64_t> {
             const auto& type = machine->heap().typeOf(object);
-            const bool date = type == u"Ljava/util/Date;";
-            if (!date && type != u"Ljava/util/Calendar;" && type != u"Ljava/util/GregorianCalendar;") return std::nullopt;
-            const auto at = external(type, date ? u"getTime" : u"getTimeInMillis", u"()J", false, false, std::array{Value{ValueKind::Reference, object}});
-            return at ? std::optional(int64_t(at->bits)) : std::nullopt;
+            const bool date = type == u"Ljava/util/Date;" || machine->isAssignable(type, u"Ljava/util/Date;");
+            if (!date && !machine->isAssignable(type, u"Ljava/util/Calendar;")) return std::nullopt;
+            return int64_t(call(object, date ? u"getTime" : u"getTimeInMillis", u"()J").bits);
+        });
+        random.setNextOf([this](uint32_t object) -> CoreRandom::Next {
+            if (!machine->hasMethod(machine->heap().typeOf(object), u"next", u"(I)I", false)) return {};
+            return [this, object](int32_t bits) {
+                const auto made = machine->callInstance(machine->heap().typeOf(object), u"next", u"(I)I", std::array{Value{ValueKind::Reference, object}, Value{ValueKind::Word, uint32_t(bits)}}, false);
+                if (const auto* raised = std::get_if<JavaException>(&made)) throw *raised;
+                return int32_t(uint32_t(std::get<Value>(made).bits));
+            };
         });
         lang.setLanguageOf([this](uint32_t locale) {
             const auto language = external(u"Ljava/util/Locale;", u"getLanguage", u"()Ljava/lang/String;", false, false, std::array{Value{ValueKind::Reference, locale}});
@@ -316,6 +323,39 @@ public:
         if (name == u"setProperty") return call(properties(), u"setProperty", u"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", {key, uint32_t(args[1].bits)});
         const Value found = call(properties(), u"getProperty", u"(Ljava/lang/String;)Ljava/lang/String;", {key});
         return found.bits || args.size() < 2 ? found : args[1];
+    }
+    // String.format with a number or a date in another language's way ("1.234,50"), or of an object that Java code writes
+    // (BigDecimal, Formattable): Android's own Formatter does these. Nullopt for all others, which CoreLang writes itself.
+    std::optional<Value> formatted(std::span<const Value> args) {
+        auto& heap = machine->heap();
+        const uint32_t pattern = uint32_t(args[args.size() - 2].bits), values = uint32_t(args.back().bits);
+        if (!pattern || !values) return std::nullopt;
+        bool native = true;
+        for (int32_t i = 0; i < heap.length(values) && native; ++i)
+            if (const auto one = uint32_t(heap.element(values, i).bits)) {
+                const auto& type = heap.typeOf(one);
+                native = !type.starts_with(u"Ljava/math/Big") && !machine->isAssignable(type, u"Ljava/util/Formattable;");
+            }
+        const auto locale = args.size() == 3 ? args[0] : *ofLocale(u"getDefault", u"()Ljava/util/Locale;", {});
+        if (native) {
+            bool written = false;   // is anything in it that languages write differently?
+            const std::u16string text = heap.string(pattern);
+            for (size_t at = text.find(u'%'); at != std::u16string::npos && !written; at = text.find(u'%', at + 1)) {
+                for (++at; at < text.size() && std::u16string_view(u"0123456789$-+ #,(.<").find(text[at]) != std::u16string_view::npos; ++at) written |= text[at] == u',';
+                if (at >= text.size()) break;
+                written |= std::u16string_view(u"feEgGtT").find(text[at]) != std::u16string_view::npos;
+            }
+            if (!written || !locale.bits) return std::nullopt;
+            const auto said = ofLocale(u"getLanguage", u"()Ljava/lang/String;", {&locale, 1});
+            const std::u16string language = said && said->bits ? heap.string(uint32_t(said->bits)) : std::u16string();
+            if (language.empty() || language == u"en") return std::nullopt;
+        }
+        const uint32_t formatter = make(u"Ljava/util/Formatter;");
+        call(formatter, u"format", u"(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", {uint32_t(locale.bits), pattern, values});
+        return call(formatter, u"toString", u"()Ljava/lang/String;");
+    }
+    std::optional<Value> ofLocale(std::u16string_view name, std::u16string_view signature, std::span<const Value> args) {
+        return external(u"Ljava/util/Locale;", name, signature, args.empty(), false, args);
     }
     // Integer.getInteger("key", 5) and Long.getLong: a setting read as a number.
     Value numberProperty(std::u16string_view owner, std::u16string_view signature, std::span<const Value> args) {
@@ -761,6 +801,9 @@ public:
                 if (const auto* raised = std::get_if<JavaException>(&all)) throw *raised;
                 return std::get<Value>(all);
             }
+            if (!stat && owner == u"Ljava/lang/Class;" && name == u"getComponentType" && args.size() == 1 && args[0].bits)   // int.class for int[]
+                if (const auto target = machine->classMirrorType(uint32_t(args[0].bits)))
+                    return Value{ValueKind::Reference, target->starts_with(u'[') ? machine->classMirror(target->substr(1)) : 0u};
             if (!stat && name == u"getDeclaringClass" && !args.empty() && args[0].bits && machine->isAssignable(machine->heap().typeOf(uint32_t(args[0].bits)), u"Ljava/lang/Enum;")) {
                 std::u16string type = machine->heap().typeOf(uint32_t(args[0].bits));
                 for (auto info = machine->classInfo(type); info.defined && info.superName != u"Ljava/lang/Enum;"; info = machine->classInfo(type)) type = info.superName;
@@ -777,6 +820,8 @@ public:
             if (stat && owner == u"Ljava/lang/System;" && name == u"getenv" && args.empty()) return Value{ValueKind::Reference, make(u"Ljava/util/HashMap;")};
             if (stat && (owner == u"Ljava/lang/Integer;" || owner == u"Ljava/lang/Long;") && (name == u"getInteger" || name == u"getLong") && !args.empty())
                 return numberProperty(owner, signature, args);
+            if (stat && owner == u"Ljava/lang/String;" && name == u"format" && args.size() >= 2)
+                if (auto value = formatted(args)) return value;
             if (owner == u"Lsun/misc/Unsafe;" && !stat)
                 if (auto value = unsafe(name, args)) return value;
             if (!stat && owner == u"Ljava/lang/Object;" && !args.empty() && args[0].bits)
@@ -786,7 +831,16 @@ public:
             else
                 if (auto value = lang.invoke(machine->heap(), owner, name, signature, stat, args)) return value;
             if (auto value = CoreMath::invoke(owner, name, signature, stat, args)) return value;
-            if (auto value = random.invoke(machine->heap(), owner, name, signature, stat, args)) return value;
+            if (auto value = random.invoke(machine->heap(), owner, name, signature, stat, args)) {
+                // Random's constructors set the seed with setSeed, which the game's class may have its own of.
+                if (name == u"<init>" && owner == u"Ljava/util/Random;")
+                    if (const auto& type = machine->heap().typeOf(uint32_t(args[0].bits)); type != owner && !type.starts_with(u"Ljava/security/") && machine->hasMethod(type, u"setSeed", u"(J)V", false)) {
+                        const std::array all{args[0], args.size() > 1 ? args[1] : Value{ValueKind::Wide, uint64_t(std::chrono::steady_clock::now().time_since_epoch().count())}};
+                        const auto made = machine->callInstance(type, u"setSeed", u"(J)V", all, false);
+                        if (const auto* raised = std::get_if<JavaException>(&made)) throw *raised;
+                    }
+                return value;
+            }
             if (auto value = reflect.invoke(*machine, lang, owner, name, stat, args)) return value;
             if (auto value = regex.invoke(machine->heap(), lang, owner, name, signature, stat, args)) return value;
         }
@@ -804,7 +858,7 @@ public:
         if (native) {
             if (!j.dexNative(x, cls, method, sig, self, values, result)) {
                 JMethod own;   // the host's half of one of Android's classes
-                if (owner.starts_with(u"Landroid/graphics/")) {
+                if (owner.starts_with(u"Landroid/graphics/") || owner.starts_with(u"Llibcore/") || owner == u"Ljava/math/BigInt;") {
                     std::lock_guard lock(j.mu);
                     if (const auto it = j.impls.find(cls + "." + method + sig); it != j.impls.end()) own = it->second;
                 }
@@ -1240,7 +1294,7 @@ void registerFormat(Jni& j) {
             if (!bridge.machine) return a[a.size() - 2];   // a game without Java code
             std::vector<Value> args;
             for (const auto one : a) args.push_back({ValueKind::Reference, bridge.importReference(j, jobject(one))});
-            const auto made = bridge.lang.invoke(bridge.machine->heap(), u"Ljava/lang/String;", u"format", fromUtf8(sig), true, args);
+            const auto made = bridge.external(u"Ljava/lang/String;", u"format", fromUtf8(sig), true, false, args);
             return made ? JValue(bridge.exportReference(j, uint32_t(made->bits))) : JValue(0);
         });
 }

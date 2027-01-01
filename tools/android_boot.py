@@ -178,7 +178,7 @@ def put(root: Path, files: dict[str, str]) -> list[Path]:
 
 
 def compile_java(out: Path, sources: list[Path], *flags: str) -> None:
-    subprocess.run(["javac", "-nowarn", "-g:none", "-XDstringConcat=inline", *flags, "-d", str(out), *map(str, sources)], check=True)
+    subprocess.run(["javac", "-nowarn", "-encoding", "UTF-8", "-g:none", "-XDstringConcat=inline", *flags, "-d", str(out), *map(str, sources)], check=True)
 
 
 def dex(d8: Path, work: Path, stubs: dict[str, str], api: int = 15) -> bytes:
@@ -227,8 +227,8 @@ def screens(d8: Path, work: Path, aapt2: Path, android: Path) -> None:
                     "--auto-add-overlay", work / "compiled.zip"], check=True)
     out, newer = work / "out", work / "newer"
     drawing = BOOT / "drawing" / "android"   # classes that came after this android.jar: the engine's own are compiled against, and stay out
-    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", android, "-d", newer, drawing / "view" / "Choreographer.java", drawing / "graphics" / "drawable" / "RippleDrawable.java"], check=True)
-    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", f"{android}:{newer}", "-d", out, TEST / "Screens.java", TEST / "Play.java", TEST / "Draw.java", TEST / "Views.java", TEST / "Pixels.java", TEST / "Words.java", TEST / "Turn.java", *(work / "gen").rglob("R.java")], check=True)
+    subprocess.run(["javac", "-nowarn", "-encoding", "UTF-8", "-g:none", "--release", "8", "-cp", android, "-d", newer, drawing / "view" / "Choreographer.java", drawing / "graphics" / "drawable" / "RippleDrawable.java"], check=True)
+    subprocess.run(["javac", "-nowarn", "-encoding", "UTF-8", "-g:none", "--release", "8", "-cp", f"{android}:{newer}", "-d", out, TEST / "Screens.java", TEST / "Play.java", TEST / "Draw.java", TEST / "Views.java", TEST / "Pixels.java", TEST / "Words.java", TEST / "Turn.java", *(work / "gen").rglob("R.java")], check=True)
     subprocess.run(["java", "-cp", d8, "com.android.tools.r8.D8", "--min-api", "15", "--release", "--lib", android, "--classpath", newer, "--output", work, *out.rglob("*.class")], check=True)
     with zipfile.ZipFile(work / "linked.zip") as linked, zipfile.ZipFile(TEST / "screens.zip", "w", zipfile.ZIP_DEFLATED) as made:
         files = {name: linked.read(name) for name in linked.namelist()} | {"classes.dex": (work / "classes.dex").read_bytes()}
