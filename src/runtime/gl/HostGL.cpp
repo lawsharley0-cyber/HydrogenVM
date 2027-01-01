@@ -10,6 +10,7 @@
 #include "runtime/Support.hpp"
 #include "runtime/gl/Finish.hpp"
 #include "runtime/graphics/Pvrtc.hpp"
+#include "runtime/uikit/UIKit.hpp"
 #include <algorithm>
 #include <vector>
 #include <cmath>
@@ -1400,11 +1401,13 @@ void hg_glGetIntegerv(Ctx& x, uint32_t pname, GuestPtr data) {
         std::vector<int32_t> fmts(size_t(std::max(n, 0)));
         if (n > 0) hc->fn.glGetIntegerv(kCompressedTextureFormats, fmts.data());
         for (uint32_t f : {kPvrtcRgb4, kPvrtcRgb2, kPvrtcRgba4, kPvrtcRgba2})
-            if (std::find(fmts.begin(), fmts.end(), int32_t(f)) == fmts.end()) fmts.push_back(int32_t(f));
+            if (UIKit::offersPvrtc(x.proc) && std::find(fmts.begin(), fmts.end(), int32_t(f)) == fmts.end()) fmts.push_back(int32_t(f));
         if (pname == kNumCompressedTextureFormats) *out = int32_t(fmts.size());
         else std::memcpy(out, fmts.data(), fmts.size() * 4);
         return;
     }
+    if (pname == 0x821D) { *out = int32_t(UIKit::glExtensions(x).size()); return; }   // GL_NUM_EXTENSIONS: glGetStringi's
+    if (hc->api >= 3 && (pname == 0x821B || pname == 0x821C)) { *out = pname == 0x821B ? 3 : 0; return; }   // GL_MAJOR_VERSION, GL_MINOR_VERSION: as in glGetString
     hc->fn.glGetIntegerv(pname, out);
     if (pname == 0x0BA2 || pname == 0x0C10) {   // GL_VIEWPORT, GL_SCISSOR_BOX: what the game set, in its own pixels
         const bool vp = pname == 0x0BA2;
@@ -1431,6 +1434,11 @@ static bool hostHasCompressedFormat(HostContext* hc, uint32_t format) {
     std::vector<int32_t> fmts(static_cast<size_t>(n));
     hc->fn.glGetIntegerv(kCompressedTextureFormats, fmts.data());
     return std::find(fmts.begin(), fmts.end(), int32_t(format)) != fmts.end();
+}
+
+int currentApi(Ctx& x) {
+    const auto* hc = enabled(x.proc) ? currentHostContext() : nullptr;
+    return hc ? hc->api : 0;
 }
 
 std::optional<CompressedTextureSupport> compressedTextureSupport(Ctx& x, uint32_t format) {
@@ -1692,6 +1700,23 @@ void hg_glGetVertexAttribPointerv(Ctx& x, uint32_t index, uint32_t pname, GuestP
     void* p = nullptr;
     hc->fn.glGetVertexAttribPointerv(index, pname, &p);
     if (out) x.mem.write<uint32_t>(out, toGuest(x, p));
+}
+
+// Arrays of C strings: 32-bit pointers in the game, 64-bit ones in the driver.
+static std::vector<const char*> hostNames(Ctx& x, GuestPtr names, int32_t count) {
+    std::vector<const char*> out;
+    for (int32_t i = 0; names && i < count && i < 4096; ++i) out.push_back(static_cast<const char*>(HG_PTR(x, x.mem.read<uint32_t>(names + uint32_t(i) * 4))));
+    return out;
+}
+void hg_glGetUniformIndices(Ctx& x, uint32_t program, int32_t count, GuestPtr names, GuestPtr indices) {
+    HG_BEGIN(glGetUniformIndices)
+    const auto all = hostNames(x, names, count);
+    hc->fn.glGetUniformIndices(program, int32_t(all.size()), all.data(), HG_PTR(x, indices));
+}
+void hg_glTransformFeedbackVaryings(Ctx& x, uint32_t program, int32_t count, GuestPtr names, uint32_t mode) {
+    HG_BEGIN(glTransformFeedbackVaryings)
+    const auto all = hostNames(x, names, count);
+    hc->fn.glTransformFeedbackVaryings(program, int32_t(all.size()), all.data(), mode);
 }
 
 // glShaderSource(shader, count, const char** strings, const GLint* lengths):
@@ -3019,6 +3044,7 @@ void registerFunctions(Process& p) {
     chain(p, "_glTexParameterxv", [](Ctx& x) { callWrapped<&hgx_texParameterxv>(x); });
     chain(p, "_glTranslatex", [](Ctx& x) { callWrapped<&hgx_translatex>(x); });
     chain(p, "_glFenceSync", [](Ctx& x) { callWrapped<&hg_glFenceSyncAPPLE>(x); });
+    chain(p, "_glGetBufferPointerv", [](Ctx& x) { callWrapped<&hg_glGetBufferPointervOES>(x); });
     chain(p, "_glIsSync", [](Ctx& x) { callWrapped<&hg_glIsSyncAPPLE>(x); });
     chain(p, "_glDeleteSync", [](Ctx& x) { callWrapped<&hg_glDeleteSyncAPPLE>(x); });
     chain(p, "_glClientWaitSync", [](Ctx& x) { callWrapped<&hg_glClientWaitSyncAPPLE>(x); });

@@ -34,6 +34,48 @@ using Foundation::autoreleased;
 using Foundation::makeString;
 using Foundation::utf8;
 
+// Every iPhone draws PVRTC pictures. Of Android phones only those with a PowerVR GPU do: a game that
+// packs its pictures as ETC only, and takes the offer, looks for files that it never brought. So an
+// Android game gets the offer if it brings such files, or a data file that may hold some.
+bool offersPvrtc(Process& p) {
+    if (!p.isAndroid()) return true;
+    struct Brought {
+        bool some = false;
+        explicit Brought(Process& p) {
+            std::error_code ec;
+            for (std::filesystem::recursive_directory_iterator at(p.config().bundlePath, ec), end; !ec && at != end && !some; at.increment(ec)) {
+                std::string name = at->path().filename().string();
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                some = name.find("pvr") != std::string::npos || name.ends_with(".obb");
+            }
+        }
+    };
+    return p.service<Brought>().some;
+}
+
+// What a context offers: glGetString's list, glGetStringi's names and GL_NUM_EXTENSIONS.
+std::vector<std::string> glExtensions(Ctx& x) {
+    std::string list =
+        "GL_OES_framebuffer_object GL_OES_rgb8_rgba8 GL_OES_texture_npot "
+        "GL_EXT_texture_format_BGRA8888 GL_OES_vertex_array_object "
+        "GL_OES_mapbuffer GL_OES_draw_texture GL_OES_point_sprite "
+        "GL_OES_point_size_array "
+        "GL_APPLE_framebuffer_multisample GL_EXT_discard_framebuffer "
+        "GL_OES_depth24 GL_OES_stencil8 GL_OES_packed_depth_stencil "
+        "GL_OES_standard_derivatives";
+    // Depth textures, as every iPhone GPU of the era offers, when the host driver draws
+    // (the software renderer has none). A game that finds no depth texture support
+    // may have no other way to build a render target: Minion Rush's intro scene, which
+    // renders into one, stayed an empty box.
+    if (HostGL::enabled(x.proc)) list += " GL_OES_depth_texture";
+    if (offersPvrtc(x.proc)) list += " GL_IMG_texture_compression_pvrtc";
+    if (x.proc.isAndroid()) list += " GL_OES_compressed_ETC1_RGB8_texture";   // every Android GPU has it; decoded on upload
+    std::vector<std::string> all;
+    std::istringstream words(list);
+    for (std::string one; words >> one;) all.push_back(one);
+    return all;
+}
+
 namespace {
 
 // ================================================================ GL Enums ===
@@ -1031,28 +1073,22 @@ uint32_t gl_getError(Ctx& x) {
     return e;
 }
 
+GuestPtr gl_getStringi(Ctx& x, uint32_t name, uint32_t index) {
+    const auto all = name == GL_EXTENSIONS ? glExtensions(x) : std::vector<std::string>{};
+    return index < all.size() ? x.proc.internCString(all[index]) : 0;
+}
 GuestPtr gl_getString(Ctx& x, uint32_t name) {
     ContextData* c = currentCtx(x);
-    const uint32_t api = c ? c->api : 2;
+    const int host = HostGL::currentApi(x);   // Android contexts have no EAGLContext
+    const uint32_t api = c ? c->api : host ? uint32_t(host) : 2;
     switch (name) {
         case GL_VENDOR: return x.proc.internCString("Apple Inc.");
         case GL_RENDERER: return x.proc.internCString("Apple A6 GPU (HydrogenVM)");
-        case GL_VERSION: return x.proc.internCString(api >= 3 ? "OpenGL ES 3.2 Apple A6" : api == 1 ? "OpenGL ES-CM 1.1 Apple A6" : "OpenGL ES 2.0 Apple A6");
-        case GL_SHADING_LANGUAGE_VERSION: return x.proc.internCString(api >= 3 ? "OpenGL ES GLSL ES 3.20" : "OpenGL ES GLSL ES 1.00");
+        case GL_VERSION: return x.proc.internCString(api >= 3 ? "OpenGL ES 3.0 Apple A6" : api == 1 ? "OpenGL ES-CM 1.1 Apple A6" : "OpenGL ES 2.0 Apple A6");
+        case GL_SHADING_LANGUAGE_VERSION: return x.proc.internCString(api >= 3 ? "OpenGL ES GLSL ES 3.00" : "OpenGL ES GLSL ES 1.00");
         case GL_EXTENSIONS: {
-            std::string list =
-                "GL_OES_framebuffer_object GL_OES_rgb8_rgba8 GL_OES_texture_npot "
-                "GL_EXT_texture_format_BGRA8888 GL_OES_vertex_array_object "
-                "GL_OES_mapbuffer GL_OES_draw_texture GL_OES_point_sprite "
-                "GL_OES_point_size_array GL_IMG_texture_compression_pvrtc "
-                "GL_APPLE_framebuffer_multisample GL_EXT_discard_framebuffer "
-                "GL_OES_depth24 GL_OES_stencil8 GL_OES_packed_depth_stencil "
-                "GL_OES_standard_derivatives";
-            // Depth textures, as every iPhone GPU of the era offers, when the host driver draws
-            // (the software renderer has none). A game that finds no depth texture support
-            // may have no other way to build a render target: Minion Rush's intro scene, which
-            // renders into one, stayed an empty box.
-            if (HostGL::enabled(x.proc)) list += " GL_OES_depth_texture";
+            std::string list;
+            for (const auto& one : glExtensions(x)) list += (list.empty() ? "" : " ") + one;
             return x.proc.internCString(list);
         }
         default: return 0;
@@ -3926,6 +3962,7 @@ void registerOpenGLES(Process& p, ObjC::Runtime& r) {
     // OpenGL ES 1.1 & 2.0 C functions
     p.def<&gl_getError>("_glGetError");
     p.def<&gl_getString>("_glGetString");
+    p.def<&gl_getStringi>("_glGetStringi");
     p.def<&gl_enable>("_glEnable");
     p.def<&gl_disable>("_glDisable");
     p.def<&gl_isEnabled>("_glIsEnabled");

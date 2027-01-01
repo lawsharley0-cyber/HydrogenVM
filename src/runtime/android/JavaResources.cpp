@@ -1,5 +1,6 @@
 // HydrogenVM — android.content.res: Resources, themes, TypedArray and XML over a game's own files (Resources.hpp).
 #include "runtime/android/JavaResources.hpp"
+#include "runtime/android/JavaViews.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
@@ -412,7 +413,7 @@ void registerThemes(Jni& j) {
         j.method(cls, "getBaseContext", "()Landroid/content/Context;", [](Jni& j, Ctx&, jobject self, const auto&) {
             std::lock_guard<std::recursive_mutex> lk(j.mu);
             JObject* o = j.get(self);
-            return JValue(o && o->fields["hvm.base"] ? o->fields["hvm.base"] : self);
+            return JValue(o && o->fields["hvm.base"] ? o->fields["hvm.base"] : singleton(j, kContext));   // the end of the chain: no wrapper
         });
     }
 }
@@ -541,7 +542,7 @@ jobject themeOf(Jni& j, Ctx& x, jobject context) {
         base = jobject(o->fields["hvm.base"]), cls = o->cls;
     }
     const jobject made = newTheme(j, base && base != context ? *themeValues(j, themeOf(j, x, base)) : ThemeValues{});
-    if (!base || base == context) res(x).apply(*themeValues(j, made), res(x).themeOf(cls), true);
+    if (!base || base == context || Tree::isA(j, cls, "android/app/Activity")) res(x).apply(*themeValues(j, made), res(x).themeOf(cls), true);
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     if (JObject* o = j.get(context)) o->fields["hvm.theme"] = made;
     return made;

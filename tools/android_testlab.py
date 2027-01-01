@@ -20,6 +20,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -285,6 +286,10 @@ def main() -> int:
         (screens_app / "Info.plist").write_bytes(plistlib.dumps(props))
         with zipfile.ZipFile(java / "screens.zip") as made:
             made.extractall(screens_app)
+        play_app = work / "DexPlay.app"   # the same package, another of its activities
+        shutil.copytree(screens_app, play_app)
+        props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Play"
+        (play_app / "Info.plist").write_bytes(plistlib.dumps(props))
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
         slow_app = build_bundle(work, SLOW_SRC, "libunity.so", "SlowPauseTest.app", "Unity")
         xash_app = build_bundle(work, java / "XashActivityDriver.c", "libxash.so", "XashActivity.app", "Xash3D")
@@ -331,6 +336,16 @@ def main() -> int:
             screens_home.mkdir()
             runs.append(run_once(args.hvm, screens_app, screens_home, phone, args.timeout,
                                  extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (a game's own screens)"))
+            runs[-1]["group"] = "java"
+            play_home, fingers = work / ("play-home-phone" if phone else "play-home"), work / "fingers"
+            play_home.mkdir()
+            fingers.write_text("")
+            # One finger on each half of the screen, once it is there; the first moves, both leave.
+            two = threading.Timer(2.5, fingers.write_text, ["touch 0 160 142 1\ntouch 0 160 426 2\ntouch 1 170 142 1\ntouch 3 160 426 2\ntouch 3 170 142 1\n"])
+            two.start()
+            runs.append(run_once(args.hvm, play_app, play_home, phone, args.timeout,
+                                 extra_args=["--run-for", "5", "--graceful", "--input-file", str(fingers)], mode_suffix=" (views, surfaces and fingers)"))
+            two.join()
             runs[-1]["group"] = "java"
             xash_home = work / ("xash-home-phone" if phone else "xash-home")
             xash_home.mkdir()

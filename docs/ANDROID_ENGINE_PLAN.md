@@ -7,7 +7,7 @@ Of 40 free games, 18 show a picture with either version. [HANDOFF_ASTRA.md](HAND
 
 ## Where it stands (2027-01-01, later)
 
-Done, and what it gave (same bench, same 40 games: 18 showed a picture, now 22, none got worse):
+Done, and what it gave (same bench, same 40 games: 18 showed a picture, now 24, none got worse):
 
 | Step | Now |
 |---|---|
@@ -15,12 +15,13 @@ Done, and what it gave (same bench, same 40 games: 18 showed a picture, now 22, 
 | Hashing, elements at their own size, fields in the object, linked calls and fields (section 2, 1-3) | `HashMap.get` 1 microsecond at any size; a field add 106 ns (550); a call about 150 ns (600-900); `byte[]` of 1 MB takes 1 MB |
 | Android's own collections, JSON, `java.util.concurrent`, sparse arrays | in the boot library (`src/runtime/android/boot`) |
 | Reflection that calls a game's code, generic types, stack traces, real threads | `CoreReflect`, `JavaGenerics.cpp`, `JavaThreads.cpp` |
-| Resources, themes, layouts and the view tree (section 3) | a game's own texts in the right language, styles, layouts and views (`Resources.cpp`, `JavaResources.cpp`, `JavaViews.cpp`; lab check "a game's own screens"). Views don't measure or draw yet |
+| Resources, themes, layouts and the view tree (section 3) | a game's own texts in the right language, styles, layouts and views (`Resources.cpp`, `JavaResources.cpp`, `JavaViews.cpp`; lab check "a game's own screens"). |
+| Views that measure and place themselves, a surface for each `SurfaceView`, EGL for Java threads, touch and gestures | `JavaLayout.cpp`, `JavaGles.cpp`; weights, relative places, scrolling, two fingers on two views, Android's own `GestureDetector`; lab check "views, surfaces and fingers". Views don't draw yet |
+| The rest of OpenGL ES 3.0 | 46 functions; a game with ES 3 draws (Jigsaw, Godot 4) |
 | Android's own library tests (section 4) | 709 of 824 pass, run by hand so far; making them a check in the repo is open |
 | Half-Life's engine (Xash3D, built from its official source) | all libraries load, its console draws; a real game needs the owner's own data |
 
-Open, in this order: measure, layout and a surface for each `SurfaceView`; real `Bitmap` and `Canvas`; touch through the views; dates and numbers as Android
-writes them; the library tests as a check; garbage collection (section 2, 4).
+Open, in this order: real `Bitmap` and `Canvas`; dates and numbers as Android writes them; `setRequestedOrientation`; the library tests as a check; garbage collection (section 2, 4).
 
 ## 1. #644: change before it merges
 

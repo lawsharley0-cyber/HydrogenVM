@@ -214,6 +214,7 @@ void registerQueue(Jni& j) {
     };
     j.method(h, "sendEmptyMessage", "(I)Z", [empty](Jni& j, Ctx& x, jobject self, const auto& a) { return empty(j, x, self, a[0], 0); });
     j.method(h, "sendEmptyMessageDelayed", "(IJ)Z", [empty](Jni& j, Ctx& x, jobject self, const auto& a) { return empty(j, x, self, a[0], int64_t(a[1])); });
+    j.method(h, "sendEmptyMessageAtTime", "(IJ)Z", [empty](Jni& j, Ctx& x, jobject self, const auto& a) { return empty(j, x, self, a[0], int64_t(a[1]) - nowMs()); });
     j.method(h, "sendMessage", "(Landroid/os/Message;)Z", [](Jni& j, Ctx& x, jobject self, const auto& a) { return send(j, x, self, jobject(a[0]), 0); });
     j.method(h, "sendMessageAtFrontOfQueue", "(Landroid/os/Message;)Z", [](Jni& j, Ctx& x, jobject self, const auto& a) { return send(j, x, self, jobject(a[0]), 0); });
     j.method(h, "sendMessageDelayed", "(Landroid/os/Message;J)Z", [](Jni& j, Ctx& x, jobject self, const auto& a) { return send(j, x, self, jobject(a[0]), int64_t(a[1])); });

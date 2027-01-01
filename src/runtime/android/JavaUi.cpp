@@ -984,8 +984,6 @@ void registerJavaUi(Jni& j) {
         return JValue(0);
     });
     j.superclasses["android/view/LayoutInflater"] = "java/lang/Object";
-    j.method("android/view/LayoutInflater", "getFactory2", "()Landroid/view/LayoutInflater$Factory2;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/LayoutInflater", "setFactory2", "(Landroid/view/LayoutInflater$Factory2;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/preference/PreferenceManager", "setDefaultValues", "(Landroid/content/Context;IZ)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/preference/PreferenceManager", "setDefaultValues", "(Landroid/content/Context;Ljava/lang/String;IIZ)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Bundle", "getParcelable", "(Ljava/lang/String;)Landroid/os/Parcelable;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1021,14 +1019,12 @@ void registerJavaUi(Jni& j) {
                  return j.invoke(x, mid, jobject(a[0]), {j.newString("default_prefs"), 0});
              });
     j.superclasses["android/content/res/Resources$Theme"] = "java/lang/Object";
-    j.method(kAct, "getBaseContext", "()Landroid/content/Context;", [](Jni&, Ctx&, jobject self, const auto&) { return JValue(self); });
     j.method(kAct, "getLastNonConfigurationInstance", "()Ljava/lang/Object;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/content/Context", "checkPermission", "(Ljava/lang/String;II)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/content/Context", "checkSelfPermission", "(Ljava/lang/String;)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     {
         const std::string kTV = "android/util/TypedValue";
         j.superclasses[kTV] = "java/lang/Object";
-        j.method(kTV, "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method(kTV, "applyDimension", "(IFLandroid/util/DisplayMetrics;)F", [](Jni&, Ctx&, jobject, const auto& a) { return a[1]; });
     }
     {
@@ -1179,7 +1175,6 @@ void registerJavaUi(Jni& j) {
         static std::atomic<uint32_t> next{1};   // below 0x01000000, where a game's own numbers begin
         return JValue(next++ % 0x00FFFFFF);
     });
-    j.method("android/view/Window", "findViewById", "(I)Landroid/view/View;", resolveViewById);
     // Standard Android View / ViewGroup / SurfaceView / Widget constructors and lifecycle methods
     for (const char* vc : {"android/view/View", "android/view/ViewGroup", "android/view/SurfaceView",
                            "android/widget/TextView", "android/widget/Button", "android/widget/ImageView",
@@ -1188,16 +1183,8 @@ void registerJavaUi(Jni& j) {
         j.method(vc, "<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method(vc, "<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     }
-    j.method("android/view/View", "setOnClickListener", "(Landroid/view/View$OnClickListener;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "setOnLongClickListener", "(Landroid/view/View$OnLongClickListener;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/View", "setOnTouchListener", "(Landroid/view/View$OnTouchListener;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "setOnKeyListener", "(Landroid/view/View$OnKeyListener;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/View", "getParent", "()Landroid/view/ViewParent;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/View", "setVisibility", "(I)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["vis"] = uint32_t(a[0]);
-        return JValue(0);
-    });
     j.method("android/view/View", "getVisibility", "()I", [](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         JObject* o = j.get(self);
@@ -1221,70 +1208,18 @@ void registerJavaUi(Jni& j) {
         j.method("android/view/View", m, "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
     for (const char* m : {"invalidate", "postInvalidate", "requestLayout", "bringToFront", "forceLayout"})
         j.method("android/view/View", m, "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/View", "setTag", "(Ljava/lang/Object;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["tag"] = a[0];
-        return JValue(0);
-    });
-    j.method("android/view/View", "getTag", "()Ljava/lang/Object;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? o->fields["tag"] : 0);
-    });
-    j.method("android/view/View", "getId", "()I", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? uint32_t(o->fields["id"]) : 0u);
-    });
-    j.method("android/view/View", "setId", "(I)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["id"] = uint32_t(a[0]);
-        return JValue(0);
-    });
-    j.method("android/view/View", "getWidth", "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.width)); });
-    j.method("android/view/View", "getHeight", "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.height)); });
-    j.method("android/view/View", "getMeasuredWidth", "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.width)); });
-    j.method("android/view/View", "getMeasuredHeight", "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.height)); });
-    j.method("android/view/View", "getLayoutParams", "()Landroid/view/ViewGroup$LayoutParams;", [](Jni& j, Ctx&, jobject, const auto&) {
-        return JValue(j.newObject("android/view/ViewGroup$LayoutParams"));
-    });
-    j.method("android/view/View", "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "post", "(Ljava/lang/Runnable;)Z", [](Jni& j, Ctx& x, jobject, const auto& a) {
         if (const jobject r = jobject(a[0])) j.invoke(x, j.methodId("java/lang/Runnable", "run", "()V", false), r, {});
         return JValue(1);
     });
-    j.method("android/view/ViewGroup", "getChildCount", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/ViewGroup", "getChildAt", "(I)Landroid/view/View;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/ViewGroup", "addView", "(Landroid/view/View;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/ViewGroup", "addView", "(Landroid/view/View;I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/ViewGroup", "addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/ViewGroup", "removeView", "(Landroid/view/View;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/ViewGroup", "removeAllViews", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/ViewGroup", "setDescendantFocusability", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/ViewGroup", "setMotionEventSplittingEnabled", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/view/SurfaceHolder"] = "java/lang/Object";
-    j.method("android/view/SurfaceView", "getHolder", "()Landroid/view/SurfaceHolder;", [](Jni& j, Ctx&, jobject, const auto&) {
-        return JValue(singleton(j, "android/view/SurfaceHolder"));
-    });
-    j.method("android/view/SurfaceHolder", "addCallback", "(Landroid/view/SurfaceHolder$Callback;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/SurfaceHolder", "removeCallback", "(Landroid/view/SurfaceHolder$Callback;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/SurfaceHolder", "setType", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/SurfaceHolder", "setFormat", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/SurfaceHolder", "lockCanvas", "()Landroid/graphics/Canvas;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(j.newObject("android/graphics/Canvas"));
     });
     j.method("android/view/SurfaceHolder", "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/widget/TextView", "setText", "(Ljava/lang/CharSequence;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["text"] = a[0];
-        return JValue(0);
-    });
-    j.method("android/widget/TextView", "setText", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/widget/TextView", "getText", "()Ljava/lang/CharSequence;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o && o->fields["text"] ? o->fields["text"] : j.newString(""));
-    });
     j.method("android/widget/TextView", "setTextColor", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/content/res/ColorStateList"] = "java/lang/Object";
     j.method("android/content/res/ColorStateList", "getDefaultColor", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0xff000000u); });
@@ -1296,7 +1231,6 @@ void registerJavaUi(Jni& j) {
         return JValue(singleton(j, "android/content/res/ColorStateList"));
     });
     j.superclasses["android/view/View$AccessibilityDelegate"] = "java/lang/Object";
-    j.method("android/view/View$AccessibilityDelegate", "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "setAccessibilityDelegate", "(Landroid/view/View$AccessibilityDelegate;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "setImportantForAccessibility", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "getFitsSystemWindows", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1306,39 +1240,10 @@ void registerJavaUi(Jni& j) {
     {
         const std::string kRF = "android/graphics/RectF";
         j.superclasses[kRF] = "java/lang/Object";
-        j.method(kRF, "<init>", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) { o->fields["left"] = o->fields["top"] = o->fields["right"] = o->fields["bottom"] = jfloat(0.0f); }
-            return JValue(0);
-        });
-        j.method(kRF, "<init>", "(FFFF)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) { o->fields["left"] = a[0]; o->fields["top"] = a[1]; o->fields["right"] = a[2]; o->fields["bottom"] = a[3]; }
-            return JValue(0);
-        });
-        j.method(kRF, "<init>", "(Landroid/graphics/RectF;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* dst = j.get(self);
-            JObject* src = j.get(jobject(a[0]));
-            if (dst && src) {
-                for (const char* f : {"left", "top", "right", "bottom"}) dst->fields[f] = src->fields[f];
-            }
-            return JValue(0);
-        });
         j.method(kRF, "set", "(FFFF)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
             std::lock_guard<std::recursive_mutex> lk(j.mu);
             if (JObject* o = j.get(self)) { o->fields["left"] = a[0]; o->fields["top"] = a[1]; o->fields["right"] = a[2]; o->fields["bottom"] = a[3]; }
             return JValue(0);
-        });
-        j.method(kRF, "width", "()F", [](Jni& j, Ctx&, jobject self, const auto&) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            return o ? jfloat(asFloat(o->fields["right"]) - asFloat(o->fields["left"])) : jfloat(0.0f);
-        });
-        j.method(kRF, "height", "()F", [](Jni& j, Ctx&, jobject self, const auto&) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            return o ? jfloat(asFloat(o->fields["bottom"]) - asFloat(o->fields["top"])) : jfloat(0.0f);
         });
         j.method(kRF, "centerX", "()F", [](Jni& j, Ctx&, jobject self, const auto&) {
             std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -1351,41 +1256,13 @@ void registerJavaUi(Jni& j) {
             return o ? jfloat((asFloat(o->fields["top"]) + asFloat(o->fields["bottom"])) * 0.5f) : jfloat(0.0f);
         });
     }
-    j.method("android/widget/CompoundButton", "setChecked", "(Z)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["checked"] = a[0] & 1;
-        return JValue(0);
-    });
-    j.method("android/widget/CompoundButton", "isChecked", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? (o->fields["checked"] & 1) : 0);
-    });
-    j.method("android/widget/CompoundButton", "setOnCheckedChangeListener", "(Landroid/widget/CompoundButton$OnCheckedChangeListener;)V",
-             [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/ImageView", "setImageResource", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/widget/ImageView", "setImageDrawable", "(Landroid/graphics/drawable/Drawable;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/ImageView", "setImageBitmap", "(Landroid/graphics/Bitmap;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/AbsListView", "setAdapter", "(Landroid/widget/ListAdapter;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/AdapterView", "setAdapter", "(Landroid/widget/Adapter;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/AdapterView", "setOnItemClickListener", "(Landroid/widget/AdapterView$OnItemClickListener;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/AdapterView", "setOnItemSelectedListener", "(Landroid/widget/AdapterView$OnItemSelectedListener;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/AdapterView", "setSelection", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    {
-        const std::string kVC = "android/view/ViewConfiguration";
-        j.superclasses[kVC] = "java/lang/Object";
-        j.method(kVC, "get", "(Landroid/content/Context;)Landroid/view/ViewConfiguration;", [](Jni& j, Ctx&, jobject, const auto&) {
-            return JValue(singleton(j, "android/view/ViewConfiguration"));
-        });
-        j.method(kVC, "getScaledTouchSlop", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(16); });
-        j.method(kVC, "getScaledPagingTouchSlop", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(32); });
-        j.method(kVC, "getScaledDoubleTapSlop", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(64); });
-        j.method(kVC, "getScaledMinimumFlingVelocity", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(100); });
-        j.method(kVC, "getScaledMaximumFlingVelocity", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(8000); });
-        j.method(kVC, "getTapTimeout", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(100); });
-        j.method(kVC, "getLongPressTimeout", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(500); });
-        j.method(kVC, "getDoubleTapTimeout", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(300); });
-    }
     j.method("android/media/MediaPlayer", "create", "(Landroid/content/Context;I)Landroid/media/MediaPlayer;",
              [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newObject("android/media/MediaPlayer")); });
     for (const char* m : {"setDatabaseEnabled", "setAppCacheEnabled", "setSupportZoom", "setBuiltInZoomControls",
@@ -1434,8 +1311,6 @@ void registerJavaUi(Jni& j) {
 
     // android.view.View, ViewGroup, LayoutParams, Widgets
     const std::string kView = "android/view/View";
-    j.method(kView, "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kView, "getRootView", "()Landroid/view/View;", [](Jni&, Ctx&, jobject self, const auto&) { return JValue(self); });
     j.method(kView, "getViewTreeObserver", "()Landroid/view/ViewTreeObserver;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(singleton(j, "android/view/ViewTreeObserver"));
     });
@@ -1450,27 +1325,13 @@ void registerJavaUi(Jni& j) {
         }
         return JValue(0);
     });
-    j.method(kView, "isAttachedToWindow", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
-    j.method(kView, "requestFocus", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
     j.method(kView, "setFocusable", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kView, "setFocusableInTouchMode", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kView, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kView, "setMeasuredDimension", "(II)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* o = j.get(self)) {
             o->fields["hvm.measuredW"] = uint32_t(a[0]);
             o->fields["hvm.measuredH"] = uint32_t(a[1]);
-        }
-        return JValue(0);
-    });
-    j.method(kView, "getWidth", "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.width)); });
-    j.method(kView, "getHeight", "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.height)); });
-    j.method(kView, "setOnTouchListener", "(Landroid/view/View$OnTouchListener;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["hvm.touchListener"] = a[0];
-        if (a[0]) {
-            j.staticFields["hvm.touchListener"] = a[0];
-            j.staticFields["hvm.touchView"] = self;
         }
         return JValue(0);
     });
@@ -1508,7 +1369,6 @@ void registerJavaUi(Jni& j) {
     j.method("android/view/View$MeasureSpec", "getMode", "(I)I", [](Jni&, Ctx&, jobject, const auto& a) {
         return JValue(uint32_t(a[0]) & 0xC0000000u);
     });
-    j.method("android/view/ViewConfiguration", "getLongPressTimeout", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(500); });
     j.method("android/view/ViewTreeObserver", "addOnGlobalLayoutListener", "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V",
              [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
@@ -1524,12 +1384,6 @@ void registerJavaUi(Jni& j) {
             return JValue(0);
         });
     }
-    j.method("android/widget/FrameLayout", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/widget/LinearLayout", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/ViewGroup", "addView", "(Landroid/view/View;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/ViewGroup", "addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/widget/TextView", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/widget/TextView", "setText", "(Ljava/lang/CharSequence;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setTextColor", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/content/res/ColorStateList"] = "java/lang/Object";
     j.method("android/content/res/ColorStateList", "getDefaultColor", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0xff000000u); });
@@ -1541,7 +1395,6 @@ void registerJavaUi(Jni& j) {
         return JValue(singleton(j, "android/content/res/ColorStateList"));
     });
     j.superclasses["android/view/View$AccessibilityDelegate"] = "java/lang/Object";
-    j.method("android/view/View$AccessibilityDelegate", "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "setAccessibilityDelegate", "(Landroid/view/View$AccessibilityDelegate;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "setImportantForAccessibility", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/view/View", "getFitsSystemWindows", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1551,39 +1404,10 @@ void registerJavaUi(Jni& j) {
     {
         const std::string kRF = "android/graphics/RectF";
         j.superclasses[kRF] = "java/lang/Object";
-        j.method(kRF, "<init>", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) { o->fields["left"] = o->fields["top"] = o->fields["right"] = o->fields["bottom"] = jfloat(0.0f); }
-            return JValue(0);
-        });
-        j.method(kRF, "<init>", "(FFFF)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) { o->fields["left"] = a[0]; o->fields["top"] = a[1]; o->fields["right"] = a[2]; o->fields["bottom"] = a[3]; }
-            return JValue(0);
-        });
-        j.method(kRF, "<init>", "(Landroid/graphics/RectF;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* dst = j.get(self);
-            JObject* src = j.get(jobject(a[0]));
-            if (dst && src) {
-                for (const char* f : {"left", "top", "right", "bottom"}) dst->fields[f] = src->fields[f];
-            }
-            return JValue(0);
-        });
         j.method(kRF, "set", "(FFFF)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
             std::lock_guard<std::recursive_mutex> lk(j.mu);
             if (JObject* o = j.get(self)) { o->fields["left"] = a[0]; o->fields["top"] = a[1]; o->fields["right"] = a[2]; o->fields["bottom"] = a[3]; }
             return JValue(0);
-        });
-        j.method(kRF, "width", "()F", [](Jni& j, Ctx&, jobject self, const auto&) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            return o ? jfloat(asFloat(o->fields["right"]) - asFloat(o->fields["left"])) : jfloat(0.0f);
-        });
-        j.method(kRF, "height", "()F", [](Jni& j, Ctx&, jobject self, const auto&) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            return o ? jfloat(asFloat(o->fields["bottom"]) - asFloat(o->fields["top"])) : jfloat(0.0f);
         });
         j.method(kRF, "centerX", "()F", [](Jni& j, Ctx&, jobject self, const auto&) {
             std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -1597,7 +1421,6 @@ void registerJavaUi(Jni& j) {
         });
     }
     j.method("android/widget/TextView", "setTextSize", "(F)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/widget/TextView", "setGravity", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setPadding", "(IIII)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setTypeface", "(Landroid/graphics/Typeface;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/PopupWindow", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1680,8 +1503,6 @@ void registerJavaUi(Jni& j) {
     j.superclasses["android/os/Handler$Callback"] = "java/lang/Object";
     j.method("android/os/Handler", "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Handler", "<init>", "(Landroid/os/Looper;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/os/Handler", "<init>", "(Landroid/os/Handler$Callback;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/os/Handler", "<init>", "(Landroid/os/Looper;Landroid/os/Handler$Callback;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Handler", "createAsync", "(Landroid/os/Looper;)Landroid/os/Handler;", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(j.newObject("android/os/Handler"));
     });
@@ -1851,6 +1672,8 @@ void registerJavaUi(Jni& j) {
     const std::string kIm = "android/hardware/input/InputManager";
     j.method(kIm, "registerInputDeviceListener", "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;)V",
              [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method(kIm, "getInputDeviceIds", "()[I", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newArray('I', 0)); });   // no keyboard, no gamepad
+    j.method(kIm, "getInputDevice", "(I)Landroid/view/InputDevice;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kIm, "unregisterInputDeviceListener", "(Landroid/hardware/input/InputManager$InputDeviceListener;)V",
              [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
@@ -2234,20 +2057,6 @@ void registerJavaUi(Jni& j) {
             if (auto* p = std::any_cast<std::shared_ptr<FileStream>>(&o->host)) return *p;
         return nullptr;
     };
-    j.method("java/io/FileInputStream", "<init>", "(Ljava/io/File;)V", [&p, fpath](Jni& j, Ctx&, jobject self, const auto& a) {
-        auto fsObj = std::make_shared<FileStream>();
-        fsObj->f = std::fopen(p.hostPath(fpath(j, jobject(a[0]))).c_str(), "rb");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = fsObj;
-        return JValue(0);
-    });
-    j.method("java/io/FileInputStream", "<init>", "(Ljava/lang/String;)V", [&p](Jni& j, Ctx&, jobject self, const auto& a) {
-        auto fsObj = std::make_shared<FileStream>();
-        fsObj->f = std::fopen(p.hostPath(j.string(jobject(a[0]))).c_str(), "rb");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = fsObj;
-        return JValue(0);
-    });
     j.method("java/io/FileInputStream", "<init>", "(Ljava/io/FileDescriptor;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
         int fd = -1;
         {
@@ -2363,11 +2172,6 @@ void registerJavaUi(Jni& j) {
     });
 
     // java.util.Objects & java.util.logging.Logger
-    j.method("java/util/Objects", "equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", [](Jni& j, Ctx& x, jobject, const auto& a) {
-        if (a[0] == a[1]) return JValue(1);
-        if (!a[0] || !a[1]) return JValue(0);
-        return j.invoke(x, j.methodId("java/lang/Object", "equals", "(Ljava/lang/Object;)Z", false), jobject(a[0]), {a[1]});
-    });
     j.superclasses["java/util/logging/Level"] = "java/lang/Object";
     for (const auto& [nm, val] : std::initializer_list<std::pair<const char*, int32_t>>{
              {"OFF", INT32_MAX}, {"SEVERE", 1000}, {"WARNING", 900}, {"INFO", 800},
