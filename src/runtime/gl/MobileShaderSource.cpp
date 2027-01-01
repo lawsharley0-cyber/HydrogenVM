@@ -4,7 +4,7 @@
 #include <vector>
 
 namespace Hydrogen::Runtime::Shader {
-std::string matchUniformPrecision(std::string source, const std::string& name) {
+std::string matchUniformPrecision(std::string source, const std::string& name, const std::string& wanted) {
     if (name.empty()) return source;
     const auto word = [](unsigned char c) { return std::isalnum(c) || c == '_'; };
     size_t pos = 0;
@@ -24,7 +24,7 @@ std::string matchUniformPrecision(std::string source, const std::string& name) {
         const size_t length = qualified ? type.size() : 0;
         if (qualified) type = next();
         if (type.empty() || next() != name) continue;
-        const std::string replacement = qualified ? "mediump" : "mediump ";
+        const std::string replacement = qualified ? wanted : wanted + " ";
         source.replace(precision, length, replacement);
         pos += replacement.size() - length;
     }

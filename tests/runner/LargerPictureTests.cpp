@@ -84,6 +84,7 @@ uint8_t isEnabled(uint32_t what) { return what == 0x0C11 && chip.cuts; }
 void enable(uint32_t what) { if (what == 0x0C11) chip.cuts = true; }
 void disable(uint32_t what) { if (what == 0x0C11) chip.cuts = false; }
 void drawArrays(uint32_t, int32_t, int32_t) { ++(chip.fbos[chip.fbo].type == 0x8D41 ? chip.inPicture : chip.elsewhere); }
+void drawFromBase(uint32_t mode, uint32_t, uint32_t, int32_t count, uint32_t, const void*, int32_t) { drawArrays(mode, 0, count); }
 void clear(uint32_t) {}
 void colorMask(uint8_t r, uint8_t, uint8_t, uint8_t) { chip.colours = r; }
 void viewport(int32_t x, int32_t y, int32_t w, int32_t h) { chip.viewport = {x, y, w, h}; }
@@ -136,7 +137,7 @@ struct Screen final : HostGL::Platform {
             {"glDeleteFramebuffers", reinterpret_cast<void*>(&deleteFramebuffers)}, {"glFramebufferRenderbuffer", reinterpret_cast<void*>(&framebufferRenderbuffer)},
             {"glFramebufferTexture2D", reinterpret_cast<void*>(&framebufferTexture2D)}, {"glGetFramebufferAttachmentParameteriv", reinterpret_cast<void*>(&attachment)},
             {"glGetRenderbufferParameteriv", reinterpret_cast<void*>(&bufferParameter)}, {"glRenderbufferStorage", reinterpret_cast<void*>(&renderbufferStorage)},
-            {"glViewport", reinterpret_cast<void*>(&viewport)}, {"glPixelStorei", reinterpret_cast<void*>(&pixelStorei)}, {"glGetError", reinterpret_cast<void*>(&getError)},
+            {"glViewport", reinterpret_cast<void*>(&viewport)}, {"glDrawRangeElementsBaseVertex", reinterpret_cast<void*>(&drawFromBase)}, {"glPixelStorei", reinterpret_cast<void*>(&pixelStorei)}, {"glGetError", reinterpret_cast<void*>(&getError)},
             {"glTexImage2D", reinterpret_cast<void*>(&texImage2D)}, {"glTexSubImage2D", reinterpret_cast<void*>(&texSubImage2D)},
             {"glCopyTexImage2D", reinterpret_cast<void*>(&copyTexImage2D)}, {"glCopyTexSubImage2D", reinterpret_cast<void*>(&copyTexSubImage2D)},
             {"glReadPixels", reinterpret_cast<void*>(&readPixels)}, {"glBlitFramebuffer", reinterpret_cast<void*>(&blitFramebuffer)},
@@ -336,7 +337,7 @@ void enough(const Check& check) {
 // Fast forward: what the display has no time for isn't drawn either, and what it shows is always all there.
 void leftOut(const Check& check) {
     struct Played { int frames = 0, drawn = 0, elsewhere = 0, shown = 0; bool whole = true; };
-    enum class Kind { Plain, ReadsScreen, ReadsBeside, Blits, NeverClears, Slow, Keeps, Masked, Attaches, Touched };
+    enum class Kind { Plain, ReadsScreen, ReadsBeside, Blits, NeverClears, Slow, Keeps, Masked, Attaches, Touched, FromBase };
     const auto plays = [](double speed, Kind kind) {
         Game g(1206);
         g.gl("_glBindRenderbuffer", {0x8D41, 1});
@@ -364,7 +365,10 @@ void leftOut(const Check& check) {
                 g.gl("_glDrawArrays", {4, 0, 3});
                 g.gl("_glFramebufferRenderbuffer", {0x8D40, 0x8CE0, 0x8D41, 1});
             }
-            for (int i = 0; i < 10; ++i) g.gl("_glDrawArrays", {4, 0, 3});
+            for (int i = 0; i < 10; ++i) {
+                if (kind == Kind::FromBase) g.gl("_glDrawRangeElementsBaseVertex", {4, 0, 9, 3, 0x1403, pixel, 7});
+                else g.gl("_glDrawArrays", {4, 0, 3});
+            }
             if (kind == Kind::ReadsScreen) g.gl("_glReadPixels", {0, 0, 1, 1, 0x1908, 0x1401, pixel});
             if (kind == Kind::ReadsBeside) {   // the screen is read while something else is to be drawn
                 g.gl("_glBindFramebuffer", {0x8CA9, 8});
@@ -390,6 +394,8 @@ void leftOut(const Check& check) {
     const Played quick = plays(4, Kind::Plain);
     check(quick.whole && quick.shown >= 8 && quick.frames > 2 * quick.shown, "fast forward: every picture that is shown is all there");
     check(quick.drawn < quick.frames * 10 * 2 / 3 && quick.elsewhere == quick.frames, "fast forward: one that nobody sees isn't drawn, only what the game may need later");
+    const Played shifted = plays(4, Kind::FromBase);
+    check(shifted.whole && shifted.drawn < shifted.frames * 10 * 2 / 3, "fast forward: nor is one whose corners are counted from another place");
     const Played plain = plays(1, Kind::Plain), slow = plays(4, Kind::Slow);
     check(plain.whole && plain.drawn == plain.frames * 10 && slow.whole && slow.drawn == slow.frames * 10 && slow.shown >= slow.frames - 1,
           "fast forward: at the game's own speed, or when it is slow, nothing is left out");

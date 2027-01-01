@@ -1027,15 +1027,11 @@ void hg_glDrawArrays(Ctx& x, uint32_t mode, int32_t first, int32_t count) {
     if (HostContext* hc = glitched(x); hc && first >= 0 && count > 0) x.proc.glitcher().draws(hc, {first, count, 0, nullptr}, draw);
     else draw();
 }
-// Source's desktop GL shim uses this entry point even for an unshifted
-// index buffer. The range is a hint, so ordinary ES draws are exact at base 0.
-void hg_glDrawRangeElementsBaseVertex(Ctx& x, uint32_t mode, uint32_t first, uint32_t last,
+static void drawFromBase(Ctx& x, uint32_t mode, uint32_t first, uint32_t last,
                                       int32_t count, uint32_t type, GuestPtr indices, int32_t base) {
     auto* hc = hgCurrent(x);
     if (!hc || hc->fn.glDrawRangeElementsBaseVertex || !x.proc.isAndroid())
         return hg_glDrawRangeElementsBaseVertexGenerated(x, mode, first, last, count, type, indices, base);
-    if (!base)
-        return hg_glDrawElementsGenerated(x, mode, count, type, indices);
     // Shift the offsets of all enabled per-vertex VBOs, leaving the index
     // buffer untouched. Validate the entire layout before changing any state.
     auto& gl = hc->fn;
@@ -1093,6 +1089,17 @@ void hg_glDrawRangeElementsBaseVertex(Ctx& x, uint32_t mode, uint32_t first, uin
 void hg_glDrawElements(Ctx& x, uint32_t mode, int32_t count, uint32_t type, GuestPtr indices) {
     if (leavesOut(currentHostContext())) return;
     const auto draw = [&] { hg_glDrawElementsGenerated(x, mode, count, type, indices); };
+    if (HostContext* hc = glitched(x); hc && count > 0) x.proc.glitcher().draws(hc, {0, count, type, hgIndexPtr(x, indices)}, draw);
+    else draw();
+}
+
+// Source's desktop GL shim uses this entry point even for an unshifted index buffer. The range is a hint, so ordinary ES
+// draws are exact at base 0. Like every other draw it is left out of pictures nobody sees, and Corruption Mode knows of it.
+void hg_glDrawRangeElementsBaseVertex(Ctx& x, uint32_t mode, uint32_t first, uint32_t last,
+                                      int32_t count, uint32_t type, GuestPtr indices, int32_t base) {
+    if (!base && x.proc.isAndroid()) return hg_glDrawElements(x, mode, count, type, indices);
+    if (leavesOut(currentHostContext())) return;
+    const auto draw = [&] { drawFromBase(x, mode, first, last, count, type, indices, base); };
     if (HostContext* hc = glitched(x); hc && count > 0) x.proc.glitcher().draws(hc, {0, count, type, hgIndexPtr(x, indices)}, draw);
     else draw();
 }
@@ -1812,21 +1819,23 @@ void hg_glLinkProgram(Ctx& x, uint32_t program) {
             int32_t written = 0;
             gl.glGetShaderSource(ids[i], len, &written, original[i].data());
             original[i].resize(written);
-            fixed[i] = Shader::matchUniformPrecision(original[i], name);
-            retry = fixed[i] != original[i];
         }
-        if (retry) {
-            auto compile = [&](int i, const std::string& text) {
-                const char* src = text.c_str();
-                gl.glShaderSource(ids[i], 1, &src, nullptr);
-                gl.glCompileShader(ids[i]);
-            };
+        auto compile = [&](int i, const std::string& text) {
+            const char* src = text.c_str();
+            gl.glShaderSource(ids[i], 1, &src, nullptr);
+            gl.glCompileShader(ids[i]);
+        };
+        // The finer one first: a matrix or a clock in 16 bits makes models shake. A fragment stage may not have it.
+        for (const char* precision : {"highp", "mediump"}) {
+            if (!retry) break;
+            for (int i = 0; i < 2; ++i) fixed[i] = Shader::matchUniformPrecision(original[i], name, precision);
+            if (fixed[0] == original[0] && fixed[1] == original[1]) continue;
             for (int i = 0; i < 2; ++i) compile(i, fixed[i]);
             gl.glLinkProgram(program);
             gl.glGetProgramiv(program, 0x8B82, &ok);
             for (int i = 0; i < 2; ++i) compile(i, original[i]);
             if (ok) {
-                x.proc.log(LogLevel::Info, "GPU: linked after matching precision for " + name);
+                x.proc.log(LogLevel::Info, "GPU: linked after matching precision for " + name + " (" + precision + ")");
                 return;
             }
         }

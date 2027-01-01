@@ -116,6 +116,13 @@ static void* android_main(void* arg) {
     ALooper_removeFd(looper, commands[0]);
     if (commands[0] >= 0) close(commands[0]);
     if (commands[1] >= 0) close(commands[1]);
+    int forgotten[2] = {-1, -1};
+    pipe(forgotten);
+    ALooper_addFd(looper, forgotten[0], 9, 1, 0, 0);
+    close(forgotten[0]);
+    close(forgotten[1]);
+    check("NativeActivity closed descriptor is forgotten", ALooper_pollAll(50, 0, &flags, 0) == -3 /* TIMEOUT */,
+          "a descriptor the game closed is reported as ready");
     for (int i = 0; i < 400 && (!g_window || !g_queue || !g_focused); i++) usleep(5000);
 
     check("NativeActivity callbacks",

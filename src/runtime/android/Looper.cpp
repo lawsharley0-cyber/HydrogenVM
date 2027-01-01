@@ -126,6 +126,7 @@ int32_t l_removeFd(Ctx& x, GuestPtr l, int32_t fd) {
     return before != v.size() ? 1 : 0;
 }
 // ALooper uses different bits from Linux poll for output, error, hangup and invalid.
+constexpr int32_t kEventInvalid = 16;
 int32_t descriptorEvents(Process& p, const Source& src) {
     const int mask = (src.events & 1) | ((src.events & 2) << 1);
     const int result = pollDescriptor(p, src.fd, mask);
@@ -153,6 +154,8 @@ int32_t pollLoop(Ctx& x, bool once, int32_t timeoutMs, GuestPtr outFd, GuestPtr 
         for (size_t i = 0; i < lp.sources.size(); ++i) {
             const Source src = lp.sources[i];
             const int32_t events = src.object ? int32_t(ready(s, src)) : descriptorEvents(x.proc, src);
+            // The game closed it without a word. Android watches with epoll, which forgets such a one.
+            if (!src.object && (events & kEventInvalid)) { lp.sources.erase(lp.sources.begin() + ptrdiff_t(i--)); continue; }
             if (!events) continue;
             if (src.callback) {
                 lk.unlock();
