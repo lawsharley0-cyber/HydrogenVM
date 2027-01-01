@@ -21,6 +21,8 @@ reviews:
         instructions: |
           Fail if this PR adds or modifies any file whose name ends in .ipa, .zip, .p12
           or .mobileprovision, or any certificate, private key or provisioning profile.
+          Only exception (owner-approved, 2027-01-01): tests/android/java/screens.zip and
+          tests/android/library/tests.zip, compiled from open test sources. Any other .zip fails.
   path_filters:
     - "!docs/reports/**"
   path_instructions:
@@ -41,7 +43,7 @@ reviews:
         Treat as security-sensitive. Flag pull_request_target that checks out or runs PR code,
         broad permissions, secrets exposure, and unpinned third-party actions.
     - path: "**/*.{ipa,zip,p12,mobileprovision}"
-      instructions: "Binaries, certificates and signing material must never be committed. Block."
+      instructions: "Binaries, certificates and signing material must never be committed. Block. Only exception (owner-approved): tests/android/java/screens.zip and tests/android/library/tests.zip."
 chat:
   auto_reply: true
 knowledge_base:
