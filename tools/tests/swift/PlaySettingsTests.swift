@@ -32,6 +32,10 @@ struct PlaySettingsTests {
 
         check(now() == PlaySettings.Choice(vibration: true, dateDays: 0, language: "", tabletVersion: false, trophies: false, musicLevel: 1, effectLevel: 1, sharp2D: false, look: .none),
               "a game that nobody changed: it vibrates, and all else is as it always was")
+        let legacy = "in.celest.xash3d.hl"
+        check(now(legacy).gles1Emulate && !now("su.xash.engine.test").gles1Emulate, "only legacy FWGS defaults to the shader path")
+        defaults.set(false, forKey: PlaySettings.key(.gles1Emulate, legacy))
+        check(!now(legacy).gles1Emulate, "legacy FWGS accepts a native renderer override")
         check(PlaySettings.choice(id, defaults: defaults, sharpDefault: true).sharp2D, "pack default applies")
         set(false, .sharp2D)
         check(!PlaySettings.choice(id, defaults: defaults, sharpDefault: true).sharp2D, "explicit off beats the pack")

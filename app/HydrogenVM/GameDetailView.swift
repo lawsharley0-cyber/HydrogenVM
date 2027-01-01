@@ -17,6 +17,7 @@ struct GameDetailView: View {
     @State private var fillScreen: Bool
     @AppStorage private var fastLaunchCache: Bool
     @AppStorage private var softwareRenderer: Bool
+    @AppStorage private var gles1Emulate: Bool
     @AppStorage private var virtualControllerEnabled: Bool
     @AppStorage private var vibration: Bool
     @AppStorage private var dateDays: Int
@@ -60,6 +61,7 @@ struct GameDetailView: View {
         _higherResolution = AppStorage(wrappedValue: RunModel.higherResolution(for: id), RunModel.higherResolutionKey(id))
         _fillScreen = State(initialValue: GuestScreenSettings.virtualScreen(bundleID: id))
         _fastLaunchCache = AppStorage(wrappedValue: true, RunModel.fastLaunchCacheKey(id))
+        _gles1Emulate = AppStorage(wrappedValue: PlaySettings.choice(id).gles1Emulate, PlaySettings.key(.gles1Emulate, id))
         _softwareRenderer = AppStorage(wrappedValue: RunModel.softwareRendering(for: id), RunModel.softwareRenderingKey(id))
         _vibration = AppStorage(wrappedValue: true, PlaySettings.key(.vibration, id))
         _dateDays = AppStorage(wrappedValue: 0, PlaySettings.key(.dateDays, id))
@@ -92,7 +94,7 @@ struct GameDetailView: View {
                 worldCard
                 controlsCard
                 corruptionCard
-                GameFixCard(app: app, fastLaunchCache: $fastLaunchCache, softwareRenderer: $softwareRenderer,
+                GameFixCard(app: app, fastLaunchCache: $fastLaunchCache, softwareRenderer: $softwareRenderer, gles1Emulate: $gles1Emulate,
                             record: record, reinstall: reinstall)
                 manageCard
             }
@@ -503,6 +505,7 @@ private struct GameFixCard: View {
     let app: InstalledApp
     @Binding var fastLaunchCache: Bool
     @Binding var softwareRenderer: Bool
+    @Binding var gles1Emulate: Bool
     let record: () -> Void
     let reinstall: (URL) -> Void
 
@@ -528,6 +531,12 @@ private struct GameFixCard: View {
                            hint: "For games that draw wrongly. Slower.",
                            isOn: $softwareRenderer)
             GlossRule()
+            if app.info.isAndroid && !softwareRenderer {
+                GlossToggleRow(title: "OpenGL ES 1 compatibility",
+                               hint: "Use shaders for older games with blank walls or models. Takes effect on the next launch.",
+                               isOn: $gles1Emulate)
+                GlossRule()
+            }
             GlossToggleRow(title: "Fast launch cache",
                            hint: "Makes the next start quicker. Turn it off if a game stops while loading.",
                            isOn: $fastLaunchCache)

@@ -4,6 +4,8 @@ Written 2026-12-30 by the head-engineer session, at the owner's request. Read `C
 and [MERGING.md](MERGING.md) first; [HEAD_ENGINEER_HANDOFF.md](HEAD_ENGINEER_HANDOFF.md) has the how-to. This page is what is
 open now.
 
+**Since then:** #643 merged on 2027-01-01, so §1 is done. The next steps for the engine are in [ANDROID_ENGINE_PLAN.md](ANDROID_ENGINE_PLAN.md).
+
 ## What the owner asked for
 
 > Corruption mode needs improvement I wanted it to be like the Wii corruption videos on YouTube. A rework of the UI for Android

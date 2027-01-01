@@ -24,6 +24,8 @@ extern EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext 
 extern EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx);
 extern EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface);
 extern EGLint eglGetError(void);
+extern unsigned glCreateShader(unsigned);
+extern void glDeleteShader(unsigned);
 
 extern void glClearColor(float r, float g, float b, float a);
 extern void glClear(unsigned int mask);
@@ -32,6 +34,9 @@ extern int ANativeWindow_getWidth(void* window);
 extern int ANativeWindow_getHeight(void* window);
 extern void ANativeActivity_finish(void* activity);
 
+extern int pipe(int*);
+extern int ALooper_addFd(void*, int, int, int, void*, void*);
+extern int ALooper_removeFd(void*, int);
 extern void* ALooper_prepare(int opts);
 extern int ALooper_pollAll(int timeoutMillis, int* outFd, int* outEvents, void** outData);
 extern void AInputQueue_attachLooper(void* queue, void* looper, int ident, void* callback, void* data);
@@ -86,7 +91,12 @@ static void* volatile g_window;
 static void* volatile g_queue;
 static ANativeActivity* g_activity;
 
-static void on_start(void* a) { (void)a; g_started = 1; }
+// Native app glue delivers lifecycle changes over a pipe between two guest threads.
+static int commands[2] = {-1, -1};
+static void on_start(void* a) {
+    (void)a;
+    if (commands[1] >= 0) write(commands[1], "S", 1);
+}
 static void on_resume(void* a) { (void)a; g_resumed = 1; }
 static void on_focus(void* a, int f) { (void)a; g_focused = f; }
 static void on_win_created(void* a, void* w) { (void)a; g_window = w; }
@@ -95,6 +105,24 @@ static void on_queue_created(void* a, void* q) { (void)a; g_queue = q; }
 static void* android_main(void* arg) {
     (void)arg;
     void* looper = ALooper_prepare(1); /* ALOOPER_PREPARE_ALLOW_NON_CALLBACKS */
+    int commandFd = -1, flags = 0;
+    void* data = 0;
+    char command = 0;
+    if (ALooper_addFd(looper, commands[0], 7, 1, 0, commands) == 1 &&
+        ALooper_pollAll(1200, &commandFd, &flags, &data) == 7 && commandFd == commands[0] &&
+        (flags & 1) && data == commands && read(commandFd, &command, 1) == 1)
+        g_started = command == 'S';
+    check("NativeActivity lifecycle pipe", g_started, "game thread did not receive onStart");
+    ALooper_removeFd(looper, commands[0]);
+    if (commands[0] >= 0) close(commands[0]);
+    if (commands[1] >= 0) close(commands[1]);
+    int forgotten[2] = {-1, -1};
+    pipe(forgotten);
+    ALooper_addFd(looper, forgotten[0], 9, 1, 0, 0);
+    close(forgotten[0]);
+    close(forgotten[1]);
+    check("NativeActivity closed descriptor is forgotten", ALooper_pollAll(50, 0, &flags, 0) == -3 /* TIMEOUT */,
+          "a descriptor the game closed is reported as ready");
     for (int i = 0; i < 400 && (!g_window || !g_queue || !g_focused); i++) usleep(5000);
 
     check("NativeActivity callbacks",
@@ -125,6 +153,10 @@ static void* android_main(void* arg) {
     int w = ANativeWindow_getWidth(g_window);
     int h = ANativeWindow_getHeight(g_window);
     if (cur_ok) {
+        unsigned vs = glCreateShader(0x8b31), fs = glCreateShader(0x8b30);
+        check("NativeActivity window creates both shader stages", vs && fs, "no shader objects");
+        glDeleteShader(vs);
+        glDeleteShader(fs);
         glClearColor(0.2f, 0.7f, 0.3f, 1.0f);
         glClear(0x4000); /* GL_COLOR_BUFFER_BIT */
         eglSwapBuffers(dpy, surf);
@@ -187,10 +219,14 @@ void ANativeActivity_onCreate(ANativeActivity* activity, void* savedState, size_
     void* (*findClass)(TestJNI*, const char*) = (void*)(*env)[6];
     void* (*methodId)(TestJNI*, void*, const char*, const char*) = (void*)(*env)[113];
     int (*callInt)(TestJNI*, void*, void*, const void*) = (void*)(*env)[131];
+    void* (*objectClass)(TestJNI*, void*) = (void*)(*env)[31];
+    check("NativeActivity exposes Android activity class", objectClass(env, activity->clazz) ==
+          findClass(env, "android/app/NativeActivity"), "unexpected native activity class");
     void* cls = findClass(env, "test/Driver");
     void* method = methodId(env, cls, "nativeAnswer", "()I");
     check("NativeActivity retains native JNI dispatch with bundled DEX", callInt(env, cls, method, 0) == 17,
           "bundled bytecode overrode the native driver");
+    check("NativeActivity creates lifecycle pipe", pipe(commands) == 0, "pipe failed");
     g_activity = activity;
     activity->callbacks->onStart = on_start;
     activity->callbacks->onResume = on_resume;

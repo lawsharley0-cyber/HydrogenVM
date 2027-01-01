@@ -4,6 +4,33 @@
 #include <vector>
 
 namespace Hydrogen::Runtime::Shader {
+std::string matchUniformPrecision(std::string source, const std::string& name, const std::string& wanted) {
+    if (name.empty()) return source;
+    const auto word = [](unsigned char c) { return std::isalnum(c) || c == '_'; };
+    size_t pos = 0;
+    while ((pos = source.find("uniform", pos)) != std::string::npos) {
+        const auto start = pos;
+        pos += 7;
+        if ((start && word(source[start - 1])) || word(source[pos])) continue;
+        auto next = [&]() {
+            while (pos < source.size() && std::isspace(static_cast<unsigned char>(source[pos]))) ++pos;
+            const auto begin = pos;
+            while (pos < source.size() && word(source[pos])) ++pos;
+            return source.substr(begin, pos - begin);
+        };
+        auto type = next();
+        const auto precision = pos - type.size();
+        const bool qualified = type == "highp" || type == "lowp" || type == "mediump";
+        const size_t length = qualified ? type.size() : 0;
+        if (qualified) type = next();
+        if (type.empty() || next() != name) continue;
+        const std::string replacement = qualified ? wanted : wanted + " ";
+        source.replace(precision, length, replacement);
+        pos += replacement.size() - length;
+    }
+    return source;
+}
+
 namespace {
 // Apple's GLSL ES compiler only warned about tokens after #endif / #else; Mesa and desktop
 // drivers reject the shader (N.O.V.A. 2 ships "#endif]"). Blank them, keeping the line.

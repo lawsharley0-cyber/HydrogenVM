@@ -5,6 +5,7 @@
 #include "runtime/Session.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/android/Jni.hpp"
+#include "runtime/android/SDLLaunch.hpp"
 #include "runtime/foundation/Foundation.hpp"
 #include "runtime/uikit/UIKit.hpp"
 
@@ -727,6 +728,99 @@ void musicAndEffects(const Check& check) {
     g.p.mixer().setOtherMusic(true);
     check(quiet == 0 && asks() == 1, "your music: a game that asks whether other music plays gets the true answer");
 }
+void androidLaunchEvents(const Check& check) {
+    const Folder home("android-events");
+    Game g(androidGame(home));
+    const auto loop = g.call("android:ALooper_prepare", {1});
+    const auto buf = g.p.heap().allocZeroed(32);
+    if (g.call("android:pipe", {buf}) != 0) { check(false, "Android: create activity pipe"); return; }
+    auto word = [&](unsigned off) { return g.p.mem().read<uint32_t>(buf + off); };
+    const auto rd = word(0), wr = word(4);
+    auto poll = [&] { return int32_t(g.call("android:ALooper_pollOnce", {0, buf+8, buf+12, buf+16})); };
+    g.call("android:ALooper_addFd", {loop, rd, 1, 1, 0, 99});
+    check(poll() == -3, "Android: activity pipe starts empty");
+    g.call("android:ALooper_addFd", {loop, rd, 2, 1, 0, 88});
+    g.call("android:write", {wr, buf, 1});
+    check(poll() == 2 && word(8) == rd && word(12) == 1 && word(16) == 88, "Android: native activity wakes up with latest registration");
+    g.call("android:read", {rd, buf+20, 1});
+    check(poll() == -3, "Android: drained pipe no longer wakes activity");
+    g.call("android:close", {wr});
+    check(poll() == 2 && (word(12) & 8), "Android: looper reports pipe hangup");
+    g.call("android:ALooper_removeFd", {loop, rd});
+    check(poll() == -3, "Android: looper stops watching removed descriptor");
+    g.call("android:close", {rd});
+    auto& j = Android::jni(g.p);
+    const auto mounted = j.newString("mounted");
+    check(g.java("java/lang/String", "equals", "(Ljava/lang/Object;)Z", mounted, {j.newString("mounted")}) &&
+          !g.java("java/lang/String", "equals", "(Ljava/lang/Object;)Z", mounted, {0}), "Android: mounted storage compares by value");
+    const auto display = j.newObject("android/view/Display");
+    check(g.java("android/view/Display", "getRotation", "()I", display) == 1 &&
+          g.java("android/view/Display", "getDisplayId", "()I", display) == 0, "Android: landscape rotation is independent of display ID");
+    const char* uri = "android/net/Uri";
+    auto encoded = g.java(uri, "encode", "(Ljava/lang/String;)Ljava/lang/String;", j.classFor(uri), {j.newString("a+b /é")});
+    check(j.string(Android::jobject(encoded)) == "a%2Bb%20%2F%C3%A9", "Android: URI encoding uses escaped UTF-8 bytes");
+    const char* intents = "android/content/Intent";
+    const auto intent = j.newObject(intents);
+    g.java(intents, "<init>", "(Ljava/lang/String;)V", intent, {j.newString("game.PLAY")});
+    g.java(intents, "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", intent, {j.newString("p"), j.newString("other.Screen")});
+    g.java(intents, "putExtra", "(Ljava/lang/String;I)Landroid/content/Intent;", intent, {j.newString("level"), 3});
+    const auto written = j.string(Android::jobject(g.java(intents, "toString", "()Ljava/lang/String;", intent)));
+    check(written.starts_with("Intent { act=game.PLAY cmp=") && written.ends_with("/other.Screen (has extras) }"), "Android: an Intent says what is in it");
+    check(g.java("android/util/Log", "println", "(ILjava/lang/String;Ljava/lang/String;)I", j.classFor("android/util/Log"), {5, j.newString("tag"), j.newString("text")}) == 10,
+          "Android: a log line with its level as a number");
+}
+void sdlLaunchPaths(const Check& check) {
+    const Folder home("android-sdl");
+    auto config = androidGame(home);
+    config.bundlePath = home.str() + "/Source Engine.app";
+    fs::create_directory(config.bundlePath);
+    fs::copy_file(home.path / "classes.dex", config.bundlePath + "/classes.dex");
+    Game g(config);
+    const auto lib = home.str() + "/lib";
+    auto env = Android::prepareSDLLaunch(g.p, "libmain.so", "SDL_main", lib);
+    check(env["XASH3D_BASEDIR"].empty() && env["VALVE_GAME_PATH"].empty(), "SDL: unrelated games keep their own environment");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Documents"), "SDL: Source keeps a legacy Documents installation");
+    home.put("Documents/Half-Life 2/srceng/hl2/gameinfo.txt", "test");
+    home.put("Source Engine.app/assets/extras_dir.vpk", "extras");
+    const auto apk = g.p.guestPath(config.bundlePath + "/base.apk");
+    check(g.p.hostPath(apk) == config.bundlePath + "/base.apk" &&
+          g.p.hostPath(apk + "/assets/extras_dir.vpk") == config.bundlePath + "/assets/extras_dir.vpk" &&
+          g.p.hostPath(apk + "/assetsX") == config.bundlePath + "/base.apk/assetsX",
+          "Android: virtual APK asset paths leave the ZIP and unrelated paths alone");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Documents/Half-Life 2/srceng") &&
+          env["EXTRAS_VPK_PATH"] == g.p.guestPath(config.bundlePath + "/assets/extras_dir.vpk"), "Source: nested installation and launcher extras");
+    fs::remove_all(home.path / "Documents/Half-Life 2");
+    home.put("Library/Caches/sdcard/srceng/hl2/gameinfo.txt", "test");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Library/Caches/sdcard/srceng"), "SDL: Source also finds the Android external storage layout");
+    home.put("hl2/gameinfo.txt", "test");
+    home.put("platform/platform_misc_dir.vpk", "test");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestHomePath() &&
+          g.p.hostPath(env["GAME_PATH"] + "/hl2/gameinfo.txt") == home.str() + "/hl2/gameinfo.txt",
+          "Source: iPhone Files layout with hl2 and platform alongside Documents wins over cached data");
+    env = Android::prepareSDLLaunch(g.p, "libxash.so", "SDL_main", lib);
+    const auto activity = Android::jni(g.p).staticFields["hvm.activity"];
+    check(activity != 0 && g.java("com/ea/blast/MainActivity", "getContext", "()Landroid/content/Context;", Android::jobject(activity)) == activity,
+          "SDL: the concrete activity returns its context");
+    const auto engineAssets = g.java("com/ea/blast/MainActivity", "getAssets", "(Z)Landroid/content/res/AssetManager;", Android::jobject(activity), {1});
+    const auto modAssets = g.java("com/ea/blast/MainActivity", "getAssets", "(Z)Landroid/content/res/AssetManager;", Android::jobject(activity), {0});
+    check(engineAssets && engineAssets == Android::jni(g.p).staticFields["hvm.assets"] && !modAssets,
+          "SDL: direct FWGS launch has engine assets but no calling mod package");
+    const auto root = home.str() + "/Documents/xash";
+    check(env["XASH3D_BASEDIR"] == g.p.guestPath(root) && env["XASH3D_GAME"] == "valve" &&
+          fs::is_directory(root + "/valve"), "SDL: FWGS finds its valve folder under the guest base directory");
+    home.put("Library/Caches/sdcard/xash/valve/liblist.gam", "test");
+    env = Android::prepareSDLLaunch(g.p, "libxash.so", "SDL_main", lib);
+    check(env["XASH3D_BASEDIR"] == g.p.guestPath(home.str() + "/Library/Caches/sdcard/xash"), "FWGS: empty default folder does not hide SD card data");
+    home.put("Documents/srceng/hl2/gameinfo.txt", "test");
+    env = Android::prepareSDLLaunch(g.p, "liblauncher.so", "LauncherMainAndroid", lib);
+    check(env["VALVE_GAME_PATH"] == g.p.guestPath(home.str() + "/Documents/srceng") &&
+          env["APP_LIB_PATH"] == g.p.guestPath(lib), "SDL: Source finds the srceng installation and native libraries");
+}
+
 void musicInAndroidGame(const Check& check) {
     const Folder home("android-music");
     Game g(androidGame(home));
@@ -753,5 +847,7 @@ int runPlayerSettingsTests(const std::function<void(bool, const char*)>& check) 
     vibrationInAndroidGame(ck);
     musicAndEffects(ck);
     musicInAndroidGame(ck);
+    androidLaunchEvents(ck);
+    sdlLaunchPaths(ck);
     return failures;
 }

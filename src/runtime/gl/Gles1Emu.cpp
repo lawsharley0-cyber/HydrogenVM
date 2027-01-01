@@ -516,7 +516,16 @@ ProgramInfo& program(Gles1Emu& e, bool points) {
     return e.programs.emplace(key, pi).first->second;
 }
 
+void syncCurrent(Gles1Emu& e, int loc);
 void prepareDraw(Gles1Emu& e, bool points) {
+    // The host context is current here, unlike at emulation installation.
+    // ES2 generic attributes start at (0,0,0,1). ES1 starts with white
+    // modulation, a +Z normal and unit point size. Respect earlier setters.
+    if (e.programs.empty()) {
+        syncCurrent(e, LColor);
+        syncCurrent(e, LNormal);
+        syncCurrent(e, LPointSize);
+    }
     Fns& r = e.real;
     ProgramInfo& pi = program(e, points);
     r.glUseProgram(pi.id);
@@ -680,11 +689,20 @@ void eTexCoordPointer(int32_t size, uint32_t type, int32_t stride, const void* p
     setPointer(int(LTex0 + E().clientUnit), size, type, stride, ptr, false);
 }
 void ePointSizePointerOES(uint32_t type, int32_t stride, const void* ptr) { setPointer(LPointSize, 1, type, stride, ptr, false); }
-void eClientActiveTexture(uint32_t t) { const uint32_t u = t - kTexture0; if (u < kUnits) E().clientUnit = u; }
+// As in Android's libagl, an invalid selection must leave the previous
+// unit active. ES2 can have more units than our ES1 fixed-function pipeline.
+bool validUnit(uint32_t u) {
+    if (u < kUnits) return true;
+    auto& error = currentHostContext()->guestError;
+    if (!error) error = 0x0500; // INVALID_ENUM
+    return false;
+}
+void eClientActiveTexture(uint32_t t) { const uint32_t u = t - kTexture0; if (validUnit(u)) E().clientUnit = u; }
 void eActiveTexture(uint32_t t) {
     Gles1Emu& e = E();
     const uint32_t u = t - kTexture0;
-    if (u < kUnits) e.activeUnit = u;
+    if (!validUnit(u)) return;
+    e.activeUnit = u;
     e.real.glActiveTexture(t);
 }
 void eBindTexture(uint32_t target, uint32_t tex) {
@@ -695,7 +713,13 @@ void eBindTexture(uint32_t target, uint32_t tex) {
 void eDeleteTextures(int32_t n, const void* ids) {
     Gles1Emu& e = E();
     const auto* p = static_cast<const uint32_t*>(ids);
-    for (int32_t i = 0; i < n && p; ++i) { e.texFormat.erase(p[i]); e.texGenMip.erase(p[i]); e.crop.erase(p[i]); }
+    for (int32_t i = 0; i < n && p; ++i) {
+        if (!p[i]) continue;
+        for (auto& name : e.boundTex) if (name == p[i]) name = 0;
+        e.texFormat.erase(p[i]);
+        e.texGenMip.erase(p[i]);
+        e.crop.erase(p[i]);
+    }
     e.real.glDeleteTextures(n, ids);
 }
 

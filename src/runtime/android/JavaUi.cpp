@@ -806,7 +806,33 @@ void registerJavaUi(Jni& j) {
     j.method(kAct, "onConfigurationChanged", "(Landroid/content/res/Configuration;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "onActivityResult", "(IILandroid/content/Intent;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "requestWindowFeature", "(I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+    // Uri.encode escapes UTF-8 bytes, keeping the Android unreserved set plus optional allowed characters.
+    for (const char* sig : {"(Ljava/lang/String;)Ljava/lang/String;", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"}) {
+        j.method("android/net/Uri", "encode", sig, [](Jni& j, Ctx&, jobject, const auto& a) {
+            if (a.empty() || !a[0]) return JValue(0);
+            const auto input = j.string(jobject(a[0]));
+            const auto allow = a.size() > 1 && a[1] ? j.string(jobject(a[1])) : std::string();
+            constexpr char hex[] = "0123456789ABCDEF";
+            std::string result;
+            for (size_t i = 0; i < input.size();) {
+                size_t end = i + 1;
+                while (end < input.size() && (input[end] & 0xc0) == 0x80) ++end;
+                const auto ch = input.substr(i, end - i);
+                if (std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-!.~'()*").find(ch) != std::string_view::npos ||
+                    allow.find(ch) != std::string::npos) result += ch;
+                else for (unsigned char c : ch) {
+                    result += '%';
+                    result += hex[c >> 4];
+                    result += hex[c & 15];
+                }
+                i = end;
+            }
+            return JValue(j.newString(result));
+        });
+    }
     j.method(kAct, "setRequestedOrientation", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    // No options menu is ever shown here, so there is none to make again.
+    j.method(kAct, "invalidateOptionsMenu", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "setVolumeControlStream", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "isFinishing", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -2082,6 +2108,14 @@ void registerJavaUi(Jni& j) {
         j.method("android/util/Log", lvl, "(Ljava/lang/String;Ljava/lang/String;)I", logFn);
         j.method("android/util/Log", lvl, "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I", logFn);
     }
+    // The same with the level as a number (VERBOSE 2 ... ASSERT 7).
+    j.method("android/util/Log", "println", "(ILjava/lang/String;Ljava/lang/String;)I", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        const int32_t level = int32_t(a[0]);
+        const std::string tag = str(j, a[1]), text = str(j, a[2]);
+        x.proc.logf(level >= 6 ? LogLevel::Error : level == 5 ? LogLevel::Warning : LogLevel::Info, "AndroidLog/%c [%s]: %s",
+                    level >= 2 && level <= 7 ? "vdiwea"[level - 2] : '?', tag.c_str(), text.c_str());
+        return JValue(uint32_t(tag.size() + text.size() + 3));   // the level, and the two ends
+    });
     j.method("android/util/Log", "isLoggable", "(Ljava/lang/String;I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     struct SparseMap { std::unordered_map<int32_t, int32_t> entries; };
     j.method("android/util/SparseIntArray", "<init>", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {

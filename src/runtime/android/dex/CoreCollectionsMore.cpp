@@ -72,6 +72,17 @@ void CoreCollections::noteSorted(Heap& heap, uint32_t id, uint32_t comparator) {
         if (type == kind || heap.assignable(type, kind)) { sorted_[id] = comparator; return; }
 }
 
+uint32_t CoreCollections::hashOf(Heap& heap, uint32_t key) const {
+    if (!key) return 0;
+    if (heap.typeOf(key) == u"Ljava/lang/String;") {
+        uint32_t hash = 0;
+        for (const char16_t c : heap.string(key)) hash = hash * 31 + c;
+        return hash;
+    }
+    if (const auto bits = lang_ ? lang_->boxedBits(key) : std::nullopt) return uint32_t(*bits ^ (*bits >> 32));
+    return hash_ ? hash_(key).value_or(1) : key;
+}
+
 template <class List, class Key>
 std::pair<size_t, bool> CoreCollections::place(Heap& heap, uint32_t id, const List& list, uint32_t key, Key&& keyOf) const {
     if (const auto s = sorted_.find(id); s != sorted_.end()) {
@@ -84,8 +95,13 @@ std::pair<size_t, bool> CoreCollections::place(Heap& heap, uint32_t id, const Li
         }
         return {low, false};
     }
-    for (size_t i = 0; i < list.size(); ++i) if (equal(heap, key, keyOf(list[i]))) return {i, true};
-    return {list.size(), false};
+    if (list.size() <= 8) {   // not worth a table
+        for (size_t i = 0; i < list.size(); ++i) if (equal(heap, key, keyOf(list[i]))) return {i, true};
+        return {list.size(), false};
+    }
+    const auto at = list.find(hashOf(heap, key), [&](const auto& e) { return hashOf(heap, keyOf(e)); },
+                              [&](const auto& e) { return equal(heap, key, keyOf(e)); });
+    return {at.value_or(list.size()), at.has_value()};
 }
 std::pair<size_t, bool> CoreCollections::placeInSet(Heap& heap, uint32_t id, uint32_t key) const {
     return place(heap, id, sets_.at(id), key, [](uint32_t e) { return e; });

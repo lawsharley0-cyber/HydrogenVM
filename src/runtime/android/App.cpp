@@ -1,5 +1,6 @@
 // HydrogenVM — an Android game's activity: the Java classes its native code calls, and the
 // lifecycle and frame loop a GLSurfaceView would drive. See Android.hpp.
+#include "SDLLaunch.hpp"
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/android/JavaExtras.hpp"
 #include "runtime/android/Jni.hpp"
@@ -114,6 +115,58 @@ void linkExternalFiles(Process& p, const fs::path& folder) {
     for (auto& e : fs::directory_iterator(assetsDir(p), ec)) linkAsset(e.path(), files);
 }
 std::string externalRoot(Process& p) { return p.homePath() + "/Library/Caches/sdcard"; }
+// Choose the parent of valve, never the valve directory itself. Older users
+// may already have copied the whole installation to the virtual SD card.
+std::string xashRoot(Process& p) {
+    const auto documents = p.homePath() + "/Documents";
+    const auto primary = documents + "/xash";
+    const auto card = externalRoot(p);
+    std::error_code ec;
+    for (const auto& root : {primary, documents, card + "/xash", card}) {
+        for (const char* marker : {"/valve/liblist.gam", "/valve/gameinfo.txt"}) {
+            if (fs::is_regular_file(p.fenced(root + marker), ec)) {
+                p.log(LogLevel::Info, "Xash3D: found " + root.substr(p.homePath().size()) + marker);
+                return root;
+            }
+        }
+    }
+    p.log(LogLevel::Warning, "Xash3D: no valve/liblist.gam or valve/gameinfo.txt found. Add Half-Life data in Files & Saves under Documents/xash/valve.");
+    return primary;
+}
+// The iOS Files app exposes the package home as well as Documents. Android
+// launchers expect the parent of hl2, even when the copied folder has a wrapper.
+std::string sourceRoot(Process& p) {
+    const auto& home = p.homePath();
+    const auto docs = home + "/Documents", card = externalRoot(p);
+    const auto appFiles = card + "/Android/data/com.valvesoftware.source/files";
+    std::error_code ec;
+    auto valid = [&](const std::string& root) {
+        std::error_code markerError;
+        const auto marker = p.hostPath(p.guestPath(root) + "/hl2/gameinfo.txt");
+        return fs::is_regular_file(marker, markerError) && fs::file_size(marker, markerError) > 0 && !markerError;
+    };
+    for (const auto& root : {docs + "/srceng", docs, home + "/srceng", home,
+                             card + "/srceng", card, appFiles + "/srceng", appFiles})
+        if (valid(root)) return root;
+
+    // Only look below Documents, never in backups or other players' homes.
+    // Accept a single unambiguous installation and cap the work at startup.
+    std::string found;
+    size_t budget = 128;
+    for (fs::directory_iterator it(p.fenced(docs), ec), end; !ec && it != end && budget; it.increment(ec), --budget) {
+        if (!fs::is_directory(it->symlink_status(ec))) continue;
+        const auto child = docs + "/" + it->path().filename().string();
+        for (const auto& root : {child, child + "/srceng"}) {
+            if (!valid(root)) continue;
+            if (!found.empty()) {
+                p.log(LogLevel::Warning, "Source: multiple installations. Put the intended hl2 and platform folders in Documents/srceng.");
+                return {};
+            }
+            found = root;
+        }
+    }
+    return found;
+}
 void linkExternalData(Process& p, const std::string& external) {
     std::ifstream in(p.config().bundlePath + "/AndroidManifest.xml", std::ios::binary);
     const std::vector<uint8_t> m((std::istreambuf_iterator<char>(in)), {});
@@ -122,6 +175,55 @@ void linkExternalData(Process& p, const std::string& external) {
 }
 
 } // namespace
+
+// SDL calls the native entry directly, without the Java launcher that chooses data paths.
+// Only pass paths within this guest. Keep existing installations in Documents usable.
+std::map<std::string, std::string> prepareSDLLaunch(Process& p, const std::string& library, const std::string& entry, const std::string& libDir) {
+    std::map<std::string, std::string> env;
+    const std::string documents = p.homePath() + "/Documents";
+    if (library == "libxash.so" && entry == "SDL_main") {
+        const auto base = xashRoot(p);
+        if (!p.makeFolder(base + "/valve")) return {};
+        // FWGS asks its concrete SDL activity for the engine assets. A direct
+        // start has no calling mod package or separate mod AssetManager.
+        auto& j = jni(p);
+        const auto activity = j.staticFields.at("hvm.activity"), assets = j.staticFields.at("hvm.assets");
+        const auto& cls = j.get(jobject(activity))->cls;
+        j.method(cls, "getContext", "()Landroid/content/Context;", [activity](Jni&, Ctx&, jobject, const auto&) { return activity; });
+        j.method(cls, "getAssets", "(Z)Landroid/content/res/AssetManager;", [assets](Jni&, Ctx&, jobject, const auto& args) {
+            return !args.empty() && args[0] ? assets : JValue(0);
+        });
+        j.method(cls, "getCallingPackage", "()Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); }); // launched directly
+        linkExternalFiles(p, fs::path(base) / "valve");
+        env["XASH3D_BASEDIR"] = p.guestPath(base);
+        env["XASH3D_GAME"] = "valve";
+        env["XASH3D_GAMELIBDIR"] = p.guestPath(libDir);
+        if (p.makeFolder(base + "/crashes")) env["XASH3D_CRASH_DIR"] = p.guestPath(base + "/crashes");
+    } else if (entry == "LauncherMainAndroid" || (library == "liblauncher.so" && entry == "SDL_main" &&
+               p.infoPlist() && p.infoPlist()->getString("CFBundleIdentifier") == "com.valvesoftware.source")) {
+        if (!p.makeFolder(documents)) return {};
+        const auto native = p.guestPath(libDir);
+        env["APP_LIB_PATH"] = native;
+        env["APP_MOD_LIB"] = native;
+        env["LD_LIBRARY_PATH"] = native;
+        env["APP_DATA_PATH"] = p.guestPath(p.homePath());
+        std::error_code ec;
+        const auto extras = assetsDir(p) + "/extras_dir.vpk";
+        if (fs::is_regular_file(p.fenced(extras), ec)) env["EXTRAS_VPK_PATH"] = p.guestPath(extras);
+        auto game = sourceRoot(p);
+        if (!game.empty()) {
+            p.log(LogLevel::Info, "Source: found " + game.substr(p.homePath().size()) + "/hl2/gameinfo.txt");
+            if (!fs::is_directory(p.fenced(game + "/platform"), ec))
+                p.log(LogLevel::Warning, "Source: put the platform folder beside hl2 for engine resources.");
+        } else {
+            p.log(LogLevel::Warning, "Source: missing hl2/gameinfo.txt. Put hl2 and platform together inside Documents or beside Documents.");
+            game = documents;
+        }
+        env["GAME_PATH"] = p.guestPath(game);
+        env["VALVE_GAME_PATH"] = p.guestPath(game);
+    }
+    return env;
+}
 
 // The game may name its data folder after another package than the APK's (a repackaged
 // build): link whichever Android/data/<package>/files it looks in.
@@ -691,6 +793,7 @@ struct Driver {
     virtual void frame(Ctx&) = 0;
     virtual void touch(Ctx&, TouchPhase, float x, float y, uint32_t id, uint32_t activeCount) = 0;
     virtual bool key(Ctx&, int32_t /*keyCode*/, bool /*down*/) { return false; }
+    virtual void acceleration(Ctx&, float, float, float) {}
     virtual void pause(Ctx&) {}
     virtual void resume(Ctx&) {}
     virtual void destroy(Ctx&) {}
@@ -1077,13 +1180,6 @@ struct SdlDriver final : Driver {
                 if (lib->so.image.symbols.count("LauncherMainAndroid")) {
                     mainLib = lib->name;
                     mainFn = "LauncherMainAndroid";
-                    const std::string libDir = x.proc.guestPath(x.proc.service<Library>().libDir);
-                    const std::string gameDir = x.proc.guestPath(x.proc.homePath() + "/Documents");
-                    x.proc.makeFolder(x.proc.homePath() + "/Documents");
-                    x.proc.setenv("APP_LIB_PATH", libDir);
-                    x.proc.setenv("APP_MOD_LIB", libDir);
-                    x.proc.setenv("LD_LIBRARY_PATH", libDir);
-                    x.proc.setenv("GAME_PATH", gameDir);
                     break;
                 }
         }
@@ -1094,7 +1190,19 @@ struct SdlDriver final : Driver {
                  [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
         j.method("org/libsdl/app/SDLActivity", "messageboxShowMessageBox", "(ILjava/lang/String;Ljava/lang/String;[I[I[Ljava/lang/String;[I)I",
                  [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        x.proc.log(LogLevel::Info, "SDL: launching " + mainLib + " via " + mainFn);
+        for (const auto& [name, value] : prepareSDLLaunch(x.proc, mainLib, mainFn, x.proc.service<Library>().libDir))
+            x.proc.setenv(name, value);
         const uint32_t entry = x.proc.registerHostFunction("__hvm_sdl_main", [this, mainLib, mainFn](Ctx& tx) {
+            // LauncherMainAndroid rebuilds argv from ValveActivity2.setArgs,
+            // ignoring SDL's argv. Reduce texture residency on 32-bit guests.
+            if (mainFn == "LauncherMainAndroid" &&
+                tx.proc.service<Library>().find("Java_com_valvesoftware_ValveActivity2_setArgs")) {
+                const std::string cls = "com/valvesoftware/ValveActivity2";
+                const auto options = j.newString("-game hl2 -novid +mat_picmip 2 +mat_antialias 0 +mat_hdr_level 0");
+                if (j.callNative(tx, cls, "setArgs", j.classFor(cls), {options}))
+                    tx.proc.log(LogLevel::Info, "Source: requested reduced texture detail, HDR and MSAA off");
+            }
             const jobject args = j.newArray('L', 0);
             if (JObject* o = j.get(args)) o->permanent = true;
             j.callNative(tx, "org/libsdl/app/SDLActivity", "nativeRunMain", actCls,
@@ -1130,6 +1238,14 @@ struct SdlDriver final : Driver {
         const float nx = width > 0 ? px / width : 0.5f, ny = height > 0 ? py / height : 0.5f;
         j.callNative(x, "org/libsdl/app/SDLActivity", "onNativeTouch", actCls,
                      {0, id, action, uint32_t(jfloat(nx)), uint32_t(jfloat(ny)), uint32_t(jfloat(1.0f))});
+    }
+    void acceleration(Ctx& x, float gx, float gy, float gz) override {
+        // SDL2 SDLSurface rotates Android accelerometer axes to the display,
+        // inverts X and normalizes to g. CoreMotion already uses g with opposite sign.
+        if (sdl3 || exited.load()) return;
+        const bool landscape = width > height;
+        j.callNative(x, "org/libsdl/app/SDLActivity", "onNativeAccel", actCls,
+                     {uint32_t(jfloat(landscape ? -gy : gx)), uint32_t(jfloat(landscape ? -gx : -gy)), uint32_t(jfloat(-gz))});
     }
     void pause(Ctx& x) override {
         j.callNative(x, "org/libsdl/app/SDLActivity", "nativeFocusChanged", actCls, {0});
@@ -1257,6 +1373,19 @@ struct NativeActivityDriver final : Driver {
         for (const std::string& folder : {internal, external, obb}) x.proc.makeFolder(folder);
         linkExternalData(x.proc, externalRoot(x.proc));
 
+        // ANativeActivity.clazz holds the activity instance. Preserve its
+        // identity but expose the manifest class to GetObjectClass and JNI.
+        {
+            std::string cls = x.proc.infoPlist() ? x.proc.infoPlist()->getString("HydrogenVMAndroidLauncherActivity") : "";
+            if (cls.empty()) cls = "android.app.NativeActivity";
+            if (cls.front() == '.') cls = pkg + cls;
+            else if (cls.find_first_of("./") == std::string::npos) cls = pkg + "." + cls;
+            std::replace(cls.begin(), cls.end(), '.', '/');
+            std::lock_guard lock(j.mu);
+            if (auto* activity = j.get(jobject(j.staticFields["hvm.activity"]))) activity->cls = cls;
+            if (cls != "android/app/NativeActivity" && cls != "android/app/Activity" && cls != "java/lang/Object")
+                j.superclasses.try_emplace(cls, "android/app/NativeActivity");
+        }
         callbacksPtr = x.proc.allocStatic(64);
         activityPtr = x.proc.allocStatic(40);
         x.mem.write<uint32_t>(activityPtr + 0, callbacksPtr);
@@ -1696,10 +1825,10 @@ struct Xash3dDriver final : Driver {
         const std::string kAct = "in/celest/xash3d/XashActivity";
         j.quietClasses.insert(kAct);
         actCls = j.classFor(kAct);
-        const std::string base = x.proc.homePath() + "/Documents/xash";
+        const auto base = xashRoot(x.proc);
         x.proc.makeFolder(base + "/valve");
         linkExternalFiles(x.proc, fs::path(base) / "valve");
-        j.method(kAct, "createGLContext", "(II)Z", [this](Jni&, Ctx& tx, jobject, const auto&) {
+        const auto createGL = [this](Jni&, Ctx& tx, jobject, const auto&) {
             if (!glReady && HostGL::enabled(tx.proc)) {
                 const Surface s = surfaceFor(tx.proc);
                 createContext(tx.proc, glSurf, 1);
@@ -1708,18 +1837,20 @@ struct Xash3dDriver final : Driver {
                 setCurrentSurface(&glSurf);
                 glReady = true;
             }
-            return JValue(1);
-        });
-        j.method(kAct, "createGLContext", "()Z", [this](Jni&, Ctx& tx, jobject, const auto&) {
-            if (!glReady && HostGL::enabled(tx.proc)) {
-                const Surface s = surfaceFor(tx.proc);
-                createContext(tx.proc, glSurf, 1);
-                HostGL::contextMakeCurrent(tx.proc, glSurf.context);
-                attachDrawable(tx.proc, tx.cpu, glSurf, s.width, s.height);
-                setCurrentSurface(&glSurf);
-                glReady = true;
-            }
-            return JValue(1);
+            return JValue(glReady);
+        };
+        for (const char* sig : {"()Z", "(I)Z", "(II)Z"}) j.method(kAct, "createGLContext", sig, createGL);
+        j.method(kAct, "getGLAttribute", "(I)I", [this](Jni&, Ctx& tx, jobject, const auto& a) {
+            // EGL_ALPHA_SIZE through EGL_STENCIL_SIZE, queried from the actual ES1 drawable.
+            constexpr uint32_t bits[] = {0x0D55, 0x0D54, 0x0D53, 0x0D52, 0x0D56, 0x0D57};
+            const uint32_t index = uint32_t(a[0]) - 0x3021;
+            if (!glReady || index >= std::size(bits)) return JValue(0);
+            static const char key = 0;
+            auto& scratch = tx.proc.processSlot(&key);
+            if (!scratch) scratch = tx.proc.allocStatic(4);
+            tx.mem.write<uint32_t>(scratch, 0);
+            tx.proc.callGuest(tx.cpu, glFn(tx.proc, "glGetIntegerv"), {bits[index], scratch});
+            return JValue(tx.mem.read<uint32_t>(scratch));
         });
         j.method(kAct, "swapBuffers", "()V", [this](Jni&, Ctx& tx, jobject, const auto&) {
             if (glReady) {
@@ -1730,14 +1861,25 @@ struct Xash3dDriver final : Driver {
             return JValue(0);
         });
         j.method(kAct, "showKeyboard", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kAct, "vibrate", "(S)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kAct, "messageBox", "(Ljava/lang/String;Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+        for (const char* sig : {"(S)V", "(I)V"}) j.method(kAct, "vibrate", sig, [sig](Jni&, Ctx& tx, jobject, const auto& a) {
+            const int ms = sig[1] == 'S' ? int16_t(a[0]) : std::min<int32_t>(int32_t(a[0]), 60000);
+            if (ms > 0) tx.proc.vibrate({.pattern = {0, uint32_t(ms)}});
+            return JValue(0);
+        });
+        j.method(kAct, "messageBox", "(Ljava/lang/String;Ljava/lang/String;)V", [](Jni& j, Ctx& tx, jobject, const auto& a) {
+            tx.proc.log(LogLevel::Warning, "Xash3D: " + j.string(jobject(a[0])) + ": " + j.string(jobject(a[1])));
+            return JValue(0);
+        });
         j.method(kAct, "getAndroidID", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) { return JValue(jni.newString("00000000")); });
         j.method(kAct, "getCallingPackage", "()Ljava/lang/String;", [](Jni& jni, Ctx&, jobject, const auto&) { return JValue(jni.newString("in.celest.xash3d.hl")); });
-        const std::string guestBase = x.proc.guestPath(base);
-        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_BASEDIR"), j.newString(guestBase), 1});
-        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_GAMEDIR"), j.newString("valve"), 1});
-        j.callNative(x, kAct, "setenv", actCls, {j.newString("XASH3D_EXTRAS_PAK1"), j.newString(x.proc.guestPath(assetsDir(x.proc) + "/extras.pak")), 1});
+        // The Java launcher's native setenv shim only sets process variables.
+        // Set them directly for builds that package the shim separately.
+        const auto native = x.proc.guestPath(x.proc.service<Library>().libDir);
+        x.proc.setenv("XASH3D_BASEDIR", x.proc.guestPath(base));
+        x.proc.setenv("XASH3D_ENGLIBDIR", native);
+        x.proc.setenv("XASH3D_GAMELIBDIR", native);
+        x.proc.setenv("XASH3D_GAMEDIR", "valve");
+        x.proc.setenv("XASH3D_EXTRAS_PAK1", x.proc.guestPath(assetsDir(x.proc) + "/extras.pak"));
     }
     void surfaceReady(Ctx& x, const Surface& s) override {
         const std::string kAct = "in/celest/xash3d/XashActivity";
@@ -2082,6 +2224,8 @@ int runActivity(Process& p, CPU::Cpu& c) {
     struct KeyEv { int32_t code; bool down; };
     std::deque<Ev> events;
     std::deque<KeyEv> keyEvents;
+    struct Tilt { float x, y, z; };
+    std::optional<Tilt> latestTilt;
     struct ClearActivityInput {
         Process& process;
         ~ClearActivityInput() {
@@ -2098,7 +2242,11 @@ int runActivity(Process& p, CPU::Cpu& c) {
         if (s.portrait) events.push_back({phase, tx * s.scale, ty * s.scale, finger});
         else events.push_back({phase, ty * s.scale, (portraitW - tx) * s.scale, finger});
     });
-    p.setAccelerationHandler([&](float gx, float gy, float gz) { setAndroidAcceleration(p, gx, gy, gz); });
+    p.setAccelerationHandler([&](float gx, float gy, float gz) {
+        setAndroidAcceleration(p, gx, gy, gz);
+        std::lock_guard<std::mutex> lk(inMu);
+        latestTilt = Tilt{gx, gy, gz};
+    });
     p.setKeyHandler([&](int32_t code, bool down) {
         std::lock_guard<std::mutex> lk(inMu);
         keyEvents.push_back({code, down});
@@ -2137,11 +2285,14 @@ int runActivity(Process& p, CPU::Cpu& c) {
         }
         std::deque<Ev> batch;
         std::deque<KeyEv> keyBatch;
+        std::optional<Tilt> tilt;
         {
             std::lock_guard<std::mutex> lk(inMu);
+            tilt.swap(latestTilt);
             batch.swap(events);
             keyBatch.swap(keyEvents);
         }
+        if (tilt) driver->acceleration(x, tilt->x, tilt->y, tilt->z);
         for (const auto& k : keyBatch) {
             if (!driver->key(x, k.code, k.down)) pushKeyEvent(p, k.code, k.down);
         }

@@ -3,7 +3,7 @@ import Foundation
 /// What the player chose for one game: what it is told about the phone, how it looks, feels and sounds. No UI here: tools/tests/swift/PlaySettingsTests.swift tests it.
 enum PlaySettings {
     enum Name: String, CaseIterable {
-        case vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance, speed
+        case gles1Emulate, vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance, speed
         case corruptEnabled, corruptInterval, corruptLimit, corruptMemory, corruptGraphics, corruptAudio, corruptStrength, corruptCode
     }
 
@@ -20,6 +20,7 @@ enum PlaySettings {
         var trophies = false
         var musicLevel = 1.0
         var effectLevel = 1.0
+        var gles1Emulate = false
         var sharp2D = false
         var look = PictureLook.none
         /// How many times its own resolution a game draws in with "Higher resolution": 2 or 3.
@@ -69,6 +70,7 @@ enum PlaySettings {
         return Choice(vibration: value(.vibration, usual.vibration), dateDays: value(.dateDays, 0), language: value(.language, ""),
                       tabletVersion: value(.tabletVersion, false), trophies: value(.trophies, false),
                       musicLevel: level(.musicLevel), effectLevel: level(.effectLevel),
+                      gles1Emulate: value(.gles1Emulate, bundleID == "in.celest.xash3d.hl"),
                       sharp2D: value(.sharp2D, sharpDefault), look: PictureLook(rawValue: value(.look, "")) ?? .none, scale: value(.scale, 3) == 2 ? 2 : 3,
                       corruptEnabled: value(.corruptEnabled, false), corruptInterval: interval, corruptLimit: limit,
                       corruptMemory: value(.corruptMemory, true), corruptGraphics: value(.corruptGraphics, true), corruptAudio: value(.corruptAudio, true),

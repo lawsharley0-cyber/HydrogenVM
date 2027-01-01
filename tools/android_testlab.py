@@ -282,6 +282,7 @@ def main() -> int:
         shutil.copyfile(java / "boot.dex", boot_app / "classes.dex")
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
         slow_app = build_bundle(work, SLOW_SRC, "libunity.so", "SlowPauseTest.app", "Unity")
+        xash_app = build_bundle(work, java / "XashActivityDriver.c", "libxash.so", "XashActivity.app", "Xash3D")
         unity4_app = build_bundle(work, java / "Unity4Driver.c", "libunity.so", "Unity4Driver.app", "Unity")
         checks = {
             "DexLayout": "DEX layout",
@@ -320,6 +321,9 @@ def main() -> int:
             runs.append(run_once(args.hvm, boot_app, boot_home, phone, args.timeout,
                                  extra_args=["--run-for", "5", "--graceful"], mode_suffix=" (Android's own classes)"))
             runs[-1]["group"] = "java"
+            xash_home = work / ("xash-home-phone" if phone else "xash-home")
+            xash_home.mkdir()
+            runs.append(run_once(args.hvm, xash_app, xash_home, phone, args.timeout, mode_suffix=" (XashActivity)"))
             unity4_home = work / ("unity4-home-phone" if phone else "unity4-home")
             unity4_home.mkdir()
             runs.append(run_once(args.hvm, unity4_app, unity4_home, phone, args.timeout,

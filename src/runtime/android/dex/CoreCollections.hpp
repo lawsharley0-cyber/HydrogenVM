@@ -2,6 +2,7 @@
 #pragma once
 #include "runtime/android/dex/Heap.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -12,6 +13,70 @@
 namespace Hydrogen::Runtime::Android::Dex {
 
 class CoreLang;
+
+// What is in a HashMap or HashSet, in the order it came in, with a table beside it that finds a key by its hash. The table
+// grows by itself when something is looked up; whatever changes the order or several keys at once makes it start anew.
+template <class T> class Hashed : public std::vector<T> {
+    using List = std::vector<T>;
+public:
+    using List::List;
+    Hashed() = default;
+    Hashed(List list) : List(std::move(list)) {}
+    Hashed& operator=(List list) { List::operator=(std::move(list)); forget(); return *this; }
+    void clear() { List::clear(); forget(); }
+    auto insert(typename List::const_iterator at, T item) {
+        if (size_t(at - List::cbegin()) < hashes_.size()) forget();
+        return List::insert(at, std::move(item));
+    }
+    auto erase(typename List::const_iterator from, typename List::const_iterator to) { forget(); return List::erase(from, to); }
+    auto erase(typename List::const_iterator it) {
+        if (const auto at = int32_t(it - List::cbegin()); size_t(at) < hashes_.size()) {
+            hashes_.erase(hashes_.begin() + at);
+            for (int32_t& place : table_) place = place == at ? kGone : place - int32_t(place > at);
+            if (++gone_ * 4 > table_.size()) table_.clear();
+        }
+        return List::erase(it);
+    }
+    // Where the first one is that has this hash and is the same. `hashOf` gives the hash of an element.
+    template <class HashOf, class Same> std::optional<size_t> find(uint32_t hash, HashOf&& hashOf, Same&& same) const {
+        while (hashes_.size() < List::size()) {
+            const uint32_t h = hashOf((*this)[hashes_.size()]);
+            hashes_.push_back(h);
+            if (!table_.empty() && (hashes_.size() + gone_) * 2 <= table_.size()) put(int32_t(hashes_.size()) - 1);
+            else table_.clear();
+        }
+        if (table_.empty()) {
+            size_t n = 32;
+            while (n < hashes_.size() * 4) n *= 2;
+            table_.assign(n, kFree);
+            gone_ = 0;
+            for (size_t i = 0; i < hashes_.size(); ++i) put(int32_t(i));
+        }
+        std::vector<int32_t> candidates;   // `same` may run the game's code
+        for (size_t at = spread(hash);; ++at) {
+            const int32_t place = table_[at & (table_.size() - 1)];
+            if (place == kFree) break;
+            if (place >= 0 && hashes_[size_t(place)] == hash) candidates.push_back(place);
+        }
+        std::sort(candidates.begin(), candidates.end());
+        for (const int32_t place : candidates)
+            if (size_t(place) < List::size() && same((*this)[size_t(place)])) return size_t(place);
+        return std::nullopt;
+    }
+
+private:
+    static constexpr int32_t kFree = -1, kGone = -2;
+    static size_t spread(uint32_t hash) { return size_t((hash * 0x9E3779B97F4A7C15ull) >> 32); }
+    void forget() { hashes_.clear(); table_.clear(); gone_ = 0; }
+    void put(int32_t place) const {
+        size_t at = spread(hashes_[size_t(place)]);
+        while (table_[at & (table_.size() - 1)] != kFree) ++at;
+        table_[at & (table_.size() - 1)] = place;
+    }
+    mutable std::vector<uint32_t> hashes_;   // of the first ones in the list
+    mutable std::vector<int32_t> table_;     // places in the list
+    mutable size_t gone_ = 0;
+};
 
 class CoreCollections {
 public:
@@ -29,6 +94,9 @@ public:
     void setFunctionApply(FunctionFn fn) { functionApply_ = std::move(fn); }
     void setClassType(ClassTypeFn fn) { classType_ = std::move(fn); }
     void setEquals(EqualsFn fn) { equals_ = std::move(fn); }
+    // The hash of an object by its own hashCode(); nothing if it says what equals it but has no hash.
+    using HashFn = std::function<std::optional<uint32_t>(uint32_t object)>;
+    void setHash(HashFn fn) { hash_ = std::move(fn); }
     void setNatural(CompareFn fn) { natural_ = std::move(fn); }
     void setCall(CallFn fn) { call_ = std::move(fn); }
     void setElements(ElementsFn fn) { foreign_ = std::move(fn); }
@@ -43,7 +111,8 @@ public:
 
 private:
     bool equal(Heap& heap, uint32_t lhs, uint32_t rhs) const;
-    using Entries = std::vector<std::pair<uint32_t, uint32_t>>;
+    uint32_t hashOf(Heap& heap, uint32_t key) const;   // the same for all that are equal
+    using Entries = Hashed<std::pair<uint32_t, uint32_t>>;
     struct IteratorState {
         std::vector<uint32_t> snapshot;
         size_t pos = 0;
@@ -96,7 +165,7 @@ private:
     std::recursive_mutex mutex_;
     std::map<uint32_t, Entries> maps_;
     std::map<uint32_t, std::vector<uint32_t>> lists_;
-    std::map<uint32_t, std::vector<uint32_t>> sets_;
+    std::map<uint32_t, Hashed<uint32_t>> sets_;
     std::map<uint32_t, IteratorState> iterators_;
     std::map<uint32_t, EntryState> entries_;
     std::map<uint32_t, uint32_t> sorted_;        // a TreeMap, TreeSet or PriorityQueue -> its comparator, or 0
@@ -112,6 +181,7 @@ private:
     FunctionFn functionApply_;
     ClassTypeFn classType_;
     EqualsFn equals_;
+    HashFn hash_;
 };
 
 } // namespace Hydrogen::Runtime::Android::Dex

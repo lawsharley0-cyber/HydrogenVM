@@ -295,15 +295,21 @@ uint32_t e_createContext(Ctx& x, uint32_t, uint32_t config, uint32_t share, Gues
     auto& e = E(x);
     std::lock_guard<std::recursive_mutex> lk(e.mu);
     if (!configById(config)) return fail(EGL_BAD_CONFIG);
-    int version = 1;
+    auto& lib = x.proc.service<Library>();
+    // Some NativeActivity engines omit CLIENT_VERSION but import shaders
+    // directly from GLES2. Honour any explicit request, including ES1.
+    int version = lib.needs("libGLESv2.so") && !lib.needs("libGLESv1_CM.so") &&
+                  lib.find("ANativeActivity_onCreate") ? 2 : 1;
     if (attribs)
         for (uint32_t a = attribs; x.mem.read<uint32_t>(a) != EGL_NONE; a += 8)
             if (x.mem.read<uint32_t>(a) == 0x3098 /*CONTEXT_CLIENT_VERSION*/) version = int(x.mem.read<uint32_t>(a + 4));
     // ES 3 is offered only when HostGL is active and the guest explicitly links/dlopens libGLESv3.so.
     // Otherwise refuse with EGL_BAD_MATCH so engines without explicit ES 3 (Unity 2017) fall back to ES 2.
-    auto& lib = x.proc.service<Library>();
     const bool allowEs3 = HostGL::enabled(x.proc) && (lib.gles3Loaded || lib.needs("libGLESv3.so"));
-    if (version >= 3 && !allowEs3) return fail(EGL_BAD_MATCH);
+    if (version >= 3 && !allowEs3) {
+        if (e.contexts.empty()) x.proc.log(LogLevel::Info, "EGL: ES 3 request refused, waiting for ES 2 fallback");
+        return fail(EGL_BAD_MATCH);
+    }
     uint32_t shareGroup = 0;
     if (share) {
         auto it = e.contexts.find(share);
@@ -315,6 +321,7 @@ uint32_t e_createContext(Ctx& x, uint32_t, uint32_t config, uint32_t share, Gues
     c.version = version;
     createContext(x.proc, c.g, version >= 3 ? 3 : (version == 2 ? 2 : 1), shareGroup);
     const uint32_t h = c.g.context;
+    if (e.contexts.empty()) x.proc.logf(LogLevel::Info, "EGL: created ES %d context", version);
     e.contexts[h] = c;
     return ok(h);
 }
@@ -332,6 +339,10 @@ uint32_t e_makeCurrent(Ctx& x, uint32_t, uint32_t draw, uint32_t read, uint32_t 
     auto& e = E(x);
     std::lock_guard<std::recursive_mutex> lk(e.mu);
     if (!ctx) {
+        if (draw || read) {
+            x.proc.log(LogLevel::Warning, "EGL: cannot bind a window with no context");
+            return fail(EGL_BAD_MATCH);
+        }
         HostGL::contextMakeCurrent(x.proc, 0);
         setCurrentSurface(nullptr);
         tCur.ctx = tCur.draw = tCur.read = 0;

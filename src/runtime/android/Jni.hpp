@@ -129,7 +129,7 @@ void drainGlSurfaceViewEvents(Jni& j, Ctx& x);
 // Generated Java placeholders (Placeholders.cpp); registered last, never over a real method.
 void registerJniPlaceholders(Jni& j);
 // A method call on a JNIBridge interface proxy: forwarded to the library's JNIBridge.invoke.
-JValue invokeProxy(Jni& j, Ctx& x, jobject self, const std::string& name, const std::string& sig,
+JValue invokeProxy(Jni& j, Ctx& x, jobject self, const std::string& declaring, const std::string& name, const std::string& sig,
                    const std::vector<JValue>& args);
 // An android.view.MotionEvent of one pointer, for engines that take Java input events (Java.cpp).
 // The caller removes it after use.

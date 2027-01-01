@@ -1550,7 +1550,14 @@ std::string Process::mapPath(const std::string& guestPath) const {
     if (cfg_.phoneMode && (matchesPathPrefix(norm, "/proc") || matchesPathPrefix(norm, "/sys")))
         return homePath_ + "/.hvm-phone-absent" + norm;
     // Guest paths, most specific first (the bundle sits inside the home).
-    if (matchesPathPrefix(norm, guestBundlePath_)) return phoneCaseFold(bundlePath() + norm.substr(guestBundlePath_.size()));
+    if (matchesPathPrefix(norm, guestBundlePath_)) {
+        auto suffix = norm.substr(guestBundlePath_.size());
+        // Unity probes extracted resources as children of the APK. Keep the
+        // archive itself available for the ZIP reader and limit the alias to assets.
+        if (isAndroid() && matchesPathPrefix(suffix, "/base.apk/assets"))
+            suffix.erase(0, sizeof("/base.apk") - 1);
+        return phoneCaseFold(bundlePath() + suffix);
+    }
     if (matchesPathPrefix(norm, guestHomePath_)) return phoneCaseFold(homePath_ + norm.substr(guestHomePath_.size()));
     const std::string hostTmp = homePath_ + "/tmp";
     if (matchesPathPrefix(norm, "/tmp")) return hostTmp + norm.substr(4);
