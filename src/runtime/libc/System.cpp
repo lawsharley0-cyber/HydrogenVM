@@ -724,6 +724,20 @@ int32_t f_fcntl(Ctx& x, int32_t fd, int32_t cmd, VarArgs va) {
             int r = ::fcntl(fd, F_GETFL);
             return r < 0 ? failD<int32_t>(x) : (r & O_ACCMODE) | (r & O_NONBLOCK ? 4 : 0) | (r & O_APPEND ? 8 : 0);
         }
+        case 50: {   // F_GETPATH: where the open file is
+#ifdef __APPLE__
+            char where[PATH_MAX];
+            if (::fcntl(fd, F_GETPATH, where) < 0) return failD<int32_t>(x);
+            const std::string path = x.proc.guestPath(where);
+#else
+            std::error_code ec;
+            const std::string path = x.proc.guestPath(std::filesystem::read_symlink("/proc/self/fd/" + std::to_string(fd), ec).string());
+            if (ec) { setErrno(x, 9); return -1; }
+#endif
+            if (path.size() >= 1024) { setErrno(x, 63); return -1; }
+            std::memcpy(x.mem.host(arg), path.c_str(), path.size() + 1);
+            return 0;
+        }
         case 4: {
             if (arg & ~15u) { setErrno(x, 22); return -1; }
             int flags = ::fcntl(fd, F_GETFL);

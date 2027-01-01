@@ -156,7 +156,9 @@ public:
             if (!in.read(reinterpret_cast<char*>(bytes.data()), count)) throw FormatError("cannot read imported DEX");
             return bytes;
         });
-        path->setPlatform(bootLibrary());
+        path->setPlatform(bootLibrary(), [this](std::u16string_view type) {
+            return type.starts_with(u"Landroid/") && !type.starts_with(u"Landroid/support/") && knownOutsideDex(type);
+        });
         machine = std::make_unique<Machine>(std::move(path),
             [&p](std::function<void()> work) { return guestScheduler(p)(std::move(work)); },
             Machine::Host{
@@ -176,6 +178,13 @@ public:
                 [&p] { return runWaitPump(p); },
             });
         offerNumbers();
+        machine->heap().setHostParents([this](std::u16string_view type) -> std::u16string {
+            const std::string cls = className(type);
+            std::lock_guard lock(jni(process).mu);
+            const auto& above = jni(process).superclasses;
+            const auto at = above.find(cls);
+            return at == above.end() || at->second == "java/lang/Object" ? std::u16string() : descriptor(at->second);
+        });
         machine->heap().setInterrupts([&p] { return javaInterruptFlag(p); });
         lang.setTextOf([this](uint32_t reference) { return textOf(reference); });
         lang.setHashOf([this](uint32_t reference) {
@@ -828,6 +837,8 @@ public:
             }
             if (!target && !stat && owner != u"Ljava/lang/Object;")   // hashCode, equals, toString: every class has them
                 if (auto value = lang.invoke(machine->heap(), u"Ljava/lang/Object;", name, signature, false, args)) return value;
+            if (!target && !stat && owner != u"Ljava/lang/Throwable;" && machine->isAssignable(owner, u"Ljava/lang/Throwable;"))   // getMessage of any
+                if (auto value = lang.invoke(machine->heap(), u"Ljava/lang/Throwable;", name, signature, false, args)) return value;
             if (!target) {
                 process.reportMissing("DEX " + cls + "." + method + sig);
                 return std::nullopt;
@@ -1193,6 +1204,18 @@ jobject makeMapFromJni(Process& process, Jni& j, const std::vector<std::pair<job
     for (const auto& [k, v] : entries)
         bridge.call(id, u"put", u"(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", {bridge.importReference(j, k), bridge.importReference(j, v)});
     return bridge.exportReference(j, id);
+}
+
+void registerFormat(Jni& j) {
+    for (const char* sig : {"(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"})
+        j.method("java/lang/String", "format", sig, [sig](Jni& j, Ctx& x, jobject, const auto& a) {
+            auto& bridge = x.proc.service<Bridge>();
+            if (!bridge.machine) return a[a.size() - 2];   // a game without Java code
+            std::vector<Value> args;
+            for (const auto one : a) args.push_back({ValueKind::Reference, bridge.importReference(j, jobject(one))});
+            const auto made = bridge.lang.invoke(bridge.machine->heap(), u"Ljava/lang/String;", u"format", fromUtf8(sig), true, args);
+            return made ? JValue(bridge.exportReference(j, uint32_t(made->bits))) : JValue(0);
+        });
 }
 
 } // namespace Hydrogen::Runtime::Android::Dex

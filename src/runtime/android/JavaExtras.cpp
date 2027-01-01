@@ -3,6 +3,7 @@
 // last (Java.cpp), so what stands here is what a game gets.
 #include "runtime/android/Jni.hpp"
 #include "runtime/android/JavaExtras.hpp"
+#include "runtime/android/JavaResources.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/android/dex/Machine.hpp"
@@ -933,54 +934,6 @@ void registerText(Jni& j) {
                 return JValue(0);
             });
 
-    // Texts of the game by language: <name>_<language>.properties beside its classes. A game that has none is told so.
-    const std::string bundle = "java/util/ResourceBundle";
-    j.superclasses[bundle] = "java/lang/Object";
-    j.superclasses["java/util/PropertyResourceBundle"] = bundle;
-    const auto load = [](Jni& j, Ctx& x, std::string base) {
-        std::replace(base.begin(), base.end(), '.', '/');
-        const std::string language = str(j, call(j, x, jobject(j.invoke(x, j.methodId("java/util/Locale", "getDefault", "()Ljava/util/Locale;", true), j.classFor("java/util/Locale"), {})),
-                                                 "java/util/Locale", "getLanguage", "()Ljava/lang/String;"));
-        std::map<std::string, std::string> found;
-        for (const std::string& end : {std::string(".properties"), "_" + language + ".properties"}) {
-            std::ifstream in(x.proc.fenced(x.proc.bundlePath() + "/classpath/" + base + end));
-            for (std::string line; std::getline(in, line);) {
-                const size_t start = line.find_first_not_of(" \t\r");
-                if (start == std::string::npos || line[start] == '#' || line[start] == '!') continue;
-                const size_t cut = line.find_first_of("=:", start);
-                if (cut == std::string::npos) continue;
-                const auto trim = [](std::string s) {
-                    while (!s.empty() && std::strchr(" \t\r", s.back())) s.pop_back();
-                    return s.substr(std::min(s.find_first_not_of(" \t"), s.size()));
-                };
-                found[trim(line.substr(start, cut - start))] = trim(line.substr(cut + 1));
-            }
-        }
-        if (found.empty()) raise(u"Ljava/util/MissingResourceException;");
-        const jobject h = j.newObject("java/util/PropertyResourceBundle");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(h)) o->host = std::move(found);
-        return JValue(h);
-    };
-    for (const char* sig : {"(Ljava/lang/String;)Ljava/util/ResourceBundle;", "(Ljava/lang/String;Ljava/util/Locale;)Ljava/util/ResourceBundle;",
-                            "(Ljava/lang/String;Ljava/util/Locale;Ljava/lang/ClassLoader;)Ljava/util/ResourceBundle;"})
-        j.method(bundle, "getBundle", sig, [load](Jni& j, Ctx& x, jobject, const auto& a) { return load(j, x, str(j, a[0])); });
-    const auto lookup = [](Jni& j, jobject self, const std::string& key) -> std::optional<std::string> {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        const auto* all = o ? std::any_cast<std::map<std::string, std::string>>(&o->host) : nullptr;
-        if (!all) return std::nullopt;
-        const auto it = all->find(key);
-        return it == all->end() ? std::nullopt : std::optional(it->second);
-    };
-    j.method(bundle, "containsKey", "(Ljava/lang/String;)Z", [lookup](Jni& j, Ctx&, jobject self, const auto& a) { return JValue(lookup(j, self, str(j, a[0])).has_value()); });
-    for (const char* sig : {"getString(Ljava/lang/String;)Ljava/lang/String;", "getObject(Ljava/lang/String;)Ljava/lang/Object;"})
-        j.method(bundle, std::string(sig, 9), sig + 9, [lookup](Jni& j, Ctx&, jobject self, const auto& a) {
-            const auto s = lookup(j, self, str(j, a[0]));
-            if (!s) raise(u"Ljava/util/MissingResourceException;");
-            return JValue(j.newString(*s));
-        });
-
     // Characters beyond the first 65536 are two chars in Java (code points).
     const std::string ch = "java/lang/Character";
     const auto of = [&](const char* name, const char* sig, auto fn) { j.method(ch, name, sig, [fn](Jni&, Ctx&, jobject, const auto& a) { return JValue(uint32_t(fn(a))); }); };
@@ -1084,7 +1037,10 @@ void registerJavaExtras(Jni& j) {
     registerJavaExtrasMore(j);
     registerJavaThreads(j);
     registerJavaGenerics(j);
+    registerJavaResources(j);
+    registerJavaViews(j);
     Dex::registerReflection(j);
+    Dex::registerFormat(j);
 }
 
 bool onMainJavaThread(Process& process) {

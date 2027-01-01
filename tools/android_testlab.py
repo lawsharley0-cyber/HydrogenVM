@@ -280,6 +280,11 @@ def main() -> int:
         props["HydrogenVMAndroidLauncherActivity"] = "test.Boot"
         (boot_app / "Info.plist").write_bytes(plistlib.dumps(props))
         shutil.copyfile(java / "boot.dex", boot_app / "classes.dex")
+        screens_app = build_bundle(work, java / "DexScreens.c", "libgdx.so", "DexScreens.app", "libGDX")
+        props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Screens"
+        (screens_app / "Info.plist").write_bytes(plistlib.dumps(props))
+        with zipfile.ZipFile(java / "screens.zip") as made:
+            made.extractall(screens_app)
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
         slow_app = build_bundle(work, SLOW_SRC, "libunity.so", "SlowPauseTest.app", "Unity")
         xash_app = build_bundle(work, java / "XashActivityDriver.c", "libxash.so", "XashActivity.app", "Xash3D")
@@ -321,6 +326,11 @@ def main() -> int:
             boot_home.mkdir()
             runs.append(run_once(args.hvm, boot_app, boot_home, phone, args.timeout,
                                  extra_args=["--run-for", "5", "--graceful"], mode_suffix=" (Android's own classes)"))
+            runs[-1]["group"] = "java"
+            screens_home = work / ("screens-home-phone" if phone else "screens-home")
+            screens_home.mkdir()
+            runs.append(run_once(args.hvm, screens_app, screens_home, phone, args.timeout,
+                                 extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (a game's own screens)"))
             runs[-1]["group"] = "java"
             xash_home = work / ("xash-home-phone" if phone else "xash-home")
             xash_home.mkdir()

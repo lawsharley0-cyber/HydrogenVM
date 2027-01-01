@@ -54,6 +54,8 @@ public:
     virtual bool holds(uint32_t reference) const = 0;   // whether this thread is in its monitor
     // Gives the flag that Thread.interrupt() sets for the thread that asks: wait() ends with an exception then.
     virtual void setInterrupts(std::function<std::shared_ptr<std::atomic<bool>>()> flag) = 0;
+    // The class above one that the host has, or "" (for those that the table in assignable() doesn't know).
+    virtual void setHostParents(std::function<std::u16string(std::u16string_view)> above) = 0;
     virtual bool assignable(std::u16string_view from, std::u16string_view to) const = 0;
 };
 
@@ -85,6 +87,7 @@ public:
     void wait(uint32_t reference, int64_t millis, int32_t nanos) override;
     bool holds(uint32_t reference) const override;
     void setInterrupts(std::function<std::shared_ptr<std::atomic<bool>>()> flag) override { interrupts_ = std::move(flag); }
+    void setHostParents(std::function<std::u16string(std::u16string_view)> above) override { hostParents_ = std::move(above); }
     void notify(uint32_t reference, bool all) override;
     bool assignable(std::u16string_view from, std::u16string_view to) const override;
     // What the machine keeps with a type: its class there, or a mark that there's none.
@@ -121,6 +124,7 @@ private:
     std::function<void()> checkMonitorStop_;
     std::function<bool()> waitPump_;
     std::function<std::shared_ptr<std::atomic<bool>>()> interrupts_;
+    std::function<std::u16string(std::u16string_view)> hostParents_;
 };
 
 } // namespace Hydrogen::Runtime::Android::Dex
