@@ -52,6 +52,7 @@ public class Generate {
             write(out, "T" + n, "final class T" + n + " extends " + name + " {\n    private final int n;\n    T" + n + "(int n) { " + (plain ? "" : "super(\"\"); ") + "this.n = n; }\n"
                     + "    static final String[] NAMES = {" + texts + "};\n    @Override protected void runTest() throws Throwable {\n        switch (n) {\n" + cases + "        }\n    }\n}\n");
             write(out, "A" + n, "public class A" + n + " extends android.app.Activity {\n    @Override public void onCreate(android.os.Bundle state) {\n"
+                    + "        System.setProperty(\"user.dir\", System.getProperty(\"java.io.tmpdir\"));   // no app may write to /, where it starts\n"
                     + "        for (int i = 0; i < T" + n + ".NAMES.length; i++) Run.one(T" + n + ".NAMES[i], new T" + n + "(i));\n        Run.say(\"done\");\n    }\n}\n");
             list.add(name + " " + tests.size());
         }

@@ -2,6 +2,7 @@
 #include "loader/Apk.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/android/Jni.hpp"
+#include "runtime/android/JavaExtras.hpp"
 #include "runtime/android/JavaViews.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
@@ -11,6 +12,7 @@
 #include "runtime/Heap.hpp"
 #include "runtime/Rest.hpp"
 #include <algorithm>
+#include <sys/stat.h>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -400,17 +402,6 @@ void registerNioBuffers(Jni& j) {
     j.method("java/nio/ByteOrder", "nativeOrder", "()Ljava/nio/ByteOrder;",
              [le](Jni&, Ctx&, jobject, const auto&) { return JValue(le); });
     j.method("java/nio/ByteOrder", "toString", "()Ljava/lang/String;",
-             [](Jni& j, Ctx&, jobject self, const auto&) { return JValue(j.newString(j.string(self))); });
-
-    // java.nio.charset.Charset
-    j.method("java/nio/charset/Charset", "forName", "(Ljava/lang/String;)Ljava/nio/charset/Charset;",
-             [](Jni& j, Ctx&, jobject, const auto& a) {
-                 const jobject cs = j.newObject("java/nio/charset/Charset");
-                 std::lock_guard<std::recursive_mutex> lk(j.mu);
-                 if (JObject* o = j.get(cs)) o->str = str(j, a[0]);
-                 return JValue(cs);
-             });
-    j.method("java/nio/charset/Charset", "name", "()Ljava/lang/String;",
              [](Jni& j, Ctx&, jobject self, const auto&) { return JValue(j.newString(j.string(self))); });
 
     // java.nio.Buffer common methods (inherited by ByteBuffer/FloatBuffer/IntBuffer/ShortBuffer).
@@ -1656,20 +1647,7 @@ void registerJavaUi(Jni& j) {
     });
 
     // java.io streams, readers, writers, and extra File methods
-    j.superclasses["java/io/BufferedInputStream"] = "java/io/InputStream";
-    j.superclasses["java/io/ByteArrayInputStream"] = "java/io/InputStream";
-    j.superclasses["java/io/DataInputStream"] = "java/io/InputStream";
-    j.superclasses["java/io/BufferedOutputStream"] = "java/io/OutputStream";
-    j.superclasses["java/io/ByteArrayOutputStream"] = "java/io/OutputStream";
-    j.superclasses["java/io/DataOutputStream"] = "java/io/OutputStream";
     j.superclasses["java/io/FileOutputStream"] = "java/io/OutputStream";
-    j.superclasses["java/io/InputStreamReader"] = "java/io/Reader";
-    j.superclasses["java/io/BufferedReader"] = "java/io/Reader";
-    j.superclasses["java/io/StringReader"] = "java/io/Reader";
-    j.superclasses["java/io/OutputStreamWriter"] = "java/io/Writer";
-    j.superclasses["java/io/BufferedWriter"] = "java/io/Writer";
-    j.superclasses["java/io/StringWriter"] = "java/io/Writer";
-    j.superclasses["java/io/PrintWriter"] = "java/io/Writer";
 
     j.method("java/io/InputStream", "read", "([B)I", [](Jni& j, Ctx& x, jobject self, const auto& a) {
         uint32_t len = 0;
@@ -1681,26 +1659,27 @@ void registerJavaUi(Jni& j) {
         return j.invoke(x, mid, self, {a[0], 0, len});
     });
 
-    struct MemIn { std::vector<uint8_t> bytes; size_t pos = 0; };
+    j.superclasses[kBytesStream] = "java/io/InputStream";
+    struct MemIn { std::vector<uint8_t> bytes; size_t pos = 0, mark = 0; };
     auto memInOf = [](Jni& j, jobject self) -> std::shared_ptr<MemIn> {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* o = j.get(self))
             if (auto* p = std::any_cast<std::shared_ptr<MemIn>>(&o->host)) return *p;
         return nullptr;
     };
-    j.method("java/io/ByteArrayInputStream", "<init>", "([B)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
+    j.method(kBytesStream, "<init>", "([B)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
         auto m = std::make_shared<MemIn>();
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* arr = j.get(jobject(a[0]))) m->bytes = arr->data;
         if (JObject* o = j.get(self)) o->host = m;
         return JValue(0);
     });
-    j.method("java/io/ByteArrayInputStream", "read", "()I", [memInOf](Jni& j, Ctx&, jobject self, const auto&) {
+    j.method(kBytesStream, "read", "()I", [memInOf](Jni& j, Ctx&, jobject self, const auto&) {
         auto m = memInOf(j, self);
         if (!m || m->pos >= m->bytes.size()) return JValue(uint32_t(-1));
         return JValue(uint32_t(m->bytes[m->pos++]));
     });
-    j.method("java/io/ByteArrayInputStream", "read", "([BII)I", [memInOf](Jni& j, Ctx&, jobject self, const auto& a) {
+    j.method(kBytesStream, "read", "([BII)I", [memInOf](Jni& j, Ctx&, jobject self, const auto& a) {
         auto m = memInOf(j, self);
         if (!m || m->pos >= m->bytes.size()) return JValue(uint32_t(-1));
         const uint32_t off = uint32_t(int32_t(a[1])), len = uint32_t(int32_t(a[2]));
@@ -1713,46 +1692,28 @@ void registerJavaUi(Jni& j) {
         }
         return JValue(uint32_t(-1));
     });
-    j.method("java/io/ByteArrayInputStream", "available", "()I", [memInOf](Jni& j, Ctx&, jobject self, const auto&) {
+    j.method(kBytesStream, "available", "()I", [memInOf](Jni& j, Ctx&, jobject self, const auto&) {
         auto m = memInOf(j, self);
         return JValue(m && m->pos < m->bytes.size() ? uint32_t(m->bytes.size() - m->pos) : 0);
     });
-    j.method("java/io/ByteArrayInputStream", "close", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method(kBytesStream, "skip", "(J)J", [memInOf](Jni& j, Ctx&, jobject self, const auto& a) {
+        auto m = memInOf(j, self);
+        const auto n = m ? std::clamp<int64_t>(int64_t(a[0]), 0, int64_t(m->bytes.size() - m->pos)) : 0;
+        if (m) m->pos += size_t(n);
+        return JValue(uint64_t(n));
+    });
+    j.method(kBytesStream, "mark", "(I)V", [memInOf](Jni& j, Ctx&, jobject self, const auto&) {
+        if (auto m = memInOf(j, self)) m->mark = m->pos;
+        return JValue(0);
+    });
+    j.method(kBytesStream, "reset", "()V", [memInOf](Jni& j, Ctx&, jobject self, const auto&) {
+        if (auto m = memInOf(j, self)) m->pos = m->mark;
+        return JValue(0);
+    });
+    j.method(kBytesStream, "markSupported", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+    j.method(kBytesStream, "close", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
-    // BufferedInputStream wraps an underlying InputStream.
-    j.method("java/io/BufferedInputStream", "<init>", "(Ljava/io/InputStream;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["hvm.in"] = a[0];
-        return JValue(0);
-    });
-    j.method("java/io/BufferedInputStream", "<init>", "(Ljava/io/InputStream;I)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["hvm.in"] = a[0];
-        return JValue(0);
-    });
-    j.method("java/io/BufferedInputStream", "read", "()I", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        jobject in = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) in = jobject(o->fields["hvm.in"]); }
-        return in ? j.invoke(x, j.methodId("java/io/InputStream", "read", "()I", false), in, {}) : JValue(uint32_t(-1));
-    });
-    j.method("java/io/BufferedInputStream", "read", "([BII)I", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        jobject in = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) in = jobject(o->fields["hvm.in"]); }
-        return in ? j.invoke(x, j.methodId("java/io/InputStream", "read", "([BII)I", false), in, a) : JValue(uint32_t(-1));
-    });
-    j.method("java/io/BufferedInputStream", "available", "()I", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        jobject in = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) in = jobject(o->fields["hvm.in"]); }
-        return in ? j.invoke(x, j.methodId("java/io/InputStream", "available", "()I", false), in, {}) : JValue(0);
-    });
-    j.method("java/io/BufferedInputStream", "close", "()V", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        jobject in = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) in = jobject(o->fields["hvm.in"]); }
-        if (in) j.invoke(x, j.methodId("java/io/InputStream", "close", "()V", false), in, {});
-        return JValue(0);
-    });
-
-    // java.io.OutputStream base methods & BufferedOutputStream
+    // What OutputStream itself does, for streams of the engine's own.
     j.method("java/io/OutputStream", "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/io/OutputStream", "write", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/io/OutputStream", "write", "([B)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
@@ -1776,137 +1737,6 @@ void registerJavaUi(Jni& j) {
     j.method("java/io/OutputStream", "flush", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/io/OutputStream", "close", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
-    j.method("java/io/BufferedOutputStream", "<init>", "(Ljava/io/OutputStream;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["hvm.out"] = a[0];
-        return JValue(0);
-    });
-    j.method("java/io/BufferedOutputStream", "<init>", "(Ljava/io/OutputStream;I)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["hvm.out"] = a[0];
-        return JValue(0);
-    });
-    j.method("java/io/BufferedOutputStream", "write", "(I)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        jobject out = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) out = jobject(o->fields["hvm.out"]); }
-        if (out) j.invoke(x, j.methodId("java/io/OutputStream", "write", "(I)V", false), out, {uint32_t(a[0])});
-        return JValue(0);
-    });
-    j.method("java/io/BufferedOutputStream", "write", "([B)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        jobject out = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) out = jobject(o->fields["hvm.out"]); }
-        if (out) j.invoke(x, j.methodId("java/io/OutputStream", "write", "([B)V", false), out, {uint32_t(a[0])});
-        return JValue(0);
-    });
-    j.method("java/io/BufferedOutputStream", "write", "([BII)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        jobject out = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) out = jobject(o->fields["hvm.out"]); }
-        if (out) j.invoke(x, j.methodId("java/io/OutputStream", "write", "([BII)V", false), out, {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2])});
-        return JValue(0);
-    });
-    j.method("java/io/BufferedOutputStream", "flush", "()V", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        jobject out = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) out = jobject(o->fields["hvm.out"]); }
-        if (out) j.invoke(x, j.methodId("java/io/OutputStream", "flush", "()V", false), out, {});
-        return JValue(0);
-    });
-    j.method("java/io/BufferedOutputStream", "close", "()V", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        jobject out = 0;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(self)) out = jobject(o->fields["hvm.out"]); }
-        if (out) j.invoke(x, j.methodId("java/io/OutputStream", "close", "()V", false), out, {});
-        return JValue(0);
-    });
-
-    // ByteArrayOutputStream (maintains protected fields `buf` and `count` per Java SE spec
-    // so subclasses such as libGDX's OptimizedByteArrayOutputStream can read them directly)
-    auto baosInit = [](Jni& j, jobject self, int32_t cap) {
-        const uint32_t size = cap > 0 ? uint32_t(cap) : 32u;
-        const jobject buf = j.newArray('B', size);
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) {
-            o->fields["buf"] = buf;
-            o->fields["count"] = 0;
-        }
-    };
-    auto baosAppend = [](Jni& j, jobject self, const uint8_t* src, size_t len) {
-        if (!len) return;
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        if (!o) return;
-        jobject buf = jobject(o->fields["buf"]);
-        size_t count = size_t(uint32_t(o->fields["count"]));
-        JObject* arr = j.get(buf);
-        if (!arr || count + len > arr->data.size()) {
-            const size_t curCap = arr ? arr->data.size() : 0;
-            size_t newCap = std::max<size_t>(curCap ? curCap * 2 : 32, count + len);
-            const jobject next = j.newArray('B', uint32_t(newCap));
-            JObject* nextArr = j.get(next);
-            if (arr && nextArr && count > 0)
-                std::memcpy(nextArr->data.data(), arr->data.data(), std::min(count, arr->data.size()));
-            o->fields["buf"] = next;
-            arr = nextArr;
-        }
-        if (arr && count + len <= arr->data.size()) {
-            std::memcpy(arr->data.data() + count, src, len);
-            o->fields["count"] = uint64_t(count + len);
-        }
-    };
-    j.method("java/io/ByteArrayOutputStream", "<init>", "()V", [baosInit](Jni& j, Ctx&, jobject self, const auto&) {
-        baosInit(j, self, 32);
-        return JValue(0);
-    });
-    j.method("java/io/ByteArrayOutputStream", "<init>", "(I)V", [baosInit](Jni& j, Ctx&, jobject self, const auto& a) {
-        baosInit(j, self, int32_t(a[0]));
-        return JValue(0);
-    });
-    j.method("java/io/ByteArrayOutputStream", "write", "(I)V", [baosAppend](Jni& j, Ctx&, jobject self, const auto& a) {
-        const uint8_t b = uint8_t(a[0]);
-        baosAppend(j, self, &b, 1);
-        return JValue(0);
-    });
-    j.method("java/io/ByteArrayOutputStream", "write", "([B)V", [baosAppend](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::vector<uint8_t> tmp;
-        { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* arr = j.get(jobject(a[0]))) tmp = arr->data; }
-        baosAppend(j, self, tmp.data(), tmp.size());
-        return JValue(0);
-    });
-    j.method("java/io/ByteArrayOutputStream", "write", "([BII)V", [baosAppend](Jni& j, Ctx&, jobject self, const auto& a) {
-        const int32_t off = int32_t(a[1]), len = int32_t(a[2]);
-        std::vector<uint8_t> tmp;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* arr = j.get(jobject(a[0])); arr && off >= 0 && len > 0 && size_t(off) + size_t(len) <= arr->data.size())
-                tmp.assign(arr->data.begin() + off, arr->data.begin() + off + len);
-        }
-        baosAppend(j, self, tmp.data(), tmp.size());
-        return JValue(0);
-    });
-    j.method("java/io/ByteArrayOutputStream", "reset", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->fields["count"] = 0;
-        return JValue(0);
-    });
-    j.method("java/io/ByteArrayOutputStream", "size", "()I", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? uint32_t(o->fields["count"]) : 0u);
-    });
-    j.method("java/io/ByteArrayOutputStream", "toByteArray", "()[B", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::vector<uint8_t> out;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) {
-                const size_t n = size_t(uint32_t(o->fields["count"]));
-                if (JObject* buf = j.get(jobject(o->fields["buf"])); buf && n > 0)
-                    out.assign(buf->data.begin(), buf->data.begin() + std::min(n, buf->data.size()));
-            }
-        }
-        const jobject arr = j.newArray('B', uint32_t(out.size()));
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (!out.empty()) if (JObject* o = j.get(arr)) std::memcpy(o->data.data(), out.data(), out.size());
-        return JValue(arr);
-    });
-    j.method("java/io/ByteArrayOutputStream", "close", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
     // java.io.File extra methods
     const std::string kFile = "java/io/File";
@@ -2017,126 +1847,147 @@ void registerJavaUi(Jni& j) {
         return JValue(arr);
     });
 
-    // java.io.FileInputStream / FileOutputStream
+    // java.io.FileInputStream / FileOutputStream. A game's Java code gets the exceptions of Java; engine drivers look at the result.
     struct FileStream { std::FILE* f = nullptr; ~FileStream() { if (f) std::fclose(f); } };
+    const auto javaError = [](Jni& j, const char16_t* type, const char16_t* what = u"") {
+        if (j.interpretsDex.load(std::memory_order_relaxed)) throw Dex::JavaException{type, 0, what};
+    };
     auto fileStreamOf = [](Jni& j, jobject self) -> std::shared_ptr<FileStream> {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* o = j.get(self))
             if (auto* p = std::any_cast<std::shared_ptr<FileStream>>(&o->host)) return *p;
         return nullptr;
     };
-    j.method("java/io/FileInputStream", "<init>", "(Ljava/io/FileDescriptor;)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        int fd = -1;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* fdo = j.get(jobject(a[0]))) fd = int(fdo->fields["descriptor"]);
-        }
-        auto fsObj = std::make_shared<FileStream>();
-        if (fd >= 0) {
-            const int duped = ::dup(fd);
-            if (duped >= 0) fsObj->f = ::fdopen(duped, "rb");
-        }
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = fsObj;
-        return JValue(0);
-    });
-    j.method("java/io/FileInputStream", "getChannel", "()Ljava/nio/channels/FileChannel;", [fileStreamOf](Jni& j, Ctx&, jobject self, const auto&) {
-        auto fsObj = fileStreamOf(j, self);
-        const jobject ch = j.newObject("java/nio/channels/FileChannel");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(ch)) o->host = fsObj;
-        return JValue(ch);
-    });
-    j.method("java/nio/channels/FileChannel", "size", "()J", [fileStreamOf](Jni& j, Ctx&, jobject self, const auto&) {
-        auto fsObj = fileStreamOf(j, self);
-        if (!fsObj || !fsObj->f) return JValue(0);
-        const long cur = std::ftell(fsObj->f);
-        std::fseek(fsObj->f, 0, SEEK_END);
-        const long end = std::ftell(fsObj->f);
-        std::fseek(fsObj->f, cur, SEEK_SET);
-        return JValue(end > 0 ? uint64_t(end) : 0ULL);
-    });
-    j.method("java/nio/channels/FileChannel", "map",
-             "(Ljava/nio/channels/FileChannel$MapMode;JJ)Ljava/nio/MappedByteBuffer;",
-             [fileStreamOf](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto fsObj = fileStreamOf(j, self);
-        const int64_t pos = int64_t(a[1]);
-        const int64_t sz = int64_t(a[2]);
-        const uint32_t cap = (sz > 0 && sz <= (64 << 20)) ? uint32_t(sz) : 0u;
-        const jobject bb = jobject(j.invoke(x, j.methodId("java/nio/ByteBuffer", "allocateDirect", "(I)Ljava/nio/ByteBuffer;", true), 0, {cap}));
-        uint32_t addr = 0;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(bb)) {
-                o->cls = "java/nio/MappedByteBuffer";
-                addr = uint32_t(o->fields["hvm.address"]);
-            }
-        }
-        if (fsObj && fsObj->f && cap > 0 && addr) {
-            const long cur = std::ftell(fsObj->f);
-            std::fseek(fsObj->f, long(pos >= 0 ? pos : 0), SEEK_SET);
-            (void)std::fread(x.mem.host(addr), 1, cap, fsObj->f);
-            std::fseek(fsObj->f, cur, SEEK_SET);
-        }
-        return JValue(bb);
-    });
-    j.method("java/nio/channels/FileChannel", "close", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/io/FileInputStream", "read", "()I", [fileStreamOf](Jni& j, Ctx&, jobject self, const auto&) {
+    const auto openStream = [fileStreamOf, javaError](Jni& j, jobject self) {
         auto s = fileStreamOf(j, self);
-        const int c = s && s->f ? std::fgetc(s->f) : EOF;
+        if (s && s->f) return s;
+        javaError(j, u"Ljava/io/IOException;", u"write or read failed: EBADF (Bad file number)");
+        return std::shared_ptr<FileStream>{};
+    };
+    const auto keepStream = [](Jni& j, jobject self, std::FILE* file) {
+        auto made = std::make_shared<FileStream>();
+        made->f = file;
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* o = j.get(self)) o->host = made;
+        return JValue(0);
+    };
+    // A part of an array, with j.mu held.
+    const auto part = [javaError](Jni& j, JValue array, JValue at, JValue count) -> uint8_t* {
+        JObject* arr = j.get(jobject(array));
+        if (!arr) { javaError(j, u"Ljava/lang/NullPointerException;"); return nullptr; }
+        const auto off = int32_t(at), len = int32_t(count);
+        if (off < 0 || len < 0 || size_t(off) + size_t(len) > arr->data.size()) {
+            javaError(j, u"Ljava/lang/ArrayIndexOutOfBoundsException;");
+            return nullptr;
+        }
+        return arr->data.data() + off;
+    };
+    for (const bool reads : {true, false}) {
+        const std::string stream = reads ? "java/io/FileInputStream" : "java/io/FileOutputStream";
+        j.method(stream, "<init>", "(Ljava/io/FileDescriptor;)V", [reads, keepStream, javaError](Jni& j, Ctx&, jobject self, const auto& a) {
+            int fd = -1;
+            {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                JObject* from = j.get(jobject(a[0]));
+                if (!from) javaError(j, u"Ljava/lang/NullPointerException;", u"fd == null");
+                else fd = int(from->fields["descriptor"]);
+            }
+            const int own = fd >= 0 ? ::dup(fd) : -1;
+            std::FILE* file = own >= 0 ? ::fdopen(own, reads ? "rb" : "ab") : nullptr;
+            if (file && !reads) std::setvbuf(file, nullptr, _IONBF, 0);
+            return keepStream(j, self, file);
+        });
+        // Its own number for the same open file, so that both are at the same place. What the stream has read ahead goes back.
+        const auto descriptor = [fileStreamOf](Jni& j, jobject self) {
+            const auto s = fileStreamOf(j, self);
+            if (!s || !s->f) return newDescriptor(j, -1);
+            std::fflush(s->f);
+            ::lseek(::fileno(s->f), std::ftell(s->f), SEEK_SET);
+            return newDescriptor(j, ::dup(::fileno(s->f)));
+        };
+        j.method(stream, "getFD", "()Ljava/io/FileDescriptor;", [descriptor](Jni& j, Ctx&, jobject self, const auto&) { return JValue(descriptor(j, self)); });
+        j.method(stream, "getChannel", "()Ljava/nio/channels/FileChannel;", [descriptor, reads](Jni& j, Ctx& x, jobject self, const auto&) {
+            {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                if (JObject* o = j.get(self); o && o->fields["hvm.channel"]) return JValue(o->fields["hvm.channel"]);
+            }
+            const JValue made = j.invoke(x, j.methodId("libcore/io/EngineFile", "channel", "(Ljava/io/FileDescriptor;Z)Ljava/nio/channels/FileChannel;", true), 0, {descriptor(j, self), JValue(reads)});
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(self)) o->fields["hvm.channel"] = made;
+            return made;
+        });
+        j.method(stream, "close", "()V", [fileStreamOf](Jni& j, Ctx& x, jobject self, const auto&) {
+            if (auto s = fileStreamOf(j, self); s && s->f) { std::fclose(s->f); s->f = nullptr; }
+            JValue channel = 0;
+            {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                if (JObject* o = j.get(self)) channel = std::exchange(o->fields["hvm.channel"], 0);
+            }
+            if (channel) j.invoke(x, j.methodId("java/nio/channels/FileChannel", "close", "()V", false), jobject(channel), {});
+            return JValue(0);
+        });
+    }
+    for (const bool byName : {true, false})
+        j.method("java/io/FileInputStream", "<init>", byName ? "(Ljava/lang/String;)V" : "(Ljava/io/File;)V", [&p, fpath, byName, keepStream](Jni& j, Ctx&, jobject self, const auto& a) {
+            return keepStream(j, self, std::fopen(p.hostPath(byName ? str(j, a[0]) : fpath(j, jobject(a[0]))).c_str(), "rb"));
+        });
+    j.method("java/io/FileInputStream", "read", "()I", [openStream](Jni& j, Ctx&, jobject self, const auto&) {
+        auto s = openStream(j, self);
+        const int c = s ? std::fgetc(s->f) : EOF;
         return JValue(uint32_t(c == EOF ? -1 : c));
     });
-    j.method("java/io/FileInputStream", "read", "([BII)I", [fileStreamOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        auto s = fileStreamOf(j, self);
-        if (!s || !s->f) return JValue(uint32_t(-1));
-        const uint32_t off = uint32_t(int32_t(a[1])), len = uint32_t(int32_t(a[2]));
+    j.method("java/io/FileInputStream", "read", "([BII)I", [openStream, part](Jni& j, Ctx&, jobject self, const auto& a) {
+        auto s = openStream(j, self);
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        uint8_t* to = part(j, a[0], a[1], a[2]);
+        if (!s || !to) return JValue(uint32_t(-1));
+        const size_t n = std::fread(to, 1, uint32_t(a[2]), s->f);
+        return JValue(n == 0 && uint32_t(a[2]) ? uint32_t(-1) : uint32_t(n));
+    });
+    j.method("java/io/FileInputStream", "available", "()I", [openStream](Jni& j, Ctx&, jobject self, const auto&) {
+        const auto s = openStream(j, self);
+        struct stat info{};
+        if (!s || ::fstat(::fileno(s->f), &info) != 0 || !S_ISREG(info.st_mode)) return JValue(0);
+        return JValue(uint32_t(std::clamp<int64_t>(int64_t(info.st_size) - int64_t(std::ftell(s->f)), 0, INT32_MAX)));
+    });
+    j.method("java/io/FileInputStream", "skip", "(J)J", [openStream, javaError](Jni& j, Ctx&, jobject self, const auto& a) {
+        const auto s = openStream(j, self);
+        if (!s) return JValue(0);
+        if (int64_t(a[0]) < 0 || std::fseek(s->f, long(int64_t(a[0])), SEEK_CUR) != 0) {
+            javaError(j, u"Ljava/io/IOException;", u"byteCount < 0");
+            return JValue(0);
+        }
+        return JValue(a[0]);
+    });
+    for (const bool adds : {false, true})
+        j.method("java/io/FileOutputStream", "<init>", adds ? "(Ljava/io/File;Z)V" : "(Ljava/io/File;)V", [&p, fpath, adds, keepStream, javaError](Jni& j, Ctx&, jobject self, const auto& a) {
+            const std::string host = p.hostPath(fpath(j, jobject(a[0])));
+            std::error_code ec;
+            fs::create_directories(fs::path(host).parent_path(), ec);
+            std::FILE* file = std::fopen(host.c_str(), adds && (a[1] & 1) ? "ab" : "wb");
+            if (!file) javaError(j, u"Ljava/io/FileNotFoundException;");
+            else std::setvbuf(file, nullptr, _IONBF, 0);   // as in Java: what is written can be read
+            return keepStream(j, self, file);
+        });
+    const auto writeAll = [javaError](Jni& j, const std::shared_ptr<FileStream>& s, const uint8_t* from, size_t count) {
+        if (s && from && count && std::fwrite(from, 1, count, s->f) != count) javaError(j, u"Ljava/io/IOException;", u"write failed");
+        return JValue(0);
+    };
+    j.method("java/io/FileOutputStream", "write", "(I)V", [openStream, writeAll](Jni& j, Ctx&, jobject self, const auto& a) {
+        const auto one = uint8_t(a[0]);
+        return writeAll(j, openStream(j, self), &one, 1);
+    });
+    j.method("java/io/FileOutputStream", "write", "([B)V", [openStream, writeAll, javaError](Jni& j, Ctx&, jobject self, const auto& a) {
+        const auto s = openStream(j, self);
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         JObject* arr = j.get(jobject(a[0]));
-        if (!arr || size_t(off) + len > arr->data.size()) return JValue(uint32_t(-1));
-        const size_t n = std::fread(arr->data.data() + off, 1, len, s->f);
-        return JValue(n == 0 && len ? uint32_t(-1) : uint32_t(n));
+        if (!arr) { javaError(j, u"Ljava/lang/NullPointerException;"); return JValue(0); }
+        return writeAll(j, s, arr->data.data(), arr->data.size());
     });
-    j.method("java/io/FileInputStream", "close", "()V", [fileStreamOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto s = fileStreamOf(j, self); s && s->f) { std::fclose(s->f); s->f = nullptr; }
-        return JValue(0);
-    });
-    j.method("java/io/FileOutputStream", "<init>", "(Ljava/io/File;)V", [&p, fpath](Jni& j, Ctx&, jobject self, const auto& a) {
-        const std::string host = p.hostPath(fpath(j, jobject(a[0])));
-        std::error_code ec;
-        fs::create_directories(fs::path(host).parent_path(), ec);
-        auto fsObj = std::make_shared<FileStream>();
-        fsObj->f = std::fopen(host.c_str(), "wb");
+    j.method("java/io/FileOutputStream", "write", "([BII)V", [openStream, writeAll, part](Jni& j, Ctx&, jobject self, const auto& a) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = fsObj;
-        return JValue(0);
-    });
-    j.method("java/io/FileOutputStream", "<init>", "(Ljava/io/File;Z)V", [&p, fpath](Jni& j, Ctx&, jobject self, const auto& a) {
-        const std::string host = p.hostPath(fpath(j, jobject(a[0])));
-        std::error_code ec;
-        fs::create_directories(fs::path(host).parent_path(), ec);
-        auto fsObj = std::make_shared<FileStream>();
-        fsObj->f = std::fopen(host.c_str(), (a[1] & 1) ? "ab" : "wb");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = fsObj;
-        return JValue(0);
-    });
-    j.method("java/io/FileOutputStream", "write", "([B)V", [fileStreamOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        auto s = fileStreamOf(j, self);
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (s && s->f) if (JObject* arr = j.get(jobject(a[0]))) std::fwrite(arr->data.data(), 1, arr->data.size(), s->f);
-        return JValue(0);
-    });
-    j.method("java/io/FileOutputStream", "write", "([BII)V", [fileStreamOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        auto s = fileStreamOf(j, self);
-        const uint32_t off = uint32_t(int32_t(a[1])), len = uint32_t(int32_t(a[2]));
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (s && s->f) if (JObject* arr = j.get(jobject(a[0])); arr && size_t(off) + len <= arr->data.size())
-            std::fwrite(arr->data.data() + off, 1, len, s->f);
-        return JValue(0);
-    });
-    j.method("java/io/FileOutputStream", "close", "()V", [fileStreamOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto s = fileStreamOf(j, self); s && s->f) { std::fclose(s->f); s->f = nullptr; }
-        return JValue(0);
+        const uint8_t* from = part(j, a[0], a[1], a[2]);
+        return uint32_t(a[2]) ? writeAll(j, openStream(j, self), from, uint32_t(a[2])) : JValue(0);   // nothing may be written when it is closed
     });
 
     // java.util.Objects & java.util.logging.Logger

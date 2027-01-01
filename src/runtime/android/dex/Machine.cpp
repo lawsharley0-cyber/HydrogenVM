@@ -15,6 +15,10 @@ namespace {
 using Symbol = std::pair<std::u16string, std::u16string>;
 
 struct LinkedClass;
+// As Android names a class that isn't there: java/util/List for Ljava/util/List;.
+std::u16string plainName(std::u16string_view type) {
+    return std::u16string(type.size() > 2 && type.front() == u'L' ? type.substr(1, type.size() - 2) : type);
+}
 struct BoundMethod {
     LinkedClass* owner;
     EncodedMethod method;
@@ -258,7 +262,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
 
     LinkedClass& requireClass(std::u16string_view type) {
         if (auto* cls = link(type)) return *cls;
-        throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+        throw JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, plainName(type)};
     }
 
     bool assignable(std::u16string_view from, std::u16string_view to) {
@@ -347,7 +351,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             while (cls.status == LinkedClass::Initializing && cls.initializer != self)
                 restFor(cls.initChanged, lock, std::chrono::milliseconds(50));
             if (cls.status == LinkedClass::Initialized || cls.status == LinkedClass::Initializing) return;
-            if (cls.status == LinkedClass::Failed) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+            if (cls.status == LinkedClass::Failed) throw JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, plainName(cls.name)};
             cls.status = LinkedClass::Initializing;
             cls.initializer = self;
         }
@@ -379,7 +383,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             if (cls->flags & (0x200 | 0x400)) throw JavaException{u"Ljava/lang/InstantiationError;"};
             initialize(*cls, budget);
         } else if (!host.hasClass || !host.hasClass(type.name)) {
-            throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+            throw JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, plainName(type.name)};
         }
         return arena.object(type);
     }
@@ -388,7 +392,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         if (type.starts_with(u'L') && type != u"Ljava/lang/Object;" &&
             type != u"Ljava/lang/String;" && type != u"Ljava/lang/Class;" &&
             !link(type) && (!host.hasClass || !host.hasClass(type)))
-            throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+            throw JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, plainName(type)};
         std::lock_guard lock(dataMutex);
         auto& mirror = mirrors[type];
         if (!mirror) {
@@ -906,13 +910,23 @@ Execution Machine::send(std::u16string_view owner, std::u16string_view name, std
     } catch (const JavaException& exception) { return exception; }
 }
 
+Execution Machine::make(std::u16string_view type, std::u16string_view from) {
+    Budget budget{.endless = true};
+    try {
+        const Value made{ValueKind::Reference, state_->newInstance(state_->arena.type(type), budget)};
+        if (hasMethod(from, u"<init>", u"()V", false))
+            if (const auto ran = callInstance(from, u"<init>", u"()V", {&made, 1}, true); std::holds_alternative<JavaException>(ran)) return ran;
+        return made;
+    } catch (const JavaException& exception) { return exception; }
+}
+
 Execution Machine::instantiate(std::u16string_view type, std::u16string_view ctorSig,
                                std::span<const Value> ctorArgs) {
     Budget budget{.endless = true};
     try {
         const uint32_t obj = state_->newInstance(state_->arena.type(type), budget);
         auto* cls = state_->link(type);
-        if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+        if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, plainName(type)};
         const Symbol key{u"<init>", std::u16string(ctorSig)};
         const auto it = cls->local.find(key);
         if (it == cls->local.end()) throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
@@ -929,7 +943,7 @@ Execution Machine::readField(std::u16string_view type, std::u16string_view name,
     Budget budget{.endless = true};
     try {
         auto* cls = state_->link(type);
-        if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+        if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, plainName(type)};
         for (auto* cur = cls; cur; cur = cur->super) {
             for (const auto& [sym, bf] : cur->fields) {
                 if (sym.first != name) continue;
@@ -950,7 +964,7 @@ Execution Machine::writeField(std::u16string_view type, std::u16string_view name
     Budget budget{.endless = true};
     try {
         auto* cls = state_->link(type);
-        if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;"};
+        if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, plainName(type)};
         for (auto* cur = cls; cur; cur = cur->super) {
             for (auto& [sym, bf] : cur->fields) {
                 if (sym.first != name) continue;

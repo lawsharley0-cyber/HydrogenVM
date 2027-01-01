@@ -17,6 +17,11 @@
 
 package java.text;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.Currency;
@@ -134,7 +139,6 @@ import libcore.icu.LocaleData;
  * @see DecimalFormat
  * @see java.text.ChoiceFormat
  */
-// HydrogenVM: without the forms for ObjectOutputStream, which the engine does not have.
 public abstract class NumberFormat extends Format {
 
     private static final long serialVersionUID = -2308460125733713944L;
@@ -675,6 +679,68 @@ public abstract class NumberFormat extends Format {
         parseIntegerOnly = value;
     }
 
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("groupingUsed", boolean.class),
+        new ObjectStreamField("maxFractionDigits", byte.class),
+        new ObjectStreamField("maximumFractionDigits", int.class),
+        new ObjectStreamField("maximumIntegerDigits", int.class),
+        new ObjectStreamField("maxIntegerDigits", byte.class),
+        new ObjectStreamField("minFractionDigits", byte.class),
+        new ObjectStreamField("minimumFractionDigits", int.class),
+        new ObjectStreamField("minimumIntegerDigits", int.class),
+        new ObjectStreamField("minIntegerDigits", byte.class),
+        new ObjectStreamField("parseIntegerOnly", boolean.class),
+        new ObjectStreamField("serialVersionOnStream", int.class),
+    };
+
+    private void writeObject(ObjectOutputStream stream) throws IOException {
+        ObjectOutputStream.PutField fields = stream.putFields();
+        fields.put("groupingUsed", groupingUsed);
+        fields.put("maxFractionDigits",
+                        maximumFractionDigits < Byte.MAX_VALUE ? (byte) maximumFractionDigits
+                                : Byte.MAX_VALUE);
+        fields.put("maximumFractionDigits", maximumFractionDigits);
+        fields.put("maximumIntegerDigits", maximumIntegerDigits);
+        fields.put("maxIntegerDigits",
+                        maximumIntegerDigits < Byte.MAX_VALUE ? (byte) maximumIntegerDigits
+                                : Byte.MAX_VALUE);
+        fields.put("minFractionDigits",
+                        minimumFractionDigits < Byte.MAX_VALUE ? (byte) minimumFractionDigits
+                                : Byte.MAX_VALUE);
+        fields.put("minimumFractionDigits", minimumFractionDigits);
+        fields.put("minimumIntegerDigits", minimumIntegerDigits);
+        fields.put("minIntegerDigits",
+                minimumIntegerDigits < Byte.MAX_VALUE ? (byte) minimumIntegerDigits : Byte.MAX_VALUE);
+        fields.put("parseIntegerOnly", parseIntegerOnly);
+        fields.put("serialVersionOnStream", 1);
+        stream.writeFields();
+    }
+
+    private void readObject(ObjectInputStream stream) throws IOException,
+            ClassNotFoundException {
+        ObjectInputStream.GetField fields = stream.readFields();
+        groupingUsed = fields.get("groupingUsed", true);
+        parseIntegerOnly = fields.get("parseIntegerOnly", false);
+        if (fields.get("serialVersionOnStream", 0) == 0) {
+            maximumFractionDigits = fields.get("maxFractionDigits", (byte) 3);
+            maximumIntegerDigits = fields.get("maxIntegerDigits", (byte) 40);
+            minimumFractionDigits = fields.get("minFractionDigits", (byte) 0);
+            minimumIntegerDigits = fields.get("minIntegerDigits", (byte) 1);
+        } else {
+            maximumFractionDigits = fields.get("maximumFractionDigits", 3);
+            maximumIntegerDigits = fields.get("maximumIntegerDigits", 40);
+            minimumFractionDigits = fields.get("minimumFractionDigits", 0);
+            minimumIntegerDigits = fields.get("minimumIntegerDigits", 1);
+        }
+        if (minimumIntegerDigits > maximumIntegerDigits
+                || minimumFractionDigits > maximumFractionDigits) {
+            throw new InvalidObjectException("min digits greater than max digits");
+        }
+        if (minimumIntegerDigits < 0 || maximumIntegerDigits < 0
+                || minimumFractionDigits < 0 || maximumFractionDigits < 0) {
+            throw new InvalidObjectException("min or max digits negative");
+        }
+    }
 
     /**
      * The instances of this inner class are used as attribute keys and values

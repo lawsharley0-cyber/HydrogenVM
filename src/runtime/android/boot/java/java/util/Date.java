@@ -17,6 +17,9 @@
 
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.text.DateFormat;
 import java.text.DateFormatSymbols;
@@ -32,7 +35,6 @@ import libcore.icu.LocaleData;
  * @see SimpleTimeZone
  * @see TimeZone
  */
-// HydrogenVM: without the forms for ObjectOutputStream, which the engine does not have.
 public class Date implements Serializable, Cloneable, Comparable<Date> {
 
     private static final long serialVersionUID = 7523967970034938905L;
@@ -778,4 +780,14 @@ public class Date implements Serializable, Cloneable, Comparable<Date> {
         return 0;
     }
 
+    private void writeObject(ObjectOutputStream stream) throws IOException {
+        stream.defaultWriteObject();
+        stream.writeLong(getTime());
+    }
+
+    private void readObject(ObjectInputStream stream) throws IOException,
+            ClassNotFoundException {
+        stream.defaultReadObject();
+        setTime(stream.readLong());
+    }
 }

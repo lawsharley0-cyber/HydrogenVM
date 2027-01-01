@@ -614,8 +614,12 @@ void registerThreads(Jni& j) {
         const auto [owner, name] = place(j, self);
         return JValue(j.newString(owner + "." + name + "(Unknown Source)"));
     });
-    for (const char* sig : {"()V", "(Ljava/io/PrintWriter;)V", "(Ljava/io/PrintStream;)V"})
-        j.method("java/lang/Throwable", "printStackTrace", sig, [](Jni& j, Ctx& x, jobject self, const auto&) {
+    for (const std::string& to : {std::string("Ljava/io/PrintWriter;"), std::string("Ljava/io/PrintStream;")})
+        j.method("java/lang/Throwable", "printStackTrace", "(" + to + ")V", [to](Jni& j, Ctx& x, jobject self, const auto& a) {
+            const std::string traces = "libcore/io/Traces";
+            return j.invoke(x, j.methodId(traces, "print", "(Ljava/lang/Throwable;" + to + ")V", true), j.classFor(traces), {JValue(self), a[0]});
+        });
+    j.method("java/lang/Throwable", "printStackTrace", "()V", [](Jni& j, Ctx& x, jobject self, const auto&) {
             static std::atomic<int> printed{0};   // some games do this in every frame
             if (printed++ >= 50) return JValue(0);
             x.proc.logf(LogLevel::Warning, "AndroidLog/w [System.err]: %s", Dex::describeException(j, x.proc, self).c_str());
@@ -749,16 +753,6 @@ void registerFiles(Jni& j) {
         j.method("java/io/FileOutputStream", "<init>", sig, [fileOf, more = more](Jni& j, Ctx& x, jobject self, const auto& a) {
             return call(j, x, self, "java/io/FileOutputStream", "<init>", "(Ljava/io/File;Z)V", {fileOf(j, str(j, a[0])), more ? a[1] : 0});
         });
-    j.method("java/io/FileOutputStream", "write", "(I)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        const jobject one = j.newArray('B', 1);
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(one)) o->data[0] = uint8_t(a[0]);
-        }
-        call(j, x, self, "java/io/FileOutputStream", "write", "([BII)V", {one, 0, 1});
-        j.remove(one);
-        return JValue(0);
-    });
 
     // The private files of the app, by name.
     const auto priv = [&p](Jni& j, JValue name) {
@@ -808,133 +802,6 @@ void registerFiles(Jni& j) {
 // ----------------------------------------------------------------------- streams and text ---
 
 void registerText(Jni& j) {
-    const std::string out = "java/io/DataOutputStream";
-    const auto writes = [&](const char* name, const char* sig, auto bytes) {
-        j.method(out, name, sig, [bytes](Jni& j, Ctx& x, jobject self, const auto& a) {
-            const std::string b = bytes(j, a);
-            const jobject arr = j.newArray('B', uint32_t(b.size()));
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* o = j.get(arr)) o->data.assign(b.begin(), b.end());
-            }
-            call(j, x, self, "java/io/OutputStream", "write", "([BII)V", {arr, 0, b.size()});
-            j.remove(arr);
-            return JValue(0);
-        });
-    };
-    const auto big = [](uint64_t v, int bytes) {
-        std::string s;
-        while (bytes--) s += char(v >> (bytes * 8));
-        return s;
-    };
-    writes("writeFloat", "(F)V", [big](Jni&, const auto& a) { return big(a[0], 4); });
-    writes("writeDouble", "(D)V", [big](Jni&, const auto& a) { return big(a[0], 8); });
-    writes("writeChar", "(I)V", [big](Jni&, const auto& a) { return big(a[0], 2); });
-    writes("writeBytes", "(Ljava/lang/String;)V", [](Jni& j, const auto& a) { return str(j, a[0]); });
-    writes("writeUTF", "(Ljava/lang/String;)V", [big](Jni& j, const auto& a) {
-        const std::string s = str(j, a[0]);
-        if (s.size() > 65535) raise(u"Ljava/io/UTFDataFormatException;");
-        return big(s.size(), 2) + s;
-    });
-    const std::string bytes = "java/io/ByteArrayOutputStream";
-    j.method(bytes, "writeTo", "(Ljava/io/OutputStream;)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        const auto all = call(j, x, self, "java/io/ByteArrayOutputStream", "toByteArray", "()[B");
-        return call(j, x, jobject(a[0]), "java/io/OutputStream", "write", "([B)V", {all});
-    });
-    for (const char* sig : {"()Ljava/lang/String;", "(Ljava/lang/String;)Ljava/lang/String;"})
-        j.method(bytes, "toString", sig, [](Jni& j, Ctx& x, jobject self, const auto&) {
-            const jobject all = jobject(call(j, x, self, "java/io/ByteArrayOutputStream", "toByteArray", "()[B"));
-            std::string s;
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* o = j.get(all)) s.assign(o->data.begin(), o->data.end());
-            }
-            return JValue(j.newString(s));
-        });
-
-    // Readers and writers with a named character set: UTF-8, as all text of ours.
-    const std::string writer = "java/io/OutputStreamWriter", reader = "java/io/InputStreamReader";
-    for (const char* sig : {"(Ljava/io/OutputStream;Ljava/lang/String;)V", "(Ljava/io/OutputStream;Ljava/nio/charset/Charset;)V"})
-        j.method(writer, "<init>", sig, [](Jni& j, Ctx& x, jobject self, const auto& a) {
-            return call(j, x, self, "java/io/OutputStreamWriter", "<init>", "(Ljava/io/OutputStream;)V", {a[0]});
-        });
-    for (const char* sig : {"(Ljava/io/InputStream;Ljava/lang/String;)V", "(Ljava/io/InputStream;Ljava/nio/charset/Charset;)V"})
-        j.method(reader, "<init>", sig, [](Jni& j, Ctx& x, jobject self, const auto& a) {
-            return call(j, x, self, "java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;)V", {a[0]});
-        });
-    const auto onFile = [&](const std::string& cls, const std::string& base, const std::string& stream, const std::string& type) {
-        j.superclasses[cls] = base;
-        for (const std::string& args : {std::string("Ljava/io/File;"), std::string("Ljava/lang/String;"), std::string("Ljava/io/File;Z"), std::string("Ljava/lang/String;Z")}) {
-            if (args.ends_with("Z") && type != "OutputStream") continue;
-            j.method(cls, "<init>", "(" + args + ")V", [base, stream, type, args](Jni& j, Ctx& x, jobject self, const auto& a) {
-                const jobject s = j.newObject(stream);
-                call(j, x, s, stream.c_str(), "<init>", ("(" + args + ")V").c_str(), a);
-                return call(j, x, self, base.c_str(), "<init>", ("(Ljava/io/" + type + ";)V").c_str(), {s});
-            });
-        }
-    };
-    onFile("java/io/FileWriter", writer, "java/io/FileOutputStream", "OutputStream");
-    onFile("java/io/FileReader", reader, "java/io/FileInputStream", "InputStream");
-    j.method("java/io/BufferedWriter", "<init>", "(Ljava/io/Writer;I)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        return call(j, x, self, "java/io/BufferedWriter", "<init>", "(Ljava/io/Writer;)V", {a[0]});
-    });
-    j.method("java/io/PrintWriter", "<init>", "(Ljava/io/Writer;Z)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        return call(j, x, self, "java/io/PrintWriter", "<init>", "(Ljava/io/Writer;)V", {a[0]});
-    });
-    for (const char* sig : {"(Ljava/io/OutputStream;)V", "(Ljava/io/OutputStream;Z)V"})
-        j.method("java/io/PrintWriter", "<init>", sig, [](Jni& j, Ctx& x, jobject self, const auto& a) {
-            const jobject w = j.newObject("java/io/OutputStreamWriter");
-            call(j, x, w, "java/io/OutputStreamWriter", "<init>", "(Ljava/io/OutputStream;)V", {a[0]});
-            return call(j, x, self, "java/io/PrintWriter", "<init>", "(Ljava/io/Writer;)V", {w});
-        });
-    const auto put = [](Jni& j, Ctx& x, jobject self, const std::string& s) {
-        call(j, x, self, "java/io/Writer", "write", "(Ljava/lang/String;)V", {j.newString(s)});
-        return JValue(self);
-    };
-    const auto text = [](Jni& j, Ctx& x, JValue v) { return v ? str(j, call(j, x, jobject(v), "java/lang/Object", "toString", "()Ljava/lang/String;")) : std::string("null"); };
-    const auto letter = [](JValue v) {
-        const uint32_t c = uint16_t(v);
-        std::string s;
-        if (c < 0x80) s += char(c);
-        else if (c < 0x800) { s += char(0xC0 | c >> 6); s += char(0x80 | (c & 63)); }
-        else { s += char(0xE0 | c >> 12); s += char(0x80 | ((c >> 6) & 63)); s += char(0x80 | (c & 63)); }
-        return s;
-    };
-    j.method("java/io/Writer", "write", "(I)V", [put, letter](Jni& j, Ctx& x, jobject self, const auto& a) { put(j, x, self, letter(a[0])); return JValue(0); });
-    j.method("java/io/Writer", "append", "(C)Ljava/io/Writer;", [put, letter](Jni& j, Ctx& x, jobject self, const auto& a) { return put(j, x, self, letter(a[0])); });
-    j.method("java/io/Writer", "append", "(Ljava/lang/CharSequence;)Ljava/io/Writer;", [put, text](Jni& j, Ctx& x, jobject self, const auto& a) { return put(j, x, self, text(j, x, a[0])); });
-    for (const auto& [sig, part] : std::initializer_list<std::pair<const char*, bool>>{{"([C)V", false}, {"([CII)V", true}})
-        j.method("java/io/Writer", "write", sig, [put, letter, part = part](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::string s;
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                JObject* o = j.get(jobject(a[0]));
-                if (!o) raise(u"Ljava/lang/NullPointerException;");
-                const size_t n = o->data.size() / 2, from = part ? uint32_t(a[1]) : 0, count = part ? uint32_t(a[2]) : n;
-                if (from > n || count > n - from) raise(u"Ljava/lang/IndexOutOfBoundsException;");
-                for (size_t i = from; i < from + count; ++i) { uint16_t c; std::memcpy(&c, o->data.data() + i * 2, 2); s += letter(c); }
-            }
-            put(j, x, self, s);
-            return JValue(0);
-        });
-    j.method("java/io/BufferedWriter", "newLine", "()V", [put](Jni& j, Ctx& x, jobject self, const auto&) { put(j, x, self, "\n"); return JValue(0); });
-    const std::string print = "java/io/PrintWriter";
-    j.method(print, "println", "()V", [put](Jni& j, Ctx& x, jobject self, const auto&) { put(j, x, self, "\n"); return JValue(0); });
-    for (const char* type : {"Ljava/lang/String;", "Ljava/lang/Object;", "I", "J", "C", "Z", "F", "D"})
-        for (const bool line : {false, true})
-            j.method(print, line ? "println" : "print", "(" + std::string(type) + ")V", [put, text, letter, line, t = type[0]](Jni& j, Ctx& x, jobject self, const auto& a) {
-                std::string s;
-                if (t == 'L') s = text(j, x, a[0]);
-                else if (t == 'I') s = std::to_string(int32_t(a[0]));
-                else if (t == 'J') s = std::to_string(int64_t(a[0]));
-                else if (t == 'C') s = letter(a[0]);
-                else if (t == 'Z') s = a[0] & 1 ? "true" : "false";
-                else if (t == 'F') s = str(j, j.invoke(x, j.methodId("java/lang/Float", "toString", "(F)Ljava/lang/String;", true), j.classFor("java/lang/Float"), {a[0]}));
-                else s = str(j, j.invoke(x, j.methodId("java/lang/Double", "toString", "(D)Ljava/lang/String;", true), j.classFor("java/lang/Double"), {a[0]}));
-                put(j, x, self, line ? s + "\n" : s);
-                return JValue(0);
-            });
-
     // Characters beyond the first 65536 are two chars in Java (code points).
     const std::string ch = "java/lang/Character";
     const auto of = [&](const char* name, const char* sig, auto fn) { j.method(ch, name, sig, [fn](Jni&, Ctx&, jobject, const auto& a) { return JValue(uint32_t(fn(a))); }); };
@@ -978,6 +845,7 @@ void registerText(Jni& j) {
             if ((charAt(j, x, self, i) & 0xFC00) == 0xD800 && (charAt(j, x, self, i + 1) & 0xFC00) == 0xDC00) { --n; ++i; }
         return JValue(n);
     });
+    const auto text = [](Jni& j, Ctx& x, JValue v) { return v ? str(j, call(j, x, jobject(v), "java/lang/Object", "toString", "()Ljava/lang/String;")) : std::string("null"); };
     j.method(s, "contentEquals", "(Ljava/lang/CharSequence;)Z", [text](Jni& j, Ctx& x, jobject self, const auto& a) { return JValue(a[0] && text(j, x, a[0]) == str(j, self)); });
     j.method(s, "compareToIgnoreCase", "(Ljava/lang/String;)I", [](Jni& j, Ctx& x, jobject self, const auto& a) {
         const auto low = [&](jobject h) { return JValue(call(j, x, jobject(call(j, x, h, "java/lang/String", "toUpperCase", "()Ljava/lang/String;")), "java/lang/String", "toLowerCase", "()Ljava/lang/String;")); };

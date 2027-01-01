@@ -8,6 +8,7 @@
 #include "runtime/android/dex/Drawing.hpp"
 #include "runtime/android/dex/CoreRegex.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
+#include "runtime/android/dex/TextCodec.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -267,6 +268,10 @@ public:
                 return int32_t(uint32_t(std::get<Value>(made).bits));
             };
         });
+        lang.setCharsetOf([this](uint32_t object, bool byName) {
+            if (byName) return TextCodec::nameOf(toMutf8(machine->heap().string(object)));
+            return toMutf8(machine->heap().string(uint32_t(call(object, u"name", u"()Ljava/lang/String;").bits)));
+        });
         lang.setLanguageOf([this](uint32_t locale) {
             const auto language = external(u"Ljava/util/Locale;", u"getLanguage", u"()Ljava/lang/String;", false, false, std::array{Value{ValueKind::Reference, locale}});
             return language && language->bits ? toMutf8(machine->heap().string(uint32_t(language->bits))) : std::string();
@@ -371,6 +376,26 @@ public:
             }
         if (args.size() < 2) return {ValueKind::Reference, 0};
         return signature.starts_with(u"(Ljava/lang/String;L") ? args[1] : Value{ValueKind::Reference, lang.box(heap, owner, args[1].bits)};
+    }
+    // The native half of libcore.io.EngineObjects (boot/java), for java.io's object streams.
+    std::optional<Value> savedObjects(std::u16string_view name, std::span<const Value> args) {
+        if (args.empty() || !args[0].bits) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        if (name == u"signature") {
+            const auto member = reflect.read(uint32_t(args[0].bits));
+            return member ? std::optional(Value{ValueKind::Reference, machine->heap().newString(member->signature)}) : std::nullopt;
+        }
+        const auto type = machine->classMirrorType(uint32_t(args[0].bits));
+        if (!type) return std::nullopt;
+        if (name == u"isJava") return Value{ValueKind::Word, machine->classInfo(*type).defined};
+        if (name == u"hasClinit") return Value{ValueKind::Word, machine->hasMethod(*type, u"<clinit>", u"()V", true)};
+        if (name != u"make" || args.size() < 2 || !args[1].bits) return std::nullopt;
+        const auto from = machine->classMirrorType(uint32_t(args[1].bits));
+        if (!from) return std::nullopt;
+        const auto made = machine->make(*type, *from);
+        if (const auto* raised = std::get_if<JavaException>(&made)) throw *raised;
+        const Value object = std::get<Value>(made);
+        if (*from != u"Ljava/lang/Object;" && !machine->classInfo(*from).defined) external(*from, u"<init>", u"()V", false, false, {&object, 1});
+        return object;
     }
     // java.lang.reflect.Array: an array whose type is known only while the game runs.
     std::optional<Value> reflectArray(std::u16string_view name, std::span<const Value> args) {
@@ -489,7 +514,7 @@ public:
         const char elem = object->elem;
         const size_t length = !elem ? 0 : elem == 'L' ? object->refs.size() : object->data.size() / elementBytes(elem);
         uint32_t made = 0;
-        if (!isClassObj && !elem && cls.starts_with("java/util/") && machine->hasConstructor(descriptor(cls))) {
+        if (!isClassObj && !elem && (cls.starts_with("java/util/") || cls == "java/io/PrintStream") && machine->hasConstructor(descriptor(cls))) {
             // One of Android's own classes that the code outside made without its constructor. That is Java code: no locks.
             lock.unlock();
             jniLock.unlock();
@@ -757,6 +782,8 @@ public:
     std::optional<Value> external(std::u16string_view owner, std::u16string_view name,
                                   std::u16string_view signature, bool stat, bool native,
                                   std::span<const Value> args) {
+        if (native && owner == u"Llibcore/io/EngineObjects;")
+            if (const auto value = savedObjects(name, args)) return *value;
         if (!native) {
             if (stat && owner == u"Ljava/lang/Enum;" && name == u"valueOf" &&
                 signature == u"(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;" && args.size() == 2) {
@@ -804,6 +831,12 @@ public:
             if (!stat && owner == u"Ljava/lang/Class;" && name == u"getComponentType" && args.size() == 1 && args[0].bits)   // int.class for int[]
                 if (const auto target = machine->classMirrorType(uint32_t(args[0].bits)))
                     return Value{ValueKind::Reference, target->starts_with(u'[') ? machine->classMirror(target->substr(1)) : 0u};
+            if (!stat && owner == u"Ljava/lang/Class;" && name == u"getModifiers" && args.size() == 1 && args[0].bits)   // an array is as visible as what it holds
+                if (const auto target = machine->classMirrorType(uint32_t(args[0].bits)); target && target->starts_with(u'[')) {
+                    const auto item = target->substr(target->find_first_not_of(u'['));
+                    const auto info = item.starts_with(u'L') ? machine->classInfo(item) : Machine::ClassInfo{};
+                    return Value{ValueKind::Word, 0x410u | (info.defined ? info.flags & 7u : 1u)};
+                }
             if (!stat && name == u"getDeclaringClass" && !args.empty() && args[0].bits && machine->isAssignable(machine->heap().typeOf(uint32_t(args[0].bits)), u"Ljava/lang/Enum;")) {
                 std::u16string type = machine->heap().typeOf(uint32_t(args[0].bits));
                 for (auto info = machine->classInfo(type); info.defined && info.superName != u"Ljava/lang/Enum;"; info = machine->classInfo(type)) type = info.superName;
@@ -908,6 +941,20 @@ public:
                 if (auto value = lang.invoke(machine->heap(), u"Ljava/lang/Object;", name, signature, false, args)) return value;
             if (!target && !stat && owner != u"Ljava/lang/Throwable;" && machine->isAssignable(owner, u"Ljava/lang/Throwable;"))   // getMessage of any
                 if (auto value = lang.invoke(machine->heap(), u"Ljava/lang/Throwable;", name, signature, false, args)) return value;
+            if (!target && !stat) {   // the engine's own FileInputStream, and what Android's InputStream above it does
+                std::string at = startType;
+                for (unsigned depth = 0; depth < 64 && !at.empty() && !machine->classInfo(descriptor(at)).defined; ++depth) {
+                    std::lock_guard lock(j.mu);
+                    at = j.superOf(at);
+                }
+                if (at != startType)
+                    for (auto info = machine->classInfo(descriptor(at)); info.defined; info = machine->classInfo(info.superName)) {
+                        if (!machine->hasMethod(info.name, name, signature, false)) continue;
+                        const auto made = machine->callInstance(info.name, name, signature, args, true);
+                        if (const auto* raised = std::get_if<JavaException>(&made)) throw *raised;
+                        return std::get<Value>(made);
+                    }
+            }
             if (!target) {
                 process.reportMissing("DEX " + cls + "." + method + sig);
                 return std::nullopt;
@@ -1000,13 +1047,28 @@ bool invokeFromJni(Jni& j, Ctx& context, const Jni::MethodInfo& method, jobject 
     const auto actual = method.isStatic || nonvirtual || receiverClass.empty() ? cls : descriptor(receiverClass);
     if (!machine.hasMethod(actual, name, sig, method.isStatic) &&
         !machine.hasMethod(cls, name, sig, method.isStatic)) return false;
+    // An object of the engine's own class (FileInputStream) under a class from a DEX file (InputStream): what the
+    // engine has itself goes first, then what the class above has.
+    std::string from;
+    if (!method.isStatic && !nonvirtual && !receiverClass.empty() && method.name != "<init>" && !machine.classInfo(actual).defined) {
+        std::string at = receiverClass;
+        for (unsigned depth = 0; from.empty() && depth < 64 && !at.empty() && at != "java/lang/Object"; ++depth) {
+            {
+                std::lock_guard lock(j.mu);
+                if (j.impls.contains(at + "." + method.name + method.sig)) return false;
+            }
+            const auto info = machine.classInfo(descriptor(at));
+            if (info.defined && machine.hasMethod(descriptor(at), name, sig, false)) from = at;
+            else at = info.defined ? (info.superName.empty() ? std::string{} : className(info.superName)) : j.superOf(at);
+        }
+    }
     const auto parameterTypes = argTypes(method.sig);
     if (parameterTypes.size() != args.size()) throw FormatError("JNI DEX argument count mismatch");
     std::vector<Value> converted;
     if (!method.isStatic) converted.push_back({ValueKind::Reference, bridge.importReference(j, receiver)});
     for (size_t i = 0; i < args.size(); ++i) converted.push_back(bridge.toDex(j, parameterTypes[i], args[i]));
     const auto execution = method.isStatic ? machine.callStatic(cls, name, sig, converted) :
-        machine.callInstance(cls, name, sig, converted, nonvirtual || method.name == "<init>");
+        machine.callInstance(from.empty() ? cls : descriptor(from), name, sig, converted, nonvirtual || !from.empty() || method.name == "<init>");
     if (const auto* exception = std::get_if<JavaException>(&execution)) {
         const uint32_t ref = exception->reference ? exception->reference : machine.heap().object(exception->type);
         pendingException(context.proc) = bridge.exportReference(j, ref);

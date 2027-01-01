@@ -124,32 +124,6 @@ void registerPlaces(Jni& j) {
         if (!in && !Dex::pendingException(x.proc)) Dex::pendingException(x.proc) = j.newObject("java/io/FileNotFoundException");
         return in;
     });
-    j.method("java/nio/channels/Channels", "newChannel", "(Ljava/io/InputStream;)Ljava/nio/channels/ReadableByteChannel;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        if (!a[0]) raise(u"Ljava/lang/NullPointerException;");
-        const jobject c = j.newObject("java/nio/channels/ReadableByteChannel");
-        setField(j, c, "hvm.in", a[0]);
-        keep(j, jobject(a[0]));
-        return JValue(c);
-    });
-    const std::string channel = "java/nio/channels/ReadableByteChannel";
-    j.superclasses[channel] = "java/nio/channels/Channel";
-    j.method(channel, "read", "(Ljava/nio/ByteBuffer;)I", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        const jobject to = jobject(a[0]);
-        const uint32_t room = std::min<uint32_t>(uint32_t(call(j, x, to, "java/nio/Buffer", "remaining", "()I")), 1u << 20);
-        if (!room) return JValue(0);
-        const jobject arr = j.newArray('B', room);
-        const int32_t n = int32_t(call(j, x, jobject(field(j, self, "hvm.in")), "java/io/InputStream", "read", "([BII)I", {arr, 0, room}));
-        if (n > 0) call(j, x, to, "java/nio/ByteBuffer", "put", "([BII)Ljava/nio/ByteBuffer;", {arr, 0, uint32_t(n)});
-        j.remove(arr);
-        return JValue(uint32_t(n));
-    });
-    j.method(channel, "close", "()V", [](Jni& j, Ctx& x, jobject self, const auto&) { return call(j, x, jobject(field(j, self, "hvm.in")), "java/io/InputStream", "close", "()V"); });
-    j.method(channel, "isOpen", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
-
-    // Asked of the stream inside; without it readers of binary files took each for an empty one.
-    const std::string data = "java/io/DataInputStream";
-    j.method(data, "available", "()I", [](Jni& j, Ctx& x, jobject self, const auto&) { return call(j, x, jobject(field(j, self, "hvm.in")), "java/io/InputStream", "available", "()I"); });
-    j.method(data, "skip", "(J)J", [](Jni& j, Ctx& x, jobject self, const auto& a) { return call(j, x, jobject(field(j, self, "hvm.in")), "java/io/InputStream", "skip", "(J)J", {a[0]}); });
 
     // How native libraries of the time look into a buffer (libGDX's own GL calls).
     const std::string nio = "java/nio/NIOAccess";
@@ -477,6 +451,7 @@ void registerJavaExtrasMore(Jni& j) {
     registerDates(j);
     registerTimeZones(j);
     registerBigNumbers(j);
+    registerEngineFiles(j.proc, j);
     registerSmall(j);
 }
 

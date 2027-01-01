@@ -1,4 +1,5 @@
 // HydrogenVM — android.content.res: Resources, themes, TypedArray and XML over a game's own files (Resources.hpp).
+#include "runtime/android/JavaExtras.hpp"
 #include "runtime/android/JavaResources.hpp"
 #include "runtime/android/JavaViews.hpp"
 #include "runtime/android/Surface.hpp"
@@ -115,8 +116,8 @@ jobject streamOf(Jni& j, Ctx& x, const std::string& path) {   // 0: no such file
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         std::copy(bytes->begin(), bytes->end(), j.get(array)->data.begin());
     }
-    const jobject in = j.newObject("java/io/ByteArrayInputStream");
-    j.invoke(x, j.methodId("java/io/ByteArrayInputStream", "<init>", "([B)V", false), in, {array});
+    const jobject in = j.newObject(kBytesStream);
+    j.invoke(x, j.methodId(kBytesStream, "<init>", "([B)V", false), in, {array});
     return in;
 }
 

@@ -265,6 +265,13 @@ JValue measureImage(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) 
     return 0;
 }
 
+// Something a view's place depends on: the same value again asks for nothing.
+void change(Jni& j, jobject self, const char* name, JValue value) {
+    if (get(j, self, name) == value) return;
+    put(j, self, name, value);
+    views(j).layout = true;
+}
+
 // -------------------------------------------------------------------------------------------------- placing ---
 
 void layout(Jni& j, Ctx& x, jobject v, int32_t left, int32_t top, int32_t w, int32_t h) {
@@ -831,14 +838,14 @@ void registerPlacing(Jni& j) {
     j.method(kView, "isLaidOut", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) { return get(j, self, "hvm.laidOut"); });
     j.method(kView, "isAttachedToWindow", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) { return get(j, self, "hvm.attached"); });
     j.method(kView, "setPadding", "(IIII)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        put(j, self, "hvm.padLeft", a[0]), put(j, self, "hvm.padTop", a[1]), put(j, self, "hvm.padRight", a[2]), put(j, self, "hvm.padBottom", a[3]);
-        views(j).layout = true;
+        size_t side = 0;
+        for (const char* field : {"hvm.padLeft", "hvm.padTop", "hvm.padRight", "hvm.padBottom"}) change(j, self, field, a[side++]);
         return JValue(0);
     });
     for (const auto& [name, field] : {std::pair{"setMinimumWidth", "hvm.minWidth"}, {"setMinimumHeight", "hvm.minHeight"}})
-        j.method(kView, name, "(I)V", [field = field](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, field, a[0]); views(j).layout = true; return JValue(0); });
+        j.method(kView, name, "(I)V", [field = field](Jni& j, Ctx&, jobject self, const auto& a) { change(j, self, field, a[0]); return JValue(0); });
     j.method(kView, "scrollTo", "(II)V", [](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, "hvm.scrollX", a[0]), put(j, self, "hvm.scrollY", a[1]); views(j).draw = true; return JValue(0); });
-    j.method(kView, "setVisibility", "(I)V", [](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, "vis", a[0]); views(j).layout = true; return JValue(0); });
+    j.method(kView, "setVisibility", "(I)V", [](Jni& j, Ctx&, jobject self, const auto& a) { change(j, self, "vis", a[0]); return JValue(0); });
     for (const char* name : {"requestLayout", "forceLayout"}) j.method(kView, name, "()V", [](Jni& j, Ctx&, jobject, const auto&) { views(j).layout = true; return JValue(0); });
     for (const char* name : {"invalidate", "postInvalidate"}) j.method(kView, name, "()V", [](Jni& j, Ctx&, jobject, const auto&) { views(j).draw = true; return JValue(0); });
     for (const char* name : {"getLocationOnScreen", "getLocationInWindow"})
@@ -965,6 +972,9 @@ void updateViews(Jni& j, Ctx& x, int width, int height) {
             layout(j, x, decor, 0, 0, width, height);
             wanted.placing = false;
             wanted.draw = true;
+            // As in Android: who asks while the window is being placed gets one more time, and not one in every frame from then on.
+            wanted.placedAgain = wanted.layout && !wanted.placedAgain;
+            if (!wanted.placedAgain) wanted.layout = false;
             std::vector<jobject> listeners;
             { std::lock_guard<std::recursive_mutex> lk(j.mu); listeners = surfaces(j).placed; }
             for (const jobject one : listeners) run(j, x, one, "android/view/ViewTreeObserver$OnGlobalLayoutListener", "onGlobalLayout", "()V");

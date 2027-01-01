@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <list>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -493,11 +494,11 @@ void Arena::notify(uint32_t reference, bool all) {
 
 bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
     if (from == to || to == u"Ljava/lang/Object;") return true;
-    if (from.starts_with(u'[')) {
-        if ((from == u"Ljava/util/TreeMap;" || from == u"Ljava/util/concurrent/ConcurrentSkipListMap;") && (to == u"Ljava/util/NavigableMap;" || to == u"Ljava/util/SortedMap;")) return true;
+    if ((from == u"Ljava/util/TreeMap;" || from == u"Ljava/util/concurrent/ConcurrentSkipListMap;") && (to == u"Ljava/util/NavigableMap;" || to == u"Ljava/util/SortedMap;")) return true;
     if ((from == u"Ljava/util/TreeSet;" || from == u"Ljava/util/concurrent/ConcurrentSkipListSet;") && (to == u"Ljava/util/NavigableSet;" || to == u"Ljava/util/SortedSet;")) return true;
     if (from == u"Ljava/util/LinkedList;" && (to == u"Ljava/util/Deque;" || to == u"Ljava/util/Queue;")) return true;
-    if (to == u"Ljava/lang/Cloneable;" || to == u"Ljava/io/Serializable;") return true;
+    if (from.starts_with(u'[')) {
+        if (to == u"Ljava/lang/Cloneable;" || to == u"Ljava/io/Serializable;") return true;
         if (to.starts_with(u'[') && from.size() > 1 && to.size() > 1 &&
             (from[1] == u'L' || from[1] == u'[') && (to[1] == u'L' || to[1] == u'['))
             return assignable(from.substr(1), to.substr(1));
@@ -765,6 +766,12 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
             from == u"Ljava/util/Date;" || from == u"Ljava/io/File;" || from == u"Ljava/util/UUID;" ||
             assignable(from, u"Ljava/lang/Enum;"))
             return true;
+    }
+    if (to == u"Ljava/io/Serializable;") {
+        static const std::set<std::u16string_view> kSaved{u"Ljava/lang/String;", u"Ljava/lang/StringBuilder;", u"Ljava/lang/StringBuffer;", u"Ljava/lang/Boolean;",
+            u"Ljava/lang/Character;", u"Ljava/lang/Byte;", u"Ljava/lang/Short;", u"Ljava/lang/Integer;", u"Ljava/lang/Long;", u"Ljava/lang/Float;",
+            u"Ljava/lang/Double;", u"Ljava/lang/Number;", u"Ljava/lang/Enum;", u"Ljava/lang/Class;", u"Ljava/lang/Throwable;", u"Ljava/util/UUID;", u"Ljava/io/File;", u"Ljava/util/Locale;"};
+        if (kSaved.contains(from) || assignable(from, u"Ljava/lang/Throwable;") || assignable(from, u"Ljava/lang/Enum;")) return true;
     }
     if (to == u"Ljava/lang/Cloneable;" || to == u"Ljava/io/Serializable;") {
         if (from == u"Ljava/util/ArrayList;" || from == u"Ljava/util/LinkedList;" ||

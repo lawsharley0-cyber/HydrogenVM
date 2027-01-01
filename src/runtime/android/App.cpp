@@ -75,9 +75,11 @@ using namespace std::chrono_literals;
 std::string assetsDir(Process& p) { return p.config().bundlePath + "/assets"; }
 
 // An open asset (AssetManager.open): a host file read through InputStream.
+constexpr const char* kAssetStream = "libcore/io/AssetStream";   // its class
 struct AssetStream {
     std::FILE* f = nullptr;
     int64_t size = 0;
+    long mark = 0;
     ~AssetStream() { if (f) std::fclose(f); }
 };
 
@@ -330,7 +332,7 @@ void registerJavaClasses(Jni& j) {
         s->size = std::ftell(f);
         std::fseek(f, 0, SEEK_SET);
         JObject o;
-        o.cls = "java/io/InputStream";
+        o.cls = kAssetStream;
         o.host = s;
         return JValue(j.add(std::move(o)));
     });
@@ -386,7 +388,8 @@ void registerJavaClasses(Jni& j) {
             if (JObject* f = j.get(jobject(o->fields["hvm.fd"]))) { ::close(int(f->fields["descriptor"])); f->fields["descriptor"] = uint32_t(-1); }
         return JValue(0);
     });
-    const std::string kIS = "java/io/InputStream";
+    const std::string kIS = kAssetStream;
+    j.superclasses[kIS] = "java/io/InputStream";
     auto stream = [](Jni& j, jobject self) -> std::shared_ptr<AssetStream> {
         JObject* o = j.get(self);
         if (!o) return nullptr;
@@ -424,9 +427,15 @@ void registerJavaClasses(Jni& j) {
         j.remove(self);
         return JValue(0);
     });
-    for (const char* n : {"mark", "reset"})
-        j.method(kIS, n, n[0] == 'm' ? "(I)V" : "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kIS, "markSupported", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method(kIS, "mark", "(I)V", [stream](Jni& j, Ctx&, jobject self, const auto&) {
+        if (auto s = stream(j, self); s && s->f) s->mark = std::ftell(s->f);
+        return JValue(0);
+    });
+    j.method(kIS, "reset", "()V", [stream](Jni& j, Ctx&, jobject self, const auto&) {
+        if (auto s = stream(j, self); s && s->f) std::fseek(s->f, s->mark, SEEK_SET);
+        return JValue(0);
+    });
+    j.method(kIS, "markSupported", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
 
     // Device information.
     const std::string kSys = "com/ea/blast/SystemAndroidDelegate";

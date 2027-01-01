@@ -6,11 +6,15 @@
 
 namespace Hydrogen::Runtime::Android {
 
+// Bytes as an InputStream that the engine gives out: new kBytesStream, then <init>([B)V.
+inline constexpr const char* kBytesStream = "libcore/io/BytesStream";
 void registerJavaExtras(Jni& j);
 void registerJavaExtrasMore(Jni& j);
 void registerJavaThreads(Jni& j);
 void registerTimeZones(Jni& j);
 void registerBigNumbers(Jni& j);
+void registerEngineFiles(Process& p, Jni& j);
+jobject newDescriptor(Jni& j, int fd);   // a java.io.FileDescriptor that has it
 void registerJavaGenerics(Jni& j);
 // What a field's or a method's own generic signature says: a Type, or a Type[] for the parameters.
 enum class GenericPart { Field, Returns, Parameters };

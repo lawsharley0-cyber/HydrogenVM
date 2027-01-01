@@ -62,6 +62,8 @@ public:
     std::vector<FieldInfo> declaredFields(std::u16string_view type);
     std::vector<FieldInfo> declaredMethods(std::u16string_view type);   // `type` is the signature; constructors are <init>
     bool isAssignable(std::u16string_view from, std::u16string_view to);
+    // Only the constructor without arguments of `from`, a class above `type`, runs (it isn't called for one outside the DEX).
+    Execution make(std::u16string_view type, std::u16string_view from);
     Execution instantiate(std::u16string_view type, std::u16string_view ctorSig,
                           std::span<const Value> ctorArgs);
     Execution readField(std::u16string_view type, std::u16string_view name, uint32_t receiver);
