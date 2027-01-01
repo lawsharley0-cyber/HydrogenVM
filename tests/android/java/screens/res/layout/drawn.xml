@@ -1,0 +1,5 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#ff0000ff">
+    <TextView android:id="@+id/one" style="@style/Big" android:layout_width="100dp" android:layout_height="40dp" android:gravity="center" android:text="MMM" />
+    <TextView android:id="@+id/two" android:layout_width="100dp" android:layout_height="40dp" android:layout_marginTop="40dp" android:background="@null" android:textColor="@color/touched" android:text="MMM" />
+    <ImageView android:id="@+id/three" android:layout_width="40dp" android:layout_height="20dp" android:layout_marginTop="80dp" android:scaleType="fitEnd" android:src="@drawable/square" />
+</FrameLayout>

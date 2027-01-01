@@ -8,7 +8,7 @@ HydrogenVM runs them in its own interpreter, for the classes that it doesn't hav
 DEX file, made by tools/android_boot.py.
 
 The files in drawing/ are from platform/frameworks/base, same tag (graphics/java; core/java: android/text, android/util,
-android/view, com/android/internal/util). Their native halves are HydrogenVM's own (dex/Drawing.cpp). fonts.inc holds Android's
+android/view, com/android/internal/util). android/widget there is HydrogenVM's: only Android's own ScaleType and BufferType. Their native halves are HydrogenVM's own (dex/Drawing.cpp). fonts.inc holds Android's
 own fonts of that tag, as they were (data/fonts: Roboto-Regular.ttf, Roboto-Bold.ttf, Roboto-Italic.ttf, by Google), under the
 same Apache License 2.0.
 

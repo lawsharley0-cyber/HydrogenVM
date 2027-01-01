@@ -776,6 +776,7 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
     if (from == u"Ljava/util/Properties;" && (to == u"Ljava/util/Hashtable;" || to == u"Ljava/util/Map;")) return true;
     if (from == u"Landroid/content/res/XmlBlock$Parser;" || from == u"Landroid/content/res/XmlResourceParser;")
         return to == u"Landroid/content/res/XmlResourceParser;" || to == u"Lorg/xmlpull/v1/XmlPullParser;" || to == u"Landroid/util/AttributeSet;" || to == u"Ljava/lang/AutoCloseable;";
+    if (to == u"Landroid/graphics/drawable/Drawable$Callback;" && (from == u"Landroid/view/View;" || assignable(from, u"Landroid/view/View;"))) return true;
     if (to == u"Landroid/view/ViewParent;" || to == u"Landroid/view/ViewManager;")
         return from == u"Landroid/view/ViewGroup;" || assignable(from, u"Landroid/view/ViewGroup;");
     if (to == u"Landroid/view/Window$Callback;" && (from == u"Landroid/app/Activity;" || assignable(from, u"Landroid/app/Activity;"))) return true;

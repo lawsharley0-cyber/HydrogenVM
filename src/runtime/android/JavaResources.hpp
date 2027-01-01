@@ -38,6 +38,7 @@ jobject themeOf(Jni& j, Ctx& x, jobject context);
 std::shared_ptr<ThemeValues> themeValues(Jni& j, jobject theme);
 // The text of a value, as Android writes a number or a colour that is asked for as one.
 std::string textOf(const ResValue& value, float density);
+jobject colorList(Jni& j, Ctx& x, const ResValue& value);      // a ColorStateList; 0 if it isn't a colour or a selector of them
 jobject drawableFrom(Jni& j, Ctx& x, const ResValue& value);   // 0 if it isn't one
 
 void registerJavaResources(Jni& j);

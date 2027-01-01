@@ -113,7 +113,56 @@ void readView(Jni& j, Ctx& x, jobject self, jobject context, jobject set) {
     const auto* tag = set ? attributesAt(j, set) : nullptr;
     if (!tag) return;
     const auto theme = themeValues(j, themeOf(j, x, context));
-    const auto at = [&](uint32_t id) { const auto* one = tag->attribute(id); return one ? res(x).resolve(theme.get(), one->value) : ResValue{}; };
+    // The tag itself, then the style it names, the theme's for such a view and the look of its letters.
+    const ResourceTable::Bag* styles[3] = {};
+    const auto within = [](const ResourceTable::Bag* style, uint32_t id) -> const ResValue* {
+        if (style) for (const auto& [key, value] : *style) if (key == id) return &value;
+        return nullptr;
+    };
+    const auto named = [&](const ResValue& v) { const ResValue end = res(x).resolve(theme.get(), v); return end.type == ResValue::Reference ? res(x).table().bag(end.data) : nullptr; };
+    if (const auto* style = tag->attribute("style")) styles[0] = named(style->value);
+    const std::string cls = classOf(j, self);
+    for (const auto& [kind, style] : std::initializer_list<std::pair<const char*, uint32_t>>{
+             {"android/widget/CheckBox", 0x0101006c}, {"android/widget/RadioButton", 0x0101007e}, {"android/widget/Button", 0x01010048}, {"android/widget/EditText", 0x0101006e},
+             {"android/widget/TextView", 0x01010084}, {"android/widget/ImageButton", 0x01010072}})
+        if (isA(j, cls, kind)) {
+            if (const auto own = theme->find(style); own != theme->end()) styles[1] = named(own->second);
+            break;
+        }
+    const auto at = [&](uint32_t id) {
+        const auto* one = tag->attribute(id);
+        if (one) return res(x).resolve(theme.get(), one->value);
+        for (const auto* style : styles) if (const auto* found = within(style, id)) return res(x).resolve(theme.get(), *found);
+        return ResValue{};
+    };
+    {
+        constexpr uint32_t kLook = 0x01010034;
+        const auto* one = tag->attribute(kLook);
+        ResValue look = one ? one->value : ResValue{};
+        for (int i = 0; i < 2 && !look.type; ++i) if (const auto* found = within(styles[i], kLook)) look = *found;
+        styles[2] = named(look);
+        // Android's own, which aren't here: large, medium and small letters.
+        uint32_t own = look.type == ResValue::Reference && look.data >> 24 == 1 ? look.data : look.type == ResValue::Attribute ? look.data : 0;
+        if (const auto* above = within(styles[2], 0)) own = above->data;
+        if (const uint32_t size = own == 0x01030042 || own == 0x01010040 ? 44 : own == 0x01030044 || own == 0x01010041 ? 36 : own == 0x01030046 || own == 0x01010042 ? 28 : 0) put(j, self, "hvm.textSize", size);
+    }
+    if (const auto v = at(0x010100d4); v.type) {   // background; before the paddings, which win over its own
+        setBackground(j, x, self, drawableFrom(j, x, v));
+    } else if (tag->attribute(0x010100d4)) {
+        put(j, self, "hvm.noBackground", 1);       // @null
+    }
+    if (const auto v = at(0x01010109); v.type) put(j, self, "hvm.foreground", drawableFrom(j, x, v), true);
+    for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x01010098, "hvm.textColors"}, {0x0101009a, "hvm.hintColors"}})
+        if (const auto v = at(id); v.type) put(j, self, name, colorList(j, x, v), true);
+    for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x01010097, "hvm.textStyle"}, {0x01010096, "hvm.typeface"}, {0x0101011d, "hvm.scaleType"}, {0x0101015d, "hvm.single"},
+                                                                                         {0x01010153, "hvm.maxLines"}, {0x01010154, "hvm.maxLines"}, {0x0101011e, "hvm.adjust"}})
+        if (const auto v = at(id); v.isInt()) put(j, self, name, v.data);
+    for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x0101031f, "hvm.alpha"}, {0x01010326, "hvm.rotation"}, {0x01010324, "hvm.scaleX"}, {0x01010325, "hvm.scaleY"}, {0x01010218, "hvm.lineTimes"}})
+        if (const auto v = at(id); v.type == ResValue::Float) setLength(j, self, name, v.data);
+    for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x01010322, "hvm.moveX"}, {0x01010323, "hvm.moveY"}, {0x01010217, "hvm.lineAdd"}})
+        if (const auto v = at(id); v.type == ResValue::Dimension) setLength(j, self, name, jfloat(dimensionPixels(v.data, 2, 2)));
+    if (const auto v = at(0x01010107); v.type) put(j, self, "hvm.button", drawableFrom(j, x, v), true);
+    else if (tag->attribute(0x01010107)) put(j, self, "hvm.noButton", 1);
     if (const auto* id = tag->attribute(kId); id && id->value.type == ResValue::Reference) put(j, self, "id", id->value.data);
     if (const auto v = at(kVisibility); v.isInt()) put(j, self, "vis", v.data * 4);   // visible, invisible, gone
     if (const auto v = at(kTag); v.text) put(j, self, "hvm.tag", j.newString(*v.text), true);
@@ -130,7 +179,7 @@ void readView(Jni& j, Ctx& x, jobject self, jobject context, jobject set) {
     };
     for (const char* side : {"hvm.padLeft", "hvm.padTop", "hvm.padRight", "hvm.padBottom"}) pixels(kPadding, side);
     pixels(kPadding + 1, "hvm.padLeft"), pixels(kPadding + 2, "hvm.padTop"), pixels(kPadding + 3, "hvm.padRight"), pixels(kPadding + 4, "hvm.padBottom");
-    pixels(kMinWidth, "hvm.minWidth"), pixels(kMinHeight, "hvm.minHeight"), pixels(kTextSize, "hvm.textSize");
+    pixels(kMinWidth, "hvm.minWidth"), pixels(kMinHeight, "hvm.minHeight"), pixels(kTextSize, "hvm.textSize"), pixels(0x0101011f, "hvm.maxWidth"), pixels(0x01010120, "hvm.maxHeight");
     if (const auto v = at(kClickable); v.isInt()) put(j, self, "hvm.clickable", v.data ? 1 : 2);
     if (const auto v = at(kOnClick); v.text) put(j, self, "hvm.onClick", j.newString(*v.text), true);
     if (const auto v = at(kOrientation); v.isInt()) put(j, self, "hvm.orientation", v.data + 1);
@@ -426,7 +475,7 @@ void registerJavaViews(Jni& j) {
         for (int depth = 0; self && depth < 200; ++depth, self = jobject(get(j, self, "hvm.parent"))) if (get(j, self, "vis")) return JValue(0);
         return JValue(1);
     });
-    j.method(kView, "setEnabled", "(Z)V", [](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, "hvm.disabled", !a[0]); return JValue(0); });
+    j.method(kView, "setEnabled", "(Z)V", [](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, "hvm.disabled", !a[0]), views(j).draw = true; return JValue(0); });
     j.method(kView, "isEnabled", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) { return JValue(!get(j, self, "hvm.disabled")); });
     j.method(kView, "onFinishInflate", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kView, "inflate", "(Landroid/content/Context;ILandroid/view/ViewGroup;)Landroid/view/View;", [](Jni& j, Ctx& x, jobject, const auto& a) {
@@ -603,6 +652,7 @@ void registerJavaViews(Jni& j) {
     field(image, "getDrawable", "setImageDrawable", "Landroid/graphics/drawable/Drawable;", "hvm.drawable", true);
     registerWindows(j);
     registerJavaLayout(j);
+    registerViewDrawing(j);
 }
 
 } // namespace Hydrogen::Runtime::Android

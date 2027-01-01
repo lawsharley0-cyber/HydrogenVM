@@ -13,6 +13,9 @@
 namespace Hydrogen::Runtime {
 class Process;
 namespace HostGL { struct HostContext; }
+}
+namespace Hydrogen::Graphics { struct Image; }
+namespace Hydrogen::Runtime {
 
 enum class ScreenEffect : uint8_t { None, GiantPixels, OldFilm, Negative, Rainbow, Waves, Bubble, Mirror, Heat, Pocket, Dream, kCount };
 // "pixels", "film", "negative", "rainbow", "waves", "bubble", "mirror", "heat", "pocket", "dream"; anything else is none.
@@ -30,6 +33,9 @@ public:
     float seconds() const;
     // On the thread that shows a picture, before it is shown: over the renderbuffer `drawn`.
     void draw(HostGL::HostContext* hc, uint32_t drawn, int width, int height);
+    // A picture that lies over every frame of the game, as large as the screen: an Android game's own buttons and texts.
+    // Premultiplied; null takes it away. From any thread.
+    void cover(std::shared_ptr<const Graphics::Image> picture);
     void forget(uint32_t guestSharegroup = 0);      // its contexts go away. 0: all of them
     // What UIKit drew, on its way to the screen. Not where the graphics chip did it a moment ago already.
     const uint8_t* over(const uint8_t* rgba, int width, int height);
@@ -39,6 +45,8 @@ private:
     Process& p_;
     std::atomic<ScreenEffect> effect_{ScreenEffect::None};
     std::atomic<int64_t> since_{0}, onChip_{0};
+    std::shared_ptr<const Graphics::Image> cover_;   // under studioMu_
+    std::atomic<bool> covered_{false};
     std::vector<uint8_t> copy_;
     std::mutex studioMu_;
     std::unique_ptr<Studio> studio_;

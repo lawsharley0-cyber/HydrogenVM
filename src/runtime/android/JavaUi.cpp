@@ -1439,7 +1439,6 @@ void registerJavaUi(Jni& j) {
         });
     }
     j.method("android/widget/TextView", "setTextSize", "(F)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/widget/TextView", "setPadding", "(IIII)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setTypeface", "(Landroid/graphics/Typeface;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/PopupWindow", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/PopupWindow", "isShowing", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });

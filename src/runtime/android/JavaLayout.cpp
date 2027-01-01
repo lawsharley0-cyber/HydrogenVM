@@ -11,6 +11,17 @@
 #include <cmath>
 
 namespace Hydrogen::Runtime::Android {
+namespace Tree {
+std::pair<int32_t, int32_t> positionInWindow(Jni& j, jobject view) {
+    int32_t left = 0, top = 0;
+    for (int depth = 0; view && depth < 200; ++depth) {
+        left += number(j, view, "hvm.left"), top += number(j, view, "hvm.top");
+        view = jobject(get(j, view, "hvm.parent"));
+        if (view) left -= number(j, view, "hvm.scrollX"), top -= number(j, view, "hvm.scrollY");
+    }
+    return {left, top};
+}
+} // namespace Tree
 namespace {
 using namespace Tree;
 
@@ -19,26 +30,6 @@ const std::string kView = "android/view/View", kGroup = "android/view/ViewGroup"
 constexpr int32_t kMatch = -1, kWrap = -2;
 constexpr uint32_t kExactly = 0x40000000, kAtMost = 0x80000000, kUnspecified = 0;
 
-// A Java method that the host called has thrown: everything up to the Java code (or the frame loop) ends.
-struct Thrown {};
-JValue run(Jni& j, Ctx& x, jobject self, const std::string& cls, const char* name, const char* sig, const std::vector<JValue>& args = {}) {
-    const JValue value = call(j, x, self, cls, name, sig, args);
-    if (Dex::pendingException(x.proc)) throw Thrown{};
-    return value;
-}
-template <class Work> void method(Jni& j, const std::string& cls, const char* name, const char* sig, Work work) {
-    j.method(cls, name, sig, [work](Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) -> JValue {
-        try { return work(j, x, self, a); } catch (const Thrown&) { return 0; }
-    });
-}
-int32_t number(Jni& j, jobject self, const char* name, int32_t otherwise = 0) {
-    std::lock_guard<std::recursive_mutex> lk(j.mu);
-    const JObject* o = j.get(self);
-    if (!o) return otherwise;
-    const auto at = o->fields.find(name);
-    return at == o->fields.end() ? otherwise : int32_t(at->second);
-}
-void setNumber(Jni& j, jobject self, const char* name, int32_t value) { put(j, self, name, uint32_t(value)); }
 bool gone(Jni& j, jobject view) { return number(j, view, "vis") == 8; }
 
 // ------------------------------------------------------------------------------------------------ measuring ---
@@ -61,9 +52,12 @@ int32_t wide(Jni& j, jobject v) { return number(j, v, "hvm.measuredW"); }
 int32_t tall(Jni& j, jobject v) { return number(j, v, "hvm.measuredH"); }
 void measured(Jni& j, Ctx& x, jobject v, int32_t w, int32_t h) { run(j, x, v, kView, "setMeasuredDimension", "(II)V", {uint32_t(w), uint32_t(h)}); }
 
-struct Pass { explicit Pass(Process&) {} uint32_t number = 1; };
+struct Pass { explicit Pass(Process&) {} uint32_t number = 1; int inside = 0; };
 void measure(Jni& j, Ctx& x, jobject v, uint32_t w, uint32_t h) {
-    const uint32_t pass = x.proc.service<Pass>().number;
+    auto& all = x.proc.service<Pass>();
+    if (!all.inside) ++all.number;   // a game that measures by itself: things may have changed
+    struct Inside { int& depth; explicit Inside(int& d) : depth(d) { ++depth; } ~Inside() { --depth; } } inside(all.inside);
+    const uint32_t pass = all.number;
     const JValue asked = JValue(w) << 32 | h;
     if (uint32_t(get(j, v, "hvm.pass")) == pass && get(j, v, "hvm.spec") == asked) return;   // parents ask twice and more
     run(j, x, v, kView, "onMeasure", "(II)V", {w, h});
@@ -239,25 +233,13 @@ JValue measureScroll(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a)
     return 0;
 }
 
-std::pair<int32_t, int32_t> textSize(Jni& j, Ctx& x, jobject self, int32_t room) {
-    jobject words = jobject(get(j, self, "hvm.text"));
-    if (classOf(j, words) != "java/lang/String") words = jobject(run(j, x, words, "java/lang/CharSequence", "toString", "()Ljava/lang/String;"));
-    const std::string text = j.string(words);
-    const float size = float(number(j, self, "hvm.textSize", 28));   // 14sp
-    Graphics::FontDesc font;
-    font.name = "Helvetica", font.size = size;
-    const auto found = UIKit::measureText(x, text.empty() ? " " : text, font, room > 0 ? float(room) : 1e6f, 0, 0);
-    return {text.empty() ? 0 : int32_t(std::ceil(found.w)), int32_t(std::ceil(found.h))};
-}
 JValue measureText(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
     const uint32_t w = uint32_t(a[0]), h = uint32_t(a[1]);
     auto pad = paddingOf(j, self);
     const bool button = isA(j, classOf(j, self), "android/widget/Button"), box = isA(j, classOf(j, self), "android/widget/CompoundButton");
     if (button && !box && !pad.left) pad.left = pad.right = 24;   // what its picture brings along
     if (box) pad.left += 64;
-    std::pair<int32_t, int32_t> text{0, 0};
-    if (get(j, self, "hvm.text")) text = textSize(j, x, self, modeOf(w) == kUnspecified ? 0 : sizeOf(w) - pad.left - pad.right);
-    else text.second = number(j, self, "hvm.textSize", 28) * 5 / 4;
+    const auto text = measureWords(j, x, self, modeOf(w) == kUnspecified ? 0 : std::max(1, sizeOf(w) - pad.left - pad.right));
     const int32_t high = std::max(text.second + pad.top + pad.bottom, button ? 96 : 0);   // 48dp, for a finger
     measured(j, x, self, resolved(atLeast(j, self, "hvm.minWidth", std::max(text.first + pad.left + pad.right, button && !box ? 128 : 0)), w), resolved(atLeast(j, self, "hvm.minHeight", high), h));
     return 0;
@@ -269,7 +251,15 @@ JValue measureImage(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) 
         w = std::max(0, int32_t(run(j, x, picture, "android/graphics/drawable/Drawable", "getIntrinsicWidth", "()I")));
         h = std::max(0, int32_t(run(j, x, picture, "android/graphics/drawable/Drawable", "getIntrinsicHeight", "()I")));
     }
-    measured(j, x, self, resolved(atLeast(j, self, "hvm.minWidth", w + pad.left + pad.right), uint32_t(a[0])), resolved(atLeast(j, self, "hvm.minHeight", h + pad.top + pad.bottom), uint32_t(a[1])));
+    const int32_t sideways = pad.left + pad.right, upright = pad.top + pad.bottom, pictureW = w, pictureH = h;
+    w = std::min(w, number(j, self, "hvm.maxWidth", INT32_MAX)), h = std::min(h, number(j, self, "hvm.maxHeight", INT32_MAX));
+    int32_t ownW = resolved(atLeast(j, self, "hvm.minWidth", w + sideways), uint32_t(a[0])), ownH = resolved(atLeast(j, self, "hvm.minHeight", h + upright), uint32_t(a[1]));
+    if (number(j, self, "hvm.adjust") && pictureW > 0 && pictureH > 0) {   // android:adjustViewBounds: no room beside the picture
+        const float ratio = float(pictureW) / float(pictureH);
+        if (const int32_t fits = int32_t(std::lround(float(ownH - upright) * ratio)) + sideways; modeOf(uint32_t(a[0])) != kExactly && fits <= ownW) ownW = fits;
+        else if (modeOf(uint32_t(a[1])) != kExactly) ownH = std::min(ownH, int32_t(std::lround(float(ownW - sideways) / ratio)) + upright);
+    }
+    measured(j, x, self, ownW, ownH);
     return 0;
 }
 
@@ -332,15 +322,6 @@ JValue place(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
     run(j, x, self, kView, "onLayout", "(ZIIII)V", {JValue(!std::equal(was, was + 4, now)), a[0], a[1], a[2], a[3]});
     put(j, self, "hvm.laidOut", 1);
     return 0;
-}
-std::pair<int32_t, int32_t> positionInWindow(Jni& j, jobject view) {
-    int32_t left = 0, top = 0;
-    for (int depth = 0; view && depth < 200; ++depth) {
-        left += number(j, view, "hvm.left"), top += number(j, view, "hvm.top");
-        view = jobject(get(j, view, "hvm.parent"));
-        if (view) left -= number(j, view, "hvm.scrollX"), top -= number(j, view, "hvm.scrollY");
-    }
-    return {left, top};
 }
 
 // ------------------------------------------------------------------------------------------------- surfaces ---
@@ -609,7 +590,7 @@ bool click(Jni& j, Ctx& x, jobject self) {
 
 void setChecked(Jni& j, Ctx& x, jobject self, bool on) {
     if ((get(j, self, "hvm.checked") != 0) == on) return;
-    put(j, self, "hvm.checked", on);
+    put(j, self, "hvm.checked", on), views(j).draw = true;
     if (const jobject listener = jobject(get(j, self, "hvm.checkListener")))
         run(j, x, listener, "android/widget/CompoundButton$OnCheckedChangeListener", "onCheckedChanged", "(Landroid/widget/CompoundButton;Z)V", {self, on});
 }
@@ -643,13 +624,14 @@ void registerTouches(Jni& j) {
         const auto& at = m.fingers.front();
         const bool inside = at.x >= -16 && at.y >= -16 && at.x < float(number(j, self, "hvm.right") - number(j, self, "hvm.left") + 16) && at.y < float(number(j, self, "hvm.bottom") - number(j, self, "hvm.top") + 16);
         if (m.action == 1 && get(j, self, "hvm.pressed")) run(j, x, self, kView, "performClick", "()Z");
-        put(j, self, "hvm.pressed", m.action == 0 || (m.action == 2 && inside && get(j, self, "hvm.pressed")));
+        const bool pressed = m.action == 0 || (m.action == 2 && inside && get(j, self, "hvm.pressed"));
+        if (pressed != (get(j, self, "hvm.pressed") != 0)) put(j, self, "hvm.pressed", pressed), views(j).draw = true;
         return JValue(1);
     });
     method(j, kView, "performClick", "()Z", [](Jni& j, Ctx& x, jobject self, const auto&) { return JValue(click(j, x, self)); });
     method(j, kView, "callOnClick", "()Z", [](Jni& j, Ctx& x, jobject self, const auto&) { return JValue(click(j, x, self)); });
     method(j, kView, "isPressed", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) { return get(j, self, "hvm.pressed"); });
-    method(j, kView, "setPressed", "(Z)V", [](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, "hvm.pressed", a[0]); return JValue(0); });
+    method(j, kView, "setPressed", "(Z)V", [](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, "hvm.pressed", a[0]), views(j).draw = true; return JValue(0); });
     method(j, kView, "setClickable", "(Z)V", [](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, "hvm.clickable", a[0] & 1 ? 1 : 2); return JValue(0); });
     method(j, kView, "isClickable", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) { return JValue(clickable(j, self)); });
     method(j, kView, "hasOnClickListeners", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) { return JValue(get(j, self, "hvm.clickListener") != 0); });
@@ -972,7 +954,6 @@ void updateViews(Jni& j, Ctx& x, int width, int height) {
     try {
         if (decor && wanted.layout.exchange(false)) {
             attach(j, x, decor);
-            ++x.proc.service<Pass>().number;
             measure(j, x, decor, spec(width, kExactly), spec(height, kExactly));
             layout(j, x, decor, 0, 0, width, height);
             wanted.draw = true;
@@ -988,6 +969,7 @@ void updateViews(Jni& j, Ctx& x, int width, int height) {
             if (Dex::isAssignableFromJni(x.proc, classOf(j, one), "android/view/ViewTreeObserver$OnPreDrawListener")) run(j, x, one, "android/view/ViewTreeObserver$OnPreDrawListener", "onPreDraw", "()Z");
             else run(j, x, one, "android/view/ViewTreeObserver$OnDrawListener", "onDraw", "()V");
         }
+        if (decor) drawViews(j, x, decor, width, height);
     } catch (const Thrown&) {}   // the caller looks
 }
 void dropSurfaces(Jni& j, Ctx& x) {

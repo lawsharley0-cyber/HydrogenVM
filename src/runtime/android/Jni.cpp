@@ -264,10 +264,17 @@ JValue Jni::invoke(Ctx& x, uint32_t id, jobject self, const std::vector<JValue>&
     // class (com/foo/GameActivity) calls getFilesDir, getAssets, ... of Context.
     static const std::string kContext = "android/content/Context", kActivity = "android/app/Activity",
                              kObject = "java/lang/Object";
-    // The object's class and its superclasses, then the method's class and its superclasses.
+    // The object's class and its superclasses, then the method's class and its superclasses. What a game's own
+    // class is made from stands in its DEX file: its FrameLayout measures as a FrameLayout, not as any View.
+    const bool dex = interpretsDex.load(std::memory_order_relaxed);
+    const auto above = [&](const std::string& cls) {
+        std::string from;
+        uint32_t flags = 0;
+        return dex && Dex::classInfoFromJni(proc, cls, from, flags) ? from : superOf(cls);
+    };
     for (const std::string& start : {objCls, m.cls}) {
         std::string c = start;
-        for (int depth = 0; depth < 32 && !c.empty(); ++depth, c = superOf(c)) {
+        for (int depth = 0; depth < 32 && !c.empty(); ++depth, c = above(c)) {
             auto it = impls.find(c + "." + m.name + m.sig);
             if (it != impls.end()) return it->second(*this, x, self, args);
         }
