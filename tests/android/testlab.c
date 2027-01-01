@@ -693,7 +693,28 @@ static void test_b3_files(void) {
     unlink(path);
 }
 
+/* Names from a folder's descriptor, as Flutter's engine opens its files. */
+static void test_folder_descriptors(void) {
+    const int here = open("/tmp", 0x4000); /* O_DIRECTORY */
+    const int made = mkdirat(here, "hvm-at", 0700);
+    const int folder = openat(here, "hvm-at", 0x4000);
+    const int file = openat(folder, "leaf", 2 | 0x40, 0600);
+    check("mkdirat and openat start at a folder's descriptor", here >= 0 && (made == 0 || errno == 17) && folder >= 0 && file >= 0, "errno", errno);
+    check("faccessat finds the file there and not beside it",
+          faccessat(folder, "leaf", 0, 0) == 0 && faccessat(here, "leaf", 0, 0) == -1 && errno == 2 && faccessat(-100, "/tmp/hvm-at/leaf", 0, 0) == 0, "errno", errno);
+    void* all = fdopendir(folder);
+    int seen = 0;
+    for (const char* entry; all && (entry = (const char*)readdir(all));) seen += strcmp(entry + 19, "leaf") == 0; /* d_name */
+    check("fdopendir lists the folder of a descriptor", seen == 1, "seen", seen);
+    if (all) closedir(all);
+    if (file >= 0) close(file);
+    if (here >= 0) close(here);
+    unlink("/tmp/hvm-at/leaf");
+    rmdir("/tmp/hvm-at");
+}
+
 static void test_phase_b3(void) {
+    test_folder_descriptors();
     test_b3_sockets();
     test_b3_descriptors();
     test_b3_files();

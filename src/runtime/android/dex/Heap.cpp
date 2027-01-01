@@ -626,6 +626,11 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/util/concurrent/CancellationException;", u"Ljava/lang/IllegalStateException;"},
         {u"Ljava/util/concurrent/ExecutionException;", u"Ljava/lang/Exception;"},
         {u"Ljava/util/concurrent/TimeoutException;", u"Ljava/lang/Exception;"},
+        {u"Ljava/lang/NoSuchFieldException;", u"Ljava/lang/ReflectiveOperationException;"},
+        {u"Ljava/lang/NoSuchMethodException;", u"Ljava/lang/ReflectiveOperationException;"},
+        {u"Ljava/lang/ClassNotFoundException;", u"Ljava/lang/ReflectiveOperationException;"},
+        {u"Ljava/lang/IllegalAccessException;", u"Ljava/lang/ReflectiveOperationException;"},
+        {u"Ljava/lang/InstantiationException;", u"Ljava/lang/ReflectiveOperationException;"},
         {u"Ljava/lang/reflect/InvocationTargetException;", u"Ljava/lang/ReflectiveOperationException;"},
         {u"Ljava/lang/Class;", u"Ljava/lang/reflect/Type;"},
         {u"Ljava/lang/reflect/ParameterizedType;", u"Ljava/lang/reflect/Type;"},
@@ -645,6 +650,7 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/io/UnsupportedEncodingException;", u"Ljava/io/IOException;"},
         {u"Ljava/net/MalformedURLException;", u"Ljava/io/IOException;"},
         {u"Ljava/nio/file/NoSuchFileException;", u"Ljava/io/IOException;"},
+        {u"Lorg/xmlpull/v1/XmlPullParserException;", u"Ljava/lang/Exception;"},
         {u"Ljava/net/URISyntaxException;", u"Ljava/lang/Exception;"},
         {u"Ljava/util/NoSuchElementException;", u"Ljava/lang/RuntimeException;"},
         {u"Ljava/util/ConcurrentModificationException;", u"Ljava/lang/RuntimeException;"},
@@ -735,6 +741,13 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Landroid/widget/GridView;", u"Landroid/widget/AbsListView;"},
         {u"Landroid/widget/AbsSpinner;", u"Landroid/widget/AdapterView;"},
         {u"Landroid/widget/Spinner;", u"Landroid/widget/AbsSpinner;"},
+        {u"Landroid/widget/RelativeLayout$LayoutParams;", u"Landroid/view/ViewGroup$MarginLayoutParams;"},
+        {u"Landroid/graphics/drawable/BitmapDrawable;", u"Landroid/graphics/drawable/Drawable;"},
+        {u"Landroid/graphics/drawable/StateListDrawable;", u"Landroid/graphics/drawable/Drawable;"},
+        {u"Landroid/graphics/drawable/GradientDrawable;", u"Landroid/graphics/drawable/Drawable;"},
+        {u"Landroid/graphics/drawable/NinePatchDrawable;", u"Landroid/graphics/drawable/Drawable;"},
+        {u"Landroid/content/res/Resources$NotFoundException;", u"Ljava/lang/RuntimeException;"},
+        {u"Landroid/view/InflateException;", u"Ljava/lang/RuntimeException;"},
         {u"Landroid/view/animation/DecelerateInterpolator;", u"Landroid/view/animation/Interpolator;"},
         {u"Landroid/view/animation/AccelerateInterpolator;", u"Landroid/view/animation/Interpolator;"},
         {u"Landroid/view/animation/AccelerateDecelerateInterpolator;", u"Landroid/view/animation/Interpolator;"},
@@ -761,6 +774,10 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
             return true;
     }
     if (from == u"Ljava/util/Properties;" && (to == u"Ljava/util/Hashtable;" || to == u"Ljava/util/Map;")) return true;
+    if (from == u"Landroid/content/res/XmlBlock$Parser;" || from == u"Landroid/content/res/XmlResourceParser;")
+        return to == u"Landroid/content/res/XmlResourceParser;" || to == u"Lorg/xmlpull/v1/XmlPullParser;" || to == u"Landroid/util/AttributeSet;" || to == u"Ljava/lang/AutoCloseable;";
+    if (to == u"Landroid/view/ViewParent;" || to == u"Landroid/view/ViewManager;")
+        return from == u"Landroid/view/ViewGroup;" || assignable(from, u"Landroid/view/ViewGroup;");
     if (to == u"Landroid/view/Window$Callback;" && (from == u"Landroid/app/Activity;" || assignable(from, u"Landroid/app/Activity;"))) return true;
     if (to == u"Ljava/io/DataInput;" && (from == u"Ljava/io/DataInputStream;" || from == u"Ljava/io/RandomAccessFile;" || from == u"Ljava/io/ObjectInputStream;")) return true;
     if (to == u"Ljava/io/DataOutput;" && (from == u"Ljava/io/DataOutputStream;" || from == u"Ljava/io/RandomAccessFile;" || from == u"Ljava/io/ObjectOutputStream;")) return true;
@@ -774,11 +791,11 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
             from == u"Ljava/io/RandomAccessFile;")
             return true;
     }
-    auto type = from;
-    while (true) {
-        const auto parent = parents.find(type);
-        if (parent == parents.end()) break;
-        type = parent->second;
+    std::u16string type(from);
+    for (int depth = 0; depth < 64; ++depth) {
+        if (const auto parent = parents.find(type); parent != parents.end()) type = parent->second;
+        else if (std::u16string above = hostParents_ ? hostParents_(type) : std::u16string(); !above.empty()) type = std::move(above);
+        else break;
         if (type == to) return true;
     }
     return classAssignable_ && classAssignable_(from, to);

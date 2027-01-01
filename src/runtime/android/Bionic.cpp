@@ -35,6 +35,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <mutex>
+#include <optional>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
@@ -261,6 +262,40 @@ int32_t b_open(Ctx& x, GuestPtr path, uint32_t flags, VarArgs va) {
     noteExternalPath(x.proc, x.proc.hostPath(x.proc.readCString(path)));
     return int32_t(callIos(x, "_open", {path, darwinOpenFlags(flags), mode}));
 }
+std::optional<std::string> pathOf(Ctx& x, int32_t fd) {
+    const GuestPtr out = x.proc.heap().alloc(1024);
+    const bool known = int32_t(callIos(x, "_fcntl", {uint32_t(fd), 50u, out})) == 0;   // F_GETPATH
+    std::optional<std::string> path;
+    if (known) path = x.proc.readCString(out);
+    x.proc.heap().free(out);
+    return path;
+}
+// The name as it is from the folder `dir`: a whole path, or one from where the game stands, is itself.
+std::string nameFrom(Ctx& x, int32_t dir, GuestPtr path) {
+    const std::string name = x.proc.readCString(path);
+    if (dir == -100 || name.starts_with('/')) return name;   // AT_FDCWD
+    const auto folder = pathOf(x, dir);
+    return folder ? *folder + "/" + name : name;
+}
+int32_t b_faccessat(Ctx& x, int32_t dir, GuestPtr path, int32_t mode, int32_t) {
+    const bool there = ::access(x.proc.hostPath(nameFrom(x, dir, path)).c_str(), mode) == 0;
+    if (!there) x.mem.write<uint32_t>(darwinErrnoAddr(x), uint32_t(errno));   // ENOENT, EACCES, ENOTDIR: the same number everywhere
+    return there ? 0 : -1;
+}
+struct GuestName {   // the name, where guest code can read it
+    Process& proc;
+    GuestPtr at;
+    GuestName(Ctx& x, const std::string& name) : proc(x.proc), at(x.proc.heap().alloc(uint32_t(name.size() + 1))) { std::memcpy(x.mem.host(at), name.c_str(), name.size() + 1); }
+    GuestName(const GuestName&) = delete;
+    ~GuestName() { proc.heap().free(at); }
+};
+int32_t b_mkdirat(Ctx& x, int32_t dir, GuestPtr path, uint32_t mode) { return int32_t(callIos(x, "_mkdir", {GuestName(x, nameFrom(x, dir, path)).at, mode})); }
+int32_t b_openat(Ctx& x, int32_t dir, GuestPtr path, uint32_t flags, VarArgs va) {
+    const uint32_t mode = (flags & 0x40) ? va.args.word() : 0;
+    const std::string name = nameFrom(x, dir, path);
+    noteExternalPath(x.proc, x.proc.hostPath(name));
+    return int32_t(callIos(x, "_open", {GuestName(x, name).at, darwinOpenFlags(flags), mode}));
+}
 int32_t b_open2(Ctx& x, GuestPtr path, uint32_t flags) {
     noteExternalPath(x.proc, x.proc.hostPath(x.proc.readCString(path)));
     return int32_t(callIos(x, "_open", {path, darwinOpenFlags(flags), 0u}));
@@ -478,6 +513,12 @@ uint32_t b_opendir(Ctx& x, GuestPtr path) {
     auto& ds = x.proc.service<Dirs>();
     std::lock_guard<std::mutex> lk(ds.mu);
     ds.entry[d] = x.proc.heap().allocZeroed(280);
+    return d;
+}
+uint32_t b_fdopendir(Ctx& x, int32_t fd) {
+    const auto folder = pathOf(x, fd);
+    const uint32_t d = folder ? b_opendir(x, GuestName(x, *folder).at) : 0;
+    if (d) callIos(x, "_close", {uint32_t(fd)});   // closedir closes it
     return d;
 }
 // Reads the next entry through the iOS readdir (Darwin dirent) into the bionic layout at `out`.
@@ -972,6 +1013,9 @@ void registerBionic(Process& p) {
     B(b_atomicDec, "__atomic_dec", "host atomic decrement");
     B(b_findExidx, "__gnu_Unwind_Find_exidx", "the library's PT_ARM_EXIDX table");
     B(b_open, "open", "Linux open flags translated to the iOS open");
+    B(b_faccessat, "faccessat", "access from a folder's descriptor");
+    B(b_mkdirat, "mkdirat", "mkdir from a folder's descriptor");
+    B(b_openat, "openat", "open from a folder's descriptor");
     B(b_open2, "__open_2", "FORTIFY 2-argument open");
     B(b_fcntl, "fcntl", "Linux status flags translated to the iOS fcntl");
     B(b_stat, "stat", "bionic struct stat");
@@ -989,6 +1033,7 @@ void registerBionic(Process& p) {
     B(b_pwrite64, "pwrite64", "positional write with ARM32 aligned off64_t");
     B(b_sendfile, "sendfile", "transfer with ARM32 off_t");
     B(b_sendfile64, "sendfile64", "transfer with ARM32 off64_t");
+    B(b_fdopendir, "fdopendir", "opendir of the folder that a descriptor is open on");
     B(b_opendir, "opendir", "iOS opendir with a bionic dirent buffer");
     B(b_readdir, "readdir", "bionic struct dirent");
     B(b_readdir_r, "readdir_r", "bionic struct dirent");

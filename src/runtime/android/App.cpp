@@ -2076,7 +2076,7 @@ struct DexActivityDriver final : Driver {
         const jobject renderer = glSurfaceViewRenderer(x.proc);
         if (!renderer || !HostGL::enabled(x.proc)) return;
         if (!glReady) {
-            createContext(x.proc, glSurf, 2);
+            createContext(x.proc, glSurf, glSurfaceViewVersion(x.proc) >= 2 ? 2 : 1);
             HostGL::contextMakeCurrent(x.proc, glSurf.context);
             attachDrawable(x.proc, x.cpu, glSurf, s.width, s.height);
             setCurrentSurface(&glSurf);

@@ -1,0 +1,2 @@
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/picture"
+    android:layout_width="1px" android:layout_height="2px" android:src="@drawable/dot" />

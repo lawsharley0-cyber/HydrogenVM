@@ -87,6 +87,11 @@ void registerJavaPlatform(Jni& j) {
         j.method(c, "getFilesDir", "()Ljava/io/File;", [&p](Jni& j, Ctx&, jobject, const auto&) {
             return JValue(newFile(j, ensureDir(p, fs::path(p.homePath()) / "Library/files")));
         });
+        j.method(c, "getDir", "(Ljava/lang/String;I)Ljava/io/File;", [&p](Jni& j, Ctx&, jobject, const auto& a) {
+            std::string name = "app_" + j.string(jobject(a[0]));
+            std::replace(name.begin(), name.end(), '/', '_');
+            return JValue(newFile(j, ensureDir(p, fs::path(p.homePath()) / "Library" / name)));
+        });
         j.method(c, "getCacheDir", "()Ljava/io/File;", [&p](Jni& j, Ctx&, jobject, const auto&) {
             return JValue(newFile(j, ensureDir(p, fs::path(p.homePath()) / "Library/Caches/app")));
         });

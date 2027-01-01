@@ -2375,8 +2375,17 @@ void registerJavaStdlib(Jni& j) {
         j.invoke(x, j.methodId("java/io/ByteArrayInputStream", "<init>", "([B)V", false), bis, {arr});
         return JValue(bis);
     });
-    j.method(kCls, "getPackage", "()Ljava/lang/Package;", [](Jni& j, Ctx&, jobject, const auto&) {
-        return JValue(j.newObject("java/lang/Package"));
+    j.method("java/lang/Package", "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        return JValue(j.get(self)->fields["hvm.name"]);
+    });
+    j.method(kCls, "getPackage", "()Ljava/lang/Package;", [](Jni& j, Ctx& x, jobject self, const auto&) {
+        const std::string name = j.string(jobject(j.invoke(x, j.methodId("java/lang/Class", "getName", "()Ljava/lang/String;", false), self, {})));
+        const jobject package = j.newObject("java/lang/Package");
+        const jobject text = j.newString(name.substr(0, name.find_last_of('.') == std::string::npos ? 0 : name.find_last_of('.')));
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        j.get(package)->fields["hvm.name"] = text, j.get(text)->permanent = true;
+        return JValue(package);
     });
     j.method(kCls, "getInterfaces", "()[Ljava/lang/Class;", [classTarget](Jni& j, Ctx& x, jobject self, const auto&) {
         const auto ifaces = Dex::classInterfacesFromJni(x.proc, classTarget(j, self));

@@ -159,7 +159,7 @@ bool isThrowableClass(std::u16string_view d) {
            d == u"Ljava/util/NoSuchElementException;" || d == u"Ljava/util/ConcurrentModificationException;" ||
            d == u"Ljava/util/MissingResourceException;" || d == u"Ljava/util/concurrent/CancellationException;" ||
            d == u"Ljava/util/concurrent/ExecutionException;" || d == u"Ljava/util/concurrent/TimeoutException;" ||
-           d == u"Ljava/lang/reflect/InvocationTargetException;";
+           d == u"Ljava/lang/reflect/InvocationTargetException;" || d == u"Ljava/lang/ReflectiveOperationException;";
 }
 
 } // namespace

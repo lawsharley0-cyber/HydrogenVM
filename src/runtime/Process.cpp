@@ -1632,17 +1632,23 @@ std::string Process::guestPath(const std::string& hostPath) const {
     const std::string norm = canonVar(hostPath);
     if (matchesPathPrefix(norm, "/var/mobile/Applications")) return norm;
     // Longest host prefix first: the bundle, its home's tmp, then the home.
-    const std::pair<std::string, std::string> mappings[] = {
-        {canonVar(bundlePath()), guestBundlePath_},
-        {canonVar(homePath_ + "/tmp"), guestHomePath_ + "/tmp"},
-        {canonVar(homePath_), guestHomePath_},
+    const auto from = [&](const std::string& bundle, const std::string& home) -> std::string {
+        const std::pair<std::string, std::string> mappings[] = {
+            {canonVar(bundle), guestBundlePath_},
+            {canonVar(home + "/tmp"), guestHomePath_ + "/tmp"},
+            {canonVar(home), guestHomePath_},
+        };
+        const std::pair<std::string, std::string>* best = nullptr;
+        for (const auto& m : mappings)
+            if (!m.first.empty() && !m.second.empty() && matchesPathPrefix(norm, m.first) &&
+                (!best || m.first.size() > best->first.size()))
+                best = &m;
+        return best ? best->second + norm.substr(best->first.size()) : std::string();
     };
-    const std::pair<std::string, std::string>* best = nullptr;
-    for (const auto& m : mappings)
-        if (!m.first.empty() && !m.second.empty() && matchesPathPrefix(norm, m.first) &&
-            (!best || m.first.size() > best->first.size()))
-            best = &m;
-    return best ? best->second + norm.substr(best->first.size()) : hostPath;
+    std::string guest = from(bundlePath(), homePath_);
+    // An open file tells where it really is, which is somewhere else when a link leads to the game's folders.
+    if (guest.empty() && norm.starts_with('/')) guest = from(realFolder(bundlePath()), realFolder(homePath_));
+    return guest.empty() ? hostPath : guest;
 }
 
 std::string Process::getenv(const std::string& name) const {

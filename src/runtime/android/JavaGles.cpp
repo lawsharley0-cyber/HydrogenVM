@@ -18,6 +18,7 @@ struct GlViewState {
     explicit GlViewState(Process&) {}
     std::mutex mu;
     jobject view = 0;
+    uint32_t version = 1;   // of OpenGL ES, as setEGLContextClientVersion said
     jobject renderer = 0;
     std::deque<jobject> events;
     std::unique_ptr<GuestScratch> vtxScratch;
@@ -119,6 +120,12 @@ jobject glSurfaceViewRenderer(Process& p) {
     return st.renderer;
 }
 
+uint32_t glSurfaceViewVersion(Process& p) {
+    auto& st = p.service<GlViewState>();
+    std::lock_guard<std::mutex> lk(st.mu);
+    return st.version;
+}
+
 void drainGlSurfaceViewEvents(Jni& j, Ctx& x) {
     auto& st = x.proc.service<GlViewState>();
     std::deque<jobject> batch;
@@ -161,8 +168,19 @@ void registerJavaGles(Jni& j) {
     });
     j.method(kGsv, "setEGLConfigChooser", "(Landroid/opengl/GLSurfaceView$EGLConfigChooser;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kGsv, "setEGLConfigChooser", "(IIIIII)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kGsv, "setEGLContextFactory", "(Landroid/opengl/GLSurfaceView$EGLContextFactory;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kGsv, "setEGLContextClientVersion", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    // A game has its own factory to ask for OpenGL ES 2 or later (Godot, libGDX): without one it gets version 1.
+    j.method(kGsv, "setEGLContextFactory", "(Landroid/opengl/GLSurfaceView$EGLContextFactory;)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        auto& st = x.proc.service<GlViewState>();
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (a[0]) st.version = 2;
+        return JValue(0);
+    });
+    j.method(kGsv, "setEGLContextClientVersion", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) {
+        auto& st = x.proc.service<GlViewState>();
+        std::lock_guard<std::mutex> lk(st.mu);
+        st.version = uint32_t(a[0]);
+        return JValue(0);
+    });
     j.method(kGsv, "setPreserveEGLContextOnPause", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kGsv, "setRenderMode", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kGsv, "requestRender", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });

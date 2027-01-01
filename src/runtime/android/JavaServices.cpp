@@ -369,21 +369,17 @@ void registerJavaServices(Jni& j) {
         {"media_router", "android/media/MediaRouter"}, {"input_method", "android/view/inputmethod/InputMethodManager"},
         {"uimode", "android/app/UiModeManager"}, {"keyguard", "android/app/KeyguardManager"},
         {"input", "android/hardware/input/InputManager"}, {"clipboard", "android/content/ClipboardManager"},
-        {"layout_inflater", "android/view/LayoutInflater"}};
+        {"layout_inflater", "android/view/LayoutInflater"},
+        {"storage", "android/os/storage/StorageManager"}};
     for (const char* ctx : {"android/content/Context", "android/app/Activity"}) {
-        j.method(ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", [&p, serviceClass](Jni& j, Ctx&, jobject self, const auto& a) {
+        j.method(ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", [&p, serviceClass](Jni& j, Ctx&, jobject, const auto& a) {
             const std::string name = str(j, a[0]);
             auto it = serviceClass.find(name);
             if (it == serviceClass.end()) {
                 p.reportDefaulted("Context.getSystemService(\"" + name + "\") -> null");
                 return JValue(0);
             }
-            const jobject svc = singleton(j, it->second);
-            if (name == "layout_inflater" && self) {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* o = j.get(svc)) o->fields["hvm.context"] = self;
-            }
-            return JValue(svc);
+            return JValue(singleton(j, it->second));
         });
         j.method(ctx, "getIntent", "()Landroid/content/Intent;", [](Jni& j, Ctx&, jobject, const auto&) {
             return JValue(singleton(j, "android/content/Intent"));

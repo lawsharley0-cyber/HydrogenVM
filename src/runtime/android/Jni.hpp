@@ -126,6 +126,7 @@ void registerJavaUi(Jni& j);
 void registerJavaStdlib(Jni& j);
 void registerJavaGles(Jni& j);
 jobject glSurfaceViewRenderer(Process& p);
+uint32_t glSurfaceViewVersion(Process& process);
 void drainGlSurfaceViewEvents(Jni& j, Ctx& x);
 // Generated Java placeholders (Placeholders.cpp); registered last, never over a real method.
 void registerJniPlaceholders(Jni& j);

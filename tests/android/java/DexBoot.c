@@ -1,13 +1,19 @@
 // The checks are in Boot.java; this prints them.
 #include "../hvm_android.h"
 
+#ifndef CHECK
+#define CHECK Java_test_Boot_check
+#define WHAT "FAIL Android's own java.util.concurrent, check 00\n"
+#define DONE "done: Android's own classes\n"
+#endif
+
 __attribute__((visibility("default")))
-void Java_test_Boot_check(void* env, void* cls, int number, int good) {
+void CHECK(void* env, void* cls, int number, int good) {
     (void)env;
     (void)cls;
-    char line[] = "FAIL Android's own java.util.concurrent, check 00\n";
+    char line[] = WHAT;
     if (number == 0) {
-        static const char end[] = "done: Android's own classes\n";
+        static const char end[] = DONE;
         static const char bad[] = "FAIL not every check ran\n";
         if (!good) write(1, bad, sizeof(bad) - 1);
         write(1, end, sizeof(end) - 1);

@@ -2,7 +2,8 @@ Classes of Android's own Java library
 =====================================
 
 The files in java/ are from the Android Open Source Project, platform/libcore, tag android-4.0.4_r2.1 (luni/src/main/java;
-org/json from json/src/main/java), and from platform/frameworks/base, same tag (core/java): android/util, com/android/internal/util.
+org/json from json/src/main/java), and from platform/frameworks/base, same tag (core/java): android/animation, android/os,
+android/util, com/android/internal/util.
 HydrogenVM runs them in its own interpreter, for the classes that it doesn't have itself; boot.inc is the same code as a
 DEX file, made by tools/android_boot.py.
 
@@ -13,6 +14,7 @@ members of JCP JSR-166 Expert Group and released to the public domain. Each file
 Changed, with a "HydrogenVM:" remark at each place: libcore/net/UriCodec.java and java/net/URLEncoder.java (they used two
 helpers of Android's own); in java/util, Arrays, BitSet, Collection, Comparator, Iterator, List and Map (methods of later
 Androids added), EnumMap and EnumSet (how they get an enum's constants), EventObject, Vector (text of an error) and
-Properties (without its XML files). libcore/icu is HydrogenVM's. All others are as they were.
+Properties (without its XML files). libcore/icu, libcore/io, dalvik/system
+and java/nio/charset/Charsets.java are HydrogenVM's. All others are as they were.
 
 This product includes software developed as part of the Apache Harmony project of The Apache Software Foundation.

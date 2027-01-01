@@ -21,6 +21,7 @@ bool readFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std:
 bool writeFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std::string& fieldName,
                        jobject receiver, JValue value);
 void registerReflection(Jni& jni);
+void registerFormat(Jni& jni);   // String.format, for libraries and the host's own classes
 // Class and method of each place where an exception was made, or where this thread is now (0). The innermost is first.
 std::vector<std::pair<std::string, std::string>> stackTrace(Process& process, Jni& jni, jobject throwable);
 std::vector<jobject> collectionElementsFromJni(Process& process, Jni& jni, jobject ref);

@@ -1,0 +1,29 @@
+<resources>
+    <string name="name">Screens</string>
+    <string name="again">@string/name</string>
+    <string name="points">%1$s has %2$d points</string>
+    <string name="side">upright</string>
+    <string name="tongue">other</string>
+    <string name="age">old</string>
+    <string name="newer">no</string>
+    <integer name="seven">7</integer>
+    <bool name="yes">true</bool>
+    <color name="sky">#8040a0ff</color>
+    <dimen name="ten">10dp</dimen>
+    <dimen name="small">0.2dp</dimen>
+    <dimen name="three">3px</dimen>
+    <item name="half" type="fraction">50%</item>
+    <string-array name="days"><item>Mo</item><item>@string/name</item><item>We</item></string-array>
+    <integer-array name="primes"><item>2</item><item>3</item><item>5</item></integer-array>
+    <plurals name="lives"><item quantity="one">%d life</item><item quantity="other">%d lives</item></plurals>
+    <attr name="speed" format="integer" />
+    <attr name="title" format="string" />
+    <attr name="paint" format="color|reference" />
+    <attr name="look" format="reference" />
+    <declare-styleable name="Dial"><attr name="speed" /><attr name="title" /><attr name="paint" /></declare-styleable>
+    <style name="Plain"><item name="paint">#ff00ff00</item><item name="speed">1</item><item name="title">plain</item></style>
+    <style name="Plain.Night"><item name="paint">@color/sky</item><item name="look">@style/Look</item></style>
+    <style name="Look"><item name="speed">2</item><item name="title">look</item></style>
+    <style name="Fast"><item name="speed">3</item></style>
+    <item name="dial" type="id" />
+</resources>

@@ -7,11 +7,16 @@ The sources in boot/java are Android 4.0.4's, unchanged (NOTICE.txt there). Add 
 r8.jar comes from https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.7.18/r8-8.7.18.jar.
 
     python3 tools/android_boot.py --d8 r8.jar --test   # the check in tests/android/java: Boot.java to boot.dex
+    python3 tools/android_boot.py --d8 r8.jar --screens aapt2 android.jar   # Screens.java and screens/ to screens.zip
+
+aapt2 is in https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/8.7.3-12006047/aapt2-8.7.3-12006047-linux.jar,
+android.jar in https://dl.google.com/android/repository/android-15_r05.zip.
 """
 import argparse
 import struct
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,10 +47,22 @@ public final class Unsafe {
     public native void putObjectVolatile(Object o, long at, Object v);
     public native void putOrderedObject(Object o, long at, Object v);
 }
-""", "android/util/Log.java": "package android.util; public class Log { public static native int e(String tag, String text); }"}
-
-
-ANDROID = {"android/util/Log.java": "package android.util; public class Log { public static native int e(String tag, String text); }",
+"""}
+# The same for both.
+PHONE = {"android/util/Log.java": "package android.util; public class Log { public static native int e(String tag, String text); }",
+         "android/os/Handler.java": """package android.os;
+public class Handler {
+    public void handleMessage(Message m) {}
+    public final native Message obtainMessage(int what);
+    public final native boolean sendMessage(Message m);
+    public final native boolean sendMessageDelayed(Message m, long millis);
+    public final native void removeMessages(int what);
+}
+""", "android/os/Message.java": "package android.os; public final class Message {}",
+         "android/os/SystemClock.java": "package android.os; public final class SystemClock { public static native long elapsedRealtime(); }"}
+STUBS |= PHONE
+# What the check needs besides.
+ANDROID = PHONE | {
            "android/util/LruCache.java": """package android.util;
 public class LruCache<K, V> {
     public LruCache(int size) {}
@@ -112,14 +129,33 @@ def write_library(code: bytes) -> None:
                                    + "\n".join(lines) + "\n};\n")
 
 
+def screens(d8: Path, work: Path, aapt2: Path, android: Path) -> None:
+    """tests/android/java: Screens.java and screens/ to screens.zip, what an APK of them holds."""
+    source, kept = TEST / "screens", ("classes.dex", "resources.arsc", "AndroidManifest.xml", "res/")
+    subprocess.run([aapt2, "compile", "--dir", source / "res", "-o", work / "compiled.zip"], check=True)
+    subprocess.run([aapt2, "link", "-I", android, "--manifest", source / "AndroidManifest.xml", "--java", work / "gen", "-o", work / "linked.zip",
+                    "--auto-add-overlay", work / "compiled.zip"], check=True)
+    out = work / "out"
+    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", android, "-d", out, TEST / "Screens.java", *(work / "gen").rglob("R.java")], check=True)
+    subprocess.run(["java", "-cp", d8, "com.android.tools.r8.D8", "--min-api", "15", "--release", "--lib", android, "--output", work, *out.rglob("*.class")], check=True)
+    with zipfile.ZipFile(work / "linked.zip") as linked, zipfile.ZipFile(TEST / "screens.zip", "w", zipfile.ZIP_DEFLATED) as made:
+        files = {name: linked.read(name) for name in linked.namelist()} | {"classes.dex": (work / "classes.dex").read_bytes()}
+        for name, data in sorted(files.items()):
+            if name.startswith(kept):
+                made.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED)   # no time in it: the same bytes each time
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--d8", type=Path, required=True)
     parser.add_argument("--test", action="store_true")
+    parser.add_argument("--screens", nargs=2, type=Path, metavar=("AAPT2", "ANDROID_JAR"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         work, d8 = Path(folder), args.d8.resolve()
         try:
+            if args.screens:
+                return screens(d8, work, *(path.resolve() for path in args.screens))
             if args.test:
                 own = {str(f.relative_to(BOOT / "java")): f.read_text() for part in ("org", "android", "com")   # a desktop has none
                        for f in sorted((BOOT / "java" / part).rglob("*.java"))}

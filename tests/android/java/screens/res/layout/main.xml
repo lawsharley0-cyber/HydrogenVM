@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="@dimen/ten"
+        android:layout_marginTop="3px" android:layout_weight="2" android:text="@string/name" android:tag="first" android:visibility="gone" />
+    <view class="hvm.screens.Screens$Dial" android:id="@id/dial" android:layout_width="40px" android:layout_height="match_parent" app:title="tag" style="@style/Fast" />
+    <include layout="@layout/part" />
+    <include android:id="@+id/renamed" layout="@layout/one" />
+    <ViewStub android:id="@+id/later" android:inflatedId="@+id/now" android:layout="@layout/one" android:layout_width="5px" android:layout_height="6px" />
+    <FrameLayout android:id="@+id/frame" android:layout_width="match_parent" android:layout_height="match_parent" />
+</LinearLayout>
