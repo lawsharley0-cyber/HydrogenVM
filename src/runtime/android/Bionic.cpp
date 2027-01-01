@@ -11,6 +11,7 @@
 //     detach-state values, unnamed semaphores, and error codes returned by pthread functions;
 //   * old bionic atomics, Android logging and the unwinder's exception-index lookup.
 #include "runtime/android/Android.hpp"
+#include "runtime/MemoryDiagnostics.hpp"
 #include "runtime/android/Etc1.hpp"
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/Process.hpp"
@@ -176,6 +177,13 @@ void androidLog(Ctx& x, int prio, GuestPtr tag, const std::string& msg) {
     std::string line = std::string(priorityName(prio)) + "/" + (tag ? x.proc.readCString(tag, 128) : std::string("?")) + ": " + msg;
     if (line.empty() || line.back() != '\n') line.push_back('\n');
     x.proc.log(prio >= 6 ? LogLevel::GuestStderr : LogLevel::GuestStdout, line);
+    // Source reports the same fatal error for host pressure and exhausted
+    // 32-bit address space. Capture both before the process tears down.
+    if (msg.find("Out of memory or address space") != std::string::npos) {
+        const auto heap = x.proc.heap().stats();
+        x.proc.log(LogLevel::Warning, "Android: guest heap " + std::to_string(heap.liveBytes >> 20) +
+                   " MiB live, " + std::to_string(heap.committed >> 20) + " MiB committed. Host " + memoryNote());
+    }
 }
 int32_t b_logWrite(Ctx& x, int32_t prio, GuestPtr tag, GuestPtr text) {
     androidLog(x, prio, tag, text ? x.proc.readCString(text) : std::string());

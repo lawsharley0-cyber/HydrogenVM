@@ -229,7 +229,7 @@ void fmodThread(Ctx& x, uint32_t self) {
 
 void registerFmodBridge(Process& p) { p.def<&fmodThread>("__hvm_fmod_audio"); }
 
-JValue invokeProxy(Jni& j, Ctx& x, jobject self, const std::string& name, const std::string& sig,
+JValue invokeProxy(Jni& j, Ctx& x, jobject self, const std::string& declaring, const std::string& name, const std::string& sig,
                    const std::vector<JValue>& args) {
     uint64_t ptr = 0;
     std::string iface;
@@ -238,7 +238,7 @@ JValue invokeProxy(Jni& j, Ctx& x, jobject self, const std::string& name, const 
         JObject* o = j.get(self);
         if (!o) return 0;
         ptr = o->fields["hvm.proxy"];
-        iface = o->cls;
+        iface = o->fields.count("hvm.interface." + declaring) ? declaring : o->cls;
     }
     if (name == "hashCode") return JValue(self);
     if (name == "equals") return JValue(args.empty() ? 0 : (jobject(args[0]) == self ? 1 : 0));
@@ -327,6 +327,16 @@ void offerNumbers(Jni& j) {
 void registerJavaServices(Jni& j) {
     Process& p = j.proc;
     const Surface surf = surfaceFor(p);
+
+    j.method("com/helper/NDKHelper", "getApplicationName", "()Ljava/lang/String;", [](Jni& j, Ctx& x, jobject, const auto&) {
+        const auto* info = x.proc.infoPlist();
+        return JValue(j.newString(info ? info->getString("CFBundleDisplayName", packageName(x.proc)) : packageName(x.proc)));
+    });
+    j.method("java/lang/String", "equals", "(Ljava/lang/Object;)Z", [](Jni& j, Ctx&, jobject self, const auto& a) {
+        std::lock_guard<std::recursive_mutex> lock(j.mu);
+        auto* other = j.get(jobject(a[0]));
+        return JValue(other && other->cls == "java/lang/String" && other->str == j.string(self));
+    });
 
     // android.os.Build: a generic ARM phone on Android 4.4.
     const std::map<std::string, std::string> build = {
@@ -660,8 +670,9 @@ void registerJavaServices(Jni& j) {
     j.method(kDm, "<init>", "()V", [fillMetrics](Jni& j, Ctx&, jobject self, const auto&) { fillMetrics(j, self); return JValue(0); });
     for (const char* n : {"getWidth"}) j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.width)); });
     for (const char* n : {"getHeight"}) j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(surf.height)); });
-    for (const char* n : {"getRotation", "getOrientation", "getDisplayId"})
-        j.method(kDisp, n, "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method(kDisp, "getDisplayId", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    for (const char* n : {"getRotation", "getOrientation"})
+        j.method(kDisp, n, "()I", [surf](Jni&, Ctx&, jobject, const auto&) { return JValue(surf.portrait ? 0 : 1); });
     j.method(kDisp, "getRefreshRate", "()F", [](Jni&, Ctx&, jobject, const auto&) { return jfloat(60.0f); });
     j.method(kDisp, "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("Built-in Screen")); });
     j.method("android/content/res/Resources", "getDisplayMetrics", "()Landroid/util/DisplayMetrics;", [fillMetrics, kDm](Jni& j, Ctx&, jobject, const auto&) {
@@ -795,17 +806,27 @@ void registerJavaServices(Jni& j) {
         return JValue(j.newString("public abstract void " + n + "()"));
     });
     const std::string kBridge = "bitter/jnibridge/JNIBridge";
-    j.method(kBridge, "newInterfaceProxy", "(JLjava/lang/Class;)Ljava/lang/Object;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        std::string iface = "java/lang/Object";
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* c = j.get(jobject(a[1]))) iface = c->cls;
-        }
-        const jobject h = j.newObject(iface);
+    // Older Unity passes one Class, newer players pass a Class[] even for Runnable.
+    const auto makeProxy = [](Jni& j, Ctx&, jobject, const auto& a) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(h)) o->fields["hvm.proxy"] = a[0];
+        const auto* type = j.get(jobject(a[1]));
+        if (!type) return JValue(0);
+        std::vector<std::string> interfaces;
+        if (type->isClass) interfaces.push_back(type->cls);
+        else for (const auto ref : type->refs) {
+            const auto* cls = j.get(ref);
+            if (!cls || !cls->isClass) return JValue(0);
+            interfaces.push_back(cls->cls);
+        }
+        if (interfaces.empty()) return JValue(0);
+        const jobject h = j.newObject(interfaces.front());
+        auto* proxy = j.get(h);
+        proxy->fields["hvm.proxy"] = a[0];
+        for (const auto& cls : interfaces) proxy->fields["hvm.interface." + cls] = 1;
         return JValue(h);
-    });
+    };
+    j.method(kBridge, "newInterfaceProxy", "(JLjava/lang/Class;)Ljava/lang/Object;", makeProxy);
+    j.method(kBridge, "newInterfaceProxy", "(J[Ljava/lang/Class;)Ljava/lang/Object;", makeProxy);
     j.method(kBridge, "disableInterfaceProxy", "(Ljava/lang/Object;)V", [](Jni& j, Ctx&, jobject, const auto& a) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* o = j.get(jobject(a[0]))) o->fields["hvm.proxy"] = 0;

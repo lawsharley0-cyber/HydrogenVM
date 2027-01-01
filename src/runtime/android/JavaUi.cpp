@@ -806,6 +806,30 @@ void registerJavaUi(Jni& j) {
     j.method(kAct, "onConfigurationChanged", "(Landroid/content/res/Configuration;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "onActivityResult", "(IILandroid/content/Intent;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "requestWindowFeature", "(I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
+    // Uri.encode escapes UTF-8 bytes, keeping the Android unreserved set plus optional allowed characters.
+    for (const char* sig : {"(Ljava/lang/String;)Ljava/lang/String;", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"}) {
+        j.method("android/net/Uri", "encode", sig, [](Jni& j, Ctx&, jobject, const auto& a) {
+            if (a.empty() || !a[0]) return JValue(0);
+            const auto input = j.string(jobject(a[0]));
+            const auto allow = a.size() > 1 && a[1] ? j.string(jobject(a[1])) : std::string();
+            constexpr char hex[] = "0123456789ABCDEF";
+            std::string result;
+            for (size_t i = 0; i < input.size();) {
+                size_t end = i + 1;
+                while (end < input.size() && (input[end] & 0xc0) == 0x80) ++end;
+                const auto ch = input.substr(i, end - i);
+                if (std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-!.~'()*").find(ch) != std::string_view::npos ||
+                    allow.find(ch) != std::string::npos) result += ch;
+                else for (unsigned char c : ch) {
+                    result += '%';
+                    result += hex[c >> 4];
+                    result += hex[c & 15];
+                }
+                i = end;
+            }
+            return JValue(j.newString(result));
+        });
+    }
     j.method(kAct, "setRequestedOrientation", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "setVolumeControlStream", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "isFinishing", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) {

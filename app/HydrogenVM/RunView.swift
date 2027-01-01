@@ -738,6 +738,7 @@ final class RunModel {
         // GPU rendering unless the player turned it off for this game (or, from
         // older builds, for every game).
         s.useGPU = !Self.softwareRendering(for: app.info.bundleIdentifier)
+        s.gles1Emulate = s.useGPU && choice.gles1Emulate
         s.allowInternet = Self.allowsInternet(for: app.info.bundleIdentifier)
         s.unlockFrameRate = Self.unlocksFrameRate(for: app.info.bundleIdentifier)
         if Self.higherResolution(for: app.info.bundleIdentifier) {
@@ -783,6 +784,9 @@ final class RunModel {
         GuestScreenSettings.apply(bundleID: app.info.bundleIdentifier, display: display,
                                   insets: portraitInsets,
                                   orientation: .portrait) { name, value in
+            if app.info.isAndroid && name == GuestScreenSettings.heightVariable {
+                s.androidScreenHeight = Int(value ?? "") ?? 0
+            }
             if let value { setenv(name, value, 1) } else { unsetenv(name) }
         }
         // The bridge delivers every callback on the main queue.

@@ -1075,6 +1075,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     const bool unlockFrameRate = _unlockFrameRate;
     const bool useBlockCache = _useBlockCache;
     const int resolutionScale = int(std::max<NSInteger>(1, std::min<NSInteger>(3, _resolutionScale)));
+    const int androidHeight = (_androidScreenHeight >= 480 && _androidScreenHeight <= 1024) ? int(_androidScreenHeight) : 0;
     const uint32_t displayShortSidePixels = uint32_t(std::max<NSInteger>(0, std::min<NSInteger>(16384, _displayShortSidePixels)));
     const bool glTrace = _glTrace;
     const bool gles1Emulate = _gles1Emulate;
@@ -1163,6 +1164,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             cfg.offlineClash = false;
         }
         cfg.glTrace = glTrace;
+        cfg.gles1Emulate = gles1Emulate;
         cfg.internetAccess = allowInternet;
         cfg.unlockFrameRate = unlockFrameRate;
         cfg.clockShiftSeconds = clockShiftSeconds;
@@ -1203,7 +1205,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             }, true);
         }
         cfg.screenWidth = 320;
-        cfg.screenHeight = 568;   // UIKit drops to 480 unless the app opts into 4"
+        cfg.screenHeight = androidHeight ? androidHeight : 568;   // UIKit drops to 480 unless the app opts into 4"
         cfg.screenScale = 2;
         cfg.rotateAndroidReadback = true;   // the player's screen is portrait
         auto sessionLog = [core, flushLogs](RT::LogLevel lvl, const std::string &msg) {
@@ -1312,7 +1314,12 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
                 proc->load();
                 core->ready = true;
                 {   // The guest screen in points, before any frame: GPU-presented games never send one.
-                    const CGSize guestScreen = CGSizeMake(RT::UIKit::ui(*proc).screenW, RT::UIKit::ui(*proc).shownH());
+                    // Android initializes UIKit dimensions later, in runActivity. Direct GPU
+                    // presentation never replaces a stale 320x480 snapshot with a software frame.
+                    const auto& screen = proc->config();
+                    const CGSize guestScreen = screen.androidLib.empty()
+                        ? CGSizeMake(RT::UIKit::ui(*proc).screenW, RT::UIKit::ui(*proc).shownH())
+                        : CGSizeMake(screen.screenWidth, screen.screenHeight);
                     if (guestScreen.width > 0 && guestScreen.height > 0)
                         dispatch_async(dispatch_get_main_queue(), ^{ if (HVMSession *s = weakSelf) s.screenSize = guestScreen; });
                 }
