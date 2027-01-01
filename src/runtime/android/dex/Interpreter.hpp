@@ -49,11 +49,16 @@ private:
     std::vector<std::atomic<uint32_t>> strings_;
 };
 
+// The methods that run in this thread now, the innermost first.
+struct Place { const File* file; uint32_t method; };
+std::vector<Place> callers(size_t most);
+
 // Services shared by linked interpreter frames.
 class Linkage {
 public:
     virtual ~Linkage() = default;
     virtual void newRound() {}   // throws if the game is to stop
+    virtual void raised(uint32_t exception) { (void)exception; }   // an object made here for what an instruction threw
     virtual uint32_t newInstance(const Arena::Type& type, Budget& budget) = 0;
     virtual uint32_t classObject(const std::u16string& type) = 0;
     virtual Value field(Unit& unit, uint32_t index, std::optional<uint32_t> receiver,

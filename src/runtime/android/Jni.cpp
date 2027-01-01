@@ -76,7 +76,7 @@ static size_t elemSize(char e) {
 }
 jobject Jni::newArray(char elem, uint32_t length) {
     JObject o;
-    o.cls = std::string("[") + elem;
+    o.cls = elem == 'L' ? "[Ljava/lang/Object;" : std::string("[") + elem;
     o.elem = elem;
     if (elem == 'L') o.refs.assign(length, 0);
     else o.data.assign(size_t(length) * elemSize(elem), 0);

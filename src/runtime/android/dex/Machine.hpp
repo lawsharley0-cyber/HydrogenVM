@@ -19,6 +19,9 @@ public:
         // when every class that could have it was tried.
         std::function<std::optional<Value>(std::u16string_view, std::u16string_view, std::u16string_view,
                                           bool, std::span<const Value>)> missing;
+        // For the log: a class that is there has no such method.
+        std::function<void(std::u16string_view, std::u16string_view, std::u16string_view)> unresolved;
+        std::function<void(uint32_t)> raised;   // an exception object that no code of the game made
         std::function<void()> checkMonitorStop;
         // Object.wait on a thread that also has to drive other work (Arena's waitPump).
         std::function<bool()> waitPump;
@@ -31,6 +34,8 @@ public:
     Execution callStatic(std::u16string_view type, std::u16string_view name,
                          std::u16string_view signature, std::span<const Value> args = {},
                          uint64_t instructionLimit = 1'000'000);
+    uint32_t clone(uint32_t object);   // Object.clone(): another object with the same in its fields or elements
+    bool hasConstructor(std::u16string_view type);   // of Android's own library, and one without arguments
     bool hasMethod(std::u16string_view type, std::u16string_view name, std::u16string_view signature, bool isStatic);
     Execution callInstance(std::u16string_view type, std::u16string_view name,
                            std::u16string_view signature, std::span<const Value> args, bool nonvirtual);
@@ -51,6 +56,7 @@ public:
     std::optional<std::u16string> classMirrorType(uint32_t reference) const;
     ClassInfo classInfo(std::u16string_view type);
     std::vector<FieldInfo> declaredFields(std::u16string_view type);
+    std::vector<FieldInfo> declaredMethods(std::u16string_view type);   // `type` is the signature; constructors are <init>
     bool isAssignable(std::u16string_view from, std::u16string_view to);
     Execution instantiate(std::u16string_view type, std::u16string_view ctorSig,
                           std::span<const Value> ctorArgs);

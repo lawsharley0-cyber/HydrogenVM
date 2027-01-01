@@ -1,9 +1,9 @@
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/NumberFinder.hpp"
-#include "runtime/android/dex/CoreCollections.hpp"
 #include "runtime/android/dex/CoreLang.hpp"
 #include "runtime/android/dex/CoreMath.hpp"
 #include "runtime/android/dex/CoreRandom.hpp"
+#include "runtime/android/dex/CoreReflect.hpp"
 #include "runtime/android/dex/CoreRegex.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
 
@@ -142,7 +142,6 @@ public:
             if (name.starts_with("classes") && name.ends_with(".dex") && i->is_regular_file(ec))
                 names.push_back(name);
         }
-        collections.setLang(&lang);
         lang.setClock(&guestWallNowNs);   // the player's date, or a replay's
         regex.setDefaultLocale(fromUtf8(p.phoneLanguage().androidLanguage()), fromUtf8(p.phoneLanguage().region));
         if (names.empty()) return;
@@ -167,6 +166,8 @@ public:
                     return externalField(type, name, sig, receiver, write);
                 },
                 [this](auto type, auto name, auto sig, bool stat, auto args) { return answerMissing(type, name, sig, stat, args); },
+                [&p](auto type, auto name, auto sig) { p.reportMissing("DEX " + className(type) + "." + toMutf8(name) + toMutf8(sig)); },
+                [this](uint32_t exception) { lang.madeHere(exception); },
                 [&p] {
                     if (p.stopping()) throw ProcessExit(0, "stopping");
                 },
@@ -174,102 +175,215 @@ public:
             });
         offerNumbers();
         lang.setTextOf([this](uint32_t reference) { return textOf(reference); });
-        collections.setComparator([this](uint32_t cmp, uint32_t a, uint32_t b) -> int32_t {
-            const Value callArgs[3] = {
-                {ValueKind::Reference, cmp},
-                {ValueKind::Reference, a},
-                {ValueKind::Reference, b},
-            };
-            const auto exec = machine->callInstance(
-                u"Ljava/util/Comparator;", u"compare",
-                u"(Ljava/lang/Object;Ljava/lang/Object;)I", callArgs, false);
-            if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
-            return int32_t(uint32_t(std::get<Value>(exec).bits));
+        lang.setHashOf([this](uint32_t reference) {
+            const auto hash = machine->callInstance(u"Ljava/lang/Object;", u"hashCode", u"()I", std::array{Value{ValueKind::Reference, reference}}, true);
+            if (const auto* raised = std::get_if<JavaException>(&hash)) throw *raised;
+            return int32_t(uint32_t(std::get<Value>(hash).bits));
         });
-        collections.setNatural([this](uint32_t, uint32_t a, uint32_t b) -> int32_t {
-            if (!a || !b) throw JavaException{u"Ljava/lang/NullPointerException;"};
-            const Value both[2] = {{ValueKind::Reference, a}, {ValueKind::Reference, b}};
-            const auto type = machine->heap().typeOf(a);
-            if (!machine->classInfo(type).defined || machine->isAssignable(type, u"Ljava/lang/Enum;"))
-                if (const auto by = lang.invoke(machine->heap(), u"Ljava/lang/Comparable;", u"compareTo", u"(Ljava/lang/Object;)I", false, both))
-                    return int32_t(uint32_t(by->bits));
-            const auto exec = machine->callInstance(type, u"compareTo", u"(Ljava/lang/Object;)I", both, false);
-            if (const auto* ex = std::get_if<JavaException>(&exec)) {
-                if (!ex->reference && ex->type == u"Ljava/lang/NoSuchMethodError;") throw JavaException{u"Ljava/lang/ClassCastException;"};
-                throw *ex;
-            }
-            return int32_t(uint32_t(std::get<Value>(exec).bits));
-        });
-        collections.setCall([this](uint32_t object, std::u16string_view name, std::u16string_view signature, std::vector<uint32_t> args) -> Value {
-            if (!object) throw JavaException{u"Ljava/lang/NullPointerException;"};
-            std::vector<Value> all{{ValueKind::Reference, object}};
-            for (const uint32_t a : args) all.push_back({ValueKind::Reference, a});
-            const auto exec = machine->callInstance(machine->heap().typeOf(object), name, signature, all, false);
-            if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
-            return std::get<Value>(exec);
-        });
-        collections.setElements([this](uint32_t collection) -> std::optional<std::vector<uint32_t>> {
-            // A collection that is one of the game's own classes: through its toArray(), as java.util does.
-            const auto type = machine->heap().typeOf(collection);
-            if (!machine->classInfo(type).defined) return std::nullopt;
-            const Value self{ValueKind::Reference, collection};
-            const auto exec = machine->callInstance(type, u"toArray", u"()[Ljava/lang/Object;", {&self, 1}, false);
-            std::vector<uint32_t> items;
-            if (const auto* array = std::get_if<Value>(&exec); array && array->bits) {
-                const int32_t n = int32_t(machine->heap().length(uint32_t(array->bits)));
-                for (int32_t i = 0; i < n; ++i) items.push_back(uint32_t(machine->heap().element(uint32_t(array->bits), i).bits));
-                return items;
-            }
-            const auto made = machine->callInstance(type, u"iterator", u"()Ljava/util/Iterator;", {&self, 1}, false);
-            const auto* iterator = std::get_if<Value>(&made);
-            if (!iterator || !iterator->bits) return std::nullopt;
-            const auto ask = [&](std::u16string_view name, std::u16string_view signature) -> uint64_t {
-                const auto it = machine->heap().typeOf(uint32_t(iterator->bits));
-                if (!machine->classInfo(it).defined) {
-                    const auto value = external(it, name, signature, false, false, {iterator, 1});
-                    return value ? value->bits : 0;
+        // A Method, Field or Constructor: its name and signature are on the object outside, where JNI looks for them too.
+        reflect.setOutside({
+            .make = [this](std::u16string_view type, const CoreReflect::Member& member) {
+                auto& j = jni(process);
+                const jobject owner = j.classFor(className(member.owner)), made = j.newObject(className(type));
+                {
+                    std::lock_guard lock(j.mu);
+                    auto* object = j.get(made);
+                    object->str = toMutf8(member.name);
+                    object->host = toMutf8(member.signature);
+                    object->fields["hvm.declaring"] = owner;
+                    object->fields["hvm.static"] = member.isStatic() ? 1 : 0;
+                    object->fields["hvm.flags"] = member.flags;
                 }
-                const auto exec = machine->callInstance(it, name, signature, {iterator, 1}, false);
-                if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
-                return std::get<Value>(exec).bits;
+                return importReference(j, made);
+            },
+            .read = [this](uint32_t object) -> std::optional<CoreReflect::Member> {
+                auto& j = jni(process);
+                const jobject handle = exportReference(j, object);
+                std::lock_guard lock(j.mu);
+                auto* member = j.get(handle);
+                const auto* signature = member ? std::any_cast<std::string>(&member->host) : nullptr;
+                if (!signature) return std::nullopt;
+                const auto* owner = j.get(jobject(member->fields["hvm.declaring"]));
+                const uint32_t flags = member->fields.contains("hvm.flags") ? uint32_t(member->fields["hvm.flags"]) : member->fields["hvm.static"] ? 9 : 1;
+                return CoreReflect::Member{descriptor(owner ? owner->cls : "java/lang/Object"), fromUtf8(member->str), fromUtf8(*signature), flags};
+            },
+            .method = [this](std::u16string_view owner, std::u16string_view name, std::u16string_view params) -> std::u16string {
+                auto& j = jni(process);
+                std::lock_guard lock(j.mu);
+                std::string type = className(owner);
+                for (unsigned depth = 0; depth < 64 && !type.empty(); ++depth, type = j.superOf(type)) {
+                    const std::string key = type + "." + toMutf8(name) + toMutf8(params);
+                    if (const auto it = j.impls.lower_bound(key); it != j.impls.end() && it->first.starts_with(key)) return fromUtf8(it->first.substr(it->first.rfind('(')));
+                }
+                return CoreLang::signatureOf(owner, name, params);
+            },
+            .call = [this](const CoreReflect::Member& m, std::span<const Value> args) { return external(m.owner, m.name, m.signature, m.isStatic(), false, args); },
+            .staticField = [this](std::u16string_view owner, std::u16string_view name) -> std::optional<Value> {
+                if (owner == u"Lsun/misc/Unsafe;" && name == u"theUnsafe") return Value{ValueKind::Reference, machine->heap().object(std::u16string(owner))};
+                auto& j = jni(process);
+                JValue value = 0;
+                {
+                    std::lock_guard lock(j.mu);
+                    const auto it = j.staticFields.find(className(owner) + "." + toMutf8(name));
+                    if (it == j.staticFields.end()) return std::nullopt;
+                    value = it->second;
+                    if (value > UINT32_MAX || !j.get(jobject(value))) return Value{ValueKind::Word, value};
+                }
+                return Value{ValueKind::Reference, importReference(j, jobject(value))};
+            },
+        });
+        lang.setMillisOf([this](uint32_t object) -> std::optional<int64_t> {
+            const auto& type = machine->heap().typeOf(object);
+            const bool date = type == u"Ljava/util/Date;";
+            if (!date && type != u"Ljava/util/Calendar;" && type != u"Ljava/util/GregorianCalendar;") return std::nullopt;
+            const auto at = external(type, date ? u"getTime" : u"getTimeInMillis", u"()J", false, false, std::array{Value{ValueKind::Reference, object}});
+            return at ? std::optional(int64_t(at->bits)) : std::nullopt;
+        });
+        lang.setLanguageOf([this](uint32_t locale) {
+            const auto language = external(u"Ljava/util/Locale;", u"getLanguage", u"()Ljava/lang/String;", false, false, std::array{Value{ValueKind::Reference, locale}});
+            return language && language->bits ? toMutf8(machine->heap().string(uint32_t(language->bits))) : std::string();
+        });
+    }
+
+    // A method of an object of the game's or of Android's own Java library.
+    Value call(uint32_t object, std::u16string_view name, std::u16string_view signature, std::initializer_list<uint32_t> args = {}) {
+        std::vector<Value> all{{ValueKind::Reference, object}};
+        for (const uint32_t a : args) all.push_back({ValueKind::Reference, a});
+        const auto exec = machine->callInstance(machine->heap().typeOf(object), name, signature, all, false);
+        if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
+        return std::get<Value>(exec);
+    }
+    // What is in a java.util.Collection, and a java.util.Map, for the code outside.
+    std::vector<uint32_t> elements(uint32_t collection) {
+        std::vector<uint32_t> items;
+        if (!collection || !machine->classInfo(machine->heap().typeOf(collection)).defined) return items;
+        const auto array = uint32_t(call(collection, u"toArray", u"()[Ljava/lang/Object;").bits);
+        const auto count = array ? machine->heap().length(array) : 0;
+        for (uint32_t i = 0; i < count; ++i) items.push_back(uint32_t(machine->heap().element(array, int32_t(i)).bits));
+        return items;
+    }
+    std::vector<std::pair<uint32_t, uint32_t>> mappings(uint32_t map) {
+        std::vector<std::pair<uint32_t, uint32_t>> out;
+        if (!map || !machine->classInfo(machine->heap().typeOf(map)).defined) return out;
+        for (const uint32_t entry : elements(uint32_t(call(map, u"entrySet", u"()Ljava/util/Set;").bits)))
+            out.emplace_back(uint32_t(call(entry, u"getKey", u"()Ljava/lang/Object;").bits),
+                             uint32_t(call(entry, u"getValue", u"()Ljava/lang/Object;").bits));
+        return out;
+    }
+    // System's settings are a Properties object, as on a phone.
+    uint32_t properties() {
+        std::call_once(propertiesOnce, [this] {
+            const uint32_t all = make(u"Ljava/util/Properties;");
+            auto& heap = machine->heap();
+            for (const auto& [key, value] : CoreLang::systemProperties())
+                call(all, u"setProperty", u"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", {heap.newString(std::u16string(key)), heap.newString(std::u16string(value))});
+            systemProperties = all;
+        });
+        return systemProperties;
+    }
+    Value systemProperty(std::u16string_view name, std::span<const Value> args) {
+        if (name == u"getProperties") return {ValueKind::Reference, properties()};
+        if (name == u"setProperties") {
+            const uint32_t all = properties();
+            systemProperties = args[0].bits ? uint32_t(args[0].bits) : all;
+            return {ValueKind::Void};
+        }
+        const uint32_t key = args.empty() ? 0 : uint32_t(args[0].bits);
+        if (!key) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        if (machine->heap().string(key).empty()) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+        if (name == u"clearProperty") return call(properties(), u"remove", u"(Ljava/lang/Object;)Ljava/lang/Object;", {key});
+        if (name == u"setProperty") return call(properties(), u"setProperty", u"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", {key, uint32_t(args[1].bits)});
+        const Value found = call(properties(), u"getProperty", u"(Ljava/lang/String;)Ljava/lang/String;", {key});
+        return found.bits || args.size() < 2 ? found : args[1];
+    }
+    // Integer.getInteger("key", 5) and Long.getLong: a setting read as a number.
+    Value numberProperty(std::u16string_view owner, std::u16string_view signature, std::span<const Value> args) {
+        auto& heap = machine->heap();
+        if (args[0].bits && !heap.string(uint32_t(args[0].bits)).empty())
+            if (const Value text = systemProperty(u"getProperty", args.first(1)); text.bits) {
+                const std::u16string made = owner == u"Ljava/lang/Integer;" ? u"(Ljava/lang/String;)Ljava/lang/Integer;" : u"(Ljava/lang/String;)Ljava/lang/Long;";
+                try {
+                    if (const auto value = lang.invoke(heap, owner, u"decode", made, true, {&text, 1})) return *value;
+                } catch (const JavaException& no) {
+                    if (no.type != u"Ljava/lang/NumberFormatException;") throw;
+                }
+            }
+        if (args.size() < 2) return {ValueKind::Reference, 0};
+        return signature.starts_with(u"(Ljava/lang/String;L") ? args[1] : Value{ValueKind::Reference, lang.box(heap, owner, args[1].bits)};
+    }
+    // java.lang.reflect.Array: an array whose type is known only while the game runs.
+    std::optional<Value> reflectArray(std::u16string_view name, std::span<const Value> args) {
+        auto& heap = machine->heap();
+        const auto need = [](const Value& value) {
+            if (!value.bits) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            return uint32_t(value.bits);
+        };
+        if (args.empty()) return std::nullopt;
+        if (name == u"newInstance" && args.size() == 2) {
+            const auto item = machine->classMirrorType(need(args[0]));
+            if (!item) return std::nullopt;
+            if (*item == u"V") throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+            if (args[1].kind != ValueKind::Reference) return Value{ValueKind::Reference, heap.array(u"[" + *item, int32_t(args[1].bits))};
+            const uint32_t sizes = need(args[1]), depth = heap.length(sizes);
+            if (!depth || depth > 255) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+            const std::function<uint32_t(uint32_t)> build = [&](uint32_t level) {
+                const auto length = int32_t(heap.element(sizes, int32_t(level)).bits);
+                const uint32_t made = heap.array(std::u16string(depth - level, u'[') + *item, length);
+                if (level + 1 < depth) for (int32_t i = 0; i < length; ++i) heap.setElement(made, i, {ValueKind::Reference, build(level + 1)});
+                return made;
             };
-            while (ask(u"hasNext", u"()Z") & 1) items.push_back(uint32_t(ask(u"next", u"()Ljava/lang/Object;")));
-            return items;
-        });
-        collections.setFunctionApply([this](uint32_t fn, uint32_t arg) -> uint32_t {
-            const Value callArgs[2] = {
-                {ValueKind::Reference, fn},
-                {ValueKind::Reference, arg},
-            };
-            const auto exec = machine->callInstance(
-                u"Ljava/util/function/Function;", u"apply",
-                u"(Ljava/lang/Object;)Ljava/lang/Object;", callArgs, false);
-            if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
-            return uint32_t(std::get<Value>(exec).bits);
-        });
-        collections.setClassType([this](uint32_t clsRef) -> std::optional<std::u16string> {
-            return machine->classMirrorType(clsRef);
-        });
-        collections.setHash([this](uint32_t object) -> std::optional<uint32_t> {
-            const auto type = machine->heap().typeOf(object);
-            if (!machine->hasMethod(type, u"equals", u"(Ljava/lang/Object;)Z", false)) return object;   // it equals only itself
-            if (!machine->hasMethod(type, u"hashCode", u"()I", false)) return std::nullopt;
-            const Value self{ValueKind::Reference, object};
-            const auto exec = machine->callInstance(type, u"hashCode", u"()I", {&self, 1}, false);
-            if (const auto* ex = std::get_if<JavaException>(&exec)) throw *ex;
-            return uint32_t(std::get<Value>(exec).bits);
-        });
-        collections.setEquals([this](uint32_t lhs, uint32_t rhs) -> bool {
-            const auto t = machine->heap().typeOf(lhs);
-            if (!machine->hasMethod(t, u"equals", u"(Ljava/lang/Object;)Z", false)) return false;
-            const Value callArgs[2] = {
-                {ValueKind::Reference, lhs},
-                {ValueKind::Reference, rhs},
-            };
-            const auto exec = machine->callInstance(t, u"equals", u"(Ljava/lang/Object;)Z", callArgs, false);
-            if (std::holds_alternative<JavaException>(exec)) return false;
-            return (std::get<Value>(exec).bits & 1) != 0;
-        });
+            return Value{ValueKind::Reference, build(0)};
+        }
+        const uint32_t array = need(args[0]);
+        const std::u16string type = heap.typeOf(array);
+        if (!type.starts_with(u'[')) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+        if (name == u"getLength") return Value{ValueKind::Word, heap.length(array)};
+        if (args.size() < 2) return std::nullopt;
+        const auto index = int32_t(args[1].bits);
+        const char16_t item = type[1];
+        static const std::map<char16_t, std::u16string> kBoxes{{u'Z', u"Ljava/lang/Boolean;"}, {u'B', u"Ljava/lang/Byte;"}, {u'C', u"Ljava/lang/Character;"},
+            {u'S', u"Ljava/lang/Short;"}, {u'I', u"Ljava/lang/Integer;"}, {u'J', u"Ljava/lang/Long;"}, {u'F', u"Ljava/lang/Float;"}, {u'D', u"Ljava/lang/Double;"}};
+        const auto box = kBoxes.find(item);
+        if (name == u"get") {
+            const Value value = heap.element(array, index);
+            return box == kBoxes.end() ? value : Value{ValueKind::Reference, lang.box(heap, box->second, value.bits)};
+        }
+        if (name == u"set" && args.size() == 3) {
+            if (box == kBoxes.end()) heap.setElement(array, index, args[2]);
+            else {
+                const uint32_t value = need(args[2]);
+                if (heap.typeOf(value) != box->second) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+                heap.setElement(array, index, {item == u'J' || item == u'D' ? ValueKind::Wide : ValueKind::Word, heap.held(value)});
+            }
+            return Value{ValueKind::Void};
+        }
+        static const std::map<std::u16string_view, char16_t> kExact{{u"Boolean", u'Z'}, {u"Byte", u'B'}, {u"Char", u'C'}, {u"Short", u'S'}, {u"Int", u'I'}, {u"Long", u'J'}, {u"Float", u'F'}, {u"Double", u'D'}};
+        const auto exact = kExact.find(name.substr(std::min<size_t>(3, name.size())));
+        if (exact == kExact.end()) return std::nullopt;
+        if (exact->second != item) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+        if (name.starts_with(u"get")) return heap.element(array, index);
+        heap.setElement(array, index, args[2]);
+        return Value{ValueKind::Void};
+    }
+    // Where an exception was made, or where this thread is now (0): class and method, the innermost first.
+    std::vector<std::pair<std::string, std::string>> stackOf(uint32_t throwable, size_t most = 40) {
+        std::vector<std::pair<std::string, std::string>> out;
+        for (const auto& place : throwable ? lang.placesOf(throwable) : callers(most)) {
+            const auto id = place.file->method(place.method);
+            const auto& owner = place.file->type(id.owner);
+            const std::string name = toMutf8(place.file->string(id.name));
+            if (throwable && out.empty() && name == "<init>" && machine->isAssignable(machine->heap().typeOf(throwable), owner)) continue;   // its own constructors
+            std::string cls = className(owner);
+            std::replace(cls.begin(), cls.end(), '/', '.');
+            out.emplace_back(std::move(cls), name);
+            if (out.size() == most) break;
+        }
+        return out;
+    }
+    uint32_t make(std::u16string_view type) {
+        const auto made = machine->instantiate(type, u"()V", {});
+        if (const auto* ex = std::get_if<JavaException>(&made)) throw *ex;
+        return uint32_t(std::get<Value>(made).bits);
     }
 
     std::shared_ptr<ArrayBacking> arrayBacking(Jni& j, jobject handle, char elem) {
@@ -300,23 +414,28 @@ public:
         return std::make_shared<ArrayBacking>(ArrayBacking{std::move(read), std::move(write)});
     }
 
+    // Both of these take the lock of the objects outside first and `references` second. Code outside may already hold the
+    // first when it asks for an object, so the other order leaves two threads waiting for each other.
     uint32_t importReference(Jni& j, jobject handle) {
         if (!handle) return 0;
-        std::lock_guard lock(references);
+        std::unique_lock jniLock(j.mu);
+        std::unique_lock lock(references);
         if (auto it = fromJni.find(handle); it != fromJni.end()) return it->second;
-        std::string cls, text;
-        bool isClassObj = false;
-        size_t length = 0;
-        char elem;
-        {
-            std::lock_guard jniLock(j.mu);
-            const auto* object = j.get(handle);
-            if (!object) throw FormatError("invalid JNI object reference");
-            isClassObj = object->isClass;
-            cls = object->cls;
-            text = object->str;
-            elem = object->elem;
-            if (elem) length = elem == 'L' ? object->refs.size() : object->data.size() / elementBytes(elem);
+        const auto* object = j.get(handle);
+        if (!object) throw FormatError("invalid JNI object reference");
+        const bool isClassObj = object->isClass;
+        const std::string cls = object->cls, text = object->str;
+        const char elem = object->elem;
+        const size_t length = !elem ? 0 : elem == 'L' ? object->refs.size() : object->data.size() / elementBytes(elem);
+        uint32_t made = 0;
+        if (!isClassObj && !elem && cls.starts_with("java/util/") && machine->hasConstructor(descriptor(cls))) {
+            // One of Android's own classes that the code outside made without its constructor. That is Java code: no locks.
+            lock.unlock();
+            jniLock.unlock();
+            made = make(descriptor(cls));
+            jniLock.lock();
+            lock.lock();
+            if (auto it = fromJni.find(handle); it != fromJni.end()) return it->second;
         }
         auto& heap = machine->heap();
         uint32_t ref;
@@ -326,7 +445,7 @@ public:
             if (length > INT32_MAX) throw JavaException{u"Ljava/lang/OutOfMemoryError;"};
             ref = heap.array(descriptor(cls), int32_t(length));
         } else {
-            ref = cls == "java/lang/String" ? heap.newString(fromUtf8(text)) : heap.object(descriptor(cls));
+            ref = made ? made : cls == "java/lang/String" ? heap.newString(fromUtf8(text)) : heap.object(descriptor(cls));
         }
         fromJni.emplace(handle, ref);
         toJni.try_emplace(ref, handle);
@@ -338,9 +457,9 @@ public:
 
     jobject exportReference(Jni& j, uint32_t reference) {
         if (!reference) return 0;
+        std::lock_guard jniLock(j.mu);
         std::lock_guard lock(references);
         if (auto it = toJni.find(reference); it != toJni.end()) {
-            std::lock_guard jniLock(j.mu);
             if (j.get(it->second)) return it->second;
         }
         auto& heap = machine->heap();
@@ -351,7 +470,6 @@ public:
         jobject out;
         if (array) {
             out = j.newArray(elem, heap.length(reference));
-            std::lock_guard jniLock(j.mu);
             if (auto* object = j.get(out)) object->cls = cls;
         } else if (cls == "java/lang/Class") {
             if (auto target = machine->classMirrorType(reference)) {
@@ -409,7 +527,7 @@ public:
 
     // Classes that the engine itself has.
     bool knownOutsideDex(std::u16string_view descriptor) {
-        if (CoreCollections::hasClass(descriptor) || CoreLang::hasClass(descriptor) ||
+        if (CoreLang::hasClass(descriptor) ||
             CoreMath::hasClass(descriptor) || CoreRandom::hasClass(descriptor) ||
             CoreRegex::hasClass(descriptor)) return true;
         const std::string cls = className(descriptor);
@@ -517,7 +635,6 @@ public:
 
     // Fields and arrays of the DEX side; the rest (native memory) is JavaStdlib's.
     std::optional<Value> unsafe(std::u16string_view name, std::span<const Value> args) {
-        auto& j = jni(process);
         if (args.size() < 2 || !args[1].bits) return std::nullopt;
         const uint32_t object = uint32_t(args[1].bits);
         if (name == u"arrayBaseOffset") return Value{ValueKind::Word, 16};
@@ -527,16 +644,9 @@ public:
             return Value{ValueKind::Word, uint32_t(size ? size : 4)};
         }
         if (name == u"objectFieldOffset") {
-            const jobject field = exportReference(j, object);
-            std::string cls, member;
-            {
-                std::lock_guard lock(j.mu);
-                auto* f = j.get(field);
-                if (!f) return std::nullopt;
-                member = j.string(jobject(f->fields["name"]));
-                if (auto* c = j.get(jobject(f->fields["hvm.declaring"]))) cls = c->cls;
-            }
-            const auto number = machine->fieldNumber(fromUtf8("L" + cls + ";"), fromUtf8(member));
+            const auto field = reflect.read(object);
+            if (!field) return std::nullopt;
+            const auto number = machine->fieldNumber(field->owner, field->name);
             if (!number) return std::nullopt;
             return Value{ValueKind::Wide, uint64_t(*number)};
         }
@@ -588,30 +698,38 @@ public:
                     throw JavaException{u"Ljava/lang/ClassNotFoundException;"};
                 return Value{ValueKind::Reference, machine->classMirror(type)};
             }
-            if (stat && owner == u"Ljava/util/EnumSet;" && name == u"allOf" &&
-                signature == u"(Ljava/lang/Class;)Ljava/util/EnumSet;" && args.size() == 1) {
-                const uint32_t clsRef = uint32_t(args[0].bits);
-                if (!clsRef) throw JavaException{u"Ljava/lang/NullPointerException;"};
-                std::vector<uint32_t> items;
-                if (auto target = machine->classMirrorType(clsRef)) {
-                    auto ex = machine->callStatic(*target, u"values", u"()[" + *target, {});
-                    if (auto* val = std::get_if<Value>(&ex); val && val->bits) {
-                        auto& heap = machine->heap();
-                        const int32_t len = heap.length(uint32_t(val->bits));
-                        items.reserve(size_t(len));
-                        for (int32_t i = 0; i < len; ++i)
-                            items.push_back(uint32_t(heap.element(uint32_t(val->bits), i).bits));
-                    }
-                }
-                const uint32_t setId = collections.makeSet(machine->heap(), std::move(items), u"Ljava/util/EnumSet;");
-                return Value{ValueKind::Reference, setId};
+            if (!stat && owner == u"Ljava/lang/Object;" && name == u"clone" && !args.empty() && args[0].bits && machine->classInfo(machine->heap().typeOf(uint32_t(args[0].bits))).defined)
+                return Value{ValueKind::Reference, machine->clone(uint32_t(args[0].bits))};
+            if (owner == u"Ljava/lang/Class;" && (name == u"getEnumConstants" || name == u"isEnum") && !args.empty() && args[0].bits) {
+                const auto target = machine->classMirrorType(uint32_t(args[0].bits));
+                const bool enumeration = target && machine->classInfo(*target).superName == u"Ljava/lang/Enum;";   // and not one constant's own class
+                if (name == u"isEnum") return Value{ValueKind::Word, enumeration};
+                if (!enumeration) return Value{ValueKind::Reference, 0};
+                const auto all = machine->callStatic(*target, u"values", u"()[" + *target, {});
+                if (const auto* raised = std::get_if<JavaException>(&all)) throw *raised;
+                return std::get<Value>(all);
             }
+            if (!stat && name == u"getDeclaringClass" && !args.empty() && args[0].bits && machine->isAssignable(machine->heap().typeOf(uint32_t(args[0].bits)), u"Ljava/lang/Enum;")) {
+                std::u16string type = machine->heap().typeOf(uint32_t(args[0].bits));
+                for (auto info = machine->classInfo(type); info.defined && info.superName != u"Ljava/lang/Enum;"; info = machine->classInfo(type)) type = info.superName;
+                return Value{ValueKind::Reference, machine->classMirror(type)};
+            }
+            if (stat && owner == u"Ljava/lang/reflect/Array;")
+                if (const auto value = reflectArray(name, args)) return *value;
+            if (stat && owner == u"Ljava/lang/System;" && (name == u"getProperty" || name == u"setProperty" || name == u"clearProperty" || name == u"getProperties" || name == u"setProperties"))
+                return systemProperty(name, args);
+            if (stat && owner == u"Ljava/lang/System;" && name == u"getenv" && args.empty()) return Value{ValueKind::Reference, make(u"Ljava/util/HashMap;")};
+            if (stat && (owner == u"Ljava/lang/Integer;" || owner == u"Ljava/lang/Long;") && (name == u"getInteger" || name == u"getLong") && !args.empty())
+                return numberProperty(owner, signature, args);
             if (owner == u"Lsun/misc/Unsafe;" && !stat)
                 if (auto value = unsafe(name, args)) return value;
-            if (auto value = collections.invoke(machine->heap(), owner, name, signature, stat, args)) return value;
-            if (auto value = lang.invoke(machine->heap(), owner, name, signature, stat, args)) return value;
+            if (!stat && (name == u"printStackTrace" || name == u"getStackTrace") && owner != u"Ljava/lang/Thread;")
+                owner = u"Ljava/lang/Throwable;";   // the host has them, for every exception
+            else
+                if (auto value = lang.invoke(machine->heap(), owner, name, signature, stat, args)) return value;
             if (auto value = CoreMath::invoke(owner, name, signature, stat, args)) return value;
             if (auto value = random.invoke(machine->heap(), owner, name, signature, stat, args)) return value;
+            if (auto value = reflect.invoke(*machine, lang, owner, name, stat, args)) return value;
             if (auto value = regex.invoke(machine->heap(), lang, owner, name, signature, stat, args)) return value;
         }
         auto& j = jni(process);
@@ -659,6 +777,8 @@ public:
                 }
                 if (!target) target = lookup(cls);
             }
+            if (!target && !stat && owner != u"Ljava/lang/Object;")   // hashCode, equals, toString: every class has them
+                if (auto value = lang.invoke(machine->heap(), u"Ljava/lang/Object;", name, signature, false, args)) return value;
             if (!target) {
                 process.reportMissing("DEX " + cls + "." + method + sig);
                 return std::nullopt;
@@ -670,7 +790,11 @@ public:
             const auto ref = importReference(j, thrown);
             throw JavaException{machine->heap().typeOf(ref), ref};
         }
-        return toDex(j, returnType(sig), result);
+        try {
+            return toDex(j, returnType(sig), result);
+        } catch (const FormatError& e) {
+            throw FormatError(std::string(e.what()) + " from " + cls + "." + method + sig);
+        }
     }
 
     // "Change a number": what the game's Java classes keep.
@@ -703,10 +827,12 @@ public:
     std::recursive_mutex references;
     std::unordered_map<jobject, uint32_t> fromJni;
     std::unordered_map<uint32_t, jobject> toJni;
-    CoreCollections collections;
     CoreLang lang;
+    std::once_flag propertiesOnce;
+    std::atomic<uint32_t> systemProperties = 0;
     CoreRandom random;
     CoreRegex regex;
+    CoreReflect reflect;
     std::unique_ptr<Machine> machine;
 };
 
@@ -782,6 +908,8 @@ std::string describeException(Jni& j, Process& process, jobject exception) {
                     if (!text.empty()) description += ": " + text;
                 }
             }
+            if (depth == 0)
+                for (const auto& [owner, name] : bridge.stackOf(dexRef, 3)) description += " at " + owner + "." + name;
             cur = 0;
             if (auto cause = bridge.lang.invoke(bridge.machine->heap(), u"Ljava/lang/Throwable;", u"getCause",
                                                 u"()Ljava/lang/Throwable;", false, std::array<Value, 1>{{{ValueKind::Reference, dexRef}}})) {
@@ -792,6 +920,12 @@ std::string describeException(Jni& j, Process& process, jobject exception) {
         }
     }
     return description;
+}
+
+std::vector<std::pair<std::string, std::string>> stackTrace(Process& process, Jni& j, jobject throwable) {
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine) return {};
+    return bridge.stackOf(throwable ? bridge.importReference(j, throwable) : 0);
 }
 
 bool invokeActivity(Jni& j, Ctx& context, const std::string& type, jobject receiver,
@@ -908,16 +1042,60 @@ bool writeFieldFromJni(Jni& j, Ctx& context, const std::string& cls, const std::
     return true;
 }
 
-bool declaredFieldsFromJni(Process& process, const std::string& cls, std::vector<ReflectedField>& out) {
-    auto& bridge = process.service<Bridge>();
-    if (!bridge.machine) return false;
-    const auto type = descriptor(cls);
-    if (!bridge.machine->classInfo(type).defined) return false;
-    const auto fields = bridge.machine->declaredFields(type);
-    out.clear();
-    out.reserve(fields.size());
-    for (const auto& f : fields) out.push_back({toMutf8(f.name), toMutf8(f.type), f.flags});
-    return true;
+// Native code may ask for these through JNI as well.
+void registerReflection(Jni& j) {
+    const std::string cls = "java/lang/Class", method = "java/lang/reflect/Method", field = "java/lang/reflect/Field", constructor = "java/lang/reflect/Constructor";
+    const auto add = [&](const std::string& owner, const std::string& name, const std::string& signature) {
+        j.method(owner, name, signature, [owner, name, signature](Jni& j, Ctx& x, jobject self, const auto& given) {
+            auto& bridge = x.proc.template service<Bridge>();
+            if (!bridge.machine) return JValue(0);
+            std::vector<Value> args{{ValueKind::Reference, bridge.importReference(j, self)}};
+            const auto types = argTypes(signature);
+            for (size_t i = 0; i < types.size(); ++i) args.push_back(bridge.toDex(j, types[i], given[i]));
+            try {
+                const auto value = bridge.reflect.invoke(*bridge.machine, bridge.lang, descriptor(owner), fromUtf8(name), false, args);
+                return value ? bridge.toNative(j, *value) : JValue(0);
+            } catch (const JavaException& raised) {
+                pendingException(x.proc) = bridge.exportReference(j, raised.reference ? raised.reference : bridge.machine->heap().object(raised.type));
+                return JValue(0);
+            }
+        });
+    };
+    const std::string m = "Ljava/lang/reflect/Method;", f = "Ljava/lang/reflect/Field;", c = "Ljava/lang/reflect/Constructor;";
+    for (const std::string& which : {"get", "getDeclared"}) {
+        add(cls, which + "Method", "(Ljava/lang/String;[Ljava/lang/Class;)" + m);
+        add(cls, which + "Methods", "()[" + m);
+        add(cls, which + "Field", "(Ljava/lang/String;)" + f);
+        add(cls, which + "Fields", "()[" + f);
+        add(cls, which + "Constructor", "([Ljava/lang/Class;)" + c);
+        add(cls, which + "Constructors", "()[" + c);
+    }
+    for (const auto& member : {method, field, constructor}) {
+        j.superclasses[member] = "java/lang/reflect/AccessibleObject";
+        for (const char* name : {"getName", "toString", "toGenericString"}) add(member, name, "()Ljava/lang/String;");
+        add(member, "getDeclaringClass", "()Ljava/lang/Class;");
+        for (const char* name : {"getModifiers", "hashCode"}) add(member, name, "()I");
+        add(member, "isSynthetic", "()Z");
+        add(member, "equals", "(Ljava/lang/Object;)Z");
+        if (member == field) continue;
+        for (const char* name : {"getParameterTypes", "getExceptionTypes"}) add(member, name, "()[Ljava/lang/Class;");
+        add(member, "getGenericParameterTypes", "()[Ljava/lang/reflect/Type;");
+        add(member, "isVarArgs", "()Z");
+    }
+    add(method, "getReturnType", "()Ljava/lang/Class;");
+    add(method, "getGenericReturnType", "()Ljava/lang/reflect/Type;");
+    add(method, "isBridge", "()Z");
+    add(method, "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;");
+    add(constructor, "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;");
+    add(field, "getType", "()Ljava/lang/Class;");
+    add(field, "getGenericType", "()Ljava/lang/reflect/Type;");
+    add(field, "isEnumConstant", "()Z");
+    add(field, "get", "(Ljava/lang/Object;)Ljava/lang/Object;");
+    add(field, "set", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+    for (const auto& [name, type] : {std::pair{"Boolean", "Z"}, {"Byte", "B"}, {"Char", "C"}, {"Short", "S"}, {"Int", "I"}, {"Long", "J"}, {"Float", "F"}, {"Double", "D"}}) {
+        add(field, std::string("get") + name, std::string("(Ljava/lang/Object;)") + type);
+        add(field, std::string("set") + name, std::string("(Ljava/lang/Object;") + type + ")V");
+    }
 }
 
 std::vector<jobject> collectionElementsFromJni(Process& process, Jni& j, jobject ref) {
@@ -926,7 +1104,7 @@ std::vector<jobject> collectionElementsFromJni(Process& process, Jni& j, jobject
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return out;
     const uint32_t dexId = bridge.importReference(j, ref);
-    const auto items = bridge.collections.copyElements(dexId);
+    const auto items = bridge.elements(dexId);
     out.reserve(items.size());
     for (uint32_t item : items) out.push_back(bridge.exportReference(j, item));
     return out;
@@ -938,7 +1116,7 @@ std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return out;
     const uint32_t dexId = bridge.importReference(j, ref);
-    const auto entries = bridge.collections.copyMapEntries(dexId);
+    const auto entries = bridge.mappings(dexId);
     out.reserve(entries.size());
     for (const auto& [k, v] : entries)
         out.emplace_back(bridge.exportReference(j, k), bridge.exportReference(j, v));
@@ -948,22 +1126,17 @@ std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni
 jobject makeCollectionFromJni(Process& process, Jni& j, bool isSet, const std::vector<jobject>& items) {
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return j.newObject(isSet ? "java/util/HashSet" : "java/util/ArrayList");
-    std::vector<uint32_t> dexItems;
-    dexItems.reserve(items.size());
-    for (jobject it : items) dexItems.push_back(it ? bridge.importReference(j, it) : 0u);
-    const uint32_t id = isSet ? bridge.collections.makeSet(bridge.machine->heap(), std::move(dexItems))
-                              : bridge.collections.makeList(bridge.machine->heap(), std::move(dexItems));
+    const uint32_t id = bridge.make(isSet ? u"Ljava/util/HashSet;" : u"Ljava/util/ArrayList;");
+    for (const jobject item : items) bridge.call(id, u"add", u"(Ljava/lang/Object;)Z", {bridge.importReference(j, item)});
     return bridge.exportReference(j, id);
 }
 
 jobject makeMapFromJni(Process& process, Jni& j, const std::vector<std::pair<jobject, jobject>>& entries) {
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return j.newObject("java/util/HashMap");
-    std::vector<std::pair<uint32_t, uint32_t>> dexEntries;
-    dexEntries.reserve(entries.size());
+    const uint32_t id = bridge.make(u"Ljava/util/HashMap;");
     for (const auto& [k, v] : entries)
-        dexEntries.emplace_back(k ? bridge.importReference(j, k) : 0u, v ? bridge.importReference(j, v) : 0u);
-    const uint32_t id = bridge.collections.makeMap(bridge.machine->heap(), std::move(dexEntries));
+        bridge.call(id, u"put", u"(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", {bridge.importReference(j, k), bridge.importReference(j, v)});
     return bridge.exportReference(j, id);
 }
 

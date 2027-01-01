@@ -193,6 +193,11 @@ std::map<std::string, std::string> prepareSDLLaunch(Process& p, const std::strin
         j.method(cls, "getAssets", "(Z)Landroid/content/res/AssetManager;", [assets](Jni&, Ctx&, jobject, const auto& args) {
             return !args.empty() && args[0] ? assets : JValue(0);
         });
+        // What is in a folder of the APK's assets: the engine looks for its fonts, controls and translations this way.
+        j.method(cls, "getAssetsList", "(ZLjava/lang/String;)[Ljava/lang/String;", [assets](Jni& jni, Ctx& x, jobject, const auto& args) {
+            if (!args[0]) return JValue(jni.newArray('L', 0));
+            return jni.invoke(x, jni.methodId("android/content/res/AssetManager", "list", "(Ljava/lang/String;)[Ljava/lang/String;", false), jobject(assets), {args[1]});
+        });
         j.method(cls, "getCallingPackage", "()Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); }); // launched directly
         linkExternalFiles(p, fs::path(base) / "valve");
         env["XASH3D_BASEDIR"] = p.guestPath(base);

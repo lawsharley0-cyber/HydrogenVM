@@ -73,6 +73,12 @@ int main(int argc, char** argv) {
     test("a million objects fit in 128 MB", objectsThatFit(128 * kMB, 1'000'000, u"Ltest/Small;", -1) == 1'000'000);
     test("100 MB of bytes fit in 128 MB", objectsThatFit(128 * kMB, 100, u"[B", kMB) == 100);
     test("the limit still holds", objectsThatFit(kMB, 1'000'000, u"Ltest/Small;", -1) < 50'000);
+    {
+        Arena full(64 * 1024);
+        bool told = false;
+        try { for (;;) full.object(u"Ltest/Small;"); } catch (const JavaException& e) { told = full.object(e.type) != 0; }
+        test("a full heap still has room for the error that says so", told);
+    }
     threads(File::read(std::string(argv[1]) + "/objects.dex"));
     std::cout << "done: heap of Java objects\n";
     return failures != 0;

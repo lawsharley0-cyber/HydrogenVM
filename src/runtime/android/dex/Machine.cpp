@@ -25,6 +25,7 @@ struct BoundField {
     LinkedClass* owner;
     bool isStatic;
     char16_t type;              // its first letter
+    uint32_t flags = 0;         // public, static, final ...
     uint32_t place;             // in the object, among its fields and those of the classes above
     std::atomic<uint64_t> bits; // of a static one
     Value value() const { return {kindOf(type), bits.load()}; }
@@ -241,6 +242,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
                 const auto [at, fresh] = made->fields.try_emplace(std::move(symbol), made.get(), stat, char16_t(0), stat ? 0 : made->slots++, initial.bits);
                 if (!fresh) throw FormatError("duplicate linked field");
                 at->second.type = at->first.second[0];
+                at->second.flags = members[i].flags;
             }
         };
         addFields(cls.staticFields, true);
@@ -283,6 +285,12 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
     }
 
     // The first class above `cls` that isn't the game's own: a game's Activity is an android/app/Activity.
+    // Android's own verifier lets any object stand where an interface is declared; a call on it finds out.
+    bool isInterface(std::u16string_view type) {
+        const auto* cls = link(type);
+        return cls && cls->flags & 0x200;
+    }
+
     std::u16string platformAncestor(const LinkedClass& cls) const {
         const LinkedClass* c = &cls;
         for (int depth = 0; c->super && depth < 256; ++depth) c = c->super;
@@ -296,7 +304,15 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             return callBoundary(method.owner->name, {file.string(id.name), file.signature(id.proto)},
                                 method.method.flags & 8, true, args);
         }
-        if (!method.method.codeOffset) throw JavaException{u"Ljava/lang/AbstractMethodError;"};
+        if (!method.method.codeOffset) {
+            // An Iterator or the like that the code outside made.
+            if (method.owner->platform && host.call) {
+                const auto& file = *method.owner->file;
+                const auto id = file.method(method.method.index);
+                if (auto value = host.call(method.owner->name, file.string(id.name), file.signature(id.proto), false, false, args)) return *value;
+            }
+            throw JavaException{u"Ljava/lang/AbstractMethodError;"};
+        }
         const auto result = executeLinked(arena, this, *method.owner->unit, method.method, args, budget);
         if (const auto* exception = std::get_if<JavaException>(&result)) {
             static const bool traceExc = std::getenv("HVM_DEX_TRACE_EXC") != nullptr;
@@ -353,6 +369,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         finish(LinkedClass::Initialized);
     }
 
+    void raised(uint32_t exception) override { if (host.raised) host.raised(exception); }
     uint32_t newInstance(const Arena::Type& type, Budget& budget) override {
         if (auto* cls = linked(type)) {
             if (cls->flags & (0x200 | 0x400)) throw JavaException{u"Ljava/lang/InstantiationError;"};
@@ -402,7 +419,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         if (!write) return receiver ? Value{kindOf(member->type), arena.field(*receiver, member->place)} : member->value();
         *write = narrowed(member->type, *write);
         if (const auto& type = unit.file.type(id.type);
-            write->kind == ValueKind::Reference && write->bits && !arena.instance(uint32_t(write->bits), type)) {
+            write->kind == ValueKind::Reference && write->bits && !arena.instance(uint32_t(write->bits), type) && !isInterface(type)) {
             auto u8 = [](std::u16string_view s) { return std::string(s.begin(), s.end()); };
             throw FormatError("instance field value has unrelated type: " + u8(arena.typeOf(uint32_t(write->bits))) +
                               " -> " + u8(type) + " on " + u8(unit.file.type(id.owner)) + "." + u8(unit.file.string(id.name)));
@@ -518,6 +535,9 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         if (kind == InvokeKind::Static) {
             if (!site.declared) return callBoundary(owner, key, true, false, args);
             const auto* method = site.fixed.load(std::memory_order_acquire);
+            if (!method && !localMethod(site.declared, key))   // Thread.sleep() through the game's own kind of Thread
+                if (const auto ancestor = platformAncestor(*site.declared); ancestor != u"Ljava/lang/Object;")
+                    return callBoundary(ancestor, key, true, false, args);
             if (!method) {
                 method = &staticMethod(site.declared, key);
                 site.fixed.store(method, std::memory_order_release);
@@ -580,17 +600,24 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             }
             case InvokeKind::Static: break;
         }
+        if (!resolved && declared.platform && host.call && kind != InvokeKind::Direct)
+            if (auto value = host.call(declared.name, key.first, key.second, false, false, args)) return *value;
         if (!resolved && host.missing && kind != InvokeKind::Direct)
             if (auto value = host.missing(platformAncestor(receiver), key.first, key.second, false, args)) return *value;
-        if (!resolved) throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
+        if (!resolved) noMethod(receiver.name, key);
         if (resolved->method.flags & 8) throw JavaException{u"Ljava/lang/IncompatibleClassChangeError;"};
         site.remember(type, kind, callerClass, resolved);
         return run(*resolved, args, budget);
     }
 
+    [[noreturn]] void noMethod(std::u16string_view type, const Symbol& key) {
+        if (host.unresolved) host.unresolved(type, key.first, key.second);
+        throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
+    }
+
     const BoundMethod& staticMethod(LinkedClass* cls, const Symbol& key) {
         const auto* method = localMethod(cls, key);
-        if (!method) throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
+        if (!method) noMethod(cls->name, key);
         if (!(method->method.flags & 8)) throw JavaException{u"Ljava/lang/IncompatibleClassChangeError;"};
         return *method;
     }
@@ -749,6 +776,28 @@ void Machine::number(uint32_t object, const std::u16string& name, const NumberVi
     }
 }
 
+uint32_t Machine::clone(uint32_t object) {
+    auto& arena = state_->arena;
+    const auto& type = arena.typeInfo(object);
+    if (type.item) {
+        const auto length = int32_t(arena.length(object));
+        const auto made = arena.array(type, length);
+        for (int32_t i = 0; i < length; ++i) arena.setElement(made, i, arena.element(object, i));
+        return made;
+    }
+    if (!arena.instance(object, arena.type(u"Ljava/lang/Cloneable;").name)) throw JavaException{u"Ljava/lang/CloneNotSupportedException;"};
+    const auto made = arena.object(type);
+    if (const auto* cls = state_->linked(type))
+        for (uint32_t i = 0; i < cls->slots; ++i)
+            if (const auto bits = arena.field(object, i)) arena.setField(made, i, cls->slots, bits);
+    return made;
+}
+
+bool Machine::hasConstructor(std::u16string_view type) {
+    const auto* cls = state_->link(type);
+    return cls && cls->platform && !(cls->flags & (0x200 | 0x400)) && cls->local.contains({u"<init>", u"()V"});
+}
+
 bool Machine::hasMethod(std::u16string_view type, std::u16string_view name,
                         std::u16string_view signature, bool isStatic) {
     const auto* method = localMethod(state_->link(type), {std::u16string(name), std::u16string(signature)});
@@ -811,9 +860,16 @@ std::vector<Machine::FieldInfo> Machine::declaredFields(std::u16string_view type
     std::vector<FieldInfo> out;
     if (auto* cls = state_->link(type)) {
         for (const auto& [sym, bf] : cls->fields) {
-            out.push_back({sym.first, sym.second, bf.isStatic ? 0x9u : 0x1u});
+            out.push_back({sym.first, sym.second, bf.flags});
         }
     }
+    return out;
+}
+
+std::vector<Machine::FieldInfo> Machine::declaredMethods(std::u16string_view type) {
+    std::vector<FieldInfo> out;
+    if (auto* cls = state_->link(type))
+        for (const auto& [symbol, method] : cls->local) out.push_back({symbol.first, symbol.second, method.method.flags});
     return out;
 }
 

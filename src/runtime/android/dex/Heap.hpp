@@ -39,6 +39,9 @@ public:
     virtual const std::u16string& typeOf(uint32_t reference) const = 0;
     virtual const std::u16string& string(uint32_t reference) const = 0;
     virtual void setString(uint32_t reference, std::u16string text) = 0;
+    // The number inside an Integer, a Boolean and so on.
+    virtual uint64_t held(uint32_t reference) const = 0;
+    virtual void hold(uint32_t reference, uint64_t bits) = 0;
     virtual uint32_t length(uint32_t reference) const = 0;
     virtual Value element(uint32_t reference, int32_t index) const = 0;
     virtual void setElement(uint32_t reference, int32_t index, Value value) = 0;
@@ -94,6 +97,8 @@ public:
     bool instance(uint32_t reference, const std::u16string& name) const;
     bool instance(const Type& type, const std::u16string& name) const;
     // The fields of an object that isn't an array: `count` of them, all 0 until one is written.
+    uint64_t held(uint32_t reference) const override { return field(reference, 0); }
+    void hold(uint32_t reference, uint64_t bits) override { setField(reference, 0, 1, bits); }
     uint64_t field(uint32_t reference, uint32_t place) const;
     void setField(uint32_t reference, uint32_t place, uint32_t count, uint64_t bits);
     bool swapField(uint32_t reference, uint32_t place, uint32_t count, uint64_t expected, uint64_t next);

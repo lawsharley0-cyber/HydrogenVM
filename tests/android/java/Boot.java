@@ -205,16 +205,227 @@ public class Boot extends android.app.Activity {
         say(right && !names.contains("n17") && names.add("n17") && names.size() == 1);
     }
 
+    /** Android's own collections: the order, the views and the errors that games count on. */
+    static void collections() {
+        java.util.LinkedHashMap<String, String> linked = new java.util.LinkedHashMap<String, String>();
+        linked.put("alpha", "one");
+        linked.put("beta", "two");
+        java.util.Iterator<String> names = linked.keySet().iterator();
+        boolean right = names.next().equals("alpha") && names.next().equals("beta") && !names.hasNext();
+        java.util.Map.Entry<String, String> first = linked.entrySet().iterator().next();
+        right &= first.getKey().equals("alpha") && first.setValue("ONE").equals("one");
+        say(right && linked.get("alpha").equals("ONE") && linked.values().toString().equals("[ONE, two]"));
+
+        java.util.ArrayDeque<String> deque = new java.util.ArrayDeque<String>();
+        deque.push("alpha");
+        deque.push("beta");
+        say(deque.pop().equals("beta") && deque.peekFirst().equals("alpha") && java.util.Arrays.equals(new byte[] {10, 11, 12}, new byte[] {10, 11, 12})
+            && java.util.Collections.singleton("a").contains("a") && !java.util.Collections.singleton("a").contains("b"));
+
+        java.util.TreeMap<String, Integer> tree = new java.util.TreeMap<String, Integer>();
+        for (String s : new String[] {"pear", "plum", "fig"}) tree.put(s, s.length());
+        say(tree.toString().equals("{fig=3, pear=4, plum=4}") && tree.firstKey().equals("fig") && tree.lastKey().equals("plum")
+            && tree.headMap("plum").size() == 2 && tree.ceilingKey("g").equals("pear") && tree.descendingMap().firstKey().equals("plum"));
+
+        java.util.PriorityQueue<String> least = new java.util.PriorityQueue<String>(java.util.Arrays.asList("plum", "fig", "pear"));
+        say(least.poll().equals("fig") && least.poll().equals("pear") && least.poll().equals("plum") && least.poll() == null);
+
+        float[] numbers = {2.5f, -1.0f, 0.5f, -0.0f, 0.0f};
+        java.util.Arrays.sort(numbers);
+        say(java.util.Arrays.toString(numbers).equals("[-1.0, -0.0, 0.0, 0.5, 2.5]") && java.util.Arrays.binarySearch(numbers, 2.5f) == 4);
+
+        java.util.List<Integer> list = new java.util.ArrayList<Integer>(java.util.Arrays.asList(3, 1, 2));
+        boolean caught = false;
+        try { for (Integer i : list) list.remove(i); } catch (java.util.ConcurrentModificationException e) { caught = true; }
+        list = new java.util.ArrayList<Integer>(java.util.Arrays.asList(5, 3, 9, 1, 7));
+        java.util.Collections.sort(list, java.util.Collections.reverseOrder());
+        say(caught && list.toString().equals("[9, 7, 5, 3, 1]") && list.subList(1, 3).contains(5) && java.util.Collections.max(list) == 9);
+
+        java.util.EnumMap<Kind, String> kinds = new java.util.EnumMap<Kind, String>(Kind.class);
+        kinds.put(Kind.SOFT, "s");
+        kinds.put(Kind.HARD, "h");
+        say(kinds.toString().equals("{HARD=h, soft!=s}") && java.util.EnumSet.allOf(Kind.class).size() == 2
+            && java.util.EnumSet.complementOf(java.util.EnumSet.of(Kind.SOFT)).contains(Kind.HARD) && Kind.SOFT.getDeclaringClass() == Kind.class);
+    }
+
+    static class Point implements Cloneable {
+        int x = 4;
+        int[] list = {1, 2};
+        Point twin() throws CloneNotSupportedException { return (Point) clone(); }
+    }
+
+    /** Numbers, letters and objects of java.lang. */
+    static void language() throws Exception {
+        Point point = new Point(), twin = point.twin();
+        twin.x = 5;
+        say(twin != point && point.x == 4 && twin.list == point.list && twin.list.clone() != twin.list);
+
+        say(Boolean.valueOf(true) == Boolean.TRUE && Integer.valueOf(127) == Integer.valueOf(127) && Character.valueOf('a') == Character.valueOf('a')
+            && !Integer.valueOf(1000).equals(1000L) && new Integer(5) != new Integer(5) && Integer.valueOf(1000).equals(1000));
+
+        say(Double.toString(0.008567856012638986).equals("0.008567856012638986") && Double.toString(1e7).equals("1.0E7") && ("" + 123456.789f).equals("123456.79")
+            && ("" + 1e-5).equals("1.0E-5") && ("" + 100.0).equals("100.0") && ("" + 0.001f).equals("0.001") && ("" + 1f / 3).equals("0.33333334"));
+
+        say("\u00e9cole \u0434\u0430".toUpperCase().equals("\u00c9COLE \u0414\u0410") && "\u00c9".equalsIgnoreCase("\u00e9") && "TITLE".toLowerCase(new java.util.Locale("tr")).equals("t\u0131tle")
+            && Character.isLetter('\u00e9') && !Character.isLetter('\u00d7') && Character.isUpperCase('\u0416') && Character.digit('\u0663', 10) == 3);
+
+        say(String.format("%,d|%05d|%-4s|%.2f|%X|%c|%b|%2$d|%,.1f", -1234567, 42, "ab", 3.14159, 255, 'z', true, 12345.67).equals("-1,234,567|00042|ab  |3.14|FF|z|true|42|12,345.7"));
+        boolean refused = false;
+        try { String.format("%d", "text"); } catch (java.util.IllegalFormatException e) { refused = true; }
+        say(refused && String.format("%s %d", null, null).equals("null null"));
+
+        StringBuilder text = new StringBuilder("score: ");
+        text.append(7).append('/').append(2.5f).insert(0, true).replace(0, 4, "my ").reverse();
+        say(text.toString().equals("5.2/7 :erocs ym") && text.indexOf("7") == 4 && new StringBuffer("ab").insert(1, 12).toString().equals("a12b"));
+        say(Integer.decode("-0x1F") == -31 && Long.decode("#ff") == 255 && Short.decode("017") == 15);
+        System.setProperty("lives", "9");
+        say(Integer.getInteger("lives", 3) == 9 && Integer.getInteger("none", 3) == 3 && System.getProperty("none", "x").equals("x")
+            && System.getProperties().containsKey("lives") && "9".equals(System.clearProperty("lives")) && System.getProperty("lives") == null);
+        Object grid = java.lang.reflect.Array.newInstance(int.class, new int[] {2, 3});
+        java.lang.reflect.Array.set(java.lang.reflect.Array.get(grid, 1), 2, 7);
+        Object[] points = (Object[]) java.lang.reflect.Array.newInstance(new Object[0].getClass().getComponentType(), 2);
+        points[0] = new Point();
+        say(((int[][]) grid)[1][2] == 7 && java.lang.reflect.Array.getInt(((int[][]) grid)[1], 2) == 7 && points.clone().length == 2
+            && java.lang.reflect.Array.getLength(java.lang.reflect.Array.newInstance(Point.class, 4)) == 4);
+        say((int) 1e20 == Integer.MAX_VALUE && new Double(1e20).intValue() == Integer.MAX_VALUE && new Float(Float.NaN).intValue() == 0);
+    }
+
+    /** Saves and levels in JSON, and settings in a properties file. */
+    static void files() throws Exception {
+        org.json.JSONObject save = new org.json.JSONObject("{\"name\": \"Ann\", \"coins\": 250, \"levels\": [1, 2.5, true, null], \"at\": {\"x\": -3}}");
+        org.json.JSONArray levels = save.getJSONArray("levels");
+        boolean right = save.getString("name").equals("Ann") && save.getInt("coins") == 250 && levels.length() == 4 && levels.getDouble(1) == 2.5
+            && levels.isNull(3) && save.getJSONObject("at").getInt("x") == -3 && !save.has("lives") && save.optInt("lives", 3) == 3;
+        save.put("coins", 300).put("tag", "a\"b");
+        org.json.JSONObject again = new org.json.JSONObject(save.toString());
+        say(right && again.getInt("coins") == 300 && again.getString("tag").equals("a\"b") && again.keys().hasNext());
+        boolean refused = false;
+        try { new org.json.JSONObject("{\"a\": "); } catch (org.json.JSONException e) { refused = true; }
+        say(refused);
+
+        java.util.Properties settings = new java.util.Properties();
+        settings.load(new java.io.ByteArrayInputStream("# sound\nvolume = 7\nname: A\\u0042\nlong=one \\\n  two\n".getBytes("UTF-8")));
+        say(settings.getProperty("volume").equals("7") && settings.getProperty("name").equals("AB") && settings.getProperty("long").equals("one two")
+            && settings.getProperty("none", "x").equals("x") && settings.size() == 3);
+    }
+
+    public static class Hero {
+        public float speed = 1.5f;
+        private int lives;
+        static final long SCORE = 7;
+        transient Object cache;
+        public Hero() { this(3); }
+        public Hero(int lives) { this.lives = lives; }
+        public static String join(String text, int number, long big, float part) { return text + number + big + part; }
+        public int lives() { return lives; }
+        protected void lose() { throw new IllegalStateException("none left"); }
+    }
+    public static class Knight extends Hero implements Runnable {
+        public Knight() { super(5); }
+        @Override public int lives() { return super.lives() + 1; }
+        public void run() { }
+    }
+
+    /** Games and their libraries look up methods and fields by name, to read levels and saves. */
+    static void reflection() throws Exception {
+        java.lang.reflect.Method join = Hero.class.getMethod("join", String.class, int.class, long.class, float.class);
+        say(join.invoke(null, "a", 1, 2, 0.5f).equals("a120.5") && join.getReturnType() == String.class && join.getParameterTypes()[2] == long.class
+            && join.toString().equals("public static java.lang.String test.Boot$Hero.join(java.lang.String,int,long,float)"));
+        Hero knight = new Knight();
+        say(Hero.class.getMethod("lives").invoke(knight).equals(6) && Knight.class.getMethod("run").invoke(knight) == null
+            && Knight.class.getMethod("join", String.class, int.class, long.class, float.class).equals(join));
+        boolean wrapped = false, missing = false, hidden = false, wrong = false;
+        try { Hero.class.getDeclaredMethod("lose").invoke(knight); }
+        catch (java.lang.reflect.InvocationTargetException e) { wrapped = e.getCause() instanceof IllegalStateException && e.getCause().getMessage().equals("none left"); }
+        try { Hero.class.getMethod("win"); } catch (NoSuchMethodException e) { missing = true; }
+        try { Knight.class.getMethod("lose"); } catch (NoSuchMethodException e) { hidden = true; }
+        try { join.invoke(null, "a", 1L, 2, 0.5f); } catch (IllegalArgumentException e) { wrong = true; }
+        say(wrapped && missing && hidden && wrong);
+
+        java.lang.reflect.Field lives = Hero.class.getDeclaredField("lives"), speed = Knight.class.getField("speed");
+        lives.setAccessible(true);
+        lives.setInt(knight, 9);
+        speed.set(knight, 4f);
+        say(lives.get(knight).equals(9) && knight.speed == 4f && speed.getType() == float.class && lives.getLong(knight) == 9 && lives.getDeclaringClass() == Hero.class);
+        int transients = 0, statics = 0, all = 0;
+        for (java.lang.reflect.Field field : Hero.class.getDeclaredFields()) {
+            ++all;
+            if (java.lang.reflect.Modifier.isTransient(field.getModifiers())) ++transients;
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) && field.getLong(null) == 7) ++statics;
+        }
+        boolean none = false;
+        try { Hero.class.getField("lives"); } catch (NoSuchFieldException e) { none = true; }
+        say(all == 4 && transients == 1 && statics == 1 && none);
+        say(Hero.class.getConstructor(int.class).newInstance(2).lives() == 2 && Knight.class.getConstructors().length == 1 && Hero.class.getConstructors().length == 2
+            && Hero.class.getDeclaredConstructor().newInstance().lives() == 3);
+        Object text = String.class.getMethod("valueOf", Object.class).invoke(null, 5);
+        StackTraceElement[] made = new IllegalStateException().getStackTrace(), divided = {};
+        int zero = all - 4;
+        try { all /= zero; } catch (ArithmeticException e) { divided = e.getStackTrace(); }
+        boolean here = false;
+        for (StackTraceElement one : Thread.currentThread().getStackTrace()) here |= one.getMethodName().equals("reflection");
+        say(made[0].getMethodName().equals("reflection") && made[0].getClassName().equals("test.Boot") && made.length > 1
+            && divided.length > 1 && divided[0].getMethodName().equals("reflection") && here);
+        java.util.HashMap<Object, String> byClass = new java.util.HashMap<Object, String>();
+        byClass.put(Hero.class, "hero");
+        say(text.equals("5") && Integer.class.getMethod("parseInt", String.class).invoke(null, "12").equals(12) && "hero".equals(byClass.get(new Hero().getClass())));
+    }
+
+    /** Models and textures are read through these: the order of the bytes, the position and the limit. */
+    static void buffers() {
+        java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate(32);
+        bytes.putInt(0x01020304).putShort((short) -2).putFloat(1.5f).putLong(1L << 40).putDouble(-0.25).flip();
+        boolean right = bytes.remaining() == 26 && bytes.get(0) == 1 && bytes.getInt() == 0x01020304 && bytes.getShort() == -2 && bytes.getFloat() == 1.5f
+            && bytes.getLong() == 1L << 40 && bytes.getDouble() == -0.25 && !bytes.hasRemaining();
+        boolean under = false;
+        try { bytes.getShort(); } catch (java.nio.BufferUnderflowException e) { under = true; }
+        say(right && under);
+        bytes.clear();
+        bytes.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        say(bytes.getInt(0) == 0x04030201 && bytes.duplicate().order() == java.nio.ByteOrder.BIG_ENDIAN && bytes.array().length == 32);
+
+        float[] points = {1, 2, 3, 4};
+        java.nio.FloatBuffer wrapped = java.nio.FloatBuffer.wrap(points);
+        wrapped.put(1, 20f);
+        float[] read = new float[2];
+        wrapped.get();
+        wrapped.get(read);
+        say(points[1] == 20f && read[0] == 20f && read[1] == 3f && wrapped.remaining() == 1);
+
+        java.nio.FloatBuffer direct = java.nio.ByteBuffer.allocateDirect(16).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+        direct.put(points).position(0);
+        java.nio.ShortBuffer indices = java.nio.ByteBuffer.allocateDirect(8).order(java.nio.ByteOrder.nativeOrder()).asShortBuffer();
+        indices.put(new short[] {9, 1, 2, 3, 9}, 1, 3);
+        indices.flip();
+        boolean over = false;
+        try { direct.put(points).put(1f); } catch (java.nio.BufferOverflowException e) { over = true; }
+        say(over && direct.get(3) == 4f && indices.limit() == 3 && indices.get(2) == 3);
+
+        java.nio.ByteBuffer part = java.nio.ByteBuffer.wrap(new byte[] {1, 2, 3, 4, 5});
+        part.get();
+        part.mark();
+        part.get();
+        part.reset();
+        java.nio.ByteBuffer rest = part.slice();
+        part.compact();
+        say(rest.capacity() == 4 && part.position() == 4 && part.get(0) == 2 && java.nio.CharBuffer.wrap(new char[] {'h', 'i'}).toString().equals("hi"));
+    }
+
     static void all() {
         try {
             locks();
             queue();
             rest();
             maps();
+            collections();
+            language();
+            files();
+            buffers();
+            reflection();
         } catch (Exception e) {
             say(false);
         }
-        if (!desktop) check(0, count == 24);
+        if (!desktop) check(0, count == 58);
     }
 
     public void onCreate(android.os.Bundle state) { all(); }

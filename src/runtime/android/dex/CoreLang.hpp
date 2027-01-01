@@ -1,7 +1,11 @@
 // Core java.lang.* classes for Dalvik execution (wrappers, String, StringBuilder, System, Runtime, Enum, Throwable).
 #pragma once
 #include "runtime/android/dex/Heap.hpp"
+#include "runtime/android/dex/Interpreter.hpp"
+#include "runtime/android/dex/JavaText.hpp"
 
+#include <array>
+#include <atomic>
 #include <functional>
 #include <cstdint>
 #include <mutex>
@@ -27,8 +31,16 @@ public:
     // The same without asking the object: Object's and Enum's own toString().
     std::u16string plainText(Heap& heap, uint32_t reference);
     void setTextOf(std::function<std::u16string(uint32_t)> textOf) { textOf_ = std::move(textOf); }
-    bool sameBoxed(Heap& heap, uint32_t lhs, uint32_t rhs);
-    std::optional<uint64_t> boxedBits(uint32_t object);   // what an Integer, a Boolean ... holds
+    void setMillisOf(std::function<std::optional<int64_t>(uint32_t)> millisOf) { millisOf_ = std::move(millisOf); }   // of a Date or a Calendar
+    static std::span<const std::pair<std::u16string_view, std::u16string_view>> systemProperties();
+    // The whole signature of one of these classes' methods, for reflection: "(I" gives "(I)Ljava/lang/String;". Empty if not known.
+    static std::u16string signatureOf(std::u16string_view owner, std::u16string_view name, std::u16string_view params);
+    void madeHere(uint32_t throwable);   // remembers the methods that run now
+    std::vector<Place> placesOf(uint32_t throwable);
+    void setHashOf(std::function<int32_t(uint32_t)> hashOf) { hashOf_ = std::move(hashOf); }
+    void setLanguageOf(std::function<std::string(uint32_t)> languageOf) { languageOf_ = std::move(languageOf); }   // of a Locale
+    // An Integer, a Boolean and so on, as valueOf() gives it.
+    uint32_t box(Heap& heap, std::u16string_view type, uint64_t bits);
     std::optional<Value> staticField(Heap& heap, std::u16string_view owner,
                                      std::u16string_view name, std::u16string_view sig);
     void setBuilderText(uint32_t reference, std::u16string text);
@@ -44,6 +56,7 @@ private:
         uint32_t messageRef = 0;
         uint32_t causeRef = 0;
         bool causeSet = false;
+        std::vector<Place> places;   // where it was made
     };
 
     std::optional<Value> boxedMethod(Heap& heap, std::u16string_view owner, std::u16string_view name,
@@ -63,19 +76,21 @@ private:
                                          std::u16string_view signature, std::span<const Value> args);
 
     std::u16string charSequenceText(Heap& heap, uint32_t reference);
-    std::optional<uint64_t> boxedValueLocked(uint32_t reference) const;
+    static std::optional<uint64_t> boxedValue(const Heap& heap, uint32_t reference);
+    JavaText::Argument argument(Heap& heap, uint32_t object);
 
     std::u16string plainTextLocked(Heap& heap, uint32_t reference);
     std::function<std::u16string(uint32_t)> textOf_;
     std::mutex mutex_;
-    std::unordered_map<uint32_t, uint64_t> boxed_;
+    std::function<int32_t(uint32_t)> hashOf_;
+    std::function<std::optional<int64_t>(uint32_t)> millisOf_;
+    std::function<std::string(uint32_t)> languageOf_;
+    std::array<std::atomic<uint32_t>, 6 * 256> small_{};   // the boxes of -128 to 127, by kind
     std::unordered_map<uint32_t, std::u16string> builders_;
     std::unordered_map<uint32_t, EnumData> enums_;
     std::unordered_map<uint32_t, ThrowableData> throwables_;
     int64_t (*nowNs_)() = nullptr;
     uint32_t runtimeSingleton_ = 0;
-    uint32_t boolTrue_ = 0;
-    uint32_t boolFalse_ = 0;
 };
 
 } // namespace Hydrogen::Runtime::Android::Dex

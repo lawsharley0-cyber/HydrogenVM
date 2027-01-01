@@ -763,48 +763,6 @@ void registerJavaServices(Jni& j) {
     j.method(kPm, "resolveActivity", "(Landroid/content/Intent;I)Landroid/content/pm/ResolveInfo;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kPm, "getInstallerPackageName", "(Ljava/lang/String;)Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
-    // java.lang.reflect.Method (proxy calls), and JNIBridge itself.
-    const std::string kMeth = "java/lang/reflect/Method";
-    j.method(kMeth, "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::string n;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) n = o->str;
-        }
-        return JValue(j.newString(n));
-    });
-    j.method(kMeth, "getDeclaringClass", "()Ljava/lang/Class;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        return JValue(field(j, self, "hvm.declaring"));
-    });
-    j.method(kMeth, "getParameterTypes", "()[Ljava/lang/Class;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::string sig;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) if (auto* s = std::any_cast<std::string>(&o->host)) sig = *s;
-        }
-        const std::string t = argTypes(sig);
-        return JValue(j.newArray('L', uint32_t(t.size())));
-    });
-    j.method(kMeth, "hashCode", "()I", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        std::string n;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) n = o->str;
-        }
-        (void)x;
-        uint32_t h = 0;
-        for (char c : n) h = h * 31 + uint8_t(c);   // String.hashCode of the name
-        return JValue(h);
-    });
-    j.method(kMeth, "toString", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::string n;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) n = o->str;
-        }
-        return JValue(j.newString("public abstract void " + n + "()"));
-    });
     const std::string kBridge = "bitter/jnibridge/JNIBridge";
     // Older Unity passes one Class, newer players pass a Class[] even for Runnable.
     const auto makeProxy = [](Jni& j, Ctx&, jobject, const auto& a) {

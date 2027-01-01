@@ -302,15 +302,30 @@ void fillData(Arena& heap, const Code& code, uint32_t pc, uint32_t ref) {
 
 } // namespace
 
+namespace {
+struct Running {
+    Place place;
+    const Running* caller;
+};
+thread_local const Running* running = nullptr;
+} // namespace
+
+std::vector<Place> callers(size_t most) {
+    std::vector<Place> all;
+    for (const auto* at = running; at && all.size() < most; at = at->caller) all.push_back(at->place);
+    return all;
+}
+
 Execution executeLinked(Arena& heap, Linkage* linkage, Unit& unitOf, const EncodedMethod& method,
                         std::span<const Value> args, Budget& budget) {
     const File& file = unitOf.file;
     if (budget.depth >= 256) throw JavaException{u"Ljava/lang/StackOverflowError;"};
     struct Depth {
         Budget& budget;
-        explicit Depth(Budget& b) : budget(b) { ++budget.depth; }
-        ~Depth() { --budget.depth; }
-    } depth(budget);
+        Running here;
+        Depth(Budget& b, Place place) : budget(b), here{place, running} { ++budget.depth; running = &here; }
+        ~Depth() { --budget.depth; running = here.caller; }
+    } depth(budget, {&file, method.index});
     auto services = [&]() -> Linkage& {
         if (!linkage) throw FormatError("instruction requires a linked DEX class path");
         return *linkage;
@@ -572,6 +587,10 @@ Execution executeLinked(Arena& heap, Linkage* linkage, Unit& unitOf, const Encod
                 }
             }
         } catch (JavaException& exception) {
+            if (!exception.reference && linkage) {
+                exception.reference = heap.object(exception.type);
+                linkage->raised(exception.reference);
+            }
             const auto handler = exceptionTarget(heap, file, code, op == 0x1e ? pc + 1 : pc, exception);
             if (!handler) {
                 static const bool traceExc = std::getenv("HVM_DEX_TRACE_EXC") != nullptr;

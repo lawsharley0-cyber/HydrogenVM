@@ -634,74 +634,10 @@ void registerJavaStdlib(Jni& j) {
             return JValue(uint32_t(x < y ? -1 : x > y ? 1 : 0));
         });
     }
-    j.superclasses["java/lang/reflect/Field"] = "java/lang/Object";
-    j.method("java/lang/reflect/Field", "setAccessible", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/reflect/Field", "setInt", "(Ljava/lang/Object;I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/reflect/Field", "getBoolean", "(Ljava/lang/Object;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/reflect/Field", "getInt", "(Ljava/lang/Object;)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/reflect/Field", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        jobject decl = 0, nameObj = 0;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) {
-                decl = jobject(o->fields["hvm.declaring"]);
-                nameObj = jobject(o->fields["name"]);
-            }
-        }
-        const std::string fname = nameObj ? j.string(nameObj) : "";
-        if (fname == "theUnsafe") return JValue(j.newObject("sun/misc/Unsafe"));
-        if (decl && !fname.empty()) {
-            std::string cls;
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* co = j.get(decl)) cls = co->cls;
-            }
-            JValue out = 0;
-            if (!cls.empty() && Dex::readFieldFromJni(j, x, cls, fname, jobject(a[0]), out)) return out;
-        }
-        return JValue(0);
-    });
-    j.method("java/lang/Class", "getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        const jobject f = j.newObject("java/lang/reflect/Field");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(f)) { o->fields["hvm.declaring"] = self; o->fields["name"] = a[0]; }
-        return JValue(f);
-    });
-    j.method("java/lang/Class", "getField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        const jobject f = j.newObject("java/lang/reflect/Field");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(f)) { o->fields["hvm.declaring"] = self; o->fields["name"] = a[0]; }
-        return JValue(f);
-    });
     j.method("java/io/File", "toString", "()Ljava/lang/String;", [](Jni& j, Ctx& x, jobject self, const auto&) {
         const uint32_t mid = j.methodId("java/io/File", "getPath", "()Ljava/lang/String;", false);
         return j.invoke(x, mid, self, {});
     });
-    // org.json.JSONObject & JSONArray
-    {
-        const std::string kJO = "org/json/JSONObject", kJA = "org/json/JSONArray";
-        j.superclasses[kJO] = "java/lang/Object";
-        j.superclasses[kJA] = "java/lang/Object";
-        j.method(kJO, "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kJO, "<init>", "(Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kJO, "has", "(Ljava/lang/String;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kJO, "optString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto& a) { return a[1]; });
-        j.method(kJO, "optString", "(Ljava/lang/String;)Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("")); });
-        j.method(kJO, "optInt", "(Ljava/lang/String;I)I", [](Jni&, Ctx&, jobject, const auto& a) { return a[1]; });
-        j.method(kJO, "optBoolean", "(Ljava/lang/String;Z)Z", [](Jni&, Ctx&, jobject, const auto& a) { return a[1]; });
-        j.method(kJO, "toString", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString("{}")); });
-        j.method(kJO, "keys", "()Ljava/util/Iterator;", [](Jni& j, Ctx&, jobject, const auto&) {
-            return JValue(j.newObject("java/util/Iterator"));
-        });
-        j.method("java/util/Iterator", "hasNext", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method("java/util/Iterator", "next", "()Ljava/lang/Object;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method("java/util/Iterator", "remove", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kJA, "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kJA, "<init>", "(Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kJA, "length", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    }
     j.method("java/lang/System", "getenv", "(Ljava/lang/String;)Ljava/lang/String;", [](Jni& j, Ctx& x, jobject, const auto& a) {
         const std::string val = x.proc.getenv(j.string(jobject(a[0])));
         return JValue(val.empty() ? 0 : j.newString(val));
@@ -715,19 +651,6 @@ void registerJavaStdlib(Jni& j) {
         j.staticFields["java/lang/System.out"] = outPs;
         j.staticFields["java/lang/System.err"] = errPs;
     }
-    j.method("java/lang/Long", "getLong", "(Ljava/lang/String;J)Ljava/lang/Long;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const jobject o = j.newObject("java/lang/Long");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* obj = j.get(o)) obj->fields["value"] = a[1];
-        return JValue(o);
-    });
-    j.method("java/lang/Long", "getLong", "(Ljava/lang/String;)Ljava/lang/Long;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/Integer", "getInteger", "(Ljava/lang/String;I)Ljava/lang/Integer;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const jobject o = j.newObject("java/lang/Integer");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* obj = j.get(o)) obj->fields["value"] = uint32_t(a[1]);
-        return JValue(o);
-    });
     for (const char* ann : {"java/lang/annotation/Target", "java/lang/annotation/Retention",
                             "java/lang/annotation/RetentionPolicy", "java/lang/annotation/ElementType",
                             "java/lang/annotation/Documented", "java/lang/annotation/Inherited",
@@ -1166,95 +1089,6 @@ void registerJavaStdlib(Jni& j) {
         j.method(kFut, "cancel", "(Z)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
         j.method(kFut, "isDone", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
         j.method(kFut, "isCancelled", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    }
-
-    // java.util.Properties
-    {
-        const std::string kProp = "java/util/Properties";
-        j.superclasses[kProp] = "java/lang/Object";
-        j.method(kProp, "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        j.method(kProp, "<init>", "(Ljava/util/Properties;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-        auto parseProps = [](Jni& j, jobject self, const std::string& content) {
-            size_t pos = 0;
-            while (pos < content.size()) {
-                size_t nl = content.find('\n', pos);
-                std::string line = (nl == std::string::npos) ? content.substr(pos) : content.substr(pos, nl - pos);
-                pos = (nl == std::string::npos) ? content.size() : nl + 1;
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                size_t s = 0;
-                while (s < line.size() && (line[s] == ' ' || line[s] == '\t' || line[s] == '\f')) ++s;
-                if (s >= line.size() || line[s] == '#' || line[s] == '!') continue;
-                size_t sep = s;
-                while (sep < line.size() && line[sep] != '=' && line[sep] != ':' && line[sep] != ' ' && line[sep] != '\t') ++sep;
-                std::string k = line.substr(s, sep - s);
-                while (sep < line.size() && (line[sep] == ' ' || line[sep] == '\t')) ++sep;
-                if (sep < line.size() && (line[sep] == '=' || line[sep] == ':')) ++sep;
-                while (sep < line.size() && (line[sep] == ' ' || line[sep] == '\t')) ++sep;
-                std::string v = line.substr(sep);
-                const jobject valObj = j.newString(v);
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* o = j.get(self)) o->fields["prop." + k] = valObj;
-            }
-        };
-        j.method(kProp, "load", "(Ljava/io/InputStream;)V", [parseProps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            const jobject is = jobject(a[0]);
-            if (!is) return JValue(0);
-            const jobject buf = j.newArray('B', 4096);
-            const uint32_t readMid = j.methodId("java/io/InputStream", "read", "([BII)I", false);
-            std::string content;
-            for (int iter = 0; iter < 1024; ++iter) {
-                const int32_t n = int32_t(j.invoke(x, readMid, is, {buf, 0, 4096}));
-                if (n <= 0) break;
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* bo = j.get(buf)) content.append(reinterpret_cast<const char*>(bo->data.data()), size_t(n));
-            }
-            parseProps(j, self, content);
-            return JValue(0);
-        });
-        j.method(kProp, "load", "(Ljava/io/Reader;)V", [parseProps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            const jobject rd = jobject(a[0]);
-            if (!rd) return JValue(0);
-            const jobject buf = j.newArray('C', 2048);
-            const uint32_t readMid = j.methodId("java/io/Reader", "read", "([C)I", false);
-            std::string content;
-            for (int iter = 0; iter < 1024; ++iter) {
-                const int32_t n = int32_t(j.invoke(x, readMid, rd, {buf}));
-                if (n <= 0) break;
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* bo = j.get(buf)) {
-                    for (int32_t i = 0; i < n; ++i) {
-                        uint16_t ch = 0;
-                        std::memcpy(&ch, bo->data.data() + size_t(i) * 2, 2);
-                        content.push_back(ch < 128 ? char(ch) : '?');
-                    }
-                }
-            }
-            parseProps(j, self, content);
-            return JValue(0);
-        });
-        j.method(kProp, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto& a) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            const std::string key = "prop." + j.string(jobject(a[0]));
-            return JValue(o && o->fields.count(key) ? o->fields[key] : 0);
-        });
-        j.method(kProp, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", [](Jni& j, Ctx&, jobject self, const auto& a) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            const std::string key = "prop." + j.string(jobject(a[0]));
-            return JValue(o && o->fields.count(key) ? o->fields[key] : 0);
-        });
-        j.method(kProp, "getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto& a) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            const std::string key = "prop." + j.string(jobject(a[0]));
-            return JValue(o && o->fields.count(key) && o->fields[key] ? o->fields[key] : a[1]);
-        });
-        j.method(kProp, "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", [](Jni& j, Ctx&, jobject self, const auto& a) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) o->fields["prop." + j.string(jobject(a[0]))] = a[1];
-            return JValue(0);
-        });
     }
 
     // java.util.concurrent.atomic.AtomicIntegerFieldUpdater / AtomicLongFieldUpdater / AtomicReferenceFieldUpdater
@@ -2546,20 +2380,6 @@ void registerJavaStdlib(Jni& j) {
         if (JObject* o = j.get(clsObj)) return o->cls;
         return {};
     };
-    auto toDescriptor = [](const std::string& internal) -> std::string {
-        if (internal.empty()) return "Ljava/lang/Object;";
-        if (internal[0] == '[') return internal;
-        if (internal == "boolean" || internal == "Z") return "Z";
-        if (internal == "byte" || internal == "B") return "B";
-        if (internal == "char" || internal == "C") return "C";
-        if (internal == "short" || internal == "S") return "S";
-        if (internal == "int" || internal == "I") return "I";
-        if (internal == "long" || internal == "J") return "J";
-        if (internal == "float" || internal == "F") return "F";
-        if (internal == "double" || internal == "D") return "D";
-        if (internal == "void" || internal == "V") return "V";
-        return "L" + internal + ";";
-    };
     const std::string kCls = "java/lang/Class";
     j.method(kCls, "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", [](Jni& j, Ctx&, jobject, const auto& a) {
         std::string nm = str(j, a[0]);
@@ -2664,77 +2484,11 @@ void registerJavaStdlib(Jni& j) {
         j.invoke(x, mid, out, {});
         return JValue(out);
     });
-    auto makeCtor = [classTarget, toDescriptor](Jni& j, jobject self, jobject paramTypesArr) -> jobject {
-        const std::string cls = classTarget(j, self);
-        std::string sig = "(";
-        if (paramTypesArr) {
-            std::vector<jobject> ptypes;
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* arr = j.get(paramTypesArr)) ptypes = arr->refs;
-            }
-            for (jobject pt : ptypes) sig += toDescriptor(classTarget(j, pt));
-        }
-        sig += ")V";
-        const jobject ctor = j.newObject("java/lang/reflect/Constructor");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(ctor)) {
-            o->fields["hvm.declaring"] = self;
-            o->fields["hvm.sig"] = j.newString(sig);
-            o->fields["hvm.accessible"] = 1;
-        }
-        return ctor;
-    };
-    j.method(kCls, "getConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", [makeCtor](Jni& j, Ctx&, jobject self, const auto& a) {
-        return JValue(makeCtor(j, self, jobject(a[0])));
-    });
-    j.method(kCls, "getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", [makeCtor](Jni& j, Ctx&, jobject self, const auto& a) {
-        return JValue(makeCtor(j, self, jobject(a[0])));
-    });
-    auto makeMethod = [](Jni& j, jobject self, jobject nameRef, jobject paramTypesArr) -> jobject {
-        const jobject m = j.newObject("java/lang/reflect/Method");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(m)) {
-            o->fields["hvm.declaring"] = self;
-            o->fields["hvm.name"] = nameRef;
-            o->fields["hvm.params"] = paramTypesArr;
-            o->fields["hvm.accessible"] = 1;
-        }
-        return m;
-    };
-    j.method(kCls, "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", [makeMethod](Jni& j, Ctx&, jobject self, const auto& a) {
-        return JValue(makeMethod(j, self, jobject(a[0]), jobject(a[1])));
-    });
-    j.method(kCls, "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", [makeMethod](Jni& j, Ctx&, jobject self, const auto& a) {
-        return JValue(makeMethod(j, self, jobject(a[0]), jobject(a[1])));
-    });
-    j.superclasses["java/lang/reflect/Method"] = "java/lang/reflect/AccessibleObject";
-    j.method("java/lang/reflect/Method", "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? o->fields["hvm.name"] : 0);
-    });
-    j.method("java/lang/reflect/Method", "getDeclaringClass", "()Ljava/lang/Class;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? o->fields["hvm.declaring"] : 0);
-    });
-    j.method("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", [](Jni&, Ctx&, jobject, const auto&) {
-        return JValue(0);
-    });
     j.method("java/lang/Thread", "getId", "()J", [](Jni&, Ctx&, jobject self, const auto&) {
         return JValue(uint64_t(self ? self : 1));
     });
     j.method("java/lang/Thread", "yield", "()V", [](Jni&, Ctx&, jobject, const auto&) {
         std::this_thread::yield();
-        return JValue(0);
-    });
-    j.method(kCls, "getEnumConstants", "()[Ljava/lang/Object;", [classTarget](Jni& j, Ctx& x, jobject self, const auto&) {
-        const std::string cls = classTarget(j, self);
-        JValue res = 0;
-        if (Dex::invokeFromJni(j, x, {cls, "values", "()[L" + cls + ";", true}, 0, {}, cls, false, res)) {
-            return res;
-        }
         return JValue(0);
     });
     j.method(kCls, "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", [](Jni& j, Ctx& x, jobject, const auto& a) {
@@ -2775,102 +2529,8 @@ void registerJavaStdlib(Jni& j) {
         }
         return JValue(arr);
     });
-    j.method(kCls, "getDeclaredFields", "()[Ljava/lang/reflect/Field;", [classTarget](Jni& j, Ctx& x, jobject self, const auto&) {
-        const std::string cls = classTarget(j, self);
-        std::vector<Dex::ReflectedField> fields;
-        Dex::declaredFieldsFromJni(x.proc, cls, fields);
-        const jobject arr = j.newArray('L', uint32_t(fields.size()));
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(arr)) o->cls = "[Ljava/lang/reflect/Field;";
-        }
-        for (size_t i = 0; i < fields.size(); ++i) {
-            const jobject f = j.newObject("java/lang/reflect/Field");
-            std::string fcls = fields[i].typeDesc;
-            if (fcls.size() > 2 && fcls.front() == 'L' && fcls.back() == ';') fcls = fcls.substr(1, fcls.size() - 2);
-            else if (fcls == "Z") fcls = "boolean";
-            else if (fcls == "B") fcls = "byte";
-            else if (fcls == "C") fcls = "char";
-            else if (fcls == "S") fcls = "short";
-            else if (fcls == "I") fcls = "int";
-            else if (fcls == "J") fcls = "long";
-            else if (fcls == "F") fcls = "float";
-            else if (fcls == "D") fcls = "double";
-            const jobject typeCls = j.classFor(fcls);
-            const jobject nameStr = j.newString(fields[i].name);
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* fo = j.get(f)) {
-                fo->fields["hvm.declaring"] = self;
-                fo->fields["name"] = nameStr;
-                fo->fields["hvm.type"] = typeCls;
-                fo->fields["hvm.modifiers"] = fields[i].flags;
-            }
-            if (JObject* ao = j.get(arr)) ao->refs[i] = f;
-        }
-        return JValue(arr);
-    });
-    j.method("java/lang/reflect/Field", "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? o->fields["name"] : 0);
-    });
-    j.method("java/lang/reflect/Field", "getType", "()Ljava/lang/Class;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o && o->fields["hvm.type"] ? o->fields["hvm.type"] : j.classFor("java/lang/Object"));
-    });
-    j.method("java/lang/reflect/Field", "getGenericType", "()Ljava/lang/reflect/Type;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o && o->fields["hvm.type"] ? o->fields["hvm.type"] : j.classFor("java/lang/Object"));
-    });
-    j.method("java/lang/reflect/Field", "getDeclaringClass", "()Ljava/lang/Class;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? o->fields["hvm.declaring"] : 0);
-    });
-    j.method("java/lang/reflect/Field", "getModifiers", "()I", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o && o->fields.count("hvm.modifiers") ? uint32_t(o->fields["hvm.modifiers"]) : 1u);
-    });
-    j.method("java/lang/reflect/Field", "isSynthetic", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        if (o && o->fields["name"]) {
-            const std::string n = j.string(jobject(o->fields["name"]));
-            return JValue(n.find('$') != std::string::npos ? 1 : 0);
-        }
-        return JValue(0);
-    });
-    j.method("java/lang/reflect/Field", "isEnumConstant", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/lang/reflect/AccessibleObject", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/lang/reflect/AccessibleObject", "isAnnotationPresent", "(Ljava/lang/Class;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        jobject decl = 0, nameObj = 0;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) { decl = jobject(o->fields["hvm.declaring"]); nameObj = jobject(o->fields["name"]); }
-        }
-        if (decl && nameObj) {
-            std::string cls;
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* co = j.get(decl)) cls = co->cls;
-            }
-            if (!cls.empty()) Dex::writeFieldFromJni(j, x, cls, j.string(nameObj), jobject(a[0]), a[1]);
-        }
-        return JValue(0);
-    });
-    for (const char* mn : {"getDeclaredMethods", "getMethods"}) {
-        j.method(kCls, mn, "()[Ljava/lang/reflect/Method;", [](Jni& j, Ctx&, jobject, const auto&) {
-            const jobject arr = j.newArray('L', 0);
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(arr)) o->cls = "[Ljava/lang/reflect/Method;";
-            return JValue(arr);
-        });
-    }
-
     j.method("java/lang/reflect/AccessibleObject", "setAccessible", "(Z)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* o = j.get(self)) o->fields["hvm.accessible"] = a[0] & 1;
@@ -2881,106 +2541,7 @@ void registerJavaStdlib(Jni& j) {
         JObject* o = j.get(self);
         return JValue(o && o->fields["hvm.accessible"] ? 1 : 0);
     });
-    j.method("java/lang/reflect/Constructor", "getDeclaringClass", "()Ljava/lang/Class;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        return JValue(o ? o->fields["hvm.declaring"] : 0);
-    });
-    j.method("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", [classTarget](Jni& j, Ctx& x, jobject self, const auto& a) {
-        jobject decl = 0;
-        std::string sig = "()V";
-        std::vector<JValue> cargs;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) {
-                decl = jobject(o->fields["hvm.declaring"]);
-                if (o->fields["hvm.sig"]) sig = str(j, o->fields["hvm.sig"]);
-            }
-            if (a[0]) {
-                if (JObject* arr = j.get(jobject(a[0]))) {
-                    for (jobject el : arr->refs) cargs.push_back(JValue(el));
-                }
-            }
-        }
-        const std::string cls = classTarget(j, decl);
-        jobject out = 0;
-        if (Dex::instantiateFromJni(j, x, cls, sig, cargs, out)) return JValue(out);
-        out = j.newObject(cls);
-        j.invoke(x, j.methodId(cls, "<init>", sig, false), out, cargs);
-        return JValue(out);
-    });
-
-    // java.lang.reflect.Array & Modifier
-    j.method("java/lang/reflect/Array", "newInstance", "(Ljava/lang/Class;I)Ljava/lang/Object;", [classTarget, toDescriptor](Jni& j, Ctx&, jobject, const auto& a) {
-        const std::string comp = classTarget(j, jobject(a[0]));
-        const int32_t len = std::max<int32_t>(0, int32_t(a[1]));
-        const std::string desc = toDescriptor(comp);
-        const char elem = (desc.size() == 1) ? desc[0] : 'L';
-        const jobject arr = j.newArray(elem, uint32_t(len));
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(arr)) o->cls = "[" + desc;
-        return JValue(arr);
-    });
-    j.method("java/lang/reflect/Array", "newInstance", "(Ljava/lang/Class;[I)Ljava/lang/Object;", [classTarget, toDescriptor](Jni& j, Ctx&, jobject, const auto& a) {
-        const std::string comp = classTarget(j, jobject(a[0]));
-        const std::string desc = toDescriptor(comp);
-        std::vector<int32_t> dims;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* d = j.get(jobject(a[1]))) {
-                const size_t n = d->data.size() / 4;
-                dims.resize(n);
-                if (n) std::memcpy(dims.data(), d->data.data(), n * 4);
-            }
-        }
-        std::function<jobject(size_t)> build = [&](size_t idx) -> jobject {
-            if (idx >= dims.size()) return 0;
-            const uint32_t len = uint32_t(std::max<int32_t>(0, dims[idx]));
-            std::string arrDesc(dims.size() - idx, '[');
-            arrDesc += desc;
-            if (idx + 1 == dims.size()) {
-                const char elem = (desc.size() == 1) ? desc[0] : 'L';
-                const jobject arr = j.newArray(elem, len);
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* o = j.get(arr)) o->cls = arrDesc;
-                return arr;
-            }
-            const jobject arr = j.newArray('L', len);
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* o = j.get(arr)) o->cls = arrDesc;
-            }
-            for (uint32_t i = 0; i < len; ++i) {
-                const jobject sub = build(idx + 1);
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* o = j.get(arr)) o->refs[i] = sub;
-            }
-            return arr;
-        };
-        return JValue(build(0));
-    });
-    j.method("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I", [](Jni& j, Ctx&, jobject, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(jobject(a[0]));
-        if (!o) return JValue(0);
-        if (o->elem == 'L') return JValue(uint32_t(o->refs.size()));
-        const size_t w = (o->elem == 'B' || o->elem == 'Z') ? 1 : (o->elem == 'S' || o->elem == 'C') ? 2 : (o->elem == 'J' || o->elem == 'D') ? 8 : 4;
-        return JValue(uint32_t(o->data.size() / w));
-    });
-    j.method("java/lang/reflect/Array", "get", "(Ljava/lang/Object;I)Ljava/lang/Object;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const uint32_t idx = uint32_t(int32_t(a[1]));
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(jobject(a[0]));
-        if (o && o->elem == 'L' && idx < o->refs.size()) return JValue(o->refs[idx]);
-        return JValue(0);
-    });
-    j.method("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const uint32_t idx = uint32_t(int32_t(a[1]));
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(jobject(a[0]));
-        if (o && o->elem == 'L' && idx < o->refs.size()) o->refs[idx] = jobject(a[2]);
-        return JValue(0);
-    });
+    // java.lang.reflect.Modifier (Array is in dex/JniBridge.cpp)
     j.method("java/lang/reflect/Modifier", "isPublic", "(I)Z", [](Jni&, Ctx&, jobject, const auto& a) { return JValue((a[0] & 0x0001) ? 1 : 0); });
     j.method("java/lang/reflect/Modifier", "isStatic", "(I)Z", [](Jni&, Ctx&, jobject, const auto& a) { return JValue((a[0] & 0x0008) ? 1 : 0); });
     j.method("java/lang/reflect/Modifier", "isTransient", "(I)Z", [](Jni&, Ctx&, jobject, const auto& a) { return JValue((a[0] & 0x0080) ? 1 : 0); });

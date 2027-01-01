@@ -56,13 +56,13 @@ def put(root: Path, files: dict[str, str]) -> list[Path]:
     return [root / name for name in files]
 
 
-def dex(d8: Path, work: Path, sources: list[Path], stubs: dict[str, str], *flags: str) -> bytes:
+def dex(d8: Path, work: Path, sources: list[Path], stubs: dict[str, str], *flags: str, api: int = 15) -> bytes:
     """Compiles them all and leaves the stubs out of the DEX file."""
     out = work / "out"
     subprocess.run(["javac", "-nowarn", "-g:none", "-XDstringConcat=inline", *flags, "-d", str(out), *map(str, sources)], check=True)
-    left_out = {out / Path(name).with_suffix(".class") for name in stubs}
-    classes = sorted(str(c) for c in out.rglob("*.class") if c not in left_out)
-    subprocess.run(["java", "-cp", str(d8), "com.android.tools.r8.D8", "--min-api", "15", "--release", "--output", str(work), *classes],
+    left_out = {Path(name).with_suffix("") for name in stubs}
+    classes = sorted(str(c) for c in out.rglob("*.class") if c.relative_to(out).with_name(c.stem.split("$")[0]) not in left_out)
+    subprocess.run(["java", "-cp", str(d8), "com.android.tools.r8.D8", "--min-api", str(api), "--release", "--output", str(work), *classes],
                    check=True)
     return (work / "classes.dex").read_bytes()
 
@@ -70,7 +70,7 @@ def dex(d8: Path, work: Path, sources: list[Path], stubs: dict[str, str], *flags
 def library(d8: Path, work: Path) -> bytes:
     patch = work / "patch/java.base"
     sources = put(patch, {str(f.relative_to(BOOT / "java")): f.read_text() for f in sorted((BOOT / "java").rglob("*.java"))})
-    return dex(d8, work, sources + put(patch, STUBS), STUBS, "--patch-module", f"java.base={patch}")
+    return dex(d8, work, sources + put(patch, STUBS), STUBS, "--patch-module", f"java.base={patch}", api=24)   # interfaces keep their default methods
 
 
 def write_library(code: bytes) -> None:
@@ -90,7 +90,8 @@ def main() -> None:
         work, d8 = Path(folder), args.d8.resolve()
         try:
             if args.test:
-                code = dex(d8, work, [TEST / "Boot.java", *put(work / "stubs", ANDROID)], ANDROID)
+                json = {f"org/json/{f.name}": f.read_text() for f in sorted((BOOT / "java/org/json").glob("*.java"))}   # a desktop has none
+                code = dex(d8, work, [TEST / "Boot.java", *put(work / "stubs", ANDROID | json)], ANDROID | json)
                 (TEST / "boot.dex").write_bytes(code)
             else:
                 code = library(d8, work)

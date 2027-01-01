@@ -1,4 +1,5 @@
 #include "runtime/android/dex/CoreLang.hpp"
+#include "runtime/android/dex/JavaText.hpp"
 #include "runtime/android/dex/DexFile.hpp"
 #include "runtime/GuestClock.hpp"
 
@@ -27,13 +28,6 @@ float asFloat(Value v) { return std::bit_cast<float>(uint32_t(v.bits)); }
 double asDouble(Value v) { return std::bit_cast<double>(v.bits); }
 uint32_t asRef(Value v) { return uint32_t(v.bits); }
 
-std::u16string asciiToU16(std::string_view text) {
-    std::u16string out;
-    out.reserve(text.size());
-    for (unsigned char c : text) out.push_back(char16_t(c));
-    return out;
-}
-
 std::u16string utf8ToU16(std::string_view text) {
     std::u16string out;
     for (size_t pos = 0; pos < text.size();) {
@@ -59,40 +53,7 @@ std::u16string utf8ToU16(std::string_view text) {
     return out;
 }
 
-std::string u16ToUtf8(std::u16string_view text) {
-    std::string out;
-    for (size_t i = 0; i < text.size(); ++i) {
-        uint32_t ch = text[i];
-        if (ch >= 0xd800 && ch <= 0xdbff && i + 1 < text.size() &&
-            text[i + 1] >= 0xdc00 && text[i + 1] <= 0xdfff) {
-            ch = 0x10000 + (((ch - 0xd800) << 10) | (uint32_t(text[++i]) - 0xdc00));
-        }
-        if (ch < 0x80) out.push_back(char(ch));
-        else if (ch < 0x800) {
-            out.push_back(char(0xc0 | (ch >> 6)));
-            out.push_back(char(0x80 | (ch & 0x3f)));
-        } else if (ch < 0x10000) {
-            out.push_back(char(0xe0 | (ch >> 12)));
-            out.push_back(char(0x80 | ((ch >> 6) & 0x3f)));
-            out.push_back(char(0x80 | (ch & 0x3f)));
-        } else {
-            out.push_back(char(0xf0 | (ch >> 18)));
-            out.push_back(char(0x80 | ((ch >> 12) & 0x3f)));
-            out.push_back(char(0x80 | ((ch >> 6) & 0x3f)));
-            out.push_back(char(0x80 | (ch & 0x3f)));
-        }
-    }
-    return out;
-}
-
-int digitValue(char16_t ch, int radix) {
-    if (radix < 2 || radix > 36) return -1;
-    int val = -1;
-    if (ch >= u'0' && ch <= u'9') val = int(ch - u'0');
-    else if (ch >= u'a' && ch <= u'z') val = 10 + int(ch - u'a');
-    else if (ch >= u'A' && ch <= u'Z') val = 10 + int(ch - u'A');
-    return (val >= 0 && val < radix) ? val : -1;
-}
+std::string u16ToUtf8(std::u16string_view text) { return JavaText::toUtf8(text); }
 
 int64_t parseSignedLong(std::u16string_view text, int radix, int64_t minVal, int64_t maxVal) {
     if (text.empty() || radix < 2 || radix > 36)
@@ -111,7 +72,7 @@ int64_t parseSignedLong(std::u16string_view text, int radix, int64_t minVal, int
     const int64_t multmin = limit / radix;
     int64_t result = 0;
     for (; i < text.size(); ++i) {
-        const int d = digitValue(text[i], radix);
+        const int d = JavaText::digit(text[i], radix);
         if (d < 0) throw JavaException{u"Ljava/lang/NumberFormatException;"};
         if (result < multmin) throw JavaException{u"Ljava/lang/NumberFormatException;"};
         result *= radix;
@@ -147,48 +108,9 @@ std::u16string formatUnsignedHex(uint64_t value) {
     return out;
 }
 
-std::u16string formatFloat(float v) {
-    if (std::isnan(v)) return u"NaN";
-    if (std::isinf(v)) return std::signbit(v) ? u"-Infinity" : u"Infinity";
-    if (v == 0.0f) return std::signbit(v) ? u"-0.0" : u"0.0";
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.7g", double(v));
-    std::string s(buf);
-    if (s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find('E') == std::string::npos)
-        s += ".0";
-    return asciiToU16(s);
-}
-
-std::u16string formatDouble(double v) {
-    if (std::isnan(v)) return u"NaN";
-    if (std::isinf(v)) return std::signbit(v) ? u"-Infinity" : u"Infinity";
-    if (v == 0.0) return std::signbit(v) ? u"-0.0" : u"0.0";
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.15g", v);
-    std::string s(buf);
-    if (s.find('.') == std::string::npos && s.find('e') == std::string::npos && s.find('E') == std::string::npos)
-        s += ".0";
-    return asciiToU16(s);
-}
-
-double parseJavaDouble(std::u16string_view text) {
-    std::string s = u16ToUtf8(text);
-    size_t start = 0, end = s.size();
-    while (start < end && static_cast<unsigned char>(s[start]) <= 0x20) ++start;
-    while (end > start && static_cast<unsigned char>(s[end - 1]) <= 0x20) --end;
-    s = s.substr(start, end - start);
-    if (s.empty()) throw JavaException{u"Ljava/lang/NumberFormatException;"};
-    if (s == "NaN" || s == "+NaN" || s == "-NaN") return std::numeric_limits<double>::quiet_NaN();
-    if (s == "Infinity" || s == "+Infinity") return std::numeric_limits<double>::infinity();
-    if (s == "-Infinity") return -std::numeric_limits<double>::infinity();
-    // Strip optional Java trailing type suffix f/F/d/D.
-    if (s.size() > 1 && (s.back() == 'f' || s.back() == 'F' || s.back() == 'd' || s.back() == 'D'))
-        s.pop_back();
-    char* finish = nullptr;
-    const double val = std::strtod(s.c_str(), &finish);
-    if (finish != s.c_str() + s.size()) throw JavaException{u"Ljava/lang/NumberFormatException;"};
-    return val;
-}
+std::u16string formatFloat(float v) { return JavaText::number(v); }
+std::u16string formatDouble(double v) { return JavaText::number(v); }
+double parseJavaDouble(std::u16string_view text) { return JavaText::parse(text); }
 
 template <typename T>
 int32_t javaFloatCompare(T a, T b) {
@@ -211,9 +133,6 @@ uint32_t reverseBytes32(uint32_t x) {
 uint64_t reverseBytes64(uint64_t x) {
     return (uint64_t(reverseBytes32(uint32_t(x))) << 32) | uint64_t(reverseBytes32(uint32_t(x >> 32)));
 }
-
-char16_t asciiLower(char16_t c) { return (c >= u'A' && c <= u'Z') ? char16_t(c + 32) : c; }
-char16_t asciiUpper(char16_t c) { return (c >= u'a' && c <= u'z') ? char16_t(c - 32) : c; }
 
 bool isBoxedClass(std::u16string_view d) {
     return d == u"Ljava/lang/Integer;" || d == u"Ljava/lang/Long;" ||
@@ -256,9 +175,24 @@ bool CoreLang::hasClass(std::u16string_view d) {
            d == u"Ljava/lang/Runnable;";
 }
 
-std::optional<uint64_t> CoreLang::boxedValueLocked(uint32_t reference) const {
-    if (const auto it = boxed_.find(reference); it != boxed_.end()) return it->second;
-    return std::nullopt;
+uint32_t CoreLang::box(Heap& heap, std::u16string_view type, uint64_t bits) {
+    // As on Android: true and false are two objects, and a small whole number is always the same one.
+    const auto small = int64_t(type == u"Ljava/lang/Long;" ? int64_t(bits) : int64_t(int32_t(uint32_t(bits))));
+    const int group = type == u"Ljava/lang/Integer;" ? 0 : type == u"Ljava/lang/Long;" ? 1 : type == u"Ljava/lang/Short;" ? 2 :
+                      type == u"Ljava/lang/Byte;" ? 3 : type == u"Ljava/lang/Character;" ? 4 : type == u"Ljava/lang/Boolean;" ? 5 : -1;
+    std::atomic<uint32_t>* kept = group >= 0 && small >= -128 && small < 128 ? &small_[size_t(group) * 256 + size_t(small + 128)] : nullptr;
+    if (kept)
+        if (const uint32_t had = kept->load(std::memory_order_acquire)) return had;
+    const uint32_t made = heap.object(std::u16string(type));
+    heap.hold(made, bits);
+    if (!kept) return made;
+    uint32_t none = 0;
+    return kept->compare_exchange_strong(none, made) ? made : none;
+}
+
+std::optional<uint64_t> CoreLang::boxedValue(const Heap& heap, uint32_t reference) {
+    if (!reference || !isBoxedClass(heap.typeOf(reference))) return std::nullopt;
+    return heap.held(reference);
 }
 
 std::u16string CoreLang::charSequenceText(Heap& heap, uint32_t reference) {
@@ -283,7 +217,7 @@ std::u16string CoreLang::formatObject(Heap& heap, uint32_t reference) {
     if (!reference || !textOf_ || heap.typeOf(reference) == u"Ljava/lang/String;") return plainText(heap, reference);
     {
         std::lock_guard lock(mutex_);
-        if (boxed_.contains(reference) || builders_.contains(reference)) return plainTextLocked(heap, reference);
+        if (isBoxedClass(heap.typeOf(reference)) || builders_.contains(reference)) return plainTextLocked(heap, reference);
     }
     return textOf_(reference);
 }
@@ -303,7 +237,7 @@ std::u16string CoreLang::plainTextLocked(Heap& heap, uint32_t reference) {
     }
     if (const auto it = enums_.find(reference); it != enums_.end() && it->second.nameRef)
         return heap.string(it->second.nameRef);
-    if (const auto val = boxedValueLocked(reference)) {
+    if (const auto val = boxedValue(heap, reference)) {
         if (type == u"Ljava/lang/Integer;") return formatSignedLong(std::bit_cast<int32_t>(uint32_t(*val)), 10);
         if (type == u"Ljava/lang/Long;") return formatSignedLong(std::bit_cast<int64_t>(*val), 10);
         if (type == u"Ljava/lang/Short;") return formatSignedLong(int16_t(uint16_t(*val)), 10);
@@ -321,34 +255,11 @@ std::u16string CoreLang::plainTextLocked(Heap& heap, uint32_t reference) {
     return cls + u"@" + formatUnsignedHex(reference);
 }
 
-bool CoreLang::sameBoxed(Heap& heap, uint32_t lhs, uint32_t rhs) {
-    if (!lhs || !rhs) return false;
-    const auto t1 = heap.typeOf(lhs);
-    if (t1 != heap.typeOf(rhs)) return false;
-    std::lock_guard lock(mutex_);
-    const auto v1 = boxedValueLocked(lhs);
-    const auto v2 = boxedValueLocked(rhs);
-    return v1 && v2 && *v1 == *v2;
-}
-
-std::optional<uint64_t> CoreLang::boxedBits(uint32_t object) {
-    std::lock_guard lock(mutex_);
-    return boxedValueLocked(object);
-}
-
 std::optional<Value> CoreLang::staticField(Heap& heap, std::u16string_view owner,
                                            std::u16string_view name, std::u16string_view sig) {
     if (owner == u"Ljava/lang/Boolean;" && sig == u"Ljava/lang/Boolean;") {
-        if (name == u"TRUE") {
-            std::lock_guard lock(mutex_);
-            if (!boolTrue_) { boolTrue_ = heap.object(u"Ljava/lang/Boolean;"); boxed_[boolTrue_] = 1u; }
-            return ref(boolTrue_);
-        }
-        if (name == u"FALSE") {
-            std::lock_guard lock(mutex_);
-            if (!boolFalse_) { boolFalse_ = heap.object(u"Ljava/lang/Boolean;"); boxed_[boolFalse_] = 0u; }
-            return ref(boolFalse_);
-        }
+        if (name == u"TRUE") return ref(box(heap, owner, 1));
+        if (name == u"FALSE") return ref(box(heap, owner, 0));
     }
     if (owner == u"Ljava/lang/Integer;" && sig == u"I") {
         if (name == u"MAX_VALUE") return word(uint32_t(INT32_MAX));
@@ -403,6 +314,19 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
                                            bool isStatic, std::span<const Value> args) {
     // Static methods first.
     if (isStatic) {
+        if (name == u"decode" && args.size() == 1 && sig.starts_with(u"(Ljava/lang/String;)")) {
+            if (!asRef(args[0])) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            std::u16string text = heap.string(asRef(args[0]));   // 255, -0xFF, #ff or 0377
+            const size_t sign = text.starts_with(u'-') || text.starts_with(u'+') ? 1 : 0;
+            int radix = 10;
+            if (text.compare(sign, 2, u"0x") == 0 || text.compare(sign, 2, u"0X") == 0) { radix = 16; text.erase(sign, 2); }
+            else if (text.compare(sign, 1, u"#") == 0) { radix = 16; text.erase(sign, 1); }
+            else if (text.size() > sign + 1 && text[sign] == u'0') { radix = 8; text.erase(sign, 1); }
+            if (text.size() > sign && (text[sign] == u'-' || text[sign] == u'+')) throw JavaException{u"Ljava/lang/NumberFormatException;"};
+            const int bits = owner == u"Ljava/lang/Long;" ? 64 : owner == u"Ljava/lang/Integer;" ? 32 : owner == u"Ljava/lang/Short;" ? 16 : 8;
+            const int64_t most = int64_t(~uint64_t(0) >> (65 - bits)), value = parseSignedLong(text, radix, -most - 1, most);
+            return ref(box(heap, owner, bits == 64 ? uint64_t(value) : uint64_t(uint32_t(int32_t(value)))));
+        }
         if (owner == u"Ljava/lang/Long;") {
             if (name == u"numberOfLeadingZeros" && sig == u"(J)I" && args.size() == 1)
                 return word(uint32_t(std::countl_zero(args[0].bits)));
@@ -445,19 +369,13 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
                 return wide(uint64_t(parseSignedLong(heap.string(s), asInt(args[1]), INT64_MIN, INT64_MAX)));
             }
             if (name == u"valueOf" && sig == u"(J)Ljava/lang/Long;" && args.size() == 1) {
-                const uint32_t id = heap.object(u"Ljava/lang/Long;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = args[0].bits;
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Long;", args[0].bits));
             }
             if (name == u"valueOf" && sig == u"(Ljava/lang/String;)Ljava/lang/Long;" && args.size() == 1) {
                 const uint32_t s = asRef(args[0]);
                 if (!s) throw JavaException{u"Ljava/lang/NumberFormatException;"};
                 const int64_t v = parseSignedLong(heap.string(s), 10, INT64_MIN, INT64_MAX);
-                const uint32_t id = heap.object(u"Ljava/lang/Long;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = uint64_t(v);
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Long;", uint64_t(v)));
             }
         }
         if (owner == u"Ljava/lang/Integer;") {
@@ -506,19 +424,13 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
                 return word(uint32_t(int32_t(parseSignedLong(heap.string(s), asInt(args[1]), INT32_MIN, INT32_MAX))));
             }
             if (name == u"valueOf" && sig == u"(I)Ljava/lang/Integer;" && args.size() == 1) {
-                const uint32_t id = heap.object(u"Ljava/lang/Integer;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = uint32_t(args[0].bits);
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Integer;", uint32_t(args[0].bits)));
             }
             if (name == u"valueOf" && sig == u"(Ljava/lang/String;)Ljava/lang/Integer;" && args.size() == 1) {
                 const uint32_t s = asRef(args[0]);
                 if (!s) throw JavaException{u"Ljava/lang/NumberFormatException;"};
                 const int32_t v = int32_t(parseSignedLong(heap.string(s), 10, INT32_MIN, INT32_MAX));
-                const uint32_t id = heap.object(u"Ljava/lang/Integer;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = uint32_t(v);
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Integer;", uint32_t(v)));
             }
         }
         if (owner == u"Ljava/lang/Float;") {
@@ -544,19 +456,13 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
             if (name == u"toString" && sig == u"(F)Ljava/lang/String;" && args.size() == 1)
                 return ref(heap.newString(formatFloat(asFloat(args[0]))));
             if (name == u"valueOf" && sig == u"(F)Ljava/lang/Float;" && args.size() == 1) {
-                const uint32_t id = heap.object(u"Ljava/lang/Float;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = uint32_t(args[0].bits);
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Float;", uint32_t(args[0].bits)));
             }
             if (name == u"valueOf" && sig == u"(Ljava/lang/String;)Ljava/lang/Float;" && args.size() == 1) {
                 const uint32_t s = asRef(args[0]);
                 if (!s) throw JavaException{u"Ljava/lang/NullPointerException;"};
                 const float v = float(parseJavaDouble(heap.string(s)));
-                const uint32_t id = heap.object(u"Ljava/lang/Float;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = std::bit_cast<uint32_t>(v);
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Float;", std::bit_cast<uint32_t>(v)));
             }
         }
         if (owner == u"Ljava/lang/Double;") {
@@ -582,19 +488,13 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
             if (name == u"toString" && sig == u"(D)Ljava/lang/String;" && args.size() == 1)
                 return ref(heap.newString(formatDouble(asDouble(args[0]))));
             if (name == u"valueOf" && sig == u"(D)Ljava/lang/Double;" && args.size() == 1) {
-                const uint32_t id = heap.object(u"Ljava/lang/Double;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = args[0].bits;
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Double;", args[0].bits));
             }
             if (name == u"valueOf" && sig == u"(Ljava/lang/String;)Ljava/lang/Double;" && args.size() == 1) {
                 const uint32_t s = asRef(args[0]);
                 if (!s) throw JavaException{u"Ljava/lang/NullPointerException;"};
                 const double v = parseJavaDouble(heap.string(s));
-                const uint32_t id = heap.object(u"Ljava/lang/Double;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = std::bit_cast<uint64_t>(v);
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Double;", std::bit_cast<uint64_t>(v)));
             }
         }
         if (owner == u"Ljava/lang/Boolean;" && name == u"compare" && sig == u"(ZZ)I" && args.size() == 2) {
@@ -623,19 +523,13 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
             if (name == u"toString" && sig == u"(S)Ljava/lang/String;" && args.size() == 1)
                 return ref(heap.newString(formatSignedLong(int16_t(uint16_t(args[0].bits)), 10)));
             if (name == u"valueOf" && sig == u"(S)Ljava/lang/Short;" && args.size() == 1) {
-                const uint32_t id = heap.object(u"Ljava/lang/Short;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = uint32_t(int32_t(int16_t(uint16_t(args[0].bits))));
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Short;", uint32_t(int32_t(int16_t(uint16_t(args[0].bits))))));
             }
             if (name == u"valueOf" && sig == u"(Ljava/lang/String;)Ljava/lang/Short;" && args.size() == 1) {
                 const uint32_t s = asRef(args[0]);
                 if (!s) throw JavaException{u"Ljava/lang/NumberFormatException;"};
                 const int16_t v = int16_t(parseSignedLong(heap.string(s), 10, INT16_MIN, INT16_MAX));
-                const uint32_t id = heap.object(u"Ljava/lang/Short;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = uint32_t(int32_t(v));
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Short;", uint32_t(int32_t(v))));
             }
         }
         if (owner == u"Ljava/lang/Byte;") {
@@ -647,10 +541,7 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
             if (name == u"toString" && sig == u"(B)Ljava/lang/String;" && args.size() == 1)
                 return ref(heap.newString(formatSignedLong(int8_t(uint8_t(args[0].bits)), 10)));
             if (name == u"valueOf" && sig == u"(B)Ljava/lang/Byte;" && args.size() == 1) {
-                const uint32_t id = heap.object(u"Ljava/lang/Byte;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = uint32_t(int32_t(int8_t(uint8_t(args[0].bits))));
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Byte;", uint32_t(int32_t(int8_t(uint8_t(args[0].bits))))));
             }
         }
         if (owner == u"Ljava/lang/Boolean;") {
@@ -658,74 +549,70 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
                 const uint32_t s = asRef(args[0]);
                 if (!s) return word(0);
                 std::u16string text = heap.string(s);
-                for (auto& c : text) c = asciiLower(c);
+                text = JavaText::lower(text);
                 return word(text == u"true" ? 1u : 0u);
             }
             if (name == u"toString" && sig == u"(Z)Ljava/lang/String;" && args.size() == 1)
                 return ref(heap.newString((args[0].bits & 1u) ? u"true" : u"false"));
             if (name == u"valueOf" && sig == u"(Z)Ljava/lang/Boolean;" && args.size() == 1) {
-                const uint32_t id = heap.object(u"Ljava/lang/Boolean;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = args[0].bits & 1u;
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Boolean;", args[0].bits & 1u));
             }
             if (name == u"valueOf" && sig == u"(Ljava/lang/String;)Ljava/lang/Boolean;" && args.size() == 1) {
                 const uint32_t s = asRef(args[0]);
                 bool truth = false;
                 if (s) {
                     std::u16string text = heap.string(s);
-                    for (auto& c : text) c = asciiLower(c);
+                    text = JavaText::lower(text);
                     truth = (text == u"true");
                 }
-                const uint32_t id = heap.object(u"Ljava/lang/Boolean;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = truth ? 1u : 0u;
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Boolean;", truth ? 1u : 0u));
             }
         }
         if (owner == u"Ljava/lang/Character;") {
             if (name == u"valueOf" && sig == u"(C)Ljava/lang/Character;" && args.size() == 1) {
-                const uint32_t id = heap.object(u"Ljava/lang/Character;");
-                std::lock_guard lock(mutex_);
-                boxed_[id] = uint16_t(args[0].bits);
-                return ref(id);
+                return ref(box(heap, u"Ljava/lang/Character;", uint16_t(args[0].bits)));
             }
             if (name == u"toString" && sig == u"(C)Ljava/lang/String;" && args.size() == 1)
                 return ref(heap.newString(std::u16string(1, char16_t(args[0].bits))));
-            if (name == u"isDigit" && sig == u"(C)Z" && args.size() == 1) {
-                const char16_t c = char16_t(args[0].bits);
-                return word((c >= u'0' && c <= u'9') ? 1u : 0u);
+            if (!args.empty() && (sig.starts_with(u"(C") || sig.starts_with(u"(I"))) {
+                const uint32_t c = sig[1] == u'C' ? uint16_t(args[0].bits) : uint32_t(args[0].bits);
+                const int kind = JavaText::kind(c);
+                const bool letter = JavaText::isLetter(c), decimal = kind == 9;
+                if (args.size() == 2) {
+                    if (name == u"digit") return word(uint32_t(JavaText::digit(c, asInt(args[1]))));
+                    if (name == u"forDigit") {
+                        const int32_t digit = std::bit_cast<int32_t>(c), radix = asInt(args[1]);
+                        return word(radix < 2 || radix > 36 || digit < 0 || digit >= radix ? 0u : uint32_t(digit < 10 ? '0' + digit : 'a' + digit - 10));
+                    }
+                } else if (args.size() == 1) {
+                    if (name == u"isDigit") return word(decimal);
+                    if (name == u"isLetter") return word(letter);
+                    if (name == u"isLetterOrDigit") return word(letter || decimal);
+                    if (name == u"isWhitespace") return word(JavaText::isWhitespace(c));
+                    if (name == u"isSpace") return word(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f');
+                    if (name == u"isSpaceChar") return word(JavaText::isSpace(c));
+                    if (name == u"isUpperCase") return word(kind == 1);
+                    if (name == u"isLowerCase") return word(kind == 2);
+                    if (name == u"isTitleCase") return word(kind == 3);
+                    if (name == u"isDefined") return word(kind != 0);
+                    if (name == u"getType") return word(uint32_t(kind));
+                    if (name == u"getNumericValue") return word(uint32_t(JavaText::numericValue(c)));
+                    if (name == u"toLowerCase") return word(JavaText::lower(c));
+                    if (name == u"toUpperCase" || name == u"toTitleCase") return word(JavaText::upper(c));
+                    if (name == u"isBmpCodePoint") return word(c < 0x10000);
+                    if (name == u"highSurrogate") return word(uint16_t(0xD7C0 + (c >> 10)));
+                    if (name == u"lowSurrogate") return word(0xDC00 | (c & 0x3FF));
+                    if (name == u"reverseBytes") return word(uint16_t(c << 8 | c >> 8));
+                    const bool starts = letter || kind == 10;
+                    const bool goesOn = starts || decimal || kind == 6 || kind == 8 || kind == 23;
+                    const bool ignorable = c < 9 || (c >= 0x0E && c <= 0x1B) || (c >= 0x7F && c <= 0x9F) || kind == 16;
+                    if (name == u"isIdentifierIgnorable") return word(ignorable);
+                    if (name == u"isJavaIdentifierStart") return word(starts || kind == 26 || kind == 23);
+                    if (name == u"isJavaIdentifierPart") return word(goesOn || kind == 26 || ignorable);
+                    if (name == u"isUnicodeIdentifierStart") return word(starts);
+                    if (name == u"isUnicodeIdentifierPart") return word(goesOn || ignorable);
+                }
             }
-            if (name == u"isLetter" && sig == u"(C)Z" && args.size() == 1) {
-                const char16_t c = char16_t(args[0].bits);
-                return word(((c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z')) ? 1u : 0u);
-            }
-            if (name == u"isLetterOrDigit" && sig == u"(C)Z" && args.size() == 1) {
-                const char16_t c = char16_t(args[0].bits);
-                return word(((c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z') || (c >= u'0' && c <= u'9')) ? 1u : 0u);
-            }
-            if ((name == u"isWhitespace" || name == u"isSpace") && sig == u"(C)Z" && args.size() == 1) {
-                const char16_t c = char16_t(args[0].bits);
-                return word((c == u' ' || c == u'\t' || c == u'\n' || c == u'\r' || c == u'\f' || c == 0x0b) ? 1u : 0u);
-            }
-            if (name == u"isSpaceChar" && sig == u"(C)Z" && args.size() == 1) {
-                const char16_t c = char16_t(args[0].bits);
-                return word((c == u' ' || c == 0x00A0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000) ? 1u : 0u);
-            }
-            if (name == u"isUpperCase" && sig == u"(C)Z" && args.size() == 1) {
-                const char16_t c = char16_t(args[0].bits);
-                return word((c >= u'A' && c <= u'Z') ? 1u : 0u);
-            }
-            if (name == u"isLowerCase" && sig == u"(C)Z" && args.size() == 1) {
-                const char16_t c = char16_t(args[0].bits);
-                return word((c >= u'a' && c <= u'z') ? 1u : 0u);
-            }
-            if (name == u"toLowerCase" && sig == u"(C)C" && args.size() == 1)
-                return word(asciiLower(char16_t(args[0].bits)));
-            if (name == u"toUpperCase" && sig == u"(C)C" && args.size() == 1)
-                return word(asciiUpper(char16_t(args[0].bits)));
-            if (name == u"digit" && sig == u"(CI)I" && args.size() == 2)
-                return word(uint32_t(digitValue(char16_t(args[0].bits), asInt(args[1]))));
         }
         return std::nullopt;
     }
@@ -754,16 +641,27 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
         else if (owner == u"Ljava/lang/Byte;" && sig == u"(B)V") stored = uint32_t(int32_t(int8_t(uint8_t(args[1].bits))));
         else if (owner == u"Ljava/lang/Boolean;" && sig == u"(Z)V") stored = args[1].bits & 1u;
         else if (owner == u"Ljava/lang/Character;" && sig == u"(C)V") stored = uint16_t(args[1].bits);
-        else return std::nullopt;
-        std::lock_guard lock(mutex_);
-        boxed_[self] = stored;
+        else if (owner == u"Ljava/lang/Float;" && sig == u"(D)V") stored = std::bit_cast<uint32_t>(float(asDouble(args[1])));
+        else if (sig == u"(Ljava/lang/String;)V") {
+            const uint32_t s = asRef(args[1]);
+            const auto text = s ? heap.string(s) : std::u16string();
+            if (owner == u"Ljava/lang/Boolean;") stored = JavaText::lower(text) == u"true";
+            else if (owner == u"Ljava/lang/Float;" || owner == u"Ljava/lang/Double;") {
+                if (!s) throw JavaException{u"Ljava/lang/NullPointerException;"};
+                const double v = parseJavaDouble(text);
+                stored = owner == u"Ljava/lang/Float;" ? std::bit_cast<uint32_t>(float(v)) : std::bit_cast<uint64_t>(v);
+            } else if (owner == u"Ljava/lang/Short;") stored = uint32_t(int32_t(parseSignedLong(text, 10, INT16_MIN, INT16_MAX)));
+            else if (owner == u"Ljava/lang/Byte;") stored = uint32_t(int32_t(parseSignedLong(text, 10, INT8_MIN, INT8_MAX)));
+            else return std::nullopt;
+        } else return std::nullopt;
+        heap.hold(self, stored);
         return Value{ValueKind::Void};
     }
 
     uint64_t raw = 0;
     {
         std::lock_guard lock(mutex_);
-        if (const auto v = boxedValueLocked(self)) raw = *v;
+        if (const auto v = boxedValue(heap, self)) raw = *v;
     }
     auto asDoubleVal = [&]() -> double {
         if (actual == u"Ljava/lang/Integer;") return double(std::bit_cast<int32_t>(uint32_t(raw)));
@@ -779,11 +677,16 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
         if (actual == u"Ljava/lang/Long;") return std::bit_cast<int64_t>(raw);
         if (actual == u"Ljava/lang/Short;") return int64_t(int16_t(uint16_t(raw)));
         if (actual == u"Ljava/lang/Byte;") return int64_t(int8_t(uint8_t(raw)));
-        if (actual == u"Ljava/lang/Float;") return int64_t(std::bit_cast<float>(uint32_t(raw)));
-        if (actual == u"Ljava/lang/Double;") return int64_t(std::bit_cast<double>(raw));
+        if (actual == u"Ljava/lang/Float;") return JavaText::toLong(std::bit_cast<float>(uint32_t(raw)));
+        if (actual == u"Ljava/lang/Double;") return JavaText::toLong(std::bit_cast<double>(raw));
         return 0;
     };
 
+    const bool real = actual == u"Ljava/lang/Float;" || actual == u"Ljava/lang/Double;";
+    if (real && (name == u"intValue" || name == u"shortValue" || name == u"byteValue")) {
+        const int32_t whole = JavaText::toInt(asDoubleVal());
+        return word(uint32_t(name == u"intValue" ? whole : name == u"shortValue" ? int32_t(int16_t(whole)) : int32_t(int8_t(whole))));
+    }
     if (name == u"intValue" && sig == u"()I") return word(uint32_t(int32_t(asLongVal())));
     if (name == u"longValue" && sig == u"()J") return wide(uint64_t(asLongVal()));
     if (name == u"shortValue" && sig == u"()S") return word(uint32_t(int32_t(int16_t(asLongVal()))));
@@ -806,8 +709,8 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
     if (name == u"compareTo" && args.size() == 2) {
         const uint32_t other = asRef(args[1]);
         if (!other) throw JavaException{u"Ljava/lang/NullPointerException;"};
-        std::lock_guard lock(mutex_);
-        const auto otherVal = boxedValueLocked(other).value_or(0);
+        if (heap.typeOf(other) != actual) throw JavaException{u"Ljava/lang/ClassCastException;"};
+        const auto otherVal = boxedValue(heap, other).value_or(0);
         if (actual == u"Ljava/lang/Float;") {
             const float a = std::bit_cast<float>(uint32_t(raw)), b = std::bit_cast<float>(uint32_t(otherVal));
             return word(uint32_t(a < b ? -1 : (a > b ? 1 : 0)));
@@ -829,8 +732,7 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
     if (name == u"equals" && sig == u"(Ljava/lang/Object;)Z" && args.size() == 2) {
         const uint32_t other = asRef(args[1]);
         if (!other || heap.typeOf(other) != actual) return word(0);
-        std::lock_guard lock(mutex_);
-        const auto otherVal = boxedValueLocked(other).value_or(0);
+        const auto otherVal = boxedValue(heap, other).value_or(0);
         if (actual == u"Ljava/lang/Float;") {
             const uint32_t a = std::isnan(std::bit_cast<float>(uint32_t(raw))) ? 0x7fc00000u : uint32_t(raw);
             const uint32_t b = std::isnan(std::bit_cast<float>(uint32_t(otherVal))) ? 0x7fc00000u : uint32_t(otherVal);
@@ -850,6 +752,24 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
         return word(uint32_t(raw));
     }
     return std::nullopt;
+}
+
+JavaText::Argument CoreLang::argument(Heap& heap, uint32_t object) {
+    using Kind = JavaText::Argument::Kind;
+    JavaText::Argument made;
+    if (!object) return made;
+    const auto& type = heap.typeOf(object);
+    made.kind = type == u"Ljava/lang/Integer;" ? Kind::Int : type == u"Ljava/lang/Long;" ? Kind::Long : type == u"Ljava/lang/Float;" ? Kind::Float :
+                type == u"Ljava/lang/Double;" ? Kind::Double : type == u"Ljava/lang/Short;" ? Kind::Short : type == u"Ljava/lang/Byte;" ? Kind::Byte :
+                type == u"Ljava/lang/Character;" ? Kind::Char : type == u"Ljava/lang/Boolean;" ? Kind::Bool : Kind::Other;
+    if (made.kind != Kind::Other) made.bits = heap.held(object);
+    made.text = [this, &heap, object] { return formatObject(heap, object); };
+    made.millis = [this, object, kind = made.kind, bits = made.bits]() -> std::optional<int64_t> {
+        if (kind == Kind::Long) return int64_t(bits);
+        return kind == Kind::Other && millisOf_ ? millisOf_(object) : std::nullopt;
+    };
+    made.hash = [this, object] { return hashOf_ ? hashOf_(object) : int32_t(object); };
+    return made;
 }
 
 std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name,
@@ -887,101 +807,9 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             const uint32_t fmtRef = asRef(args[args.size() - 2]);
             const uint32_t arrRef = asRef(args[args.size() - 1]);
             if (!fmtRef) throw JavaException{u"Ljava/lang/NullPointerException;"};
-            const std::string fmt = u16ToUtf8(heap.string(fmtRef));
-            const uint32_t nArgs = arrRef ? heap.length(arrRef) : 0;
-            uint32_t nextIdx = 0;
-            std::string out;
-            for (size_t i = 0; i < fmt.size(); ++i) {
-                if (fmt[i] != '%' || i + 1 >= fmt.size()) {
-                    out.push_back(fmt[i]);
-                    continue;
-                }
-                if (fmt[i + 1] == '%') { out.push_back('%'); ++i; continue; }
-                if (fmt[i + 1] == 'n') { out.push_back('\n'); ++i; continue; }
-                size_t j = i + 1;
-                uint32_t argIdx = nextIdx;
-                // Optional argument_index$
-                size_t digitsEnd = j;
-                while (digitsEnd < fmt.size() && fmt[digitsEnd] >= '0' && fmt[digitsEnd] <= '9') ++digitsEnd;
-                if (digitsEnd > j && digitsEnd < fmt.size() && fmt[digitsEnd] == '$') {
-                    argIdx = uint32_t(std::strtoul(fmt.substr(j, digitsEnd - j).c_str(), nullptr, 10)) - 1;
-                    j = digitsEnd + 1;
-                } else {
-                    ++nextIdx;
-                }
-                // Parse flags, width, precision
-                const size_t specStart = j;
-                while (j < fmt.size() && (fmt[j] == '-' || fmt[j] == '+' || fmt[j] == ' ' || fmt[j] == '0' || fmt[j] == ',' || fmt[j] == '(' || fmt[j] == '#')) ++j;
-                while (j < fmt.size() && fmt[j] >= '0' && fmt[j] <= '9') ++j;
-                if (j < fmt.size() && fmt[j] == '.') {
-                    ++j;
-                    while (j < fmt.size() && fmt[j] >= '0' && fmt[j] <= '9') ++j;
-                }
-                if (j >= fmt.size()) { out.push_back('%'); break; }
-                const char conv = fmt[j];
-                std::string cSpec = "%" + fmt.substr(specStart, j - specStart);
-                // Strip Java-only flags like ','
-                cSpec.erase(std::remove(cSpec.begin(), cSpec.end(), ','), cSpec.end());
-                const uint32_t elemRef = (arrRef && argIdx < nArgs) ? asRef(heap.element(arrRef, int32_t(argIdx))) : 0;
-                if (conv == 's' || conv == 'S') {
-                    std::string s = elemRef ? u16ToUtf8(formatObject(heap, elemRef)) : "null";
-                    if (conv == 'S') for (char& c : s) if (c >= 'a' && c <= 'z') c = char(c - 32);
-                    out += s;
-                } else if (conv == 'b' || conv == 'B') {
-                    bool truth = false;
-                    if (elemRef) {
-                        if (heap.typeOf(elemRef) == u"Ljava/lang/Boolean;") {
-                            std::lock_guard lock(mutex_);
-                            auto it = boxed_.find(elemRef);
-                            truth = (it != boxed_.end() && (it->second & 1u) != 0);
-                        } else {
-                            truth = true;
-                        }
-                    }
-                    out += conv == 'B' ? (truth ? "TRUE" : "FALSE") : (truth ? "true" : "false");
-                } else if (conv == 'd' || conv == 'x' || conv == 'X' || conv == 'o') {
-                    int64_t val = 0;
-                    if (elemRef) {
-                        std::lock_guard lock(mutex_);
-                        if (auto it = boxed_.find(elemRef); it != boxed_.end()) {
-                            const auto t = heap.typeOf(elemRef);
-                            val = (t == u"Ljava/lang/Long;") ? int64_t(it->second) : int64_t(int32_t(uint32_t(it->second)));
-                        }
-                    }
-                    char buf[64];
-                    const std::string pf = cSpec + "ll" + conv;
-                    std::snprintf(buf, sizeof(buf), pf.c_str(), (long long)val);
-                    out += buf;
-                } else if (conv == 'f' || conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G') {
-                    double val = 0.0;
-                    if (elemRef) {
-                        std::lock_guard lock(mutex_);
-                        if (auto it = boxed_.find(elemRef); it != boxed_.end()) {
-                            const auto t = heap.typeOf(elemRef);
-                            if (t == u"Ljava/lang/Double;") val = std::bit_cast<double>(it->second);
-                            else if (t == u"Ljava/lang/Float;") val = double(std::bit_cast<float>(uint32_t(it->second)));
-                            else if (t == u"Ljava/lang/Long;") val = double(int64_t(it->second));
-                            else val = double(int32_t(uint32_t(it->second)));
-                        }
-                    }
-                    char buf[64];
-                    const std::string pf = cSpec + conv;
-                    std::snprintf(buf, sizeof(buf), pf.c_str(), val);
-                    out += buf;
-                } else if (conv == 'c' || conv == 'C') {
-                    char ch = ' ';
-                    if (elemRef) {
-                        std::lock_guard lock(mutex_);
-                        if (auto it = boxed_.find(elemRef); it != boxed_.end()) ch = char(it->second & 0xffu);
-                    }
-                    if (conv == 'C' && ch >= 'a' && ch <= 'z') ch = char(ch - 32);
-                    out.push_back(ch);
-                } else {
-                    out += elemRef ? u16ToUtf8(formatObject(heap, elemRef)) : "null";
-                }
-                i = j;
-            }
-            return ref(heap.newString(utf8ToU16(out)));
+            return ref(heap.newString(JavaText::format(heap.string(fmtRef), arrRef ? heap.length(arrRef) : 0, [&](uint32_t i) {
+                return argument(heap, asRef(heap.element(arrRef, int32_t(i))));
+            })));
         }
         return std::nullopt;
     }
@@ -1072,7 +900,7 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
         const auto rhs = heap.string(other);
         if (text.size() != rhs.size()) return word(0);
         for (size_t i = 0; i < text.size(); ++i)
-            if (asciiLower(text[i]) != asciiLower(rhs[i])) return word(0);
+            if (text[i] != rhs[i] && JavaText::lower(JavaText::upper(uint32_t(text[i]))) != JavaText::lower(JavaText::upper(uint32_t(rhs[i])))) return word(0);
         return word(1);
     }
     if (name == u"compareTo" && (sig == u"(Ljava/lang/String;)I" || sig == u"(Ljava/lang/Object;)I") && args.size() == 2) {
@@ -1135,8 +963,8 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             char16_t a = text[size_t(toffset + i)];
             char16_t b = other[size_t(ooffset + i)];
             if (ic) {
-                if (a >= u'A' && a <= u'Z') a = char16_t(a + 32);
-                if (b >= u'A' && b <= u'Z') b = char16_t(b + 32);
+                a = char16_t(JavaText::lower(JavaText::upper(uint32_t(a))));
+                b = char16_t(JavaText::lower(JavaText::upper(uint32_t(b))));
             }
             if (a != b) return word(0);
         }
@@ -1223,15 +1051,11 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
         while (e > s && text[e - 1] <= 0x20) --e;
         return ref((s == 0 && e == text.size()) ? self : heap.newString(text.substr(s, e - s)));
     }
-    if (name == u"toLowerCase" && (sig == u"()Ljava/lang/String;" || sig == u"(Ljava/util/Locale;)Ljava/lang/String;")) {
-        std::u16string out = text;
-        for (auto& c : out) c = asciiLower(c);
-        return ref(heap.newString(std::move(out)));
-    }
-    if (name == u"toUpperCase" && (sig == u"()Ljava/lang/String;" || sig == u"(Ljava/util/Locale;)Ljava/lang/String;")) {
-        std::u16string out = text;
-        for (auto& c : out) c = asciiUpper(c);
-        return ref(heap.newString(std::move(out)));
+    if ((name == u"toLowerCase" || name == u"toUpperCase") && (sig == u"()Ljava/lang/String;" || sig == u"(Ljava/util/Locale;)Ljava/lang/String;")) {
+        if (args.size() == 2 && !asRef(args[1])) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        const std::string language = args.size() == 2 && languageOf_ ? languageOf_(asRef(args[1])) : std::string();
+        auto changed = name == u"toLowerCase" ? JavaText::lower(text, language) : JavaText::upper(text, language);
+        return ref(changed == text ? self : heap.newString(std::move(changed)));
     }
     if (name == u"replace" && sig == u"(CC)Ljava/lang/String;" && args.size() == 3) {
         const char16_t from = char16_t(args[1].bits), to = char16_t(args[2].bits);
@@ -1297,73 +1121,62 @@ std::optional<Value> CoreLang::builderMethod(Heap& heap, std::u16string_view nam
         return Value{ValueKind::Void};
     }
 
-    if (name == u"append") {
-        std::u16string piece;
-        if (sig.starts_with(u"(Ljava/lang/String;)") && args.size() == 2) {
-            const uint32_t s = asRef(args[1]);
-            piece = s ? heap.string(s) : u"null";
-        } else if (sig.starts_with(u"(Ljava/lang/CharSequence;)") && args.size() == 2) {
-            piece = charSequenceText(heap, asRef(args[1]));
-        } else if (sig.starts_with(u"(Ljava/lang/CharSequence;II)") && args.size() == 4) {
-            const auto seq = charSequenceText(heap, asRef(args[1]));
-            const int32_t start = asInt(args[2]), end = asInt(args[3]);
-            if (start < 0 || end < start || size_t(end) > seq.size())
-                throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
-            piece = seq.substr(size_t(start), size_t(end - start));
-        } else if (sig.starts_with(u"(Ljava/lang/Object;)") && args.size() == 2) {
-            piece = formatObject(heap, asRef(args[1]));
-        } else if (sig.starts_with(u"(C)") && args.size() == 2) {
-            piece.push_back(char16_t(args[1].bits));
-        } else if (sig.starts_with(u"(I)") && args.size() == 2) {
-            piece = formatSignedLong(asInt(args[1]), 10);
-        } else if (sig.starts_with(u"(J)") && args.size() == 2) {
-            piece = formatSignedLong(asLong(args[1]), 10);
-        } else if (sig.starts_with(u"(F)") && args.size() == 2) {
-            piece = formatFloat(asFloat(args[1]));
-        } else if (sig.starts_with(u"(D)") && args.size() == 2) {
-            piece = formatDouble(asDouble(args[1]));
-        } else if (sig.starts_with(u"(Z)") && args.size() == 2) {
-            piece = (args[1].bits & 1u) ? u"true" : u"false";
-        } else if (sig.starts_with(u"([C)") && args.size() == 2) {
-            const uint32_t arr = asRef(args[1]);
+    // What append(x) and insert(at, x) put in, by the kind of x.
+    const auto piece = [&](std::u16string_view kinds, size_t at) -> std::optional<std::u16string> {
+        const auto chars = [&](uint32_t from, uint32_t count) {
+            const uint32_t arr = asRef(args[at]);
             if (!arr) throw JavaException{u"Ljava/lang/NullPointerException;"};
-            const uint32_t n = heap.length(arr);
-            piece.reserve(n);
-            for (uint32_t i = 0; i < n; ++i) piece.push_back(char16_t(heap.element(arr, int32_t(i)).bits));
-        } else if (sig.starts_with(u"([CII)") && args.size() == 4) {
-            const uint32_t arr = asRef(args[1]);
-            if (!arr) throw JavaException{u"Ljava/lang/NullPointerException;"};
-            const int32_t off = asInt(args[2]), cnt = asInt(args[3]);
-            if (off < 0 || cnt < 0 || int64_t(off) + int64_t(cnt) > int64_t(heap.length(arr)))
-                throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
-            piece.reserve(size_t(cnt));
-            for (int32_t i = 0; i < cnt; ++i) piece.push_back(char16_t(heap.element(arr, off + i).bits));
-        } else {
-            return std::nullopt;
+            if (uint64_t(from) + count > heap.length(arr)) throw JavaException{u"Ljava/lang/ArrayIndexOutOfBoundsException;"};
+            std::u16string out;
+            out.reserve(count);
+            for (uint32_t i = 0; i < count; ++i) out.push_back(char16_t(heap.element(arr, int32_t(from + i)).bits));
+            return out;
+        };
+        if (kinds == u"Ljava/lang/String;" || kinds == u"Ljava/lang/CharSequence;" || kinds == u"Ljava/lang/StringBuffer;")
+            return charSequenceText(heap, asRef(args[at]));
+        if (kinds == u"Ljava/lang/Object;") return formatObject(heap, asRef(args[at]));
+        if (kinds == u"Ljava/lang/CharSequence;II") {
+            const auto all = charSequenceText(heap, asRef(args[at]));
+            const int32_t start = asInt(args[at + 1]), end = asInt(args[at + 2]);
+            if (start < 0 || end < start || size_t(end) > all.size()) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+            return all.substr(size_t(start), size_t(end - start));
         }
+        if (kinds == u"C") return std::u16string(1, char16_t(args[at].bits));
+        if (kinds == u"I") return formatSignedLong(asInt(args[at]), 10);
+        if (kinds == u"J") return formatSignedLong(asLong(args[at]), 10);
+        if (kinds == u"F") return formatFloat(asFloat(args[at]));
+        if (kinds == u"D") return formatDouble(asDouble(args[at]));
+        if (kinds == u"Z") return (args[at].bits & 1u) ? u"true" : u"false";
+        if (kinds == u"[C") return chars(0, asRef(args[at]) ? heap.length(asRef(args[at])) : 0);
+        if (kinds == u"[CII") return chars(uint32_t(asInt(args[at + 1])), uint32_t(asInt(args[at + 2])));
+        return std::nullopt;
+    };
+    const auto kinds = sig.substr(1, sig.find(u')') - 1);
+    if (name == u"append") {
+        const auto text = piece(kinds, 1);
+        if (!text) return std::nullopt;
         std::lock_guard lock(mutex_);
-        builders_[self] += piece;
+        builders_[self] += *text;
         return ref(self);
     }
-
-    if (name == u"insert") {
-        std::u16string piece;
-        int32_t offset = 0;
-        if (sig.starts_with(u"(IC)") && args.size() == 3) {
-            offset = asInt(args[1]);
-            piece.push_back(char16_t(args[2].bits));
-        } else if (sig.starts_with(u"(ILjava/lang/String;)") && args.size() == 3) {
-            offset = asInt(args[1]);
-            const uint32_t s = asRef(args[2]);
-            piece = s ? heap.string(s) : u"null";
-        } else {
-            return std::nullopt;
-        }
+    if (name == u"appendCodePoint" && args.size() == 2) {
+        const uint32_t c = uint32_t(args[1].bits);
+        if (c > 0x10FFFF) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+        std::lock_guard lock(mutex_);
+        auto& buf = builders_[self];
+        if (c >= 0x10000) { buf.push_back(char16_t(0xD7C0 + (c >> 10))); buf.push_back(char16_t(0xDC00 | (c & 0x3FF))); }
+        else buf.push_back(char16_t(c));
+        return ref(self);
+    }
+    if (name == u"insert" && kinds.starts_with(u'I') && args.size() >= 3) {
+        const int32_t offset = asInt(args[1]);
+        const auto text = piece(kinds.substr(1), 2);
+        if (!text) return std::nullopt;
         std::lock_guard lock(mutex_);
         auto& buf = builders_[self];
         if (offset < 0 || size_t(offset) > buf.size())
-            throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
-        buf.insert(size_t(offset), piece);
+            throw JavaException{kinds.starts_with(u"ILjava/lang/CharSequence") ? u"Ljava/lang/IndexOutOfBoundsException;" : u"Ljava/lang/StringIndexOutOfBoundsException;"};
+        buf.insert(size_t(offset), *text);
         return ref(self);
     }
 
@@ -1395,6 +1208,25 @@ std::optional<Value> CoreLang::builderMethod(Heap& heap, std::u16string_view nam
         buf.erase(size_t(start), size_t(end - start));
         return ref(self);
     }
+    if (name == u"replace" && sig.starts_with(u"(IILjava/lang/String;)") && args.size() == 4) {
+        const int32_t start = asInt(args[1]), end = std::min(asInt(args[2]), int32_t(buf.size()));
+        if (start < 0 || size_t(start) > buf.size() || start > end) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+        if (!asRef(args[3])) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        buf.replace(size_t(start), size_t(end - start), heap.string(asRef(args[3])));
+        return ref(self);
+    }
+    if (name == u"reverse") {
+        std::reverse(buf.begin(), buf.end());
+        for (size_t i = 0; i + 1 < buf.size(); ++i)   // a pair stays a pair
+            if ((buf[i] & 0xFC00) == 0xDC00 && (buf[i + 1] & 0xFC00) == 0xD800) { std::swap(buf[i], buf[i + 1]); ++i; }
+        return ref(self);
+    }
+    if (name == u"capacity" && sig == u"()I") return word(uint32_t(std::max<size_t>(buf.capacity(), 16)));
+    if (name == u"ensureCapacity" && sig == u"(I)V" && args.size() == 2) {
+        if (const int32_t least = asInt(args[1]); least > 0 && least < 1 << 24 && size_t(least) > buf.capacity()) buf.reserve(size_t(least));
+        return Value{ValueKind::Void};
+    }
+    if (name == u"trimToSize" && sig == u"()V") { buf.shrink_to_fit(); return Value{ValueKind::Void}; }
     if (name == u"deleteCharAt" && sig.starts_with(u"(I)") && args.size() == 2) {
         const int32_t i = asInt(args[1]);
         if (i < 0 || size_t(i) >= buf.size()) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
@@ -1406,7 +1238,7 @@ std::optional<Value> CoreLang::builderMethod(Heap& heap, std::u16string_view nam
         if (start < 0 || size_t(start) > buf.size()) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
         return ref(heap.newString(buf.substr(size_t(start))));
     }
-    if (name == u"substring" && sig == u"(II)Ljava/lang/String;" && args.size() == 3) {
+    if (((name == u"substring" && sig == u"(II)Ljava/lang/String;") || (name == u"subSequence" && sig == u"(II)Ljava/lang/CharSequence;")) && args.size() == 3) {
         const int32_t start = asInt(args[1]), end = asInt(args[2]);
         if (start < 0 || end < start || size_t(end) > buf.size())
             throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
@@ -1414,7 +1246,67 @@ std::optional<Value> CoreLang::builderMethod(Heap& heap, std::u16string_view nam
     }
     if (name == u"toString" && sig == u"()Ljava/lang/String;")
         return ref(heap.newString(buf));
+    // What only reads is the same as with a string: indexOf, lastIndexOf, getChars, codePointAt and so on.
+    if (name == u"indexOf" || name == u"lastIndexOf" || name == u"getChars") {
+        std::vector<Value> same(args.begin(), args.end());
+        same[0] = ref(heap.newString(buf));
+        return stringMethod(heap, name, sig, false, same);
+    }
     return std::nullopt;
+}
+
+std::u16string CoreLang::signatureOf(std::u16string_view owner, std::u16string_view name, std::u16string_view params) {
+    const std::u16string key = std::u16string(name) + std::u16string(params);
+    const auto known = [&](std::initializer_list<std::pair<std::u16string_view, std::u16string_view>> all) -> std::u16string {
+        for (const auto& [method, returns] : all) if (method == key) return std::u16string(params) + std::u16string(returns);
+        return {};
+    };
+    constexpr std::u16string_view kText = u"Ljava/lang/String;";
+    if (owner == kText) {
+        if (name == u"valueOf" && params.size() == 3 && std::u16string_view(u"ZCIJFD").find(params[1]) != std::u16string_view::npos) return std::u16string(params) + std::u16string(kText);
+        return known({{u"valueOf(Ljava/lang/Object;)", kText}, {u"length()", u"I"}, {u"charAt(I)", u"C"}, {u"toString()", kText}, {u"trim()", kText}, {u"isEmpty()", u"Z"},
+                      {u"toLowerCase()", kText}, {u"toUpperCase()", kText}, {u"substring(I)", kText}, {u"substring(II)", kText}, {u"concat(Ljava/lang/String;)", kText},
+                      {u"indexOf(Ljava/lang/String;)", u"I"}, {u"startsWith(Ljava/lang/String;)", u"Z"}, {u"endsWith(Ljava/lang/String;)", u"Z"}, {u"equals(Ljava/lang/Object;)", u"Z"},
+                      {u"compareTo(Ljava/lang/String;)", u"I"}, {u"hashCode()", u"I"}, {u"getBytes()", u"[B"}, {u"toCharArray()", u"[C"},
+                      {u"format(Ljava/lang/String;[Ljava/lang/Object;)", kText}});
+    }
+    static constexpr struct { std::u16string_view box, word; char16_t letter; } kBoxes[] = {
+        {u"Ljava/lang/Integer;", u"Int", u'I'}, {u"Ljava/lang/Long;", u"Long", u'J'}, {u"Ljava/lang/Float;", u"Float", u'F'}, {u"Ljava/lang/Double;", u"Double", u'D'},
+        {u"Ljava/lang/Short;", u"Short", u'S'}, {u"Ljava/lang/Byte;", u"Byte", u'B'}, {u"Ljava/lang/Boolean;", u"Boolean", u'Z'}, {u"Ljava/lang/Character;", u"Char", u'C'}};
+    for (const auto& box : kBoxes) {
+        if (owner != box.box) continue;
+        const std::u16string letter(1, box.letter);
+        if (key == u"valueOf(" + letter + u")") return std::u16string(params) + std::u16string(owner);
+        if (key == u"toString(" + letter + u")") return std::u16string(params) + std::u16string(kText);
+        if (box.letter == u'C') return known({{u"charValue()", u"C"}, {u"toString()", kText}, {u"hashCode()", u"I"}, {u"equals(Ljava/lang/Object;)", u"Z"}});
+        if (key == u"valueOf(Ljava/lang/String;)") return std::u16string(params) + std::u16string(owner);
+        if (key == u"parse" + std::u16string(box.word) + u"(Ljava/lang/String;)") return std::u16string(params) + letter;
+        if (box.letter == u'Z') return known({{u"booleanValue()", u"Z"}, {u"toString()", kText}, {u"hashCode()", u"I"}, {u"equals(Ljava/lang/Object;)", u"Z"}});
+        return known({{u"intValue()", u"I"}, {u"longValue()", u"J"}, {u"floatValue()", u"F"}, {u"doubleValue()", u"D"}, {u"shortValue()", u"S"}, {u"byteValue()", u"B"},
+                      {u"toString()", kText}, {u"hashCode()", u"I"}, {u"equals(Ljava/lang/Object;)", u"Z"}});
+    }
+    return known({{u"toString()", kText}, {u"hashCode()", u"I"}, {u"equals(Ljava/lang/Object;)", u"Z"}, {u"getClass()", u"Ljava/lang/Class;"}});
+}
+
+std::span<const std::pair<std::u16string_view, std::u16string_view>> CoreLang::systemProperties() {
+    static constexpr std::pair<std::u16string_view, std::u16string_view> kAll[] = {
+        {u"java.runtime.name", u"Android Runtime"},
+        {u"java.vm.name", u"Dalvik"},
+        {u"java.vendor", u"The Android Project"},
+        {u"java.version", u"0"},
+        {u"java.specification.version", u"0.9"},
+        {u"os.name", u"Linux"},
+        {u"os.arch", u"armv7l"},
+        {u"os.version", u"5.10"},
+        {u"user.name", u"android"},
+        {u"user.home", u"/"},
+        {u"user.dir", u"/"},
+        {u"java.io.tmpdir", u"/tmp"},
+        {u"file.separator", u"/"},
+        {u"path.separator", u":"},
+        {u"line.separator", u"\n"},
+    };
+    return kAll;
 }
 
 std::optional<Value> CoreLang::systemMethod(Heap& heap, std::u16string_view name,
@@ -1459,34 +1351,12 @@ std::optional<Value> CoreLang::systemMethod(Heap& heap, std::u16string_view name
         return ref(0);
     if (name == u"gc" && sig == u"()V")
         return Value{ValueKind::Void};
-    if (name == u"getProperty" && (sig == u"(Ljava/lang/String;)Ljava/lang/String;" ||
-                                   sig == u"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") &&
-        !args.empty()) {
-        const uint32_t keyRef = asRef(args[0]);
-        if (!keyRef) throw JavaException{u"Ljava/lang/NullPointerException;"};
-        const auto key = heap.string(keyRef);
-        if (key.empty()) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
-        constexpr std::pair<std::u16string_view, std::u16string_view> kProps[] = {
-            {u"java.runtime.name", u"Android Runtime"},
-            {u"java.vm.name", u"Dalvik"},
-            {u"java.vendor", u"The Android Project"},
-            {u"java.version", u"0"},
-            {u"java.specification.version", u"0.9"},
-            {u"os.name", u"Linux"},
-            {u"os.arch", u"armv7l"},
-            {u"os.version", u"5.10"},
-            {u"user.name", u"android"},
-            {u"user.home", u"/"},
-            {u"user.dir", u"/"},
-            {u"java.io.tmpdir", u"/tmp"},
-            {u"file.separator", u"/"},
-            {u"path.separator", u":"},
-            {u"line.separator", u"\n"},
-        };
-        for (const auto& [k, v] : kProps)
-            if (key == k) return ref(heap.newString(std::u16string(v)));
-        return ref(args.size() == 2 ? asRef(args[1]) : 0u);
+    if (name == u"lineSeparator") return ref(heap.newString(u"\n"));
+    if (name == u"mapLibraryName" && args.size() == 1) {
+        if (!asRef(args[0])) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        return ref(heap.newString(u"lib" + heap.string(asRef(args[0])) + u".so"));
     }
+    if (name == u"runFinalization") return Value{ValueKind::Void};
     return std::nullopt;
 }
 
@@ -1519,6 +1389,16 @@ std::optional<Value> CoreLang::enumMethod(Heap& heap, std::u16string_view name,
     return std::nullopt;
 }
 
+void CoreLang::madeHere(uint32_t throwable) {
+    std::lock_guard lock(mutex_);
+    throwables_[throwable].places = callers(40);
+}
+std::vector<Place> CoreLang::placesOf(uint32_t throwable) {
+    std::lock_guard lock(mutex_);
+    const auto it = throwables_.find(throwable);
+    return it == throwables_.end() ? std::vector<Place>{} : it->second.places;
+}
+
 std::optional<Value> CoreLang::throwableMethod(Heap& heap, std::u16string_view name,
                                                std::u16string_view sig, std::span<const Value> args) {
     if (args.empty()) return std::nullopt;
@@ -1526,7 +1406,9 @@ std::optional<Value> CoreLang::throwableMethod(Heap& heap, std::u16string_view n
     if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
     std::lock_guard lock(mutex_);
     auto& data = throwables_[self];
+    if (name == u"fillInStackTrace") { data.places = callers(40); return ref(self); }
     if (name == u"<init>") {
+        data.places = callers(40);
         if (sig == u"()V") return Value{ValueKind::Void};
         if (sig == u"(Ljava/lang/String;)V" && args.size() == 2) {
             data.messageRef = asRef(args[1]);
@@ -1569,6 +1451,7 @@ std::optional<Value> CoreLang::throwableMethod(Heap& heap, std::u16string_view n
     }
     if (name == u"getMessage" && sig == u"()Ljava/lang/String;") return ref(data.messageRef);
     if (name == u"getCause" && sig == u"()Ljava/lang/Throwable;") return ref(data.causeRef);
+    if (name == u"getTargetException") return ref(data.causeRef);
     if (name == u"initCause" && sig == u"(Ljava/lang/Throwable;)Ljava/lang/Throwable;" && args.size() == 2) {
         if (data.causeSet) throw JavaException{u"Ljava/lang/IllegalStateException;"};
         const uint32_t cause = asRef(args[1]);
@@ -1579,13 +1462,9 @@ std::optional<Value> CoreLang::throwableMethod(Heap& heap, std::u16string_view n
     }
     if (name == u"addSuppressed" && sig == u"(Ljava/lang/Throwable;)V") return Value{ValueKind::Void};
     if (name == u"getLocalizedMessage" && sig == u"()Ljava/lang/String;") return ref(data.messageRef);
-    if (name == u"printStackTrace" &&
-        (sig == u"()V" || sig == u"(Ljava/io/PrintWriter;)V" || sig == u"(Ljava/io/PrintStream;)V")) {
-        return Value{ValueKind::Void};
-    }
-    if (name == u"getStackTrace" && sig == u"()[Ljava/lang/StackTraceElement;") {
-        return ref(heap.array(u"[Ljava/lang/StackTraceElement;", 0));
-    }
+    // The bridge has the real two: these are for a machine without one.
+    if (name == u"printStackTrace") return Value{ValueKind::Void};
+    if (name == u"getStackTrace") return ref(heap.array(u"[Ljava/lang/StackTraceElement;", 0));
     if (name == u"toString" && sig == u"()Ljava/lang/String;") {
         std::u16string out = heap.typeOf(self);
         if (out.size() > 2 && out.front() == u'L' && out.back() == u';') out = out.substr(1, out.size() - 2);
@@ -1602,7 +1481,9 @@ std::optional<Value> CoreLang::throwableMethod(Heap& heap, std::u16string_view n
 std::optional<Value> CoreLang::invoke(Heap& heap, std::u16string_view owner, std::u16string_view name,
                                       std::u16string_view signature, bool isStatic,
                                       std::span<const Value> args) {
-    if (!isStatic && owner.starts_with(u'[') && name == u"clone" && signature == u"()Ljava/lang/Object;" && !args.empty()) {
+    // Some games' compilers write Object.clone() for an array too: each enum's values() does it.
+    if (!isStatic && name == u"clone" && signature == u"()Ljava/lang/Object;" && !args.empty() &&
+        (owner.starts_with(u'[') || (owner == u"Ljava/lang/Object;" && asRef(args[0]) && heap.typeOf(asRef(args[0])).starts_with(u'[')))) {
         const uint32_t self = asRef(args[0]);
         if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
         const auto type = heap.typeOf(self);
@@ -1610,11 +1491,6 @@ std::optional<Value> CoreLang::invoke(Heap& heap, std::u16string_view owner, std
         const uint32_t copy = heap.array(type, len);
         for (int32_t i = 0; i < len; ++i) heap.setElement(copy, i, heap.element(self, i));
         return ref(copy);
-    }
-    if (!isStatic && owner == u"Ljava/lang/Object;" && name == u"clone" && signature == u"()Ljava/lang/Object;" && !args.empty()) {
-        const uint32_t self = asRef(args[0]);
-        if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
-        return ref(self);
     }
     if (!isStatic && owner == u"Ljava/lang/CharSequence;" && !args.empty()) {
         const uint32_t self = asRef(args[0]);

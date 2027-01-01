@@ -252,7 +252,8 @@ const Arena::Type& Arena::typeInfo(uint32_t reference) const { return *storage_-
 
 uint32_t Arena::object(std::u16string type) { return object(storage_->type(type)); }
 uint32_t Arena::object(const Type& type) {
-    storage_->charge(sizeof(Object) + kAllocation);
+    if (type.name != u"Ljava/lang/OutOfMemoryError;")   // when memory is full, there must be room to say so
+        storage_->charge(sizeof(Object) + kAllocation);
     return storage_->add(std::make_unique<Object>(type));
 }
 
@@ -287,7 +288,7 @@ const std::u16string& Arena::typeOf(uint32_t reference) const { return storage_-
 
 const std::u16string& Arena::string(uint32_t reference) const {
     const auto& object = storage_->get(reference);
-    if (!object.text) throw FormatError("reference is not a string");
+    if (!object.text) throw JavaException{u"Ljava/lang/ClassCastException;"};   // "a".compareTo(5) in a mixed list
     return *static_cast<const std::u16string*>(object.data.load(std::memory_order_acquire));
 }
 
