@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Builds the classes of Android's own Java library that HydrogenVM ships (src/runtime/android/boot).
 
-    python3 tools/android_boot.py --d8 r8.jar          # needs javac; writes src/runtime/android/boot/boot.inc
+    python3 tools/android_boot.py --d8 r8.jar --library android.jar   # needs javac; writes src/runtime/android/boot/boot.inc
 
-The sources in boot/java are Android 4.0.4's, unchanged (NOTICE.txt there). Add a file there, run this and commit both.
+The sources in boot/java (Java's own classes) and boot/drawing (android.graphics, whose native methods are in
+dex/Drawing.cpp) are Android 4.0.4's (NOTICE.txt there says what changed). Add a file there, run this and commit both.
 r8.jar comes from https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.7.18/r8-8.7.18.jar.
 
     python3 tools/android_boot.py --d8 r8.jar --test   # the check in tests/android/java: Boot.java to boot.dex
-    python3 tools/android_boot.py --d8 r8.jar --screens aapt2 android.jar   # Screens.java, Play.java and screens/ to screens.zip
+    python3 tools/android_boot.py --d8 r8.jar --screens aapt2 android.jar   # Screens.java, Play.java, Draw.java and screens/ to screens.zip
 
 aapt2 is in https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/8.7.3-12006047/aapt2-8.7.3-12006047-linux.jar,
 android.jar in https://dl.google.com/android/repository/android-15_r05.zip.
@@ -172,10 +173,13 @@ def put(root: Path, files: dict[str, str]) -> list[Path]:
     return [root / name for name in files]
 
 
-def dex(d8: Path, work: Path, sources: list[Path], stubs: dict[str, str], *flags: str, api: int = 15) -> bytes:
-    """Compiles them all and leaves the stubs out of the DEX file."""
-    out = work / "out"
+def compile_java(out: Path, sources: list[Path], *flags: str) -> None:
     subprocess.run(["javac", "-nowarn", "-g:none", "-XDstringConcat=inline", *flags, "-d", str(out), *map(str, sources)], check=True)
+
+
+def dex(d8: Path, work: Path, stubs: dict[str, str], api: int = 15) -> bytes:
+    """What was compiled as a DEX file, without the stubs."""
+    out = work / "out"
     left_out = {Path(name).with_suffix("") for name in stubs}
     classes = sorted(str(c) for c in out.rglob("*.class") if c.relative_to(out).with_name(c.stem.split("$")[0]) not in left_out)
     subprocess.run(["java", "-cp", str(d8), "com.android.tools.r8.D8", "--min-api", str(api), "--release", "--output", str(work), *classes],
@@ -183,10 +187,23 @@ def dex(d8: Path, work: Path, sources: list[Path], stubs: dict[str, str], *flags
     return (work / "classes.dex").read_bytes()
 
 
-def library(d8: Path, work: Path) -> bytes:
+# android.jar has it without the density that the drawing classes ask for. The engine has its own.
+DENSITY = {"android/util/DisplayMetrics.java": """package android.util;
+public class DisplayMetrics {
+    public static final int DENSITY_LOW = 120, DENSITY_MEDIUM = 160, DENSITY_TV = 213, DENSITY_HIGH = 240, DENSITY_XHIGH = 320, DENSITY_DEFAULT = 160;
+    public static int DENSITY_DEVICE;
+    public int widthPixels, heightPixels, densityDpi, noncompatWidthPixels, noncompatDensityDpi;
+    public float density, scaledDensity, xdpi, ydpi, noncompatDensity, noncompatScaledDensity;
+}
+"""}
+
+
+def library(d8: Path, work: Path, android: Path) -> bytes:
     patch = work / "patch/java.base"
     sources = put(patch, {str(f.relative_to(BOOT / "java")): f.read_text() for f in sorted((BOOT / "java").rglob("*.java"))})
-    return dex(d8, work, sources + put(patch, STUBS), STUBS, "--patch-module", f"java.base={patch}", api=24)   # interfaces keep their default methods
+    compile_java(work / "out", sources + put(patch, STUBS), "--patch-module", f"java.base={patch}")
+    compile_java(work / "out", sorted((BOOT / "drawing").rglob("*.java")) + put(work / "density", DENSITY), "--release", "8", "-cp", f"{android}:{work / 'out'}")
+    return dex(d8, work, STUBS | DENSITY, api=24)   # interfaces keep their default methods
 
 
 def write_library(code: bytes) -> None:
@@ -198,13 +215,13 @@ def write_library(code: bytes) -> None:
 
 
 def screens(d8: Path, work: Path, aapt2: Path, android: Path) -> None:
-    """tests/android/java: Screens.java, Play.java and screens/ to screens.zip, what an APK of them holds."""
+    """tests/android/java: Screens.java, Play.java, Draw.java and screens/ to screens.zip, what an APK of them holds."""
     source, kept = TEST / "screens", ("classes.dex", "resources.arsc", "AndroidManifest.xml", "res/")
     subprocess.run([aapt2, "compile", "--dir", source / "res", "-o", work / "compiled.zip"], check=True)
     subprocess.run([aapt2, "link", "-I", android, "--manifest", source / "AndroidManifest.xml", "--java", work / "gen", "-o", work / "linked.zip",
                     "--auto-add-overlay", work / "compiled.zip"], check=True)
     out = work / "out"
-    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", android, "-d", out, TEST / "Screens.java", TEST / "Play.java", *(work / "gen").rglob("R.java")], check=True)
+    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", android, "-d", out, TEST / "Screens.java", TEST / "Play.java", TEST / "Draw.java", *(work / "gen").rglob("R.java")], check=True)
     subprocess.run(["java", "-cp", d8, "com.android.tools.r8.D8", "--min-api", "15", "--release", "--lib", android, "--output", work, *out.rglob("*.class")], check=True)
     with zipfile.ZipFile(work / "linked.zip") as linked, zipfile.ZipFile(TEST / "screens.zip", "w", zipfile.ZIP_DEFLATED) as made:
         files = {name: linked.read(name) for name in linked.namelist()} | {"classes.dex": (work / "classes.dex").read_bytes()}
@@ -216,6 +233,7 @@ def screens(d8: Path, work: Path, aapt2: Path, android: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--d8", type=Path, required=True)
+    parser.add_argument("--library", type=Path, metavar="ANDROID_JAR")
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--screens", nargs=2, type=Path, metavar=("AAPT2", "ANDROID_JAR"))
     args = parser.parse_args()
@@ -227,11 +245,14 @@ def main() -> None:
             if args.test:
                 own = {str(f.relative_to(BOOT / "java")): f.read_text() for part in ("org", "android", "com")   # a desktop has none
                        for f in sorted((BOOT / "java" / part).rglob("*.java"))}
-                code = dex(d8, work, [TEST / "Boot.java", *put(work / "stubs", own | ANDROID)], own | ANDROID)
+                compile_java(work / "out", [TEST / "Boot.java", *put(work / "stubs", own | ANDROID)])
+                code = dex(d8, work, own | ANDROID)
                 (TEST / "boot.dex").write_bytes(code)
-            else:
-                code = library(d8, work)
+            elif args.library:
+                code = library(d8, work, args.library.resolve())
                 write_library(code)
+            else:
+                parser.error("say which: --library, --test or --screens")
         except subprocess.CalledProcessError as failed:
             raise SystemExit(f"{failed.cmd[0]} failed; what it said is above")
     print(len(code), "bytes of DEX")

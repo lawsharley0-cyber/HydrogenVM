@@ -898,6 +898,14 @@ bool Machine::isAssignable(std::u16string_view from, std::u16string_view to) {
     return state_->arena.assignable(from, to);
 }
 
+Execution Machine::send(std::u16string_view owner, std::u16string_view name, std::u16string_view signature, std::span<const Value> args) {
+    const auto type = state_->arena.typeOf(uint32_t(args.front().bits));
+    if (hasMethod(type, name, signature, false)) return callInstance(type, name, signature, args, false);
+    try {
+        return state_->callBoundary(owner, {std::u16string(name), std::u16string(signature)}, false, false, args);
+    } catch (const JavaException& exception) { return exception; }
+}
+
 Execution Machine::instantiate(std::u16string_view type, std::u16string_view ctorSig,
                                std::span<const Value> ctorArgs) {
     Budget budget{.endless = true};

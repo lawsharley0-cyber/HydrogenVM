@@ -20,6 +20,11 @@ bool readFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std:
                       jobject receiver, JValue& out);
 bool writeFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std::string& fieldName,
                        jobject receiver, JValue value);
+struct Picture;   // Drawing.hpp
+std::shared_ptr<Picture> pictureFromJni(Process& process, Jni& jni, jobject bitmap);   // null: none, or a recycled one
+std::shared_ptr<Picture> pictureFromJni(Process& process, uint32_t handle);            // by what Bitmap.java keeps of it
+jobject bitmapFromJni(Process& process, Jni& jni, std::shared_ptr<Picture> picture);    // a Bitmap to draw on; 0 without DEX code
+uint32_t typefaceFromJni(Process& process, std::vector<uint8_t> file);   // what a Typeface keeps of a font; 0 if it isn't one
 void registerReflection(Jni& jni);
 void registerFormat(Jni& jni);   // String.format, for libraries and the host's own classes
 // Class and method of each place where an exception was made, or where this thread is now (0). The innermost is first.

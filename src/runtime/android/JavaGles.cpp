@@ -1,6 +1,7 @@
 // HydrogenVM — Android GLSurfaceView, EGL10/GL10, and GLES20 Java bindings forwarding to HostGL.
 #include "runtime/android/Jni.hpp"
 #include "runtime/android/JavaViews.hpp"
+#include "runtime/android/dex/Drawing.hpp"
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/android/Surface.hpp"
@@ -270,6 +271,68 @@ void registerEgl10(Jni& j) {
     j.method(folder + "EGLContext", "getGL", "()Ljavax/microedition/khronos/opengles/GL;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, "javax/microedition/khronos/opengles/GL10")); });
 }
 
+// ------------------------------------------------------------------------------------------------- GLUtils ---
+
+uint32_t unpackAlignment(Ctx& x) {
+    GuestScratch room(x.proc, 4);
+    glCall(x, "glGetIntegerv", {0x0CF5, room.addr});
+    return x.mem.read<uint32_t>(room.addr);
+}
+
+// A game's Bitmaps as textures.
+void registerGlUtils(Jni& j) {
+    const std::string cls = "android/opengl/GLUtils";
+    struct Format { uint32_t format, type; };
+    const auto formatOf = [](const Dex::Picture& p) -> Format {   // as its Config keeps the pixels
+        return p.config == 2 ? Format{0x1906, 0x1401} : p.config == 4 ? Format{0x1907, 0x8363} : p.config == 5 ? Format{0x1908, 0x8033} : Format{0x1908, 0x1401};
+    };
+    const auto picture = [](Jni& j, Ctx& x, JValue bitmap) {
+        if (!bitmap) throw Dex::JavaException{u"Ljava/lang/NullPointerException;", 0, u"GLUtils: bitmap is null"};
+        auto found = Dex::pictureFromJni(x.proc, j, jobject(bitmap));
+        if (!found) throw Dex::JavaException{u"Ljava/lang/IllegalArgumentException;", 0, u"bitmap is recycled"};
+        return found;
+    };
+    for (const auto& [name, alpha] : {std::pair{"getInternalFormat", true}, {"getType", false}})
+        j.method(cls, name, "(Landroid/graphics/Bitmap;)I", [=, alpha = alpha](Jni& j, Ctx& x, jobject, const auto& a) { const auto f = formatOf(*picture(j, x, a[0])); return JValue(alpha ? f.format : f.type); });
+    const auto give = [=](Jni& j, Ctx& x, uint32_t target, uint32_t level, uint32_t inside, JValue bitmap, int32_t type, int32_t border) {
+        const auto p = picture(j, x, bitmap);
+        const Format f = formatOf(*p);
+        const auto bytes = p->bytes();
+        GuestScratch room(x.proc, uint32_t(bytes.size()));
+        std::memcpy(x.mem.host(room.addr), bytes.data(), bytes.size());
+        const uint32_t was = unpackAlignment(x);
+        glCall(x, "glPixelStorei", {0x0CF5, 1});
+        glCall(x, "glTexImage2D", {target, level, inside ? inside : f.format, uint32_t(p->image->width), uint32_t(p->image->height), uint32_t(border), f.format, type < 0 ? f.type : uint32_t(type), room.addr});
+        glCall(x, "glPixelStorei", {0x0CF5, was});
+        return JValue(0);
+    };
+    j.method(cls, "texImage2D", "(IILandroid/graphics/Bitmap;I)V", [give](Jni& j, Ctx& x, jobject, const auto& a) { return give(j, x, uint32_t(a[0]), uint32_t(a[1]), 0, a[2], -1, int32_t(a[3])); });
+    j.method(cls, "texImage2D", "(IIILandroid/graphics/Bitmap;I)V", [give](Jni& j, Ctx& x, jobject, const auto& a) { return give(j, x, uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), a[3], -1, int32_t(a[4])); });
+    j.method(cls, "texImage2D", "(IIILandroid/graphics/Bitmap;II)V", [give](Jni& j, Ctx& x, jobject, const auto& a) { return give(j, x, uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), a[3], int32_t(a[4]), int32_t(a[5])); });
+    const auto part = [=](Jni& j, Ctx& x, const auto& a) {
+        const auto p = picture(j, x, a[4]);
+        const Format f = formatOf(*p);
+        const auto bytes = p->bytes();
+        GuestScratch room(x.proc, uint32_t(bytes.size()));
+        std::memcpy(x.mem.host(room.addr), bytes.data(), bytes.size());
+        const uint32_t was = unpackAlignment(x);
+        glCall(x, "glPixelStorei", {0x0CF5, 1});
+        glCall(x, "glTexSubImage2D", {uint32_t(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), uint32_t(p->image->width), uint32_t(p->image->height), a.size() > 5 ? uint32_t(a[5]) : f.format, a.size() > 6 ? uint32_t(a[6]) : f.type, room.addr});
+        glCall(x, "glPixelStorei", {0x0CF5, was});
+        return JValue(0);
+    };
+    j.method(cls, "texSubImage2D", "(IIIILandroid/graphics/Bitmap;)V", [part](Jni& j, Ctx& x, jobject, const auto& a) { return part(j, x, a); });
+    j.method(cls, "texSubImage2D", "(IIIILandroid/graphics/Bitmap;II)V", [part](Jni& j, Ctx& x, jobject, const auto& a) { return part(j, x, a); });
+    j.method(cls, "getEGLErrorString", "(I)Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto& a) {
+        static const char* const names[] = {"EGL_SUCCESS", "EGL_NOT_INITIALIZED", "EGL_BAD_ACCESS", "EGL_BAD_ALLOC", "EGL_BAD_ATTRIBUTE", "EGL_BAD_CONFIG", "EGL_BAD_CONTEXT", "EGL_BAD_CURRENT_SURFACE",
+                                           "EGL_BAD_DISPLAY", "EGL_BAD_MATCH", "EGL_BAD_NATIVE_PIXMAP", "EGL_BAD_NATIVE_WINDOW", "EGL_BAD_PARAMETER", "EGL_BAD_SURFACE", "EGL_CONTEXT_LOST"};
+        const uint32_t error = uint32_t(a[0]);
+        char hex[16];
+        std::snprintf(hex, sizeof(hex), "0x%x", error);
+        return JValue(j.newString(error - 0x3000 < std::size(names) ? names[error - 0x3000] : hex));
+    });
+}
+
 } // namespace
 
 jobject glSurfaceViewRenderer(Process& p) {
@@ -298,6 +361,7 @@ void drainGlSurfaceViewEvents(Jni& j, Ctx& x) {
 }
 
 void registerJavaGles(Jni& j) {
+    registerGlUtils(j);
     // android.opengl.GLSurfaceView
     const std::string kGsv = "android/opengl/GLSurfaceView";
     j.method(kGsv, "<init>", "(Landroid/content/Context;)V", [](Jni& j, Ctx& x, jobject self, const auto&) {

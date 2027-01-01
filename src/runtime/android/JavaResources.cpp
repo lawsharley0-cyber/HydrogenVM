@@ -4,12 +4,11 @@
 #include "runtime/android/Surface.hpp"
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
-#include "runtime/graphics/ArtFile.hpp"
-#include "runtime/graphics/Graphics.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <set>
 
 namespace fs = std::filesystem;
 
@@ -67,7 +66,7 @@ void fill(Jni& j, jobject to, const ResValue& v) {
     o->fields["type"] = v.type, o->fields["data"] = v.data, o->fields["string"] = text;
     o->fields["resourceId"] = v.type == ResValue::Reference ? v.data : v.id;
     o->fields["assetCookie"] = v.type == ResValue::String ? 1 : 0;
-    o->fields["density"] = 320, o->fields["changingConfigurations"] = 0;
+    o->fields["density"] = v.density, o->fields["changingConfigurations"] = 0;
 }
 
 jobject colors(Jni& j, Ctx& x, const ResValue& v) {
@@ -83,6 +82,19 @@ jobject colors(Jni& j, Ctx& x, const ResValue& v) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     j.get(list)->fields["hvm.color"] = color.data;
     return list;
+}
+
+jobject streamOf(Jni& j, Ctx& x, const std::string& path) {   // 0: no such file
+    const auto bytes = res(x).file(path);
+    if (!bytes) return 0;
+    const jobject array = j.newArray('B', uint32_t(bytes->size()));
+    {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        std::copy(bytes->begin(), bytes->end(), j.get(array)->data.begin());
+    }
+    const jobject in = j.newObject("java/io/ByteArrayInputStream");
+    j.invoke(x, j.methodId("java/io/ByteArrayInputStream", "<init>", "([B)V", false), in, {array});
+    return in;
 }
 
 struct Typed {
@@ -570,40 +582,57 @@ std::string textOf(const ResValue& v, float) {
     return out;
 }
 
+// Made by Android's own Drawable classes (boot/drawing). Each file is read once; what is made of it shares its pictures.
+struct Drawables {
+    explicit Drawables(Process&) {}
+    std::mutex mutex;
+    std::unordered_map<std::string, jobject> states;   // Drawable.ConstantState by file
+};
 jobject drawableFrom(Jni& j, Ctx& x, const ResValue& v) {
-    const std::string drawable = "android/graphics/drawable/";
+    const std::string package = "android/graphics/drawable/", kDrawable = package + "Drawable", kState = kDrawable + "$ConstantState", res_ = "(Landroid/content/res/Resources;";
     if (v.type >= ResValue::FirstColor && v.type <= ResValue::LastInt) {
-        const jobject made = j.newObject(drawable + "ColorDrawable");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        j.get(made)->fields["hvm.color"] = v.data;
-        return made;
+        jobject made = 0;
+        return Dex::instantiateFromJni(j, x, package + "ColorDrawable", "(I)V", {v.data}, made) ? made : 0;
     }
     if (v.type != ResValue::String || !v.text || !v.text->starts_with("res/")) return 0;
-    if (v.text->ends_with(".xml")) {
-        static const std::map<std::string, const char*> kinds{{"selector", "StateListDrawable"}, {"shape", "GradientDrawable"}, {"layer-list", "LayerDrawable"},
-            {"bitmap", "BitmapDrawable"}, {"nine-patch", "NinePatchDrawable"}, {"animation-list", "AnimationDrawable"}, {"level-list", "LevelListDrawable"},
-            {"transition", "TransitionDrawable"}, {"ripple", "RippleDrawable"}, {"vector", "VectorDrawable"}, {"clip", "ClipDrawable"}, {"inset", "InsetDrawable"},
-            {"scale", "ScaleDrawable"}, {"rotate", "RotateDrawable"}};
-        const auto events = res(x).xml(*v.text);
-        const auto kind = events ? kinds.find(events->front().name) : kinds.end();
-        if (kind == kinds.end()) return 0;
-        const std::string cls = drawable + kind->second;
-        j.superclasses.try_emplace(cls, drawable + "Drawable");
-        const jobject made = j.newObject(cls);
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        j.get(made)->fields["hvm.file"] = j.newString(*v.text);
-        return made;
+    std::string above;
+    uint32_t flags = 0;
+    if (!Dex::classInfoFromJni(x.proc, kDrawable, above, flags)) return 0;   // no Java code that could ask
+    const jobject resources = singleton(j, kRes);
+    auto& known = x.proc.service<Drawables>();
+    {
+        std::unique_lock lock(known.mutex);
+        if (const auto at = known.states.find(*v.text); at != known.states.end()) {
+            const jobject state = at->second;
+            lock.unlock();
+            return jobject(j.invoke(x, j.methodId(kState, "newDrawable", res_ + ")Landroid/graphics/drawable/Drawable;", false), state, {resources}));
+        }
     }
-    const auto bytes = res(x).file(*v.text);
-    const auto picture = bytes ? Graphics::decodeArt(bytes->data(), bytes->size()) : nullptr;
-    if (!picture) return 0;
-    const jobject bitmap = j.newObject("android/graphics/Bitmap");
-    const jobject made = j.newObject(drawable + (v.text->ends_with(".9.png") ? "NinePatchDrawable" : "BitmapDrawable"));
-    std::lock_guard<std::recursive_mutex> lk(j.mu);
-    JObject* o = j.get(bitmap);
-    o->host = picture, o->permanent = true;
-    o->fields["width"] = uint32_t(picture->width), o->fields["height"] = uint32_t(picture->height);
-    j.get(made)->fields["hvm.bitmap"] = bitmap;
+    jobject made = 0;
+    if (v.text->ends_with(".xml")) {
+        auto events = res(x).xml(*v.text);
+        if (!events) return 0;
+        const auto tag = std::find_if(events->begin(), events->end(), [](const auto& e) { return e.kind == XmlEvent::StartTag; });
+        static const std::set<std::string> kinds{"selector", "level-list", "layer-list", "transition", "color", "shape", "scale", "clip", "rotate", "animated-rotate", "animation-list", "inset", "bitmap", "nine-patch"};
+        if (tag != events->end() && !kinds.contains(tag->name)) {   // <vector>, <ripple>: of later Androids
+            x.proc.reportMissing("a <" + tag->name + "> drawable");
+            return Dex::instantiateFromJni(j, x, package + "ColorDrawable", "(I)V", {0}, made) ? made : 0;
+        }
+        made = jobject(j.invoke(x, j.methodId(kDrawable, "createFromXml", res_ + "Lorg/xmlpull/v1/XmlPullParser;)Landroid/graphics/drawable/Drawable;", true), 0, {resources, newXmlParser(j, std::move(events))}));
+    } else {
+        const jobject value = j.newObject(kValue);
+        fill(j, value, v);
+        const jobject in = streamOf(j, x, *v.text);
+        if (!in) return 0;
+        made = jobject(j.invoke(x, j.methodId(kDrawable, "createFromResourceStream", res_ + "Landroid/util/TypedValue;Ljava/io/InputStream;Ljava/lang/String;)Landroid/graphics/drawable/Drawable;", true), 0,
+                                {resources, value, in, j.newString(*v.text)}));
+    }
+    if (!made || Dex::pendingException(x.proc)) return 0;
+    const auto state = jobject(j.invoke(x, j.methodId(kDrawable, "getConstantState", "()Landroid/graphics/drawable/Drawable$ConstantState;", false), made, {}));
+    if (!state || Dex::pendingException(x.proc)) return made;
+    Tree::keep(j, state);
+    std::lock_guard lock(known.mutex);
+    known.states.emplace(*v.text, state);
     return made;
 }
 
@@ -611,6 +640,7 @@ void registerJavaResources(Jni& j) {
     registerXml(j);
     registerTyped(j);
     registerThemes(j);
+    j.superclasses["android/content/res/AssetManager$AssetInputStream"] = "java/io/InputStream";   // BitmapFactory asks for it
 
     using Args = const std::vector<JValue>&;
     const auto add = [&j](const char* name, const char* sig, auto fn) {
@@ -719,16 +749,9 @@ void registerJavaResources(Jni& j) {
         });
     const auto raw = [](Jni& j, Ctx& x, Args a) {
         const auto v = valueOf(x, uint32_t(a[0]));
-        const auto bytes = v.text ? res(x).file(*v.text) : std::nullopt;
-        if (!bytes) notFound(uint32_t(a[0]));
+        const jobject in = v.text ? streamOf(j, x, *v.text) : 0;
+        if (!in) notFound(uint32_t(a[0]));
         if (a.size() > 1 && a[1]) fill(j, jobject(a[1]), v);
-        const jobject array = j.newArray('B', uint32_t(bytes->size()));
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            std::copy(bytes->begin(), bytes->end(), j.get(array)->data.begin());
-        }
-        const jobject in = j.newObject("java/io/ByteArrayInputStream");
-        j.invoke(x, j.methodId("java/io/ByteArrayInputStream", "<init>", "([B)V", false), in, {array});
         return in;
     };
     add("openRawResource", "(I)Ljava/io/InputStream;", raw);
@@ -750,19 +773,6 @@ void registerJavaResources(Jni& j) {
     add("getDrawable", "(ILandroid/content/res/Resources$Theme;)Landroid/graphics/drawable/Drawable;", drawable);
     add("getDrawableForDensity", "(II)Landroid/graphics/drawable/Drawable;", drawable);
     j.method(kContext, "getDrawable", "(I)Landroid/graphics/drawable/Drawable;", [drawable](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(drawable(j, x, a)); });
-    const std::string base = "android/graphics/drawable/";
-    for (const char* cls : {"LayerDrawable", "InsetDrawable", "ClipDrawable", "ScaleDrawable", "RotateDrawable", "DrawableContainer", "VectorDrawable", "ShapeDrawable"}) j.superclasses[base + cls] = base + "Drawable";
-    for (const char* cls : {"RippleDrawable", "TransitionDrawable"}) j.superclasses[base + cls] = base + "LayerDrawable";
-    for (const char* cls : {"AnimationDrawable", "LevelListDrawable"}) j.superclasses[base + cls] = base + "DrawableContainer";
-    for (const char* cls : {"BitmapDrawable", "ColorDrawable", "StateListDrawable", "GradientDrawable", "NinePatchDrawable"}) j.superclasses[base + cls] = base + "Drawable";
-    j.method(base + "BitmapDrawable", "getBitmap", "()Landroid/graphics/Bitmap;", [](Jni& j, Ctx&, jobject self, const auto&) { std::lock_guard<std::recursive_mutex> lk(j.mu); return JValue(j.get(self)->fields["hvm.bitmap"]); });
-    j.method(base + "ColorDrawable", "getColor", "()I", [](Jni& j, Ctx&, jobject self, const auto&) { std::lock_guard<std::recursive_mutex> lk(j.mu); return JValue(j.get(self)->fields["hvm.color"]); });
-    for (const auto& [name, field] : {std::pair{"getIntrinsicWidth", "width"}, {"getIntrinsicHeight", "height"}})
-        j.method(base + "Drawable", name, "()I", [field](Jni& j, Ctx&, jobject self, const auto&) {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            const JObject* bitmap = j.get(jobject(j.get(self)->fields["hvm.bitmap"]));
-            return JValue(bitmap ? bitmap->fields.at(field) : uint32_t(-1));
-        });
 
     j.superclasses[kValue] = "java/lang/Object";
     const auto now = [](Jni& j, jobject self) {

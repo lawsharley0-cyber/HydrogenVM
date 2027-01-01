@@ -1569,13 +1569,7 @@ struct AllegroDriver final : Driver {
         });
         j.method(kAct, "getDisplaySize", "()Landroid/graphics/Rect;", [](Jni& jni, Ctx& tx, jobject, const auto&) {
             const Surface s = surfaceFor(tx.proc);
-            const jobject r = jni.newObject("android/graphics/Rect");
-            std::lock_guard<std::recursive_mutex> lk(jni.mu);
-            if (JObject* o = jni.get(r)) {
-                o->fields["left"] = 0; o->fields["top"] = 0;
-                o->fields["right"] = uint32_t(s.width); o->fields["bottom"] = uint32_t(s.height);
-            }
-            return JValue(r);
+            return JValue(Tree::newRect(jni, tx, 0, 0, s.width, s.height));
         });
         j.method(kAct, "inhibitScreenLock", "(Z)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
         j.method(kSurf, "egl_Init", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });

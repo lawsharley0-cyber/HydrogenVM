@@ -39,6 +39,8 @@ public:
     bool hasMethod(std::u16string_view type, std::u16string_view name, std::u16string_view signature, bool isStatic);
     Execution callInstance(std::u16string_view type, std::u16string_view name,
                            std::u16string_view signature, std::span<const Value> args, bool nonvirtual);
+    // As a game's code calls it: the receiver (the first argument) may also be one of the host's objects.
+    Execution send(std::u16string_view owner, std::u16string_view name, std::u16string_view signature, std::span<const Value> args);
     struct ClassInfo {
         std::u16string name;
         std::u16string superName;

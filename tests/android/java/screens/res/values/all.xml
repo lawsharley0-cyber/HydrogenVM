@@ -9,6 +9,7 @@
     <integer name="seven">7</integer>
     <bool name="yes">true</bool>
     <color name="sky">#8040a0ff</color>
+    <color name="pressed">#ff123456</color>
     <dimen name="ten">10dp</dimen>
     <dimen name="small">0.2dp</dimen>
     <dimen name="three">3px</dimen>

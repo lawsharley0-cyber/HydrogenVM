@@ -211,7 +211,7 @@ std::optional<ResourceTable::Entry> ResourceTable::find(uint32_t id) const {
         }
         if (!best) continue;
         const auto flags = uint16_t(u16(place + 2));
-        return Entry{place, flags, flags & 8 ? u16(place) : u32(place + 4)};
+        return Entry{place, flags, flags & 8 ? u16(place) : u32(place + 4), best->density};
     }
     return {};
 }
@@ -236,7 +236,7 @@ std::optional<ResValue> ResourceTable::value(uint32_t id, bool follow) const {
         } else {
             found = valueAt(entry->at + u16(entry->at));
         }
-        found.id = id;
+        found.id = id, found.density = entry->density;
         if (!follow || found.type != ResValue::Reference || !found.data) return found;
         if (!find(found.data)) return found;   // Android's own, or nothing
         id = found.data;

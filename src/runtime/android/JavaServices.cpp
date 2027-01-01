@@ -645,6 +645,7 @@ void registerJavaServices(Jni& j) {
         o->fields["xdpi"] = jfloat(320.0f);
         o->fields["ydpi"] = jfloat(320.0f);
     };
+    j.staticFields[kDm + ".DENSITY_DEVICE"] = 320;
     for (const char* n : {"getMetrics", "getRealMetrics"})
         j.method(kDisp, n, "(Landroid/util/DisplayMetrics;)V", [fillMetrics](Jni& j, Ctx&, jobject, const auto& a) {
             fillMetrics(j, jobject(a[0]));

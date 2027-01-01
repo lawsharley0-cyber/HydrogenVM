@@ -3,6 +3,7 @@
 #include "runtime/android/JavaResources.hpp"
 #include "runtime/android/JavaViews.hpp"
 #include "runtime/android/dex/Heap.hpp"
+#include "runtime/android/dex/Drawing.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/uikit/UIKit.hpp"
 #include "runtime/GuestClock.hpp"
@@ -346,14 +347,15 @@ std::pair<int32_t, int32_t> positionInWindow(Jni& j, jobject view) {
 
 struct Surfaces {
     explicit Surfaces(Process&) {}
-    struct One { jobject view, holder, surface; std::vector<jobject> callbacks; bool there = false; int32_t w = 0, h = 0, fixedW = 0, fixedH = 0, format = 4, told = 0; };
+    struct One { jobject view, holder, surface; std::vector<jobject> callbacks; bool there = false; int32_t w = 0, h = 0, fixedW = 0, fixedH = 0, format = 4, told = 0;
+                 jobject bitmap = 0, canvas = 0; int32_t saves = 0; };   // for a game that draws without OpenGL
     std::vector<One> all;                       // under Jni's lock
     std::vector<std::pair<jobject, jobject>> attaching;   // a view and its OnAttachStateChangeListener
     std::vector<jobject> placed, drawing;       // ViewTreeObserver's listeners: after a layout, before a picture
 };
 Surfaces& surfaces(Jni& j) { return j.proc.service<Surfaces>(); }
-Surfaces::One* surfaceBy(Jni& j, jobject handle) {   // the view's or its holder's
-    for (auto& one : surfaces(j).all) if (one.view == handle || one.holder == handle) return &one;
+Surfaces::One* surfaceBy(Jni& j, jobject handle) {   // the view's, its holder's or its surface's
+    for (auto& one : surfaces(j).all) if (one.view == handle || one.holder == handle || one.surface == handle) return &one;
     return nullptr;
 }
 jobject holderOf(Jni& j, jobject view) {
@@ -401,8 +403,50 @@ void updateSurfaces(Jni& j, Ctx& x, jobject decor, bool shown) {
             tell(j, x, one, "surfaceDestroyed", "(Landroid/view/SurfaceHolder;)V", {});
             std::lock_guard<std::recursive_mutex> lk(j.mu);
             if (auto* kept = surfaceBy(j, one.view)) kept->there = false;
+            dropSurface(x.proc, one.view);
         }
     }
+}
+// A Canvas over the surface's picture, which stays from one time to the next. Null while there's no surface.
+JValue lockCanvas(Jni& j, Ctx& x, jobject handle, jobject dirty) {
+    const std::string kCanvas = "android/graphics/Canvas", kBitmap = "android/graphics/Bitmap";
+    Surfaces::One one{};
+    {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (const auto* found = surfaceBy(j, handle)) one = *found;
+    }
+    if (!one.there || one.saves) return 0;
+    auto picture = Dex::pictureFromJni(x.proc, j, one.bitmap);
+    if (!picture || picture->image->width != one.w || picture->image->height != one.h) {
+        picture = std::make_shared<Dex::Picture>();
+        picture->image = std::make_shared<Graphics::Image>();
+        picture->image->width = one.w, picture->image->height = one.h;
+        picture->image->rgba.resize(size_t(one.w) * size_t(one.h) * 4);
+        for (size_t i = 3; i < picture->image->rgba.size(); i += 4) picture->image->rgba[i] = 255;
+        picture->alpha = false;
+        one.bitmap = Dex::bitmapFromJni(x.proc, j, std::move(picture));
+        if (!one.bitmap || !Dex::instantiateFromJni(j, x, kCanvas, "(Landroid/graphics/Bitmap;)V", {one.bitmap}, one.canvas)) return 0;
+        if (Dex::pendingException(x.proc)) throw Thrown{};
+        keep(j, one.bitmap), keep(j, one.canvas);
+    }
+    one.saves = int32_t(run(j, x, one.canvas, kCanvas, "save", "()I"));
+    if (dirty) run(j, x, one.canvas, kCanvas, "clipRect", "(Landroid/graphics/Rect;)Z", {dirty});
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    if (auto* kept = surfaceBy(j, handle)) kept->bitmap = one.bitmap, kept->canvas = one.canvas, kept->saves = one.saves;
+    return one.canvas;
+}
+JValue postCanvas(Jni& j, Ctx& x, jobject handle) {
+    Surfaces::One one{};
+    {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (auto* found = surfaceBy(j, handle)) one = *found, found->saves = 0;
+    }
+    if (!one.saves) throw Dex::JavaException{u"Ljava/lang/IllegalStateException;", 0, u"Surface was not locked"};
+    run(j, x, one.canvas, "android/graphics/Canvas", "restoreToCount", "(I)V", {uint32_t(one.saves)});
+    const auto [left, top] = positionInWindow(j, one.view);
+    const Place place{left, top, number(j, one.view, "hvm.right") - number(j, one.view, "hvm.left"), number(j, one.view, "hvm.bottom") - number(j, one.view, "hvm.top")};
+    if (const auto picture = Dex::pictureFromJni(x.proc, j, one.bitmap); picture && one.there && place.w > 0 && place.h > 0) showSurface(x.proc, one.view, *picture->image, place);
+    return 0;
 }
 void attach(Jni& j, Ctx& x, jobject view) {   // new in the window: parents first
     if (!get(j, view, "hvm.attached")) {
@@ -820,10 +864,10 @@ void registerPlacing(Jni& j) {
             return JValue(0);
         });
     for (const auto& [name, zero] : {std::pair{"getHitRect", false}, {"getDrawingRect", true}})
-        j.method(kView, name, "(Landroid/graphics/Rect;)V", [zero = zero](Jni& j, Ctx&, jobject self, const auto& a) {
+        j.method(kView, name, "(Landroid/graphics/Rect;)V", [zero = zero](Jni& j, Ctx& x, jobject self, const auto& a) {
             const int32_t l = number(j, self, "hvm.left"), t = number(j, self, "hvm.top"), r = number(j, self, "hvm.right"), b = number(j, self, "hvm.bottom");
-            setNumber(j, jobject(a[0]), "left", zero ? 0 : l), setNumber(j, jobject(a[0]), "top", zero ? 0 : t);
-            setNumber(j, jobject(a[0]), "right", zero ? r - l : r), setNumber(j, jobject(a[0]), "bottom", zero ? b - t : b);
+            for (const auto& [side, value] : {std::pair{"left", zero ? 0 : l}, {"top", zero ? 0 : t}, {"right", zero ? r - l : r}, {"bottom", zero ? b - t : b}})
+                putNumber(j, x, jobject(a[0]), "android/graphics/Rect", side, value);
             return JValue(0);
         });
     j.method("android/view/View$MeasureSpec", "makeMeasureSpec", "(II)I", [](Jni&, Ctx&, jobject, const auto& a) { return JValue(spec(int32_t(a[0]), uint32_t(a[1]))); });
@@ -883,11 +927,20 @@ void registerSurfaces(Jni& j) {
     change("setFormat", "(I)V", [](Jni& j, One& one, const Args& a) { one.format = int32_t(a[0]) > 0 ? int32_t(a[0]) : a[0] == uint32_t(-1) ? 4 : 1; views(j).draw = true; return 0; });   // OPAQUE is RGB_565
     change("setFixedSize", "(II)V", [](Jni& j, One& one, const Args& a) { one.fixedW = int32_t(a[0]), one.fixedH = int32_t(a[1]); views(j).draw = true; return 0; });
     change("setSizeFromLayout", "()V", [](Jni& j, One& one, const Args&) { one.fixedW = one.fixedH = 0; views(j).draw = true; return 0; });
-    change("getSurfaceFrame", "()Landroid/graphics/Rect;", [](Jni& j, One& one, const Args&) {
-        const jobject rect = j.newObject("android/graphics/Rect");
-        setNumber(j, rect, "left", 0), setNumber(j, rect, "top", 0), setNumber(j, rect, "right", one.w), setNumber(j, rect, "bottom", one.h);
-        return rect;
+    j.method(kHolder, "getSurfaceFrame", "()Landroid/graphics/Rect;", [](Jni& j, Ctx& x, jobject self, const auto&) {
+        int32_t w = 0, h = 0;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (const auto* one = surfaceBy(j, self)) w = one->w, h = one->h;
+        }
+        return JValue(newRect(j, x, 0, 0, w, h));
     });
+    const std::string canvas = "Landroid/graphics/Canvas;", area = "(Landroid/graphics/Rect;)";
+    method(j, kHolder, "lockCanvas", ("()" + canvas).c_str(), [](Jni& j, Ctx& x, jobject self, const auto&) { return lockCanvas(j, x, self, 0); });
+    method(j, kHolder, "unlockCanvasAndPost", ("(" + canvas + ")V").c_str(), [](Jni& j, Ctx& x, jobject self, const auto&) { return postCanvas(j, x, self); });
+    method(j, "android/view/Surface", "unlockCanvasAndPost", ("(" + canvas + ")V").c_str(), [](Jni& j, Ctx& x, jobject self, const auto&) { return postCanvas(j, x, self); });
+    for (const std::string& cls : {kHolder, std::string("android/view/Surface")})
+        method(j, cls, "lockCanvas", (area + canvas).c_str(), [](Jni& j, Ctx& x, jobject self, const auto& a) { return lockCanvas(j, x, self, jobject(a[0])); });
     j.method("android/view/Surface", "isValid", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         for (const auto& one : surfaces(j).all) if (one.surface == self) return JValue(one.there);

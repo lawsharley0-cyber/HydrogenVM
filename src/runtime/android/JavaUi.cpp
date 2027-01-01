@@ -2,9 +2,11 @@
 #include "loader/Apk.hpp"
 #include "runtime/audio/Audio.hpp"
 #include "runtime/android/Jni.hpp"
+#include "runtime/android/JavaViews.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
 #include "runtime/android/dex/JavaText.hpp"
+#include "runtime/android/dex/Drawing.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/Heap.hpp"
 #include "runtime/Rest.hpp"
@@ -12,6 +14,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <ctime>
 #include <filesystem>
 #include <mutex>
@@ -886,6 +890,30 @@ void registerJavaUi(Jni& j) {
         if (JObject* jo = j.get(o)) { jo->permanent = true; jo->fields["name"] = j.newString(st); }
         j.staticFields[std::string("android/graphics/Paint$Style.") + st] = o;
     }
+    // Halves of Android's own Bitmap and Typeface (boot/drawing) that need what the host keeps: buffers, files.
+    for (const bool out : {true, false})
+        j.method("android/graphics/Bitmap", out ? "nativeCopyPixelsToBuffer" : "nativeCopyPixelsFromBuffer", "(ILjava/nio/Buffer;)V", [out](Jni& j, Ctx& x, jobject, const auto& a) {
+            const auto picture = Dex::pictureFromJni(x.proc, uint32_t(a[0]));
+            const auto buffer = nioOf(j, jobject(a[1]));
+            if (!picture || !buffer) return JValue(0);
+            auto bytes = picture->bytes();
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            JObject* array = buffer->direct ? nullptr : j.get(buffer->array);
+            const size_t at = size_t(buffer->position) * buffer->elemSize, room = size_t(buffer->limit) * buffer->elemSize - at;
+            if (bytes.size() > room || (!buffer->direct && (!array || buffer->byteOffset + at + bytes.size() > array->data.size()))) return JValue(0);   // Bitmap.java has looked
+            uint8_t* place = buffer->direct ? static_cast<uint8_t*>(x.mem.host(buffer->addr + uint32_t(at))) : array->data.data() + buffer->byteOffset + at;
+            if (out) std::memcpy(place, bytes.data(), bytes.size());
+            else picture->setBytes({place, bytes.size()});
+            return JValue(0);
+        });
+    const auto fontAt = [](Ctx& x, const std::string& host) {
+        std::ifstream in(host, std::ios::binary);
+        return Dex::typefaceFromJni(x.proc, {std::istreambuf_iterator<char>(in), {}});
+    };
+    j.method("android/graphics/Typeface", "nativeCreateFromAsset", "(Landroid/content/res/AssetManager;Ljava/lang/String;)I", [fontAt](Jni& j, Ctx& x, jobject, const auto& a) {
+        return JValue(fontAt(x, x.proc.fenced(x.proc.config().bundlePath + "/assets/" + j.string(jobject(a[1])))));
+    });
+    j.method("android/graphics/Typeface", "nativeCreateFromFile", "(Ljava/lang/String;)I", [fontAt](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(fontAt(x, x.proc.hostPath(j.string(jobject(a[0]))))); });
     j.superclasses["android/graphics/BitmapFactory"] = "java/lang/Object";
     j.superclasses["android/graphics/BitmapFactory$Options"] = "java/lang/Object";
     j.method("android/graphics/BitmapFactory$Options", "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1216,10 +1244,6 @@ void registerJavaUi(Jni& j) {
     j.method("android/view/ViewGroup", "setMotionEventSplittingEnabled", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/view/SurfaceHolder"] = "java/lang/Object";
     j.method("android/view/SurfaceHolder", "setType", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("android/view/SurfaceHolder", "lockCanvas", "()Landroid/graphics/Canvas;", [](Jni& j, Ctx&, jobject, const auto&) {
-        return JValue(j.newObject("android/graphics/Canvas"));
-    });
-    j.method("android/view/SurfaceHolder", "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setTextColor", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/content/res/ColorStateList"] = "java/lang/Object";
     j.method("android/content/res/ColorStateList", "getDefaultColor", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0xff000000u); });
@@ -1315,14 +1339,8 @@ void registerJavaUi(Jni& j) {
         return JValue(singleton(j, "android/view/ViewTreeObserver"));
     });
     j.method(kView, "getWindowToken", "()Landroid/os/IBinder;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kView, "getWindowVisibleDisplayFrame", "(Landroid/graphics/Rect;)V", [surf](Jni& j, Ctx&, jobject, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* r = j.get(jobject(a[0]))) {
-            r->fields["left"] = 0;
-            r->fields["top"] = 0;
-            r->fields["right"] = uint32_t(surf.width);
-            r->fields["bottom"] = uint32_t(surf.height);
-        }
+    j.method(kView, "getWindowVisibleDisplayFrame", "(Landroid/graphics/Rect;)V", [surf](Jni& j, Ctx& x, jobject, const auto& a) {
+        for (const auto& [side, value] : {std::pair{"left", 0}, {"top", 0}, {"right", surf.width}, {"bottom", surf.height}}) Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Rect", side, value);
         return JValue(0);
     });
     j.method(kView, "setFocusable", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1445,12 +1463,8 @@ void registerJavaUi(Jni& j) {
         if (JObject* o = j.get(self)) { o->fields["x"] = uint32_t(a[0]); o->fields["y"] = uint32_t(a[1]); }
         return JValue(0);
     });
-    j.method("android/view/Display", "getSize", "(Landroid/graphics/Point;)V", [surf](Jni& j, Ctx&, jobject, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* pt = j.get(jobject(a[0]))) {
-            pt->fields["x"] = uint32_t(surf.width);
-            pt->fields["y"] = uint32_t(surf.height);
-        }
+    j.method("android/view/Display", "getSize", "(Landroid/graphics/Point;)V", [surf](Jni& j, Ctx& x, jobject, const auto& a) {
+        Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Point", "x", surf.width), Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Point", "y", surf.height);
         return JValue(0);
     });
     j.method("android/graphics/Rect", "<init>", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
