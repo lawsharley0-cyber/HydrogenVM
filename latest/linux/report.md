@@ -1,29 +1,29 @@
-# HydrogenVM report — 7f9e7f9
+# HydrogenVM report — 9c196da
 
-2027-01-01T10:16:16+00:00 · AMD EPYC 9V74 80-Core Processor (x86_64, Linux 7.0.0-1020-azure)
+2027-01-01T10:47:50+00:00 · AMD EPYC 9V74 80-Core Processor (x86_64, Linux 7.0.0-1020-azure)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 489.2s |
-| tools | 1 | 0 | 0 | 6.3s |
-| cpu | 15 | 0 | 0 | 0.7s |
-| ios | 6 | 0 | 0 | 2.1s |
-| bench | 5 | 0 | 0 | 18.7s |
+| build | 1 | 0 | 0 | 462.0s |
+| tools | 1 | 0 | 0 | 6.1s |
+| cpu | 15 | 0 | 0 | 0.6s |
+| ios | 6 | 0 | 0 | 2.2s |
+| bench | 5 | 0 | 0 | 18.6s |
 
 ## Speed
 
-CoreMark **2258.0** iterations/s (754.9 guest MIPS)
+CoreMark **2268.8** iterations/s (760.7 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **156.8%** | 941 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **117.6%** | 941 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **94.1%** | 753 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **49.6%** | 645 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **157.6%** | 945 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **118.2%** | 945 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **94.5%** | 756 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **49.9%** | 648 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 564 MIPS, ctests_arm 632 MIPS, ftests_vfp_thumb_softfp 582 MIPS, ftests_neon_thumb 474 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 566 MIPS, ctests_arm 602 MIPS, ftests_vfp_thumb_softfp 544 MIPS, ftests_neon_thumb 475 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
@@ -31,14 +31,14 @@ Raw interpreter speed (CPU test programs): ctests_thumb 564 MIPS, ctests_arm 632
 | CTestLegacy | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | BinPlist | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | ObjCTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
-| FoundationTest | 0.67s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.04s | 61 | 0.32 ms | 5.79 ms | 0 |
+| FoundationTest | 0.66s | 0 | 0.00 ms | 0.00 ms | 0 |
+| UIKitTest | 1.04s | 61 | 0.32 ms | 5.66 ms | 0 |
 
 ## Problems (47)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 49.6% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 49.9% of iPhone 5 single-core speed (goal: 100%)
 
 ### Warnings (46)
 
@@ -62,13 +62,13 @@ Raw interpreter speed (CPU test programs): ctests_thumb 564 MIPS, ctests_arm 632
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:80:20: warning: unused variable 'kCurrentProgram' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:81:20: warning: unused variable 'kFramebuffer' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/gl/Gles1Emu.cpp:81:43: warning: unused variable 'kRenderbuffer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:41:44: warning: unused variable 'kPackAlignment' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:49:20: warning: unused variable 'kVertexArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:49:50: warning: unused variable 'kNormalArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:49:80: warning: unused variable 'kColorArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:50:20: warning: unused variable 'kTexCoordArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:50:52: warning: unused variable 'kPointSizeArrayPointer' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/gl/HostGL.cpp:617:16: warning: unused function 'hgGetIntFwd' [-Wunused-function]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:42:44: warning: unused variable 'kPackAlignment' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:50:20: warning: unused variable 'kVertexArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:50:50: warning: unused variable 'kNormalArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:50:80: warning: unused variable 'kColorArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:51:20: warning: unused variable 'kTexCoordArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:51:52: warning: unused variable 'kPointSizeArrayPointer' [-Wunused-const-variable]
+- **build / compiler**: src/runtime/gl/HostGL.cpp:618:16: warning: unused function 'hgGetIntFwd' [-Wunused-function]
 - **build / compiler**: src/runtime/graphics/Text.cpp:69:133: warning: '&&' within '||' [-Wlogical-op-parentheses]
 - **build / compiler**: src/runtime/libc/LibStdcxx.cpp:38:40: warning: unused variable 'kBinary' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/libc/LibStdcxxStreams.cpp:102:35: warning: unused variable 'kIosSize' [-Wunused-const-variable]
