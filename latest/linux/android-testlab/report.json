@@ -218,6 +218,55 @@
       "log": "ok int add wraps at 2^31\nok int MIN_VALUE divided by -1 wraps\nok long MIN_VALUE divided by -1 wraps across a register pair\nok integer divide by zero raises ArithmeticException\nok float one divided by negative zero is negative infinity\nok double negative zero survives multiplication by three\nok cmpg treats NaN as greater\nok double to long saturates positive infinity and truncates negative fractions\nok nested catch-all cleanup runs once then rethrows to the typed handler\nok throwing null raises NullPointerException\nok packed switch matches and falls through\nok sparse switch matches a negative key and falls through\nok instruction limit bounds a nonterminating method\nok UTF-16 string constants preserve NUL and surrogate pairs and share identity\nok fill-array-data loads signed byte elements\nok new-array defaults all elements to zero\nok out-of-range index raises ArrayIndexOutOfBoundsException\nok null array raises NullPointerException\nok check-cast rejects String as int array\nok every array is an Object and null is not an instance\nok arena rejects a huge Java array with OutOfMemoryError\nok two interpreter frames serialize through a recursively entered monitor\ndone: 0 failure(s)\n"
     },
     {
+      "mode": "java (heap of Java objects, host)",
+      "group": "java",
+      "exitCode": 0,
+      "finished": true,
+      "cases": [
+        {
+          "name": "a million objects fit in 128 MB",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "100 MB of bytes fit in 128 MB",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "the limit still holds",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a full heap still has room for the error that says so",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "objects, strings and fields are right when four threads use them",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "no swap of a field is lost",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a lock lets one thread in",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "an array that moves to the game's memory loses nothing that is written meanwhile",
+          "passed": true,
+          "detail": ""
+        }
+      ],
+      "log": "ok a million objects fit in 128 MB\nok 100 MB of bytes fit in 128 MB\nok the limit still holds\nok a full heap still has room for the error that says so\nok objects, strings and fields are right when four threads use them\nok no swap of a field is lost\nok a lock lets one thread in\nok an array that moves to the game's memory loses nothing that is written meanwhile\ndone: heap of Java objects\n"
+    },
+    {
       "mode": "java (Dalvik class linkage and threads, host)",
       "group": "java",
       "exitCode": 0,
@@ -509,16 +558,6 @@
       "finished": true,
       "cases": [
         {
-          "name": "Map keySet/entrySet/Iterator/Map$Entry match Java SE semantics",
-          "passed": true,
-          "detail": ""
-        },
-        {
-          "name": "ArrayDeque, Arrays.equals([B[B), and Collections.singleton match Java SE",
-          "passed": true,
-          "detail": ""
-        },
-        {
           "name": "String.format and Throwable.toString/printStackTrace match Java SE",
           "passed": true,
           "detail": ""
@@ -534,27 +573,12 @@
           "detail": ""
         },
         {
-          "name": "TreeMap is sorted by its keys, with a first and a last one",
-          "passed": true,
-          "detail": ""
-        },
-        {
-          "name": "PriorityQueue gives the least first, and null when it is empty",
-          "passed": true,
-          "detail": ""
-        },
-        {
-          "name": "Arrays.sort knows negative fractions",
-          "passed": true,
-          "detail": ""
-        },
-        {
           "name": "String.lastIndexOf finds a text",
           "passed": true,
           "detail": ""
         }
       ],
-      "log": "ok Map keySet/entrySet/Iterator/Map$Entry match Java SE semantics\nok ArrayDeque, Arrays.equals([B[B), and Collections.singleton match Java SE\nok String.format and Throwable.toString/printStackTrace match Java SE\nok SecureRandom delegates to java.util.Random LCG\nok Machine classMirror, classInfo, isAssignable, and instantiate work on DEX classes\nok TreeMap is sorted by its keys, with a first and a last one\nok PriorityQueue gives the least first, and null when it is empty\nok Arrays.sort knows negative fractions\nok String.lastIndexOf finds a text\ndone: DexStdlib (0 failures)\n"
+      "log": "ok String.format and Throwable.toString/printStackTrace match Java SE\nok SecureRandom delegates to java.util.Random LCG\nok Machine classMirror, classInfo, isAssignable, and instantiate work on DEX classes\nok String.lastIndexOf finds a text\ndone: DexStdlib (0 failures)\n"
     },
     {
       "mode": "desktop",
@@ -1013,7 +1037,7 @@
           "detail": ""
         }
       ],
-      "log": "ok pool tasks, posted and delayed runnables run later and in order\ndone: DEX tasks\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n",
+      "log": "ok pool tasks, posted and delayed runnables run later and in order\ndone: DEX tasks\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  1 other thread: 1 idle\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -1140,9 +1164,289 @@
           "name": "Android's own java.util.concurrent, check 24",
           "passed": true,
           "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 25",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 26",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 27",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 28",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 29",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 30",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 31",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 32",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 33",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 34",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 35",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 36",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 37",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 38",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 39",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 40",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 41",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 42",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 43",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 44",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 45",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 46",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 47",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 48",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 49",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 50",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 51",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 52",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 53",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 54",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 55",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 56",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 57",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 58",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 59",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 60",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 61",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 62",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 63",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 64",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 65",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 66",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 67",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 68",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 69",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 70",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 71",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 72",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 73",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 74",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 75",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 76",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 77",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 78",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 79",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 80",
+          "passed": true,
+          "detail": ""
         }
       ],
-      "log": "ok Android's own java.util.concurrent, check 01\nok Android's own java.util.concurrent, check 02\nok Android's own java.util.concurrent, check 03\nok Android's own java.util.concurrent, check 04\nok Android's own java.util.concurrent, check 05\nok Android's own java.util.concurrent, check 06\nok Android's own java.util.concurrent, check 07\nok Android's own java.util.concurrent, check 08\nok Android's own java.util.concurrent, check 09\nok Android's own java.util.concurrent, check 10\nok Android's own java.util.concurrent, check 11\nok Android's own java.util.concurrent, check 12\nok Android's own java.util.concurrent, check 13\nok Android's own java.util.concurrent, check 14\nok Android's own java.util.concurrent, check 15\nok Android's own java.util.concurrent, check 16\nok Android's own java.util.concurrent, check 17\nok Android's own java.util.concurrent, check 18\nok Android's own java.util.concurrent, check 19\nok Android's own java.util.concurrent, check 20\nok Android's own java.util.concurrent, check 21\nok Android's own java.util.concurrent, check 22\nok Android's own java.util.concurrent, check 23\nok Android's own java.util.concurrent, check 24\ndone: Android's own classes\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
+      "log": "ok Android's own java.util.concurrent, check 01\nok Android's own java.util.concurrent, check 02\nok Android's own java.util.concurrent, check 03\nok Android's own java.util.concurrent, check 04\nok Android's own java.util.concurrent, check 05\nok Android's own java.util.concurrent, check 06\nok Android's own java.util.concurrent, check 07\nok Android's own java.util.concurrent, check 08\nok Android's own java.util.concurrent, check 09\nok Android's own java.util.concurrent, check 10\nok Android's own java.util.concurrent, check 11\nok Android's own java.util.concurrent, check 12\nok Android's own java.util.concurrent, check 13\nok Android's own java.util.concurrent, check 14\nok Android's own java.util.concurrent, check 15\nok Android's own java.util.concurrent, check 16\nok Android's own java.util.concurrent, check 17\nok Android's own java.util.concurrent, check 18\nok Android's own java.util.concurrent, check 19\nok Android's own java.util.concurrent, check 20\nok Android's own java.util.concurrent, check 21\nok Android's own java.util.concurrent, check 22\nok Android's own java.util.concurrent, check 23\nok Android's own java.util.concurrent, check 24\nok Android's own java.util.concurrent, check 25\nok Android's own java.util.concurrent, check 26\nok Android's own java.util.concurrent, check 27\nok Android's own java.util.concurrent, check 28\nok Android's own java.util.concurrent, check 29\nok Android's own java.util.concurrent, check 30\nok Android's own java.util.concurrent, check 31\nok Android's own java.util.concurrent, check 32\nok Android's own java.util.concurrent, check 33\nok Android's own java.util.concurrent, check 34\nok Android's own java.util.concurrent, check 35\nok Android's own java.util.concurrent, check 36\nok Android's own java.util.concurrent, check 37\nok Android's own java.util.concurrent, check 38\nok Android's own java.util.concurrent, check 39\nok Android's own java.util.concurrent, check 40\nok Android's own java.util.concurrent, check 41\nok Android's own java.util.concurrent, check 42\nok Android's own java.util.concurrent, check 43\nok Android's own java.util.concurrent, check 44\nok Android's own java.util.concurrent, check 45\nok Android's own java.util.concurrent, check 46\nok Android's own java.util.concurrent, check 47\nok Android's own java.util.concurrent, check 48\nok Android's own java.util.concurrent, check 49\nok Android's own java.util.concurrent, check 50\nok Android's own java.util.concurrent, check 51\nok Android's own java.util.concurrent, check 52\nok Android's own java.util.concurrent, check 53\nok Android's own java.util.concurrent, check 54\nok Android's own java.util.concurrent, check 55\nok Android's own java.util.concurrent, check 56\nok Android's own java.util.concurrent, check 57\nok Android's own java.util.concurrent, check 58\nok Android's own java.util.concurrent, check 59\nok Android's own java.util.concurrent, check 60\nok Android's own java.util.concurrent, check 61\nok Android's own java.util.concurrent, check 62\nok Android's own java.util.concurrent, check 63\nok Android's own java.util.concurrent, check 64\nok Android's own java.util.concurrent, check 65\nok Android's own java.util.concurrent, check 66\nok Android's own java.util.concurrent, check 67\nok Android's own java.util.concurrent, check 68\nok Android's own java.util.concurrent, check 69\nok Android's own java.util.concurrent, check 70\nok Android's own java.util.concurrent, check 71\nok Android's own java.util.concurrent, check 72\nok Android's own java.util.concurrent, check 73\nok Android's own java.util.concurrent, check 74\nok Android's own java.util.concurrent, check 75\nok Android's own java.util.concurrent, check 76\nok Android's own java.util.concurrent, check 77\nok Android's own java.util.concurrent, check 78\nok Android's own java.util.concurrent, check 79\nok Android's own java.util.concurrent, check 80\ndone: Android's own classes\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -1631,7 +1935,7 @@
           "detail": ""
         }
       ],
-      "log": "HydrogenVM Android Test Lab\nok sigaction(SIGUSR1=10) installs\nok raise(10) runs the SIGUSR1 handler\nok blocked signal is held\nok sigpending reports it\nok unblocking delivers it\nok pthread_kill reaches another thread\nok recursive mutex (type 1) relocks\nok errorcheck mutex (type 2) reports EDEADLK\nok futex wait times out with ETIMEDOUT\nok futex wake with no waiters returns 0\nok sched_setaffinity succeeds\nok /proc/self/maps exists\nok /proc/self/maps lists mappings\nok /proc/cpuinfo reports neon\nok auxv AT_HWCAP has NEON (bit 12)\nok generated code runs\nok cacheflush returns 0\nok rewritten code runs the new version\nok FindClass of an unknown plugin class\nok GetStaticMethodID on the plugin\nok plugin call returns an object, no exception\nok ToReflectedMethod/FromReflectedMethod round-trip\nok direct buffer keeps its address\nok direct buffer keeps its capacity\nok sincosf(0) writes sin=0, cos=1\nok sincos(0) writes sin=0, cos=1\nok __strlen_chk returns string length\nok __strchr_chk finds first match\nok __strrchr_chk finds last match\nok __FD_SET_chk / __FD_ISSET_chk tracks fd bit\nok __open_2 + __read_chk reads file bytes\nok strtoimax parses signed 64-bit decimal\nok strtoumax parses unsigned 64-bit hex\nok scandir + alphasort lists directory entries in order\nok getentropy(32) fills buffer and >256 sets EIO\nok SL_IID_RECORD OpenSL ES symbol resolves\nok feholdexcept/fesetenv use 4-byte Bionic fenv_t and accept FE_DFL_ENV (-1)\nok Linux ARMv7 kuser helpers (version, dmb, cmpxchg)\nok socket Linux SOL_SOCKET, SO_REUSEADDR, SOCK_CLOEXEC\nok IPv4 loopback TCP and accept4 descriptor flags\nok MSG_PEEK preserves a byte and MSG_DONTWAIT returns Linux EAGAIN\nok offline IPv4 connect and sendto return ENETUNREACH\nok IPv6 loopback uses the 28-byte Linux sockaddr_in6\nok bionic numeric getaddrinfo places ai_addr after ai_canonname\nok AI_NUMERICHOST failure returns bionic EAI_NONAME (8)\nok bionic AI_NUMERICSERV value 8 rejects a named service\nok eventfd semaphore returns one per read and EAGAIN at zero\nok eventfd write updates poll readability\nok pipe2 descriptors inherit both requested flags\nok epoll ARM EABI payload and EPOLLONESHOT disable/rearm\nok timerfd one-shot awakens poll and reports one expiration\nok open Android scratch file for positional I/O\nok pread/pwrite and aligned 64-bit offsets preserve the descriptor position\nok MAP_PRIVATE writes are isolated and mmap offset selects a file page\nok ARM mmap2 takes a 4096-byte page index\nok sendfile updates its offset pointer while leaving input position unchanged\nok test WAV file created\nok MediaPlayer loads 100ms WAV, plays, and seeks\nok SoundPool loads, plays, stops, and unloads WAV\nok AAudio builder/stream opens, starts, writes 256 frames, and closes\nok __aeabi_uidivmod: 100 / 7 = 14 remainder 2\nok __aeabi_idivmod: -100 / 7 = -14 remainder -2\nok __aeabi_uldivmod: 10000000000 / 3 = 3333333333 remainder 1\nok __aeabi_ldivmod: -10000000000 / 7 = -1428571428 remainder -4\nok bionic __fpclassifyf: zero 0x10, normal 0x04, subnormal 0x08, infinite 0x01, NaN 0x02\nok bionic __fpclassifyd: zero 0x10, normal 0x04\nok dlopen of a system library returns a bionic soinfo\nok soinfo names its library and its hash table finds strlen\nok a symbol found through soinfo is callable and matches dlsym on the same handle\ndone: 0 failure(s)\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/44CA88A9-3EAC-502B1B24\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 81 imports, 0 initializers\n[hvm:warn] Missing: JNI com/hvmtest/SomePlugin.instance()Lcom/hvmtest/SomePlugin;\n[hvm] Android Test Lab: 0 failure(s)\n[hvm] exited 0 with 1 stub hits (1 distinct missing APIs); see \"missingApis\" in the report\n"
+      "log": "HydrogenVM Android Test Lab\nok sigaction(SIGUSR1=10) installs\nok raise(10) runs the SIGUSR1 handler\nok blocked signal is held\nok sigpending reports it\nok unblocking delivers it\nok pthread_kill reaches another thread\nok recursive mutex (type 1) relocks\nok errorcheck mutex (type 2) reports EDEADLK\nok futex wait times out with ETIMEDOUT\nok futex wake with no waiters returns 0\nok sched_setaffinity succeeds\nok /proc/self/maps exists\nok /proc/self/maps lists mappings\nok /proc/cpuinfo reports neon\nok auxv AT_HWCAP has NEON (bit 12)\nok generated code runs\nok cacheflush returns 0\nok rewritten code runs the new version\nok FindClass of an unknown plugin class\nok GetStaticMethodID on the plugin\nok plugin call returns an object, no exception\nok ToReflectedMethod/FromReflectedMethod round-trip\nok direct buffer keeps its address\nok direct buffer keeps its capacity\nok sincosf(0) writes sin=0, cos=1\nok sincos(0) writes sin=0, cos=1\nok __strlen_chk returns string length\nok __strchr_chk finds first match\nok __strrchr_chk finds last match\nok __FD_SET_chk / __FD_ISSET_chk tracks fd bit\nok __open_2 + __read_chk reads file bytes\nok strtoimax parses signed 64-bit decimal\nok strtoumax parses unsigned 64-bit hex\nok scandir + alphasort lists directory entries in order\nok getentropy(32) fills buffer and >256 sets EIO\nok SL_IID_RECORD OpenSL ES symbol resolves\nok feholdexcept/fesetenv use 4-byte Bionic fenv_t and accept FE_DFL_ENV (-1)\nok Linux ARMv7 kuser helpers (version, dmb, cmpxchg)\nok socket Linux SOL_SOCKET, SO_REUSEADDR, SOCK_CLOEXEC\nok IPv4 loopback TCP and accept4 descriptor flags\nok MSG_PEEK preserves a byte and MSG_DONTWAIT returns Linux EAGAIN\nok offline IPv4 connect and sendto return ENETUNREACH\nok IPv6 loopback uses the 28-byte Linux sockaddr_in6\nok bionic numeric getaddrinfo places ai_addr after ai_canonname\nok AI_NUMERICHOST failure returns bionic EAI_NONAME (8)\nok bionic AI_NUMERICSERV value 8 rejects a named service\nok eventfd semaphore returns one per read and EAGAIN at zero\nok eventfd write updates poll readability\nok pipe2 descriptors inherit both requested flags\nok epoll ARM EABI payload and EPOLLONESHOT disable/rearm\nok timerfd one-shot awakens poll and reports one expiration\nok open Android scratch file for positional I/O\nok pread/pwrite and aligned 64-bit offsets preserve the descriptor position\nok MAP_PRIVATE writes are isolated and mmap offset selects a file page\nok ARM mmap2 takes a 4096-byte page index\nok sendfile updates its offset pointer while leaving input position unchanged\nok test WAV file created\nok MediaPlayer loads 100ms WAV, plays, and seeks\nok SoundPool loads, plays, stops, and unloads WAV\nok AAudio builder/stream opens, starts, writes 256 frames, and closes\nok __aeabi_uidivmod: 100 / 7 = 14 remainder 2\nok __aeabi_idivmod: -100 / 7 = -14 remainder -2\nok __aeabi_uldivmod: 10000000000 / 3 = 3333333333 remainder 1\nok __aeabi_ldivmod: -10000000000 / 7 = -1428571428 remainder -4\nok bionic __fpclassifyf: zero 0x10, normal 0x04, subnormal 0x08, infinite 0x01, NaN 0x02\nok bionic __fpclassifyd: zero 0x10, normal 0x04\nok dlopen of a system library returns a bionic soinfo\nok soinfo names its library and its hash table finds strlen\nok a symbol found through soinfo is callable and matches dlsym on the same handle\ndone: 0 failure(s)\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/812E5882-42DC-AC512F85\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 81 imports, 0 initializers\n[hvm:warn] Missing: JNI com/hvmtest/SomePlugin.instance()Lcom/hvmtest/SomePlugin;\n[hvm] Android Test Lab: 0 failure(s)\n[hvm] exited 0 with 1 stub hits (1 distinct missing APIs); see \"missingApis\" in the report\n"
     },
     {
       "mode": "phone (DEX JNI round-trip)",
@@ -1709,7 +2013,7 @@
           "detail": ""
         }
       ],
-      "log": "ok FindClass and RegisterNatives accept a DEX-defined class\nok native to DEX to exported and registered natives plus host class fallback\nok interpreter exception is visible to JNI\nok ExceptionClear clears the pending JNI exception\nok DEX-created int array shares writes with JNI\nok JNI-created int array shares writes with DEX\nok separate NewStringUTF allocations keep distinct DEX identities\nok object-array element identity survives mutations from both runtimes\nok throwing DEX constructor returns NULL with a pending JNI exception\nok Java Thread.start runs through Process guest workers\nok DEX collections sort, copy, and dispatch ArrayList through List\nok Map supports a null key, returns the previous value, and removes it\nok Collections reverse and swap update the ArrayList order\nok Set accepts null, rejects duplicate insertion, and removes membership\ndone: JNI round-trip\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/B2B22869-3EB1-59AE5685\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android Test Lab: 0 failure(s)\n",
+      "log": "ok FindClass and RegisterNatives accept a DEX-defined class\nok native to DEX to exported and registered natives plus host class fallback\nok interpreter exception is visible to JNI\nok ExceptionClear clears the pending JNI exception\nok DEX-created int array shares writes with JNI\nok JNI-created int array shares writes with DEX\nok separate NewStringUTF allocations keep distinct DEX identities\nok object-array element identity survives mutations from both runtimes\nok throwing DEX constructor returns NULL with a pending JNI exception\nok Java Thread.start runs through Process guest workers\nok DEX collections sort, copy, and dispatch ArrayList through List\nok Map supports a null key, returns the previous value, and removes it\nok Collections reverse and swap update the ArrayList order\nok Set accepts null, rejects duplicate insertion, and removes membership\ndone: JNI round-trip\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/064BD244-42E1-B679A234\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android Test Lab: 0 failure(s)\n",
       "group": "java"
     },
     {
@@ -1723,7 +2027,7 @@
           "detail": ""
         }
       ],
-      "log": "ok DEX activity constructs and runs the ordered lifecycle\ndone: DEX activity\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/FF2DF9CC-3EB7-60872972\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: not watched long enough to tell if it is running, near 0x00000000\n  main's time in the last 1.0 s: 100% 0x00000000\n[hvm] still running after 1 s (stopped by --run-for)\n",
+      "log": "ok DEX activity constructs and runs the ordered lifecycle\ndone: DEX activity\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/46585E55-42E7-BDFBC50E\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 1.0 s: 100% 0x00000000\n[hvm] still running after 1 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -1737,7 +2041,7 @@
           "detail": ""
         }
       ],
-      "log": "ok pool tasks, posted and delayed runnables run later and in order\ndone: DEX tasks\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/283D7109-3EBC-A1768579\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n",
+      "log": "ok pool tasks, posted and delayed runnables run later and in order\ndone: DEX tasks\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/497C4BE6-42EC-FF592333\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  1 other thread: 1 idle\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -1864,9 +2168,289 @@
           "name": "Android's own java.util.concurrent, check 24",
           "passed": true,
           "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 25",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 26",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 27",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 28",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 29",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 30",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 31",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 32",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 33",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 34",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 35",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 36",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 37",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 38",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 39",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 40",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 41",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 42",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 43",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 44",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 45",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 46",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 47",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 48",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 49",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 50",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 51",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 52",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 53",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 54",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 55",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 56",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 57",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 58",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 59",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 60",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 61",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 62",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 63",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 64",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 65",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 66",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 67",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 68",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 69",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 70",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 71",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 72",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 73",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 74",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 75",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 76",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 77",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 78",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 79",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "Android's own java.util.concurrent, check 80",
+          "passed": true,
+          "detail": ""
         }
       ],
-      "log": "ok Android's own java.util.concurrent, check 01\nok Android's own java.util.concurrent, check 02\nok Android's own java.util.concurrent, check 03\nok Android's own java.util.concurrent, check 04\nok Android's own java.util.concurrent, check 05\nok Android's own java.util.concurrent, check 06\nok Android's own java.util.concurrent, check 07\nok Android's own java.util.concurrent, check 08\nok Android's own java.util.concurrent, check 09\nok Android's own java.util.concurrent, check 10\nok Android's own java.util.concurrent, check 11\nok Android's own java.util.concurrent, check 12\nok Android's own java.util.concurrent, check 13\nok Android's own java.util.concurrent, check 14\nok Android's own java.util.concurrent, check 15\nok Android's own java.util.concurrent, check 16\nok Android's own java.util.concurrent, check 17\nok Android's own java.util.concurrent, check 18\nok Android's own java.util.concurrent, check 19\nok Android's own java.util.concurrent, check 20\nok Android's own java.util.concurrent, check 21\nok Android's own java.util.concurrent, check 22\nok Android's own java.util.concurrent, check 23\nok Android's own java.util.concurrent, check 24\ndone: Android's own classes\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/214DED6F-3EC2-1F592869\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
+      "log": "ok Android's own java.util.concurrent, check 01\nok Android's own java.util.concurrent, check 02\nok Android's own java.util.concurrent, check 03\nok Android's own java.util.concurrent, check 04\nok Android's own java.util.concurrent, check 05\nok Android's own java.util.concurrent, check 06\nok Android's own java.util.concurrent, check 07\nok Android's own java.util.concurrent, check 08\nok Android's own java.util.concurrent, check 09\nok Android's own java.util.concurrent, check 10\nok Android's own java.util.concurrent, check 11\nok Android's own java.util.concurrent, check 12\nok Android's own java.util.concurrent, check 13\nok Android's own java.util.concurrent, check 14\nok Android's own java.util.concurrent, check 15\nok Android's own java.util.concurrent, check 16\nok Android's own java.util.concurrent, check 17\nok Android's own java.util.concurrent, check 18\nok Android's own java.util.concurrent, check 19\nok Android's own java.util.concurrent, check 20\nok Android's own java.util.concurrent, check 21\nok Android's own java.util.concurrent, check 22\nok Android's own java.util.concurrent, check 23\nok Android's own java.util.concurrent, check 24\nok Android's own java.util.concurrent, check 25\nok Android's own java.util.concurrent, check 26\nok Android's own java.util.concurrent, check 27\nok Android's own java.util.concurrent, check 28\nok Android's own java.util.concurrent, check 29\nok Android's own java.util.concurrent, check 30\nok Android's own java.util.concurrent, check 31\nok Android's own java.util.concurrent, check 32\nok Android's own java.util.concurrent, check 33\nok Android's own java.util.concurrent, check 34\nok Android's own java.util.concurrent, check 35\nok Android's own java.util.concurrent, check 36\nok Android's own java.util.concurrent, check 37\nok Android's own java.util.concurrent, check 38\nok Android's own java.util.concurrent, check 39\nok Android's own java.util.concurrent, check 40\nok Android's own java.util.concurrent, check 41\nok Android's own java.util.concurrent, check 42\nok Android's own java.util.concurrent, check 43\nok Android's own java.util.concurrent, check 44\nok Android's own java.util.concurrent, check 45\nok Android's own java.util.concurrent, check 46\nok Android's own java.util.concurrent, check 47\nok Android's own java.util.concurrent, check 48\nok Android's own java.util.concurrent, check 49\nok Android's own java.util.concurrent, check 50\nok Android's own java.util.concurrent, check 51\nok Android's own java.util.concurrent, check 52\nok Android's own java.util.concurrent, check 53\nok Android's own java.util.concurrent, check 54\nok Android's own java.util.concurrent, check 55\nok Android's own java.util.concurrent, check 56\nok Android's own java.util.concurrent, check 57\nok Android's own java.util.concurrent, check 58\nok Android's own java.util.concurrent, check 59\nok Android's own java.util.concurrent, check 60\nok Android's own java.util.concurrent, check 61\nok Android's own java.util.concurrent, check 62\nok Android's own java.util.concurrent, check 63\nok Android's own java.util.concurrent, check 64\nok Android's own java.util.concurrent, check 65\nok Android's own java.util.concurrent, check 66\nok Android's own java.util.concurrent, check 67\nok Android's own java.util.concurrent, check 68\nok Android's own java.util.concurrent, check 69\nok Android's own java.util.concurrent, check 70\nok Android's own java.util.concurrent, check 71\nok Android's own java.util.concurrent, check 72\nok Android's own java.util.concurrent, check 73\nok Android's own java.util.concurrent, check 74\nok Android's own java.util.concurrent, check 75\nok Android's own java.util.concurrent, check 76\nok Android's own java.util.concurrent, check 77\nok Android's own java.util.concurrent, check 78\nok Android's own java.util.concurrent, check 79\nok Android's own java.util.concurrent, check 80\ndone: Android's own classes\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/49979227-42F2-7DE89916\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -1890,7 +2474,7 @@
           "detail": ""
         }
       ],
-      "log": "ok XashActivity creates a window and reads its depth and red bits\nok XashActivity receives the data and library directories\nok XashActivity combines base texture and light map\ndone: XashActivity driver\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/822B1915-3ECF-4E596D51\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libxash.so at 0x04000000: 17 imports, 0 initializers\n[hvm] Android: libxash.so (Xash3D), surface 1136x640\n[hvm:warn] Xash3D: no valve/liblist.gam or valve/gameinfo.txt found. Add Half-Life data in Files & Saves under Documents/xash/valve.\n[hvm] GPU: OpenGL ES 1.1 runs on an ES 2 context (fixed function in shaders)\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm] Android: the game asked to exit\n"
+      "log": "ok XashActivity creates a window and reads its depth and red bits\nok XashActivity receives the data and library directories\nok XashActivity combines base texture and light map\ndone: XashActivity driver\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/1DD9865F-4307-B0761A13\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libxash.so at 0x04000000: 17 imports, 0 initializers\n[hvm] Android: libxash.so (Xash3D), surface 1136x640\n[hvm:warn] Xash3D: no valve/liblist.gam or valve/gameinfo.txt found. Add Half-Life data in Files & Saves under Documents/xash/valve.\n[hvm] GPU: OpenGL ES 1.1 runs on an ES 2 context (fixed function in shaders)\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm] Android: the game asked to exit\n"
     },
     {
       "mode": "phone (Unity 4 driver)",
@@ -1908,7 +2492,7 @@
           "detail": ""
         }
       ],
-      "log": "ok Unity Class array proxy forwards Runnable with the full callback handle\nok Unity 4 nativeRecreateGfxState(Surface) receives a window before the first nativeRender\ndone: Unity 4 driver\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/36A87D11-3EDD-631D116A\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libunity.so at 0x04000000: 2 imports, 0 initializers\n[hvm] Android: libunity.so (Unity), surface 1136x640\n[hvm] Android: libunity.so JNI_OnLoad returned 0x10006\n[hvm:warn] Android: libmain has no NativeLoader.load\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFile\n[hvm:warn] Android: Unity has no UnityPlayer.initJni\n[hvm:warn] Android: Unity has no UnityPlayer.nativeInitWWW\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Android: Unity has no UnityPlayer.nativePause\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 2 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n"
+      "log": "ok Unity Class array proxy forwards Runnable with the full callback handle\nok Unity 4 nativeRecreateGfxState(Surface) receives a window before the first nativeRender\ndone: Unity 4 driver\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/4A16EDE3-4315-C6022473\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libunity.so at 0x04000000: 2 imports, 0 initializers\n[hvm] Android: libunity.so (Unity), surface 1136x640\n[hvm] Android: libunity.so JNI_OnLoad returned 0x10006\n[hvm:warn] Android: libmain has no NativeLoader.load\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFile\n[hvm:warn] Android: Unity has no UnityPlayer.initJni\n[hvm:warn] Android: Unity has no UnityPlayer.nativeInitWWW\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Android: Unity has no UnityPlayer.nativePause\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 2 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n"
     },
     {
       "mode": "phone (NativeActivity)",
@@ -1966,7 +2550,7 @@
           "detail": ""
         }
       ],
-      "log": "ok NativeActivity exposes Android activity class\nok NativeActivity retains native JNI dispatch with bundled DEX\nok NativeActivity creates lifecycle pipe\nok NativeActivity lifecycle pipe\nok NativeActivity closed descriptor is forgotten\nok NativeActivity callbacks\nok NativeActivity window creates both shader stages\nok NativeActivity EGL draw\nok EGL offers no ES 3 config and refuses an ES 3 context with EGL_BAD_MATCH\nok NativeActivity touch input\ndone: native_activity\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/B86ED479-3EE2-1D9B6C84\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmnativeactivity.so at 0x04000000: 32 imports, 0 initializers\n[hvm] Android: libhvmnativeactivity.so (NativeActivity), surface 1136x640\n[hvm] EGL: created ES 2 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n"
+      "log": "ok NativeActivity exposes Android activity class\nok NativeActivity retains native JNI dispatch with bundled DEX\nok NativeActivity creates lifecycle pipe\nok NativeActivity lifecycle pipe\nok NativeActivity closed descriptor is forgotten\nok NativeActivity callbacks\nok NativeActivity window creates both shader stages\nok NativeActivity EGL draw\nok EGL offers no ES 3 config and refuses an ES 3 context with EGL_BAD_MATCH\nok NativeActivity touch input\ndone: native_activity\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/4FC0D385-431A-7E863BE1\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmnativeactivity.so at 0x04000000: 32 imports, 0 initializers\n[hvm] Android: libhvmnativeactivity.so (NativeActivity), surface 1136x640\n[hvm] EGL: created ES 2 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n"
     },
     {
       "mode": "phone (native game paused, resumed and closed)",
@@ -1989,7 +2573,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a native game is paused when the player leaves\nok a native game resumes when the player returns\nok a native game can save when the player closes it\ndone: native lifecycle\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/F85EA990-3EF0-4591F62C\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmnativelifecycle.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libhvmnativelifecycle.so (NativeActivity), surface 1136x640\n[hvm] lifecycle: background at 0.6 s\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.2 s\n[hvm] Android: the game resumed\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: not watched long enough to tell if it is running, near 0x00000000\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n"
+      "log": "ok a native game is paused when the player leaves\nok a native game resumes when the player returns\nok a native game can save when the player closes it\ndone: native lifecycle\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/B5C8586C-4328-A7212B86\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmnativelifecycle.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libhvmnativelifecycle.so (NativeActivity), surface 1136x640\n[hvm] lifecycle: background at 0.6 s\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.2 s\n[hvm] Android: the game resumed\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: not watched long enough to tell if it is running, near 0x00000000\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n"
     },
     {
       "mode": "phone (put away in slow motion)",
@@ -2002,7 +2586,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game in slow motion that is put away hears of it before its frame is over\ndone: slow motion\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/6D0D4D57-3EF5-C3278E27\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libunity.so at 0x04000000: 2 imports, 0 initializers\n[hvm] Android: libunity.so (Unity), surface 1136x640\n[hvm] Android: libunity.so JNI_OnLoad returned 0x10006\n[hvm:warn] Android: libmain has no NativeLoader.load\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFile\n[hvm:warn] Android: Unity has no UnityPlayer.initJni\n[hvm:warn] Android: Unity has no UnityPlayer.nativeInitWWW\n[hvm:warn] Android: Unity has no UnityPlayer.nativeRecreateGfxState\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] lifecycle: background at 0.6 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 0.8 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm] lifecycle: background at 0.8 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.0 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm] lifecycle: background at 1.0 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.2 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 0 s, near 0x00000000\n  main's time in the last 1.5 s: 100% 0x00000000\n  main backtrace (running):\n    0x040014a4\n[hvm] still running after 2 s (stopped by --run-for)\n"
+      "log": "ok a game in slow motion that is put away hears of it before its frame is over\ndone: slow motion\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/AA6CB79E-432D-2555739B\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libunity.so at 0x04000000: 2 imports, 0 initializers\n[hvm] Android: libunity.so (Unity), surface 1136x640\n[hvm] Android: libunity.so JNI_OnLoad returned 0x10006\n[hvm:warn] Android: libmain has no NativeLoader.load\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFile\n[hvm:warn] Android: Unity has no UnityPlayer.initJni\n[hvm:warn] Android: Unity has no UnityPlayer.nativeInitWWW\n[hvm:warn] Android: Unity has no UnityPlayer.nativeRecreateGfxState\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] lifecycle: background at 0.6 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 0.8 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm] lifecycle: background at 0.8 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.0 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm] lifecycle: background at 1.0 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.2 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: not watched long enough to tell if it is running, near 0x00000000\n  main's time in the last 1.5 s: 100% 0x00000000\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] still running after 2 s (stopped by --run-for)\n"
     }
   ]
 }
