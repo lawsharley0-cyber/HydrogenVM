@@ -136,15 +136,38 @@ public class Screens extends Activity {
         say(findViewById(R.id.root) == null && root.getParent() == null && next.getParent() != null);
     }
 
+    volatile int turns;
+
+    /** One thread changes a field by its updater while another looks for classes: neither waits for the other. */
+    void twoAtOnce() throws InterruptedException {
+        final java.util.concurrent.atomic.AtomicIntegerFieldUpdater<Screens> updater =
+                java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(Screens.class, "turns");
+        Thread other = new Thread() {
+            @Override public void run() {
+                for (int i = 0; i < 20000; i++) updater.incrementAndGet(Screens.this);
+            }
+        };
+        other.start();
+        int missing = 0;
+        for (int i = 0; i < 2000; i++) {
+            try {
+                Class.forName("android.nothing.Here" + i);
+            } catch (ClassNotFoundException e) { missing++; }
+        }
+        other.join();
+        say(turns == 20000 && missing == 2000);
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         try {
             values();
             themes();
             views();
+            twoAtOnce();
         } catch (Throwable e) {
             android.util.Log.e("Screens", "after check " + count, e);
         }
-        check(0, count == 37);
+        check(0, count == 38);
     }
 }

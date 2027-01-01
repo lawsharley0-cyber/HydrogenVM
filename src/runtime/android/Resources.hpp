@@ -22,6 +22,7 @@ struct ResValue {
     uint32_t data = 0;
     std::shared_ptr<const std::string> text{};   // of a String
     uint32_t id = 0;                             // the resource that it was found in, if any
+    uint16_t density = 0;                        // of the folder it is from (drawable-hdpi: 240); 0 for none
     bool isInt() const { return type >= IntDec && type <= LastInt; }
 };
 // A size in pixels ("16dp"), from the packed form.
@@ -65,7 +66,7 @@ private:
         std::vector<std::string> types, keys;
         std::map<uint32_t, std::vector<Chunk>> chunks;   // by the type's number
     };
-    struct Entry { size_t at = 0; uint16_t flags = 0; uint32_t key = 0; };
+    struct Entry { size_t at = 0; uint16_t flags = 0; uint32_t key = 0; uint16_t density = 0; };
 
     uint32_t u8(size_t at) const { return at < data_.size() ? data_[at] : 0; }
     uint32_t u16(size_t at) const { return at + 2 <= data_.size() ? uint32_t(data_[at] | data_[at + 1] << 8) : 0; }

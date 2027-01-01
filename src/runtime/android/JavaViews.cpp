@@ -34,6 +34,16 @@ std::string classOf(Jni& j, jobject self) {
 JValue call(Jni& j, Ctx& x, jobject self, const std::string& cls, const char* name, const char* sig, const std::vector<JValue>& args) {
     return j.invoke(x, j.methodId(cls, name, sig, false), self, args);
 }
+void putNumber(Jni& j, Ctx& x, jobject self, const std::string& cls, const char* name, int32_t value) {
+    if (self && !Dex::writeFieldFromJni(j, x, cls, name, self, uint32_t(value))) put(j, self, name, uint32_t(value));
+}
+jobject newRect(Jni& j, Ctx& x, int32_t left, int32_t top, int32_t right, int32_t bottom) {
+    const std::string cls = "android/graphics/Rect";
+    jobject made = 0;
+    if (!Dex::instantiateFromJni(j, x, cls, "()V", {}, made)) made = j.newObject(cls);
+    for (const auto& [name, value] : {std::pair{"left", left}, {"top", top}, {"right", right}, {"bottom", bottom}}) putNumber(j, x, made, cls, name, value);
+    return made;
+}
 bool isA(Jni& j, std::string cls, const std::string& of) {   // also a game's class over one of Android's
     for (int depth = 0; depth < 64 && !cls.empty(); ++depth) {
         if (cls == of) return true;

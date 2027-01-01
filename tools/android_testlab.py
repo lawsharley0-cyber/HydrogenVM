@@ -290,6 +290,10 @@ def main() -> int:
         shutil.copytree(screens_app, play_app)
         props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Play"
         (play_app / "Info.plist").write_bytes(plistlib.dumps(props))
+        draw_app = work / "DexDraw.app"   # and a third
+        shutil.copytree(screens_app, draw_app)
+        props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Draw"
+        (draw_app / "Info.plist").write_bytes(plistlib.dumps(props))
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
         slow_app = build_bundle(work, SLOW_SRC, "libunity.so", "SlowPauseTest.app", "Unity")
         xash_app = build_bundle(work, java / "XashActivityDriver.c", "libxash.so", "XashActivity.app", "Xash3D")
@@ -346,6 +350,11 @@ def main() -> int:
             runs.append(run_once(args.hvm, play_app, play_home, phone, args.timeout,
                                  extra_args=["--run-for", "5", "--graceful", "--input-file", str(fingers)], mode_suffix=" (views, surfaces and fingers)"))
             two.join()
+            runs[-1]["group"] = "java"
+            draw_home = work / ("draw-home-phone" if phone else "draw-home")
+            draw_home.mkdir()
+            runs.append(run_once(args.hvm, draw_app, draw_home, phone, args.timeout,
+                                 extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (pictures, shapes and letters)"))
             runs[-1]["group"] = "java"
             xash_home = work / ("xash-home-phone" if phone else "xash-home")
             xash_home.mkdir()

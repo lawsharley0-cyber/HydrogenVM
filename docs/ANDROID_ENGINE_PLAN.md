@@ -16,12 +16,13 @@ Done, and what it gave (same bench, same 40 games: 18 showed a picture, now 24, 
 | Android's own collections, JSON, `java.util.concurrent`, sparse arrays | in the boot library (`src/runtime/android/boot`) |
 | Reflection that calls a game's code, generic types, stack traces, real threads | `CoreReflect`, `JavaGenerics.cpp`, `JavaThreads.cpp` |
 | Resources, themes, layouts and the view tree (section 3) | a game's own texts in the right language, styles, layouts and views (`Resources.cpp`, `JavaResources.cpp`, `JavaViews.cpp`; lab check "a game's own screens"). |
-| Views that measure and place themselves, a surface for each `SurfaceView`, EGL for Java threads, touch and gestures | `JavaLayout.cpp`, `JavaGles.cpp`; weights, relative places, scrolling, two fingers on two views, Android's own `GestureDetector`; lab check "views, surfaces and fingers". Views don't draw yet |
+| Views that measure and place themselves, a surface for each `SurfaceView`, EGL for Java threads, touch and gestures | `JavaLayout.cpp`, `JavaGles.cpp`; weights, relative places, scrolling, two fingers on two views, Android's own `GestureDetector`; lab check "views, surfaces and fingers" |
+| Pictures: `Bitmap`, `Canvas`, `Paint`, `Path`, `Matrix`, `Region`, drawables (shapes, selectors, nine-patches, layers), Android's own letters | Android's own classes (`boot/drawing`) on HydrogenVM's native half (`dex/Drawing.cpp`); a game can draw on its surface without OpenGL (`lockCanvas`, `Window.cpp`); lab check "pictures, shapes and letters" (68 checks). Views have these classes but don't draw themselves yet |
 | The rest of OpenGL ES 3.0 | 46 functions; a game with ES 3 draws (Jigsaw, Godot 4) |
 | Android's own library tests (section 4) | 709 of 824 pass, run by hand so far; making them a check in the repo is open |
 | Half-Life's engine (Xash3D, built from its official source) | all libraries load, its console draws; a real game needs the owner's own data |
 
-Open, in this order: real `Bitmap` and `Canvas`; dates and numbers as Android writes them; `setRequestedOrientation`; the library tests as a check; garbage collection (section 2, 4).
+Open, in this order: views that draw themselves, `ANativeWindow_lock` and `AndroidBitmap_*`; dates and numbers as Android writes them; `setRequestedOrientation`; the library tests as a check; garbage collection (section 2, 4).
 
 ## 1. #644: change before it merges
 

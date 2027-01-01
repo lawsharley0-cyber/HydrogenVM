@@ -5,6 +5,7 @@
 #include "runtime/android/dex/CoreMath.hpp"
 #include "runtime/android/dex/CoreRandom.hpp"
 #include "runtime/android/dex/CoreReflect.hpp"
+#include "runtime/android/dex/Drawing.hpp"
 #include "runtime/android/dex/CoreRegex.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
 
@@ -157,7 +158,8 @@ public:
             return bytes;
         });
         path->setPlatform(bootLibrary(), [this](std::u16string_view type) {
-            return type.starts_with(u"Landroid/") && !type.starts_with(u"Landroid/support/") && knownOutsideDex(type);
+            return type.starts_with(u"Landroid/") && !type.starts_with(u"Landroid/support/") && !type.starts_with(u"Landroid/graphics/") &&
+                   type != u"Landroid/view/Gravity;" && knownOutsideDex(type);   // pictures are drawn by Android's own classes
         });
         machine = std::make_unique<Machine>(std::move(path),
             [&p](std::function<void()> work) { return guestScheduler(p)(std::move(work)); },
@@ -788,6 +790,8 @@ public:
             if (auto value = reflect.invoke(*machine, lang, owner, name, stat, args)) return value;
             if (auto value = regex.invoke(machine->heap(), lang, owner, name, signature, stat, args)) return value;
         }
+        if (native)
+            if (auto value = drawing.invoke(*machine, owner, name, signature, stat, args)) return value;
         if (native && name == u"VMSupportsCS8" && owner == u"Ljava/util/concurrent/atomic/AtomicLong;")
             return Value{ValueKind::Word, 1};   // Unsafe swaps a long in one step
         auto& j = jni(process);
@@ -798,7 +802,18 @@ public:
         for (const auto& value : args.subspan(stat ? 0 : 1)) values.push_back(toNative(j, value));
         JValue result = 0;
         if (native) {
-            if (!j.dexNative(x, cls, method, sig, self, values, result)) return std::nullopt;
+            if (!j.dexNative(x, cls, method, sig, self, values, result)) {
+                JMethod own;   // the host's half of one of Android's classes
+                if (owner.starts_with(u"Landroid/graphics/")) {
+                    std::lock_guard lock(j.mu);
+                    if (const auto it = j.impls.find(cls + "." + method + sig); it != j.impls.end()) own = it->second;
+                }
+                if (!own) {
+                    if (isAndroid(cls)) process.reportMissing("DEX " + cls + "." + method + sig);
+                    return std::nullopt;
+                }
+                result = own(j, x, self, values);
+            }
         } else {
             JMethod target;
             std::string startType = cls;
@@ -893,6 +908,7 @@ public:
     CoreRandom random;
     CoreRegex regex;
     CoreReflect reflect;
+    Drawing drawing;
     std::unique_ptr<Machine> machine;
 };
 
@@ -1024,6 +1040,17 @@ bool instantiateFromJni(Jni& j, Ctx& context, const std::string& cls, const std:
         out = jobject(bridge.toNative(j, std::get<Value>(execution)));
     }
     return true;
+}
+
+std::shared_ptr<Picture> pictureFromJni(Process& process, Jni& j, jobject bitmap) {
+    auto& bridge = process.service<Bridge>();
+    return bridge.machine && bitmap ? bridge.drawing.pictureOf(*bridge.machine, bridge.importReference(j, bitmap)) : nullptr;
+}
+std::shared_ptr<Picture> pictureFromJni(Process& process, uint32_t handle) { return process.service<Bridge>().drawing.pictureOf(int32_t(handle)); }
+uint32_t typefaceFromJni(Process& process, std::vector<uint8_t> file) { return uint32_t(process.service<Bridge>().drawing.typeface(std::move(file))); }
+jobject bitmapFromJni(Process& process, Jni& j, std::shared_ptr<Picture> picture) {
+    auto& bridge = process.service<Bridge>();
+    return bridge.machine ? bridge.exportReference(j, bridge.drawing.newBitmap(*bridge.machine, std::move(picture), true, -1)) : 0;
 }
 
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags) {
