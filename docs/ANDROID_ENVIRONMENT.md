@@ -35,3 +35,9 @@ Launching a game stays the default.
   a `ViewSwitcher` with our view tree doesn't give its text field. The view tree of `JavaViews.cpp` is a copy of the behaviour, not Android's code.
 - `android.view` and `android.widget` are 226 files, 156,000 lines. `View`, `ViewGroup`, `TextView` and `ViewRootImpl` have no native methods.
 - Clock: 25 files, 4,700 lines. Launcher2: 74 files, 28,800 lines.
+- Android's own resources (`core/res`: the Holo themes, layouts and pictures) build with today's aapt2 after two changes: `private-symbols`
+  goes from `public.xml` to `--private-symbols`, and the two styles in `styles.xml` with an attribute as their parent get none. That
+  also gives `com.android.internal.R`, which the widgets need. Built whole it is 14 MB, so ship only what is used.
+- Compiled with everything they refer to, the widgets bring all of Android along: the web browser, the process that starts apps, debugging.
+  So there has to be a border. From source: `android.view`, `android.widget`, `android.view.animation`, `android.text` and the few
+  `com.android.internal` classes they use. HydrogenVM's own on the other side: `android.app`, `android.os`, `android.content`, windows and input.
