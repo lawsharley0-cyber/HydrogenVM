@@ -411,6 +411,75 @@ public class Boot extends android.app.Activity {
         say(rest.capacity() == 4 && part.position() == 4 && part.get(0) == 2 && java.nio.CharBuffer.wrap(new char[] {'h', 'i'}).toString().equals("hi"));
     }
 
+    static void executors() throws Exception {
+        ExecutorService two = Executors.newFixedThreadPool(2);
+        final AtomicInteger sum = new AtomicInteger();
+        java.util.ArrayList<Callable<Integer>> jobs = new java.util.ArrayList<Callable<Integer>>();
+        for (int i = 1; i <= 20; ++i) {
+            final int n = i;
+            jobs.add(new Callable<Integer>() { public Integer call() { return sum.addAndGet(n) > 0 ? n * n : 0; } });
+        }
+        int squares = 0;
+        for (Future<Integer> done : two.invokeAll(jobs)) squares += done.get();
+        say(squares == 2870 && sum.getAndSet(7) == 210 && sum.get() == 7);
+
+        Future<String> name = two.submit(new Callable<String>() {
+            public String call() { return Thread.currentThread().getName(); }
+        });
+        Future<?> fails = two.submit(new Runnable() { public void run() { throw new IllegalStateException("no"); } });
+        boolean said = false;
+        try { fails.get(); } catch (ExecutionException e) { said = e.getCause() instanceof IllegalStateException; }
+        say(name.get().startsWith("pool-") && said);
+        two.shutdown();
+        boolean refused = false;
+        try { two.execute(new Runnable() { public void run() {} }); } catch (RejectedExecutionException e) { refused = true; }
+        boolean ended = two.awaitTermination(5, TimeUnit.SECONDS);
+        say(refused && ended && two.isTerminated());
+
+        ScheduledExecutorService later = Executors.newScheduledThreadPool(1);
+        final java.util.List<String> order = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        later.schedule(new Runnable() { public void run() { order.add("b"); } }, 60, TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> first = later.schedule(new Runnable() { public void run() { order.add("a"); } }, 10, TimeUnit.MILLISECONDS);
+        final CountDownLatch three = new CountDownLatch(3);
+        ScheduledFuture<?> again = later.scheduleAtFixedRate(new Runnable() { public void run() { three.countDown(); } }, 0, 5, TimeUnit.MILLISECONDS);
+        say(three.await(5, TimeUnit.SECONDS) && again.cancel(false) && again.isCancelled());
+        first.get();
+        later.shutdown();   // what waits for its time still runs
+        say(later.awaitTermination(5, TimeUnit.SECONDS) && order.toString().equals("[a, b]"));
+    }
+
+    static class Runner extends Thread {
+        String seen;
+        Runner(Runnable work) { super(work, "own"); }
+        public void run() { super.run(); seen = Thread.currentThread() == this ? getName() : "other"; }
+    }
+
+    static void threads() throws Exception {
+        final int[] ran = {0};
+        Runner own = new Runner(new Runnable() { public void run() { ++ran[0]; } });
+        say(!own.isAlive() && !own.isInterrupted() && Thread.currentThread() == Thread.currentThread() && Thread.currentThread().isAlive());
+        own.start();
+        own.join();
+        boolean twice = false;
+        try { own.start(); } catch (IllegalThreadStateException e) { twice = true; }
+        say(ran[0] == 1 && own.seen.equals("own") && !own.isAlive() && twice);
+
+        // interrupt() ends a sleep, a wait and a park.
+        final Object lock = new Object();
+        final String[] ended = {"", "", ""};
+        Thread sleeps = new Thread() { public void run() { try { Thread.sleep(60000); } catch (InterruptedException e) { ended[0] = "sleep" + isInterrupted(); } } };
+        Thread waits = new Thread() { public void run() { synchronized (lock) { try { lock.wait(); } catch (InterruptedException e) { ended[1] = "wait" + Thread.holdsLock(lock); } } } };
+        Thread parks = new Thread() { public void run() { while (!isInterrupted()) LockSupport.park(); ended[2] = "park" + Thread.interrupted() + Thread.interrupted(); } };
+        for (Thread one : new Thread[] {sleeps, waits, parks}) one.start();
+        Thread.sleep(20);
+        for (Thread one : new Thread[] {sleeps, waits, parks}) { one.interrupt(); one.join(20000); }
+        say(ended[0].equals("sleepfalse") && ended[1].equals("waittrue") && ended[2].equals("parktruefalse"));
+
+        LockSupport.unpark(Thread.currentThread());   // before the park: it doesn't wait then
+        LockSupport.park();
+        say(Thread.currentThread().getThreadGroup() != null && new Thread("x").toString().contains("x,"));
+    }
+
     static void all() {
         try {
             locks();
@@ -422,10 +491,12 @@ public class Boot extends android.app.Activity {
             files();
             buffers();
             reflection();
+            executors();
+            threads();
         } catch (Exception e) {
             say(false);
         }
-        if (!desktop) check(0, count == 58);
+        if (!desktop) check(0, count == 67);
     }
 
     public void onCreate(android.os.Bundle state) { all(); }

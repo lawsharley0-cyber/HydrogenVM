@@ -579,26 +579,7 @@ void registerPools(Jni& j) {
 // ----------------------------------------------------------------------------- threads ---
 
 void registerThreads(Jni& j) {
-    const std::string t = "java/lang/Thread", e = "java/lang/StackTraceElement";
-    const auto sleep = [](Jni&, Ctx& x, jobject, const auto& a) {
-        // The game's own clock: slow motion and fast forward count here too.
-        const uint64_t until = GuestClock::monotonicNs() + uint64_t(std::clamp<int64_t>(int64_t(a[0]), 0, int64_t(1) << 40)) * 1000000;
-        for (;;) {
-            if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-            const uint64_t now = GuestClock::monotonicNs();
-            if (now >= until) return JValue(0);
-            restFor(std::chrono::nanoseconds(std::min<uint64_t>(until - now, 20000000)));
-        }
-    };
-    j.method(t, "sleep", "(J)V", sleep);
-    j.method(t, "sleep", "(JI)V", sleep);
-    j.method(t, "join", "(J)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (!a[0]) return call(j, x, self, "java/lang/Thread", "join", "()V");
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::clamp<int64_t>(int64_t(a[0]), 0, 1 << 30));
-        while (!x.proc.stopping() && std::chrono::steady_clock::now() < until && (call(j, x, self, "java/lang/Thread", "isAlive", "()Z") & 1))
-            restFor(std::chrono::milliseconds(2));
-        return JValue(0);
-    });
+    const std::string e = "java/lang/StackTraceElement";
     // Games' loggers look a few places up for who called them. An element's class is its text, its method's name `host`.
     j.superclasses[e] = "java/lang/Object";
     for (const bool throwable : {false, true})
@@ -640,6 +621,21 @@ void registerThreads(Jni& j) {
         });
     j.method(e, "getLineNumber", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(-1)); });
     j.method(e, "isNativeMethod", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+
+    // A name and nothing else: there is no security manager to ask, as on a phone.
+    j.superclasses["java/lang/RuntimePermission"] = "java/security/BasicPermission";
+    j.superclasses["java/security/BasicPermission"] = "java/security/Permission";
+    for (const char* sig : {"(Ljava/lang/String;)V", "(Ljava/lang/String;Ljava/lang/String;)V"})
+        j.method("java/security/BasicPermission", "<init>", sig, [](Jni& j, Ctx&, jobject self, const auto& a) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(self)) o->fields["hvm.name"] = a[0];
+            return JValue(0);
+        });
+    j.method("java/security/Permission", "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return o ? JValue(o->fields["hvm.name"]) : 0;
+    });
 
     const std::string b = "java/util/concurrent/atomic/AtomicBoolean";
     j.superclasses[b] = "java/lang/Object";
@@ -1086,7 +1082,14 @@ void registerJavaExtras(Jni& j) {
     registerFiles(j);
     registerText(j);
     registerJavaExtrasMore(j);
+    registerJavaThreads(j);
     Dex::registerReflection(j);
+}
+
+bool onMainJavaThread(Process& process) {
+    auto& q = process.service<MainQueue>();
+    std::lock_guard<std::mutex> lk(q.mu);
+    return q.on ? q.main == std::this_thread::get_id() : &process.currentThread() == &process.mainThread();
 }
 
 } // namespace Hydrogen::Runtime::Android

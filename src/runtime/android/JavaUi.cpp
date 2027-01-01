@@ -25,16 +25,6 @@ namespace {
 
 std::string str(Jni& j, JValue v) { return j.string(jobject(v)); }
 
-jobject singleton(Jni& j, const std::string& cls) {
-    const std::string key = "hvm.singleton." + cls;
-    std::lock_guard<std::recursive_mutex> lk(j.mu);
-    if (auto it = j.staticFields.find(key); it != j.staticFields.end()) return jobject(it->second);
-    const jobject h = j.newObject(cls);
-    if (JObject* o = j.get(h)) o->permanent = true;
-    j.staticFields[key] = h;
-    return h;
-}
-
 jobject newFileObj(Jni& j, const std::string& guestPath) {
     const jobject f = j.newObject("java/io/File");
     std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -1394,11 +1384,6 @@ void registerJavaUi(Jni& j) {
         return JValue(o && o->fields["text"] ? o->fields["text"] : j.newString(""));
     });
     j.method("android/widget/TextView", "setTextColor", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/Thread", "sleep", "(JI)V", [](Jni&, Ctx& x, jobject, const auto& a) {
-        const int64_t ms = std::clamp<int64_t>(int64_t(a[0]), 0, 50);
-        if (ms > 0 && !x.proc.stopping()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-        return JValue(0);
-    });
     j.superclasses["android/content/res/ColorStateList"] = "java/lang/Object";
     j.method("android/content/res/ColorStateList", "getDefaultColor", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0xff000000u); });
     j.method("android/content/res/ColorStateList", "valueOf", "(I)Landroid/content/res/ColorStateList;", [](Jni& j, Ctx&, jobject, const auto&) {
@@ -1644,11 +1629,6 @@ void registerJavaUi(Jni& j) {
     j.method("android/widget/TextView", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setText", "(Ljava/lang/CharSequence;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setTextColor", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/Thread", "sleep", "(JI)V", [](Jni&, Ctx& x, jobject, const auto& a) {
-        const int64_t ms = std::clamp<int64_t>(int64_t(a[0]), 0, 50);
-        if (ms > 0 && !x.proc.stopping()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-        return JValue(0);
-    });
     j.superclasses["android/content/res/ColorStateList"] = "java/lang/Object";
     j.method("android/content/res/ColorStateList", "getDefaultColor", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0xff000000u); });
     j.method("android/content/res/ColorStateList", "valueOf", "(I)Landroid/content/res/ColorStateList;", [](Jni& j, Ctx&, jobject, const auto&) {
@@ -2561,189 +2541,6 @@ void registerJavaUi(Jni& j) {
     j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/LogRecord;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/Level;Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Throwable;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-
-    // java.lang.Thread
-    struct ThreadState {
-        std::mutex mu;
-        std::condition_variable cv;
-        bool started = false;
-        bool alive = false;
-        bool finished = false;
-        bool interrupted = false;
-        bool daemon = false;
-        int32_t priority = 5;
-        std::string name = "Thread";
-        jobject runnable = 0;
-    };
-    auto threadStateOf = [](Jni& j, jobject self) -> std::shared_ptr<ThreadState> {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        if (!o) return nullptr;
-        if (auto* sp = std::any_cast<std::shared_ptr<ThreadState>>(&o->host)) return *sp;
-        auto st = std::make_shared<ThreadState>();
-        o->host = st;
-        return st;
-    };
-    const std::string kThread = "java/lang/Thread";
-    j.method(kThread, "<init>", "()V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        threadStateOf(j, self);
-        return JValue(0);
-    });
-    j.method(kThread, "<init>", "(Ljava/lang/String;)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->name = str(j, a[0]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "<init>", "(Ljava/lang/Runnable;)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->runnable = jobject(a[0]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "<init>", "(Ljava/lang/Runnable;Ljava/lang/String;)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->runnable = jobject(a[0]);
-            st->name = str(j, a[1]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "setName", "(Ljava/lang/String;)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->name = str(j, a[0]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "getName", "()Ljava/lang/String;", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        std::string nm = "Thread";
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            nm = st->name;
-        }
-        return JValue(j.newString(nm));
-    });
-    j.method(kThread, "setDaemon", "(Z)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->daemon = (a[0] & 1) != 0;
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "isDaemon", "()Z", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            return JValue(st->daemon ? 1 : 0);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "setPriority", "(I)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->priority = int32_t(a[0]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "getPriority", "()I", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            return JValue(uint32_t(st->priority));
-        }
-        return JValue(5);
-    });
-    j.method(kThread, "interrupt", "()V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->interrupted = true;
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "isInterrupted", "()Z", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            return JValue(st->interrupted ? 1 : 0);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "interrupted", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kThread, "isAlive", "()Z", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            return JValue(st->alive ? 1 : 0);
-        }
-        return JValue(0);
-    });
-    static thread_local jobject tlsCurrentJavaThread = 0;
-    j.method(kThread, "currentThread", "()Ljava/lang/Thread;", [threadStateOf](Jni& j, Ctx&, jobject, const auto&) {
-        if (tlsCurrentJavaThread) return JValue(tlsCurrentJavaThread);
-        const jobject cur = singleton(j, "java/lang/Thread");
-        if (auto st = threadStateOf(j, cur)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->name = "main";
-            st->alive = true;
-        }
-        return JValue(cur);
-    });
-    j.method(kThread, "start", "()V", [threadStateOf](Jni& j, Ctx& x, jobject self, const auto&) {
-        std::string cls;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) cls = o->cls;
-        }
-        auto st = threadStateOf(j, self);
-        if (!st) return JValue(0);
-        jobject target = 0;
-        {
-            std::lock_guard<std::mutex> lk(st->mu);
-            if (st->started) return JValue(0);
-            st->started = true;
-            if (cls == "android/os/HandlerThread") {
-                st->alive = true;
-                return JValue(0);
-            }
-            target = st->runnable;
-            if (!target && !cls.empty() && cls != "java/lang/Thread") target = self;
-            if (!target) {
-                st->finished = true;
-                return JValue(0);
-            }
-            st->alive = true;
-        }
-        Process* proc = &x.proc;
-        Dex::guestScheduler(*proc)([proc, st, target, self] {
-            tlsCurrentJavaThread = self;
-            try {
-                auto& jniEnv = jni(*proc);
-                Ctx wx{*proc, proc->currentThread().cpu, proc->mem()};
-                std::string rcls;
-                {
-                    std::lock_guard<std::recursive_mutex> lk(jniEnv.mu);
-                    if (JObject* ro = jniEnv.get(target)) rcls = ro->cls;
-                }
-                JValue ignored = 0;
-                if (!rcls.empty()) {
-                    Dex::invokeFromJni(jniEnv, wx, {rcls, "run", "()V", false}, target, {}, rcls, false, ignored);
-                }
-            } catch (...) {}
-            tlsCurrentJavaThread = 0;
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->alive = false;
-            st->finished = true;
-            st->cv.notify_all();
-        });
-        return JValue(0);
-    });
-    j.method(kThread, "join", "()V", [threadStateOf](Jni& j, Ctx& x, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::unique_lock<std::mutex> lk(st->mu);
-            while (st->started && !st->finished && !x.proc.stopping())
-                restFor(st->cv, lk, std::chrono::milliseconds(50));
-        }
-        return JValue(0);
-    });
 
     j.method("android/view/LayoutInflater", "getContext", "()Landroid/content/Context;", [](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);

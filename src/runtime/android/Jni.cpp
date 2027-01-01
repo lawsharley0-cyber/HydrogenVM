@@ -784,6 +784,16 @@ Jni& jni(Process& p) {
     return j;
 }
 
+jobject singleton(Jni& j, const std::string& cls) {
+    const std::string key = "hvm.singleton." + cls;
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    if (auto it = j.staticFields.find(key); it != j.staticFields.end()) return jobject(it->second);
+    const jobject h = j.newObject(cls);
+    if (JObject* o = j.get(h)) o->permanent = true;
+    j.staticFields[key] = h;
+    return h;
+}
+
 uint32_t Jni::envFor(Process& p) {
     // One JNIEnv per guest thread (a pointer to the shared function table).
     static const char key = 0;

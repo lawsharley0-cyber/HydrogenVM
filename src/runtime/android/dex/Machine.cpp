@@ -429,7 +429,11 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         return *write;
     }
 
+    // For a machine without a host; with one, java.lang.Thread is the host's.
     Value threadMethod(const LinkedClass& receiver, const Symbol& key, uint32_t reference) {
+        const Value self{ValueKind::Reference, reference};
+        if (host.call)
+            if (auto value = host.call(u"Ljava/lang/Thread;", key.first, key.second, false, false, {&self, 1})) return *value;
         if (key.second != u"()V") throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
         if (key.first == u"<init>") return {ValueKind::Void};
         if (key.first == u"join") {

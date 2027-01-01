@@ -27,16 +27,6 @@ namespace {
 
 std::string str(Jni& j, JValue v) { return j.string(jobject(v)); }
 
-jobject singleton(Jni& j, const std::string& cls) {
-    const std::string key = "hvm.singleton." + cls;
-    std::lock_guard<std::recursive_mutex> lk(j.mu);
-    if (auto it = j.staticFields.find(key); it != j.staticFields.end()) return jobject(it->second);
-    const jobject h = j.newObject(cls);
-    if (JObject* o = j.get(h)) o->permanent = true;
-    j.staticFields[key] = h;
-    return h;
-}
-
 std::string objectClass(Jni& j, jobject h) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     if (JObject* o = j.get(h)) return o->cls;
@@ -1396,19 +1386,6 @@ void registerJavaStdlib(Jni& j) {
         return JValue(1);
     });
 
-    // java.util.concurrent.locks.LockSupport
-    const std::string kLS = "java/util/concurrent/locks/LockSupport";
-    j.method(kLS, "park", "(Ljava/lang/Object;)V", [](Jni&, Ctx&, jobject, const auto&) {
-        std::this_thread::yield();
-        return JValue(0);
-    });
-    j.method(kLS, "parkNanos", "(Ljava/lang/Object;J)V", [](Jni&, Ctx&, jobject, const auto& a) {
-        const int64_t ns = int64_t(a[1]);
-        if (ns > 0) restFor(GuestClock::until(std::chrono::nanoseconds(ns), std::chrono::milliseconds(10)));   // it may return early
-        return JValue(0);
-    });
-    j.method(kLS, "unpark", "(Ljava/lang/Thread;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-
     // java.util.Locale
     const std::string kLoc = "java/util/Locale";
     auto makeLocale = [kLoc](Jni& j, const std::string& lang, const std::string& country, const std::string& variant) {
@@ -2484,13 +2461,6 @@ void registerJavaStdlib(Jni& j) {
         j.invoke(x, mid, out, {});
         return JValue(out);
     });
-    j.method("java/lang/Thread", "getId", "()J", [](Jni&, Ctx&, jobject self, const auto&) {
-        return JValue(uint64_t(self ? self : 1));
-    });
-    j.method("java/lang/Thread", "yield", "()V", [](Jni&, Ctx&, jobject, const auto&) {
-        std::this_thread::yield();
-        return JValue(0);
-    });
     j.method(kCls, "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", [](Jni& j, Ctx& x, jobject, const auto& a) {
         std::string rel = str(j, a[0]);
         while (!rel.empty() && rel[0] == '/') rel.erase(0, 1);
@@ -3334,31 +3304,6 @@ void registerJavaStdlib(Jni& j) {
             if (!o || !o->fields["value"]) throw Dex::JavaException{u"Ljava/util/NoSuchElementException;"};
             return JValue(o->fields["value"]);
         });
-    }
-
-    // java.util.concurrent.locks.LockSupport
-    {
-        const std::string kLS = "java/util/concurrent/locks/LockSupport";
-        j.superclasses[kLS] = "java/lang/Object";
-        j.method(kLS, "park", "()V", [](Jni&, Ctx&, jobject, const auto&) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            return JValue(0);
-        });
-        j.method(kLS, "park", "(Ljava/lang/Object;)V", [](Jni&, Ctx&, jobject, const auto&) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            return JValue(0);
-        });
-        j.method(kLS, "parkNanos", "(J)V", [](Jni&, Ctx&, jobject, const auto& a) {
-            const int64_t ns = std::clamp<int64_t>(int64_t(a[0]), 0, 10'000'000);
-            if (ns > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
-            return JValue(0);
-        });
-        j.method(kLS, "parkNanos", "(Ljava/lang/Object;J)V", [](Jni&, Ctx&, jobject, const auto& a) {
-            const int64_t ns = std::clamp<int64_t>(int64_t(a[1]), 0, 10'000'000);
-            if (ns > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
-            return JValue(0);
-        });
-        j.method(kLS, "unpark", "(Ljava/lang/Thread;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     }
 
     // java.util.concurrent.locks.ReentrantLock

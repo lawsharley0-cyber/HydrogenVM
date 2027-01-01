@@ -107,6 +107,7 @@ public:
 };
 
 Jni& jni(Process& p);
+jobject singleton(Jni& j, const std::string& cls);   // the one object of a class that has only one
 // Argument types of a method signature ("(ILjava/lang/String;[BF)V" -> "IL[F"), and its return type.
 std::string argTypes(const std::string& sig);
 // Not a platform class (android/, java/, ...): a game's own or a third-party SDK's Java class.

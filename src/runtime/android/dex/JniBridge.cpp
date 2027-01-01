@@ -1,4 +1,5 @@
 #include "runtime/android/dex/JniBridge.hpp"
+#include "runtime/android/JavaExtras.hpp"
 #include "runtime/NumberFinder.hpp"
 #include "runtime/android/dex/CoreLang.hpp"
 #include "runtime/android/dex/CoreMath.hpp"
@@ -174,6 +175,7 @@ public:
                 [&p] { return runWaitPump(p); },
             });
         offerNumbers();
+        machine->heap().setInterrupts([&p] { return javaInterruptFlag(p); });
         lang.setTextOf([this](uint32_t reference) { return textOf(reference); });
         lang.setHashOf([this](uint32_t reference) {
             const auto hash = machine->callInstance(u"Ljava/lang/Object;", u"hashCode", u"()I", std::array{Value{ValueKind::Reference, reference}}, true);
@@ -714,6 +716,10 @@ public:
                 for (auto info = machine->classInfo(type); info.defined && info.superName != u"Ljava/lang/Enum;"; info = machine->classInfo(type)) type = info.superName;
                 return Value{ValueKind::Reference, machine->classMirror(type)};
             }
+            if (stat && owner == u"Ljava/lang/Thread;" && name == u"holdsLock" && args.size() == 1) {
+                if (!args[0].bits) throw JavaException{u"Ljava/lang/NullPointerException;"};
+                return Value{ValueKind::Word, machine->heap().holds(uint32_t(args[0].bits))};
+            }
             if (stat && owner == u"Ljava/lang/reflect/Array;")
                 if (const auto value = reflectArray(name, args)) return *value;
             if (stat && owner == u"Ljava/lang/System;" && (name == u"getProperty" || name == u"setProperty" || name == u"clearProperty" || name == u"getProperties" || name == u"setProperties"))
@@ -732,6 +738,8 @@ public:
             if (auto value = reflect.invoke(*machine, lang, owner, name, stat, args)) return value;
             if (auto value = regex.invoke(machine->heap(), lang, owner, name, signature, stat, args)) return value;
         }
+        if (native && name == u"VMSupportsCS8" && owner == u"Ljava/util/concurrent/atomic/AtomicLong;")
+            return Value{ValueKind::Word, 1};   // Unsafe swaps a long in one step
         auto& j = jni(process);
         Ctx x{process, process.currentThread().cpu, process.mem()};
         const auto cls = className(owner), method = toMutf8(name), sig = toMutf8(signature);

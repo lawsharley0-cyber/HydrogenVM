@@ -416,11 +416,18 @@ void Arena::leave(uint32_t reference, bool requireOwner) {
     }
 }
 
+bool Arena::holds(uint32_t reference) const {
+    auto& object = storage_->get(reference).more();
+    std::lock_guard lock(object.mutex);
+    return object.depth && object.owner == std::this_thread::get_id();
+}
+
 void Arena::wait(uint32_t reference, int64_t millis, int32_t nanos) {
     using namespace std::chrono;
     if (millis < 0 || nanos < 0 || nanos > 999999)
         throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
     auto& object = storage_->get(reference).more();
+    const auto flag = interrupts_ ? interrupts_() : nullptr;   // before the lock: it has locks of its own
     std::unique_lock lock(object.mutex);
     const auto self = std::this_thread::get_id();
     if (!object.depth || object.owner != self)
@@ -436,7 +443,7 @@ void Arena::wait(uint32_t reference, int64_t millis, int32_t nanos) {
     object.depth = 0;
     object.owner = {};
     object.available.notify_one();
-    bool pumped = false;
+    bool pumped = false, interrupted = false;
     if (waitPump_) {
         // The monitor is free: the pump's work may enter it (and notify this very waiter).
         lock.unlock();
@@ -451,7 +458,7 @@ void Arena::wait(uint32_t reference, int64_t millis, int32_t nanos) {
     }
     try {
         if (!pumped)
-            waitForMonitor(waiter->condition, lock, deadline, checkMonitorStop_, [&] { return waiter->notified; });
+            waitForMonitor(waiter->condition, lock, deadline, checkMonitorStop_, [&] { return waiter->notified || (interrupted = flag && flag->exchange(false)); });
     } catch (...) {
         object.waiters.erase(waiter);
         throw;
@@ -462,6 +469,7 @@ void Arena::wait(uint32_t reference, int64_t millis, int32_t nanos) {
                    [&] { return object.depth == 0; });
     object.owner = self;
     object.depth = depth;
+    if (interrupted) throw JavaException{u"Ljava/lang/InterruptedException;"};
 }
 
 void Arena::notify(uint32_t reference, bool all) {
@@ -605,6 +613,10 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
         {u"Ljava/lang/reflect/TypeVariable;", u"Ljava/lang/reflect/Type;"},
         {u"Ljava/lang/reflect/GenericArrayType;", u"Ljava/lang/reflect/Type;"},
         {u"Ljava/net/HttpURLConnection;", u"Ljava/net/URLConnection;"},
+        {u"Ljava/lang/InterruptedException;", u"Ljava/lang/Exception;"},
+        {u"Ljava/security/acl/AclNotFoundException;", u"Ljava/lang/Exception;"},
+        {u"Ljava/security/acl/LastOwnerException;", u"Ljava/lang/Exception;"},
+        {u"Ljava/security/acl/NotOwnerException;", u"Ljava/lang/Exception;"},
         {u"Ljava/util/concurrent/CancellationException;", u"Ljava/lang/IllegalStateException;"},
         {u"Ljava/util/concurrent/ExecutionException;", u"Ljava/lang/Exception;"},
         {u"Ljava/util/concurrent/TimeoutException;", u"Ljava/lang/Exception;"},
