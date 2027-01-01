@@ -1,0 +1,37 @@
+# Android inside HydrogenVM
+
+The owner chose this on 2027-01-01: our own, almost exact Android 4 environment, grown on HydrogenVM's engine out of Android's
+own open-source parts (`android-4.0.4_r2.1`, Apache 2.0). Not a whole phone in a virtual machine: without JIT we expect that to
+be very slow (not measured), and every game would carry it.
+
+## Two ways in (owner's yes, 2027-01-01)
+
+- **Just launch my game**: as today. Nothing of the environment loads, so it costs a game nothing.
+- **Boot into Android**: the home screen, with the player's Android games and Android's own apps on it.
+
+Launching a game stays the default.
+
+## Order
+
+| Step | Done when |
+|---|---|
+| 1. Android's own `View`, `ViewGroup`, `TextView` and widgets, for Android's own apps only | the Calculator draws and adds two numbers, and its speed is measured |
+| 2. Calculator, then Clock | both built from source, with a lab check each |
+| 3. Home screen (Launcher2) | it shows the player's Android games and starts one |
+| 4. Status bar, notifications, Settings | a game's notification shows and opens the game |
+| 5. Gallery, Music, Contacts, a dialer and messages | see the limits below |
+| 6. Games use the same view classes | none of the 40 free games is worse |
+
+## Limits, to say plainly in the app
+
+- Calls: a dialer can hand a number to the iPhone. Messages: we can fill one in, the player sends it in Apple's own window.
+- iOS gives no app the phone's incoming calls or texts. Pretend ones between apps in here must be marked as pretend.
+- Google Play and Google's own apps are not open source and stay out.
+- Contacts, camera and location only with the player's permission on the iPhone. "Allow internet" stays off by default.
+
+## Measured first (2027-01-01)
+
+- The Calculator, built from its source with the support library, imports and starts. Its `onCreate` stops with a `ClassCastException`:
+  a `ViewSwitcher` with our view tree doesn't give its text field. The view tree of `JavaViews.cpp` is a copy of the behaviour, not Android's code.
+- `android.view` and `android.widget` are 226 files, 156,000 lines. `View`, `ViewGroup`, `TextView` and `ViewRootImpl` have no native methods.
+- Clock: 25 files, 4,700 lines. Launcher2: 74 files, 28,800 lines.
