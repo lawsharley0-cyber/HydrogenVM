@@ -1,29 +1,29 @@
-# HydrogenVM report — d5c0e5b
+# HydrogenVM report — 7f9e7f9
 
-2027-01-01T09:36:21+00:00 · AMD EPYC 9V74 80-Core Processor (x86_64, Linux 7.0.0-1020-azure)
+2027-01-01T10:16:16+00:00 · AMD EPYC 9V74 80-Core Processor (x86_64, Linux 7.0.0-1020-azure)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 454.9s |
-| tools | 1 | 0 | 0 | 6.0s |
-| cpu | 15 | 0 | 0 | 0.6s |
-| ios | 6 | 0 | 0 | 2.2s |
-| bench | 5 | 0 | 0 | 18.6s |
+| build | 1 | 0 | 0 | 489.2s |
+| tools | 1 | 0 | 0 | 6.3s |
+| cpu | 15 | 0 | 0 | 0.7s |
+| ios | 6 | 0 | 0 | 2.1s |
+| bench | 5 | 0 | 0 | 18.7s |
 
 ## Speed
 
-CoreMark **2270.0** iterations/s (760.5 guest MIPS)
+CoreMark **2258.0** iterations/s (754.9 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **157.6%** | 946 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **118.2%** | 946 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **94.6%** | 757 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **49.9%** | 649 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **156.8%** | 941 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **117.6%** | 941 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **94.1%** | 753 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **49.6%** | 645 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 555 MIPS, ctests_arm 633 MIPS, ftests_vfp_thumb_softfp 592 MIPS, ftests_neon_thumb 535 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 564 MIPS, ctests_arm 632 MIPS, ftests_vfp_thumb_softfp 582 MIPS, ftests_neon_thumb 474 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
@@ -32,20 +32,20 @@ Raw interpreter speed (CPU test programs): ctests_thumb 555 MIPS, ctests_arm 633
 | BinPlist | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | ObjCTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | FoundationTest | 0.67s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.04s | 61 | 0.34 ms | 6.23 ms | 0 |
+| UIKitTest | 1.04s | 61 | 0.32 ms | 5.79 ms | 0 |
 
 ## Problems (47)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 49.9% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 49.6% of iPhone 5 single-core speed (goal: 100%)
 
 ### Warnings (46)
 
 - **build / compiler**: src/loader/MachO.cpp:213:31: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
 - **build / compiler**: src/runtime/android/JavaServices.cpp:311:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/android/OpenSLES.cpp:36:85: warning: unused variable 'kLocatorOutputMix' [-Wunused-const-variable]
-- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:872:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
+- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:883:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/Collections.cpp:1321:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/CompatibilityClasses.cpp:240:42: warning: missing field 'retained' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/NSNumber.cpp:153:9: warning: variable 'depth' set but not used [-Wunused-but-set-variable]
