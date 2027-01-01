@@ -25,6 +25,7 @@
     <style name="Plain"><item name="paint">#ff00ff00</item><item name="speed">1</item><item name="title">plain</item></style>
     <style name="Plain.Night"><item name="paint">@color/sky</item><item name="look">@style/Look</item></style>
     <style name="Look"><item name="speed">2</item><item name="title">look</item></style>
+    <style name="Big" parent="Look"><item name="android:textSize">24dp</item><item name="android:textColor">#ff00ff00</item><item name="android:background">#ffffffff</item></style>
     <style name="Fast"><item name="speed">3</item></style>
     <item name="dial" type="id" />
 </resources>

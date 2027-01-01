@@ -41,8 +41,17 @@ const char* androidsText(uint32_t id) {
     }
 }
 
+// android.R.color
+std::optional<uint32_t> androidsColor(uint32_t id) {
+    static constexpr uint32_t kFirst[] = {0xffaaaaaa, 0xffffffff, 0xffffffff, 0xff000000, 0xff000000, 0xffbebebe, 0xffbebebe, 0xff323232, 0xff323232, 0xff808080,
+                                          0xff000000, 0xffffffff, 0xff000000, 0x00000000, 0xff000000, 0xffffffff, 0xff808080, 0xff808080, 0xff33b5e5, 0xff0099cc,
+                                          0xff99cc00, 0xff669900, 0xffff4444, 0xffcc0000, 0xffffbb33, 0xffff8800, 0xffaa66cc, 0xff00ddff};
+    return id >> 16 == 0x0106 && (id & 0xFFFF) < std::size(kFirst) ? std::optional(kFirst[id & 0xFFFF]) : std::nullopt;
+}
+
 ResValue valueOf(Ctx& x, uint32_t id) {
     if (const auto found = res(x).table().value(id)) return *found;
+    if (const auto color = androidsColor(id)) return {ResValue::FirstColor, *color, {}, id};
     if (const char* text = androidsText(id)) return {ResValue::String, 0, std::make_shared<const std::string>(text), id};
     if (androids(id)) {
         x.proc.reportMissing("Android's own resource #" + std::to_string(id));
@@ -69,20 +78,34 @@ void fill(Jni& j, jobject to, const ResValue& v) {
     o->fields["density"] = v.density, o->fields["changingConfigurations"] = 0;
 }
 
-jobject colors(Jni& j, Ctx& x, const ResValue& v) {
+// A selector's colours: the first that fits counts. A state below zero must not hold.
+struct ColorStates { std::vector<std::pair<std::vector<int32_t>, uint32_t>> all; };
+
+} // namespace
+jobject colorList(Jni& j, Ctx& x, const ResValue& v) {
     ResValue color = v;
-    if (v.type == ResValue::String && v.text && v.text->ends_with(".xml")) {   // a selector: the colour for no special state, the last one
+    auto states = std::make_shared<ColorStates>();
+    if (v.type == ResValue::String && v.text && v.text->ends_with(".xml")) {   // for no special state: the last one
         color = {};
         if (const auto events = res(x).xml(*v.text))
-            for (const auto& event : *events)
-                if (const auto* item = event.kind == XmlEvent::StartTag ? event.attribute(0x010101a5) : nullptr) color = res(x).resolve(nullptr, item->value);
+            for (const auto& event : *events) {
+                const auto* item = event.kind == XmlEvent::StartTag ? event.attribute(0x010101a5) : nullptr;
+                if (!item) continue;
+                color = res(x).resolve(nullptr, item->value);
+                std::vector<int32_t> wanted;
+                for (const auto& one : event.attributes)
+                    if (one.value.type == ResValue::IntBoolean) wanted.push_back(one.value.data ? int32_t(one.id) : -int32_t(one.id));
+                if (color.isInt()) states->all.emplace_back(std::move(wanted), color.data);
+            }
     }
     if (!color.isInt()) return 0;
     const jobject list = j.newObject("android/content/res/ColorStateList");
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     j.get(list)->fields["hvm.color"] = color.data;
+    if (!states->all.empty()) j.get(list)->host = std::move(states);
     return list;
 }
+namespace {
 
 jobject streamOf(Jni& j, Ctx& x, const std::string& path) {   // 0: no such file
     const auto bytes = res(x).file(path);
@@ -302,7 +325,7 @@ void registerTyped(Jni& j) {
         add(name, "(II)I", [](Jni&, Ctx&, const ResValue& v, Args a) { return v.isInt() ? JValue(v.data) : a[1]; });
     add("getColor", "(II)I", [](Jni& j, Ctx& x, const ResValue& v, Args a) {
         if (v.isInt()) return JValue(v.data);
-        const jobject list = colors(j, x, v);
+        const jobject list = colorList(j, x, v);
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         return list ? j.get(list)->fields["hvm.color"] : a[1];
     });
@@ -326,7 +349,7 @@ void registerTyped(Jni& j) {
     add("getText", "(I)Ljava/lang/CharSequence;", text);
     add("getNonResourceString", "(I)Ljava/lang/String;", [](Jni& j, Ctx&, const ResValue& v, Args) { return v.text && !v.id ? j.newString(*v.text) : 0; });
     add("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", [](Jni& j, Ctx& x, const ResValue& v, Args) { return drawableFrom(j, x, v); });
-    add("getColorStateList", "(I)Landroid/content/res/ColorStateList;", [](Jni& j, Ctx& x, const ResValue& v, Args) { return colors(j, x, v); });
+    add("getColorStateList", "(I)Landroid/content/res/ColorStateList;", [](Jni& j, Ctx& x, const ResValue& v, Args) { return colorList(j, x, v); });
     add("getTextArray", "(I)[Ljava/lang/CharSequence;", [](Jni& j, Ctx& x, const ResValue& v, Args) -> JValue {
         const uint32_t id = v.type == ResValue::Reference ? v.data : v.id;
         return id ? j.invoke(x, j.methodId(kRes, "getTextArray", "(I)[Ljava/lang/CharSequence;", false), singleton(j, kRes), {JValue(id)}) : 0;
@@ -494,6 +517,7 @@ uint32_t GameResources::themeOf(const std::string& activity) const {
 }
 
 void GameResources::apply(ThemeValues& theme, uint32_t style, bool force) {
+    if (androids(style)) theme[0] = {ResValue::Reference, style, {}, 0};
     if (const auto* bag = table().bag(style))
         for (const auto& [attribute, value] : *bag) {
             if (force) theme[attribute] = value;
@@ -510,6 +534,7 @@ ResValue GameResources::resolve(const ThemeValues* theme, ResValue value) {
         } else if (value.type == ResValue::Reference) {
             if (!value.data) return {};   // @null
             const auto found = table().value(value.data);
+            if (const auto color = found ? std::nullopt : androidsColor(value.data)) return {ResValue::FirstColor, *color, {}, value.data};
             if (!found) return value;     // a style, or one of Android's own
             value = *found;
             if (value.type == ResValue::Reference) return value;
@@ -668,7 +693,7 @@ void registerJavaResources(Jni& j) {
     const auto color = [](Jni& j, Ctx& x, Args a) {
         const auto v = valueOf(x, uint32_t(a[0]));
         if (v.isInt()) return JValue(v.data);
-        const jobject list = colors(j, x, v);
+        const jobject list = colorList(j, x, v);
         if (!list) notFound(uint32_t(a[0]));
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         return JValue(j.get(list)->fields["hvm.color"]);
@@ -676,14 +701,35 @@ void registerJavaResources(Jni& j) {
     add("getColor", "(I)I", color);
     add("getColor", "(ILandroid/content/res/Resources$Theme;)I", color);
     j.method(kContext, "getColor", "(I)I", [color](Jni& j, Ctx& x, jobject, const auto& a) { return color(j, x, a); });
-    const auto list = [](Jni& j, Ctx& x, Args a) { return colors(j, x, valueOf(x, uint32_t(a[0]))); };
+    const auto list = [](Jni& j, Ctx& x, Args a) { return colorList(j, x, valueOf(x, uint32_t(a[0]))); };
     add("getColorStateList", "(I)Landroid/content/res/ColorStateList;", list);
     add("getColorStateList", "(ILandroid/content/res/Resources$Theme;)Landroid/content/res/ColorStateList;", list);
-    const std::string colorList = "android/content/res/ColorStateList";
-    j.method(colorList, "getDefaultColor", "()I", [](Jni& j, Ctx&, jobject self, const auto&) { std::lock_guard<std::recursive_mutex> lk(j.mu); return JValue(j.get(self)->fields["hvm.color"]); });
-    j.method(colorList, "getColorForState", "([II)I", [](Jni& j, Ctx&, jobject self, const auto&) { std::lock_guard<std::recursive_mutex> lk(j.mu); return JValue(j.get(self)->fields["hvm.color"]); });
-    j.method(colorList, "isStateful", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(colorList, "valueOf", "(I)Landroid/content/res/ColorStateList;", [](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(colors(j, x, {ResValue::FirstColor, uint32_t(a[0])})); });
+    const std::string listClass = "android/content/res/ColorStateList";
+    j.method(listClass, "getDefaultColor", "()I", [](Jni& j, Ctx&, jobject self, const auto&) { std::lock_guard<std::recursive_mutex> lk(j.mu); return JValue(j.get(self)->fields["hvm.color"]); });
+    const auto statesOf = [](Jni& j, jobject self) { const auto* all = std::any_cast<std::shared_ptr<ColorStates>>(&j.get(self)->host); return all ? *all : nullptr; };
+    j.method(listClass, "getColorForState", "([II)I", [statesOf](Jni& j, Ctx&, jobject self, const auto& a) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        const auto states = statesOf(j, self);
+        if (!states) return JValue(j.get(self)->fields["hvm.color"]);
+        std::vector<int32_t> now;
+        if (const JObject* given = j.get(jobject(a[0]))) now.resize(given->data.size() / 4), std::memcpy(now.data(), given->data.data(), now.size() * 4);
+        for (const auto& [wanted, color] : states->all)
+            if (std::all_of(wanted.begin(), wanted.end(), [&](int32_t one) { return (std::find(now.begin(), now.end(), std::abs(one)) != now.end()) == (one > 0); })) return JValue(color);
+        return JValue(uint32_t(a[1]));
+    });
+    j.method(listClass, "<init>", "([[I[I)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        const auto numbers = [&](jobject array) { std::vector<int32_t> out; if (const JObject* o = j.get(array)) out.resize(o->data.size() / 4), std::memcpy(out.data(), o->data.data(), out.size() * 4); return out; };
+        const auto colors = numbers(jobject(a[1]));
+        auto states = std::make_shared<ColorStates>();
+        if (const JObject* all = j.get(jobject(a[0]))) for (size_t i = 0; i < std::min(all->refs.size(), colors.size()); ++i) states->all.emplace_back(numbers(all->refs[i]), uint32_t(colors[i]));
+        uint32_t plain = states->all.empty() ? 0xFFFF0000 : states->all.front().second;   // the one for no state in particular
+        for (const auto& [wanted, color] : states->all) if (wanted.empty()) plain = color;
+        j.get(self)->fields["hvm.color"] = plain, j.get(self)->host = std::move(states);
+        return JValue(0);
+    });
+    j.method(listClass, "isStateful", "()Z", [statesOf](Jni& j, Ctx&, jobject self, const auto&) { std::lock_guard<std::recursive_mutex> lk(j.mu); return JValue(statesOf(j, self) != nullptr); });
+    j.method(listClass, "valueOf", "(I)Landroid/content/res/ColorStateList;", [](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(colorList(j, x, {ResValue::FirstColor, uint32_t(a[0])})); });
     add("getDimension", "(I)F", [](Jni&, Ctx& x, Args a) { return jfloat(dimensionPixels(valueOf(x, uint32_t(a[0])).data, res(x).density(), res(x).density())); });
     add("getDimensionPixelSize", "(I)I", [](Jni&, Ctx& x, Args a) { return pixels(valueOf(x, uint32_t(a[0])), res(x).density()); });
     add("getDimensionPixelOffset", "(I)I", [](Jni&, Ctx& x, Args a) { return uint32_t(int32_t(dimensionPixels(valueOf(x, uint32_t(a[0])).data, res(x).density(), res(x).density()))); });

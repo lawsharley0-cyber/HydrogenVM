@@ -769,6 +769,7 @@ void present(Process& p, CPU::Cpu& c, GlSurface& g, const Surface& s) {
     const bool ok = HostGL::presentRenderbuffer(p, g.context, layer, w, h, rgba, direct);
     p.callGuest(c, glFn(p, fbName(g.api, "glBindRenderbuffer")), {0x8D41, p.mem().read<uint32_t>(saved)});
     if (!ok) return;
+    noteGlFrame(p);
     if (direct) {
         if (!g.placed) { placeSurface(p, g, s); g.placed = true; }
     } else if (p.config().present && w > 0 && h > 0 && rgba.size() >= size_t(w) * size_t(h) * 4) {

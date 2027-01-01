@@ -8,7 +8,7 @@ dex/Drawing.cpp) are Android 4.0.4's (NOTICE.txt there says what changed). Add a
 r8.jar comes from https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.7.18/r8-8.7.18.jar.
 
     python3 tools/android_boot.py --d8 r8.jar --test   # the check in tests/android/java: Boot.java to boot.dex
-    python3 tools/android_boot.py --d8 r8.jar --screens aapt2 android.jar   # Screens.java, Play.java, Draw.java and screens/ to screens.zip
+    python3 tools/android_boot.py --d8 r8.jar --screens aapt2 android.jar   # Screens.java, Play.java, Draw.java, Views.java and screens/ to screens.zip
 
 aapt2 is in https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/8.7.3-12006047/aapt2-8.7.3-12006047-linux.jar,
 android.jar in https://dl.google.com/android/repository/android-15_r05.zip.
@@ -166,6 +166,10 @@ public class Application {
            "android/os/Bundle.java": "package android.os; public class Bundle {}"}
 
 
+# Views that the engine has; the sources only hold the enums inside them.
+HOSTS = {"android/widget/ImageView", "android/widget/TextView"}
+
+
 def put(root: Path, files: dict[str, str]) -> list[Path]:
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -181,7 +185,8 @@ def dex(d8: Path, work: Path, stubs: dict[str, str], api: int = 15) -> bytes:
     """What was compiled as a DEX file, without the stubs."""
     out = work / "out"
     left_out = {Path(name).with_suffix("") for name in stubs}
-    classes = sorted(str(c) for c in out.rglob("*.class") if c.relative_to(out).with_name(c.stem.split("$")[0]) not in left_out)
+    classes = sorted(str(c) for c in out.rglob("*.class") if c.relative_to(out).with_name(c.stem.split("$")[0]) not in left_out
+                     and str(c.relative_to(out).with_suffix("")) not in HOSTS)
     subprocess.run(["java", "-cp", str(d8), "com.android.tools.r8.D8", "--min-api", str(api), "--release", "--output", str(work), *classes],
                    check=True)
     return (work / "classes.dex").read_bytes()
@@ -215,13 +220,13 @@ def write_library(code: bytes) -> None:
 
 
 def screens(d8: Path, work: Path, aapt2: Path, android: Path) -> None:
-    """tests/android/java: Screens.java, Play.java, Draw.java and screens/ to screens.zip, what an APK of them holds."""
+    """tests/android/java: Screens.java, Play.java, Draw.java, Views.java and screens/ to screens.zip, what an APK of them holds."""
     source, kept = TEST / "screens", ("classes.dex", "resources.arsc", "AndroidManifest.xml", "res/")
     subprocess.run([aapt2, "compile", "--dir", source / "res", "-o", work / "compiled.zip"], check=True)
     subprocess.run([aapt2, "link", "-I", android, "--manifest", source / "AndroidManifest.xml", "--java", work / "gen", "-o", work / "linked.zip",
                     "--auto-add-overlay", work / "compiled.zip"], check=True)
     out = work / "out"
-    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", android, "-d", out, TEST / "Screens.java", TEST / "Play.java", TEST / "Draw.java", *(work / "gen").rglob("R.java")], check=True)
+    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", android, "-d", out, TEST / "Screens.java", TEST / "Play.java", TEST / "Draw.java", TEST / "Views.java", *(work / "gen").rglob("R.java")], check=True)
     subprocess.run(["java", "-cp", d8, "com.android.tools.r8.D8", "--min-api", "15", "--release", "--lib", android, "--output", work, *out.rglob("*.class")], check=True)
     with zipfile.ZipFile(work / "linked.zip") as linked, zipfile.ZipFile(TEST / "screens.zip", "w", zipfile.ZIP_DEFLATED) as made:
         files = {name: linked.read(name) for name in linked.namelist()} | {"classes.dex": (work / "classes.dex").read_bytes()}

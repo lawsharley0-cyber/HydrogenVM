@@ -375,6 +375,7 @@ void Process::requestStop() {
 }
 
 void Process::logStopSnapshot(const char* why) {
+    std::lock_guard lock(stallMu_);   // run() waits with its end, and the watcher's, until this is written
     if (StallWatch* w = stallWatch_) { try { checkStall(*w, why); } catch (...) {} }
 }
 void Process::requestGracefulStop(double timeout) {
@@ -2138,8 +2139,8 @@ struct StallWatcher {
 int Process::run() {
     std::unique_ptr<Process::StallWatch, void (*)(Process::StallWatch*)> stallState(newStallWatch(), &deleteStallWatch);
     StallWatcher stallWatcher(*this, stallState.get());
-    stallWatch_ = stallState.get();
-    struct ClearWatch { Process& p; ~ClearWatch() { p.stallWatch_ = nullptr; } } clearWatch{*this};
+    { std::lock_guard lock(stallMu_); stallWatch_ = stallState.get(); }
+    struct ClearWatch { Process& p; ~ClearWatch() { std::lock_guard lock(p.stallMu_); p.stallWatch_ = nullptr; } } clearWatch{*this};
     std::unique_ptr<ThreadLivenessSampler> threadSampler;
     if (cfg_.threadLiveness) {
         try { threadSampler = std::make_unique<ThreadLivenessSampler>(*this); }

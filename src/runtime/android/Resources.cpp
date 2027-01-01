@@ -249,9 +249,13 @@ const ResourceTable::Bag* ResourceTable::bag(uint32_t id) const {
     if (const auto kept = bags_.find(id); kept != bags_.end()) return kept->second.get();
     // The style and its parents, the farthest first.
     std::vector<size_t> line;
+    uint32_t above = 0;
     for (uint32_t next = id; next && line.size() < 64;) {
         const auto entry = find(next);
-        if (!entry) break;
+        if (!entry) {
+            above = next;
+            break;
+        }
         if (!(entry->flags & 1)) {   // @style/Main that only names another
             const auto named = valueAt(entry->at + u16(entry->at));
             if (named.type != ResValue::Reference) break;
@@ -263,6 +267,7 @@ const ResourceTable::Bag* ResourceTable::bag(uint32_t id) const {
     }
     if (line.empty()) return nullptr;
     std::map<uint32_t, ResValue> merged;
+    if (above >> 24 == 1) merged[0] = {ResValue::Reference, above, {}, 0};   // one of Android's own styles, which isn't here
     for (auto at = line.rbegin(); at != line.rend(); ++at) {
         const size_t count = u32(*at + 12), start = *at + u16(*at);
         for (size_t i = 0; i < count && start + i * 12 + 12 <= data_.size(); ++i) merged[u32(start + i * 12)] = valueAt(start + i * 12 + 4);

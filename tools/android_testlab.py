@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -98,6 +99,44 @@ def run_once(hvm: str, app: Path, home: Path, phone: bool, timeout: int, extra_a
     mode = ("phone" if phone else "desktop") + mode_suffix
     return {"mode": mode, "exitCode": code, "finished": finished,
             "cases": cases, "log": out[-20000:]}
+
+
+def pixels(png: Path):
+    """What a screenshot shows: at(x, y) in parts of its size, as (red, green, blue)."""
+    data, at, packed = png.read_bytes(), 8, b""
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        part = data[at + 8:at + 8 + size]
+        if kind == b"IHDR":
+            width, height, depth, color = struct.unpack(">IIBB", part[:10])
+            if depth != 8 or color not in (2, 6):
+                raise ValueError("not a picture of 8 bits a colour")
+        packed += part if kind == b"IDAT" else b""
+        at += size + 12
+    each = 4 if color == 6 else 3
+    stride, raw, rows, above = width * each, zlib.decompress(packed), [], bytes(width * each)
+    for y in range(height):
+        how, row = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride) if how else ():
+            left, up, corner = row[i - each] if i >= each else 0, above[i], above[i - each] if i >= each else 0
+            guess = left + up - corner
+            paeth = min((left, up, corner), key=lambda v: abs(guess - v))
+            row[i] = (row[i] + (0, left, up, (left + up) // 2, paeth)[how]) & 255
+        rows.append(row)
+        above = row
+    return lambda x, y: tuple(rows[int(y * height)][int(x * width) * each:][:3])
+
+
+def check_picture(run: dict, png: Path, name: str, wanted: dict) -> None:
+    """Adds a case: the screen shows these colours at these places."""
+    try:
+        at = pixels(png)
+        seen = {place: at(*place) for place in wanted}
+    except (OSError, ValueError, zlib.error) as e:
+        run["cases"].append({"name": name, "passed": False, "detail": str(e)})
+        return
+    good = all(abs(a - b) <= 3 for place in wanted for a, b in zip(seen[place], wanted[place]))
+    run["cases"].append({"name": name, "passed": good, "detail": "" if good else str(seen)})
 
 
 def launcher_manifest() -> bytes:
@@ -294,6 +333,11 @@ def main() -> int:
         shutil.copytree(screens_app, draw_app)
         props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Draw"
         (draw_app / "Info.plist").write_bytes(plistlib.dumps(props))
+        views_app, menu_app = work / "DexViews.app", work / "DexMenu.app"   # views that draw themselves, with and without OpenGL
+        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu")):
+            shutil.copytree(screens_app, made)
+            props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens." + activity
+            (made / "Info.plist").write_bytes(plistlib.dumps(props))
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
         slow_app = build_bundle(work, SLOW_SRC, "libunity.so", "SlowPauseTest.app", "Unity")
         xash_app = build_bundle(work, java / "XashActivityDriver.c", "libxash.so", "XashActivity.app", "Xash3D")
@@ -356,6 +400,17 @@ def main() -> int:
             runs.append(run_once(args.hvm, draw_app, draw_home, phone, args.timeout,
                                  extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (pictures, shapes and letters)"))
             runs[-1]["group"] = "java"
+            red, green, blue, half = (255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 128, 128)
+            for made, what, name, colors in (
+                    (views_app, "views that draw themselves", "views lie over the game's own picture", (red, green, green, half)),
+                    (menu_app, "a screen without OpenGL", "a screen made of views alone is seen", (red, blue, blue, blue))):
+                home = work / (made.stem + ("-home-phone" if phone else "-home"))
+                home.mkdir()
+                shown = home / "shown.png"
+                runs.append(run_once(args.hvm, made, home, phone, args.timeout,
+                                     extra_args=["--run-for", "3", "--graceful", "--screenshot", str(shown)], mode_suffix=f" ({what})"))
+                runs[-1]["group"] = "java"
+                check_picture(runs[-1], shown, name, dict(zip(((.25, .25), (.75, .25), (.25, .75), (.75, .75)), colors)))
             xash_home = work / ("xash-home-phone" if phone else "xash-home")
             xash_home.mkdir()
             runs.append(run_once(args.hvm, xash_app, xash_home, phone, args.timeout, mode_suffix=" (XashActivity)"))

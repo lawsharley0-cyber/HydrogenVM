@@ -182,6 +182,29 @@ void stalls(const Check& check) {
     check(runs && said && goesOn, "phone reports: what a busy thread is doing while the game waits for it, and it goes on");
 }
 
+// A game closes by itself just as the player stops it: what the last report reads stays until it is written.
+void closedWhileReporting(const Check& check) {
+    std::atomic<bool> writing{false}, written{false};
+    ProcessConfig c = Game::config("closed");
+    c.log = [&](LogLevel, const std::string& m) {
+        if (m.rfind("Snapshot: the player", 0) != 0) return;
+        writing = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        written = true;
+    };
+    Process p(std::move(c));
+    std::thread player;
+    p.onBeforeInitializers([&](CPU::Cpu&) {
+        player = std::thread([&] { p.logStopSnapshot("the player stopped the game"); });
+        until([&] { return writing.load(); });
+        throw std::runtime_error("the game ends here");
+    });
+    try { p.run(); } catch (...) {}
+    const bool waited = writing && written;
+    if (player.joinable()) player.join();
+    check(waited, "phone reports: a game that ends waits for the report that the player's stop is writing");
+}
+
 // With no memory left the report itself can fail. The reason is known, the game's settings are written, and nothing escapes.
 void withoutMemory(const Check& check) {
     std::string logged;
@@ -325,6 +348,7 @@ void missingPictures(const Check& check) {
 
 int runPhoneReportTests(const Check& check) {
     stalls(check);
+    closedWhileReporting(check);
     withoutMemory(check);
     withoutMemoryForTheLog(check);
     crashThenSlow(check);

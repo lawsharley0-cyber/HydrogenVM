@@ -46,6 +46,7 @@ public:
     // The value that fits the phone best. `follow`: a reference leads to what it names.
     std::optional<ResValue> value(uint32_t id, bool follow = true) const;
     // Of a style (with those of its parents), an array (keys 0x02000000 and up) or a plural.
+    // Key 0: the style of Android's own that it comes from.
     const Bag* bag(uint32_t id) const;
     std::string name(uint32_t id) const;                 // "com.game:string/title"; empty if it isn't there
     uint32_t identifier(std::string_view package, std::string_view type, std::string_view name) const;

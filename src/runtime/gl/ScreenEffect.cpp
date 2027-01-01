@@ -3,6 +3,7 @@
 #include "runtime/gl/ScreenEffect.hpp"
 #include "runtime/Process.hpp"
 #include "runtime/gl/HostGLInternal.hpp"
+#include "runtime/graphics/Graphics.hpp"
 
 #include <algorithm>
 #include <array>
@@ -149,8 +150,34 @@ struct ScreenEffects::Studio {
     std::array<uint32_t, size_t(ScreenEffect::kCount)> program{};
     uint32_t readFbo = 0, texture = 0;
     int width = 0, height = 0;
+    uint32_t coverProgram = 0, coverTexture = 0;
+    std::shared_ptr<const Graphics::Image> cover;   // what coverTexture holds
     bool failed = false;
 };
+
+namespace {
+uint32_t programOf(const HostGL::Fns& gl, const char* vertex, const char* fragment) {   // 0: it can't be made here
+    const char* sources[] = {vertex, fragment};
+    const uint32_t program = gl.glCreateProgram();
+    for (int i = 0; i < 2; ++i) {
+        const uint32_t shader = gl.glCreateShader(i ? 0x8B30 : 0x8B31);
+        gl.glShaderSource(shader, 1, &sources[i], nullptr);
+        gl.glCompileShader(shader);
+        gl.glAttachShader(program, shader);
+    }
+    gl.glBindAttribLocation(program, 0, "corner");
+    gl.glLinkProgram(program);
+    int32_t linked = 0;
+    gl.glGetProgramiv(program, 0x8B82, &linked);
+    return linked ? program : 0;
+}
+void fillScreen(const HostGL::Fns& gl) {
+    static const float kCorners[] = {-1, -1, 3, -1, -1, 3};
+    gl.glVertexAttribPointer(0, 2, 0x1406, 0, 0, kCorners);
+    gl.glEnableVertexAttribArray(0);
+    gl.glDrawArrays(4, 0, 3);
+}
+}
 
 ScreenEffects::ScreenEffects(Process& p) : p_(p) {}
 ScreenEffects::~ScreenEffects() = default;   // HostGL closes the contexts of a game that ends (forget)
@@ -159,6 +186,11 @@ void ScreenEffects::set(ScreenEffect effect) {
     if (effect_.exchange(effect) != effect) since_ = nowNs();
 }
 float ScreenEffects::seconds() const { return float(double(nowNs() - since_.load()) / 1e9); }
+
+void ScreenEffects::cover(std::shared_ptr<const Graphics::Image> picture) {
+    std::lock_guard lk(studioMu_);
+    cover_ = std::move(picture), covered_ = cover_ != nullptr;
+}
 
 void ScreenEffects::forget(uint32_t group) {
     std::lock_guard lk(studioMu_);
@@ -177,7 +209,7 @@ const uint8_t* ScreenEffects::over(const uint8_t* rgba, int width, int height) {
 
 void ScreenEffects::draw(HostGL::HostContext* hc, uint32_t drawn, int width, int height) {
     const ScreenEffect effect = now();
-    if (effect == ScreenEffect::None || width <= 0 || height <= 0) return;
+    if ((effect == ScreenEffect::None && !covered_) || width <= 0 || height <= 0) return;
     std::lock_guard lk(studioMu_);
     if (!studio_ || studio_->group != hc->guestSharegroup) {
         if (studio_ && studio_->own) HostGL::closeOwnContext(p_, *studio_->own);
@@ -185,53 +217,62 @@ void ScreenEffects::draw(HostGL::HostContext* hc, uint32_t drawn, int width, int
         studio_->group = hc->guestSharegroup;
         studio_->own = HostGL::openOwnContext(p_, hc->guestSharegroup);
         studio_->failed = !studio_->own || !studio_->own->fn.glCreateProgram || !studio_->own->fn.glFramebufferRenderbuffer;
-        if (studio_->failed) p_.logf(LogLevel::Info, "Effects: this game's pictures can't have one here");
+        if (studio_->failed) p_.logf(LogLevel::Info, "Effects: nothing can be drawn over this game's pictures here");
     }
     Studio& s = *studio_;
     if (s.failed) return;
     if (hc->fn.glFlush) hc->fn.glFlush();
     HostGL::useOwnContext(p_, *s.own, [&] {
         const auto& gl = s.own->fn;
-        uint32_t& program = s.program[size_t(effect)];
-        if (!program) {
-            const std::string fragment = fragmentFor(effect);
-            const char* sources[] = {kVertex, fragment.c_str()};
-            program = gl.glCreateProgram();
-            for (int i = 0; i < 2; ++i) {
-                const uint32_t shader = gl.glCreateShader(i ? 0x8B30 : 0x8B31);
-                gl.glShaderSource(shader, 1, &sources[i], nullptr);
-                gl.glCompileShader(shader);
-                gl.glAttachShader(program, shader);
-            }
-            gl.glBindAttribLocation(program, 0, "corner");
-            gl.glLinkProgram(program);
-            int32_t linked = 0;
-            gl.glGetProgramiv(program, 0x8B82, &linked);
-            if (!linked) { s.failed = true; return; }
-        }
         if (!s.readFbo) gl.glGenFramebuffers(1, &s.readFbo);
         gl.glBindFramebuffer(0x8D40, s.readFbo);
         gl.glFramebufferRenderbuffer(0x8D40, 0x8CE0, 0x8D41, drawn);
         if (gl.glCheckFramebufferStatus(0x8D40) != 0x8CD5) return;
+        gl.glViewport(0, 0, width, height);
+        const int32_t smooth = 0x2601, edge = 0x812F;
+        if (cover_) {
+            if (!s.coverProgram) {
+                s.coverProgram = programOf(gl, "attribute vec2 corner;\nvarying vec2 at;\nvoid main() { at = vec2(corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5); gl_Position = vec4(corner, 0.0, 1.0); }\n",
+                                           "#ifdef GL_ES\nprecision mediump float;\n#endif\nvarying vec2 at;\nuniform sampler2D views;\nvoid main() { gl_FragColor = texture2D(views, at); }\n");
+                if (!s.coverProgram) { s.failed = true; return; }
+            }
+            if (!s.coverTexture) gl.glGenTextures(1, &s.coverTexture);
+            gl.glBindTexture(0x0DE1, s.coverTexture);
+            if (s.cover != cover_) {
+                for (const uint32_t name : {0x2800u, 0x2801u}) gl.glTexParameteri(0x0DE1, name, smooth);
+                for (const uint32_t name : {0x2802u, 0x2803u}) gl.glTexParameteri(0x0DE1, name, edge);
+                gl.glTexImage2D(0x0DE1, 0, 0x1908, cover_->width, cover_->height, 0, 0x1908, 0x1401, cover_->rgba.data());
+                s.cover = cover_;
+            }
+            gl.glEnable(0x0BE2);
+            gl.glBlendFunc(1, 0x0303);   // over what is there: the picture is premultiplied
+            gl.glUseProgram(s.coverProgram);
+            fillScreen(gl);
+        }
+        gl.glDisable(0x0BE2);
+        if (effect == ScreenEffect::None) {
+            gl.glFramebufferRenderbuffer(0x8D40, 0x8CE0, 0x8D41, 0);
+            gl.glFlush();
+            return;
+        }
+        uint32_t& program = s.program[size_t(effect)];
+        if (!program) {
+            program = programOf(gl, kVertex, fragmentFor(effect).c_str());
+            if (!program) { s.failed = true; return; }
+        }
         if (!s.texture) gl.glGenTextures(1, &s.texture);
         gl.glBindTexture(0x0DE1, s.texture);
         if (s.width != width || s.height != height) {
-            const int32_t filter = 0x2601;
-            for (const uint32_t name : {0x2800u, 0x2801u}) gl.glTexParameteri(0x0DE1, name, filter);
-            for (const uint32_t name : {0x2802u, 0x2803u}) gl.glTexParameteri(0x0DE1, name, 0x812F);
+            for (const uint32_t name : {0x2800u, 0x2801u}) gl.glTexParameteri(0x0DE1, name, smooth);
+            for (const uint32_t name : {0x2802u, 0x2803u}) gl.glTexParameteri(0x0DE1, name, edge);
             gl.glTexImage2D(0x0DE1, 0, 0x1908, width, height, 0, 0x1908, 0x1401, nullptr);
             s.width = width; s.height = height;
         }
         gl.glCopyTexSubImage2D(0x0DE1, 0, 0, 0, 0, 0, width, height);
-        gl.glViewport(0, 0, width, height);
-        gl.glDisable(0x0BE2);
         gl.glUseProgram(program);
         gl.glUniform2f(gl.glGetUniformLocation(program, "size"), float(width), float(height));
         gl.glUniform1f(gl.glGetUniformLocation(program, "t"), seconds());
-        static const float kCorners[] = {-1, -1, 3, -1, -1, 3};
-        gl.glVertexAttribPointer(0, 2, 0x1406, 0, 0, kCorners);
-        gl.glEnableVertexAttribArray(0);
-        gl.glDrawArrays(4, 0, 3);
+        fillScreen(gl);
         gl.glFramebufferRenderbuffer(0x8D40, 0x8CE0, 0x8D41, 0);
         gl.glFlush();
         onChip_ = nowNs();

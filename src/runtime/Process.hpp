@@ -422,7 +422,8 @@ public:
     // app's call site while it is inside HydrogenVM), so a stall or snapshot can say where a
     // busy main thread spends its time ("main's time in the last 10 s: 41% Game::Load ...").
     void sampleMain(StallWatch& w);
-    std::atomic<StallWatch*> stallWatch_{nullptr};   // the running watcher's state, for stop snapshots
+    std::mutex stallMu_;                 // held while a stop snapshot is made
+    StallWatch* stallWatch_ = nullptr;   // the running watcher's state, for stop snapshots
     static StallWatch* newStallWatch();
     static void deleteStallWatch(StallWatch* w);
     GuestThread* currentThreadIfGuest();
