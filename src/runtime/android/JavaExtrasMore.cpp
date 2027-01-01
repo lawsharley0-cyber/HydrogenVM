@@ -467,12 +467,6 @@ void registerSmall(Jni& j) {
     j.method(c, "asSubclass", "(Ljava/lang/Class;)Ljava/lang/Class;", [](Jni&, Ctx&, jobject self, const auto&) { return JValue(self); });
     j.method("java/lang/Object", "finalize", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/lang/Throwable", "setStackTrace", "([Ljava/lang/StackTraceElement;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    const std::string t = "java/lang/Thread";
-    j.method(t, "run", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(t, "getUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.staticFields["hvm.thread.uncaughtHandler"]); });
-    j.method(t, "toString", "()Ljava/lang/String;", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        return JValue(j.newString("Thread[" + str(j, call(j, x, self, "java/lang/Thread", "getName", "()Ljava/lang/String;")) + ",5,main]"));
-    });
 }
 
 } // namespace

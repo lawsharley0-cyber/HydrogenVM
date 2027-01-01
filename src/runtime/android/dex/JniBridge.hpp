@@ -20,13 +20,15 @@ bool readFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std:
                       jobject receiver, JValue& out);
 bool writeFieldFromJni(Jni& jni, Ctx& context, const std::string& cls, const std::string& fieldName,
                        jobject receiver, JValue value);
-struct ReflectedField { std::string name; std::string typeDesc; uint32_t flags = 0; };
-bool declaredFieldsFromJni(Process& process, const std::string& cls, std::vector<ReflectedField>& out);
+void registerReflection(Jni& jni);
+// Class and method of each place where an exception was made, or where this thread is now (0). The innermost is first.
+std::vector<std::pair<std::string, std::string>> stackTrace(Process& process, Jni& jni, jobject throwable);
 std::vector<jobject> collectionElementsFromJni(Process& process, Jni& jni, jobject ref);
 std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni& jni, jobject ref);
 jobject makeCollectionFromJni(Process& process, Jni& jni, bool isSet, const std::vector<jobject>& items);
 jobject makeMapFromJni(Process& process, Jni& jni, const std::vector<std::pair<jobject, jobject>>& entries);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);
+jobject classFromDescriptor(Process& process, Jni& jni, const std::string& descriptor);   // [I, Ljava/lang/String; ...
 std::string classGenericSignatureFromJni(Process& process, const std::string& cls);
 std::vector<std::string> classInterfacesFromJni(Process& process, const std::string& cls);
 bool isAssignableFromJni(Process& process, const std::string& fromCls, const std::string& toCls);

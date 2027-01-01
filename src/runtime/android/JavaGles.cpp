@@ -77,16 +77,6 @@ BufferSpan resolveBuffer(Jni& j, Ctx& x, jobject bufHandle, bool copyIn) {
     return out;
 }
 
-jobject singleton(Jni& j, const std::string& cls) {
-    const std::string key = "hvm.singleton." + cls;
-    std::lock_guard<std::recursive_mutex> lk(j.mu);
-    if (auto it = j.staticFields.find(key); it != j.staticFields.end()) return jobject(it->second);
-    const jobject h = j.newObject(cls);
-    if (JObject* o = j.get(h)) o->permanent = true;
-    j.staticFields[key] = h;
-    return h;
-}
-
 uint32_t glCall(Ctx& x, const char* name, std::initializer_list<uint32_t> args) {
     const uint32_t fn = glFn(x.proc, name);
     return fn ? uint32_t(x.proc.callGuest(x.cpu, fn, args)) : 0u;

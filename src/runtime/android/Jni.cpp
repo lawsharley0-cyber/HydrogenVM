@@ -76,7 +76,7 @@ static size_t elemSize(char e) {
 }
 jobject Jni::newArray(char elem, uint32_t length) {
     JObject o;
-    o.cls = std::string("[") + elem;
+    o.cls = elem == 'L' ? "[Ljava/lang/Object;" : std::string("[") + elem;
     o.elem = elem;
     if (elem == 'L') o.refs.assign(length, 0);
     else o.data.assign(size_t(length) * elemSize(elem), 0);
@@ -782,6 +782,16 @@ Jni& jni(Process& p) {
         }
     }
     return j;
+}
+
+jobject singleton(Jni& j, const std::string& cls) {
+    const std::string key = "hvm.singleton." + cls;
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    if (auto it = j.staticFields.find(key); it != j.staticFields.end()) return jobject(it->second);
+    const jobject h = j.newObject(cls);
+    if (JObject* o = j.get(h)) o->permanent = true;
+    j.staticFields[key] = h;
+    return h;
 }
 
 uint32_t Jni::envFor(Process& p) {

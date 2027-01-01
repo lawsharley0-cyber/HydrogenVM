@@ -193,6 +193,28 @@ std::map<std::string, std::string> prepareSDLLaunch(Process& p, const std::strin
         j.method(cls, "getAssets", "(Z)Landroid/content/res/AssetManager;", [assets](Jni&, Ctx&, jobject, const auto& args) {
             return !args.empty() && args[0] ? assets : JValue(0);
         });
+        j.method(cls, "getWindowInsets", "()[F", [](Jni& jni, Ctx&, jobject, const auto&) { return JValue(jni.newArray('F', 4)); });   // nothing covers the picture's edges
+        // The number that the engine gives this phone, kept as its own Java code does.
+        const auto preferences = [](Jni& jni, Ctx& x, jobject self) {
+            return jobject(jni.invoke(x, jni.methodId("android/content/Context", "getSharedPreferences", "(Ljava/lang/String;I)Landroid/content/SharedPreferences;", false), self, {JValue(jni.newString("xash_preferences")), 0}));
+        };
+        j.method(cls, "getAndroidID", "()Ljava/lang/String;", [](Jni& jni, Ctx& x, jobject, const auto&) {
+            return jni.invoke(x, jni.methodId("android/provider/Settings$Secure", "getString", "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;", true), 0, {0, JValue(jni.newString("android_id"))});
+        });
+        j.method(cls, "loadAndroidID", "()Ljava/lang/String;", [preferences](Jni& jni, Ctx& x, jobject self, const auto&) {
+            return jni.invoke(x, jni.methodId("android/content/SharedPreferences", "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", false), preferences(jni, x, self), {JValue(jni.newString("xash_id")), JValue(jni.newString(""))});
+        });
+        j.method(cls, "saveAndroidID", "(Ljava/lang/String;)V", [preferences](Jni& jni, Ctx& x, jobject self, const auto& args) {
+            const std::string editor = "android/content/SharedPreferences$Editor";
+            const jobject edit = jobject(jni.invoke(x, jni.methodId("android/content/SharedPreferences", "edit", "()Landroid/content/SharedPreferences$Editor;", false), preferences(jni, x, self), {}));
+            jni.invoke(x, jni.methodId(editor, "putString", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;", false), edit, {JValue(jni.newString("xash_id")), args[0]});
+            return jni.invoke(x, jni.methodId(editor, "commit", "()Z", false), edit, {});
+        });
+        // What is in a folder of the APK's assets: the engine looks for its fonts, controls and translations this way.
+        j.method(cls, "getAssetsList", "(ZLjava/lang/String;)[Ljava/lang/String;", [assets](Jni& jni, Ctx& x, jobject, const auto& args) {
+            if (!args[0]) return JValue(jni.newArray('L', 0));
+            return jni.invoke(x, jni.methodId("android/content/res/AssetManager", "list", "(Ljava/lang/String;)[Ljava/lang/String;", false), jobject(assets), {args[1]});
+        });
         j.method(cls, "getCallingPackage", "()Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); }); // launched directly
         linkExternalFiles(p, fs::path(base) / "valve");
         env["XASH3D_BASEDIR"] = p.guestPath(base);

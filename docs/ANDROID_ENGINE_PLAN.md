@@ -5,6 +5,22 @@ Written 2027-01-01 from measurements at `560c9573` (#643) and `991b6911` (#644),
 
 Of 40 free games, 18 show a picture with either version. [HANDOFF_ASTRA.md](HANDOFF_ASTRA.md) has the list of games and where each stops.
 
+## Where it stands (2027-01-01, later)
+
+Done, and what it gave (same bench, same 40 games: 18 showed a picture, now 21, none got worse):
+
+| Step | Now |
+|---|---|
+| #644 (section 1) | fixed and merged with #645 |
+| Hashing, elements at their own size, fields in the object, linked calls and fields (section 2, 1-3) | `HashMap.get` 1 microsecond at any size; a field add 106 ns (550); a call about 150 ns (600-900); `byte[]` of 1 MB takes 1 MB |
+| Android's own collections, JSON, `java.util.concurrent`, sparse arrays | in the boot library (`src/runtime/android/boot`) |
+| Reflection that calls a game's code, generic types, stack traces, real threads | `CoreReflect`, `JavaGenerics.cpp`, `JavaThreads.cpp` |
+| Android's own library tests (section 4) | 709 of 824 pass, run by hand so far; making them a check in the repo is open |
+| Half-Life's engine (Xash3D, built from its official source) | all libraries load, its console draws; a real game needs the owner's own data |
+
+Open, in this order: real resources, themes and layouts (section 3); real `Bitmap` and `Canvas`; dates and numbers as Android
+writes them; the library tests as a check; garbage collection (section 2, 4).
+
 ## 1. #644: change before it merges
 
 1. **A closed descriptor is reported ready for ever.** `descriptorEvents` in `Looper.cpp` answers INVALID when a game closed a

@@ -4,6 +4,7 @@
 #include "runtime/android/Jni.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
+#include "runtime/android/dex/JavaText.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/Heap.hpp"
 #include "runtime/Rest.hpp"
@@ -24,14 +25,21 @@ namespace {
 
 std::string str(Jni& j, JValue v) { return j.string(jobject(v)); }
 
-jobject singleton(Jni& j, const std::string& cls) {
-    const std::string key = "hvm.singleton." + cls;
-    std::lock_guard<std::recursive_mutex> lk(j.mu);
-    if (auto it = j.staticFields.find(key); it != j.staticFields.end()) return jobject(it->second);
-    const jobject h = j.newObject(cls);
-    if (JObject* o = j.get(h)) o->permanent = true;
-    j.staticFields[key] = h;
-    return h;
+struct LifecycleCallbacks {
+    explicit LifecycleCallbacks(Process&) {}
+    std::vector<jobject> all;
+};   // Application.registerActivityLifecycleCallbacks
+void tellLifecycle(Jni& j, Ctx& x, const std::string& what, jobject activity, std::optional<JValue> saved = {}) {
+    std::vector<jobject> all;
+    {
+        auto& heard = x.proc.service<LifecycleCallbacks>();
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        all = heard.all;
+    }
+    std::vector<JValue> args{JValue(activity)};
+    if (saved) args.push_back(*saved);
+    for (const jobject one : all)
+        j.invoke(x, j.methodId("android/app/Application$ActivityLifecycleCallbacks", what, saved ? "(Landroid/app/Activity;Landroid/os/Bundle;)V" : "(Landroid/app/Activity;)V", false), one, args);
 }
 
 jobject newFileObj(Jni& j, const std::string& guestPath) {
@@ -58,6 +66,7 @@ struct NioBuf {
     uint32_t elemSize = 1;     // 1 (byte), 2 (short/char), 4 (int/float), 8 (long/double)
     bool direct = false;
     bool littleEndian = false; // Java ByteBuffer defaults to BIG_ENDIAN
+    int32_t mark = -1;
 };
 
 std::shared_ptr<NioBuf> nioOf(Jni& j, jobject self) {
@@ -91,21 +100,6 @@ void syncDirectFields(Jni& j, jobject h, const NioBuf& b) {
     }
 }
 
-uint8_t readByteAt(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos) {
-    if (b.direct) return x.mem.read<uint8_t>(b.addr + bytePos);
-    std::lock_guard<std::recursive_mutex> lk(j.mu);
-    if (JObject* arr = j.get(b.array); arr && size_t(b.byteOffset) + bytePos < arr->data.size())
-        return arr->data[size_t(b.byteOffset) + bytePos];
-    return 0;
-}
-
-void writeByteAt(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos, uint8_t v) {
-    if (b.direct) { x.mem.write<uint8_t>(b.addr + bytePos, v); return; }
-    std::lock_guard<std::recursive_mutex> lk(j.mu);
-    if (JObject* arr = j.get(b.array); arr && size_t(b.byteOffset) + bytePos < arr->data.size())
-        arr->data[size_t(b.byteOffset) + bytePos] = v;
-}
-
 void readBytesAt(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos, uint8_t* dst, uint32_t count) {
     if (!count) return;
     if (b.direct) {
@@ -128,38 +122,6 @@ void writeBytesAt(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos, const uint8
         std::memcpy(arr->data.data() + size_t(b.byteOffset) + bytePos, src, count);
 }
 
-uint16_t readU16(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos) {
-    uint8_t raw[2] = {};
-    readBytesAt(j, x, b, bytePos, raw, 2);
-    return b.littleEndian ? uint16_t(raw[0] | (uint16_t(raw[1]) << 8))
-                          : uint16_t((uint16_t(raw[0]) << 8) | raw[1]);
-}
-
-void writeU16(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos, uint16_t v) {
-    uint8_t raw[2];
-    if (b.littleEndian) { raw[0] = uint8_t(v); raw[1] = uint8_t(v >> 8); }
-    else { raw[0] = uint8_t(v >> 8); raw[1] = uint8_t(v); }
-    writeBytesAt(j, x, b, bytePos, raw, 2);
-}
-
-uint32_t readU32(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos) {
-    uint8_t raw[4] = {};
-    readBytesAt(j, x, b, bytePos, raw, 4);
-    if (b.littleEndian)
-        return uint32_t(raw[0]) | (uint32_t(raw[1]) << 8) | (uint32_t(raw[2]) << 16) | (uint32_t(raw[3]) << 24);
-    return (uint32_t(raw[0]) << 24) | (uint32_t(raw[1]) << 16) | (uint32_t(raw[2]) << 8) | uint32_t(raw[3]);
-}
-
-void writeU32(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos, uint32_t v) {
-    uint8_t raw[4];
-    if (b.littleEndian) {
-        raw[0] = uint8_t(v); raw[1] = uint8_t(v >> 8); raw[2] = uint8_t(v >> 16); raw[3] = uint8_t(v >> 24);
-    } else {
-        raw[0] = uint8_t(v >> 24); raw[1] = uint8_t(v >> 16); raw[2] = uint8_t(v >> 8); raw[3] = uint8_t(v);
-    }
-    writeBytesAt(j, x, b, bytePos, raw, 4);
-}
-
 jobject makeViewBuffer(Jni& j, const std::string& cls, const NioBuf& src, uint32_t elemSize) {
     auto v = std::make_shared<NioBuf>();
     const uint32_t remBytes = (src.limit > src.position ? src.limit - src.position : 0) * src.elemSize;
@@ -179,6 +141,219 @@ jobject makeViewBuffer(Jni& j, const std::string& cls, const NioBuf& src, uint32
     }
     syncDirectFields(j, obj, *v);
     return obj;
+}
+
+// The seven buffers of java.nio differ only in what one element is.
+struct ElementKind {
+    const char* name;   // "Float" in FloatBuffer
+    char type;
+    uint32_t size;
+};
+constexpr ElementKind kElementKinds[] = {{"Byte", 'B', 1}, {"Char", 'C', 2}, {"Short", 'S', 2}, {"Int", 'I', 4}, {"Long", 'J', 8}, {"Float", 'F', 4}, {"Double", 'D', 8}};
+
+uint64_t loadElement(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos, uint32_t size) {
+    uint8_t raw[8] = {};
+    readBytesAt(j, x, b, bytePos, raw, size);
+    uint64_t bits = 0;
+    for (uint32_t i = 0; i < size; ++i) bits |= uint64_t(raw[i]) << 8 * (b.littleEndian ? i : size - 1 - i);
+    return bits;
+}
+void storeElement(Jni& j, Ctx& x, const NioBuf& b, uint32_t bytePos, uint32_t size, uint64_t bits) {
+    uint8_t raw[8];
+    for (uint32_t i = 0; i < size; ++i) raw[i] = uint8_t(bits >> 8 * (b.littleEndian ? i : size - 1 - i));
+    writeBytesAt(j, x, b, bytePos, raw, size);
+}
+JValue elementValue(char type, uint64_t bits) {
+    return type == 'B' ? uint32_t(int32_t(int8_t(bits))) : type == 'S' ? uint32_t(int32_t(int16_t(bits))) : JValue(bits);
+}
+
+jobject makeArrayBuffer(Jni& j, const ElementKind& kind, jobject array, uint32_t position, uint32_t limit, uint32_t capacity) {
+    auto b = std::make_shared<NioBuf>();
+    b->array = array;
+    b->capacity = capacity;
+    b->limit = limit;
+    b->position = position;
+    b->elemSize = kind.size;
+    b->littleEndian = kind.size > 1;   // an array has the processor's own order; only a ByteBuffer starts the other way
+    const jobject made = j.newObject("java/nio/" + std::string(kind.name) + "Buffer");
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    if (JObject* o = j.get(made)) o->host = b;
+    return made;
+}
+
+// Moves count elements between the buffer, from its position on, and an array.
+void moveElements(Jni& j, Ctx& x, jobject self, jobject array, uint32_t offset, uint32_t count, bool all, bool toBuffer) {
+    auto b = nioOf(j, self);
+    if (!b) return;
+    const uint32_t size = b->elemSize;
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    JObject* arr = j.get(array);
+    if (!arr) throw Dex::JavaException{u"Ljava/lang/NullPointerException;"};
+    const auto length = uint32_t(arr->data.size() / size);
+    if (all) { offset = 0; count = length; }
+    if (uint64_t(offset) + count > length) throw Dex::JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+    if (count > b->limit - b->position) throw Dex::JavaException{toBuffer ? u"Ljava/nio/BufferOverflowException;" : u"Ljava/nio/BufferUnderflowException;"};
+    const auto swap = [&](uint8_t* bytes) {
+        if (!b->littleEndian && size > 1) for (uint32_t i = 0; i < count; ++i) std::reverse(bytes + i * size, bytes + (i + 1) * size);
+    };
+    std::vector<uint8_t> bytes(size_t(count) * size);
+    if (toBuffer) {
+        if (count) std::memcpy(bytes.data(), arr->data.data() + size_t(offset) * size, bytes.size());
+        swap(bytes.data());
+        writeBytesAt(j, x, *b, b->position * size, bytes.data(), uint32_t(bytes.size()));
+    } else {
+        readBytesAt(j, x, *b, b->position * size, bytes.data(), uint32_t(bytes.size()));
+        swap(bytes.data());
+        if (count) std::memcpy(arr->data.data() + size_t(offset) * size, bytes.data(), bytes.size());
+    }
+    b->position += count;
+    syncDirectFields(j, self, *b);
+}
+
+void registerBuffer(Jni& j, const ElementKind& kind) {
+    const std::string cls = "java/nio/" + std::string(kind.name) + "Buffer", made = ")L" + cls + ";", type(1, kind.type);
+    const char letter = kind.type;
+    const uint32_t size = kind.size;
+    const auto of = [](Jni& j, jobject h) {
+        auto b = nioOf(j, h);
+        if (!b) throw Dex::JavaException{u"Ljava/lang/NullPointerException;"};
+        return b;
+    };
+    j.method(cls, "allocate", "(I" + made, [kind](Jni& j, Ctx&, jobject, const auto& a) {
+        if (int32_t(a[0]) < 0) throw Dex::JavaException{u"Ljava/lang/IllegalArgumentException;"};
+        const auto n = uint32_t(a[0]);
+        return JValue(makeArrayBuffer(j, kind, j.newArray(kind.type, n), 0, n, n));
+    });
+    const auto wrap = [kind](Jni& j, jobject array, const JValue* at) {
+        uint32_t length = 0;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            JObject* o = j.get(array);
+            if (!o) throw Dex::JavaException{u"Ljava/lang/NullPointerException;"};
+            length = uint32_t(o->data.size() / kind.size);
+        }
+        const uint32_t from = at ? uint32_t(at[0]) : 0, count = at ? uint32_t(at[1]) : length;
+        if (uint64_t(from) + count > length) throw Dex::JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+        return JValue(makeArrayBuffer(j, kind, array, from, from + count, length));
+    };
+    j.method(cls, "wrap", "([" + type + made, [wrap](Jni& j, Ctx&, jobject, const auto& a) { return wrap(j, jobject(a[0]), nullptr); });
+    j.method(cls, "wrap", "([" + type + "II" + made, [wrap](Jni& j, Ctx&, jobject, const auto& a) { return wrap(j, jobject(a[0]), &a[1]); });
+    j.method(cls, "hasArray", "()Z", [of](Jni& j, Ctx&, jobject self, const auto&) { auto b = of(j, self); return JValue(!b->direct && b->array); });
+    j.method(cls, "array", "()[" + type, [of](Jni& j, Ctx&, jobject self, const auto&) {
+        auto b = of(j, self);
+        if (b->direct || !b->array) throw Dex::JavaException{u"Ljava/lang/UnsupportedOperationException;"};
+        return JValue(b->array);
+    });
+    j.method(cls, "arrayOffset", "()I", [of](Jni& j, Ctx&, jobject self, const auto&) { auto b = of(j, self); return JValue(b->byteOffset / b->elemSize); });
+
+    // One element of `bytes` at the position, or at a[0] (in bytes for a ByteBuffer, which is all that reads others than its own).
+    const auto place = [of](Jni& j, jobject self, uint32_t bytes, const JValue* index, bool writes) {
+        auto b = of(j, self);
+        const uint32_t units = bytes / b->elemSize;
+        if (index) {
+            if (uint64_t(uint32_t(*index)) + units > b->limit) throw Dex::JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+            return std::pair(b, uint32_t(*index) * b->elemSize);
+        }
+        if (b->position + units > b->limit) throw Dex::JavaException{writes ? u"Ljava/nio/BufferOverflowException;" : u"Ljava/nio/BufferUnderflowException;"};
+        const uint32_t at = b->position * b->elemSize;
+        b->position += units;
+        syncDirectFields(j, self, *b);
+        return std::pair(b, at);
+    };
+    const auto access = [&](const std::string& suffix, char letter, uint32_t size) {
+        const std::string one(1, letter);
+        for (const bool indexed : {false, true}) {
+            j.method(cls, "get" + suffix, (indexed ? "(I)" : "()") + one, [=](Jni& j, Ctx& x, jobject self, const auto& a) {
+                const auto [b, at] = place(j, self, size, indexed ? &a[0] : nullptr, false);
+                return elementValue(letter, loadElement(j, x, *b, at, size));
+            });
+            j.method(cls, "put" + suffix, (indexed ? "(I" : "(") + one + made, [=](Jni& j, Ctx& x, jobject self, const auto& a) {
+                const auto [b, at] = place(j, self, size, indexed ? &a[0] : nullptr, true);
+                storeElement(j, x, *b, at, size, uint64_t(a[indexed]));
+                return JValue(self);
+            });
+        }
+    };
+    access("", letter, size);
+    for (const bool puts : {false, true}) {
+        const std::string name = puts ? "put" : "get";
+        j.method(cls, name, "([" + type + made, [puts](Jni& j, Ctx& x, jobject self, const auto& a) {
+            moveElements(j, x, self, jobject(a[0]), 0, 0, true, puts);
+            return JValue(self);
+        });
+        j.method(cls, name, "([" + type + "II" + made, [puts](Jni& j, Ctx& x, jobject self, const auto& a) {
+            moveElements(j, x, self, jobject(a[0]), uint32_t(a[1]), uint32_t(a[2]), false, puts);
+            return JValue(self);
+        });
+    }
+    j.method(cls, "put", "(L" + cls + ";" + made, [of](Jni& j, Ctx& x, jobject self, const auto& a) {
+        auto to = of(j, self), from = of(j, jobject(a[0]));
+        if (to == from) throw Dex::JavaException{u"Ljava/lang/IllegalArgumentException;"};
+        const uint32_t n = from->limit - from->position, size = to->elemSize;
+        if (n > to->limit - to->position) throw Dex::JavaException{u"Ljava/nio/BufferOverflowException;"};
+        std::vector<uint8_t> bytes(size_t(n) * size);
+        readBytesAt(j, x, *from, from->position * size, bytes.data(), uint32_t(bytes.size()));
+        if (from->littleEndian != to->littleEndian && size > 1) for (uint32_t i = 0; i < n; ++i) std::reverse(bytes.begin() + i * size, bytes.begin() + (i + 1) * size);
+        writeBytesAt(j, x, *to, to->position * size, bytes.data(), uint32_t(bytes.size()));
+        from->position += n;
+        to->position += n;
+        syncDirectFields(j, jobject(a[0]), *from);
+        syncDirectFields(j, self, *to);
+        return JValue(self);
+    });
+    // Others that look at the same memory.
+    j.method(cls, "slice", "()L" + cls + ";", [of](Jni& j, Ctx&, jobject self, const auto&) {
+        auto b = of(j, self);
+        std::string own;
+        { std::lock_guard<std::recursive_mutex> lk(j.mu); own = j.get(self)->cls; }
+        const jobject view = makeViewBuffer(j, own, *b, b->elemSize);
+        if (b->elemSize == 1) nioOf(j, view)->littleEndian = false;
+        return JValue(view);
+    });
+    for (const char* name : {"duplicate", "asReadOnlyBuffer"})
+        j.method(cls, name, "()L" + cls + ";", [of](Jni& j, Ctx&, jobject self, const auto&) {
+            auto b = std::make_shared<NioBuf>(*of(j, self));
+            if (b->elemSize == 1) b->littleEndian = false;
+            std::string own;
+            { std::lock_guard<std::recursive_mutex> lk(j.mu); own = j.get(self)->cls; }
+            const jobject view = j.newObject(own);
+            { std::lock_guard<std::recursive_mutex> lk(j.mu); j.get(view)->host = b; }
+            syncDirectFields(j, view, *b);
+            return JValue(view);
+        });
+    j.method(cls, "compact", "()L" + cls + ";", [of](Jni& j, Ctx& x, jobject self, const auto&) {
+        auto b = of(j, self);
+        const uint32_t n = b->limit - b->position;
+        std::vector<uint8_t> bytes(size_t(n) * b->elemSize);
+        readBytesAt(j, x, *b, b->position * b->elemSize, bytes.data(), uint32_t(bytes.size()));
+        writeBytesAt(j, x, *b, 0, bytes.data(), uint32_t(bytes.size()));
+        b->position = n;
+        b->limit = b->capacity;
+        syncDirectFields(j, self, *b);
+        return JValue(self);
+    });
+    j.method(cls, "equals", "(Ljava/lang/Object;)Z", [](Jni& j, Ctx& x, jobject self, const auto& a) {
+        auto b = nioOf(j, self), c = nioOf(j, jobject(a[0]));
+        if (!b || !c || b->elemSize != c->elemSize || b->limit - b->position != c->limit - c->position) return JValue(0);
+        for (uint32_t i = 0; i < b->limit - b->position; ++i)
+            if (loadElement(j, x, *b, (b->position + i) * b->elemSize, b->elemSize) != loadElement(j, x, *c, (c->position + i) * c->elemSize, c->elemSize)) return JValue(0);
+        return JValue(1);
+    });
+    if (size > 1) {
+        j.method(cls, "order", "()Ljava/nio/ByteOrder;", [of](Jni& j, Ctx&, jobject self, const auto&) {
+            auto b = of(j, self);
+            return JValue(j.staticFields[b->littleEndian ? "java/nio/ByteOrder.LITTLE_ENDIAN" : "java/nio/ByteOrder.BIG_ENDIAN"]);
+        });
+        return;
+    }
+    for (const ElementKind& other : kElementKinds) {
+        if (other.size == 1) continue;
+        access(other.name, other.type, other.size);
+        const std::string view = "java/nio/" + std::string(other.name) + "Buffer";
+        j.method(cls, "as" + std::string(other.name) + "Buffer", "()L" + view + ";", [of, view, size = other.size](Jni& j, Ctx&, jobject self, const auto&) {
+            return JValue(makeViewBuffer(j, view, *of(j, self), size));
+        });
+    }
 }
 
 void initLayoutParamsFields(Jni& j, jobject obj, int32_t w, int32_t h) {
@@ -319,57 +494,6 @@ void registerNioBuffers(Jni& j) {
         syncDirectFields(j, obj, *b);
         return JValue(obj);
     });
-    j.method(kBB, "allocate", "(I)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const uint32_t cap = uint32_t(std::max<int32_t>(0, int32_t(a[0])));
-        const jobject arr = j.newArray('B', cap);
-        auto b = std::make_shared<NioBuf>();
-        b->array = arr;
-        b->capacity = cap;
-        b->limit = cap;
-        b->elemSize = 1;
-        b->direct = false;
-        const jobject obj = j.newObject("java/nio/ByteBuffer");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(obj)) o->host = b;
-        return JValue(obj);
-    });
-    j.method(kBB, "wrap", "([B)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const jobject arr = jobject(a[0]);
-        uint32_t cap = 0;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(arr)) cap = uint32_t(o->data.size());
-        }
-        auto b = std::make_shared<NioBuf>();
-        b->array = arr;
-        b->capacity = cap;
-        b->limit = cap;
-        b->elemSize = 1;
-        const jobject obj = j.newObject("java/nio/ByteBuffer");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(obj)) o->host = b;
-        return JValue(obj);
-    });
-    j.method(kBB, "wrap", "([BII)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const jobject arr = jobject(a[0]);
-        const uint32_t off = uint32_t(std::max<int32_t>(0, int32_t(a[1])));
-        const uint32_t len = uint32_t(std::max<int32_t>(0, int32_t(a[2])));
-        uint32_t cap = 0;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(arr)) cap = uint32_t(o->data.size());
-        }
-        auto b = std::make_shared<NioBuf>();
-        b->array = arr;
-        b->capacity = cap;
-        b->position = std::min(off, cap);
-        b->limit = std::min(off + len, cap);
-        b->elemSize = 1;
-        const jobject obj = j.newObject("java/nio/ByteBuffer");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(obj)) o->host = b;
-        return JValue(obj);
-    });
     j.method(kBB, "order", "()Ljava/nio/ByteOrder;", [be, le](Jni& j, Ctx&, jobject self, const auto&) {
         auto b = nioOf(j, self);
         return JValue(b && b->littleEndian ? le : be);
@@ -381,348 +505,31 @@ void registerNioBuffers(Jni& j) {
         }
         return JValue(self);
     });
-    j.method(kBB, "slice", "()Ljava/nio/ByteBuffer;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        if (!b) return JValue(0);
-        return JValue(makeViewBuffer(j, b->direct ? "java/nio/DirectByteBuffer" : "java/nio/ByteBuffer", *b, 1));
+    for (const ElementKind& kind : kElementKinds) registerBuffer(j, kind);
+    j.method(kBuf, "mark", "()Ljava/nio/Buffer;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        if (auto b = nioOf(j, self)) b->mark = int32_t(b->position);
+        return JValue(self);
     });
-    j.method(kBB, "asFloatBuffer", "()Ljava/nio/FloatBuffer;", [](Jni& j, Ctx&, jobject self, const auto&) {
+    j.method(kBuf, "reset", "()Ljava/nio/Buffer;", [](Jni& j, Ctx&, jobject self, const auto&) {
         auto b = nioOf(j, self);
-        return JValue(b ? makeViewBuffer(j, "java/nio/FloatBuffer", *b, 4) : 0);
-    });
-    j.method(kBB, "asIntBuffer", "()Ljava/nio/IntBuffer;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        return JValue(b ? makeViewBuffer(j, "java/nio/IntBuffer", *b, 4) : 0);
-    });
-    j.method(kBB, "asShortBuffer", "()Ljava/nio/ShortBuffer;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        return JValue(b ? makeViewBuffer(j, "java/nio/ShortBuffer", *b, 2) : 0);
-    });
-    j.method(kBB, "get", "()B", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        if (!b || b->position >= b->limit) return JValue(0);
-        const int8_t v = int8_t(readByteAt(j, x, *b, b->position++));
-        syncDirectFields(j, self, *b);
-        return JValue(uint32_t(int32_t(v)));
-    });
-    j.method(kBB, "get", "(I)B", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto b = nioOf(j, self);
-        if (!b) return JValue(0);
-        const int8_t v = int8_t(readByteAt(j, x, *b, uint32_t(int32_t(a[0]))));
-        return JValue(uint32_t(int32_t(v)));
-    });
-    j.method(kBB, "get", "([B)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto b = nioOf(j, self);
-        if (!b) return JValue(self);
-        std::vector<uint8_t> tmp;
-        uint32_t len = 0;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* dst = j.get(jobject(a[0]))) len = uint32_t(dst->data.size());
-        }
-        len = std::min(len, b->limit > b->position ? b->limit - b->position : 0);
-        tmp.resize(len);
-        readBytesAt(j, x, *b, b->position, tmp.data(), len);
-        b->position += len;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* dst = j.get(jobject(a[0])); dst && len <= dst->data.size())
-                std::memcpy(dst->data.data(), tmp.data(), len);
-        }
+        if (!b || b->mark < 0) throw Dex::JavaException{u"Ljava/nio/InvalidMarkException;"};
+        b->position = uint32_t(b->mark);
         syncDirectFields(j, self, *b);
         return JValue(self);
     });
-    j.method(kBB, "get", "([BII)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto b = nioOf(j, self);
-        if (!b) return JValue(self);
-        const uint32_t off = uint32_t(int32_t(a[1]));
-        uint32_t len = uint32_t(int32_t(a[2]));
-        len = std::min(len, b->limit > b->position ? b->limit - b->position : 0);
-        std::vector<uint8_t> tmp(len);
-        readBytesAt(j, x, *b, b->position, tmp.data(), len);
-        b->position += len;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* dst = j.get(jobject(a[0])); dst && size_t(off) + len <= dst->data.size())
-                std::memcpy(dst->data.data() + off, tmp.data(), len);
-        }
-        syncDirectFields(j, self, *b);
-        return JValue(self);
-    });
-    j.method(kBB, "getInt", "()I", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        if (!b || b->position + 4 > b->limit) return JValue(0);
-        const uint32_t v = readU32(j, x, *b, b->position);
-        b->position += 4;
-        syncDirectFields(j, self, *b);
-        return JValue(v);
-    });
-    j.method(kBB, "getInt", "(I)I", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto b = nioOf(j, self);
-        return JValue(b ? readU32(j, x, *b, uint32_t(int32_t(a[0]))) : 0);
-    });
-    j.method(kBB, "put", "(B)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self); b && b->position < b->limit) {
-            writeByteAt(j, x, *b, b->position++, uint8_t(a[0]));
-            syncDirectFields(j, self, *b);
-        }
-        return JValue(self);
-    });
-    j.method(kBB, "put", "(IB)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self)) writeByteAt(j, x, *b, uint32_t(int32_t(a[0])), uint8_t(a[1]));
-        return JValue(self);
-    });
-    j.method(kBB, "put", "([B)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self)) {
-            std::vector<uint8_t> src;
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* arr = j.get(jobject(a[0]))) src = arr->data;
-            }
-            const uint32_t n = std::min<uint32_t>(uint32_t(src.size()), b->limit > b->position ? b->limit - b->position : 0);
-            writeBytesAt(j, x, *b, b->position, src.data(), n);
-            b->position += n;
-            syncDirectFields(j, self, *b);
-        }
-        return JValue(self);
-    });
-    j.method(kBB, "put", "([BII)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self)) {
-            const uint32_t off = uint32_t(int32_t(a[1]));
-            uint32_t len = uint32_t(int32_t(a[2]));
-            std::vector<uint8_t> src;
-            {
-                std::lock_guard<std::recursive_mutex> lk(j.mu);
-                if (JObject* arr = j.get(jobject(a[0])); arr && size_t(off) + len <= arr->data.size())
-                    src.assign(arr->data.begin() + off, arr->data.begin() + off + len);
-            }
-            const uint32_t n = std::min<uint32_t>(uint32_t(src.size()), b->limit > b->position ? b->limit - b->position : 0);
-            writeBytesAt(j, x, *b, b->position, src.data(), n);
-            b->position += n;
-            syncDirectFields(j, self, *b);
-        }
-        return JValue(self);
-    });
-    j.method(kBB, "put", "(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto dst = nioOf(j, self);
-        auto src = nioOf(j, jobject(a[0]));
-        if (dst && src) {
-            const uint32_t srcRem = src->limit > src->position ? src->limit - src->position : 0;
-            const uint32_t dstRem = dst->limit > dst->position ? dst->limit - dst->position : 0;
-            const uint32_t n = std::min(srcRem, dstRem);
-            std::vector<uint8_t> tmp(n);
-            readBytesAt(j, x, *src, src->position, tmp.data(), n);
-            src->position += n;
-            writeBytesAt(j, x, *dst, dst->position, tmp.data(), n);
-            dst->position += n;
-            syncDirectFields(j, jobject(a[0]), *src);
-            syncDirectFields(j, self, *dst);
-        }
-        return JValue(self);
-    });
-    j.method(kBB, "putInt", "(I)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self); b && b->position + 4 <= b->limit) {
-            writeU32(j, x, *b, b->position, uint32_t(a[0]));
-            b->position += 4;
-            syncDirectFields(j, self, *b);
-        }
-        return JValue(self);
-    });
-    j.method(kBB, "putInt", "(II)Ljava/nio/ByteBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self)) writeU32(j, x, *b, uint32_t(int32_t(a[0])), uint32_t(a[1]));
-        return JValue(self);
-    });
-    j.method(kBB, "hasArray", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        return JValue(b && !b->direct && b->array != 0 ? 1 : 0);
-    });
-    j.method(kBB, "array", "()[B", [](Jni& j, Ctx&, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        return JValue(b ? b->array : 0);
-    });
-    j.method(kBB, "arrayOffset", "()I", [](Jni& j, Ctx&, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        return JValue(b ? b->byteOffset : 0);
-    });
-
-    // java.nio.FloatBuffer
-    const std::string kFB = "java/nio/FloatBuffer";
-    j.method(kFB, "allocate", "(I)Ljava/nio/FloatBuffer;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const uint32_t cap = uint32_t(std::max<int32_t>(0, int32_t(a[0])));
-        auto b = std::make_shared<NioBuf>();
-        b->array = j.newArray('B', cap * 4);
-        b->capacity = cap;
-        b->limit = cap;
-        b->elemSize = 4;
-        b->direct = false;
-        const jobject obj = j.newObject("java/nio/FloatBuffer");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(obj)) o->host = b;
-        return JValue(obj);
-    });
-    j.method(kFB, "wrap", "([F)Ljava/nio/FloatBuffer;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const jobject arr = jobject(a[0]);
-        uint32_t cap = 0;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(arr)) cap = uint32_t(o->data.size() / 4);
-        }
-        auto b = std::make_shared<NioBuf>();
-        b->array = arr;
-        b->capacity = cap;
-        b->limit = cap;
-        b->elemSize = 4;
-        const jobject obj = j.newObject("java/nio/FloatBuffer");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(obj)) o->host = b;
-        return JValue(obj);
-    });
-    j.method(kFB, "get", "()F", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        if (!b || b->position >= b->limit) return JValue(0);
-        const uint32_t v = readU32(j, x, *b, (b->position++) * 4);
-        syncDirectFields(j, self, *b);
-        return JValue(v);
-    });
-    j.method(kFB, "get", "(I)F", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto b = nioOf(j, self);
-        return JValue(b ? readU32(j, x, *b, uint32_t(int32_t(a[0])) * 4) : 0);
-    });
-    j.method(kFB, "put", "(F)Ljava/nio/FloatBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self); b && b->position < b->limit) {
-            writeU32(j, x, *b, (b->position++) * 4, uint32_t(a[0]));
-            syncDirectFields(j, self, *b);
-        }
-        return JValue(self);
-    });
-    j.method(kFB, "put", "(IF)Ljava/nio/FloatBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self)) writeU32(j, x, *b, uint32_t(int32_t(a[0])) * 4, uint32_t(a[1]));
-        return JValue(self);
-    });
-    auto putFloats = [](Jni& j, Ctx& x, jobject self, jobject arrHandle, uint32_t off, uint32_t len, bool fullArray) {
-        auto b = nioOf(j, self);
-        if (!b) return;
-        std::vector<uint32_t> vals;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* arr = j.get(arrHandle);
-            if (!arr) return;
-            const uint32_t total = uint32_t(arr->data.size() / 4);
-            if (fullArray) { off = 0; len = total; }
-            if (off + len > total) len = off < total ? total - off : 0;
-            vals.resize(len);
-            if (len) std::memcpy(vals.data(), arr->data.data() + size_t(off) * 4, size_t(len) * 4);
-        }
-        const uint32_t n = std::min<uint32_t>(uint32_t(vals.size()), b->limit > b->position ? b->limit - b->position : 0);
-        for (uint32_t i = 0; i < n; ++i) writeU32(j, x, *b, (b->position++) * 4, vals[i]);
-        syncDirectFields(j, self, *b);
+    const std::string chars = "java/nio/CharBuffer";
+    const auto rest = [](Jni& j, Ctx& x, jobject self) {
+        std::u16string text;
+        if (auto b = nioOf(j, self)) for (uint32_t i = b->position; i < b->limit; ++i) text += char16_t(loadElement(j, x, *b, i * b->elemSize, 2));
+        return text;
     };
-    j.method(kFB, "put", "([F)Ljava/nio/FloatBuffer;", [putFloats](Jni& j, Ctx& x, jobject self, const auto& a) {
-        putFloats(j, x, self, jobject(a[0]), 0, 0, true);
-        return JValue(self);
-    });
-    j.method(kFB, "put", "([FII)Ljava/nio/FloatBuffer;", [putFloats](Jni& j, Ctx& x, jobject self, const auto& a) {
-        putFloats(j, x, self, jobject(a[0]), uint32_t(int32_t(a[1])), uint32_t(int32_t(a[2])), false);
-        return JValue(self);
-    });
-
-    // java.nio.IntBuffer
-    const std::string kIB = "java/nio/IntBuffer";
-    j.method(kIB, "allocate", "(I)Ljava/nio/IntBuffer;", [](Jni& j, Ctx&, jobject, const auto& a) {
-        const uint32_t cap = uint32_t(std::max<int32_t>(0, int32_t(a[0])));
-        auto b = std::make_shared<NioBuf>();
-        b->array = j.newArray('B', cap * 4);
-        b->capacity = cap;
-        b->limit = cap;
-        b->elemSize = 4;
-        b->direct = false;
-        const jobject obj = j.newObject("java/nio/IntBuffer");
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(obj)) o->host = b;
-        return JValue(obj);
-    });
-    j.method(kIB, "get", "()I", [](Jni& j, Ctx& x, jobject self, const auto&) {
+    j.method(chars, "length", "()I", [](Jni& j, Ctx&, jobject self, const auto&) { auto b = nioOf(j, self); return JValue(b ? b->limit - b->position : 0); });
+    j.method(chars, "charAt", "(I)C", [](Jni& j, Ctx& x, jobject self, const auto& a) {
         auto b = nioOf(j, self);
-        if (!b || b->position >= b->limit) return JValue(0);
-        const uint32_t v = readU32(j, x, *b, (b->position++) * 4);
-        syncDirectFields(j, self, *b);
-        return JValue(v);
+        if (!b || uint32_t(a[0]) >= b->limit - b->position) throw Dex::JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+        return loadElement(j, x, *b, (b->position + uint32_t(a[0])) * b->elemSize, 2);
     });
-    j.method(kIB, "get", "(I)I", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto b = nioOf(j, self);
-        return JValue(b ? readU32(j, x, *b, uint32_t(int32_t(a[0])) * 4) : 0);
-    });
-    j.method(kIB, "put", "(I)Ljava/nio/IntBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self); b && b->position < b->limit) {
-            writeU32(j, x, *b, (b->position++) * 4, uint32_t(a[0]));
-            syncDirectFields(j, self, *b);
-        }
-        return JValue(self);
-    });
-    j.method(kIB, "put", "(II)Ljava/nio/IntBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self)) writeU32(j, x, *b, uint32_t(int32_t(a[0])) * 4, uint32_t(a[1]));
-        return JValue(self);
-    });
-    j.method(kIB, "put", "([I)Ljava/nio/IntBuffer;", [putFloats](Jni& j, Ctx& x, jobject self, const auto& a) {
-        putFloats(j, x, self, jobject(a[0]), 0, 0, true);
-        return JValue(self);
-    });
-    j.method(kIB, "put", "([III)Ljava/nio/IntBuffer;", [putFloats](Jni& j, Ctx& x, jobject self, const auto& a) {
-        putFloats(j, x, self, jobject(a[0]), uint32_t(int32_t(a[1])), uint32_t(int32_t(a[2])), false);
-        return JValue(self);
-    });
-
-    // java.nio.ShortBuffer
-    const std::string kSB = "java/nio/ShortBuffer";
-    j.method(kSB, "get", "()S", [](Jni& j, Ctx& x, jobject self, const auto&) {
-        auto b = nioOf(j, self);
-        if (!b || b->position >= b->limit) return JValue(0);
-        const int16_t v = int16_t(readU16(j, x, *b, (b->position++) * 2));
-        syncDirectFields(j, self, *b);
-        return JValue(uint32_t(int32_t(v)));
-    });
-    j.method(kSB, "get", "(I)S", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        auto b = nioOf(j, self);
-        const int16_t v = b ? int16_t(readU16(j, x, *b, uint32_t(int32_t(a[0])) * 2)) : 0;
-        return JValue(uint32_t(int32_t(v)));
-    });
-    j.method(kSB, "put", "(S)Ljava/nio/ShortBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self); b && b->position < b->limit) {
-            writeU16(j, x, *b, (b->position++) * 2, uint16_t(a[0]));
-            syncDirectFields(j, self, *b);
-        }
-        return JValue(self);
-    });
-    j.method(kSB, "put", "(IS)Ljava/nio/ShortBuffer;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (auto b = nioOf(j, self)) writeU16(j, x, *b, uint32_t(int32_t(a[0])) * 2, uint16_t(a[1]));
-        return JValue(self);
-    });
-    auto putShorts = [](Jni& j, Ctx& x, jobject self, jobject arrHandle, uint32_t off, uint32_t len, bool fullArray) {
-        auto b = nioOf(j, self);
-        if (!b) return;
-        std::vector<uint16_t> vals;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* arr = j.get(arrHandle);
-            if (!arr) return;
-            const uint32_t total = uint32_t(arr->data.size() / 2);
-            if (fullArray) { off = 0; len = total; }
-            if (off + len > total) len = off < total ? total - off : 0;
-            vals.resize(len);
-            if (len) std::memcpy(vals.data(), arr->data.data() + size_t(off) * 2, size_t(len) * 2);
-        }
-        const uint32_t n = std::min<uint32_t>(uint32_t(vals.size()), b->limit > b->position ? b->limit - b->position : 0);
-        for (uint32_t i = 0; i < n; ++i) writeU16(j, x, *b, (b->position++) * 2, vals[i]);
-        syncDirectFields(j, self, *b);
-    };
-    j.method(kSB, "put", "([S)Ljava/nio/ShortBuffer;", [putShorts](Jni& j, Ctx& x, jobject self, const auto& a) {
-        putShorts(j, x, self, jobject(a[0]), 0, 0, true);
-        return JValue(self);
-    });
-    j.method(kSB, "put", "([SII)Ljava/nio/ShortBuffer;", [putShorts](Jni& j, Ctx& x, jobject self, const auto& a) {
-        putShorts(j, x, self, jobject(a[0]), uint32_t(int32_t(a[1])), uint32_t(int32_t(a[2])), false);
-        return JValue(self);
-    });
+    j.method(chars, "toString", "()Ljava/lang/String;", [rest](Jni& j, Ctx& x, jobject self, const auto&) { return JValue(j.newString(Dex::JavaText::toUtf8(rest(j, x, self)))); });
 }
 
 } // namespace
@@ -800,8 +607,37 @@ void registerJavaUi(Jni& j) {
     // android.app.Activity lifecycle and view hosting
     const std::string kAct = "android/app/Activity";
     j.method(kAct, "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    for (const char* lc : {"onStart", "onResume", "onPause", "onStop", "onRestart", "onDestroy"})
-        j.method(kAct, lc, "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    // As Activity's own code does it: each step tells those who asked the Application to hear of it.
+    for (const auto& [step, heard] : {std::pair{"onStart", "onActivityStarted"}, {"onResume", "onActivityResumed"}, {"onPause", "onActivityPaused"},
+                                      {"onStop", "onActivityStopped"}, {"onDestroy", "onActivityDestroyed"}, {"onRestart", ""}})
+        j.method(kAct, step, "()V", [heard](Jni& j, Ctx& x, jobject self, const auto&) {
+            if (*heard) tellLifecycle(j, x, heard, self);
+            return JValue(0);
+        });
+    j.method(kAct, "onCreate", "(Landroid/os/Bundle;)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            j.staticFields["hvm.activity"] = self;
+        }
+        tellLifecycle(j, x, "onActivityCreated", self, a[0]);
+        return JValue(0);
+    });
+    j.method("android/app/Application", "registerActivityLifecycleCallbacks", "(Landroid/app/Application$ActivityLifecycleCallbacks;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        auto& heard = x.proc.service<LifecycleCallbacks>();
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* o = j.get(jobject(a[0]))) {
+            o->permanent = true;
+            heard.all.push_back(jobject(a[0]));
+        }
+        return JValue(0);
+    });
+    j.method("android/app/Application", "unregisterActivityLifecycleCallbacks", "(Landroid/app/Application$ActivityLifecycleCallbacks;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        auto& heard = x.proc.service<LifecycleCallbacks>();
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        std::erase_if(heard.all, [&](jobject one) { return one == jobject(a[0]); });
+        return JValue(0);
+    });
+    j.method(kAct, "getActionBar", "()Landroid/app/ActionBar;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });   // as in an activity without a title
     j.method(kAct, "onWindowFocusChanged", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "onConfigurationChanged", "(Landroid/content/res/Configuration;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "onActivityResult", "(IILandroid/content/Intent;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1140,67 +976,6 @@ void registerJavaUi(Jni& j) {
     j.method("android/media/MediaScannerConnection", "scanFile",
              "(Landroid/content/Context;[Ljava/lang/String;[Ljava/lang/String;Landroid/media/MediaScannerConnection$OnScanCompletedListener;)V",
              [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    {
-        const std::string kSA = "android/util/SparseArray";
-        j.superclasses[kSA] = "java/lang/Object";
-        using SparseMap = std::map<int32_t, jobject>;
-        auto saOf = [](Jni& j, jobject self) -> std::shared_ptr<SparseMap> {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            if (!o) return nullptr;
-            if (auto* p = std::any_cast<std::shared_ptr<SparseMap>>(&o->host)) return *p;
-            auto m = std::make_shared<SparseMap>();
-            o->host = m;
-            return m;
-        };
-        j.method(kSA, "<init>", "()V", [saOf](Jni& j, Ctx&, jobject self, const auto&) { (void)saOf(j, self); return JValue(0); });
-        j.method(kSA, "<init>", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto&) { (void)saOf(j, self); return JValue(0); });
-        j.method(kSA, "put", "(ILjava/lang/Object;)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) (*m)[int32_t(a[0])] = jobject(a[1]);
-            return JValue(0);
-        });
-        j.method(kSA, "append", "(ILjava/lang/Object;)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) (*m)[int32_t(a[0])] = jobject(a[1]);
-            return JValue(0);
-        });
-        j.method(kSA, "get", "(I)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) if (auto it = m->find(int32_t(a[0])); it != m->end()) return JValue(it->second);
-            return JValue(0);
-        });
-        j.method(kSA, "get", "(ILjava/lang/Object;)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) if (auto it = m->find(int32_t(a[0])); it != m->end()) return JValue(it->second);
-            return JValue(a[1]);
-        });
-        j.method(kSA, "delete", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) m->erase(int32_t(a[0]));
-            return JValue(0);
-        });
-        j.method(kSA, "remove", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) m->erase(int32_t(a[0]));
-            return JValue(0);
-        });
-        j.method(kSA, "size", "()I", [saOf](Jni& j, Ctx&, jobject self, const auto&) {
-            auto m = saOf(j, self); return JValue(m ? uint32_t(m->size()) : 0u);
-        });
-        j.method(kSA, "clear", "()V", [saOf](Jni& j, Ctx&, jobject self, const auto&) {
-            if (auto m = saOf(j, self)) m->clear();
-            return JValue(0);
-        });
-        j.method(kSA, "keyAt", "(I)I", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) {
-                int32_t idx = int32_t(a[0]);
-                for (const auto& [k, _] : *m) if (idx-- == 0) return JValue(uint32_t(k));
-            }
-            return JValue(0);
-        });
-        j.method(kSA, "valueAt", "(I)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) {
-                int32_t idx = int32_t(a[0]);
-                for (const auto& [_, v] : *m) if (idx-- == 0) return JValue(v);
-            }
-            return JValue(0);
-        });
-    }
     j.method("android/content/Context", "startActivities", "([Landroid/content/Intent;Landroid/os/Bundle;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/content/res/TypedArray"] = "java/lang/Object";
     j.method("android/content/res/TypedArray", "hasValue", "(I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
@@ -1483,6 +1258,10 @@ void registerJavaUi(Jni& j) {
     };
     j.method(kAct, "findViewById", "(I)Landroid/view/View;", resolveViewById);
     j.method("android/view/View", "findViewById", "(I)Landroid/view/View;", resolveViewById);
+    j.method("android/view/View", "generateViewId", "()I", [](Jni&, Ctx&, jobject, const auto&) {
+        static std::atomic<uint32_t> next{1};   // below 0x01000000, where a game's own numbers begin
+        return JValue(next++ % 0x00FFFFFF);
+    });
     j.method("android/view/Window", "findViewById", "(I)Landroid/view/View;", resolveViewById);
     // Standard Android View / ViewGroup / SurfaceView / Widget constructors and lifecycle methods
     for (const char* vc : {"android/view/View", "android/view/ViewGroup", "android/view/SurfaceView",
@@ -1590,11 +1369,6 @@ void registerJavaUi(Jni& j) {
         return JValue(o && o->fields["text"] ? o->fields["text"] : j.newString(""));
     });
     j.method("android/widget/TextView", "setTextColor", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/Thread", "sleep", "(JI)V", [](Jni&, Ctx& x, jobject, const auto& a) {
-        const int64_t ms = std::clamp<int64_t>(int64_t(a[0]), 0, 50);
-        if (ms > 0 && !x.proc.stopping()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-        return JValue(0);
-    });
     j.superclasses["android/content/res/ColorStateList"] = "java/lang/Object";
     j.method("android/content/res/ColorStateList", "getDefaultColor", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0xff000000u); });
     j.method("android/content/res/ColorStateList", "valueOf", "(I)Landroid/content/res/ColorStateList;", [](Jni& j, Ctx&, jobject, const auto&) {
@@ -1840,11 +1614,6 @@ void registerJavaUi(Jni& j) {
     j.method("android/widget/TextView", "<init>", "(Landroid/content/Context;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setText", "(Ljava/lang/CharSequence;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/widget/TextView", "setTextColor", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/lang/Thread", "sleep", "(JI)V", [](Jni&, Ctx& x, jobject, const auto& a) {
-        const int64_t ms = std::clamp<int64_t>(int64_t(a[0]), 0, 50);
-        if (ms > 0 && !x.proc.stopping()) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-        return JValue(0);
-    });
     j.superclasses["android/content/res/ColorStateList"] = "java/lang/Object";
     j.method("android/content/res/ColorStateList", "getDefaultColor", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0xff000000u); });
     j.method("android/content/res/ColorStateList", "valueOf", "(I)Landroid/content/res/ColorStateList;", [](Jni& j, Ctx&, jobject, const auto&) {
@@ -2088,19 +1857,15 @@ void registerJavaUi(Jni& j) {
     j.method("android/os/BaseBundle", "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto& a) { return a[1]; });
     j.method("android/content/Intent", "getExtras", "()Landroid/os/Bundle;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
-    // android.util.Log & SparseIntArray
+    // android.util.Log
     for (const char* lvl : {"v", "d", "i", "w", "e"}) {
         const std::string tagLvl = lvl;
         const auto logFn = [tagLvl](Jni& j, Ctx& x, jobject, const auto& a) {
             const LogLevel ll = (tagLvl == "e") ? LogLevel::Error : (tagLvl == "w") ? LogLevel::Warning : LogLevel::Info;
             std::string msg = str(j, a[1]);
             if (a.size() >= 3 && a[2]) {
-                std::string trCls;
-                { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(jobject(a[2]))) trCls = o->cls; }
-                const jobject m = jobject(j.invoke(x, j.methodId("java/lang/Throwable", "getMessage", "()Ljava/lang/String;", false), jobject(a[2]), {}));
-                const std::string trMsg = m ? str(j, m) : "";
                 if (!msg.empty()) msg += " — ";
-                msg += trCls + (trMsg.empty() ? "" : ": " + trMsg);
+                msg += Dex::describeException(j, x.proc, jobject(a[2]));
             }
             x.proc.logf(ll, "AndroidLog/%s [%s]: %s", tagLvl.c_str(), str(j, a[0]).c_str(), msg.c_str());
             return JValue(0);
@@ -2117,38 +1882,6 @@ void registerJavaUi(Jni& j) {
         return JValue(uint32_t(tag.size() + text.size() + 3));   // the level, and the two ends
     });
     j.method("android/util/Log", "isLoggable", "(Ljava/lang/String;I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    struct SparseMap { std::unordered_map<int32_t, int32_t> entries; };
-    j.method("android/util/SparseIntArray", "<init>", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = std::make_shared<SparseMap>();
-        return JValue(0);
-    });
-    j.method("android/util/SparseIntArray", "<init>", "(I)V", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = std::make_shared<SparseMap>();
-        return JValue(0);
-    });
-    j.method("android/util/SparseIntArray", "put", "(II)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self))
-            if (auto* m = std::any_cast<std::shared_ptr<SparseMap>>(&o->host)) (*m)->entries[int32_t(a[0])] = int32_t(a[1]);
-        return JValue(0);
-    });
-    j.method("android/util/SparseIntArray", "get", "(I)I", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self))
-            if (auto* m = std::any_cast<std::shared_ptr<SparseMap>>(&o->host))
-                if (auto it = (*m)->entries.find(int32_t(a[0])); it != (*m)->entries.end()) return JValue(uint32_t(it->second));
-        return JValue(0);
-    });
-    j.method("android/util/SparseIntArray", "get", "(II)I", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self))
-            if (auto* m = std::any_cast<std::shared_ptr<SparseMap>>(&o->host))
-                if (auto it = (*m)->entries.find(int32_t(a[0])); it != (*m)->entries.end()) return JValue(uint32_t(it->second));
-        return a[1];
-    });
-
     // android.view.InputDevice & MotionEvent extra getters
     j.method("android/view/InputDevice", "getDeviceIds", "()[I", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(j.newArray('I', 0));
@@ -2757,195 +2490,6 @@ void registerJavaUi(Jni& j) {
     j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/LogRecord;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/Level;Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/util/logging/Logger", "log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Throwable;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-
-    // java.lang.Thread
-    struct ThreadState {
-        std::mutex mu;
-        std::condition_variable cv;
-        bool started = false;
-        bool alive = false;
-        bool finished = false;
-        bool interrupted = false;
-        bool daemon = false;
-        int32_t priority = 5;
-        std::string name = "Thread";
-        jobject runnable = 0;
-    };
-    auto threadStateOf = [](Jni& j, jobject self) -> std::shared_ptr<ThreadState> {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        JObject* o = j.get(self);
-        if (!o) return nullptr;
-        if (auto* sp = std::any_cast<std::shared_ptr<ThreadState>>(&o->host)) return *sp;
-        auto st = std::make_shared<ThreadState>();
-        o->host = st;
-        return st;
-    };
-    const std::string kThread = "java/lang/Thread";
-    j.method(kThread, "<init>", "()V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        threadStateOf(j, self);
-        return JValue(0);
-    });
-    j.method(kThread, "<init>", "(Ljava/lang/String;)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->name = str(j, a[0]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "<init>", "(Ljava/lang/Runnable;)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->runnable = jobject(a[0]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "<init>", "(Ljava/lang/Runnable;Ljava/lang/String;)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->runnable = jobject(a[0]);
-            st->name = str(j, a[1]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "setName", "(Ljava/lang/String;)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->name = str(j, a[0]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "getName", "()Ljava/lang/String;", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        std::string nm = "Thread";
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            nm = st->name;
-        }
-        return JValue(j.newString(nm));
-    });
-    j.method(kThread, "setDaemon", "(Z)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->daemon = (a[0] & 1) != 0;
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "isDaemon", "()Z", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            return JValue(st->daemon ? 1 : 0);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "setPriority", "(I)V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto& a) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->priority = int32_t(a[0]);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "getPriority", "()I", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            return JValue(uint32_t(st->priority));
-        }
-        return JValue(5);
-    });
-    j.method(kThread, "interrupt", "()V", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->interrupted = true;
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "isInterrupted", "()Z", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            return JValue(st->interrupted ? 1 : 0);
-        }
-        return JValue(0);
-    });
-    j.method(kThread, "interrupted", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kThread, "isAlive", "()Z", [threadStateOf](Jni& j, Ctx&, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            return JValue(st->alive ? 1 : 0);
-        }
-        return JValue(0);
-    });
-    static thread_local jobject tlsCurrentJavaThread = 0;
-    j.method(kThread, "currentThread", "()Ljava/lang/Thread;", [threadStateOf](Jni& j, Ctx&, jobject, const auto&) {
-        if (tlsCurrentJavaThread) return JValue(tlsCurrentJavaThread);
-        const jobject cur = singleton(j, "java/lang/Thread");
-        if (auto st = threadStateOf(j, cur)) {
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->name = "main";
-            st->alive = true;
-        }
-        return JValue(cur);
-    });
-    j.method(kThread, "getStackTrace", "()[Ljava/lang/StackTraceElement;", [](Jni& j, Ctx&, jobject, const auto&) {
-        const jobject arr = j.newArray('L', 0);
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(arr)) o->cls = "[Ljava/lang/StackTraceElement;";
-        return JValue(arr);
-    });
-    j.method(kThread, "start", "()V", [threadStateOf](Jni& j, Ctx& x, jobject self, const auto&) {
-        std::string cls;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) cls = o->cls;
-        }
-        auto st = threadStateOf(j, self);
-        if (!st) return JValue(0);
-        jobject target = 0;
-        {
-            std::lock_guard<std::mutex> lk(st->mu);
-            if (st->started) return JValue(0);
-            st->started = true;
-            if (cls == "android/os/HandlerThread") {
-                st->alive = true;
-                return JValue(0);
-            }
-            target = st->runnable;
-            if (!target && !cls.empty() && cls != "java/lang/Thread") target = self;
-            if (!target) {
-                st->finished = true;
-                return JValue(0);
-            }
-            st->alive = true;
-        }
-        Process* proc = &x.proc;
-        Dex::guestScheduler(*proc)([proc, st, target, self] {
-            tlsCurrentJavaThread = self;
-            try {
-                auto& jniEnv = jni(*proc);
-                Ctx wx{*proc, proc->currentThread().cpu, proc->mem()};
-                std::string rcls;
-                {
-                    std::lock_guard<std::recursive_mutex> lk(jniEnv.mu);
-                    if (JObject* ro = jniEnv.get(target)) rcls = ro->cls;
-                }
-                JValue ignored = 0;
-                if (!rcls.empty()) {
-                    Dex::invokeFromJni(jniEnv, wx, {rcls, "run", "()V", false}, target, {}, rcls, false, ignored);
-                }
-            } catch (...) {}
-            tlsCurrentJavaThread = 0;
-            std::lock_guard<std::mutex> lk(st->mu);
-            st->alive = false;
-            st->finished = true;
-            st->cv.notify_all();
-        });
-        return JValue(0);
-    });
-    j.method(kThread, "join", "()V", [threadStateOf](Jni& j, Ctx& x, jobject self, const auto&) {
-        if (auto st = threadStateOf(j, self)) {
-            std::unique_lock<std::mutex> lk(st->mu);
-            while (st->started && !st->finished && !x.proc.stopping())
-                restFor(st->cv, lk, std::chrono::milliseconds(50));
-        }
-        return JValue(0);
-    });
 
     j.method("android/view/LayoutInflater", "getContext", "()Landroid/content/Context;", [](Jni& j, Ctx&, jobject self, const auto&) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);

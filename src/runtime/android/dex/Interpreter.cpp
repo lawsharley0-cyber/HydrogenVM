@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
+#include <memory>
 #include <type_traits>
 
 
@@ -14,18 +16,20 @@ namespace {
 
 template <class A, class B> A as(B value) { return std::bit_cast<A>(value); }
 
-ValueKind kindFor(const File& file, uint32_t type) {
-    switch (file.type(type).at(0)) {
-        case u'V': return ValueKind::Void;
-        case u'J': case u'D': return ValueKind::Wide;
-        case u'L': case u'[': return ValueKind::Reference;
-        default: return ValueKind::Word;
-    }
-}
-
 class Frame {
 public:
-    explicit Frame(const Code& code) : words_(code.registers), references_(code.registers) {}
+    explicit Frame(const Code& code) : count_(code.registers) {
+        if (count_ > kFew) {
+            more_ = std::make_unique<uint32_t[]>(count_);
+            moreReferences_ = std::make_unique<bool[]>(count_);
+            words_ = more_.get();
+            references_ = moreReferences_.get();
+        } else {
+            std::fill_n(few_, count_, 0u);
+            std::fill_n(fewReferences_, count_, false);
+        }
+    }
+    Frame(const Frame&) = delete;
 
     uint32_t word(unsigned reg) const {
         check(reg, 1);
@@ -60,11 +64,17 @@ public:
 
 private:
     void check(size_t reg, size_t width) const {
-        if (reg >= words_.size() || width > words_.size() - reg)
+        if (reg >= count_ || width > count_ - reg)
             throw FormatError("Dalvik register outside frame");
     }
-    std::vector<uint32_t> words_;
-    std::vector<bool> references_;
+    static constexpr size_t kFew = 24;   // most methods have no more
+    size_t count_;
+    uint32_t few_[kFew];
+    bool fewReferences_[kFew];
+    std::unique_ptr<uint32_t[]> more_;
+    std::unique_ptr<bool[]> moreReferences_;
+    uint32_t* words_ = few_;
+    bool* references_ = fewReferences_;
 };
 
 template <class U>
@@ -170,7 +180,7 @@ bool condition(unsigned op, uint32_t a, uint32_t b) {
     }
 }
 
-std::optional<uint32_t> exceptionTarget(Heap& heap, const File& file, const Code& code, uint32_t pc,
+std::optional<uint32_t> exceptionTarget(Arena& heap, const File& file, const Code& code, uint32_t pc,
                                         const JavaException& exception) {
     for (const auto& block : code.tries) {
         if (pc < block.start || pc - block.start >= block.count) continue;
@@ -220,7 +230,7 @@ uint32_t switchTarget(const Code& code, uint32_t pc, bool sparse, int32_t key) {
 
 class MonitorScope {
 public:
-    explicit MonitorScope(Heap& heap) : heap_(heap) {}
+    explicit MonitorScope(Arena& heap) : heap_(heap) {}
     ~MonitorScope() {
         // Process shutdown can cancel Object.wait before it reacquires the monitor.
         for (auto it = held_.rbegin(); it != held_.rend(); ++it) heap_.leave(*it, false);
@@ -239,7 +249,7 @@ public:
     }
 
 private:
-    Heap& heap_;
+    Arena& heap_;
     std::vector<uint32_t> held_;
 };
 
@@ -249,13 +259,13 @@ Value arrayValue(const Frame& frame, unsigned reg, char16_t component) {
     return {ValueKind::Word, frame.word(reg)};
 }
 
-char16_t component(Heap& heap, uint32_t ref) {
-    const auto descriptor = heap.typeOf(ref);
-    if (descriptor.size() < 2 || descriptor[0] != u'[') throw FormatError("expected array reference");
-    return descriptor[1];
+char16_t component(Arena& heap, uint32_t ref) {
+    const auto& type = heap.typeInfo(ref);
+    if (!type.item) throw FormatError("expected array reference");
+    return type.item;
 }
 
-void arrayOp(Heap& heap, Frame& f, unsigned op, unsigned value, unsigned arr, unsigned subscript) {
+void arrayOp(Arena& heap, Frame& f, unsigned op, unsigned value, unsigned arr, unsigned subscript) {
     const uint32_t ref = f.reference(arr);
     const int32_t index = as<int32_t>(f.word(subscript));
     const auto item = component(heap, ref);
@@ -267,7 +277,7 @@ void arrayOp(Heap& heap, Frame& f, unsigned op, unsigned value, unsigned arr, un
     else f.put(value, heap.element(ref, index));
 }
 
-void fillData(Heap& heap, const Code& code, uint32_t pc, uint32_t ref) {
+void fillData(Arena& heap, const Code& code, uint32_t pc, uint32_t ref) {
     const auto item = component(heap, ref);
     const auto payload = target(code, pc, as<int32_t>(units32(code, size_t(pc) + 1)));
     if (payload % 2 || unit(code, payload) != 0x0300) throw FormatError("invalid fill-array payload");
@@ -292,29 +302,51 @@ void fillData(Heap& heap, const Code& code, uint32_t pc, uint32_t ref) {
 
 } // namespace
 
-Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const EncodedMethod& method,
+namespace {
+struct Running {
+    Place place;
+    const Running* caller;
+};
+thread_local const Running* running = nullptr;
+} // namespace
+
+// A class as Java's own texts name it: java.lang.String, but [Ljava.lang.String; for an array.
+std::u16string readable(std::u16string type) {
+    std::replace(type.begin(), type.end(), u'/', u'.');
+    return type.starts_with(u'L') ? type.substr(1, type.size() - 2) : type;
+}
+
+std::vector<Place> callers(size_t most) {
+    std::vector<Place> all;
+    for (const auto* at = running; at && all.size() < most; at = at->caller) all.push_back(at->place);
+    return all;
+}
+
+Execution executeLinked(Arena& heap, Linkage* linkage, Unit& unitOf, const EncodedMethod& method,
                         std::span<const Value> args, Budget& budget) {
+    const File& file = unitOf.file;
     if (budget.depth >= 256) throw JavaException{u"Ljava/lang/StackOverflowError;"};
     struct Depth {
         Budget& budget;
-        explicit Depth(Budget& b) : budget(b) { ++budget.depth; }
-        ~Depth() { --budget.depth; }
-    } depth(budget);
+        Running here;
+        Depth(Budget& b, Place place) : budget(b), here{place, running} { ++budget.depth; running = &here; }
+        ~Depth() { --budget.depth; running = here.caller; }
+    } depth(budget, {&file, method.index});
     auto services = [&]() -> Linkage& {
         if (!linkage) throw FormatError("instruction requires a linked DEX class path");
         return *linkage;
     };
     if (!method.codeOffset) throw FormatError("method has no code");
-    const auto code = file.code(method.codeOffset);
-    const auto proto = file.proto(file.method(method.index).proto);
-    const auto returns = kindFor(file, proto.returnType);
+    const Code& code = file.body(method);
+    const Shape& shape = file.shape(file.method(method.index).proto);
+    const auto returns = shape.returns;
     Frame f(code);
     const bool receiver = !(method.flags & 8);
-    if (args.size() != proto.parameters.size() + receiver) throw FormatError("wrong Dalvik argument count");
+    if (args.size() != shape.letters.size() + receiver) throw FormatError("wrong Dalvik argument count");
     unsigned reg = code.registers - code.incoming;
     for (size_t i = 0; i < args.size(); ++i) {
         const auto expected = receiver && i == 0 ? ValueKind::Reference
-                                                  : kindFor(file, proto.parameters[i - receiver]);
+                                                  : kindOf(shape.letters[i - receiver]);
         if (args[i].kind != expected || expected == ValueKind::Void)
             throw FormatError("wrong Dalvik argument kind");
         f.put(reg, args[i]);
@@ -424,7 +456,7 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
                         break;
                     case 0x1a: case 0x1b: {
                         const auto index = op == 0x1a ? uint32_t(n(1)) : units32(code, size_t(pc) + 1);
-                        f.put(a8, {ValueKind::Reference, heap.intern(file.string(index))});
+                        f.put(a8, {ValueKind::Reference, unitOf.string(index)});
                         next = pc + (op == 0x1a ? 2 : 3);
                         break;
                     }
@@ -436,25 +468,25 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
                     case 0x1e: monitors.leave(f.reference(a8)); break;
                     case 0x1f: case 0x20: {
                         const auto ref = f.reference(op == 0x1f ? a8 : b4);
-                        const bool matches = ref && heap.assignable(heap.typeOf(ref), file.type(n(1)));
+                        const bool matches = ref && heap.instance(ref, file.type(n(1)));
                         if (op == 0x20) f.word(a4, matches);
-                        if (op == 0x1f && ref && !matches) throw JavaException{u"Ljava/lang/ClassCastException;"};
+                        if (op == 0x1f && ref && !matches) throw JavaException{u"Ljava/lang/ClassCastException;", 0, readable(heap.typeOf(ref)) + u" cannot be cast to " + readable(file.type(n(1)))};
                         next = pc + 2;
                         break;
                     }
                     case 0x21: f.word(a4, heap.length(f.reference(b4))); break;
                     case 0x22:
-                        f.put(a8, {ValueKind::Reference, services().newInstance(file.type(n(1)), budget)});
+                        f.put(a8, {ValueKind::Reference, services().newInstance(unitOf.type(n(1)), budget)});
                         next = pc + 2;
                         break;
                     case 0x23:
-                        f.put(a4, {ValueKind::Reference, heap.array(file.type(n(1)), as<int32_t>(f.word(b4)))});
+                        f.put(a4, {ValueKind::Reference, heap.array(unitOf.type(n(1)), as<int32_t>(f.word(b4)))});
                         next = pc + 2;
                         break;
                     case 0x24: case 0x25: {
                         const bool range = op == 0x25;
                         const unsigned count = range ? a8 : b4;
-                        const auto descriptor = file.type(n(1));
+                        const auto& descriptor = file.type(n(1));
                         if (descriptor.size() < 2 || descriptor[0] != u'[' || descriptor[1] == u'J' ||
                             descriptor[1] == u'D' || (!range && count > 5))
                             throw FormatError("invalid filled-new-array operands");
@@ -475,7 +507,7 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
                     case 0x27: {
                         const auto ref = f.reference(a8);
                         if (!ref) throw JavaException{u"Ljava/lang/NullPointerException;"};
-                        const auto type = heap.typeOf(ref);
+                        const auto& type = heap.typeOf(ref);
                         if (!heap.assignable(type, u"Ljava/lang/Throwable;")) throw FormatError("throw requires a Throwable");
                         throw JavaException{type, ref};
                     }
@@ -518,11 +550,11 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
                         const bool put = stat ? op >= 0x67 : op >= 0x59;
                         const unsigned reg = stat ? a8 : a4;
                         const auto index = n(1);
-                        const auto type = file.type(file.field(index).type);
+                        const auto& type = file.type(file.field(index).type);
                         const std::optional<uint32_t> receiver = stat ? std::nullopt : std::optional(f.reference(b4));
                         std::optional<Value> write;
                         if (put) write = arrayValue(f, reg, type.at(0));
-                        const auto value = services().field(file, index, receiver, write, budget);
+                        const auto value = services().field(unitOf, index, receiver, write, budget);
                         if (!put) f.put(reg, value);
                         next = pc + 2;
                         break;
@@ -538,19 +570,22 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
                             if (i >= count) throw FormatError("invoke argument outside register list");
                             return range ? registers + i : i == 4 ? a4 : (registers >> (4 * i)) & 15;
                         };
-                        std::vector<Value> call;
+                        Value few[8];
+                        std::vector<Value> many;
+                        if (count > std::size(few)) many.resize(count);
+                        Value* const call = many.empty() ? few : many.data();
+                        size_t given = 0;   // never more than `count`: each takes a register
                         unsigned i = 0;
                         if (kind != InvokeKind::Static)
-                            call.push_back({ValueKind::Reference, f.reference(argReg(i++))});
-                        for (const auto t : file.proto(file.method(n(1)).proto).parameters) {
-                            const auto param = file.type(t);
+                            call[given++] = {ValueKind::Reference, f.reference(argReg(i++))};
+                        for (const char16_t letter : file.shape(file.method(n(1)).proto).letters) {
                             const unsigned reg = argReg(i++);
-                            if ((param == u"J" || param == u"D") && argReg(i++) != reg + 1)
+                            if (kindOf(letter) == ValueKind::Wide && argReg(i++) != reg + 1)
                                 throw FormatError("wide invoke register pair is discontiguous");
-                            call.push_back(arrayValue(f, reg, param.at(0)));
+                            call[given++] = arrayValue(f, reg, letter);
                         }
                         if (i != count) throw FormatError("invoke argument word count disagrees with prototype");
-                        result = services().invoke(file, method, n(1), kind, call, budget);
+                        result = services().invoke(unitOf, method, n(1), kind, {call, given}, budget);
                         next = pc + 3;
                         break;
                     }
@@ -558,6 +593,10 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
                 }
             }
         } catch (JavaException& exception) {
+            if (!exception.reference && linkage) {
+                exception.reference = heap.object(exception.type);
+                linkage->raised(exception.reference, exception.message);
+            }
             const auto handler = exceptionTarget(heap, file, code, op == 0x1e ? pc + 1 : pc, exception);
             if (!handler) {
                 static const bool traceExc = std::getenv("HVM_DEX_TRACE_EXC") != nullptr;
@@ -578,10 +617,11 @@ Execution executeLinked(Heap& heap, Linkage* linkage, const File& file, const En
     }
 }
 
-Execution execute(Heap& heap, const File& file, const EncodedMethod& method,
+Execution execute(Arena& heap, const File& file, const EncodedMethod& method,
                   std::span<const Value> args, uint64_t instructionLimit) {
     Budget budget{instructionLimit};
-    return executeLinked(heap, nullptr, file, method, args, budget);
+    Unit unit(heap, file);
+    return executeLinked(heap, nullptr, unit, method, args, budget);
 }
 
 } // namespace Hydrogen::Runtime::Android::Dex

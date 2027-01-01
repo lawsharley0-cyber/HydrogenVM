@@ -222,6 +222,11 @@ std::optional<Value> CoreMath::invoke(std::u16string_view type,
         }
     }
 
+    if (name == u"ulp" && args.size() == 1) {
+        if (signature == u"(F)F") { const float a = std::fabs(asFloat(args[0])); return f32(std::isinf(a) ? a : a == std::numeric_limits<float>::max() ? 0x1p104f : std::nextafter(a, INFINITY) - a); }
+        if (signature == u"(D)D") { const double a = std::fabs(asDouble(args[0])); return f64(std::isinf(a) ? a : a == std::numeric_limits<double>::max() ? 0x1p971 : std::nextafter(a, INFINITY) - a); }
+    }
+
     if (name == u"random" && signature == u"()D" && args.empty()) {
         thread_local std::mt19937_64 gen(std::random_device{}());
         std::uniform_real_distribution<double> dist(0.0, 1.0);

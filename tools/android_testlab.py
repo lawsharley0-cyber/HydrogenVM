@@ -199,7 +199,7 @@ def run_import_check(hvm: str, work: Path, timeout: int) -> dict:
 def compile_java_checks(work: Path, timeout: int, sources: list[str]) -> dict:
     """Object files for the DEX checks: what they share is compiled once, and everything side by side."""
     dex = ROOT / "src/runtime/android/dex"
-    shared = [dex / (name + ".cpp") for name in ("DexFile", "CoreCollections", "CoreCollectionsMore", "CoreLang", "CoreMath", "CoreRandom",
+    shared = [dex / (name + ".cpp") for name in ("DexFile", "CoreLang", "JavaText", "CoreMath", "CoreRandom",
                                                  "CoreRegex", "Interpreter", "Heap", "Machine")]
     shared += [ROOT / "src/runtime/GuestClock.cpp", ROOT / "src/runtime/Rest.cpp"]
     if sys.platform == "darwin":
@@ -287,6 +287,7 @@ def main() -> int:
         checks = {
             "DexLayout": "DEX layout",
             "DexExecution": "Dalvik execution",
+            "DexHeap": "heap of Java objects",
             "DexLinkage": "Dalvik class linkage and threads",
             "DexRandom": "java.util.Random",
             "DexMath": "java.lang.Math",

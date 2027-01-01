@@ -579,42 +579,63 @@ void registerPools(Jni& j) {
 // ----------------------------------------------------------------------------- threads ---
 
 void registerThreads(Jni& j) {
-    const std::string t = "java/lang/Thread", e = "java/lang/StackTraceElement";
-    const auto sleep = [](Jni&, Ctx& x, jobject, const auto& a) {
-        // The game's own clock: slow motion and fast forward count here too.
-        const uint64_t until = GuestClock::monotonicNs() + uint64_t(std::clamp<int64_t>(int64_t(a[0]), 0, int64_t(1) << 40)) * 1000000;
-        for (;;) {
-            if (x.proc.stopping()) throw ProcessExit(0, "stopping");
-            const uint64_t now = GuestClock::monotonicNs();
-            if (now >= until) return JValue(0);
-            restFor(std::chrono::nanoseconds(std::min<uint64_t>(until - now, 20000000)));
-        }
-    };
-    j.method(t, "sleep", "(J)V", sleep);
-    j.method(t, "sleep", "(JI)V", sleep);
-    j.method(t, "join", "(J)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
-        if (!a[0]) return call(j, x, self, "java/lang/Thread", "join", "()V");
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::clamp<int64_t>(int64_t(a[0]), 0, 1 << 30));
-        while (!x.proc.stopping() && std::chrono::steady_clock::now() < until && (call(j, x, self, "java/lang/Thread", "isAlive", "()Z") & 1))
-            restFor(std::chrono::milliseconds(2));
-        return JValue(0);
-    });
-    // Games' loggers look a few places up for who called them; the places have no names here.
+    const std::string e = "java/lang/StackTraceElement";
+    // Games' loggers look a few places up for who called them. An element's class is its text, its method's name `host`.
     j.superclasses[e] = "java/lang/Object";
-    for (const char* cls : {"java/lang/Thread", "java/lang/Throwable"})
-        j.method(cls, "getStackTrace", "()[Ljava/lang/StackTraceElement;", [](Jni& j, Ctx&, jobject, const auto&) {
-            std::vector<jobject> places(16);
-            for (auto& p : places) p = j.newObject("java/lang/StackTraceElement");
+    for (const bool throwable : {false, true})
+        j.method(throwable ? "java/lang/Throwable" : "java/lang/Thread", "getStackTrace", "()[Ljava/lang/StackTraceElement;", [throwable](Jni& j, Ctx& x, jobject self, const auto&) {
+            auto places = Dex::stackTrace(x.proc, j, throwable ? self : 0);
+            // As on a phone, where these two are at the top of a thread's own list.
+            if (!throwable) places.insert(places.begin(), {{"dalvik.system.VMStack", "getThreadStackTrace"}, {"java.lang.Thread", "getStackTrace"}});
             const jobject arr = j.newArray('L', uint32_t(places.size()));
             std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(arr)) { o->cls = "[Ljava/lang/StackTraceElement;"; o->refs = places; }
+            j.get(arr)->cls = "[Ljava/lang/StackTraceElement;";
+            for (size_t i = 0; i < places.size(); ++i) {
+                const jobject place = j.newObject("java/lang/StackTraceElement");
+                JObject* o = j.get(place);
+                o->str = places[i].first;
+                o->host = places[i].second;
+                j.get(arr)->refs[i] = place;
+            }
             return JValue(arr);
         });
-    for (const auto& [name, says] : std::initializer_list<std::pair<const char*, const char*>>{
-             {"getMethodName", "unknown"}, {"getClassName", "unknown.Unknown"}, {"getFileName", "Unknown.java"}, {"toString", "unknown.Unknown.unknown(Unknown.java)"}})
-        j.method(e, name, "()Ljava/lang/String;", [says = says](Jni& j, Ctx&, jobject, const auto&) { return JValue(j.newString(says)); });
+    const auto place = [](Jni& j, jobject self) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        const auto* name = o ? std::any_cast<std::string>(&o->host) : nullptr;
+        return std::pair(o ? o->str : std::string(), name ? *name : std::string());
+    };
+    j.method(e, "getClassName", "()Ljava/lang/String;", [place](Jni& j, Ctx&, jobject self, const auto&) { return JValue(j.newString(place(j, self).first)); });
+    j.method(e, "getMethodName", "()Ljava/lang/String;", [place](Jni& j, Ctx&, jobject self, const auto&) { return JValue(j.newString(place(j, self).second)); });
+    j.method(e, "getFileName", "()Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });   // null: not known, as in a game without debug information
+    j.method(e, "toString", "()Ljava/lang/String;", [place](Jni& j, Ctx&, jobject self, const auto&) {
+        const auto [owner, name] = place(j, self);
+        return JValue(j.newString(owner + "." + name + "(Unknown Source)"));
+    });
+    for (const char* sig : {"()V", "(Ljava/io/PrintWriter;)V", "(Ljava/io/PrintStream;)V"})
+        j.method("java/lang/Throwable", "printStackTrace", sig, [](Jni& j, Ctx& x, jobject self, const auto&) {
+            static std::atomic<int> printed{0};   // some games do this in every frame
+            if (printed++ >= 50) return JValue(0);
+            x.proc.logf(LogLevel::Warning, "AndroidLog/w [System.err]: %s", Dex::describeException(j, x.proc, self).c_str());
+            return JValue(0);
+        });
     j.method(e, "getLineNumber", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(uint32_t(-1)); });
     j.method(e, "isNativeMethod", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+
+    // A name and nothing else: there is no security manager to ask, as on a phone.
+    j.superclasses["java/lang/RuntimePermission"] = "java/security/BasicPermission";
+    j.superclasses["java/security/BasicPermission"] = "java/security/Permission";
+    for (const char* sig : {"(Ljava/lang/String;)V", "(Ljava/lang/String;Ljava/lang/String;)V"})
+        j.method("java/security/BasicPermission", "<init>", sig, [](Jni& j, Ctx&, jobject self, const auto& a) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(self)) o->fields["hvm.name"] = a[0];
+            return JValue(0);
+        });
+    j.method("java/security/Permission", "getName", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* o = j.get(self);
+        return o ? JValue(o->fields["hvm.name"]) : 0;
+    });
 
     const std::string b = "java/util/concurrent/atomic/AtomicBoolean";
     j.superclasses[b] = "java/lang/Object";
@@ -1061,6 +1082,15 @@ void registerJavaExtras(Jni& j) {
     registerFiles(j);
     registerText(j);
     registerJavaExtrasMore(j);
+    registerJavaThreads(j);
+    registerJavaGenerics(j);
+    Dex::registerReflection(j);
+}
+
+bool onMainJavaThread(Process& process) {
+    auto& q = process.service<MainQueue>();
+    std::lock_guard<std::mutex> lk(q.mu);
+    return q.on ? q.main == std::this_thread::get_id() : &process.currentThread() == &process.mainThread();
 }
 
 } // namespace Hydrogen::Runtime::Android
