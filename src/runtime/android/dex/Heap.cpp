@@ -4,13 +4,19 @@
 #include "runtime/Rest.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <thread>
+#include <unordered_map>
 
 namespace Hydrogen::Runtime::Android::Dex {
 namespace {
@@ -22,18 +28,40 @@ struct MonitorWaiter {
     bool notified = false;
 };
 
-struct Object {
-    explicit Object(std::u16string descriptor) : type(std::move(descriptor)) {}
-    std::u16string type;
-    std::u16string text;
-    std::vector<Value> elements;
-    std::shared_ptr<ArrayBacking> backing;
+// What few objects have: somebody locks or waits for it, or its elements are in the game's own memory.
+struct Extra {
     std::mutex mutex;
     std::condition_variable available;
     std::list<MonitorWaiter> waiters;
     std::thread::id owner;
     unsigned depth = 0;
+    std::shared_ptr<ArrayBacking> backing;
 };
+
+struct Object {
+    explicit Object(const Arena::Type& t) : type(&t) {}
+    ~Object() {
+        delete extra.load(std::memory_order_relaxed);
+        if (text) delete static_cast<std::u16string*>(data.load(std::memory_order_relaxed));
+        else std::free(data.load(std::memory_order_relaxed));
+    }
+    const Arena::Type* type;
+    std::atomic<void*> data{nullptr};      // the elements, the fields (8 bytes each) or a std::u16string
+    std::atomic<Extra*> extra{nullptr};
+    std::atomic<uint32_t> size{0};         // how many elements or fields
+    enum : uint8_t { Own, Moving, Shared };
+    std::atomic<uint8_t> place{Own};       // where the elements are
+    bool text = false;
+    Extra& more() {
+        if (Extra* there = extra.load(std::memory_order_acquire)) return *there;
+        auto made = std::make_unique<Extra>();
+        Extra* there = nullptr;
+        return extra.compare_exchange_strong(there, made.get(), std::memory_order_acq_rel) ? *made.release() : *there;
+    }
+    template <class T> std::atomic<T>& at(uint32_t index) const { return static_cast<std::atomic<T>*>(data.load(std::memory_order_acquire))[index]; }
+};
+static_assert(sizeof(std::atomic<uint8_t>) == 1 && sizeof(std::atomic<uint16_t>) == 2 && sizeof(std::atomic<uint32_t>) == 4 && sizeof(std::atomic<uint64_t>) == 8);
+constexpr size_t kAllocation = 16;   // what the allocator adds to each
 
 template<class Predicate>
 void waitForMonitor(std::condition_variable& condition, std::unique_lock<std::mutex>& lock,
@@ -46,56 +74,152 @@ void waitForMonitor(std::condition_variable& condition, std::unique_lock<std::mu
     }
 }
 
-void expectArray(const Object& object) {
-    if (!object.type.starts_with(u'[')) throw FormatError("array instruction on non-array");
-}
-
-ValueKind elementKind(char16_t element) {
-    if (element == u'[' || element == u'L') return ValueKind::Reference;
-    if (element == u'D' || element == u'J') return ValueKind::Wide;
-    if (std::u16string_view(u"ZBCSIF").find(element) == std::u16string_view::npos)
-        throw FormatError("invalid array element type");
-    return ValueKind::Word;
+const Object& expectArray(const Object& object) {
+    if (!object.type->item) throw FormatError("array instruction on non-array");
+    return object;
 }
 
 void bounds(const Object& object, int32_t index) {
     expectArray(object);
-    if (index < 0 || uint32_t(index) >= object.elements.size())
+    if (index < 0 || uint32_t(index) >= object.size.load(std::memory_order_relaxed))
         throw JavaException{u"Ljava/lang/ArrayIndexOutOfBoundsException;"};
+}
+
+uint8_t widthOf(char16_t element) {
+    switch (element) {
+        case u'Z': case u'B': return 1;
+        case u'C': case u'S': return 2;
+        case u'I': case u'F': case u'L': case u'[': return 4;
+        case u'J': case u'D': return 8;
+        default: throw FormatError("invalid array element type");
+    }
+}
+
+uint64_t load(const Object& array, uint32_t index) {
+    switch (array.type->item) {
+        case u'Z': return array.at<uint8_t>(index).load();
+        case u'B': return uint32_t(int32_t(std::bit_cast<int8_t>(array.at<uint8_t>(index).load())));
+        case u'C': return array.at<uint16_t>(index).load();
+        case u'S': return uint32_t(int32_t(std::bit_cast<int16_t>(array.at<uint16_t>(index).load())));
+        case u'J': case u'D': return array.at<uint64_t>(index).load();
+        default: return array.at<uint32_t>(index).load();
+    }
+}
+void store(const Object& array, uint32_t index, uint64_t bits) {
+    switch (array.type->width) {
+        case 1: array.at<uint8_t>(index).store(uint8_t(array.type->item == u'Z' ? bits & 1 : bits)); break;
+        case 2: array.at<uint16_t>(index).store(uint16_t(bits)); break;
+        case 4: array.at<uint32_t>(index).store(uint32_t(bits)); break;
+        default: array.at<uint64_t>(index).store(bits); break;
+    }
+}
+// The bits as an element of that type has them, for the game's own memory.
+uint64_t narrowed(char16_t element, uint64_t bits) {
+    switch (element) {
+        case u'Z': return bits & 1;
+        case u'B': return uint32_t(int32_t(std::bit_cast<int8_t>(uint8_t(bits))));
+        case u'C': return uint16_t(bits);
+        case u'S': return uint32_t(int32_t(std::bit_cast<int16_t>(uint16_t(bits))));
+        default: return bits;
+    }
 }
 
 } // namespace
 
 struct Arena::Storage {
-    explicit Storage(size_t budget) : available(budget) {}
-    size_t available;
-    void requireBytes(size_t bytes) const {
-        if (bytes > available) throw JavaException{u"Ljava/lang/OutOfMemoryError;"};
+    explicit Storage(size_t budget) : available(int64_t(std::min<size_t>(budget, size_t(INT64_MAX)))) {
+        static std::atomic<uint32_t> serials{0};
+        serial = ++serials;
+        string = &type(u"Ljava/lang/String;");
     }
-    mutable std::mutex mutex;
-    std::vector<std::unique_ptr<Object>> objects;
-    std::map<std::u16string, uint32_t> interned;
-
-    uint32_t add(std::unique_ptr<Object> object, size_t charge) {
-        if (objects.size() >= UINT32_MAX) throw JavaException{u"Ljava/lang/OutOfMemoryError;"};
-        objects.push_back(std::move(object));
-        available -= charge;
-        return uint32_t(objects.size());
+    ~Storage() {
+        const uint32_t n = count.load();
+        for (uint32_t i = 0; i < n && i / kChunk < kChunks; ++i)
+            if (const Chunk* chunk = chunks[i / kChunk].load()) delete (*chunk)[i % kChunk].load();
+        for (auto& chunk : chunks) delete chunk.load();
     }
+    // Objects are found without a lock: their places never move.
+    static constexpr uint32_t kChunk = 4096, kChunks = 16384;
+    using Chunk = std::array<std::atomic<Object*>, kChunk>;
+    std::array<std::atomic<Chunk*>, kChunks> chunks{};
+    std::atomic<uint32_t> count{0};
+    std::atomic<int64_t> available;
+    uint32_t serial;
+    const Type* string;
+    std::shared_mutex typeMutex;
+    std::unordered_map<std::u16string_view, std::unique_ptr<Type>> types;
+    std::mutex mutex;   // for what follows
+    std::unordered_map<std::u16string_view, uint32_t> interned;
+    std::vector<std::unique_ptr<std::u16string>> replaced;   // a string's text from before: somebody may still be reading it
 
-    uint32_t addString(std::u16string text, size_t chargedCopies) {
-        const auto charge = sizeof(Object) + text.size() * sizeof(char16_t) * chargedCopies;
-        requireBytes(charge);
-        auto object = std::make_unique<Object>(u"Ljava/lang/String;");
-        object->text = std::move(text);
-        return add(std::move(object), charge);
+    const Type& type(std::u16string_view name) {
+        {
+            std::shared_lock lock(typeMutex);
+            if (const auto it = types.find(name); it != types.end()) return *it->second;
+        }
+        auto made = std::make_unique<Type>();
+        made->name = name;
+        if (name.starts_with(u'[') && name.size() > 1) {
+            made->item = name[1];
+            made->width = widthOf(name[1]);
+            made->kind = kindOf(name[1]);
+        }
+        std::unique_lock lock(typeMutex);
+        const std::u16string_view key = made->name;
+        return *types.try_emplace(key, std::move(made)).first->second;
     }
-
+    void charge(uint64_t bytes) {
+        if (bytes > uint64_t(INT64_MAX) || available.fetch_sub(int64_t(bytes)) < int64_t(bytes)) {
+            if (bytes <= uint64_t(INT64_MAX)) available.fetch_add(int64_t(bytes));
+            throw JavaException{u"Ljava/lang/OutOfMemoryError;"};
+        }
+    }
+    uint32_t add(std::unique_ptr<Object> object) {
+        const uint32_t at = count.fetch_add(1);
+        if (at / kChunk >= kChunks) { count.fetch_sub(1); throw JavaException{u"Ljava/lang/OutOfMemoryError;"}; }
+        auto& slot = chunks[at / kChunk];
+        Chunk* chunk = slot.load(std::memory_order_acquire);
+        if (!chunk) {
+            auto made = std::make_unique<Chunk>();
+            if (slot.compare_exchange_strong(chunk, made.get(), std::memory_order_acq_rel)) chunk = made.release();
+        }
+        (*chunk)[at % kChunk].store(object.release(), std::memory_order_release);
+        return at + 1;
+    }
+    uint32_t addString(std::u16string text, size_t copies) {
+        charge(sizeof(Object) + sizeof(std::u16string) + 2 * kAllocation + text.size() * sizeof(char16_t) * copies);
+        auto object = std::make_unique<Object>(*string);
+        object->data = new std::u16string(std::move(text));
+        object->text = true;
+        return add(std::move(object));
+    }
+    Object* find(uint32_t ref) const {
+        if (!ref || (ref - 1) / kChunk >= kChunks) return nullptr;
+        const Chunk* chunk = chunks[(ref - 1) / kChunk].load(std::memory_order_acquire);
+        return chunk ? (*chunk)[(ref - 1) % kChunk].load(std::memory_order_acquire) : nullptr;
+    }
     Object& get(uint32_t ref) const {
+        if (Object* object = find(ref)) return *object;
         if (!ref) throw JavaException{u"Ljava/lang/NullPointerException;"};
-        std::lock_guard lock(mutex);
-        if (ref > objects.size()) throw FormatError("invalid Dalvik heap reference");
-        return *objects[ref - 1];
+        throw FormatError("invalid Dalvik heap reference");
+    }
+    const std::shared_ptr<ArrayBacking>& backing(Object& array) const {
+        while (array.place.load() == Object::Moving) std::this_thread::yield();
+        return array.more().backing;
+    }
+    std::atomic<uint64_t>& field(uint32_t ref, uint32_t place, uint32_t fields) {
+        Object& object = get(ref);
+        if (object.type->item || object.text) throw FormatError("field of an array or a string");
+        if (!object.data.load(std::memory_order_acquire)) {
+            charge(uint64_t(fields) * 8 + kAllocation);
+            void* made = std::calloc(fields, 8);
+            if (!made) throw JavaException{u"Ljava/lang/OutOfMemoryError;"};
+            object.size.store(fields);   // the same from every thread: it goes by the type
+            void* there = nullptr;
+            if (!object.data.compare_exchange_strong(there, made, std::memory_order_acq_rel)) std::free(made);
+        }
+        if (place >= object.size.load()) throw FormatError("field outside its object");
+        return object.at<uint64_t>(place);
     }
 };
 
@@ -106,152 +230,170 @@ Arena::Arena(size_t byteLimit, ClassAssignable classAssignable, std::function<vo
 Arena::~Arena() = default;
 
 void Arena::eachNumber(const NumberVisit& visit) {
-    std::vector<std::pair<uint32_t, Object*>> arrays;   // an object stays where it is for good
-    {
-        std::lock_guard lock(storage_->mutex);
-        for (size_t i = 0; i < storage_->objects.size(); ++i)
-            if (storage_->objects[i]->type.size() == 2) arrays.emplace_back(uint32_t(i + 1), storage_->objects[i].get());
-    }
-    for (const auto& [reference, array] : arrays) {
-        std::lock_guard lock(array->mutex);
-        if (array->backing) continue;   // it's in the game's memory
-        for (size_t at = 0; at < array->elements.size(); ++at) visit(reference, array->type[1], uint32_t(at), array->elements[at]);
+    const uint32_t n = storage_->count.load();
+    for (uint32_t reference = 1; reference <= n; ++reference) {
+        const Object* array = storage_->find(reference);
+        if (!array || array->type->name.size() != 2 || !array->type->item) continue;
+        for (uint32_t at = 0; at < array->size.load(); ++at) number(reference, at, visit);
     }
 }
 void Arena::number(uint32_t reference, uint32_t index, const NumberVisit& visit) {
-    Object* array = nullptr;
-    {
-        std::lock_guard lock(storage_->mutex);
-        if (reference && reference <= storage_->objects.size()) array = storage_->objects[reference - 1].get();
-    }
-    if (!array || array->type.size() != 2) return;
-    std::lock_guard lock(array->mutex);
-    if (!array->backing && index < array->elements.size()) visit(reference, array->type[1], index, array->elements[index]);
+    const Object* array = storage_->find(reference);
+    if (!array || array->type->name.size() != 2 || !array->type->item || index >= array->size.load()) return;
+    if (array->place.load() != Object::Own) return;   // it's in the game's memory
+    Value value{array->type->kind, load(*array, index)};
+    const uint64_t before = value.bits;
+    visit(reference, array->type->item, index, value);
+    if (value.bits != before) store(*array, index, value.bits);
 }
 
-uint32_t Arena::object(std::u16string type) {
-    std::lock_guard lock(storage_->mutex);
-    const auto charge = sizeof(Object) + type.size() * sizeof(char16_t);
-    storage_->requireBytes(charge);
-    return storage_->add(std::make_unique<Object>(std::move(type)), charge);
+const Arena::Type& Arena::type(std::u16string_view name) { return storage_->type(name); }
+const Arena::Type& Arena::typeInfo(uint32_t reference) const { return *storage_->get(reference).type; }
+
+uint32_t Arena::object(std::u16string type) { return object(storage_->type(type)); }
+uint32_t Arena::object(const Type& type) {
+    storage_->charge(sizeof(Object) + kAllocation);
+    return storage_->add(std::make_unique<Object>(type));
 }
 
-uint32_t Arena::newString(std::u16string text) {
-    std::lock_guard lock(storage_->mutex);
-    return storage_->addString(std::move(text), 1);
-}
+uint32_t Arena::newString(std::u16string text) { return storage_->addString(std::move(text), 1); }
 
 uint32_t Arena::intern(std::u16string text) {
     std::lock_guard lock(storage_->mutex);
     if (const auto it = storage_->interned.find(text); it != storage_->interned.end()) return it->second;
     const auto ref = storage_->addString(text, 2);
-    storage_->interned.emplace(std::move(text), ref);
+    auto key = std::make_unique<std::u16string>(std::move(text));
+    storage_->interned.emplace(*key, ref);
+    storage_->replaced.push_back(std::move(key));
     return ref;
 }
 
 uint32_t Arena::array(std::u16string type, int32_t length) {
     if (!type.starts_with(u'[') || type.size() < 2) throw FormatError("invalid array descriptor");
+    return array(storage_->type(type), length);
+}
+uint32_t Arena::array(const Type& type, int32_t length) {
+    if (!type.item) throw FormatError("invalid array descriptor");
     if (length < 0) throw JavaException{u"Ljava/lang/NegativeArraySizeException;"};
-    const auto kind = elementKind(type[1]);
-    const auto charge = uint64_t(sizeof(Object)) + type.size() * sizeof(char16_t) + uint64_t(length) * sizeof(Value);
-    std::lock_guard lock(storage_->mutex);
-    if (charge > storage_->available) throw JavaException{u"Ljava/lang/OutOfMemoryError;"};
-    auto arr = std::make_unique<Object>(std::move(type));
-    try { arr->elements.resize(size_t(length), {kind, 0}); }
-    catch (const std::bad_alloc&) { throw JavaException{u"Ljava/lang/OutOfMemoryError;"}; }
-    catch (const std::length_error&) { throw JavaException{u"Ljava/lang/OutOfMemoryError;"}; }
-    return storage_->add(std::move(arr), size_t(charge));
+    storage_->charge(sizeof(Object) + 2 * kAllocation + uint64_t(length) * type.width);
+    auto made = std::make_unique<Object>(type);
+    made->size = uint32_t(length);
+    made->data = std::calloc(std::max<size_t>(size_t(length), 1), type.width);
+    if (!made->data.load()) throw JavaException{u"Ljava/lang/OutOfMemoryError;"};
+    return storage_->add(std::move(made));
 }
 
-std::u16string Arena::typeOf(uint32_t reference) const { return storage_->get(reference).type; }
+const std::u16string& Arena::typeOf(uint32_t reference) const { return storage_->get(reference).type->name; }
 
-std::u16string Arena::string(uint32_t reference) const {
-    auto& object = storage_->get(reference);
-    if (object.type != u"Ljava/lang/String;") throw FormatError("reference is not a string");
-    std::lock_guard lock(object.mutex);
-    return object.text;
+const std::u16string& Arena::string(uint32_t reference) const {
+    const auto& object = storage_->get(reference);
+    if (!object.text) throw FormatError("reference is not a string");
+    return *static_cast<const std::u16string*>(object.data.load(std::memory_order_acquire));
 }
 
 void Arena::setString(uint32_t reference, std::u16string text) {
     auto& object = storage_->get(reference);
-    if (object.type != u"Ljava/lang/String;") throw FormatError("reference is not a string");
-    std::lock_guard lock(object.mutex);
-    object.text = std::move(text);
+    if (object.type != storage_->string) throw FormatError("reference is not a string");
+    auto made = std::make_unique<std::u16string>(std::move(text));
+    std::lock_guard lock(storage_->mutex);
+    object.text = true;
+    if (auto* before = static_cast<std::u16string*>(object.data.exchange(made.release(), std::memory_order_acq_rel)))
+        storage_->replaced.emplace_back(before);
 }
 
 uint32_t Arena::length(uint32_t reference) const {
-    const auto& array = storage_->get(reference);
-    expectArray(array);
-    return uint32_t(array.elements.size());
+    return expectArray(storage_->get(reference)).size.load(std::memory_order_relaxed);
 }
 
 Value Arena::element(uint32_t reference, int32_t index) const {
     auto& array = storage_->get(reference);
     bounds(array, index);
-    std::shared_ptr<ArrayBacking> backing;
-    {
-        std::lock_guard lock(array.mutex);
-        backing = array.backing;
-        if (!backing) return array.elements[index];
-    }
-    return backing->read(uint32_t(index));
+    if (array.place.load() == Object::Own) return {array.type->kind, load(array, uint32_t(index))};
+    return storage_->backing(array)->read(uint32_t(index));
 }
 
 void Arena::setElement(uint32_t reference, int32_t index, Value value) {
     auto& array = storage_->get(reference);
     bounds(array, index);
-    const auto element = array.type[1];
-    if (value.kind != elementKind(element)) throw FormatError("array value kind disagrees with descriptor");
-    switch (element) {
-        case u'Z': value.bits &= 1; break;
-        case u'B': value.bits = uint32_t(std::bit_cast<int8_t>(uint8_t(value.bits))); break;
-        case u'C': value.bits = uint16_t(value.bits); break;
-        case u'S': value.bits = uint32_t(std::bit_cast<int16_t>(uint16_t(value.bits))); break;
-        case u'[': case u'L':
-            if (value.bits && !assignable(typeOf(uint32_t(value.bits)), std::u16string_view(array.type).substr(1)))
-                throw JavaException{u"Ljava/lang/ArrayStoreException;"};
-            break;
+    const auto element = array.type->item;
+    if (value.kind != array.type->kind) throw FormatError("array value kind disagrees with descriptor");
+    if (value.kind == ValueKind::Reference && value.bits) {
+        const auto& from = storage_->get(uint32_t(value.bits)).type->name;
+        if (!assignable(from, std::u16string_view(array.type->name).substr(1))) throw JavaException{u"Ljava/lang/ArrayStoreException;"};
     }
-    std::shared_ptr<ArrayBacking> backing;
-    {
-        std::lock_guard lock(array.mutex);
-        backing = array.backing;
-        if (!backing) {
-            array.elements[index] = value;
-            return;
-        }
+    if (array.place.load() == Object::Own) {
+        store(array, uint32_t(index), value.bits);
+        // bindArray says that it moves them before it copies them: either it took this one along, or it is seen here.
+        if (array.place.load() == Object::Own) return;
     }
-    backing->write(uint32_t(index), value);
+    value.bits = narrowed(element, value.bits);
+    storage_->backing(array)->write(uint32_t(index), value);
 }
 
 bool Arena::swapElement(uint32_t reference, int32_t index, Value expected, Value next) {
     auto& array = storage_->get(reference);
     bounds(array, index);
-    if (next.kind != elementKind(array.type[1])) throw FormatError("array value kind disagrees with descriptor");
-    std::lock_guard lock(array.mutex);
-    // Two threads that swap hold the lock here too; plain writes to such an array go to the native side's memory.
-    if (array.backing) {
-        if (array.backing->read(uint32_t(index)).bits != expected.bits) return false;
-        array.backing->write(uint32_t(index), next);
+    if (next.kind != array.type->kind) throw FormatError("array value kind disagrees with descriptor");
+    if (array.place.load() != Object::Own) {
+        // Two threads that swap hold the lock; plain writes to such an array go to the native side's memory.
+        const auto& backing = storage_->backing(array);
+        std::lock_guard lock(array.more().mutex);
+        if (backing->read(uint32_t(index)).bits != expected.bits) return false;
+        backing->write(uint32_t(index), next);
         return true;
     }
-    if (array.elements[index].bits != expected.bits) return false;
-    array.elements[index] = next;
-    return true;
+    if (array.type->width == 8) {
+        uint64_t was = expected.bits;
+        return array.at<uint64_t>(uint32_t(index)).compare_exchange_strong(was, next.bits);
+    }
+    if (array.type->width != 4) throw FormatError("swap of a small element");
+    uint32_t was = uint32_t(expected.bits);
+    return array.at<uint32_t>(uint32_t(index)).compare_exchange_strong(was, uint32_t(next.bits));
 }
 
 void Arena::bindArray(uint32_t reference, std::shared_ptr<ArrayBacking> backing, bool copyElements) {
     auto& array = storage_->get(reference);
     expectArray(array);
-    std::lock_guard lock(array.mutex);
-    if (array.backing) throw FormatError("array already has shared backing");
+    uint8_t own = Object::Own;
+    if (!array.place.compare_exchange_strong(own, Object::Moving)) throw FormatError("array already has shared backing");
+    array.more().backing = backing;
     if (copyElements)
-        for (uint32_t i = 0; i < array.elements.size(); ++i) backing->write(i, array.elements[i]);
-    array.backing = std::move(backing);
+        for (uint32_t i = 0; i < array.size.load(); ++i) backing->write(i, {array.type->kind, load(array, i)});
+    array.place.store(Object::Shared);
+}
+
+uint64_t Arena::field(uint32_t reference, uint32_t place) const {
+    const Object& object = storage_->get(reference);
+    if (object.type->item || object.text || !object.data.load(std::memory_order_acquire) || place >= object.size.load(std::memory_order_relaxed)) return 0;
+    return object.at<uint64_t>(place).load();
+}
+void Arena::setField(uint32_t reference, uint32_t place, uint32_t count, uint64_t bits) { storage_->field(reference, place, count).store(bits); }
+bool Arena::swapField(uint32_t reference, uint32_t place, uint32_t count, uint64_t expected, uint64_t next) {
+    return storage_->field(reference, place, count).compare_exchange_strong(expected, next);
+}
+void Arena::eachWithFields(const std::function<void(uint32_t, const Type&, uint32_t)>& visit) const {
+    const uint32_t n = storage_->count.load();
+    for (uint32_t reference = 1; reference <= n; ++reference) {
+        const Object* object = storage_->find(reference);
+        if (object && !object->type->item && !object->text && object->data.load()) visit(reference, *object->type, object->size.load());
+    }
+}
+
+bool Arena::instance(uint32_t reference, const std::u16string& name) const { return instance(*storage_->get(reference).type, name); }
+bool Arena::instance(const Type& type, const std::u16string& name) const {
+    if (&type.name == &name) return true;
+    struct Known { uint32_t heap = 0; bool yes = false; const Type* type = nullptr; const std::u16string* name = nullptr; };
+    thread_local std::array<Known, 512> known;
+    auto& entry = known[((reinterpret_cast<uintptr_t>(&type) >> 4) * 31 ^ (reinterpret_cast<uintptr_t>(&name) >> 4)) % known.size()];
+    if (entry.heap != storage_->serial || entry.type != &type || entry.name != &name) {
+        const bool yes = assignable(type.name, name);   // may come back here
+        entry = {storage_->serial, yes, &type, &name};
+    }
+    return entry.yes;
 }
 
 void Arena::enter(uint32_t reference) {
-    auto& object = storage_->get(reference);
+    auto& object = storage_->get(reference).more();
     std::unique_lock lock(object.mutex);
     const auto self = std::this_thread::get_id();
     waitForMonitor(object.available, lock, Clock::time_point::max(), checkMonitorStop_,
@@ -261,7 +403,7 @@ void Arena::enter(uint32_t reference) {
 }
 
 void Arena::leave(uint32_t reference, bool requireOwner) {
-    auto& object = storage_->get(reference);
+    auto& object = storage_->get(reference).more();
     std::lock_guard lock(object.mutex);
     if (!object.depth || object.owner != std::this_thread::get_id()) {
         if (requireOwner) throw JavaException{u"Ljava/lang/IllegalMonitorStateException;"};
@@ -277,7 +419,7 @@ void Arena::wait(uint32_t reference, int64_t millis, int32_t nanos) {
     using namespace std::chrono;
     if (millis < 0 || nanos < 0 || nanos > 999999)
         throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
-    auto& object = storage_->get(reference);
+    auto& object = storage_->get(reference).more();
     std::unique_lock lock(object.mutex);
     const auto self = std::this_thread::get_id();
     if (!object.depth || object.owner != self)
@@ -322,7 +464,7 @@ void Arena::wait(uint32_t reference, int64_t millis, int32_t nanos) {
 }
 
 void Arena::notify(uint32_t reference, bool all) {
-    auto& object = storage_->get(reference);
+    auto& object = storage_->get(reference).more();
     std::lock_guard lock(object.mutex);
     if (!object.depth || object.owner != std::this_thread::get_id())
         throw JavaException{u"Ljava/lang/IllegalMonitorStateException;"};

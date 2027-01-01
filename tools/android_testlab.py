@@ -287,6 +287,7 @@ def main() -> int:
         checks = {
             "DexLayout": "DEX layout",
             "DexExecution": "Dalvik execution",
+            "DexHeap": "heap of Java objects",
             "DexLinkage": "Dalvik class linkage and threads",
             "DexRandom": "java.util.Random",
             "DexMath": "java.lang.Math",

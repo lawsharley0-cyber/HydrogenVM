@@ -1,6 +1,9 @@
-// Object identities seen by Dalvik code. Arena implements this interface until
-// tracing GC is available.
+// Object identities seen by Dalvik code. An object is small, as on a phone (Dalvik's oo/Object.h): its type, its fields or
+// elements at their own size, and a lock only once somebody uses it as one. Nothing is freed until tracing GC is available.
 #pragma once
+#include "runtime/android/dex/DexFile.hpp"
+
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -10,7 +13,6 @@
 
 namespace Hydrogen::Runtime::Android::Dex {
 
-enum class ValueKind { Void, Word, Wide, Reference };
 struct Value {
     ValueKind kind;
     uint64_t bits = 0;
@@ -33,8 +35,9 @@ public:
     virtual uint32_t newString(std::u16string text) = 0;
     virtual uint32_t intern(std::u16string text) = 0;
     virtual uint32_t array(std::u16string type, int32_t length) = 0;
-    virtual std::u16string typeOf(uint32_t reference) const = 0;
-    virtual std::u16string string(uint32_t reference) const = 0;
+    // The same place for every object of a type, for as long as the heap is there. A string, too, stays where it is.
+    virtual const std::u16string& typeOf(uint32_t reference) const = 0;
+    virtual const std::u16string& string(uint32_t reference) const = 0;
     virtual void setString(uint32_t reference, std::u16string text) = 0;
     virtual uint32_t length(uint32_t reference) const = 0;
     virtual Value element(uint32_t reference, int32_t index) const = 0;
@@ -61,8 +64,8 @@ public:
     uint32_t newString(std::u16string text) override;
     uint32_t intern(std::u16string text) override;
     uint32_t array(std::u16string type, int32_t length) override;
-    std::u16string typeOf(uint32_t reference) const override;
-    std::u16string string(uint32_t reference) const override;
+    const std::u16string& typeOf(uint32_t reference) const override;
+    const std::u16string& string(uint32_t reference) const override;
     void setString(uint32_t reference, std::u16string text) override;
     uint32_t length(uint32_t reference) const override;
     Value element(uint32_t reference, int32_t index) const override;
@@ -75,6 +78,26 @@ public:
     void wait(uint32_t reference, int64_t millis, int32_t nanos) override;
     void notify(uint32_t reference, bool all) override;
     bool assignable(std::u16string_view from, std::u16string_view to) const override;
+    // What the machine keeps with a type: its class there, or a mark that there's none.
+    struct Type {
+        std::u16string name;
+        char16_t item = 0;          // of an array: the first letter of what is in it
+        ValueKind kind = ValueKind::Void;
+        uint8_t width = 0;          // and how many bytes one takes
+        mutable std::atomic<void*> linked{nullptr};
+    };
+    const Type& type(std::u16string_view name);
+    const Type& typeInfo(uint32_t reference) const;
+    uint32_t object(const Type& type);
+    uint32_t array(const Type& type, int32_t length);
+    // Is this an object of that type? `name` is one that stays where it is (a File's, or a type's here): the answer is kept.
+    bool instance(uint32_t reference, const std::u16string& name) const;
+    bool instance(const Type& type, const std::u16string& name) const;
+    // The fields of an object that isn't an array: `count` of them, all 0 until one is written.
+    uint64_t field(uint32_t reference, uint32_t place) const;
+    void setField(uint32_t reference, uint32_t place, uint32_t count, uint64_t bits);
+    bool swapField(uint32_t reference, uint32_t place, uint32_t count, uint64_t expected, uint64_t next);
+    void eachWithFields(const std::function<void(uint32_t reference, const Type& type, uint32_t count)>& visit) const;
     // The numbers in the arrays that the game made itself, for Machine::numbers(): (array, type of what is in it, position, value).
     using NumberVisit = std::function<void(uint32_t, char16_t, uint32_t, Value&)>;
     void eachNumber(const NumberVisit& visit);

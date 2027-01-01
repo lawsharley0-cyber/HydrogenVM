@@ -1,5 +1,6 @@
 // A bounds-checked, lazy view of a standalone little-endian DEX image.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -9,6 +10,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace Hydrogen::Runtime::Android::Dex {
@@ -56,20 +59,61 @@ struct Code {
     std::vector<TryBlock> tries;
 };
 
+enum class ValueKind : uint8_t { Void, Word, Wide, Reference };
+ValueKind kindOf(char16_t descriptor);   // of a type that begins with this
+
+// A table whose entries are made when they are first asked for, by any thread, and then stay where they are.
+template <class T> class Lazy {
+public:
+    Lazy() = default;
+    void allocate(size_t size) {   // once, before anything is asked for
+        slots_.reset(new std::atomic<const T*>[size]());
+        size_ = size;
+    }
+    Lazy(Lazy&& other) noexcept : size_(std::exchange(other.size_, 0)), slots_(std::move(other.slots_)) {}
+    Lazy& operator=(Lazy&&) = delete;
+    ~Lazy() { for (size_t i = 0; i < size_; ++i) delete slots_[i].load(std::memory_order_relaxed); }
+    template <class Make> const T& get(size_t index, Make&& make) const {
+        auto& slot = slots_[index];
+        if (const T* there = slot.load(std::memory_order_acquire)) return *there;
+        std::unique_ptr<const T> made(new const T(make()));   // made in place: some can't be moved
+        const T* there = nullptr;
+        return slot.compare_exchange_strong(there, made.get(), std::memory_order_acq_rel) ? *made.release() : *there;
+    }
+
+private:
+    size_t size_ = 0;
+    std::unique_ptr<std::atomic<const T*>[]> slots_;
+};
+
+// A prototype as a call needs it: the first letter of each parameter's type.
+struct Shape {
+    ValueKind returns;
+    std::vector<char16_t> letters;
+    unsigned words = 0;   // registers that the parameters take
+};
+
 class File {
 public:
     explicit File(std::vector<uint8_t> bytes);
     static File read(const std::filesystem::path& path);
-    std::u16string string(uint32_t index) const;
-    std::u16string type(uint32_t index) const;
-    Prototype proto(uint32_t index) const;
-    std::u16string signature(uint32_t protoIndex) const;
+    // These are read once; the references are good for as long as the file is.
+    const std::u16string& string(uint32_t index) const;
+    const std::u16string& type(uint32_t index) const;
+    const Prototype& proto(uint32_t index) const;
+    const Shape& shape(uint32_t protoIndex) const;
+    const std::u16string& signature(uint32_t protoIndex) const;
+    const Code& body(const EncodedMethod& method) const;
     FieldId field(uint32_t index) const;
     MethodId method(uint32_t index) const;
     std::optional<uint32_t> findClass(std::u16string_view descriptor) const;
     Class classDef(uint32_t index) const;
     Code code(uint32_t offset) const;
     uint32_t classCount() const { return tables_[5].count; }
+    uint32_t stringCount() const { return tables_[0].count; }
+    uint32_t typeCount() const { return tables_[1].count; }
+    uint32_t fieldCount() const { return tables_[3].count; }
+    uint32_t methodCount() const { return tables_[4].count; }
 
 private:
     struct Table { uint32_t count, offset; };
@@ -81,9 +125,17 @@ private:
     uint32_t u32(size_t offset) const;
     std::vector<uint16_t> typeList(uint32_t offset) const;
     EncodedValue value(Cursor& in, unsigned depth) const;
+    std::u16string readString(uint32_t index) const;
     std::vector<uint8_t> bytes_;
     Table tables_[6]{};
     uint32_t dataOffset_ = 0, methodHandles_ = 0;
+    struct Body { uint32_t offset; Code code; };
+    struct Classes { bool whole = true; std::unordered_map<std::u16string_view, uint32_t> places; };
+    Lazy<std::u16string> strings_, signatures_;
+    Lazy<Prototype> protos_;
+    Lazy<Shape> shapes_;
+    Lazy<Body> bodies_;
+    Lazy<Classes> classes_;
 };
 
 struct ClassLocation {
