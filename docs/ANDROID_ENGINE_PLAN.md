@@ -21,12 +21,13 @@ Done, and what it gave (same bench, same 40 games: 18 showed a picture, now 26, 
 | Views that draw themselves: backgrounds, words, pictures, buttons and what a game draws in `onDraw`, over its OpenGL picture or alone; a game's own class over a layout measures as that layout | `ViewDrawing.cpp`, `Window.cpp`, `ScreenEffects::cover`; lab checks "views that draw themselves" (34 checks and the screen's colours) |
 | Native code that draws without OpenGL: `AndroidBitmap_*`, `ANativeWindow_lock` | `NativePixels.cpp`, `Egl.cpp`; lab check "pictures from native code" |
 | Styled text and line breaking (`TextUtils`, `SpannableStringBuilder`, `StaticLayout`), `Configuration`, pictures beside words, menus that a library draws, `Choreographer`, `RippleDrawable`, `Path.op` | Android's own classes where they exist, and `ViewExtras.cpp`; screens made with AppCompat, Material and ConstraintLayout appear; lab check "styled text, and what libraries over views ask for" |
+| Screen direction: a game that turns the screen while it starts (`setRequestedOrientation`), and the newer words for it in the manifest, of the activity a phone starts | `Surface.hpp`, `Apk.cpp`; lab check "a game that turns the screen". Turning later, with a surface up, is open |
 | The rare memory damage at the end of a game | the report written when the player stops a game read what the ending game had already freed; the end now waits for it (fulltest check) |
 | The rest of OpenGL ES 3.0 | 46 functions; a game with ES 3 draws (Jigsaw, Godot 4) |
 | Android's own library tests (section 4) | 709 of 824 pass, run by hand so far; making them a check in the repo is open |
 | Half-Life's engine (Xash3D, built from its official source) | all libraries load, its console draws; a real game needs the owner's own data |
 
-Open, in this order: dates and numbers as Android writes them; `setRequestedOrientation`; the library tests as a check; garbage collection (section 2, 4). Smaller: `java.lang.reflect.Proxy`, `ActionBar` with tabs (Freedoom), shadows under views (`elevation`), `getBaseline`.
+Open, in this order: dates and numbers as Android writes them; the library tests as a check; garbage collection (section 2, 4). Smaller: `java.lang.reflect.Proxy`, `ActionBar` with tabs (Freedoom), shadows under views (`elevation`), `getBaseline`.
 
 ## 1. #644: change before it merges
 

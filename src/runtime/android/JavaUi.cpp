@@ -540,7 +540,6 @@ void registerNioBuffers(Jni& j) {
 
 void registerJavaUi(Jni& j) {
     Process& p = j.proc;
-    const Surface surf = surfaceFor(p);
 
     // Superclass hierarchy for Android views, layouts, widgets, and OS classes.
     j.superclasses["android/opengl/GLSurfaceView"] = "android/view/SurfaceView";
@@ -664,7 +663,7 @@ void registerJavaUi(Jni& j) {
             return JValue(j.newString(result));
         });
     }
-    j.method(kAct, "setRequestedOrientation", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    j.method(kAct, "setRequestedOrientation", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) { requestOrientation(x.proc, int32_t(a[0])); return JValue(0); });
     // No options menu is ever shown here, so there is none to make again.
     j.method(kAct, "invalidateOptionsMenu", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "setVolumeControlStream", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1314,7 +1313,8 @@ void registerJavaUi(Jni& j) {
         return JValue(singleton(j, "android/view/ViewTreeObserver"));
     });
     j.method(kView, "getWindowToken", "()Landroid/os/IBinder;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kView, "getWindowVisibleDisplayFrame", "(Landroid/graphics/Rect;)V", [surf](Jni& j, Ctx& x, jobject, const auto& a) {
+    j.method(kView, "getWindowVisibleDisplayFrame", "(Landroid/graphics/Rect;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        const Surface surf = surfaceFor(x.proc);
         for (const auto& [side, value] : {std::pair{"left", 0}, {"top", 0}, {"right", surf.width}, {"bottom", surf.height}}) Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Rect", side, value);
         return JValue(0);
     });
@@ -1437,7 +1437,8 @@ void registerJavaUi(Jni& j) {
         if (JObject* o = j.get(self)) { o->fields["x"] = uint32_t(a[0]); o->fields["y"] = uint32_t(a[1]); }
         return JValue(0);
     });
-    j.method("android/view/Display", "getSize", "(Landroid/graphics/Point;)V", [surf](Jni& j, Ctx& x, jobject, const auto& a) {
+    j.method("android/view/Display", "getSize", "(Landroid/graphics/Point;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        const Surface surf = surfaceFor(x.proc);
         Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Point", "x", surf.width), Tree::putNumber(j, x, jobject(a[0]), "android/graphics/Point", "y", surf.height);
         return JValue(0);
     });

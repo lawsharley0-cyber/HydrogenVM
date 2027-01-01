@@ -32,6 +32,25 @@
 namespace fs = std::filesystem;
 
 namespace Hydrogen::Runtime::Android {
+namespace {
+struct ScreenTurn {
+    explicit ScreenTurn(Process&) {}
+    std::atomic<int32_t> asked{-1};
+    std::atomic<int8_t> portrait{-1};   // -1: as the manifest says
+    std::atomic<bool> fixed{false};
+};
+} // namespace
+
+void requestOrientation(Process& p, int32_t wanted) {
+    auto& turn = p.service<ScreenTurn>();
+    turn.asked = wanted;
+    const bool upright = wanted == 1 || wanted == 7 || wanted == 9 || wanted == 12, across = wanted == 0 || wanted == 6 || wanted == 8 || wanted == 11;
+    if (!upright && !across) return;   // as the player holds the phone: stays
+    if (!turn.fixed) turn.portrait = upright;
+    else if (surfaceFor(p).portrait != upright) p.reportMissing("Android: turning the screen while the game runs");
+}
+int32_t requestedOrientation(Process& p) { return p.service<ScreenTurn>().asked; }
+
 Surface surfaceFor(Process& p) {
     const auto& c = p.config();
     Surface s;
@@ -42,6 +61,7 @@ Surface surfaceFor(Process& p) {
     if (const auto* info = p.infoPlist())
         if (const auto* o = info->get("UISupportedInterfaceOrientations"); o && o->type == Plist::Value::Type::Array)
             for (const auto& v : o->array) if (v->s == "UIInterfaceOrientationPortrait") s.portrait = true;
+    if (const int8_t turned = p.service<ScreenTurn>().portrait; turned >= 0) s.portrait = turned;
     s.width = s.portrait ? std::min(w, h) : std::max(w, h);
     s.height = s.portrait ? std::max(w, h) : std::min(w, h);
     return s;
@@ -2188,7 +2208,7 @@ int runActivity(Process& p, CPU::Cpu& c) {
     Jni& j = jni(p);
     Ctx x{p, c, p.mem()};
     const auto& lib = p.service<Library>();
-    const Surface s = surfaceFor(p);
+    Surface s = surfaceFor(p);
     {   // The player follows UIKit's screen and orientation; there is no UIKit app to set them.
         auto& u = UIKit::ui(p);
         u.screenW = float(p.config().screenWidth);
@@ -2232,6 +2252,9 @@ int runActivity(Process& p, CPU::Cpu& c) {
         p.logf(LogLevel::Info, "Android: %s JNI_OnLoad returned 0x%x", name.c_str(), v);
     }
     driver->create(x);
+    p.service<ScreenTurn>().fixed = true;
+    s = surfaceFor(p);   // the game may have turned it
+    UIKit::ui(p).statusBarOrientation = s.portrait ? 1 : 3;
     GlSurface g;
     if (!driver->ownsGl()) {
         g = makeSurface(p, c, s, driver->glApi());

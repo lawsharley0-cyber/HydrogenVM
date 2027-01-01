@@ -158,7 +158,7 @@ def launcher_manifest() -> bytes:
         for key, value in attrs.items():
             attr_name = string(key)
             attr_value = string(value) if isinstance(value, str) else 0xffffffff
-            kind, data = (3, attr_value) if isinstance(value, str) else (0x12, int(value))
+            kind, data = (3, attr_value) if isinstance(value, str) else (0x12 if isinstance(value, bool) else 0x10, int(value))
             start += struct.pack("<IIIHBBI", 0xffffffff, attr_name, attr_value, 8, 0, kind, data)
         return node(0x0102, start) + b"".join(children) + node(0x0103, struct.pack("<II", 0xffffffff, name))
 
@@ -166,10 +166,10 @@ def launcher_manifest() -> bytes:
     category = element("category", {"name": "android.intent.category.LAUNCHER"})
     launcher = element("intent-filter", children=(action, category))
     app = element("application", children=(
-        element("activity", {"name": ".SplitFilters"}, (
+        element("activity", {"name": ".SplitFilters", "screenOrientation": 0}, (
             element("intent-filter", children=(action,)), element("intent-filter", children=(category,)))),
         element("activity", {"name": ".Disabled", "enabled": False}, (launcher,)),
-        element("activity", {"name": ".Play"}),
+        element("activity", {"name": "com.example.launcher.Play", "screenOrientation": 12}),   # userPortrait
         element("activity-alias", {"name": ".FromHome", "targetActivity": ".Play"}, (launcher,)),
     ))
     body = element("manifest", {"package": "com.example.launcher"}, (app,))
@@ -227,7 +227,9 @@ def run_import_check(hvm: str, work: Path, timeout: int) -> dict:
             info = plistlib.loads((bundles[0] / "Info.plist").read_bytes())
             activity = info.get("HydrogenVMAndroidLauncherActivity")
         else:
-            activity = None
+            activity, info = None, {}
+        cases.append({"name": f"import {source.suffix} takes the screen's direction from the activity a phone starts",
+                      "passed": info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], "detail": str(info.get("UISupportedInterfaceOrientations"))})
         cases.append({"name": f"import {source.suffix} retains the enabled MAIN/LAUNCHER alias target",
                       "passed": activity == "com.example.launcher.Play", "detail": str(activity or "")})
         cases.append({"name": f"import {source.suffix} preserves canonical DEX images in order",
@@ -333,9 +335,9 @@ def main() -> int:
         shutil.copytree(screens_app, draw_app)
         props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Draw"
         (draw_app / "Info.plist").write_bytes(plistlib.dumps(props))
-        words_app = work / "DexWords.app"
+        words_app, turn_app = work / "DexWords.app", work / "DexTurn.app"
         views_app, menu_app, pixels_app = work / "DexViews.app", work / "DexMenu.app", work / "DexPixels.app"   # what is drawn without OpenGL too
-        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu"), (pixels_app, "Pixels"), (words_app, "Words")):
+        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu"), (pixels_app, "Pixels"), (words_app, "Words"), (turn_app, "Turn")):
             shutil.copytree(screens_app, made)
             props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens." + activity
             (made / "Info.plist").write_bytes(plistlib.dumps(props))
@@ -411,7 +413,8 @@ def main() -> int:
             for made, what, name, places, colors in (
                     (views_app, "views that draw themselves", "views lie over the game's own picture", quarters, (red, green, green, half)),
                     (menu_app, "a screen without OpenGL", "a screen made of views alone is seen", quarters, (red, blue, blue, blue)),
-                    (pixels_app, "pictures from native code", "what native code draws in the window is seen", across, (blue, red, red, green))):
+                    (pixels_app, "pictures from native code", "what native code draws in the window is seen", across, (blue, red, red, green)),
+                    (turn_app, "a game that turns the screen", "the screen is upright", quarters, (red, red, blue, blue))):
                 home = work / (made.stem + ("-home-phone" if phone else "-home"))
                 home.mkdir()
                 shown = home / "shown.png"
