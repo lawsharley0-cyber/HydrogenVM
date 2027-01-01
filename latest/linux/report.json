@@ -2,23 +2,23 @@
   "host": {
     "os": "Linux 7.0.0-1020-azure",
     "arch": "x86_64",
-    "cpu": "AMD EPYC 9V74 80-Core Processor",
-    "commit": "9c196da",
-    "date": "2027-01-01T10:47:50+00:00"
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "commit": "1db7a5a",
+    "date": "2027-01-01T18:56:25+00:00"
   },
-  "seconds": 496.8,
+  "seconds": 694.4,
   "ok": true,
   "suites": {
     "build": {
       "passed": 1,
       "failed": 0,
       "skipped": 0,
-      "seconds": 462.04233407974243,
+      "seconds": 651.7556760311127,
       "tests": [
         {
           "name": "engine",
           "result": "pass",
-          "seconds": 462.042,
+          "seconds": 651.756,
           "warnings": 46
         }
       ]
@@ -27,12 +27,12 @@
       "passed": 1,
       "failed": 0,
       "skipped": 0,
-      "seconds": 6.095611095428467,
+      "seconds": 6.64286732673645,
       "tests": [
         {
           "name": "corpus bisect and A/B regression tests",
           "result": "pass",
-          "seconds": 6.096
+          "seconds": 6.643
         }
       ]
     },
@@ -40,108 +40,108 @@
       "passed": 15,
       "failed": 0,
       "skipped": 0,
-      "seconds": 0.6278946399688721,
+      "seconds": 0.7409262657165527,
       "tests": [
         {
           "name": "selftest",
           "result": "pass",
-          "seconds": 0.04
+          "seconds": 0.048
         },
         {
           "name": "asm/arm_alu",
           "result": "pass",
-          "seconds": 0.031,
+          "seconds": 0.037,
           "checks": 41,
           "failedChecks": 0
         },
         {
           "name": "asm/arm_mem",
           "result": "pass",
-          "seconds": 0.031,
+          "seconds": 0.037,
           "checks": 17,
           "failedChecks": 0
         },
         {
           "name": "asm/thumb",
           "result": "pass",
-          "seconds": 0.026,
+          "seconds": 0.039,
           "checks": 31,
           "failedChecks": 0
         },
         {
           "name": "asm/vfp_neon",
           "result": "pass",
-          "seconds": 0.032,
+          "seconds": 0.031,
           "checks": 34,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_arm",
           "result": "pass",
-          "seconds": 0.05,
+          "seconds": 0.063,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_arm_os",
           "result": "pass",
-          "seconds": 0.052,
+          "seconds": 0.062,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_thumb",
           "result": "pass",
-          "seconds": 0.06,
+          "seconds": 0.062,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_thumb_os",
           "result": "pass",
-          "seconds": 0.054,
+          "seconds": 0.063,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ctests_thumb_idiv",
           "result": "pass",
-          "seconds": 0.053,
+          "seconds": 0.064,
           "checks": 27,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_vfp_arm_hard",
           "result": "pass",
-          "seconds": 0.037,
+          "seconds": 0.048,
           "checks": 29,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_vfp_thumb_softfp",
           "result": "pass",
-          "seconds": 0.04,
+          "seconds": 0.048,
           "checks": 29,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_neon_thumb",
           "result": "pass",
-          "seconds": 0.037,
+          "seconds": 0.041,
           "checks": 29,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_neon_arm",
           "result": "pass",
-          "seconds": 0.044,
+          "seconds": 0.05,
           "checks": 29,
           "failedChecks": 0
         },
         {
           "name": "c/ftests_neon_thumb_os",
           "result": "pass",
-          "seconds": 0.042,
+          "seconds": 0.047,
           "checks": 29,
           "failedChecks": 0
         }
@@ -151,16 +151,16 @@
       "passed": 6,
       "failed": 0,
       "skipped": 0,
-      "seconds": 2.2044479846954346,
+      "seconds": 2.2061800956726074,
       "tests": [
         {
           "name": "CTest",
           "result": "pass",
-          "seconds": 0.089,
+          "seconds": 0.099,
           "perf": {
-            "wallSeconds": 0.0605539,
+            "wallSeconds": 0.064336,
             "guestInstructions": 153058,
-            "guestMIPS": 2.52763,
+            "guestMIPS": 2.37904,
             "blocksDecoded": 224,
             "frames": 0,
             "framesPresented": 0,
@@ -181,11 +181,11 @@
         {
           "name": "CTestLegacy",
           "result": "pass",
-          "seconds": 0.091,
+          "seconds": 0.101,
           "perf": {
-            "wallSeconds": 0.0608423,
+            "wallSeconds": 0.0649934,
             "guestInstructions": 136284,
-            "guestMIPS": 2.23996,
+            "guestMIPS": 2.09689,
             "blocksDecoded": 230,
             "frames": 0,
             "framesPresented": 0,
@@ -206,11 +206,11 @@
         {
           "name": "BinPlist",
           "result": "pass",
-          "seconds": 0.09,
+          "seconds": 0.099,
           "perf": {
-            "wallSeconds": 0.0604612,
+            "wallSeconds": 0.0640928,
             "guestInstructions": 153058,
-            "guestMIPS": 2.53151,
+            "guestMIPS": 2.38807,
             "blocksDecoded": 224,
             "frames": 0,
             "framesPresented": 0,
@@ -231,11 +231,11 @@
         {
           "name": "ObjCTest",
           "result": "pass",
-          "seconds": 0.09,
+          "seconds": 0.102,
           "perf": {
-            "wallSeconds": 0.0605286,
+            "wallSeconds": 0.0650341,
             "guestInstructions": 3632,
-            "guestMIPS": 0.0600047,
+            "guestMIPS": 0.0558476,
             "blocksDecoded": 482,
             "frames": 0,
             "framesPresented": 0,
@@ -256,11 +256,11 @@
         {
           "name": "FoundationTest",
           "result": "pass",
-          "seconds": 0.778,
+          "seconds": 0.727,
           "perf": {
-            "wallSeconds": 0.664645,
-            "guestInstructions": 26615,
-            "guestMIPS": 0.0400439,
+            "wallSeconds": 0.66947,
+            "guestInstructions": 26608,
+            "guestMIPS": 0.0397448,
             "blocksDecoded": 1988,
             "frames": 0,
             "framesPresented": 0,
@@ -281,26 +281,26 @@
         {
           "name": "UIKitTest",
           "result": "pass",
-          "seconds": 1.066,
+          "seconds": 1.079,
           "perf": {
-            "wallSeconds": 1.03555,
+            "wallSeconds": 1.04424,
             "guestInstructions": 13672,
-            "guestMIPS": 0.0132026,
+            "guestMIPS": 0.0130928,
             "blocksDecoded": 1333,
             "frames": 61,
             "framesPresented": 5,
             "gameSwaps": 1,
-            "avgFrameMs": 0.318901,
-            "avgCompositeMs": 3.40329,
+            "avgFrameMs": 0.391377,
+            "avgCompositeMs": 4.19306,
             "presentWaitMs": 0,
             "presentCalls": 0,
             "presentCallMs": 0,
-            "maxFrameMs": 5.66191,
+            "maxFrameMs": 7.05665,
             "slowFrames": 0,
-            "p50FrameMs": 0.015744,
-            "p95FrameMs": 3.11296,
-            "p99FrameMs": 5.6361,
-            "timeToFirstFrameMs": 27.5015
+            "p50FrameMs": 0.017408,
+            "p95FrameMs": 3.89939,
+            "p99FrameMs": 7.01235,
+            "timeToFirstFrameMs": 41.4325
           }
         }
       ]
@@ -309,88 +309,88 @@
       "passed": 5,
       "failed": 0,
       "skipped": 0,
-      "seconds": 18.60700225830078,
+      "seconds": 24.422483205795288,
       "tests": [
         {
           "name": "mips/ctests_thumb",
           "result": "pass",
-          "seconds": 0.16,
-          "mips": 566.2
+          "seconds": 0.194,
+          "mips": 465.6
         },
         {
           "name": "mips/ctests_arm",
           "result": "pass",
-          "seconds": 0.157,
-          "mips": 602.4
+          "seconds": 0.189,
+          "mips": 497.2
         },
         {
           "name": "mips/ftests_vfp_thumb_softfp",
           "result": "pass",
-          "seconds": 0.065,
-          "mips": 543.5
+          "seconds": 0.079,
+          "mips": 442.0
         },
         {
           "name": "mips/ftests_neon_thumb",
           "result": "pass",
-          "seconds": 0.068,
-          "mips": 474.6
+          "seconds": 0.078,
+          "mips": 412.0
         },
         {
           "name": "coremark",
           "result": "pass",
-          "seconds": 18.156,
-          "score": 2268.8
+          "seconds": 23.883,
+          "score": 1735.4
         }
       ]
     }
   },
   "speed": {
     "interpreterMIPS": {
-      "ctests_thumb": 566.2,
-      "ctests_arm": 602.4,
-      "ftests_vfp_thumb_softfp": 543.5,
-      "ftests_neon_thumb": 474.6
+      "ctests_thumb": 465.6,
+      "ctests_arm": 497.2,
+      "ftests_vfp_thumb_softfp": 442.0,
+      "ftests_neon_thumb": 412.0
     },
     "coremark": {
-      "score": 2268.8,
-      "guestMIPS": 760.7,
+      "score": 1735.4,
+      "guestMIPS": 578.2,
       "quick": false,
       "vsDevices": [
         {
           "device": "iPhone 3GS",
           "cpu": "Cortex-A8",
           "reference": 1440,
-          "percent": 157.6,
-          "effectiveMHz": 945,
+          "percent": 120.5,
+          "effectiveMHz": 723,
           "goal": false
         },
         {
           "device": "iPhone 4",
           "cpu": "Apple A4 (Cortex-A8)",
           "reference": 1920,
-          "percent": 118.2,
-          "effectiveMHz": 945,
+          "percent": 90.4,
+          "effectiveMHz": 723,
           "goal": false
         },
         {
           "device": "iPhone 4S",
           "cpu": "Apple A5 (Cortex-A9)",
           "reference": 2400,
-          "percent": 94.5,
-          "effectiveMHz": 756,
+          "percent": 72.3,
+          "effectiveMHz": 578,
           "goal": false
         },
         {
           "device": "iPhone 5",
           "cpu": "Apple A6 (Swift)",
           "reference": 4550,
-          "percent": 49.9,
-          "effectiveMHz": 648,
+          "percent": 38.1,
+          "effectiveMHz": 496,
           "goal": true
         }
       ],
       "goalDevice": "iPhone 5",
-      "goalPercent": 49.9
+      "goalPercent": 38.1
     }
   },
   "problems": [
@@ -416,7 +416,7 @@
       "suite": "build",
       "test": "compiler",
       "severity": "warning",
-      "message": "src/runtime/android/dex/JniBridge.cpp:883:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]"
+      "message": "src/runtime/android/dex/JniBridge.cpp:898:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]"
     },
     {
       "suite": "build",
@@ -674,7 +674,7 @@
       "suite": "bench",
       "test": "coremark",
       "severity": "perf",
-      "message": "49.9% of iPhone 5 single-core speed (goal: 100%)"
+      "message": "38.1% of iPhone 5 single-core speed (goal: 100%)"
     }
   ]
 }
