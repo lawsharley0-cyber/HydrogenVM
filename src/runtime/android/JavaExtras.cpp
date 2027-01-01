@@ -1083,6 +1083,7 @@ void registerJavaExtras(Jni& j) {
     registerText(j);
     registerJavaExtrasMore(j);
     registerJavaThreads(j);
+    registerJavaGenerics(j);
     Dex::registerReflection(j);
 }
 

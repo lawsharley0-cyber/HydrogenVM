@@ -2,7 +2,7 @@ Classes of Android's own Java library
 =====================================
 
 The files in java/ are from the Android Open Source Project, platform/libcore, tag android-4.0.4_r2.1 (luni/src/main/java;
-org/json from json/src/main/java).
+org/json from json/src/main/java), and from platform/frameworks/base, same tag (core/java): android/util, com/android/internal/util.
 HydrogenVM runs them in its own interpreter, for the classes that it doesn't have itself; boot.inc is the same code as a
 DEX file, made by tools/android_boot.py.
 

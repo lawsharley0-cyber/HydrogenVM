@@ -20,6 +20,7 @@ struct Value {
 struct JavaException {
     std::u16string type;
     uint32_t reference = 0;
+    std::u16string message{};   // for an exception without an object yet
 };
 
 // JNI and the interpreter use the same backing once an array crosses the boundary.

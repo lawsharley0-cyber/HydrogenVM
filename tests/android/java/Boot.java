@@ -1,5 +1,7 @@
 package test;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.*;
@@ -372,6 +374,50 @@ public class Boot extends android.app.Activity {
     }
 
     /** Models and textures are read through these: the order of the bytes, the position and the limit. */
+    static abstract class Deck<T extends Comparable<T>> {
+        List<Key> cards;
+        Map<String, List<? extends T>> piles;
+        T[] hand;
+        abstract List<T> deal(Map<String, T> from);
+    }
+    static abstract class Hand extends Deck<String> implements Comparable<Hand> {}
+
+    static String last(Object type) { return type.toString().replaceAll("[a-zA-Z.]*[.$]", "").replace("class ", ""); }
+
+    static void generics() throws Exception {
+        final java.lang.reflect.ParameterizedType cards = (java.lang.reflect.ParameterizedType) Deck.class.getDeclaredField("cards").getGenericType();
+        say(cards.getRawType() == List.class && cards.getActualTypeArguments()[0] == Key.class);
+        say(last(Deck.class.getDeclaredField("piles").getGenericType()).equals("Map<String, List<? extends T>>"));
+        say(Deck.class.getDeclaredField("hand").getGenericType() instanceof java.lang.reflect.GenericArrayType);
+        final java.lang.reflect.Method deal = Deck.class.getDeclaredMethod("deal", Map.class);
+        say(last(deal.getGenericReturnType()).equals("List<T>") && last(deal.getGenericParameterTypes()[0]).equals("Map<String, T>"));
+        say(Key.class.getDeclaredFields()[0].getGenericType() instanceof Class);
+        say(((java.lang.reflect.ParameterizedType) Hand.class.getGenericSuperclass()).getActualTypeArguments()[0] == String.class
+            && last(Hand.class.getGenericInterfaces()[0]).equals("Comparable<Hand>"));
+        say(Deck.class.getTypeParameters().length == 1 && Deck.class.getTypeParameters()[0].getName().equals("T") && Key.class.getTypeParameters().length == 0);
+        String told = "";
+        try { final Object text = "ace"; told = "" + (Integer) text; } catch (ClassCastException e) { told = e.getMessage(); }
+        say(told.contains("java.lang.String cannot be cast to ") && told.contains("java.lang.Integer"));
+        final SynchronousQueue<String> hands = new SynchronousQueue<String>();
+        final Thread giver = new Thread(new Runnable() { public void run() { try { hands.put("card"); } catch (InterruptedException e) {} } });
+        giver.start();
+        say("card".equals(hands.poll(5, TimeUnit.SECONDS)) && !hands.offer("nobody waits"));
+    }
+
+    static void sparse() {
+        final android.util.SparseArray<String> some = new android.util.SparseArray<String>();
+        for (int i = 9; i > 0; i -= 2) some.put(i, "n" + i);
+        some.remove(5);
+        say(some.size() == 4 && some.keyAt(0) == 1 && some.valueAt(3).equals("n9") && some.indexOfKey(7) == 2 && some.get(5, "none").equals("none"));
+        final android.util.LongSparseArray<String> far = new android.util.LongSparseArray<String>();
+        far.put(1L << 40, "far");
+        say(far.get(1L << 40).equals("far") && far.get(0) == null);
+        if (desktop) { say(true); return; }   // it asks Android's LinkedHashMap for more than a desktop's has
+        final android.util.LruCache<String, String> last = new android.util.LruCache<String, String>(2);
+        last.put("a", "1"); last.put("b", "2"); last.get("a"); last.put("c", "3");
+        say(last.get("a") != null && last.get("b") == null && last.size() == 2);
+    }
+
     static void buffers() {
         java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate(32);
         bytes.putInt(0x01020304).putShort((short) -2).putFloat(1.5f).putLong(1L << 40).putDouble(-0.25).flip();
@@ -493,16 +539,34 @@ public class Boot extends android.app.Activity {
             reflection();
             executors();
             threads();
+            generics();
+            sparse();
         } catch (Exception e) {
             say(false);
         }
-        if (!desktop) check(0, count == 67);
+        if (!desktop) check(0, count == 80);
     }
 
-    public void onCreate(android.os.Bundle state) { all(); }
+    static int created;
+
+    public void onCreate(android.os.Bundle state) {
+        getApplication().registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
+            public void onActivityCreated(android.app.Activity activity, android.os.Bundle saved) { if (activity instanceof Boot) created++; }
+            public void onActivityStarted(android.app.Activity activity) {}
+            public void onActivityResumed(android.app.Activity activity) {}
+            public void onActivityPaused(android.app.Activity activity) {}
+            public void onActivityStopped(android.app.Activity activity) {}
+            public void onActivitySaveInstanceState(android.app.Activity activity, android.os.Bundle saved) {}
+            public void onActivityDestroyed(android.app.Activity activity) {}
+        });
+        super.onCreate(state);
+        say(created == 1 && getActionBar() == null);
+        all();
+    }
 
     public static void main(String[] args) {
         desktop = true;
+        say(true);   // onCreate's own
         all();
     }
 }

@@ -245,6 +245,8 @@ struct Call {
     }
 
     std::optional<Value> ofField(const Member& m, std::u16string_view name, std::span<const Value> args) const {
+        if (name.starts_with(u"getGeneric"))
+            if (const auto type = outside.generic(m, name)) return type;
         if (name == u"getType" || name == u"getGenericType") return mirror(m.signature);
         if (name == u"isEnumConstant") return word(m.flags & 0x4000 ? 1 : 0);
         if (args.size() < 2) return std::nullopt;
@@ -266,6 +268,8 @@ struct Call {
     }
 
     std::optional<Value> ofMethod(const Member& m, std::u16string_view name, std::span<const Value> args) const {
+        if (name.starts_with(u"getGeneric"))
+            if (const auto type = outside.generic(m, name)) return type;
         if (name == u"getParameterTypes" || name == u"getGenericParameterTypes") return mirrors(parameters(m.signature));
         if (name == u"getExceptionTypes") return mirrors({});
         if (name == u"isVarArgs") return word(m.flags & 0x80 ? 1 : 0);

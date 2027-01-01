@@ -45,6 +45,7 @@ struct Class {
     std::vector<EncodedMethod> directMethods, virtualMethods;
     std::vector<EncodedValue> staticValues;
     std::u16string genericSignature;
+    uint32_t annotations = 0;   // where the file tells of them
 };
 struct Catch { uint32_t type, address; }; // noIndex denotes catch-all.
 struct TryBlock {
@@ -108,6 +109,8 @@ public:
     MethodId method(uint32_t index) const;
     std::optional<uint32_t> findClass(std::u16string_view descriptor) const;
     Class classDef(uint32_t index) const;
+    // What the compiler kept of List<Level>; empty if the member isn't generic. `annotations` is its class's.
+    std::u16string memberSignature(uint32_t annotations, bool method, uint32_t member) const;
     Code code(uint32_t offset) const;
     uint32_t classCount() const { return tables_[5].count; }
     uint32_t stringCount() const { return tables_[0].count; }
@@ -121,6 +124,7 @@ private:
     size_t entry(size_t table, uint32_t index, size_t width) const;
     void range(size_t offset, size_t size) const;
     void dataRange(size_t offset, size_t size, size_t alignment = 1) const;
+    std::u16string signatureIn(uint32_t set) const;
     uint16_t u16(size_t offset) const;
     uint32_t u32(size_t offset) const;
     std::vector<uint16_t> typeList(uint32_t offset) const;

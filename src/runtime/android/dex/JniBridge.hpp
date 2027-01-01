@@ -28,6 +28,7 @@ std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni
 jobject makeCollectionFromJni(Process& process, Jni& jni, bool isSet, const std::vector<jobject>& items);
 jobject makeMapFromJni(Process& process, Jni& jni, const std::vector<std::pair<jobject, jobject>>& entries);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);
+jobject classFromDescriptor(Process& process, Jni& jni, const std::string& descriptor);   // [I, Ljava/lang/String; ...
 std::string classGenericSignatureFromJni(Process& process, const std::string& cls);
 std::vector<std::string> classInterfacesFromJni(Process& process, const std::string& cls);
 bool isAssignableFromJni(Process& process, const std::string& fromCls, const std::string& toCls);

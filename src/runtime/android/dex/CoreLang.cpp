@@ -1389,9 +1389,11 @@ std::optional<Value> CoreLang::enumMethod(Heap& heap, std::u16string_view name,
     return std::nullopt;
 }
 
-void CoreLang::madeHere(uint32_t throwable) {
+void CoreLang::madeHere(uint32_t throwable, uint32_t message) {
     std::lock_guard lock(mutex_);
-    throwables_[throwable].places = callers(40);
+    auto& data = throwables_[throwable];
+    data.places = callers(40);
+    data.messageRef = message;
 }
 std::vector<Place> CoreLang::placesOf(uint32_t throwable) {
     std::lock_guard lock(mutex_);

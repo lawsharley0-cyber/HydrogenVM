@@ -21,7 +21,7 @@ public:
                                           bool, std::span<const Value>)> missing;
         // For the log: a class that is there has no such method.
         std::function<void(std::u16string_view, std::u16string_view, std::u16string_view)> unresolved;
-        std::function<void(uint32_t)> raised;   // an exception object that no code of the game made
+        std::function<void(uint32_t, const std::u16string&)> raised;   // an exception object that no code of the game made
         std::function<void()> checkMonitorStop;
         // Object.wait on a thread that also has to drive other work (Arena's waitPump).
         std::function<bool()> waitPump;
@@ -55,6 +55,8 @@ public:
     uint32_t classMirror(std::u16string_view type);
     std::optional<std::u16string> classMirrorType(uint32_t reference) const;
     ClassInfo classInfo(std::u16string_view type);
+    // What a field or a method (`signature`: its type) says about generic types; empty if nothing.
+    std::u16string genericSignature(std::u16string_view type, std::u16string_view name, std::u16string_view signature);
     std::vector<FieldInfo> declaredFields(std::u16string_view type);
     std::vector<FieldInfo> declaredMethods(std::u16string_view type);   // `type` is the signature; constructors are <init>
     bool isAssignable(std::u16string_view from, std::u16string_view to);

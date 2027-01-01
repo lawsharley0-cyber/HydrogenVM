@@ -35,7 +35,7 @@ public:
     static std::span<const std::pair<std::u16string_view, std::u16string_view>> systemProperties();
     // The whole signature of one of these classes' methods, for reflection: "(I" gives "(I)Ljava/lang/String;". Empty if not known.
     static std::u16string signatureOf(std::u16string_view owner, std::u16string_view name, std::u16string_view params);
-    void madeHere(uint32_t throwable);   // remembers the methods that run now
+    void madeHere(uint32_t throwable, uint32_t message);   // remembers the methods that run now
     std::vector<Place> placesOf(uint32_t throwable);
     void setHashOf(std::function<int32_t(uint32_t)> hashOf) { hashOf_ = std::move(hashOf); }
     void setLanguageOf(std::function<std::string(uint32_t)> languageOf) { languageOf_ = std::move(languageOf); }   // of a Locale

@@ -58,7 +58,7 @@ class Linkage {
 public:
     virtual ~Linkage() = default;
     virtual void newRound() {}   // throws if the game is to stop
-    virtual void raised(uint32_t exception) { (void)exception; }   // an object made here for what an instruction threw
+    virtual void raised(uint32_t exception, const std::u16string& message) { (void)exception; (void)message; }   // an object made here for what an instruction threw
     virtual uint32_t newInstance(const Arena::Type& type, Budget& budget) = 0;
     virtual uint32_t classObject(const std::u16string& type) = 0;
     virtual Value field(Unit& unit, uint32_t index, std::optional<uint32_t> receiver,

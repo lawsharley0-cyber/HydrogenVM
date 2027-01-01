@@ -25,6 +25,23 @@ namespace {
 
 std::string str(Jni& j, JValue v) { return j.string(jobject(v)); }
 
+struct LifecycleCallbacks {
+    explicit LifecycleCallbacks(Process&) {}
+    std::vector<jobject> all;
+};   // Application.registerActivityLifecycleCallbacks
+void tellLifecycle(Jni& j, Ctx& x, const std::string& what, jobject activity, std::optional<JValue> saved = {}) {
+    std::vector<jobject> all;
+    {
+        auto& heard = x.proc.service<LifecycleCallbacks>();
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        all = heard.all;
+    }
+    std::vector<JValue> args{JValue(activity)};
+    if (saved) args.push_back(*saved);
+    for (const jobject one : all)
+        j.invoke(x, j.methodId("android/app/Application$ActivityLifecycleCallbacks", what, saved ? "(Landroid/app/Activity;Landroid/os/Bundle;)V" : "(Landroid/app/Activity;)V", false), one, args);
+}
+
 jobject newFileObj(Jni& j, const std::string& guestPath) {
     const jobject f = j.newObject("java/io/File");
     std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -590,8 +607,37 @@ void registerJavaUi(Jni& j) {
     // android.app.Activity lifecycle and view hosting
     const std::string kAct = "android/app/Activity";
     j.method(kAct, "<init>", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    for (const char* lc : {"onStart", "onResume", "onPause", "onStop", "onRestart", "onDestroy"})
-        j.method(kAct, lc, "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+    // As Activity's own code does it: each step tells those who asked the Application to hear of it.
+    for (const auto& [step, heard] : {std::pair{"onStart", "onActivityStarted"}, {"onResume", "onActivityResumed"}, {"onPause", "onActivityPaused"},
+                                      {"onStop", "onActivityStopped"}, {"onDestroy", "onActivityDestroyed"}, {"onRestart", ""}})
+        j.method(kAct, step, "()V", [heard](Jni& j, Ctx& x, jobject self, const auto&) {
+            if (*heard) tellLifecycle(j, x, heard, self);
+            return JValue(0);
+        });
+    j.method(kAct, "onCreate", "(Landroid/os/Bundle;)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            j.staticFields["hvm.activity"] = self;
+        }
+        tellLifecycle(j, x, "onActivityCreated", self, a[0]);
+        return JValue(0);
+    });
+    j.method("android/app/Application", "registerActivityLifecycleCallbacks", "(Landroid/app/Application$ActivityLifecycleCallbacks;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        auto& heard = x.proc.service<LifecycleCallbacks>();
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* o = j.get(jobject(a[0]))) {
+            o->permanent = true;
+            heard.all.push_back(jobject(a[0]));
+        }
+        return JValue(0);
+    });
+    j.method("android/app/Application", "unregisterActivityLifecycleCallbacks", "(Landroid/app/Application$ActivityLifecycleCallbacks;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        auto& heard = x.proc.service<LifecycleCallbacks>();
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        std::erase_if(heard.all, [&](jobject one) { return one == jobject(a[0]); });
+        return JValue(0);
+    });
+    j.method(kAct, "getActionBar", "()Landroid/app/ActionBar;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });   // as in an activity without a title
     j.method(kAct, "onWindowFocusChanged", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "onConfigurationChanged", "(Landroid/content/res/Configuration;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kAct, "onActivityResult", "(IILandroid/content/Intent;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -930,67 +976,6 @@ void registerJavaUi(Jni& j) {
     j.method("android/media/MediaScannerConnection", "scanFile",
              "(Landroid/content/Context;[Ljava/lang/String;[Ljava/lang/String;Landroid/media/MediaScannerConnection$OnScanCompletedListener;)V",
              [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    {
-        const std::string kSA = "android/util/SparseArray";
-        j.superclasses[kSA] = "java/lang/Object";
-        using SparseMap = std::map<int32_t, jobject>;
-        auto saOf = [](Jni& j, jobject self) -> std::shared_ptr<SparseMap> {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            JObject* o = j.get(self);
-            if (!o) return nullptr;
-            if (auto* p = std::any_cast<std::shared_ptr<SparseMap>>(&o->host)) return *p;
-            auto m = std::make_shared<SparseMap>();
-            o->host = m;
-            return m;
-        };
-        j.method(kSA, "<init>", "()V", [saOf](Jni& j, Ctx&, jobject self, const auto&) { (void)saOf(j, self); return JValue(0); });
-        j.method(kSA, "<init>", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto&) { (void)saOf(j, self); return JValue(0); });
-        j.method(kSA, "put", "(ILjava/lang/Object;)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) (*m)[int32_t(a[0])] = jobject(a[1]);
-            return JValue(0);
-        });
-        j.method(kSA, "append", "(ILjava/lang/Object;)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) (*m)[int32_t(a[0])] = jobject(a[1]);
-            return JValue(0);
-        });
-        j.method(kSA, "get", "(I)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) if (auto it = m->find(int32_t(a[0])); it != m->end()) return JValue(it->second);
-            return JValue(0);
-        });
-        j.method(kSA, "get", "(ILjava/lang/Object;)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) if (auto it = m->find(int32_t(a[0])); it != m->end()) return JValue(it->second);
-            return JValue(a[1]);
-        });
-        j.method(kSA, "delete", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) m->erase(int32_t(a[0]));
-            return JValue(0);
-        });
-        j.method(kSA, "remove", "(I)V", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) m->erase(int32_t(a[0]));
-            return JValue(0);
-        });
-        j.method(kSA, "size", "()I", [saOf](Jni& j, Ctx&, jobject self, const auto&) {
-            auto m = saOf(j, self); return JValue(m ? uint32_t(m->size()) : 0u);
-        });
-        j.method(kSA, "clear", "()V", [saOf](Jni& j, Ctx&, jobject self, const auto&) {
-            if (auto m = saOf(j, self)) m->clear();
-            return JValue(0);
-        });
-        j.method(kSA, "keyAt", "(I)I", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) {
-                int32_t idx = int32_t(a[0]);
-                for (const auto& [k, _] : *m) if (idx-- == 0) return JValue(uint32_t(k));
-            }
-            return JValue(0);
-        });
-        j.method(kSA, "valueAt", "(I)Ljava/lang/Object;", [saOf](Jni& j, Ctx&, jobject self, const auto& a) {
-            if (auto m = saOf(j, self)) {
-                int32_t idx = int32_t(a[0]);
-                for (const auto& [_, v] : *m) if (idx-- == 0) return JValue(v);
-            }
-            return JValue(0);
-        });
-    }
     j.method("android/content/Context", "startActivities", "([Landroid/content/Intent;Landroid/os/Bundle;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.superclasses["android/content/res/TypedArray"] = "java/lang/Object";
     j.method("android/content/res/TypedArray", "hasValue", "(I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
@@ -1872,19 +1857,15 @@ void registerJavaUi(Jni& j) {
     j.method("android/os/BaseBundle", "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", [](Jni&, Ctx&, jobject, const auto& a) { return a[1]; });
     j.method("android/content/Intent", "getExtras", "()Landroid/os/Bundle;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
-    // android.util.Log & SparseIntArray
+    // android.util.Log
     for (const char* lvl : {"v", "d", "i", "w", "e"}) {
         const std::string tagLvl = lvl;
         const auto logFn = [tagLvl](Jni& j, Ctx& x, jobject, const auto& a) {
             const LogLevel ll = (tagLvl == "e") ? LogLevel::Error : (tagLvl == "w") ? LogLevel::Warning : LogLevel::Info;
             std::string msg = str(j, a[1]);
             if (a.size() >= 3 && a[2]) {
-                std::string trCls;
-                { std::lock_guard<std::recursive_mutex> lk(j.mu); if (JObject* o = j.get(jobject(a[2]))) trCls = o->cls; }
-                const jobject m = jobject(j.invoke(x, j.methodId("java/lang/Throwable", "getMessage", "()Ljava/lang/String;", false), jobject(a[2]), {}));
-                const std::string trMsg = m ? str(j, m) : "";
                 if (!msg.empty()) msg += " — ";
-                msg += trCls + (trMsg.empty() ? "" : ": " + trMsg);
+                msg += Dex::describeException(j, x.proc, jobject(a[2]));
             }
             x.proc.logf(ll, "AndroidLog/%s [%s]: %s", tagLvl.c_str(), str(j, a[0]).c_str(), msg.c_str());
             return JValue(0);
@@ -1901,38 +1882,6 @@ void registerJavaUi(Jni& j) {
         return JValue(uint32_t(tag.size() + text.size() + 3));   // the level, and the two ends
     });
     j.method("android/util/Log", "isLoggable", "(Ljava/lang/String;I)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    struct SparseMap { std::unordered_map<int32_t, int32_t> entries; };
-    j.method("android/util/SparseIntArray", "<init>", "()V", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = std::make_shared<SparseMap>();
-        return JValue(0);
-    });
-    j.method("android/util/SparseIntArray", "<init>", "(I)V", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self)) o->host = std::make_shared<SparseMap>();
-        return JValue(0);
-    });
-    j.method("android/util/SparseIntArray", "put", "(II)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self))
-            if (auto* m = std::any_cast<std::shared_ptr<SparseMap>>(&o->host)) (*m)->entries[int32_t(a[0])] = int32_t(a[1]);
-        return JValue(0);
-    });
-    j.method("android/util/SparseIntArray", "get", "(I)I", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self))
-            if (auto* m = std::any_cast<std::shared_ptr<SparseMap>>(&o->host))
-                if (auto it = (*m)->entries.find(int32_t(a[0])); it != (*m)->entries.end()) return JValue(uint32_t(it->second));
-        return JValue(0);
-    });
-    j.method("android/util/SparseIntArray", "get", "(II)I", [](Jni& j, Ctx&, jobject self, const auto& a) {
-        std::lock_guard<std::recursive_mutex> lk(j.mu);
-        if (JObject* o = j.get(self))
-            if (auto* m = std::any_cast<std::shared_ptr<SparseMap>>(&o->host))
-                if (auto it = (*m)->entries.find(int32_t(a[0])); it != (*m)->entries.end()) return JValue(uint32_t(it->second));
-        return a[1];
-    });
-
     // android.view.InputDevice & MotionEvent extra getters
     j.method("android/view/InputDevice", "getDeviceIds", "()[I", [](Jni& j, Ctx&, jobject, const auto&) {
         return JValue(j.newArray('I', 0));

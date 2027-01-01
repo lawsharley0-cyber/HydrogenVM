@@ -334,6 +334,43 @@ EncodedValue File::value(Cursor& in, unsigned depth) const {
     return out;
 }
 
+// The text of the dalvik.annotation.Signature in a set of annotations. A broken one is none: nothing else depends on it.
+std::u16string File::signatureIn(uint32_t set) const {
+    std::u16string out;
+    try {
+        if (!set) return out;
+        dataRange(set, 4, 4);
+        const uint32_t count = u32(set);
+        dataRange(set, 4 + uint64_t(count) * 4, 4);
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t item = u32(set + 4 + i * 4);
+            dataRange(item, 2);
+            Cursor in(*this, item + 1);   // after its visibility
+            const auto annotation = in.uleb(), elements = in.uleb();
+            if (type(annotation) != u"Ldalvik/annotation/Signature;") continue;
+            for (uint32_t e = 0; e < elements; ++e) {
+                in.uleb();   // "value"
+                for (const auto& piece : value(in, 0).values) if (piece.type == 0x17) out += string(uint32_t(piece.bits));
+            }
+            return out;
+        }
+    } catch (const std::exception&) {}
+    return {};
+}
+
+std::u16string File::memberSignature(uint32_t directory, bool method, uint32_t member) const {
+    try {
+        if (!directory) return {};
+        dataRange(directory, 16, 4);
+        const uint32_t fields = u32(directory + 4), methods = u32(directory + 8);
+        dataRange(directory, 16 + (uint64_t(fields) + methods) * 8, 4);
+        const size_t start = directory + 16 + (method ? size_t(fields) * 8 : 0);
+        for (uint32_t i = 0; i < (method ? methods : fields); ++i)
+            if (u32(start + size_t(i) * 8) == member) return signatureIn(u32(start + size_t(i) * 8 + 4));
+    } catch (const std::exception&) {}
+    return {};
+}
+
 Class File::classDef(uint32_t index) const {
     const auto offset = entry(5, index, 32);
     Class cls{u32(offset), u32(offset + 4), u32(offset + 8), u32(offset + 16),
@@ -376,35 +413,9 @@ Class File::classDef(uint32_t index) const {
         check(count <= cls.staticFields.size(), "too many encoded static values");
         for (uint32_t i = 0; i < count; ++i) cls.staticValues.push_back(value(in, 0));
     }
-    if (const auto annDir = u32(offset + 20); annDir != 0 && annDir + 16 <= bytes_.size()) {
-        const auto classAnnSet = u32(annDir);
-        if (classAnnSet != 0 && classAnnSet + 4 <= bytes_.size()) {
-            const uint32_t count = u32(classAnnSet);
-            if (count <= 256 && classAnnSet + 4 + size_t(count) * 4 <= bytes_.size()) {
-                for (uint32_t i = 0; i < count; ++i) {
-                    const uint32_t itemOff = u32(classAnnSet + 4 + i * 4);
-                    if (itemOff == 0 || itemOff + 1 >= bytes_.size()) continue;
-                    try {
-                        Cursor in(*this, itemOff + 1);
-                        const uint32_t typeIdx = in.uleb();
-                        const uint32_t elemCount = in.uleb();
-                        if (typeIdx < tables_[1].count && type(typeIdx) == u"Ldalvik/annotation/Signature;") {
-                            for (uint32_t e = 0; e < elemCount; ++e) {
-                                const uint32_t nameIdx = in.uleb();
-                                EncodedValue v = value(in, 0);
-                                if (nameIdx < tables_[0].count && string(nameIdx) == u"value" && v.type == 0x1c) {
-                                    for (const auto& piece : v.values) {
-                                        if (piece.type == 0x17 && piece.bits < tables_[0].count)
-                                            cls.genericSignature += string(uint32_t(piece.bits));
-                                    }
-                                }
-                            }
-                            break;
-                        }
-                    } catch (...) {}
-                }
-            }
-        }
+    if (const auto directory = u32(offset + 20); directory && uint64_t(directory) + 16 <= bytes_.size()) {
+        cls.annotations = directory;
+        cls.genericSignature = signatureIn(u32(directory));
     }
     return cls;
 }

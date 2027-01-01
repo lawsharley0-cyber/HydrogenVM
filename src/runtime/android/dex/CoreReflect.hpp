@@ -26,6 +26,7 @@ public:
         // A method of a class that isn't DEX, or of one above it: `params` is "(I". The signature is empty if there's none.
         std::function<std::u16string(std::u16string_view owner, std::u16string_view name, std::u16string_view params)> method;
         std::function<std::optional<Value>(const Member&, std::span<const Value>)> call;
+        std::function<std::optional<Value>(const Member&, std::u16string_view asked)> generic;   // getGenericType and so on; empty if nothing is generic there
         std::function<std::optional<Value>(std::u16string_view owner, std::u16string_view name)> staticField;
     };
     void setOutside(Outside outside) { outside_ = std::move(outside); }

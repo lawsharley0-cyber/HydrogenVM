@@ -26,6 +26,7 @@ struct BoundField {
     bool isStatic;
     char16_t type;              // its first letter
     uint32_t flags = 0;         // public, static, final ...
+    uint32_t index = 0;         // in its file
     uint32_t place;             // in the object, among its fields and those of the classes above
     std::atomic<uint64_t> bits; // of a static one
     Value value() const { return {kindOf(type), bits.load()}; }
@@ -79,6 +80,7 @@ struct LinkedClass {
     uint32_t slots = 0;   // fields in an object of this class, with those of the classes above
     uint32_t flags = 0;
     std::u16string genericSignature;
+    uint32_t annotations = 0;   // where the file tells of them
     LinkedClass* super = nullptr;
     std::vector<LinkedClass*> interfaces;
     std::vector<std::u16string> externalInterfaces;
@@ -187,6 +189,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         made->flags = cls.flags;
         made->platform = location->platform;
         made->genericSignature = cls.genericSignature;
+        made->annotations = cls.annotations;
         if (cls.super != noIndex) {
             made->superName = file.type(cls.super);
             made->super = link(made->superName, depth + 1);
@@ -243,6 +246,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
                 if (!fresh) throw FormatError("duplicate linked field");
                 at->second.type = at->first.second[0];
                 at->second.flags = members[i].flags;
+                at->second.index = members[i].index;
             }
         };
         addFields(cls.staticFields, true);
@@ -369,7 +373,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
         finish(LinkedClass::Initialized);
     }
 
-    void raised(uint32_t exception) override { if (host.raised) host.raised(exception); }
+    void raised(uint32_t exception, const std::u16string& message) override { if (host.raised) host.raised(exception, message); }
     uint32_t newInstance(const Arena::Type& type, Budget& budget) override {
         if (auto* cls = linked(type)) {
             if (cls->flags & (0x200 | 0x400)) throw JavaException{u"Ljava/lang/InstantiationError;"};
@@ -858,6 +862,19 @@ Machine::ClassInfo Machine::classInfo(std::u16string_view type) {
         return {cls->name, cls->superName, cls->flags, true, cls->genericSignature, std::move(ifaces)};
     }
     return {std::u16string(type), type == u"Ljava/lang/Object;" ? std::u16string{} : std::u16string(u"Ljava/lang/Object;"), 0x1, false, {}, {}};
+}
+
+std::u16string Machine::genericSignature(std::u16string_view type, std::u16string_view name, std::u16string_view signature) {
+    auto* cls = state_->link(type);
+    if (!cls) return {};
+    const Symbol key{std::u16string(name), std::u16string(signature)};
+    const bool method = signature.starts_with(u'(');
+    if (method) {
+        const auto it = cls->local.find(key);
+        return it == cls->local.end() ? std::u16string() : cls->file->memberSignature(cls->annotations, true, it->second.method.index);
+    }
+    const auto it = cls->fields.find(key);
+    return it == cls->fields.end() ? std::u16string() : cls->file->memberSignature(cls->annotations, false, it->second.index);
 }
 
 std::vector<Machine::FieldInfo> Machine::declaredFields(std::u16string_view type) {

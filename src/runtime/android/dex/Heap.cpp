@@ -79,10 +79,16 @@ const Object& expectArray(const Object& object) {
     return object;
 }
 
+std::u16string number(int64_t value) {
+    const std::string text = std::to_string(value);
+    return {text.begin(), text.end()};
+}
+
 void bounds(const Object& object, int32_t index) {
     expectArray(object);
     if (index < 0 || uint32_t(index) >= object.size.load(std::memory_order_relaxed))
-        throw JavaException{u"Ljava/lang/ArrayIndexOutOfBoundsException;"};
+        throw JavaException{u"Ljava/lang/ArrayIndexOutOfBoundsException;", 0,
+                            u"length=" + number(object.size.load(std::memory_order_relaxed)) + u"; index=" + number(index)};
 }
 
 uint8_t widthOf(char16_t element) {

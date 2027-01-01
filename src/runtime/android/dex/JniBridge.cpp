@@ -12,6 +12,7 @@
 #include <bit>
 #include <cstring>
 #include <fstream>
+#include <shared_mutex>
 #include <unordered_map>
 #include <utility>
 
@@ -168,7 +169,7 @@ public:
                 },
                 [this](auto type, auto name, auto sig, bool stat, auto args) { return answerMissing(type, name, sig, stat, args); },
                 [&p](auto type, auto name, auto sig) { p.reportMissing("DEX " + className(type) + "." + toMutf8(name) + toMutf8(sig)); },
-                [this](uint32_t exception) { lang.madeHere(exception); },
+                [this](uint32_t exception, const std::u16string& message) { lang.madeHere(exception, message.empty() ? 0 : machine->heap().newString(message)); },
                 [&p] {
                     if (p.stopping()) throw ProcessExit(0, "stopping");
                 },
@@ -220,6 +221,13 @@ public:
                 return CoreLang::signatureOf(owner, name, params);
             },
             .call = [this](const CoreReflect::Member& m, std::span<const Value> args) { return external(m.owner, m.name, m.signature, m.isStatic(), false, args); },
+            .generic = [this](const CoreReflect::Member& m, std::u16string_view asked) -> std::optional<Value> {
+                const auto signature = machine->genericSignature(m.owner, m.name, m.signature);
+                if (signature.empty()) return std::nullopt;
+                auto& j = jni(process);
+                const auto part = asked == u"getGenericType" ? GenericPart::Field : asked == u"getGenericReturnType" ? GenericPart::Returns : GenericPart::Parameters;
+                return Value{ValueKind::Reference, importReference(j, genericMember(j, process, toMutf8(signature), part))};
+            },
             .staticField = [this](std::u16string_view owner, std::u16string_view name) -> std::optional<Value> {
                 if (owner == u"Lsun/misc/Unsafe;" && name == u"theUnsafe") return Value{ValueKind::Reference, machine->heap().object(std::u16string(owner))};
                 auto& j = jni(process);
@@ -664,6 +672,37 @@ public:
         return std::nullopt;
     }
 
+    // Does the host have its own toString, hashCode or equals for this object's class or one above it?
+    // Then: that class's name, kept here.
+    const std::u16string* hostsOwn(uint32_t object, std::u16string_view name) {
+        static constexpr std::array<std::pair<std::u16string_view, std::string_view>, 3> kMethods{{
+            {u"toString", ".toString()Ljava/lang/String;"}, {u"hashCode", ".hashCode()I"}, {u"equals", ".equals(Ljava/lang/Object;)Z"}}};
+        const auto at = std::find_if(kMethods.begin(), kMethods.end(), [&](const auto& m) { return m.first == name; });
+        if (at == kMethods.end()) return nullptr;
+        const auto type = machine->heap().typeOf(object);
+        const unsigned bit = 1u << (at - kMethods.begin());
+        {
+            std::shared_lock lock(hostsOwnMutex);
+            if (const auto known = hostsOwnOf.find(type); known != hostsOwnOf.end()) return known->second & bit ? &known->first : nullptr;
+        }
+        std::u16string above = type;
+        for (auto info = machine->classInfo(above); info.defined; info = machine->classInfo(above)) above = info.superName;
+        unsigned found = 0;
+        if (above.starts_with(u'L')) {
+            auto& j = jni(process);
+            std::lock_guard lock(j.mu);
+            std::string cls = className(above);
+            for (unsigned depth = 0; depth < 64 && !cls.empty() && cls != "java/lang/Object"; ++depth, cls = j.superOf(cls))
+                for (size_t i = 0; i < kMethods.size(); ++i)
+                    if (j.impls.contains(cls + std::string(kMethods[i].second))) found |= 1u << i;
+        }
+        std::unique_lock lock(hostsOwnMutex);
+        const auto kept = hostsOwnOf.emplace(type, found).first;
+        return found & bit ? &kept->first : nullptr;
+    }
+    std::shared_mutex hostsOwnMutex;
+    std::unordered_map<std::u16string, unsigned> hostsOwnOf;   // by class, a bit for each method
+
     std::optional<Value> external(std::u16string_view owner, std::u16string_view name,
                                   std::u16string_view signature, bool stat, bool native,
                                   std::span<const Value> args) {
@@ -729,6 +768,8 @@ public:
                 return numberProperty(owner, signature, args);
             if (owner == u"Lsun/misc/Unsafe;" && !stat)
                 if (auto value = unsafe(name, args)) return value;
+            if (!stat && owner == u"Ljava/lang/Object;" && !args.empty() && args[0].bits)
+                if (const auto* own = hostsOwn(uint32_t(args[0].bits), name)) owner = *own;
             if (!stat && (name == u"printStackTrace" || name == u"getStackTrace") && owner != u"Ljava/lang/Thread;")
                 owner = u"Ljava/lang/Throwable;";   // the host has them, for every exception
             else
@@ -982,6 +1023,12 @@ bool classInfoFromJni(Process& process, const std::string& cls, std::string& sup
     superCls = info.superName.empty() ? std::string{} : className(info.superName);
     flags = info.flags;
     return true;
+}
+
+jobject classFromDescriptor(Process& process, Jni& j, const std::string& type) {
+    auto& bridge = process.service<Bridge>();
+    if (bridge.machine) return bridge.exportReference(j, bridge.machine->classMirror(fromUtf8(type)));
+    return j.classFor(type.size() > 2 && type[0] == 'L' ? type.substr(1, type.size() - 2) : type);
 }
 
 std::string classGenericSignatureFromJni(Process& process, const std::string& cls) {

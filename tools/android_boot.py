@@ -42,10 +42,41 @@ public final class Unsafe {
     public native void putObjectVolatile(Object o, long at, Object v);
     public native void putOrderedObject(Object o, long at, Object v);
 }
-"""}
+""", "android/util/Log.java": "package android.util; public class Log { public static native int e(String tag, String text); }"}
 
 
-ANDROID = {"android/app/Activity.java": "package android.app; public class Activity { public void onCreate(android.os.Bundle b) {} }",
+ANDROID = {"android/util/Log.java": "package android.util; public class Log { public static native int e(String tag, String text); }",
+           "android/util/LruCache.java": """package android.util;
+public class LruCache<K, V> {
+    public LruCache(int size) {}
+    public native V get(K key);
+    public native V put(K key, V value);
+    public native int size();
+}
+""",
+           "android/app/Activity.java": """package android.app;
+public class Activity {
+    public void onCreate(android.os.Bundle b) {}
+    public Application getApplication() { return null; }
+    public ActionBar getActionBar() { return null; }
+}
+""",
+           "android/app/ActionBar.java": "package android.app; public abstract class ActionBar {}",
+           "android/app/Application.java": """package android.app;
+import android.os.Bundle;
+public class Application {
+    public interface ActivityLifecycleCallbacks {
+        void onActivityCreated(Activity a, Bundle b);
+        void onActivityStarted(Activity a);
+        void onActivityResumed(Activity a);
+        void onActivityPaused(Activity a);
+        void onActivityStopped(Activity a);
+        void onActivitySaveInstanceState(Activity a, Bundle b);
+        void onActivityDestroyed(Activity a);
+    }
+    public native void registerActivityLifecycleCallbacks(ActivityLifecycleCallbacks c);
+}
+""",
            "android/os/Bundle.java": "package android.os; public class Bundle {}"}
 
 
@@ -90,8 +121,9 @@ def main() -> None:
         work, d8 = Path(folder), args.d8.resolve()
         try:
             if args.test:
-                json = {f"org/json/{f.name}": f.read_text() for f in sorted((BOOT / "java/org/json").glob("*.java"))}   # a desktop has none
-                code = dex(d8, work, [TEST / "Boot.java", *put(work / "stubs", ANDROID | json)], ANDROID | json)
+                own = {str(f.relative_to(BOOT / "java")): f.read_text() for part in ("org", "android", "com")   # a desktop has none
+                       for f in sorted((BOOT / "java" / part).rglob("*.java"))}
+                code = dex(d8, work, [TEST / "Boot.java", *put(work / "stubs", own | ANDROID)], own | ANDROID)
                 (TEST / "boot.dex").write_bytes(code)
             else:
                 code = library(d8, work)

@@ -310,6 +310,12 @@ struct Running {
 thread_local const Running* running = nullptr;
 } // namespace
 
+// A class as Java's own texts name it: java.lang.String, but [Ljava.lang.String; for an array.
+std::u16string readable(std::u16string type) {
+    std::replace(type.begin(), type.end(), u'/', u'.');
+    return type.starts_with(u'L') ? type.substr(1, type.size() - 2) : type;
+}
+
 std::vector<Place> callers(size_t most) {
     std::vector<Place> all;
     for (const auto* at = running; at && all.size() < most; at = at->caller) all.push_back(at->place);
@@ -464,7 +470,7 @@ Execution executeLinked(Arena& heap, Linkage* linkage, Unit& unitOf, const Encod
                         const auto ref = f.reference(op == 0x1f ? a8 : b4);
                         const bool matches = ref && heap.instance(ref, file.type(n(1)));
                         if (op == 0x20) f.word(a4, matches);
-                        if (op == 0x1f && ref && !matches) throw JavaException{u"Ljava/lang/ClassCastException;"};
+                        if (op == 0x1f && ref && !matches) throw JavaException{u"Ljava/lang/ClassCastException;", 0, readable(heap.typeOf(ref)) + u" cannot be cast to " + readable(file.type(n(1)))};
                         next = pc + 2;
                         break;
                     }
@@ -589,7 +595,7 @@ Execution executeLinked(Arena& heap, Linkage* linkage, Unit& unitOf, const Encod
         } catch (JavaException& exception) {
             if (!exception.reference && linkage) {
                 exception.reference = heap.object(exception.type);
-                linkage->raised(exception.reference);
+                linkage->raised(exception.reference, exception.message);
             }
             const auto handler = exceptionTarget(heap, file, code, op == 0x1e ? pc + 1 : pc, exception);
             if (!handler) {
