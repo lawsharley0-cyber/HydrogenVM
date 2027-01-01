@@ -17,6 +17,9 @@
 
 package java.math;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.Arrays;
 import libcore.math.MathUtils;
@@ -35,7 +38,6 @@ import libcore.math.MathUtils;
  * discouraged. In simple words: Do NOT implement any bit fields based on
  * BigInteger.
  */
-// HydrogenVM: without the forms for ObjectOutputStream, which the engine does not have.
 public class BigDecimal extends Number implements Comparable<BigDecimal>, Serializable {
 
     /**
@@ -2941,6 +2943,29 @@ public class BigDecimal extends Number implements Comparable<BigDecimal>, Serial
         return new BigDecimal( 0, Integer.MIN_VALUE);
     }
 
+    /**
+     * Assigns all transient fields upon deserialization of a
+     * {@code BigDecimal} instance (bitLength and smallValue). The transient
+     * field precision is assigned lazily.
+     */
+    private void readObject(ObjectInputStream in) throws IOException,
+            ClassNotFoundException {
+        in.defaultReadObject();
+
+        this.bitLength = intVal.bitLength();
+        if (this.bitLength < 64) {
+            this.smallValue = intVal.longValue();
+        }
+    }
+
+    /**
+     * Prepares this {@code BigDecimal} for serialization, i.e. the
+     * non-transient field {@code intVal} is assigned.
+     */
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        getUnscaledValue();
+        out.defaultWriteObject();
+    }
 
     private BigInteger getUnscaledValue() {
         if(intVal == null) {

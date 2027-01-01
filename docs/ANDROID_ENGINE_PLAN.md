@@ -25,10 +25,11 @@ Done, and what it gave (same bench, same 40 games: 18 showed a picture, now 26, 
 | The rare memory damage at the end of a game | the report written when the player stops a game read what the ending game had already freed; the end now waits for it (fulltest check) |
 | The rest of OpenGL ES 3.0 | 46 functions; a game with ES 3 draws (Jigsaw, Godot 4) |
 | Dates, time zones and numbers as Android writes them (`java.text`, `Calendar`, `Formatter`), numbers of any size (`BigInteger`, `BigDecimal`: both were kept as doubles) | Android's own classes; what they ask the ICU library for is HydrogenVM's (`boot/java/libcore/icu`: 14 languages; few time zones have names), the zones are the device's (`TimeZones.cpp`) |
-| Android's own library tests (section 4) | a lab check, `tools/android_library_tests.py`: 1197 of 1262 pass, `tests/android/library/known.txt` has the others with the reason |
+| Android's own library tests (section 4) | a lab check, `tools/android_library_tests.py`: 1572 of 1649 pass, `tests/android/library/known.txt` has the others with the reason |
+| Files, streams and saves (`java.io`): saved objects (`ObjectOutputStream`), `RandomAccessFile`, `PrintStream`, `FileChannel`, readers and writers in the character set they name, a game's own streams under Android's, exceptions for closed files; checksums (`MessageDigest`, `CRC32`), which were all zero | Android's own classes on `EngineFiles.cpp` and `dex/TextCodec.cpp`; lab check "how a game saves" (25 checks; saves made by desktop Java load, and ours are the same bytes). Asian character sets have no table yet |
 | Half-Life's engine (Xash3D, built from its official source) | all libraries load, its console draws; a real game needs the owner's own data |
 
-Open, in this order: the rest of `java.io` (`ObjectOutputStream`, `RandomAccessFile`, `PrintStream`); garbage collection (section 2, 4). Smaller: `java.lang.reflect.Proxy`, `ActionBar` with tabs (Freedoom), shadows under views (`elevation`), `getBaseline`.
+Open, in this order: garbage collection (section 2, 4). Smaller: `javax.crypto` (`Mac`, `Cipher`), `CharsetEncoder` and tables for Shift_JIS, GBK and Big5, channels of sockets, `java.lang.reflect.Proxy`, `ActionBar` with tabs (Freedoom), shadows under views (`elevation`), `getBaseline`.
 
 ## 1. #644: change before it merges
 

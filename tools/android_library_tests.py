@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs Android's own tests of its Java library (java.lang, java.util, java.text, java.math) in HydrogenVM.
+"""Runs Android's own tests of its Java library (java.lang, java.util, java.text, java.math, java.io) in HydrogenVM.
 
     python3 tools/android_library_tests.py --hvm build/hvm            # all; tools/android_testlab.py does this too
     python3 tools/android_library_tests.py --hvm build/hvm DecimalFormatTest   # only classes with this in their name

@@ -17,6 +17,10 @@
 
 package java.text;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
@@ -194,7 +198,6 @@ import libcore.icu.TimeZones;
  * @see java.util.TimeZone
  * @see java.text.DateFormat
  */
-// HydrogenVM: without the forms for ObjectOutputStream, which the engine does not have.
 public class SimpleDateFormat extends DateFormat {
 
     private static final long serialVersionUID = 4774881970558875024L;
@@ -1269,4 +1272,33 @@ public class SimpleDateFormat extends DateFormat {
         return pattern;
     }
 
+    private static final ObjectStreamField[] serialPersistentFields = {
+        new ObjectStreamField("defaultCenturyStart", Date.class),
+        new ObjectStreamField("formatData", DateFormatSymbols.class),
+        new ObjectStreamField("pattern", String.class),
+        new ObjectStreamField("serialVersionOnStream", int.class),
+    };
+
+    private void writeObject(ObjectOutputStream stream) throws IOException {
+        ObjectOutputStream.PutField fields = stream.putFields();
+        fields.put("defaultCenturyStart", defaultCenturyStart);
+        fields.put("formatData", formatData);
+        fields.put("pattern", pattern);
+        fields.put("serialVersionOnStream", 1);
+        stream.writeFields();
+    }
+
+    private void readObject(ObjectInputStream stream) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = stream.readFields();
+        int version = fields.get("serialVersionOnStream", 0);
+        Date date;
+        if (version > 0) {
+            date = (Date) fields.get("defaultCenturyStart", new Date());
+        } else {
+            date = new Date();
+        }
+        set2DigitYearStart(date);
+        formatData = (DateFormatSymbols) fields.get("formatData", null);
+        pattern = (String) fields.get("pattern", "");
+    }
 }

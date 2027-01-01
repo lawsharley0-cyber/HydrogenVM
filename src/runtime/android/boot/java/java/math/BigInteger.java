@@ -17,6 +17,9 @@
 
 package java.math;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.Random;
 
@@ -35,7 +38,6 @@ import java.util.Random;
  * java.util.BitSet} for high-performance bitwise operations on
  * arbitrarily-large sequences of bits.
  */
-// HydrogenVM: without the forms for ObjectOutputStream, which the engine does not have.
 public class BigInteger extends Number
         implements Comparable<BigInteger>, Serializable {
 
@@ -1196,4 +1198,26 @@ public class BigInteger extends Number
         return new BigInteger(sign, numberLength, copyDigits);
     }
 
+    /**
+     * Assigns all transient fields upon deserialization of a {@code BigInteger}
+     * instance.
+     */
+    private void readObject(ObjectInputStream in)
+            throws IOException, ClassNotFoundException {
+        in.defaultReadObject();
+        BigInt bigInt = new BigInt();
+        bigInt.putBigEndian(magnitude, signum < 0);
+        setBigInt(bigInt);
+    }
+
+    /**
+     * Prepares this {@code BigInteger} for serialization, i.e. the
+     * non-transient fields {@code signum} and {@code magnitude} are assigned.
+     */
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        BigInt bigInt = getBigInt();
+        signum = bigInt.sign();
+        magnitude = bigInt.bigEndianMagnitude();
+        out.defaultWriteObject();
+    }
 }

@@ -17,6 +17,9 @@
 
 package java.text;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Locale;
@@ -46,7 +49,6 @@ import libcore.icu.TimeZones;
  * @see DateFormat
  * @see SimpleDateFormat
  */
-// HydrogenVM: without the forms for ObjectOutputStream, which the engine does not have.
 public class DateFormatSymbols implements Serializable, Cloneable {
 
     private static final long serialVersionUID = -5987973545549424702L;
@@ -155,6 +157,20 @@ public class DateFormatSymbols implements Serializable, Cloneable {
         return ICU.getAvailableDateFormatSymbolsLocales();
     }
 
+    private void readObject(ObjectInputStream ois) throws IOException, ClassNotFoundException {
+        ois.defaultReadObject();
+
+        // The RI doesn't have these fields, so we'll have to fall back and do the best we can.
+        longStandAloneMonths = months;
+        shortStandAloneMonths = shortMonths;
+        longStandAloneWeekdays = weekdays;
+        shortStandAloneWeekdays = shortWeekdays;
+    }
+
+    private void writeObject(ObjectOutputStream oos) throws IOException {
+        internalZoneStrings();
+        oos.defaultWriteObject();
+    }
 
     @Override
     public Object clone() {

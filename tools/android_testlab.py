@@ -244,7 +244,7 @@ def run_import_check(hvm: str, work: Path, timeout: int) -> dict:
 def compile_java_checks(work: Path, timeout: int, sources: list[str]) -> dict:
     """Object files for the DEX checks: what they share is compiled once, and everything side by side."""
     dex = ROOT / "src/runtime/android/dex"
-    shared = [dex / (name + ".cpp") for name in ("DexFile", "CoreLang", "JavaText", "CoreMath", "CoreRandom",
+    shared = [dex / (name + ".cpp") for name in ("DexFile", "CoreLang", "JavaText", "TextCodec", "CoreMath", "CoreRandom",
                                                  "CoreRegex", "Interpreter", "Heap", "Machine")]
     shared += [ROOT / "src/runtime/GuestClock.cpp", ROOT / "src/runtime/Rest.cpp"]
     if sys.platform == "darwin":
@@ -338,9 +338,9 @@ def main() -> int:
         shutil.copytree(screens_app, draw_app)
         props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Draw"
         (draw_app / "Info.plist").write_bytes(plistlib.dumps(props))
-        words_app, turn_app = work / "DexWords.app", work / "DexTurn.app"
+        words_app, turn_app, save_app = work / "DexWords.app", work / "DexTurn.app", work / "DexSave.app"
         views_app, menu_app, pixels_app = work / "DexViews.app", work / "DexMenu.app", work / "DexPixels.app"   # what is drawn without OpenGL too
-        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu"), (pixels_app, "Pixels"), (words_app, "Words"), (turn_app, "Turn")):
+        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu"), (pixels_app, "Pixels"), (words_app, "Words"), (turn_app, "Turn"), (save_app, "Save")):
             shutil.copytree(screens_app, made)
             props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens." + activity
             (made / "Info.plist").write_bytes(plistlib.dumps(props))
@@ -413,6 +413,11 @@ def main() -> int:
             words_home.mkdir()
             runs.append(run_once(args.hvm, words_app, words_home, phone, args.timeout,
                                  extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (styled text, and what libraries over views ask for)"))
+            runs[-1]["group"] = "java"
+            save_home = work / ("save-home-phone" if phone else "save-home")
+            save_home.mkdir()
+            runs.append(run_once(args.hvm, save_app, save_home, phone, args.timeout,
+                                 extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (how a game saves: files, objects, text and checksums)"))
             runs[-1]["group"] = "java"
             red, green, blue, half = (255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 128, 128)
             quarters, across = ((.25, .25), (.75, .25), (.25, .75), (.75, .75)), ((.1, .5), (.4, .1), (.4, .9), (.75, .5))

@@ -49,14 +49,10 @@ libcore.java.lang.SystemTest.testArrayCopyElementTypeMismatch
 libcore.java.lang.SystemTest.testArrayCopyNull
 libcore.java.lang.SystemTest.testArrayCopySourceNotArray
 libcore.java.lang.SystemTest.testArrayCopyTargetNotArray
-libcore.java.lang.SystemTest.testLineSeparator
-libcore.java.text.OldAttributedCharacterIteratorAttributeTest.test_readResolve
 libcore.java.text.OldAttributedCharacterIteratorAttributeTest.test_toString
 libcore.java.text.OldDecimalFormatSymbolsTest.test_RIHarmony_compatible
 libcore.java.text.OldDecimalFormatTest.test_applyPatternLjava_lang_String2
 libcore.java.text.OldDecimalFormatTest.test_parseLjava_lang_StringLjava_text_ParsePosition
-libcore.java.text.OldMessageFormatFieldTest.test_readResolve
-libcore.java.text.OldNumberFormatFieldTest.test_readResolve
 libcore.java.util.OldTreeMapTest.test_headMapLjava_lang_Object
 tests.api.java.util.EnumSetTest.test_addAll_LCollection
 
@@ -74,5 +70,29 @@ libcore.java.lang.OldThreadTest.test_getState
 libcore.java.lang.OldThreadTest.test_setContextClassLoader
 libcore.java.lang.StringTest.testGetBytes_MaliciousCharset
 libcore.java.lang.StringTest.testStringFromCharset_MaliciousCharset
-libcore.java.lang.StringTest.test_getBytes_bad
 libcore.java.lang.OldThreadTest.test_ConstructorLjava_lang_ThreadGroupLjava_lang_RunnableLjava_lang_StringL$L
+
+# a character set without a table (docs/ANDROID_ENGINE_PLAN.md), or one of a game's own (CharsetEncoder)
+libcore.java.io.OldByteArrayOutputStreamTest.test_toStringLjava_lang_String
+libcore.java.io.OldInputStreamReaderTest.test_readWhenCharacterSpansBuffer
+libcore.java.io.OldOutputStreamWriterTest.test_ConstructorLjava_io_OutputStreamLjava_nio_charset_CharsetEncoder
+libcore.java.io.OutputStreamWriterTest.testFlush_halfSurrogate
+libcore.java.io.OutputStreamWriterTest.testFlush_wholeSurrogate
+
+# channels of pipes and sockets, and javax.crypto, are not there yet
+libcore.java.io.FilterInputStreamNullSourceTest.testCipherInputStream
+libcore.java.io.InterruptedStreamTest.testInterruptReadablePipeChannel
+libcore.java.io.InterruptedStreamTest.testInterruptReadableSocketChannel
+libcore.java.io.InterruptedStreamTest.testInterruptWritablePipeChannel
+libcore.java.io.InterruptedStreamTest.testInterruptWritableSocketChannel
+
+# the engine's own InflaterInputStream takes null
+libcore.java.io.FilterInputStreamNullSourceTest.testInflaterInputStream
+
+# need a file of Android's test app, which tests.zip doesn't have
+libcore.java.io.OldObjectInputStreamGetFieldTest.test_defaultedLjava_lang_String
+libcore.java.io.OldObjectInputStreamGetFieldTest.test_get
+libcore.java.io.OldObjectInputStreamGetFieldTest.test_getException
+libcore.java.io.OldObjectInputStreamGetFieldTest.test_getObjectStreamClass
+libcore.java.io.OldObjectOutputStreamPutFieldTest.test_put
+libcore.java.io.OldObjectOutputStreamPutFieldTest.test_writeLjava_io_ObjectOutputStream

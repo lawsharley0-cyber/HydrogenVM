@@ -1,5 +1,6 @@
 #include "runtime/android/dex/CoreLang.hpp"
 #include "runtime/android/dex/JavaText.hpp"
+#include "runtime/android/dex/TextCodec.hpp"
 #include "runtime/android/dex/DexFile.hpp"
 #include "runtime/GuestClock.hpp"
 
@@ -797,6 +798,16 @@ JavaText::Argument CoreLang::argument(Heap& heap, uint32_t object) {
     return made;
 }
 
+// The character set that the last argument of a method of String names: UTF-8 if it has none.
+std::string CoreLang::charsetIn(std::u16string_view signature, Value last) const {
+    const bool byName = signature.find(u"Ljava/lang/String;)") != signature.npos;
+    if (!byName && signature.find(u"Ljava/nio/charset/Charset;)") == signature.npos) return "UTF-8";
+    if (!asRef(last)) throw JavaException{u"Ljava/lang/NullPointerException;"};
+    std::string name = charsetOf_ ? charsetOf_(asRef(last), byName) : "UTF-8";
+    if (name.empty()) throw JavaException{u"Ljava/io/UnsupportedEncodingException;"};
+    return name;
+}
+
 std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name,
                                             std::u16string_view sig, bool isStatic,
                                             std::span<const Value> args) {
@@ -891,7 +902,7 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             const uint32_t n = heap.length(arr);
             std::string bytes(n, '\0');
             for (uint32_t i = 0; i < n; ++i) bytes[i] = char(uint8_t(heap.element(arr, int32_t(i)).bits));
-            heap.setString(self, utf8ToU16(bytes));
+            heap.setString(self, TextCodec::decode(bytes, charsetIn(sig, args.back())));
             return Value{ValueKind::Void};
         }
         if ((sig == u"([BII)V" || sig == u"([BIILjava/nio/charset/Charset;)V" || sig == u"([BIILjava/lang/String;)V") &&
@@ -904,7 +915,7 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
                 throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
             std::string bytes(size_t(cnt), '\0');
             for (int32_t i = 0; i < cnt; ++i) bytes[size_t(i)] = char(uint8_t(heap.element(arr, off + i).bits));
-            heap.setString(self, utf8ToU16(bytes));
+            heap.setString(self, TextCodec::decode(bytes, charsetIn(sig, args.back())));
             return Value{ValueKind::Void};
         }
         return std::nullopt;
@@ -1130,7 +1141,7 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
         return ref(heap.newString(std::move(out)));
     }
     if (name == u"getBytes" && (sig == u"()[B" || sig == u"(Ljava/nio/charset/Charset;)[B" || sig == u"(Ljava/lang/String;)[B")) {
-        const std::string bytes = u16ToUtf8(text);
+        const std::string bytes = TextCodec::encode(text, charsetIn(sig, args.back()));
         const uint32_t arr = heap.array(u"[B", int32_t(bytes.size()));
         for (size_t i = 0; i < bytes.size(); ++i)
             heap.setElement(arr, int32_t(i), word(uint32_t(int32_t(int8_t(bytes[i])))));

@@ -38,6 +38,7 @@ public:
     void madeHere(uint32_t throwable, uint32_t message);   // remembers the methods that run now
     std::vector<Place> placesOf(uint32_t throwable);
     void setHashOf(std::function<int32_t(uint32_t)> hashOf) { hashOf_ = std::move(hashOf); }
+    void setCharsetOf(std::function<std::string(uint32_t, bool)> charsetOf) { charsetOf_ = std::move(charsetOf); }   // a Charset's name, or the one that a String (true) means
     void setLanguageOf(std::function<std::string(uint32_t)> languageOf) { languageOf_ = std::move(languageOf); }   // of a Locale
     // An Integer, a Boolean and so on, as valueOf() gives it.
     uint32_t box(Heap& heap, std::u16string_view type, uint64_t bits);
@@ -83,6 +84,8 @@ private:
     std::function<std::u16string(uint32_t)> textOf_;
     std::mutex mutex_;
     std::function<int32_t(uint32_t)> hashOf_;
+    std::function<std::string(uint32_t, bool)> charsetOf_;
+    std::string charsetIn(std::u16string_view signature, Value last) const;
     std::function<std::optional<int64_t>(uint32_t)> millisOf_;
     std::function<std::string(uint32_t)> languageOf_;
     std::array<std::atomic<uint32_t>, 6 * 256> small_{};   // the boxes of -128 to 127, by kind

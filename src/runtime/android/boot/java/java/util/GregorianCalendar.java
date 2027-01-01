@@ -17,6 +17,9 @@
 
 package java.util;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 
 /**
  * {@code GregorianCalendar} is a concrete subclass of {@link Calendar}
@@ -178,7 +181,6 @@ package java.util;
  * @see Calendar
  * @see TimeZone
  */
-// HydrogenVM: without the forms for ObjectOutputStream, which the engine does not have.
 public class GregorianCalendar extends Calendar {
 
     private static final long serialVersionUID = -8125100834729963327L;
@@ -1434,6 +1436,17 @@ public class GregorianCalendar extends Calendar {
         isCached = false;
     }
 
+    private void writeObject(ObjectOutputStream stream) throws IOException {
+        stream.defaultWriteObject();
+    }
+
+    private void readObject(ObjectInputStream stream) throws IOException,
+            ClassNotFoundException {
+
+        stream.defaultReadObject();
+        setGregorianChange(new Date(gregorianCutover));
+        isCached = false;
+    }
 
     @Override
     public void setFirstDayOfWeek(int value) {
