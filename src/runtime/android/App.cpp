@@ -3,6 +3,7 @@
 #include "SDLLaunch.hpp"
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/android/JavaExtras.hpp"
+#include "runtime/android/JavaViews.hpp"
 #include "runtime/android/Jni.hpp"
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
@@ -1978,6 +1979,11 @@ struct DexActivityDriver final : Driver {
             throw std::runtime_error("DEX launcher " + launcher + " is missing " + method + signature);
     }
 
+    void showViews(Ctx& x) {
+        updateViews(j, x, surf.width, surf.height);
+        checkPendingException(x, "a view");
+    }
+
     void lifecycle(Ctx& x, const char* method) {
         Dex::invokeActivity(j, x, launcher, activity, method, "()V", {});
     }
@@ -2009,23 +2015,28 @@ struct DexActivityDriver final : Driver {
         throw std::runtime_error(std::string("DEX ") + where + " raised " + Dex::describeException(j, x.proc, thrown));
     }
 
+    // The context under a game's own: the last of the chain. Libraries wrap it here (AppCompat's night mode, languages).
+    void attachBase(Ctx& x, jobject owner) {
+        j.invoke(x, j.methodId("android/content/ContextWrapper", "attachBaseContext", "(Landroid/content/Context;)V", false), owner,
+                 {singleton(j, "android/content/Context")});
+        checkPendingException(x, "attachBaseContext");
+    }
+
     void create(Ctx& x) override {
         startMainQueue(x.proc);
-        if (const auto* info = x.proc.infoPlist()) {
-            if (const auto* appKey = info->get("HydrogenVMAndroidApplication");
-                appKey && appKey->type == Plist::Value::Type::String && !appKey->s.empty()) {
-                std::string appCls = appKey->s;
-                std::replace(appCls.begin(), appCls.end(), '.', '/');
-                const jobject appObj = j.newObject(appCls);
-                {
-                    std::lock_guard lock(j.mu);
-                    if (JObject* o = j.get(appObj)) o->permanent = true;
-                    j.staticFields["hvm.application"] = appObj;
-                }
-                Dex::invokeActivity(j, x, appCls, appObj, "<init>", "()V", {});
-                Dex::invokeActivity(j, x, appCls, appObj, "onCreate", "()V", {});
-            }
+        std::string type = "android/app/Application";   // every game has one, its own or Android's
+        if (const auto* info = x.proc.infoPlist())
+            if (const auto* own = info->get("HydrogenVMAndroidApplication"); own && own->type == Plist::Value::Type::String && !own->s.empty()) type = own->s;
+        std::replace(type.begin(), type.end(), '.', '/');
+        const jobject application = j.newObject(type);
+        {
+            std::lock_guard lock(j.mu);
+            if (JObject* o = j.get(application)) o->permanent = true;
+            j.staticFields["hvm.application"] = application;
         }
+        Dex::invokeActivity(j, x, type, application, "<init>", "()V", {});
+        attachBase(x, application);
+        Dex::invokeActivity(j, x, type, application, "onCreate", "()V", {});
         open(x);
     }
 
@@ -2040,6 +2051,7 @@ struct DexActivityDriver final : Driver {
             }
         }
         require(x, "<init>", "()V", {});
+        attachBase(x, activity);
         require(x, "onCreate", "(Landroid/os/Bundle;)V", {0});
         lifecycle(x, "onStart");
         lifecycle(x, "onResume");
@@ -2073,6 +2085,7 @@ struct DexActivityDriver final : Driver {
 
     void surfaceReady(Ctx& x, const Surface& s) override {
         surf = s;
+        showViews(x);
         const jobject renderer = glSurfaceViewRenderer(x.proc);
         if (!renderer || !HostGL::enabled(x.proc)) return;
         if (!glReady) {
@@ -2102,6 +2115,8 @@ struct DexActivityDriver final : Driver {
     void pause(Ctx& x) override {
         if (x.proc.stopping()) return;
         pumpedLifecycle(x, "onPause");
+        dropSurfaces(j, x);
+        checkPendingException(x, "surfaceDestroyed");
         pumpedLifecycle(x, "onStop");
     }
     void resume(Ctx& x) override {
@@ -2118,6 +2133,7 @@ struct DexActivityDriver final : Driver {
         drainMainQueue(j, x);
         checkPendingException(x, "main thread's queue");
         follow(x);
+        showViews(x);
         if (!glReady) return;
         const jobject renderer = glSurfaceViewRenderer(x.proc);
         if (!renderer) return;
@@ -2131,20 +2147,9 @@ struct DexActivityDriver final : Driver {
         present(x.proc, x.cpu, glSurf, surf);
     }
 
-    void touch(Ctx& x, TouchPhase ph, float px, float py, uint32_t id, uint32_t down) override {
-        jobject listener = 0, view = 0;
-        {
-            std::lock_guard lock(j.mu);
-            listener = jobject(j.staticFields["hvm.touchListener"]);
-            view = jobject(j.staticFields["hvm.touchView"]);
-        }
-        if (!listener) return;
-        const jobject ev = makeMotionEvent(j, ph, px, py, id, down);
-        const uint32_t onTouch = j.methodId("android/view/View$OnTouchListener", "onTouch",
-            "(Landroid/view/View;Landroid/view/MotionEvent;)Z", false);
-        j.invoke(x, onTouch, listener, {view, ev});
-        checkPendingException(x, "OnTouchListener.onTouch");
-        j.remove(ev);
+    void touch(Ctx& x, TouchPhase ph, float px, float py, uint32_t id, uint32_t) override {
+        touchViews(j, x, activity, ph, px, py, id);
+        checkPendingException(x, "dispatchTouchEvent");
     }
 
     bool wantsExit(Ctx&) override {

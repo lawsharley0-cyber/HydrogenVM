@@ -328,6 +328,8 @@ G::Size imageSize(Ctx& x, id uiimage);                           // points
 void drawUIImage(Ctx& x, id ctx, id uiimage, const G::Rect& r, float alpha, G::BlendMode m = G::BlendMode::Normal);
 std::string textOf(Ctx& x, id str);
 G::Size measureText(Ctx& x, const std::string& s, const G::FontDesc& f, float maxWidth, int maxLines, int lineBreak);
+std::vector<std::string> glExtensions(Ctx& x);   // of the OpenGL ES context (OpenGLES.cpp)
+bool offersPvrtc(Process& p);
 G::Size drawText(Ctx& x, id ctx, const std::string& s, const G::FontDesc& f, const G::Rect& r, G::Color c, int lineBreak, int alignment, int maxLines);
 
 // ---- events (UIApplication.cpp)

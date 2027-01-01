@@ -7,7 +7,7 @@ The sources in boot/java are Android 4.0.4's, unchanged (NOTICE.txt there). Add 
 r8.jar comes from https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.7.18/r8-8.7.18.jar.
 
     python3 tools/android_boot.py --d8 r8.jar --test   # the check in tests/android/java: Boot.java to boot.dex
-    python3 tools/android_boot.py --d8 r8.jar --screens aapt2 android.jar   # Screens.java and screens/ to screens.zip
+    python3 tools/android_boot.py --d8 r8.jar --screens aapt2 android.jar   # Screens.java, Play.java and screens/ to screens.zip
 
 aapt2 is in https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/8.7.3-12006047/aapt2-8.7.3-12006047-linux.jar,
 android.jar in https://dl.google.com/android/repository/android-15_r05.zip.
@@ -49,16 +49,84 @@ public final class Unsafe {
 }
 """}
 # The same for both.
-PHONE = {"android/util/Log.java": "package android.util; public class Log { public static native int e(String tag, String text); }",
+PHONE = {"android/util/Log.java": """package android.util;
+public class Log {
+    public static native int e(String tag, String text);
+    public static native int e(String tag, String text, Throwable t);
+}
+""",
          "android/os/Handler.java": """package android.os;
 public class Handler {
+    public Handler() {}
+    public Handler(Looper l) {}
     public void handleMessage(Message m) {}
+    public final native Looper getLooper();
+    public final native boolean hasMessages(int what);
+    public final native boolean sendEmptyMessageAtTime(int what, long millis);
+    public final native boolean sendEmptyMessageDelayed(int what, long millis);
     public final native Message obtainMessage(int what);
     public final native boolean sendMessage(Message m);
     public final native boolean sendMessageDelayed(Message m, long millis);
     public final native void removeMessages(int what);
 }
-""", "android/os/Message.java": "package android.os; public final class Message {}",
+""", "android/os/Message.java": "package android.os; public final class Message { public int what; }",
+         "android/util/DisplayMetrics.java": "package android.util; public class DisplayMetrics { public int widthPixels, heightPixels; }",
+         "android/os/Looper.java": "package android.os; public class Looper {}",
+         "android/os/Build.java": "package android.os; public class Build { public static class VERSION_CODES { public static final int FROYO = 8; } }",
+         "android/content/pm/ApplicationInfo.java": "package android.content.pm; public class ApplicationInfo { public int targetSdkVersion; }",
+         "android/content/Context.java": "package android.content; public abstract class Context { public abstract android.content.pm.ApplicationInfo getApplicationInfo(); public abstract android.content.res.Resources getResources(); }",
+         "android/content/res/Resources.java": "package android.content.res; public class Resources { public native android.util.DisplayMetrics getDisplayMetrics(); }",
+         "android/view/MotionEvent.java": """package android.view;
+public final class MotionEvent {
+    public static final int ACTION_MASK = 255, ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3, ACTION_POINTER_DOWN = 5, ACTION_POINTER_UP = 6,
+                            ACTION_POINTER_INDEX_MASK = 0xff00, ACTION_POINTER_INDEX_SHIFT = 8;
+    public static native MotionEvent obtain(MotionEvent other);
+    public static native String actionToString(int action);
+    public native void recycle();
+    public native int getAction();
+    public native int getActionMasked();
+    public native int getActionIndex();
+    public native int getPointerCount();
+    public native int getPointerId(int index);
+    public native int findPointerIndex(int id);
+    public native long getDownTime();
+    public native long getEventTime();
+    public native float getX();
+    public native float getX(int index);
+    public native float getY();
+    public native float getY(int index);
+    public native float getRawX();
+    public native float getRawY();
+    public native float getPressure(int index);
+}
+""", "android/view/VelocityTracker.java": """package android.view;
+public final class VelocityTracker {
+    public static native VelocityTracker obtain();
+    public native void recycle();
+    public native void addMovement(MotionEvent e);
+    public native void computeCurrentVelocity(int units, float max);
+    public native float getXVelocity();
+    public native float getYVelocity();
+    public native float getXVelocity(int id);
+    public native float getYVelocity(int id);
+}
+""", "android/view/ViewConfiguration.java": """package android.view;
+public class ViewConfiguration {
+    public static native ViewConfiguration get(android.content.Context c);
+    public static native int getLongPressTimeout();
+    public static native int getTapTimeout();
+    public static native int getDoubleTapTimeout();
+    public static native int getTouchSlop();
+    public static native int getDoubleTapSlop();
+    public static native int getMinimumFlingVelocity();
+    public static native int getMaximumFlingVelocity();
+    public native int getScaledTouchSlop();
+    public native int getScaledDoubleTapSlop();
+    public native int getScaledEdgeSlop();
+    public native int getScaledMinimumFlingVelocity();
+    public native int getScaledMaximumFlingVelocity();
+}
+""",
          "android/os/SystemClock.java": "package android.os; public final class SystemClock { public static native long elapsedRealtime(); }"}
 STUBS |= PHONE
 # What the check needs besides.
@@ -130,13 +198,13 @@ def write_library(code: bytes) -> None:
 
 
 def screens(d8: Path, work: Path, aapt2: Path, android: Path) -> None:
-    """tests/android/java: Screens.java and screens/ to screens.zip, what an APK of them holds."""
+    """tests/android/java: Screens.java, Play.java and screens/ to screens.zip, what an APK of them holds."""
     source, kept = TEST / "screens", ("classes.dex", "resources.arsc", "AndroidManifest.xml", "res/")
     subprocess.run([aapt2, "compile", "--dir", source / "res", "-o", work / "compiled.zip"], check=True)
     subprocess.run([aapt2, "link", "-I", android, "--manifest", source / "AndroidManifest.xml", "--java", work / "gen", "-o", work / "linked.zip",
                     "--auto-add-overlay", work / "compiled.zip"], check=True)
     out = work / "out"
-    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", android, "-d", out, TEST / "Screens.java", *(work / "gen").rglob("R.java")], check=True)
+    subprocess.run(["javac", "-nowarn", "-g:none", "--release", "8", "-cp", android, "-d", out, TEST / "Screens.java", TEST / "Play.java", *(work / "gen").rglob("R.java")], check=True)
     subprocess.run(["java", "-cp", d8, "com.android.tools.r8.D8", "--min-api", "15", "--release", "--lib", android, "--output", work, *out.rglob("*.class")], check=True)
     with zipfile.ZipFile(work / "linked.zip") as linked, zipfile.ZipFile(TEST / "screens.zip", "w", zipfile.ZIP_DEFLATED) as made:
         files = {name: linked.read(name) for name in linked.namelist()} | {"classes.dex": (work / "classes.dex").read_bytes()}

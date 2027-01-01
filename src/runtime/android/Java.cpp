@@ -233,10 +233,6 @@ void registerJavaPlatform(Jni& j) {
     j.method(kMe, "getAction", "()I", [field](Jni& j, Ctx&, jobject s, const auto&) {
         return JValue(field(j, s, "action")); });
     j.method(kMe, "getActionMasked", "()I", [field](Jni& j, Ctx&, jobject s, const auto&) { return JValue(field(j, s, "action") & 0xFF); });
-    j.method(kMe, "getActionIndex", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method(kMe, "getPointerCount", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
-    j.method(kMe, "getPointerId", "(I)I", [field](Jni& j, Ctx&, jobject s, const auto&) { return JValue(field(j, s, "id")); });
-    j.method(kMe, "findPointerIndex", "(I)I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     for (const char* sig : {"()F", "(I)F"}) {
         j.method(kMe, "getX", sig, [field](Jni& j, Ctx&, jobject s, const auto&) { return JValue(field(j, s, "x")); });
         j.method(kMe, "getY", sig, [field](Jni& j, Ctx&, jobject s, const auto&) { return JValue(field(j, s, "y")); });
@@ -272,14 +268,6 @@ void registerJavaPlatform(Jni& j) {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         if (JObject* o = j.get(u)) o->str = buf;
         return JValue(u);
-    });
-    j.method("java/util/UUID", "toString", "()Ljava/lang/String;", [](Jni& j, Ctx&, jobject self, const auto&) {
-        std::string s;
-        {
-            std::lock_guard<std::recursive_mutex> lk(j.mu);
-            if (JObject* o = j.get(self)) s = o->str;
-        }
-        return JValue(j.newString(s));
     });
 
     // SDKs that do nothing useful offline: every method returns 0 / false / null, quietly.

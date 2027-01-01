@@ -1,5 +1,8 @@
 // HydrogenVM — Android GLSurfaceView, EGL10/GL10, and GLES20 Java bindings forwarding to HostGL.
 #include "runtime/android/Jni.hpp"
+#include "runtime/android/JavaViews.hpp"
+#include "runtime/android/dex/Heap.hpp"
+#include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/Heap.hpp"
 #include <algorithm>
@@ -79,7 +82,8 @@ BufferSpan resolveBuffer(Jni& j, Ctx& x, jobject bufHandle, bool copyIn) {
 }
 
 uint32_t glCall(Ctx& x, const char* name, std::initializer_list<uint32_t> args) {
-    const uint32_t fn = glFn(x.proc, name);
+    const auto own = x.proc.lookupSymbol(std::string("android:") + name);   // what an Android library gets, where that differs (ETC1, framebuffer 0)
+    const uint32_t fn = own ? *own : glFn(x.proc, name);
     return fn ? uint32_t(x.proc.callGuest(x.cpu, fn, args)) : 0u;
 }
 
@@ -110,6 +114,160 @@ void glIntArrayIn(Jni& j, Ctx& x, const char* fn, int32_t n, jobject arrHandle, 
         }
     }
     glCall(x, fn, {uint32_t(n), s.addr});
+}
+
+
+// ------------------------------------------------------------------------- EGL for a game's own drawing thread ---
+
+uint32_t eglCall(Ctx& x, const char* name, const std::vector<uint32_t>& args) {
+    const auto at = x.proc.lookupSymbol(std::string("android:") + name);
+    if (!at) throw std::runtime_error(std::string("Android: no EGL function ") + name);
+    return uint32_t(x.proc.callGuest(x.cpu, *at, args));
+}
+struct Ints {   // a Java int[] where the native function can reach it
+    Jni& j;
+    Ctx& x;
+    jobject array;
+    size_t from, count = 0;
+    GuestScratch at;
+    static size_t lengthOf(Jni& j, jobject array) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        const JObject* o = j.get(array);
+        return o ? o->data.size() / 4 : 0;
+    }
+    Ints(Jni& jni, Ctx& ctx, jobject a, size_t offset) : j(jni), x(ctx), array(a), from(offset), count(lengthOf(jni, a)), at(ctx.proc, uint32_t(std::max<size_t>(count, 1) * 4 + 4)) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (const JObject* o = j.get(array); o && count) std::memcpy(x.mem.host(at.addr), o->data.data(), count * 4);
+        x.mem.write<uint32_t>(at.addr + uint32_t(count) * 4, 0x3038);   // EGL_NONE, should the game's be missing
+    }
+    uint32_t address() const { return count > from ? at.addr + uint32_t(from) * 4 : 0; }
+    void back() {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* o = j.get(array); o && o->data.size() >= count * 4 && count) std::memcpy(o->data.data(), x.mem.host(at.addr), count * 4);
+    }
+};
+// EGL10 is javax.microedition's (with an object to ask, and -1 for no offsets), EGL14 is android.opengl's.
+struct EglKind { std::string owner, folder; bool offsets; };
+uint32_t eglHandle(Jni& j, jobject o) {
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    const JObject* one = j.get(o);
+    const auto at = one ? one->fields.find("hvm.egl") : std::map<std::string, uint64_t>::const_iterator{};
+    return one && at != one->fields.end() ? uint32_t(at->second) : 0;
+}
+jobject eglObject(Jni& j, const EglKind& kind, const char* type, uint32_t handle) {   // one for each handle: games compare them
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    auto& kept = j.staticFields["hvm.egl." + kind.folder + type + std::to_string(handle)];
+    if (!kept) {
+        kept = j.newObject(kind.folder + type);
+        j.get(jobject(kept))->permanent = true, j.get(jobject(kept))->fields["hvm.egl"] = handle;
+    }
+    return jobject(kept);
+}
+void registerEglKind(Jni& j, const EglKind& kind) {
+    const std::string D = "L" + kind.folder + "EGLDisplay;", C = "L" + kind.folder + "EGLConfig;", X = "L" + kind.folder + "EGLContext;", S = "L" + kind.folder + "EGLSurface;", at = kind.offsets ? "I" : "";
+    const auto offset = [kind](const std::vector<JValue>& a, size_t i) { return kind.offsets ? size_t(uint32_t(a[i])) : 0; };
+    const auto add = [&](const char* name, const std::string& sig, JMethod work) { j.method(kind.owner, name, sig, std::move(work)); };
+    for (const auto& [name, type] : {std::pair{"EGL_NO_CONTEXT", "EGLContext"}, {"EGL_NO_DISPLAY", "EGLDisplay"}, {"EGL_NO_SURFACE", "EGLSurface"}}) j.staticFields[kind.owner + "." + name] = eglObject(j, kind, type, 0);
+    for (const char* type : {"EGLDisplay", "EGLContext", "EGLSurface", "EGLConfig"}) {
+        j.superclasses[kind.folder + type] = "java/lang/Object";
+        // Which one it is: EGL14's wrappers made from the same handle are equal.
+        j.method(kind.folder + type, "equals", "(Ljava/lang/Object;)Z", [](Jni& j, Ctx&, jobject self, const auto& a) { return JValue(self == jobject(a[0]) || (a[0] && eglHandle(j, self) == eglHandle(j, jobject(a[0])))); });
+        j.method(kind.folder + type, "hashCode", "()I", [](Jni& j, Ctx&, jobject self, const auto&) { return JValue(eglHandle(j, self)); });
+    }
+
+    add("eglGetDisplay", (kind.offsets ? "(I)" : "(Ljava/lang/Object;)") + D, [kind](Jni& j, Ctx& x, jobject, const auto&) { return JValue(eglObject(j, kind, "EGLDisplay", eglCall(x, "eglGetDisplay", {0}))); });
+    add("eglInitialize", "(" + D + (kind.offsets ? "[II[II)Z" : "[I)Z"), [kind](Jni& j, Ctx& x, jobject, const auto& a) {
+        Ints major(j, x, jobject(a[1]), kind.offsets ? uint32_t(a[2]) : 0);
+        if (kind.offsets) {
+            Ints minor(j, x, jobject(a[3]), uint32_t(a[4]));
+            const JValue done = eglCall(x, "eglInitialize", {eglHandle(j, jobject(a[0])), major.address(), minor.address()});
+            return major.back(), minor.back(), done;
+        }
+        const JValue done = eglCall(x, "eglInitialize", {eglHandle(j, jobject(a[0])), major.address(), major.count > 1 ? major.address() + 4 : 0});
+        return major.back(), done;
+    });
+    add("eglTerminate", "(" + D + ")Z", [](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(eglCall(x, "eglTerminate", {eglHandle(j, jobject(a[0]))})); });
+    add("eglGetError", "()I", [](Jni&, Ctx& x, jobject, const auto&) { return JValue(eglCall(x, "eglGetError", {})); });
+    add("eglQueryString", "(" + D + "I)Ljava/lang/String;", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        const uint32_t text = eglCall(x, "eglQueryString", {eglHandle(j, jobject(a[0])), uint32_t(a[1])});
+        return JValue(text ? j.newString(x.proc.readCString(text)) : 0);
+    });
+    const auto configs = [kind](Jni& j, Ctx& x, jobject list, size_t from, int32_t size, Ints& count, const auto& ask) {
+        GuestScratch found(x.proc, uint32_t(std::clamp(size, 1, 64)) * 4);
+        const JValue done = ask(list ? found.addr : 0, list ? std::min(size, 64) : 0, count.address());
+        count.back();
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        if (JObject* o = list && done ? j.get(list) : nullptr)
+            for (uint32_t i = 0; i < x.mem.template read<uint32_t>(count.address()) && from + i < o->refs.size(); ++i) {
+                const jobject one = eglObject(j, kind, "EGLConfig", x.mem.template read<uint32_t>(found.addr + i * 4));
+                j.get(list)->refs[from + i] = one;
+            }
+        return done;
+    };
+    add("eglChooseConfig", "(" + D + "[I" + at + "[" + C + at + "I[I" + at + ")Z", [kind, configs](Jni& j, Ctx& x, jobject, const auto& a) {
+        const size_t step = kind.offsets ? 1 : 0;
+        Ints want(j, x, jobject(a[1]), step ? uint32_t(a[2]) : 0), count(j, x, jobject(a[4 + 2 * step]), step ? uint32_t(a[7]) : 0);
+        if (!count.address()) throw Dex::JavaException{u"Ljava/lang/IllegalArgumentException;", 0, u"num_config == null"};
+        return configs(j, x, jobject(a[2 + step]), step ? uint32_t(a[4]) : 0, int32_t(a[3 + 2 * step]), count, [&](uint32_t out, int32_t size, uint32_t number) {
+            return JValue(eglCall(x, "eglChooseConfig", {eglHandle(j, jobject(a[0])), want.address(), out, uint32_t(size), number}));
+        });
+    });
+    add("eglGetConfigs", "(" + D + "[" + C + at + "I[I" + at + ")Z", [kind, configs](Jni& j, Ctx& x, jobject, const auto& a) {
+        const size_t step = kind.offsets ? 1 : 0;
+        Ints count(j, x, jobject(a[3 + step]), step ? uint32_t(a[5]) : 0);
+        if (!count.address()) throw Dex::JavaException{u"Ljava/lang/IllegalArgumentException;", 0, u"num_config == null"};
+        return configs(j, x, jobject(a[1]), step ? uint32_t(a[2]) : 0, int32_t(a[2 + step]), count, [&](uint32_t out, int32_t size, uint32_t number) {
+            return JValue(eglCall(x, "eglGetConfigs", {eglHandle(j, jobject(a[0])), out, uint32_t(size), number}));
+        });
+    });
+    for (const auto& [name, type] : {std::pair{"eglGetConfigAttrib", C}, {"eglQueryContext", X}, {"eglQuerySurface", S}})
+        add(name, "(" + D + type + "I[I" + at + ")Z", [name = name, offset](Jni& j, Ctx& x, jobject, const auto& a) {
+            Ints out(j, x, jobject(a[3]), offset(a, 4));
+            const JValue done = eglCall(x, name, {eglHandle(j, jobject(a[0])), eglHandle(j, jobject(a[1])), uint32_t(a[2]), out.address()});
+            return out.back(), done;
+        });
+    add("eglCreateContext", "(" + D + C + X + "[I" + at + ")" + X, [kind, offset](Jni& j, Ctx& x, jobject, const auto& a) {
+        Ints want(j, x, jobject(a[3]), offset(a, 4));
+        return JValue(eglObject(j, kind, "EGLContext", eglCall(x, "eglCreateContext", {eglHandle(j, jobject(a[0])), eglHandle(j, jobject(a[1])), eglHandle(j, jobject(a[2])), want.address()})));
+    });
+    add("eglDestroyContext", "(" + D + X + ")Z", [](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(eglCall(x, "eglDestroyContext", {eglHandle(j, jobject(a[0])), eglHandle(j, jobject(a[1]))})); });
+    add("eglCreateWindowSurface", "(" + D + C + "Ljava/lang/Object;[I" + at + ")" + S, [kind](Jni& j, Ctx& x, jobject, const auto& a) {
+        // A Surface, a holder or a SurfaceView.
+        jobject surface = jobject(a[2]);
+        const std::string view = "android/view/SurfaceView", holder = "android/view/SurfaceHolder";
+        const auto is = [&](const std::string& type) { return Dex::isAssignableFromJni(x.proc, Tree::classOf(j, surface), type); };
+        if (is(view)) surface = jobject(j.invoke(x, j.methodId(view, "getHolder", "()Landroid/view/SurfaceHolder;", false), surface, {}));
+        if (is(holder)) surface = jobject(j.invoke(x, j.methodId(holder, "getSurface", "()Landroid/view/Surface;", false), surface, {}));
+        if (!is("android/view/Surface")) throw Dex::JavaException{u"Ljava/lang/UnsupportedOperationException;", 0, u"eglCreateWindowSurface() can only be called with an instance of Surface, SurfaceView or SurfaceHolder"};
+        const uint32_t window = eglCall(x, "ANativeWindow_fromSurface", {0, surface});
+        return JValue(eglObject(j, kind, "EGLSurface", eglCall(x, "eglCreateWindowSurface", {eglHandle(j, jobject(a[0])), eglHandle(j, jobject(a[1])), window, 0})));
+    });
+    add("eglCreatePbufferSurface", "(" + D + C + "[I" + at + ")" + S, [kind, offset](Jni& j, Ctx& x, jobject, const auto& a) {
+        Ints want(j, x, jobject(a[2]), offset(a, 3));
+        return JValue(eglObject(j, kind, "EGLSurface", eglCall(x, "eglCreatePbufferSurface", {eglHandle(j, jobject(a[0])), eglHandle(j, jobject(a[1])), want.address()})));
+    });
+    add("eglDestroySurface", "(" + D + S + ")Z", [](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(eglCall(x, "eglDestroySurface", {eglHandle(j, jobject(a[0])), eglHandle(j, jobject(a[1]))})); });
+    add("eglSwapBuffers", "(" + D + S + ")Z", [](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(eglCall(x, "eglSwapBuffers", {eglHandle(j, jobject(a[0])), eglHandle(j, jobject(a[1]))})); });
+    add("eglMakeCurrent", "(" + D + S + S + X + ")Z", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        return JValue(eglCall(x, "eglMakeCurrent", {eglHandle(j, jobject(a[0])), eglHandle(j, jobject(a[1])), eglHandle(j, jobject(a[2])), eglHandle(j, jobject(a[3]))}));
+    });
+    add("eglSwapInterval", "(" + D + "I)Z", [](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(eglCall(x, "eglSwapInterval", {eglHandle(j, jobject(a[0])), uint32_t(a[1])})); });
+    add("eglGetCurrentDisplay", "()" + D, [kind](Jni& j, Ctx& x, jobject, const auto&) { return JValue(eglObject(j, kind, "EGLDisplay", eglCall(x, "eglGetCurrentDisplay", {}))); });
+    add("eglGetCurrentSurface", "(I)" + S, [kind](Jni& j, Ctx& x, jobject, const auto& a) { return JValue(eglObject(j, kind, "EGLSurface", eglCall(x, "eglGetCurrentSurface", {uint32_t(a[0])}))); });
+    add("eglGetCurrentContext", "()" + X, [kind](Jni& j, Ctx& x, jobject, const auto&) {
+        uint32_t now = eglCall(x, "eglGetCurrentContext", {});
+        if (!now && currentSurface()) now = currentSurface()->context;   // GLSurfaceView's own
+        return JValue(eglObject(j, kind, "EGLContext", now));
+    });
+}
+void registerEgl10(Jni& j) {
+    const std::string folder = "javax/microedition/khronos/egl/", owner = folder + "EGL10";
+    j.superclasses[folder + "EGL11"] = owner;
+    j.staticFields[owner + ".EGL_DEFAULT_DISPLAY"] = singleton(j, "java/lang/Object");
+    j.method(folder + "EGLContext", "getEGL", "()Ljavax/microedition/khronos/egl/EGL;", [owner](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, owner)); });
+    registerEglKind(j, {owner, folder, false});
+    registerEglKind(j, {"android/opengl/EGL14", "android/opengl/", true});
+    j.method(folder + "EGLContext", "getGL", "()Ljavax/microedition/khronos/opengles/GL;", [](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, "javax/microedition/khronos/opengles/GL10")); });
 }
 
 } // namespace
@@ -188,69 +346,7 @@ void registerJavaGles(Jni& j) {
     j.method(kGsv, "onResume", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kGsv, "onDetachedFromWindow", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
 
-    // javax.microedition.khronos.egl.EGLContext / EGL10 / GL10
-    const std::string kEgl = "javax/microedition/khronos/egl/EGL10";
-    j.method("javax/microedition/khronos/egl/EGLContext", "getEGL", "()Ljavax/microedition/khronos/egl/EGL;",
-             [kEgl](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, kEgl)); });
-    j.staticFields[kEgl + ".EGL_DEFAULT_DISPLAY"] = singleton(j, "java/lang/Object");
-    j.staticFields[kEgl + ".EGL_NO_CONTEXT"] = singleton(j, "javax/microedition/khronos/egl/EGLContext");
-    j.staticFields[kEgl + ".EGL_NO_DISPLAY"] = singleton(j, "javax/microedition/khronos/egl/EGLDisplay");
-    j.staticFields[kEgl + ".EGL_NO_SURFACE"] = singleton(j, "javax/microedition/khronos/egl/EGLSurface");
-    j.method(kEgl, "eglGetDisplay", "(Ljava/lang/Object;)Ljavax/microedition/khronos/egl/EGLDisplay;",
-             [](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, "javax/microedition/khronos/egl/EGLDisplay")); });
-    j.method(kEgl, "eglInitialize", "(Ljavax/microedition/khronos/egl/EGLDisplay;[I)Z",
-             [](Jni& j, Ctx&, jobject, const auto& a) {
-                 std::lock_guard<std::recursive_mutex> lk(j.mu);
-                 if (JObject* ver = j.get(jobject(a[1])); ver && ver->data.size() >= 8) {
-                     const int32_t maj = 1, min = 4;
-                     std::memcpy(ver->data.data(), &maj, 4);
-                     std::memcpy(ver->data.data() + 4, &min, 4);
-                 }
-                 return JValue(1);
-             });
-    j.method(kEgl, "eglTerminate", "(Ljavax/microedition/khronos/egl/EGLDisplay;)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
-    j.method(kEgl, "eglGetError", "()I", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0x3000); });
-    j.method(kEgl, "eglGetCurrentContext", "()Ljavax/microedition/khronos/egl/EGLContext;",
-             [](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, "javax/microedition/khronos/egl/EGLContext")); });
-    j.method(kEgl, "eglCreateContext",
-             "(Ljavax/microedition/khronos/egl/EGLDisplay;Ljavax/microedition/khronos/egl/EGLConfig;Ljavax/microedition/khronos/egl/EGLContext;[I)Ljavax/microedition/khronos/egl/EGLContext;",
-             [](Jni& j, Ctx&, jobject, const auto&) { return JValue(singleton(j, "javax/microedition/khronos/egl/EGLContext")); });
-    j.method(kEgl, "eglDestroyContext", "(Ljavax/microedition/khronos/egl/EGLDisplay;Ljavax/microedition/khronos/egl/EGLContext;)Z",
-             [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });
-    j.method(kEgl, "eglChooseConfig",
-             "(Ljavax/microedition/khronos/egl/EGLDisplay;[I[Ljavax/microedition/khronos/egl/EGLConfig;I[I)Z",
-             [](Jni& j, Ctx&, jobject, const auto& a) {
-                 const jobject cfgs = jobject(a[2]);
-                 const int32_t cap = int32_t(a[3]);
-                 const jobject num = jobject(a[4]);
-                 std::lock_guard<std::recursive_mutex> lk(j.mu);
-                 if (cfgs && cap > 0) {
-                     if (JObject* arr = j.get(cfgs); arr && !arr->refs.empty())
-                         arr->refs[0] = singleton(j, "javax/microedition/khronos/egl/EGLConfig");
-                 }
-                 if (JObject* n = j.get(num); n && n->data.size() >= 4) {
-                     const int32_t one = 1;
-                     std::memcpy(n->data.data(), &one, 4);
-                 }
-                 return JValue(1);
-             });
-    j.method(kEgl, "eglGetConfigAttrib",
-             "(Ljavax/microedition/khronos/egl/EGLDisplay;Ljavax/microedition/khronos/egl/EGLConfig;I[I)Z",
-             [](Jni& j, Ctx&, jobject, const auto& a) {
-                 int32_t val = 0;
-                 switch (uint32_t(a[2])) {
-                     case 0x3024: case 0x3023: case 0x3022: case 0x3021: val = 8; break; // RGBA8888
-                     case 0x3025: val = 24; break;                                        // DEPTH_SIZE
-                     case 0x3026: val = 8; break;                                         // STENCIL_SIZE
-                     case 0x3040: val = 4; break;                                         // RENDERABLE_TYPE: ES2
-                     case 0x3033: val = 4; break;                                         // SURFACE_TYPE: WINDOW
-                     default: val = 0; break;
-                 }
-                 std::lock_guard<std::recursive_mutex> lk(j.mu);
-                 if (JObject* out = j.get(jobject(a[3])); out && out->data.size() >= 4)
-                     std::memcpy(out->data.data(), &val, 4);
-                 return JValue(1);
-             });
+    registerEgl10(j);
 
     // javax.microedition.khronos.opengles.GL10
     const std::string kGl10 = "javax/microedition/khronos/opengles/GL10";
@@ -486,6 +582,33 @@ void registerJavaGles(Jni& j) {
         }
         return JValue(0);
     });
+    // The same into an array: how many numbers a question answers is the driver's to know, so it fills a
+    // copy of the array, with room to spare.
+    for (const auto& [name, sig, keys] : {std::tuple("glGetIntegerv", "(I[II)V", 1), std::tuple("glGetFloatv", "(I[FI)V", 1), std::tuple("glGetBooleanv", "(I[ZI)V", 1),
+                                          std::tuple("glGetProgramiv", "(II[II)V", 2), std::tuple("glGetShaderiv", "(II[II)V", 2), std::tuple("glGetTexParameteriv", "(II[II)V", 2),
+                                          std::tuple("glGetRenderbufferParameteriv", "(II[II)V", 2), std::tuple("glGetBufferParameteriv", "(II[II)V", 2)})
+        j.method(kGl, name, sig, [name = name, keys = keys](Jni& j, Ctx& x, jobject, const auto& a) {
+            constexpr size_t kRoom = 4096;
+            GuestScratch out(x.proc, uint32_t(kRoom));
+            auto* mine = static_cast<uint8_t*>(x.mem.host(out.addr));
+            const auto span = [&](JObject* array) -> std::pair<uint8_t*, size_t> {
+                const size_t from = size_t(uint32_t(a[size_t(keys) + 1])) * (array && array->elem == 'Z' ? 1 : 4);
+                return array && from < array->data.size() ? std::pair(array->data.data() + from, std::min(kRoom, array->data.size() - from)) : std::pair(static_cast<uint8_t*>(nullptr), size_t(0));
+            };
+            const auto copy = [&](bool back) {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                const auto [at, size] = span(j.get(jobject(a[size_t(keys)])));
+                if (size) std::memcpy(back ? at : mine, back ? mine : at, size);
+                return size;
+            };
+            if (!copy(false)) throw Dex::JavaException{u"Ljava/lang/IllegalArgumentException;", 0, u"params == null or too short"};
+            if (keys == 1) glCall(x, name, {uint32_t(a[0]), out.addr});
+            else glCall(x, name, {uint32_t(a[0]), uint32_t(a[1]), out.addr});
+            if (uint32_t(a[0]) == 0x8CA6 && keys == 1 && currentSurface() && currentSurface()->fbo && x.mem.read<uint32_t>(out.addr) == currentSurface()->fbo)
+                x.mem.write<uint32_t>(out.addr, 0);   // GL_FRAMEBUFFER_BINDING: the screen is 0
+            copy(true);
+            return JValue(0);
+        });
     j.method(kGl, "glGetProgramInfoLog", "(I)Ljava/lang/String;", [](Jni& j, Ctx& x, jobject, const auto& a) {
         GuestScratch s(x.proc, 4100);
         glCall(x, "glGetProgramInfoLog", {uint32_t(a[0]), 4096, s.addr, s.addr + 4});

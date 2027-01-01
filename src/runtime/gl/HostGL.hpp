@@ -158,6 +158,7 @@ struct CompressedTextureSupport {
 };
 
 // Exact format and unpack capabilities of the current driver. Empty for software GL.
+int currentApi(Ctx& x);   // of the thread's context: 1, 2 or 3 for OpenGL ES 1.1, 2.0 and 3.0; 0 without one
 std::optional<CompressedTextureSupport> compressedTextureSupport(Ctx& x, uint32_t format);
 
 // Registers the forwarded `_gl*` symbols (overriding the software ones).

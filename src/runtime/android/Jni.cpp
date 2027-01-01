@@ -96,6 +96,14 @@ std::string Jni::string(jobject h) {
 // ------------------------------------------------------------------ methods ---
 
 void Jni::method(const std::string& cls, const std::string& name, const std::string& sig, JMethod fn) {
+    // A game may keep the answer in a String[] field or cast it: an array has the type that the method promises.
+    if (const auto result = sig.find(")[L"); result != std::string::npos && !sig.ends_with("/Object;"))
+        fn = [work = std::move(fn), type = sig.substr(result + 1)](Jni& j, Ctx& x, jobject self, const std::vector<JValue>& args) {
+            const JValue value = work(j, x, self, args);
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* made = j.get(jobject(value)); made && made->cls == "[Ljava/lang/Object;") made->cls = type;
+            return value;
+        };
     impls[cls + "." + name + sig] = std::move(fn);
 }
 uint32_t Jni::methodId(const std::string& cls, const std::string& name, const std::string& sig, bool isStatic) {

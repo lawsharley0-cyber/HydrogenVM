@@ -313,3 +313,56 @@ v glClearBufferfv(E buffer, I drawbuffer, p value)
 v glClearBufferiv(E buffer, I drawbuffer, p value)
 v glClearBufferuiv(E buffer, I drawbuffer, p value)
 v glClearBufferfi(E buffer, I drawbuffer, F depth, I stencil)
+
+# ---------------- the rest of ES 3.0 (Android games)
+v glGetInteger64v(E pname, w data)
+v glGetInteger64i_v(E target, U index, w data)
+v glGetIntegeri_v(E target, U index, w data)
+v glGetBufferParameteri64v(E target, E pname, w params)
+v glUniform1ui(I location, U v0) [es2]
+v glUniform2ui(I location, U v0, U v1) [es2]
+v glUniform3ui(I location, U v0, U v1, U v2) [es2]
+v glUniform4ui(I location, U v0, U v1, U v2, U v3) [es2]
+v glUniform1uiv(I location, S count, p value) [es2]
+v glUniform2uiv(I location, S count, p value) [es2]
+v glUniform3uiv(I location, S count, p value) [es2]
+v glUniform4uiv(I location, S count, p value) [es2]
+v glUniformMatrix2x3fv(I location, S count, B transpose, p value) [es2]
+v glUniformMatrix3x2fv(I location, S count, B transpose, p value) [es2]
+v glUniformMatrix2x4fv(I location, S count, B transpose, p value) [es2]
+v glUniformMatrix4x2fv(I location, S count, B transpose, p value) [es2]
+v glUniformMatrix3x4fv(I location, S count, B transpose, p value) [es2]
+v glUniformMatrix4x3fv(I location, S count, B transpose, p value) [es2]
+v glVertexAttribI4i(U index, I x0, I y0, I z0, I w0) [es2]
+v glVertexAttribI4ui(U index, U x0, U y0, U z0, U w0) [es2]
+v glVertexAttribI4iv(U index, p v) [es2]
+v glVertexAttribI4uiv(U index, p v) [es2]
+v glVertexAttribIPointer(U index, I size, E type, S stride, o pointer) [es2]
+v glGetVertexAttribIiv(U index, E pname, w params) [es2]
+v glGetVertexAttribIuiv(U index, E pname, w params) [es2]
+v glGetUniformuiv(U program, I location, w params) [es2]
+I glGetFragDataLocation(U program, cs name) [es2]
+!v glGetUniformIndices(U program, S uniformCount, p uniformNames, w uniformIndices) [es2]
+v glGetActiveUniformsiv(U program, S uniformCount, p uniformIndices, E pname, w params) [es2]
+v glGetActiveUniformBlockiv(U program, U uniformBlockIndex, E pname, w params) [es2]
+v glGetActiveUniformBlockName(U program, U uniformBlockIndex, S bufSize, w length, w uniformBlockName) [es2]
+!v glTransformFeedbackVaryings(U program, S count, p varyings, E bufferMode) [es2]
+v glGetTransformFeedbackVarying(U program, U index, S bufSize, w length, w size, w type, w name) [es2]
+v glBeginTransformFeedback(E primitiveMode) [es2]
+v glEndTransformFeedback() [es2]
+v glGenTransformFeedbacks(S n, w ids) [es2]
+v glDeleteTransformFeedbacks(S n, p ids) [es2]
+v glBindTransformFeedback(E target, U id) [es2]
+B glIsTransformFeedback(U id) [es2]
+v glPauseTransformFeedback() [es2]
+v glResumeTransformFeedback() [es2]
+v glInvalidateSubFramebuffer(E target, S numAttachments, p attachments, I x0, I y0, S width, S height)
+v glCopyTexSubImage3D(E target, I level, I xoffset, I yoffset, I zoffset, I x0, I y0, S width, S height)
+v glGetInternalformativ(E target, E internalformat, E pname, S bufSize, w params)
+v glSamplerParameteriv(U sampler, E pname, p params)
+v glGetSamplerParameteriv(U sampler, E pname, w params)
+v glGetSamplerParameterfv(U sampler, E pname, w params)
+B glIsSampler(U sampler)
+v glProgramBinary(U program, E binaryFormat, p binary, S length) [es2]
+v glGetProgramBinary(U program, S bufSize, w length, w binaryFormat, w binary) [es2]
+v glProgramParameteri(U program, E pname, I value) [es2]

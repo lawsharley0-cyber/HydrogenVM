@@ -1292,6 +1292,7 @@ std::span<const std::pair<std::u16string_view, std::u16string_view>> CoreLang::s
     static constexpr std::pair<std::u16string_view, std::u16string_view> kAll[] = {
         {u"java.runtime.name", u"Android Runtime"},
         {u"java.vm.name", u"Dalvik"},
+        {u"java.vm.version", u"2.1.0"},   // the first that runs all of a game's classes*.dex itself: MultiDex has nothing to do
         {u"java.vendor", u"The Android Project"},
         {u"java.version", u"0"},
         {u"java.specification.version", u"0.9"},

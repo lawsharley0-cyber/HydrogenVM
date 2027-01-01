@@ -1,27 +1,14 @@
 // HydrogenVM — android.view's tree: layouts from a game's own XML, parents and children, layout parameters, windows.
-// Widgets don't draw: the games here draw with OpenGL, and ask their views for what the layout says.
+// Widgets don't draw: the games here draw with OpenGL, and ask their views for what the layout says. JavaLayout.cpp places them.
 #include "runtime/android/JavaResources.hpp"
+#include "runtime/android/JavaViews.hpp"
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace Hydrogen::Runtime::Android {
-namespace {
-
-const std::string kView = "android/view/View", kGroup = "android/view/ViewGroup", kInflater = "android/view/LayoutInflater",
-                  kParams = "android/view/ViewGroup$LayoutParams", kMargins = "android/view/ViewGroup$MarginLayoutParams",
-                  kStub = "android/view/ViewStub", kWindow = "android/view/Window", kActivity = "android/app/Activity";
-constexpr uint32_t kContentId = 0x01020002;   // android.R.id.content
-enum : uint32_t { kId = 0x010100d0, kTag = 0x010100d1, kVisibility = 0x010100dc, kText = 0x0101014f, kHint = 0x01010150, kLayoutAttribute = 0x010100f2,
-                  kInflatedId = 0x010100f3, kGravity = 0x010100b3, kWidth = 0x010100f4, kHeight = 0x010100f5, kMargin = 0x010100f6, kWeight = 0x01010181,
-                  kClickable = 0x010100e5, kEnabled = 0x0101000e, kChecked = 0x01010106, kSource = 0x01010119, kMax = 0x01010136, kProgress = 0x01010137 };
-
-GameResources& res(Ctx& x) { return x.proc.service<GameResources>(); }
-struct Views {
-    explicit Views(Process&) {}
-    std::unordered_map<jobject, std::vector<jobject>> children;   // under Jni's lock
-};
+namespace Tree {
 Views& views(Jni& j) { return j.proc.service<Views>(); }
 
 JValue get(Jni& j, jobject self, const char* name) {
@@ -30,7 +17,7 @@ JValue get(Jni& j, jobject self, const char* name) {
     const auto at = o ? o->fields.find(name) : std::map<std::string, uint64_t>::const_iterator{};
     return o && at != o->fields.end() ? at->second : 0;
 }
-void put(Jni& j, jobject self, const char* name, JValue value, bool object = false) {
+void put(Jni& j, jobject self, const char* name, JValue value, bool object) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     if (JObject* o = j.get(self)) o->fields[name] = value;
     if (JObject* kept = object ? j.get(jobject(value)) : nullptr) kept->permanent = true;
@@ -44,7 +31,7 @@ std::string classOf(Jni& j, jobject self) {
     const JObject* o = j.get(self);
     return o ? o->cls : "";
 }
-JValue call(Jni& j, Ctx& x, jobject self, const std::string& cls, const char* name, const char* sig, const std::vector<JValue>& args = {}) {
+JValue call(Jni& j, Ctx& x, jobject self, const std::string& cls, const char* name, const char* sig, const std::vector<JValue>& args) {
     return j.invoke(x, j.methodId(cls, name, sig, false), self, args);
 }
 bool isA(Jni& j, std::string cls, const std::string& of) {   // also a game's class over one of Android's
@@ -62,10 +49,26 @@ std::vector<jobject> childrenOf(Jni& j, jobject group) {
     const auto at = all.find(group);
     return at == all.end() ? std::vector<jobject>{} : at->second;
 }
+} // namespace Tree
 
+namespace {
+using namespace Tree;
+
+const std::string kView = "android/view/View", kGroup = "android/view/ViewGroup", kInflater = "android/view/LayoutInflater",
+                  kParams = "android/view/ViewGroup$LayoutParams", kMargins = "android/view/ViewGroup$MarginLayoutParams",
+                  kStub = "android/view/ViewStub", kWindow = "android/view/Window", kActivity = "android/app/Activity";
+constexpr uint32_t kContentId = 0x01020002;   // android.R.id.content
+enum : uint32_t { kId = 0x010100d0, kTag = 0x010100d1, kVisibility = 0x010100dc, kText = 0x0101014f, kHint = 0x01010150, kLayoutAttribute = 0x010100f2,
+                  kInflatedId = 0x010100f3, kGravity = 0x010100b3, kWidth = 0x010100f4, kHeight = 0x010100f5, kMargin = 0x010100f6, kWeight = 0x01010181,
+                  kClickable = 0x010100e5, kEnabled = 0x0101000e, kChecked = 0x01010106, kSource = 0x01010119, kMax = 0x01010136, kProgress = 0x01010137,
+                  kPadding = 0x010100d5, kRules = 0x01010182, kOrientation = 0x010100c4, kOwnGravity = 0x010100af, kMinWidth = 0x0101013f, kMinHeight = 0x01010140,
+                  kTextSize = 0x01010095, kOnClick = 0x0101026f, kWeightSum = 0x01010128 };
+
+GameResources& res(Ctx& x) { return x.proc.service<GameResources>(); }
 void removeFrom(Jni& j, jobject group, jobject view) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     std::erase(views(j).children[group], view);
+    views(j).layout = true;
     if (JObject* o = j.get(view)) o->fields["hvm.parent"] = 0;
 }
 jobject defaultParams(Jni& j, Ctx& x, jobject group) {
@@ -80,6 +83,7 @@ void addTo(Jni& j, Ctx& x, jobject group, jobject view, int32_t index, jobject p
     put(j, view, "hvm.params", params, true);
     keep(j, group), keep(j, view);
     std::lock_guard<std::recursive_mutex> lk(j.mu);
+    views(j).layout = true;
     auto& all = views(j).children[group];
     all.insert(index < 0 || size_t(index) >= all.size() ? all.end() : all.begin() + index, view);
     j.get(view)->fields["hvm.parent"] = group;
@@ -111,6 +115,17 @@ void readView(Jni& j, Ctx& x, jobject self, jobject context, jobject set) {
     if (const auto v = at(kChecked); v.isInt()) put(j, self, "hvm.checked", v.data != 0);
     if (const auto v = at(kMax); v.isInt()) put(j, self, "hvm.max", v.data);
     if (const auto v = at(kProgress); v.isInt()) put(j, self, "hvm.progress", v.data);
+    const auto pixels = [&](uint32_t id, const char* name) {
+        if (const auto v = at(id); v.type == ResValue::Dimension) put(j, self, name, uint32_t(std::lround(dimensionPixels(v.data, 2, 2))));
+    };
+    for (const char* side : {"hvm.padLeft", "hvm.padTop", "hvm.padRight", "hvm.padBottom"}) pixels(kPadding, side);
+    pixels(kPadding + 1, "hvm.padLeft"), pixels(kPadding + 2, "hvm.padTop"), pixels(kPadding + 3, "hvm.padRight"), pixels(kPadding + 4, "hvm.padBottom");
+    pixels(kMinWidth, "hvm.minWidth"), pixels(kMinHeight, "hvm.minHeight"), pixels(kTextSize, "hvm.textSize");
+    if (const auto v = at(kClickable); v.isInt()) put(j, self, "hvm.clickable", v.data ? 1 : 2);
+    if (const auto v = at(kOnClick); v.text) put(j, self, "hvm.onClick", j.newString(*v.text), true);
+    if (const auto v = at(kOrientation); v.isInt()) put(j, self, "hvm.orientation", v.data + 1);
+    if (const auto v = at(kOwnGravity); v.isInt()) put(j, self, "hvm.gravity", v.data);
+    if (const auto v = at(kWeightSum); v.type == ResValue::Float) put(j, self, "hvm.weightSum", v.data);
     if (const auto v = at(kSource); v.type) if (const jobject picture = drawableFrom(j, x, v)) put(j, self, "hvm.drawable", picture, true);
 }
 
@@ -127,6 +142,11 @@ void readParams(Jni& j, Ctx& x, jobject self, jobject context, jobject set) {
     const int32_t margin = size(kMargin, 0);
     static constexpr const char* kSides[] = {"leftMargin", "topMargin", "rightMargin", "bottomMargin"};
     for (uint32_t i = 0; i < 4; ++i) put(j, self, kSides[i], uint32_t(size(kMargin + 1 + i, margin)));
+    for (uint32_t i = 0; i < 16; ++i)   // RelativeLayout: toLeftOf ... centerVertical, in the order of its rules
+        if (const auto v = tag->attribute(kRules + i)) {
+            const uint32_t to = i < 9 ? v->value.data : at(kRules + i).data ? uint32_t(-1) : 0;
+            if (to) put(j, self, ("hvm.rule" + std::to_string(i)).c_str(), to);
+        }
     put(j, self, "gravity", uint32_t(size(kGravity, -1)));
     if (const auto v = at(kWeight); v.type == ResValue::Float) put(j, self, "weight", v.data);
 }
@@ -307,6 +327,10 @@ jobject decorOf(Jni& j, Ctx&, jobject window) {
 }
 jobject contentOf(Jni& j, Ctx& x, jobject window) { return decorOf(j, x, window), jobject(get(j, window, "hvm.content")); }   // whatever its number is now
 
+} // namespace
+jobject currentDecor(Jni& j) { return jobject(get(j, singleton(j, kWindow), "hvm.decor")); }   // the one window
+namespace {
+
 void registerWindows(Jni& j) {
     const auto window = [](Jni& j, Ctx& x, jobject self, const std::string& cls) {
         return cls == kWindow ? self : jobject(call(j, x, self, kActivity, "getWindow", "()Landroid/view/Window;"));
@@ -342,6 +366,7 @@ void registerWindows(Jni& j) {
 } // namespace
 
 void registerJavaViews(Jni& j) {
+    j.superclasses.try_emplace(kView, "java/lang/Object");   // known by its name, for <View>
     for (const auto& [cls, above] : std::initializer_list<std::pair<const char*, const char*>>{
              {"android/widget/RelativeLayout", "android/view/ViewGroup"}, {"android/widget/AbsoluteLayout", "android/view/ViewGroup"}, {"android/widget/Space", "android/view/View"},
              {"android/widget/AutoCompleteTextView", "android/widget/EditText"}, {"android/widget/CheckedTextView", "android/widget/TextView"}, {"android/widget/Chronometer", "android/widget/TextView"},
@@ -367,7 +392,7 @@ void registerJavaViews(Jni& j) {
 
     const auto field = [&j](const std::string& cls, const char* getter, const char* setter, const char* type, const char* name, bool object = false) {
         if (getter) j.method(cls, getter, std::string("()") + type, [name](Jni& j, Ctx&, jobject self, const auto&) { return get(j, self, name); });
-        if (setter) j.method(cls, setter, std::string("(") + type + ")V", [name, object](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, name, a[0], object); return JValue(0); });
+        if (setter) j.method(cls, setter, std::string("(") + type + ")V", [name, object](Jni& j, Ctx&, jobject self, const auto& a) { put(j, self, name, a[0], object); views(j).layout = true; return JValue(0); });
     };
     j.method(kView, "getContext", "()Landroid/content/Context;", [](Jni& j, Ctx&, jobject self, const auto&) {
         const JValue own = get(j, self, "hvm.context");
@@ -567,6 +592,7 @@ void registerJavaViews(Jni& j) {
     field(bar, nullptr, "setMax", "I", "hvm.max");
     field(image, "getDrawable", "setImageDrawable", "Landroid/graphics/drawable/Drawable;", "hvm.drawable", true);
     registerWindows(j);
+    registerJavaLayout(j);
 }
 
 } // namespace Hydrogen::Runtime::Android
