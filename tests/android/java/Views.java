@@ -91,8 +91,29 @@ public class Views extends Activity implements GLSurfaceView.Renderer {
         pale.setBackgroundColor(0x800000FF);
         at(all, red, 0, 0, w / 2, h / 2);
         at(all, pale, w / 2, h / 2, w - w / 2, h - h / 2);
+        final Restless restless = new Restless(this);
+        at(all, restless, 0, 0, 2, 2);
         setContentView(all);
-        Screens.check(0, count == 34);
+        all.postDelayed(new Runnable() {
+            @Override public void run() {
+                say(restless.times >= 1 && restless.times <= 6);   // a second later
+                Screens.check(0, count == 35);
+            }
+        }, 1000);
+    }
+
+    /** Asks to be placed again each time it is placed, as some libraries do: Android doesn't go on with that in every frame. */
+    static class Restless extends FrameLayout {
+        int times;
+        Restless(Context context) {
+            super(context);
+            addView(new View(context));
+        }
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            ++times;
+            getChildAt(0).requestLayout();
+        }
     }
 
     @Override public void onSurfaceCreated(GL10 gl, EGLConfig config) {}

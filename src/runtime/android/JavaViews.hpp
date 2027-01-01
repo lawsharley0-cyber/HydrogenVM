@@ -13,6 +13,7 @@ struct Views {
     std::unordered_map<jobject, std::vector<jobject>> children;   // under Jni's lock
     std::atomic<bool> layout{true}, draw{true};                   // wanted in the next frame
     std::atomic<bool> placing{false};                             // the window is being measured and placed
+    bool placedAgain = false;                                     // this was the one more time that asking meanwhile gives
 };
 Views& views(Jni& j);
 
