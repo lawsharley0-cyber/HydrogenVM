@@ -155,7 +155,7 @@ void readView(Jni& j, Ctx& x, jobject self, jobject context, jobject set) {
     for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x01010098, "hvm.textColors"}, {0x0101009a, "hvm.hintColors"}})
         if (const auto v = at(id); v.type) put(j, self, name, colorList(j, x, v), true);
     for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x01010097, "hvm.textStyle"}, {0x01010096, "hvm.typeface"}, {0x0101011d, "hvm.scaleType"}, {0x0101015d, "hvm.single"},
-                                                                                         {0x01010153, "hvm.maxLines"}, {0x01010154, "hvm.maxLines"}, {0x0101011e, "hvm.adjust"}})
+                                                                                         {0x01010153, "hvm.maxLines"}, {0x01010154, "hvm.maxLines"}, {0x0101011e, "hvm.adjust"}, {0x0101038c, "hvm.capitals"}})
         if (const auto v = at(id); v.isInt()) put(j, self, name, v.data);
     for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x0101031f, "hvm.alpha"}, {0x01010326, "hvm.rotation"}, {0x01010324, "hvm.scaleX"}, {0x01010325, "hvm.scaleY"}, {0x01010218, "hvm.lineTimes"}})
         if (const auto v = at(id); v.type == ResValue::Float) setLength(j, self, name, v.data);
@@ -174,12 +174,15 @@ void readView(Jni& j, Ctx& x, jobject self, jobject context, jobject set) {
     if (const auto v = at(kChecked); v.isInt()) put(j, self, "hvm.checked", v.data != 0);
     if (const auto v = at(kMax); v.isInt()) put(j, self, "hvm.max", v.data);
     if (const auto v = at(kProgress); v.isInt()) put(j, self, "hvm.progress", v.data);
+    for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x0101016f, "hvm.beside0"}, {0x0101016d, "hvm.beside1"}, {0x01010170, "hvm.beside2"}, {0x0101016e, "hvm.beside3"},
+                                                                                         {0x01010392, "hvm.beside0"}, {0x01010393, "hvm.beside2"}, {0x0101013c, "hvm.bar"}})
+        if (const auto v = at(id); v.type) if (const jobject picture = drawableFrom(j, x, v)) put(j, self, name, picture, true);
     const auto pixels = [&](uint32_t id, const char* name) {
         if (const auto v = at(id); v.type == ResValue::Dimension) put(j, self, name, uint32_t(std::lround(dimensionPixels(v.data, 2, 2))));
     };
     for (const char* side : {"hvm.padLeft", "hvm.padTop", "hvm.padRight", "hvm.padBottom"}) pixels(kPadding, side);
     pixels(kPadding + 1, "hvm.padLeft"), pixels(kPadding + 2, "hvm.padTop"), pixels(kPadding + 3, "hvm.padRight"), pixels(kPadding + 4, "hvm.padBottom");
-    pixels(kMinWidth, "hvm.minWidth"), pixels(kMinHeight, "hvm.minHeight"), pixels(kTextSize, "hvm.textSize"), pixels(0x0101011f, "hvm.maxWidth"), pixels(0x01010120, "hvm.maxHeight");
+    pixels(kMinWidth, "hvm.minWidth"), pixels(kMinHeight, "hvm.minHeight"), pixels(kTextSize, "hvm.textSize"), pixels(0x0101011f, "hvm.maxWidth"), pixels(0x01010120, "hvm.maxHeight"), pixels(0x01010171, "hvm.besideGap");
     if (const auto v = at(kClickable); v.isInt()) put(j, self, "hvm.clickable", v.data ? 1 : 2);
     if (const auto v = at(kOnClick); v.text) put(j, self, "hvm.onClick", j.newString(*v.text), true);
     if (const auto v = at(kOrientation); v.isInt()) put(j, self, "hvm.orientation", v.data + 1);
@@ -517,19 +520,21 @@ void registerJavaViews(Jni& j) {
         put(j, params, "width", a[1]), put(j, params, "height", a[2]);
         return longest(j, x, self, a[0], uint32_t(-1), params);
     });
-    j.method(kGroup, "addView", "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
+    method(j, kGroup, "addView", "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V", [](Jni& j, Ctx& x, jobject self, const auto& a) {
         addTo(j, x, self, jobject(a[0]), int32_t(a[1]), jobject(a[2]));
+        tellOfChild(j, x, self, jobject(a[0]), true);
         return JValue(0);
     });
+    const auto taken = [](Jni& j, Ctx& x, jobject group, jobject view) { removeFrom(j, group, view), tellOfChild(j, x, group, view, false); };
     for (const char* name : {"removeView", "removeViewInLayout"})
-        j.method(kGroup, name, "(Landroid/view/View;)V", [](Jni& j, Ctx&, jobject self, const auto& a) { if (get(j, jobject(a[0]), "hvm.parent") == self) removeFrom(j, self, jobject(a[0])); return JValue(0); });
-    j.method(kGroup, "removeViewAt", "(I)V", [](Jni& j, Ctx&, jobject self, const auto& a) {
+        method(j, kGroup, name, "(Landroid/view/View;)V", [taken](Jni& j, Ctx& x, jobject self, const auto& a) { if (get(j, jobject(a[0]), "hvm.parent") == self) taken(j, x, self, jobject(a[0])); return JValue(0); });
+    method(j, kGroup, "removeViewAt", "(I)V", [taken](Jni& j, Ctx& x, jobject self, const auto& a) {
         const auto all = childrenOf(j, self);
-        if (uint32_t(a[0]) < all.size()) removeFrom(j, self, all[uint32_t(a[0])]);
+        if (uint32_t(a[0]) < all.size()) taken(j, x, self, all[uint32_t(a[0])]);
         return JValue(0);
     });
     for (const char* name : {"removeAllViews", "removeAllViewsInLayout"})
-        j.method(kGroup, name, "()V", [](Jni& j, Ctx&, jobject self, const auto&) { for (const jobject one : childrenOf(j, self)) removeFrom(j, self, one); return JValue(0); });
+        method(j, kGroup, name, "()V", [taken](Jni& j, Ctx& x, jobject self, const auto&) { for (const jobject one : childrenOf(j, self)) taken(j, x, self, one); return JValue(0); });
 
     // What kind of layout parameters a group gives its children.
     const auto kindFor = [](Jni& j, jobject group) -> std::pair<std::string, int32_t> {
@@ -653,6 +658,7 @@ void registerJavaViews(Jni& j) {
     registerWindows(j);
     registerJavaLayout(j);
     registerViewDrawing(j);
+    registerViewExtras(j);
 }
 
 } // namespace Hydrogen::Runtime::Android

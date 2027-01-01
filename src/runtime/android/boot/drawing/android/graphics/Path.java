@@ -655,5 +655,39 @@ public class Path {
     private static native void native_transform(int nPath, int matrix,
                                                 int dst_path);
     private static native void native_transform(int nPath, int matrix);
+
+    /** HydrogenVM: Android 4.4's ways to put two shapes together. */
+    public enum Op { DIFFERENCE, INTERSECT, UNION, XOR, REVERSE_DIFFERENCE }
+
+    public boolean op(Path path, Op op) { return op(this, path, op); }
+
+    /** HydrogenVM: by regions of a quarter of a pixel, so the edge is made of small steps and not of curves. */
+    public boolean op(Path path1, Path path2, Op op) {
+        final Matrix finer = new Matrix();
+        finer.setScale(4, 4);
+        final Region first = finely(path1, finer), second = finely(path2, finer);
+        final Region.Op how = op == Op.DIFFERENCE ? Region.Op.DIFFERENCE : op == Op.INTERSECT ? Region.Op.INTERSECT
+                : op == Op.UNION ? Region.Op.UNION : op == Op.XOR ? Region.Op.XOR : Region.Op.REVERSE_DIFFERENCE;
+        first.op(second, how);
+        final Path made = new Path();
+        first.getBoundaryPath(made);
+        finer.setScale(0.25f, 0.25f);
+        made.transform(finer);
+        set(made);
+        return true;
+    }
+
+    private static Region finely(Path path, Matrix finer) {
+        final Path large = new Path();
+        path.transform(finer, large);
+        final RectF around = new RectF();
+        large.computeBounds(around, true);
+        final Rect clip = new Rect();
+        around.roundOut(clip);
+        final Region out = new Region();
+        out.setPath(large, new Region(clip));
+        return out;
+    }
+
     private static native void finalizer(int nPath);
 }

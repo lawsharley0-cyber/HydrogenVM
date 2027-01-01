@@ -2,6 +2,7 @@
 // the pictures themselves come from Android's own classes (boot/drawing).
 #include "runtime/android/JavaResources.hpp"
 #include "runtime/android/JavaViews.hpp"
+#include "runtime/android/dex/JavaText.hpp"
 #include "runtime/android/dex/Drawing.hpp"
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/graphics/Graphics.hpp"
@@ -156,7 +157,7 @@ Words wordsOf(Jni& j, Ctx& x, jobject view, int32_t room) {
         if (Dex::readFieldFromJni(j, x, kPaint + "$FontMetrics", name, metrics, value)) *to = std::round(asFloat(value));
     }
     out.step = std::round((out.descent - out.ascent) * length(j, view, "hvm.lineTimes", 1) + length(j, view, "hvm.lineAdd", 0));
-    const std::u16string all = wide(text);
+    const std::u16string all = number(j, view, "hvm.capitals") ? Dex::JavaText::upper(wide(text)) : wide(text);
     const bool single = number(j, view, "hvm.single") == 1;
     const size_t most = size_t(number(j, view, "hvm.maxLines", single ? 1 : INT32_MAX));
     for (size_t from = 0; from <= all.size() && out.lines.size() < most;) {
@@ -218,9 +219,18 @@ JValue drawText(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
     }
     if (field && !own) pen.rect(8, float(h) - 12, float(w) - 8, float(h) - 10, brush(j, x, lightTheme(j, x, self) ? 0x66000000 : 0x66FFFFFF));
     int32_t left = number(j, self, "hvm.padLeft"), right = number(j, self, "hvm.padRight");
-    const int32_t top = number(j, self, "hvm.padTop"), bottom = number(j, self, "hvm.padBottom");
+    int32_t top = number(j, self, "hvm.padTop"), bottom = number(j, self, "hvm.padBottom");
     if (button && !box && !own && !left) left = right = 24;
     if (box) left += 64;
+    if (const Beside beside = besideWords(j, x, self); beside.any) {
+        const auto& r = beside.room;
+        const int32_t across = w - left - right - r[0] - r[2], upright = h - top - bottom - r[1] - r[3];
+        const int32_t places[4][2] = {{left, top + r[1] + (upright - beside.h[0]) / 2}, {left + r[0] + (across - beside.w[1]) / 2, top},
+                                      {w - right - beside.w[2], top + r[1] + (upright - beside.h[2]) / 2}, {left + r[0] + (across - beside.w[3]) / 2, h - bottom - beside.h[3]}};
+        for (int i = 0; i < 4; ++i)
+            if (beside.picture[i]) paintDrawable(pen, self, beside.picture[i], places[i][0], places[i][1], places[i][0] + beside.w[i], places[i][1] + beside.h[i]);
+        left += r[0], top += r[1], right += r[2], bottom += r[3];
+    }
     const Words words = wordsOf(j, x, self, w - left - right);
     if (words.lines.empty()) return 0;
     const jobject paint = paintOf(j, x, self);
@@ -272,10 +282,10 @@ JValue drawImage(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
 }
 JValue drawBar(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
     const Pen pen{j, x, jobject(a[0])};
-    const float left = float(number(j, self, "hvm.padLeft")) + 4, w = float(widthOf(j, self) - number(j, self, "hvm.padRight")) - 4 - left, h = float(heightOf(j, self)), middle = h / 2;
+    const float edge = get(j, self, "hvm.bar") && !number(j, self, "hvm.plainBar") ? 0 : 4, left = float(number(j, self, "hvm.padLeft")) + edge, w = float(widthOf(j, self) - number(j, self, "hvm.padRight")) - edge - left, h = float(heightOf(j, self)), middle = h / 2;
     const float most = float(number(j, self, "hvm.max", 100)), part = most > 0 ? std::clamp(float(number(j, self, "hvm.progress")) / most, 0.f, 1.f) : 0;
     const bool slides = isA(j, classOf(j, self), "android/widget/AbsSeekBar");
-    if (!slides && w < h * 2) {   // the one that turns
+    if (!slides && w < h * 2 && !get(j, self, "hvm.bar")) {   // the one that turns
         const float r = std::min(w, h) / 2 - 2;
         for (int i = 0; i < 12; ++i) {
             const float angle = float(i) * 0.5235988f;
@@ -283,8 +293,18 @@ JValue drawBar(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
         }
         return 0;
     }
-    pen.rect(left, middle - 2, left + w, middle + 2, brush(j, x, 0x55888888));
-    pen.rect(left, middle - 2, left + w * part, middle + 2, brush(j, x, kHolo));
+    if (const jobject picture = jobject(get(j, self, "hvm.bar"))) {   // the progress layer shows as much as there is
+        jobject layer = picture;
+        if (isA(j, classOf(j, picture), "android/graphics/drawable/LayerDrawable"))
+            if (const jobject found = jobject(run(j, x, picture, "android/graphics/drawable/LayerDrawable", "findDrawableByLayerId", "(I)Landroid/graphics/drawable/Drawable;", {0x0102000d}))) layer = found;
+        run(j, x, layer, kDrawable, "setLevel", "(I)Z", {uint32_t(std::lround(part * 10000))});
+        const bool plain = number(j, self, "hvm.plainBar");
+        const int32_t top = plain ? int32_t(middle) - 2 : number(j, self, "hvm.padTop"), bottom = plain ? int32_t(middle) + 2 : heightOf(j, self) - number(j, self, "hvm.padBottom");
+        paintDrawable(pen, self, picture, int32_t(left), top, int32_t(left + w), bottom);
+    } else {
+        pen.rect(left, middle - 2, left + w, middle + 2, brush(j, x, 0x55888888));
+        pen.rect(left, middle - 2, left + w * part, middle + 2, brush(j, x, kHolo));
+    }
     if (slides) pen.circle(left + w * part, middle, 11, brush(j, x, kHolo));
     return 0;
 }

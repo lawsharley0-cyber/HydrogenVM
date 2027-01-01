@@ -1,0 +1,267 @@
+package hvm.screens;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.os.Bundle;
+import android.text.*;
+import android.text.style.*;
+import android.view.Choreographer;
+import android.view.Gravity;
+import android.view.Menu;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.*;
+import java.lang.reflect.Method;
+import java.util.Arrays;
+
+/** Android's text classes, and the parts of views that the libraries over them (AppCompat, Material, ConstraintLayout) ask for. Built with Screens.java. */
+public class Words extends Activity {
+    static int count;
+
+    static void say(boolean good) { Screens.check(++count, good); }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        texts();
+        lines();
+        beside();
+        groups();
+        small();
+        shapes();
+        setContentView(new FrameLayout(this));
+        frames();   // the last ones come from the frame callbacks
+    }
+
+    void texts() {
+        say(TextUtils.isEmpty(null) && TextUtils.isEmpty("") && !TextUtils.isEmpty(" "));
+        say(TextUtils.join("-", new Object[] {"a", 2, 'c'}).equals("a-2-c") && TextUtils.join("", Arrays.asList()).equals(""));
+        say(Arrays.toString(TextUtils.split("x,y,,z", ",")).equals("[x, y, , z]") && TextUtils.split("", ",").length == 0);
+        say(TextUtils.equals(new StringBuilder("ab"), "ab") && !TextUtils.equals("ab", "ac") && TextUtils.equals(null, null));
+        say(TextUtils.htmlEncode("<a & 'b'>").equals("&lt;a &amp; &#39;b&#39;&gt;") && TextUtils.isDigitsOnly("0123") && !TextUtils.isDigitsOnly("1a"));
+        say(TextUtils.getTrimmedLength("  ab ") == 2 && TextUtils.indexOf("hello", 'l') == 2 && TextUtils.lastIndexOf("hello", 'l') == 3);
+        SpannableString s = new SpannableString("red and bold");
+        ForegroundColorSpan red = new ForegroundColorSpan(Views.RED);
+        StyleSpan bold = new StyleSpan(Typeface.BOLD);
+        s.setSpan(red, 0, 3, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(bold, 8, 12, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+        say(s.length() == 12 && s.getSpanStart(red) == 0 && s.getSpanEnd(red) == 3 && s.getSpans(0, 12, Object.class).length == 2 && s.getSpans(4, 7, Object.class).length == 0);
+        say(s.getSpans(0, 12, StyleSpan.class)[0] == bold && s.nextSpanTransition(0, 12, Object.class) == 3 && s.toString().equals("red and bold"));
+        SpannableStringBuilder b = new SpannableStringBuilder(s);
+        b.insert(0, "so ").append("!").delete(6, 10);
+        say(b.toString().equals("so red bold!") && b.getSpanStart(red) == 3 && b.getSpanEnd(red) == 6 && b.getSpanStart(bold) == 7 && b.getSpanEnd(bold) == 12);
+        Spanned part = (Spanned) b.subSequence(3, 8);
+        say(part.toString().equals("red b") && part.getSpanEnd(red) == 3 && part.getSpanStart(bold) == 4);
+        final StringBuilder heard = new StringBuilder();
+        b.setSpan(new TextWatcher() {
+            public void beforeTextChanged(CharSequence t, int start, int n, int after) { heard.append("b").append(start).append(n).append(after); }
+            public void onTextChanged(CharSequence t, int start, int n, int after) { heard.append("o"); }
+            public void afterTextChanged(Editable t) { heard.append("a").append(t.length()); }
+        }, 0, b.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+        b.replace(0, 2, "now");
+        say(heard.toString().equals("b023oa13") && b.toString().startsWith("now red"));
+        b.setFilters(new InputFilter[] {new InputFilter.LengthFilter(15)});
+        b.append("?????");
+        say(b.length() == 15);
+        say(new SpannedString(s).getSpans(0, 3, ForegroundColorSpan.class)[0].getForegroundColor() == Views.RED && TextUtils.concat("a", s).length() == 13);
+    }
+
+    void lines() {
+        TextPaint p = new TextPaint();
+        p.setTextSize(20);
+        p.setColor(Views.RED);
+        String text = "one two three four five six seven eight nine ten";
+        StaticLayout all = new StaticLayout(text, p, 120, Layout.Alignment.ALIGN_NORMAL, 1, 0, false);
+        boolean fit = all.getLineCount() > 3;
+        for (int i = 0; i < all.getLineCount(); ++i) fit &= all.getLineMax(i) <= 120 && all.getLineStart(i) < all.getLineEnd(i) && (i == 0 || text.charAt(all.getLineStart(i) - 1) == ' ');
+        say(fit && all.getLineEnd(all.getLineCount() - 1) == text.length() && all.getHeight() == all.getLineTop(all.getLineCount()));
+        say(new StaticLayout("a\nb\n\nc", p, 120, Layout.Alignment.ALIGN_NORMAL, 1, 0, false).getLineCount() == 4);
+        Bitmap page = Draw.page(130, all.getHeight());
+        all.draw(new Canvas(page));
+        int first = all.getLineBottom(0);
+        say(Views.count(page, Views.RED, 0, 0, 130, first) > 10 && Views.count(page, Views.RED, 0, first, 130, all.getLineBottom(1)) > 10 && Views.count(page, Views.RED, 121, 0, 130, page.getHeight()) == 0);
+        StaticLayout middle = new StaticLayout("hi", p, 120, Layout.Alignment.ALIGN_CENTER, 1, 0, false);
+        say(Math.abs(middle.getLineLeft(0) - (120 - p.measureText("hi")) / 2) <= 1 && middle.getLineForOffset(1) == 0 && Layout.getDesiredWidth("hi", p) >= p.measureText("hi"));
+        SpannableString s = new SpannableString("big small");
+        s.setSpan(new RelativeSizeSpan(3), 0, 3, 0);
+        s.setSpan(new BackgroundColorSpan(Views.GREEN), 4, 9, 0);
+        StaticLayout styled = new StaticLayout(s, p, 400, Layout.Alignment.ALIGN_NORMAL, 1, 0, false);
+        page = Draw.page(400, styled.getHeight());
+        styled.draw(new Canvas(page));
+        say(styled.getHeight() > 2 * middle.getHeight() && Views.count(page, Views.GREEN, 0, 0, 400, page.getHeight()) > 200);
+        StaticLayout mixed = new StaticLayout("ab \u05D0\u05D1 12", p, 400, Layout.Alignment.ALIGN_NORMAL, 1, 0, false);
+        say(mixed.getParagraphDirection(0) == 1 && mixed.getPrimaryHorizontal(1) > 0 && mixed.getPrimaryHorizontal(6) < mixed.getPrimaryHorizontal(4) && mixed.getPrimaryHorizontal(6) > mixed.getPrimaryHorizontal(2) && new StaticLayout("\u05D0b", p, 400, Layout.Alignment.ALIGN_NORMAL, 1, 0, false).getParagraphDirection(0) == -1);
+        CharSequence cut = TextUtils.ellipsize(text, p, 100, TextUtils.TruncateAt.END);
+        say(cut.length() < text.length() && cut.toString().startsWith("one") && cut.toString().endsWith("\u2026") && p.measureText(cut.toString()) <= 100);
+        BoringLayout.Metrics plain = BoringLayout.isBoring("plain", p);
+        say(plain != null && plain.width >= (int) p.measureText("plain") && BoringLayout.isBoring("two\nlines", p) == null);
+    }
+
+    static Drawable block(int color, int w, int h) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setSize(w, h);
+        return d;
+    }
+
+    void beside() {
+        TextView t = new TextView(this);
+        t.setText("wide words");
+        int any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        t.measure(any, any);
+        int w = t.getMeasuredWidth(), h = t.getMeasuredHeight();
+        Drawable left = block(Views.GREEN, 30, 10), below = block(Views.RED, 20, 40);
+        t.setCompoundDrawablesWithIntrinsicBounds(left, null, null, below);
+        t.setCompoundDrawablePadding(5);
+        t.measure(any, any);
+        say(t.getMeasuredWidth() == w + 35 && t.getMeasuredHeight() == h + 45);
+        say(t.getCompoundDrawables()[0] == left && t.getCompoundDrawables()[1] == null && t.getCompoundDrawables()[3] == below && t.getCompoundPaddingLeft() == 35 && t.getCompoundPaddingBottom() == 45);
+        Bitmap b = Views.shot(t, w + 35, h + 45);
+        say(Views.count(b, Views.GREEN, 0, 0, 30, h) == 300 && Views.count(b, Views.RED, 35, h + 5, b.getWidth(), h + 45) == 20 * 40);
+        left.setBounds(0, 0, 4, 4);
+        t.setCompoundDrawables(left, null, null, null);
+        t.measure(any, any);
+        say(t.getMeasuredWidth() == w + 9 && t.getMeasuredHeight() == h);
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setProgressDrawable(new ClipDrawable(new ColorDrawable(Views.RED), Gravity.LEFT, ClipDrawable.HORIZONTAL));
+        bar.setProgress(25);
+        say(Views.count(Views.shot(bar, 100, 10), Views.RED, 0, 0, 100, 10) == 250);
+        ProgressBar own = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        own.setProgress(100);
+        ((LayerDrawable) own.getProgressDrawable()).findDrawableByLayerId(android.R.id.progress).setColorFilter(Views.GREEN, PorterDuff.Mode.SRC_IN);
+        say(Views.count(Views.shot(own, 100, 20), Views.GREEN, 0, 0, 100, 20) > 200);
+    }
+
+    static class Sides extends ViewGroup.MarginLayoutParams {
+        int told = -1;
+
+        Sides() { super(5, 5); }
+
+        public void resolveLayoutDirection(int direction) { told = direction; }
+    }
+
+    static class Asks extends FrameLayout {
+        boolean wanted;
+
+        Asks(Context c) { super(c); }
+
+        @Override protected void onMeasure(int w, int h) {
+            super.onMeasure(w, h);
+            wanted |= getChildAt(0).isLayoutRequested();
+        }
+    }
+
+    static Asks asks;
+
+    void groups() {
+        FrameLayout all = new FrameLayout(this);
+        final StringBuilder heard = new StringBuilder();
+        all.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            public void onChildViewAdded(View parent, View child) { heard.append("+").append(((ViewGroup) parent).getChildCount()); }
+            public void onChildViewRemoved(View parent, View child) { heard.append("-").append(((ViewGroup) parent).getChildCount()); }
+        });
+        View one = new View(this), two = new View(this);
+        all.addView(one);
+        all.addView(two, 0);
+        all.removeView(one);
+        all.removeAllViews();
+        say(heard.toString().equals("+1+2-1-0"));
+        Sides sides = new Sides();
+        all.addView(one, sides);
+        boolean once = sides.told == 0;
+        one.setLayoutParams(sides = new Sides());
+        say(once && sides.told == 0);
+        boolean thrown = false;
+        try { one.setLayoutParams(null); } catch (NullPointerException expected) { thrown = true; }
+        say(thrown && one.getLayoutParams() == sides);
+        final StringBuilder menus = new StringBuilder();
+        Activity other = new Activity() {
+            @Override public boolean onCreateOptionsMenu(Menu menu) { menus.append("c"); return true; }
+            @Override public boolean onPrepareOptionsMenu(Menu menu) { menus.append("p"); return false; }   // nobody asks without a menu
+        };
+        say(other.onCreatePanelMenu(0, null) && other.onPreparePanel(0, null, null) && !other.onCreatePanelMenu(3, null) && menus.toString().equals("c"));
+    }
+
+    void small() {
+        View v = new View(this);
+        v.layout(10, 20, 30, 50);
+        v.offsetLeftAndRight(5);
+        v.offsetTopAndBottom(-5);
+        say(v.getLeft() == 15 && v.getRight() == 35 && v.getTop() == 15 && v.getBottom() == 45);
+        v.setMinimumWidth(7);
+        int most = View.MeasureSpec.makeMeasureSpec(50, View.MeasureSpec.AT_MOST);
+        say(View.resolveSizeAndState(40, most, 0) == 40 && View.resolveSizeAndState(60, most, 0) == (50 | View.MEASURED_STATE_TOO_SMALL) && View.combineMeasuredStates(1, 2) == 3);
+        say(v.getMatrix().isIdentity());
+        v.setPivotX(0);
+        v.setPivotY(0);
+        v.setScaleX(2);
+        v.setTranslationX(3);
+        float[] at = {4, 4};
+        v.getMatrix().mapPoints(at);
+        say(at[0] == 11 && at[1] == 4);
+        v.setContentDescription("what it is");
+        say("what it is".equals(v.getContentDescription()) && !v.isInEditMode());
+        TextView t = new TextView(this);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        say(t.getEllipsize() == TextUtils.TruncateAt.END && t.getTransformationMethod() == null);
+        t.setText("iii");
+        int any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        t.measure(any, any);
+        int narrow = t.getMeasuredWidth();
+        t.setAllCaps(true);
+        t.measure(any, any);
+        say(t.getMeasuredWidth() > narrow && t.getText().toString().equals("iii"));
+        setTitle("Mine");
+        say("Mine".equals(getTitle().toString()) && new Activity().getTitle() != null);
+    }
+
+    /** What is newer than Android 4.0. */
+    void shapes() {
+        boolean good = false;
+        try {
+            Path a = new Path(), b = new Path();
+            a.addRect(0, 0, 20, 20, Path.Direction.CW);
+            b.addRect(10, 10, 30, 30, Path.Direction.CW);
+            Class<?> op = Class.forName("android.graphics.Path$Op");
+            Method put = Path.class.getMethod("op", Path.class, op);
+            Object cut = op.getField("DIFFERENCE").get(null);
+            good = (Boolean) put.invoke(a, b, cut);
+            Bitmap page = Draw.page(40, 40);
+            new Canvas(page).drawPath(a, Draw.paint(Views.RED));
+            good &= Views.count(page, Views.RED, 0, 0, 40, 40) == 300 && page.getPixel(15, 15) != Views.RED;
+        } catch (Exception bad) { System.out.println(bad); good = false; }
+        say(good);
+        {
+            RippleDrawable d = new RippleDrawable(android.content.res.ColorStateList.valueOf(Views.RED), new ColorDrawable(Views.BLUE), null);
+            good = d.isStateful();
+            d.setBounds(0, 0, 10, 10);
+            Bitmap page = Draw.page(10, 10);
+            d.draw(new Canvas(page));
+            good &= page.getPixel(5, 5) == Views.BLUE;
+            d.setState(new int[] {android.R.attr.state_enabled, android.R.attr.state_pressed});
+            d.draw(new Canvas(page));
+            good &= page.getPixel(5, 5) == Views.RED;
+        }
+        say(good);
+    }
+
+    static int frames;
+    static long last;
+
+    void frames() {
+        asks = new Asks(this);
+        asks.addView(new View(this));
+        setContentView(asks);
+        Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
+            public void doFrame(long now) {
+                if (frames == 0 || now > last) ++frames;
+                last = now;
+                if (frames < 5) { Choreographer.getInstance().postFrameCallback(this); return; }
+                say(frames == 5);
+                say(asks.wanted);   // while a parent measures, its children still want it
+                Screens.check(0, count == 43);
+            }
+        });
+    }
+}

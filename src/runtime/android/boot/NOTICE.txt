@@ -7,8 +7,8 @@ android/util, android/view, com/android/internal/util.
 HydrogenVM runs them in its own interpreter, for the classes that it doesn't have itself; boot.inc is the same code as a
 DEX file, made by tools/android_boot.py.
 
-The files in drawing/ are from platform/frameworks/base, same tag (graphics/java; core/java: android/text, android/util,
-android/view, com/android/internal/util). android/widget there is HydrogenVM's: only Android's own ScaleType and BufferType. Their native halves are HydrogenVM's own (dex/Drawing.cpp). fonts.inc holds Android's
+The files in drawing/ are from platform/frameworks/base, same tag (graphics/java; core/java: android/text with android/text/style,
+android/util, android/view, com/android/internal/util); android/content/res/Configuration.java is from tag android-4.4.4_r1. android/widget there is HydrogenVM's: only Android's own ScaleType and BufferType. Their native halves are HydrogenVM's own (dex/Drawing.cpp). fonts.inc holds Android's
 own fonts of that tag, as they were (data/fonts: Roboto-Regular.ttf, Roboto-Bold.ttf, Roboto-Italic.ttf, by Google), under the
 same Apache License 2.0.
 
@@ -20,8 +20,11 @@ Changed, with a "HydrogenVM:" remark at each place: libcore/net/UriCodec.java an
 helpers of Android's own); in java/util, Arrays, BitSet, Collection, Comparator, Iterator, List and Map (methods of later
 Androids added), EnumMap and EnumSet (how they get an enum's constants), EventObject, Vector (text of an error) and
 Properties (without its XML files); android/util/FloatMath.java (was native); android/view (without a check for Android's
-own developers); in drawing/, Path.java, Drawable.java, StateSet.java and Gravity.java. com/android/internal/R.java there is
-HydrogenVM's: numbers from Android's public list, and two of its own. libcore/icu, libcore/io, dalvik/system
+own developers); in drawing/, Path.java (with the Op of Android 4.4), Drawable.java, InsetDrawable.java, StateSet.java, Gravity.java,
+Configuration.java and, in android/text, TextUtils.java, Layout.java, AndroidBidi.java, AndroidCharacter.java (both without ICU) and
+style/TextAppearanceSpan.java (without spelling marks, suggestions or texts from Android's own resources). com/android/internal/R.java there is
+HydrogenVM's: numbers from Android's public list, and two of its own; so are android/emoji, android/util/LocaleUtil.java,
+android/view/Choreographer.java, and RippleDrawable.java and PlainBar.java in android/graphics/drawable. libcore/icu, libcore/io, dalvik/system
 and java/nio/charset/Charsets.java are HydrogenVM's. All others are as they were.
 
 This product includes software developed as part of the Apache Harmony project of The Apache Software Foundation.

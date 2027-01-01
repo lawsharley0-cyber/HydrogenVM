@@ -151,6 +151,11 @@ public class InsetDrawable extends Drawable implements Drawable.Callback
         }
     }
 
+    /** HydrogenVM: of Android 4.4. */
+    public Drawable getDrawable() {
+        return mInsetState.mDrawable;
+    }
+
     // overrides from Drawable
 
     @Override

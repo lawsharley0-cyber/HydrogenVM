@@ -664,10 +664,6 @@ void registerJavaServices(Jni& j) {
         fillMetrics(j, m);
         return JValue(m);
     });
-    for (const char* ctx : {"android/content/Context", "android/app/Activity"})
-        j.method(ctx, "getResources", "()Landroid/content/res/Resources;", [](Jni& j, Ctx&, jobject, const auto&) {
-            return JValue(singleton(j, "android/content/res/Resources"));
-        });
 
     // Telephony: no SIM; connectivity: offline (no active network).
     const std::string kTm = "android/telephony/TelephonyManager";

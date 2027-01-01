@@ -12,6 +12,7 @@ struct Views {
     explicit Views(Process&) {}
     std::unordered_map<jobject, std::vector<jobject>> children;   // under Jni's lock
     std::atomic<bool> layout{true}, draw{true};                   // wanted in the next frame
+    std::atomic<bool> placing{false};                             // the window is being measured and placed
 };
 Views& views(Jni& j);
 
@@ -70,6 +71,12 @@ void drawViews(Jni& j, Ctx& x, jobject decor, int width, int height);
 void setBackground(Jni& j, Ctx& x, jobject view, jobject drawable);   // with the room it asks for
 void setLength(Jni& j, jobject view, const char* name, JValue value);  // a float that may be 0
 void registerViewDrawing(Jni& j);
+// ViewExtras.cpp
+void tellOfChild(Jni& j, Ctx& x, jobject group, jobject child, bool added);
+void registerViewExtras(Jni& j);
+// The pictures beside a TextView's words (left, top, right, bottom) and the room they take on each side.
+struct Beside { jobject picture[4] = {}; int32_t w[4] = {}, h[4] = {}, room[4] = {}; bool any = false; };
+Beside besideWords(Jni& j, Ctx& x, jobject view);
 std::pair<int32_t, int32_t> measureWords(Jni& j, Ctx& x, jobject view, int32_t room);   // a TextView's text. 0: as wide as it likes
 // A finger on the window, as an activity gets it. All fingers that are down are in the events.
 void touchViews(Jni& j, Ctx& x, jobject activity, TouchPhase phase, float px, float py, uint32_t finger);

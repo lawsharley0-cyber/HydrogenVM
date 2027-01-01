@@ -2,6 +2,7 @@ package hvm.screens;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.content.res.XmlResourceParser;
@@ -158,6 +159,25 @@ public class Screens extends Activity {
         say(turns == 20000 && missing == 2000);
     }
 
+    void configurations() throws Exception {
+        Configuration now = getResources().getConfiguration(), same = new Configuration(now);
+        say(now.orientation == Configuration.ORIENTATION_LANDSCAPE && now.fontScale == 1 && now.screenWidthDp > now.screenHeightDp
+                && now.smallestScreenWidthDp == now.screenHeightDp && now.locale.getLanguage().equals(java.util.Locale.getDefault().getLanguage()));
+        say(now.equals(same) && now.hashCode() == same.hashCode() && now.diff(same) == 0);
+        same.fontScale = 1.5f;
+        same.orientation = Configuration.ORIENTATION_PORTRAIT;
+        say(!now.equals(same) && now.diff(same) == (0x40000000 | 0x0080));   // CONFIG_FONT_SCALE, CONFIG_ORIENTATION
+        say(now.updateFrom(same) != 0 && now.equals(same));
+        Configuration night = new Configuration();   // what AppCompat asks for: only what it names changes
+        night.fontScale = 0;
+        night.uiMode = Configuration.UI_MODE_NIGHT_YES;
+        Context dark = (Context) Context.class.getMethod("createConfigurationContext", Configuration.class).invoke(this, night);
+        Configuration of = dark.getResources().getConfiguration();
+        say((of.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES && of.fontScale == 1 && of.orientation == Configuration.ORIENTATION_LANDSCAPE);
+        say((getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_NO
+                && new ContextThemeWrapper(dark, 0).getResources() == dark.getResources() && dark.getString(R.string.name).equals(getString(R.string.name)));
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         try {
@@ -165,9 +185,10 @@ public class Screens extends Activity {
             themes();
             views();
             twoAtOnce();
+            configurations();
         } catch (Throwable e) {
             android.util.Log.e("Screens", "after check " + count, e);
         }
-        check(0, count == 38);
+        check(0, count == 44);
     }
 }

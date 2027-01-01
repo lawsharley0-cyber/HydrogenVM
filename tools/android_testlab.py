@@ -333,8 +333,9 @@ def main() -> int:
         shutil.copytree(screens_app, draw_app)
         props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens.Draw"
         (draw_app / "Info.plist").write_bytes(plistlib.dumps(props))
+        words_app = work / "DexWords.app"
         views_app, menu_app, pixels_app = work / "DexViews.app", work / "DexMenu.app", work / "DexPixels.app"   # what is drawn without OpenGL too
-        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu"), (pixels_app, "Pixels")):
+        for made, activity in ((views_app, "Views"), (menu_app, "Views$Menu"), (pixels_app, "Pixels"), (words_app, "Words")):
             shutil.copytree(screens_app, made)
             props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens." + activity
             (made / "Info.plist").write_bytes(plistlib.dumps(props))
@@ -399,6 +400,11 @@ def main() -> int:
             draw_home.mkdir()
             runs.append(run_once(args.hvm, draw_app, draw_home, phone, args.timeout,
                                  extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (pictures, shapes and letters)"))
+            runs[-1]["group"] = "java"
+            words_home = work / ("words-home-phone" if phone else "words-home")
+            words_home.mkdir()
+            runs.append(run_once(args.hvm, words_app, words_home, phone, args.timeout,
+                                 extra_args=["--run-for", "3", "--graceful"], mode_suffix=" (styled text, and what libraries over views ask for)"))
             runs[-1]["group"] = "java"
             red, green, blue, half = (255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 128, 128)
             quarters, across = ((.25, .25), (.75, .25), (.25, .75), (.75, .75)), ((.1, .5), (.4, .1), (.4, .9), (.75, .5))
