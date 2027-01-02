@@ -104,6 +104,7 @@ struct SystemNatives::State {
     Store<Texts> texts;
     Store<Motion> motions;
     Store<Speed> speeds;
+    std::map<std::string, std::string> guests;     // what the programs inside call those folders
     std::map<std::string, Assets::Source> read;   // tables are read once, whoever asks
 
     struct Call {
@@ -248,7 +249,7 @@ struct SystemNatives::State {
             return Value{ValueKind::Void};
         };
         on[u"destroy"] = [this](Call& c) { assets.all.erase(int32_t(uint32_t(c.read(u"Landroid/content/res/AssetManager;", u"mObject", c.self)))); return Value{ValueKind::Void}; };
-        on[u"addAssetPath"] = [this](Call& c) { return word(addSource(*assetsOf(c), host.path(c.text(0)))); };
+        on[u"addAssetPath"] = [this](Call& c) { const auto path = host.path(c.text(0)); guests[path] = c.text(0); return word(addSource(*assetsOf(c), path)); };
         on[u"isUpToDate"] = [](Call&) { return word(1); };
         on[u"setLocale"] = [](Call&) { return Value{ValueKind::Void}; };   // the phone's language, which HydrogenVM knows
         on[u"getLocales"] = [](Call& c) { return object(c.heap().array(u"[Ljava/lang/String;", 0)); };
@@ -288,6 +289,18 @@ struct SystemNatives::State {
         };
         on[u"openAsset"] = [this, within](Call& c) { return word(within(*assetsOf(c), 0, "assets/" + c.text(0))); };
         on[u"openNonAssetNative"] = [this, within](Call& c) { return word(within(*assetsOf(c), c.i(0), c.text(1))); };
+        on[u"placeOf"] = [this](Call& c) {   // where an app finds the file itself
+            const auto a = assetsOf(c);
+            const std::filesystem::path name = c.text(1);
+            for (const auto& part : name) if (part == "..") return object(0);
+            for (size_t i = a->sources.size(); i-- > 0;) {
+                const auto& root = a->sources[i].root;
+                std::error_code ec;
+                if ((!c.i(0) || c.i(0) == int(i) + 1) && guests.count(root.string()) && std::filesystem::is_regular_file(root / name, ec))
+                    return string(c, guests[root.string()] + "/" + name.string());
+            }
+            return object(0);
+        };
         on[u"destroyAsset"] = [this](Call& c) { open.all.erase(c.i(0)); return Value{ValueKind::Void}; };
         on[u"readAssetChar"] = [this](Call& c) { auto o = open.get(c.i(0)); return word(o->at < o->bytes.size() ? o->bytes[o->at++] : -1); };
         on[u"readAsset"] = [this](Call& c) {
@@ -741,7 +754,66 @@ struct SystemNatives::State {
         on[u"report"] = [this](Call& c) { host.missing(c.text(0)); return Value{ValueKind::Void}; };
     }
 
-    explicit State(Host h) : host(std::move(h)) { resources(), events(), phone(); }
+    // ---------------------------------------------------------------------------------------------- sounds ---
+
+    struct Sound {
+        std::shared_ptr<Audio::AudioSource> source;
+        Audio::Pcm pcm;
+        int rate = 44100;
+        double seconds = 0;
+        uint32_t voice = 0;
+        Audio::VoiceParams how;
+    };
+    std::map<int32_t, Sound> playable;
+    int32_t lastSound = 0;
+
+    void sounds() {
+        auto& on = natives[u"Landroid/media/MediaPlayer;"];
+        const auto stop = [this](Sound& s) { if (s.voice) host.mixer->release(s.voice); s.voice = 0; };
+        on[u"load"] = [this](Call& c) {
+            std::vector<uint8_t> bytes(size_t(c.heap().length(c.ref(0))));
+            for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = uint8_t(c.at(c.ref(0), i));
+            Sound s;
+            if (auto source = Audio::openStream(bytes)) {
+                s.rate = source->sampleRate();
+                s.seconds = double(source->frames()) / std::max(1, s.rate);
+                s.source = std::move(source);
+            } else {
+                auto all = Audio::decode(bytes.data(), bytes.size());
+                if (all.stereoPcm.empty() || all.sampleRate <= 0) return word(0);
+                s.rate = all.sampleRate;
+                s.seconds = double(all.stereoPcm.size() / 2) / s.rate;
+                s.pcm = std::make_shared<std::vector<int16_t>>(std::move(all.stereoPcm));
+            }
+            playable[++lastSound] = std::move(s);
+            return word(lastSound);
+        };
+        on[u"play"] = [this, stop](Call& c) {
+            auto& s = playable.at(c.i(0));
+            stop(s);
+            s.voice = s.source ? host.mixer->playSource(s.source, s.how, c.i(1) / 1000.0) : host.mixer->play(s.pcm, s.rate, s.how, c.i(1) / 1000.0);
+            return Value{ValueKind::Void};
+        };
+        on[u"hold"] = [this, stop](Call& c) { stop(playable.at(c.i(0))); return Value{ValueKind::Void}; };
+        on[u"drop"] = [this, stop](Call& c) {
+            if (const auto s = playable.find(c.i(0)); s != playable.end()) stop(s->second), playable.erase(s);
+            return Value{ValueKind::Void};
+        };
+        on[u"tune"] = [this](Call& c) {
+            auto& s = playable.at(c.i(0));
+            const float left = std::clamp(c.f(1), 0.0f, 1.0f), right = std::clamp(c.f(2), 0.0f, 1.0f);
+            s.how.gain = (left + right) / 2;
+            s.how.pan = left + right > 0 ? (right - left) / (left + right) : 0;
+            s.how.loop = c.z(3);
+            if (s.voice) host.mixer->setParams(s.voice, s.how);
+            return Value{ValueKind::Void};
+        };
+        on[u"position"] = [this](Call& c) { const auto& s = playable.at(c.i(0)); return word(s.voice ? int64_t(host.mixer->positionSeconds(s.voice) * 1000) : 0); };
+        on[u"length"] = [this](Call& c) { return word(int64_t(playable.at(c.i(0)).seconds * 1000)); };
+        on[u"sounds"] = [this](Call& c) { const auto& s = playable.at(c.i(0)); return word(s.voice && host.mixer->playing(s.voice)); };
+    }
+
+    explicit State(Host h) : host(std::move(h)) { resources(), events(), phone(), sounds(); }
 };
 
 SystemNatives::SystemNatives(Host host) : state_(std::make_unique<State>(std::move(host))) {}

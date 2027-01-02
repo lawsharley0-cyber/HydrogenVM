@@ -1,0 +1,8 @@
+--- a/src/com/android/deskclock/SetAlarm.java
++++ b/src/com/android/deskclock/SetAlarm.java
+@@ -82,4 +82,5 @@
+         mAlarmPref = (AlarmPreference) findPreference("alarm");
+         mAlarmPref.setOnPreferenceChangeListener(this);
++        getPreferenceScreen().removePreference(mAlarmPref);   // HydrogenVM: there is one sound, the Clock's own
+         mVibratePref = (CheckBoxPreference) findPreference("vibrate");
+         mVibratePref.setOnPreferenceChangeListener(this);

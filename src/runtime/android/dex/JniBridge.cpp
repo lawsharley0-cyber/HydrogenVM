@@ -634,6 +634,7 @@ public:
             [this](const std::string& path) { return process.hostPath(path); },
             [this](const std::string& what) { process.reportMissing("Android " + what); },
             [] { return hostBattery(); },
+            &process.mixer(),
             [this, &path, read](const std::string& folder) {
                 const auto real = std::filesystem::path(process.hostPath(folder));
                 std::error_code none;

@@ -97,7 +97,16 @@ final class Activities extends Services {
         if (!r.intent.hasCategory(Intent.CATEGORY_HOME) && !r.info.packageName.equals("com.hydrogenvm.leave")) Phone.recents.opened(r.info.packageName);
         Phone.open(r.info.applicationInfo.sourceDir, r.intent.toUri(Intent.URI_INTENT_SCHEME));
     }
-    private static boolean others(Record r) { return !r.info.packageName.equals(Phone.own); }
+    /** Another app opens in a program of its own, unless it was handed objects, as the Clock is for an alarm that goes off: those can't leave this one. */
+    private static boolean others(Record r) { return !r.info.packageName.equals(Phone.own) && !(Packages.runs(r.info.applicationInfo) && handed(r.intent)); }
+    private static boolean handed(Intent intent) {
+        final Bundle extras = intent.getExtras();
+        if (extras != null) for (String name : extras.keySet()) {
+            final Object it = extras.get(name);
+            if (it != null && !(it instanceof String || it instanceof Number || it instanceof Boolean || it instanceof Character)) return true;
+        }
+        return false;
+    }
 
     /** An activity that there is to be only one of gets the intent instead of being made again. */
     private boolean known(Record wanted) throws RemoteException {

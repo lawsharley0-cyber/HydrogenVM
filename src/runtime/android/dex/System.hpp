@@ -3,6 +3,7 @@
 // below the framework is Java (tools/android_system).
 #pragma once
 #include "runtime/android/dex/Machine.hpp"
+#include "runtime/audio/Audio.hpp"
 
 namespace Hydrogen::Runtime::Android {
 struct ResDevice;
@@ -23,6 +24,7 @@ public:
         std::function<std::string(const std::string& guestPath)> path;                     // where a file really is
         std::function<void(const std::string& what)> missing;
         std::function<int()> battery;                                                      // Phone.battery
+        Audio::Mixer* mixer = nullptr;                                                     // what MediaPlayer plays on
         std::function<void(const std::string& folder)> load;                               // the classes of another app
     };
     explicit SystemNatives(Host host);

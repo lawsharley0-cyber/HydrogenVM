@@ -245,6 +245,285 @@
 +                    // HydrogenVM: a game that asks for a newer Android is shown too, as its own engine runs it.
                      }
                      
+--- a/android/content/res/AssetManager.java
++++ b/android/content/res/AssetManager.java
+@@ -669,10 +669,16 @@
+     
+     private native final int openAsset(String fileName, int accessMode);
+-    private final native ParcelFileDescriptor openAssetFd(String fileName,
+-            long[] outOffsets) throws IOException;
++    private final ParcelFileDescriptor openAssetFd(String fileName, long[] outOffsets) throws IOException { return openNonAssetFdNative(0, "assets/" + fileName, outOffsets); }   // HydrogenVM
+     private native final int openNonAssetNative(int cookie, String fileName,
+             int accessMode);
+-    private native ParcelFileDescriptor openNonAssetFdNative(int cookie,
+-            String fileName, long[] outOffsets) throws IOException;
++    private ParcelFileDescriptor openNonAssetFdNative(int cookie, String fileName, long[] outOffsets) throws IOException {   // HydrogenVM: a file of its own
++        final String path = placeOf(cookie, fileName);
++        if (path == null) return null;
++        final java.io.File file = new java.io.File(path);
++        outOffsets[0] = 0;
++        outOffsets[1] = file.length();
++        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
++    }
++    private native String placeOf(int cookie, String fileName);
+     private native final void destroyAsset(int asset);
+     private native final int readAssetChar(int asset);
+--- a/android/media/MediaPlayer.java
++++ b/android/media/MediaPlayer.java
+@@ -523,6 +523,4 @@
+ 
+     static {
+-        System.loadLibrary("media_jni");
+-        native_init();
+     }
+ 
+@@ -814,6 +812,13 @@
+      * @throws IllegalStateException if it is called in an invalid state
+      */
+-    public native void setDataSource(String path)
+-            throws IOException, IllegalArgumentException, SecurityException, IllegalStateException;
++    public void setDataSource(String path)   // HydrogenVM
++            throws IOException, IllegalArgumentException, SecurityException, IllegalStateException {
++        final java.io.FileInputStream in = new java.io.FileInputStream(path.startsWith("file://") ? path.substring(7) : path);
++        try {
++            read(in, Long.MAX_VALUE);
++        } finally {
++            in.close();
++        }
++    }
+ 
+     /**
+@@ -845,7 +850,5 @@
+     }
+ 
+-    private native void _setDataSource(
+-        String path, String[] keys, String[] values)
+-        throws IOException, IllegalArgumentException, SecurityException, IllegalStateException;
++    private void _setDataSource(String path, String[] keys, String[] values) throws IOException { throw new IOException("No sound from " + path); }   // HydrogenVM
+ 
+     /**
+@@ -872,6 +875,49 @@
+      * @throws IllegalStateException if it is called in an invalid state
+      */
+-    public native void setDataSource(FileDescriptor fd, long offset, long length)
+-            throws IOException, IllegalArgumentException, IllegalStateException;
++    public void setDataSource(FileDescriptor fd, long offset, long length)   // HydrogenVM
++            throws IOException, IllegalArgumentException, IllegalStateException {
++        final java.io.FileInputStream in = new java.io.FileInputStream(fd);
++        in.getChannel().position(offset);
++        read(in, length);
++    }
++
++    // HydrogenVM: the whole sound is read here and played by the emulator.
++    private byte[] mData;
++    private int mLength, mFrom;
++    private boolean mLooping;
++    private float mLeft = 1, mRight = 1;
++    private void read(java.io.InputStream in, long most) throws IOException {
++        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
++        final byte[] part = new byte[16384];
++        for (int n; most > 0 && (n = in.read(part, 0, (int) Math.min(part.length, most))) > 0; most -= n) out.write(part, 0, n);
++        mData = out.toByteArray();
++    }
++    private void need() { if (mNativeContext == 0) throw new IllegalStateException("The sound isn't prepared"); }
++    private final Runnable mEnd = new Runnable() {
++        @Override public void run() {
++            if (mNativeContext == 0 || mEventHandler == null) return;
++            if (sounds(mNativeContext)) {
++                mEventHandler.postDelayed(this, 100);
++                return;
++            }
++            hold(mNativeContext);
++            mFrom = 0;
++            stayAwake(false);
++            if (mOnCompletionListener != null) mOnCompletionListener.onCompletion(MediaPlayer.this);
++        }
++    };
++    private void unload() {
++        if (mEventHandler != null) mEventHandler.removeCallbacks(mEnd);
++        if (mNativeContext != 0) drop(mNativeContext);
++        mNativeContext = mFrom = 0;
++    }
++    private static native int load(byte[] data);   // 0 for what isn't a sound that can be played
++    private static native void play(int sound, int from);
++    private static native void hold(int sound);
++    private static native void drop(int sound);
++    private static native void tune(int sound, float left, float right, boolean again);
++    private static native int position(int sound);
++    private static native int length(int sound);
++    private static native boolean sounds(int sound);
+ 
+     /**
+@@ -884,5 +930,12 @@
+      * @throws IllegalStateException if it is called in an invalid state
+      */
+-    public native void prepare() throws IOException, IllegalStateException;
++    public void prepare() throws IOException, IllegalStateException {
++        if (mData == null) throw new IllegalStateException("Nothing to prepare");
++        unload();
++        mNativeContext = load(mData);
++        if (mNativeContext == 0) throw new IOException("Prepare failed.: status=0x1");
++        mLength = length(mNativeContext);
++        tune(mNativeContext, mLeft, mRight, mLooping);
++    }   // HydrogenVM
+ 
+     /**
+@@ -896,5 +949,20 @@
+      * @throws IllegalStateException if it is called in an invalid state
+      */
+-    public native void prepareAsync() throws IllegalStateException;
++    public void prepareAsync() throws IllegalStateException {
++        boolean good = true;
++        try {
++            prepare();
++        } catch (IOException why) {
++            good = false;
++        }
++        final boolean fine = good;
++        mEventHandler.post(new Runnable() {
++            @Override public void run() {
++                if (fine && mOnPreparedListener != null) mOnPreparedListener.onPrepared(MediaPlayer.this);
++                if (!fine && (mOnErrorListener == null || !mOnErrorListener.onError(MediaPlayer.this, MEDIA_ERROR_UNKNOWN, 0)) && mOnCompletionListener != null)
++                    mOnCompletionListener.onCompletion(MediaPlayer.this);
++            }
++        });
++    }   // HydrogenVM
+ 
+     /**
+@@ -911,5 +979,13 @@
+     }
+ 
+-    private native void _start() throws IllegalStateException;
++    private void _start() throws IllegalStateException {
++        need();
++        if (sounds(mNativeContext)) return;
++        play(mNativeContext, mFrom);
++        if (mEventHandler != null) {
++            mEventHandler.removeCallbacks(mEnd);
++            mEventHandler.postDelayed(mEnd, 100);
++        }
++    }   // HydrogenVM
+ 
+     /**
+@@ -924,5 +1000,5 @@
+     }
+ 
+-    private native void _stop() throws IllegalStateException;
++    private void _stop() throws IllegalStateException { need(); unload(); }   // HydrogenVM
+ 
+     /**
+@@ -937,5 +1013,10 @@
+     }
+ 
+-    private native void _pause() throws IllegalStateException;
++    private void _pause() throws IllegalStateException {
++        need();
++        mFrom = getCurrentPosition();
++        hold(mNativeContext);
++        if (mEventHandler != null) mEventHandler.removeCallbacks(mEnd);
++    }   // HydrogenVM
+ 
+     /**
+@@ -1021,5 +1102,5 @@
+      * to provide a notification when the width is available.
+      */
+-    public native int getVideoWidth();
++    public int getVideoWidth() { return 0; }   // HydrogenVM
+ 
+     /**
+@@ -1032,5 +1113,5 @@
+      * to provide a notification when the height is available.
+      */
+-    public native int getVideoHeight();
++    public int getVideoHeight() { return 0; }   // HydrogenVM
+ 
+     /**
+@@ -1039,5 +1120,5 @@
+      * @return true if currently playing, false otherwise
+      */
+-    public native boolean isPlaying();
++    public boolean isPlaying() { return mNativeContext != 0 && sounds(mNativeContext); }   // HydrogenVM
+ 
+     /**
+@@ -1048,5 +1129,12 @@
+      * initialized
+      */
+-    public native void seekTo(int msec) throws IllegalStateException;
++    public void seekTo(int msec) throws IllegalStateException {
++        need();
++        mFrom = Math.max(0, Math.min(msec, mLength));
++        if (sounds(mNativeContext)) play(mNativeContext, mFrom);
++        if (mEventHandler != null) mEventHandler.post(new Runnable() {
++            @Override public void run() { if (mOnSeekCompleteListener != null) mOnSeekCompleteListener.onSeekComplete(MediaPlayer.this); }
++        });
++    }   // HydrogenVM
+ 
+     /**
+@@ -1055,5 +1143,5 @@
+      * @return the current position in milliseconds
+      */
+-    public native int getCurrentPosition();
++    public int getCurrentPosition() { return isPlaying() ? position(mNativeContext) : mFrom; }   // HydrogenVM
+ 
+     /**
+@@ -1062,5 +1150,5 @@
+      * @return the duration in milliseconds
+      */
+-    public native int getDuration();
++    public int getDuration() { return mNativeContext != 0 ? mLength : -1; }   // HydrogenVM
+ 
+     /**
+@@ -1179,5 +1267,5 @@
+     }
+ 
+-    private native void _release();
++    private void _release() { unload(); mData = null; }   // HydrogenVM
+ 
+     /**
+@@ -1193,5 +1281,5 @@
+     }
+ 
+-    private native void _reset();
++    private void _reset() { unload(); mData = null; mLooping = false; mLeft = mRight = 1; }   // HydrogenVM
+ 
+     /**
+@@ -1204,5 +1292,5 @@
+      * @see android.media.AudioManager
+      */
+-    public native void setAudioStreamType(int streamtype);
++    public void setAudioStreamType(int streamtype) {}   // HydrogenVM
+ 
+     /**
+@@ -1211,5 +1299,5 @@
+      * @param looping whether to loop or not
+      */
+-    public native void setLooping(boolean looping);
++    public void setLooping(boolean looping) { mLooping = looping; if (mNativeContext != 0) tune(mNativeContext, mLeft, mRight, looping); }   // HydrogenVM
+ 
+     /**
+@@ -1218,5 +1306,5 @@
+      * @return true if the MediaPlayer is currently looping, false otherwise
+      */
+-    public native boolean isLooping();
++    public boolean isLooping() { return mLooping; }   // HydrogenVM
+ 
+     /**
+@@ -1232,5 +1320,5 @@
+      * @param rightVolume right volume scalar
+      */
+-    public native void setVolume(float leftVolume, float rightVolume);
++    public void setVolume(float leftVolume, float rightVolume) { mLeft = leftVolume; mRight = rightVolume; if (mNativeContext != 0) tune(mNativeContext, mLeft, mRight, mLooping); }   // HydrogenVM
+ 
+     /**
+@@ -1446,6 +1534,6 @@
+ 
+     private static native final void native_init();
+-    private native final void native_setup(Object mediaplayer_this);
+-    private native final void native_finalize();
++    private void native_setup(Object mediaplayer_this) {}   // HydrogenVM
++    private void native_finalize() { if (mNativeContext != 0) drop(mNativeContext); }   // HydrogenVM
+ 
+     /**
 --- a/android/net/NetworkUtils.java
 +++ b/android/net/NetworkUtils.java
 @@ -168,5 +168,5 @@
@@ -536,11 +815,22 @@
 +    public final void restoreAllowFds(boolean lastValue) {  }   // HydrogenVM
  
      /**
-@@ -341,17 +341,17 @@
+@@ -341,17 +341,37 @@
       * in different versions of the platform.
       */
 -    public final native byte[] marshall();
-+    public final byte[] marshall() { throw new UnsupportedOperationException("Parcel.marshall"); }   // HydrogenVM
++    public final byte[] marshall() {
++        final java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
++        try {
++            final java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes);
++            out.writeInt(kept.size());
++            for (Object o : kept) out.writeObject(o);   // numbers, texts and bytes; as in Android, a program's own objects can't
++            out.close();
++        } catch (java.io.IOException why) {
++            throw new RuntimeException(why);
++        }
++        return bytes.toByteArray();
++    }   // HydrogenVM
  
      /**
       * Set the bytes in data to be the raw bytes of this Parcel.
@@ -548,7 +838,16 @@
 -    public final native void unmarshall(byte[] data, int offest, int length);
 -
 -    public final native void appendFrom(Parcel parcel, int offset, int length);
-+    public final void unmarshall(byte[] data, int offest, int length) { throw new UnsupportedOperationException("Parcel.unmarshall"); }   // HydrogenVM
++    public final void unmarshall(byte[] data, int offest, int length) {
++        kept.clear();
++        try {
++            final java.io.ObjectInputStream in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(data, offest, length));
++            for (int n = in.readInt(); n > 0; n--) kept.add(in.readObject());
++        } catch (Exception why) {
++            throw new RuntimeException(why);
++        }
++        at = kept.size();
++    }   // HydrogenVM
 +
 +    public final void appendFrom(Parcel parcel, int offset, int length) { for (int i = offset; i < offset + length; ++i) put(parcel.kept.get(i)); }   // HydrogenVM
  
@@ -559,7 +858,7 @@
 +    public final boolean hasFileDescriptors() { return false; }   // HydrogenVM
  
      /**
-@@ -360,6 +360,6 @@
+@@ -360,6 +380,6 @@
       * transaction is intended for the target interface.
       */
 -    public final native void writeInterfaceToken(String interfaceName);
@@ -568,7 +867,7 @@
 +    public final void enforceInterface(String interfaceName) { take(); }   // HydrogenVM
  
      /**
-@@ -384,9 +384,9 @@
+@@ -384,9 +404,9 @@
              return;
          }
 -        Arrays.checkOffsetAndCount(b.length, offset, len);
@@ -580,56 +879,56 @@
 +    private void writeNative(byte[] b, int offset, int len) { byte[] copy = new byte[len]; System.arraycopy(b, offset, copy, 0, len); put(copy); }   // HydrogenVM
  
      /**
-@@ -394,5 +394,5 @@
+@@ -394,5 +414,5 @@
       * growing dataCapacity() if needed.
       */
 -    public final native void writeInt(int val);
 +    public final void writeInt(int val) { put(val); }   // HydrogenVM
  
      /**
-@@ -400,5 +400,5 @@
+@@ -400,5 +420,5 @@
       * growing dataCapacity() if needed.
       */
 -    public final native void writeLong(long val);
 +    public final void writeLong(long val) { put(val); }   // HydrogenVM
  
      /**
-@@ -406,5 +406,5 @@
+@@ -406,5 +426,5 @@
       * dataPosition(), growing dataCapacity() if needed.
       */
 -    public final native void writeFloat(float val);
 +    public final void writeFloat(float val) { put(val); }   // HydrogenVM
  
      /**
-@@ -412,5 +412,5 @@
+@@ -412,5 +432,5 @@
       * current dataPosition(), growing dataCapacity() if needed.
       */
 -    public final native void writeDouble(double val);
 +    public final void writeDouble(double val) { put(val); }   // HydrogenVM
  
      /**
-@@ -418,5 +418,5 @@
+@@ -418,5 +438,5 @@
       * growing dataCapacity() if needed.
       */
 -    public final native void writeString(String val);
 +    public final void writeString(String val) { put(val); }   // HydrogenVM
  
      /**
-@@ -433,5 +433,5 @@
+@@ -433,5 +453,5 @@
       * growing dataCapacity() if needed.
       */
 -    public final native void writeStrongBinder(IBinder val);
 +    public final void writeStrongBinder(IBinder val) { put(val); }   // HydrogenVM
  
      /**
-@@ -453,5 +453,5 @@
+@@ -453,5 +473,5 @@
       * if {@link Parcelable#PARCELABLE_WRITE_RETURN_VALUE} is set.</p>
       */
 -    public final native void writeFileDescriptor(FileDescriptor val);
 +    public final void writeFileDescriptor(FileDescriptor val) { put(val); }   // HydrogenVM
  
      /**
-@@ -1342,10 +1342,10 @@
+@@ -1342,10 +1362,10 @@
       * Read an integer value from the parcel at the current dataPosition().
       */
 -    public final native int readInt();
@@ -642,14 +941,14 @@
 +    public final long readLong() { Object o = take(); return o instanceof Long ? (Long) o : 0; }   // HydrogenVM
  
      /**
-@@ -1353,5 +1353,5 @@
+@@ -1353,5 +1373,5 @@
       * dataPosition().
       */
 -    public final native float readFloat();
 +    public final float readFloat() { Object o = take(); return o instanceof Float ? (Float) o : 0; }   // HydrogenVM
  
      /**
-@@ -1359,10 +1359,10 @@
+@@ -1359,10 +1379,10 @@
       * current dataPosition().
       */
 -    public final native double readDouble();
@@ -662,28 +961,59 @@
 +    public final String readString() { Object o = take(); return o instanceof String ? (String) o : null; }   // HydrogenVM
  
      /**
-@@ -1377,5 +1377,5 @@
+@@ -1377,5 +1397,5 @@
       * Read an object from the parcel at the current dataPosition().
       */
 -    public final native IBinder readStrongBinder();
 +    public final IBinder readStrongBinder() { Object o = take(); return o instanceof IBinder ? (IBinder) o : null; }   // HydrogenVM
  
      /**
-@@ -1387,5 +1387,5 @@
+@@ -1387,11 +1407,32 @@
      }
  
 -    private native FileDescriptor internalReadFileDescriptor();
+-    /*package*/ static native FileDescriptor openFileDescriptor(String file,
+-            int mode) throws FileNotFoundException;
 +    private FileDescriptor internalReadFileDescriptor() { return (FileDescriptor) take(); }   // HydrogenVM
-     /*package*/ static native FileDescriptor openFileDescriptor(String file,
-             int mode) throws FileNotFoundException;
-@@ -1472,5 +1472,5 @@
++    /*package*/ static FileDescriptor openFileDescriptor(String file, int mode) throws FileNotFoundException {   // HydrogenVM
++        try {
++            if ((mode & ParcelFileDescriptor.MODE_READ_WRITE) == ParcelFileDescriptor.MODE_READ_ONLY) {
++                final java.io.FileInputStream in = new java.io.FileInputStream(file);
++                sOpened.put(in.getFD(), in);
++                return in.getFD();
++            }
++            if ((mode & ParcelFileDescriptor.MODE_CREATE) == 0 && !new java.io.File(file).exists()) throw new FileNotFoundException(file);
++            final java.io.RandomAccessFile out = new java.io.RandomAccessFile(file, "rw");
++            if ((mode & ParcelFileDescriptor.MODE_TRUNCATE) != 0) out.setLength(0);
++            if ((mode & ParcelFileDescriptor.MODE_APPEND) != 0) out.seek(out.length());
++            sOpened.put(out.getFD(), out);
++            return out.getFD();
++        } catch (FileNotFoundException why) {
++            throw why;
++        } catch (IOException why) {
++            throw new FileNotFoundException(why.getMessage());
++        }
++    }
+     /*package*/ static native FileDescriptor dupFileDescriptor(FileDescriptor orig)
+             throws IOException;
+-    /*package*/ static native void closeFileDescriptor(FileDescriptor desc)
+-            throws IOException;
++    /*package*/ static void closeFileDescriptor(FileDescriptor desc) throws IOException {   // HydrogenVM
++        final java.io.Closeable opened = sOpened.remove(desc);
++        if (opened != null) opened.close();
++    }
++    private static final java.util.Map<FileDescriptor, java.io.Closeable> sOpened =   // what closes them
++        java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<FileDescriptor, java.io.Closeable>());
+     /*package*/ static native void clearFileDescriptor(FileDescriptor desc);
+ 
+@@ -1472,5 +1513,5 @@
       * Read and return a byte[] object from the parcel.
       */
 -    public final native byte[] createByteArray();
 +    public final byte[] createByteArray() { Object o = take(); return o instanceof byte[] ? ((byte[]) o).clone() : null; }   // HydrogenVM
  
      /**
-@@ -2084,7 +2084,7 @@
+@@ -2084,7 +2125,7 @@
      }
  
 -    private native void freeBuffer();
@@ -694,7 +1024,7 @@
 +    private void destroy() {  }   // HydrogenVM
  
      /* package */ void readMapInternal(Map outVal, int N,
-@@ -2138,3 +2138,8 @@
+@@ -2138,3 +2179,8 @@
          }
      }
 +    // HydrogenVM: nothing leaves this program, so it keeps the objects; a position counts them.
