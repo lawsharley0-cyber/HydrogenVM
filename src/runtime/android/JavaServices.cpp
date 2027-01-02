@@ -361,14 +361,17 @@ void registerJavaServices(Jni& j) {
         std::ifstream minIn(p.config().bundlePath + "/AndroidManifest.xml", std::ios::binary);
         if (minIn) {
             const std::vector<uint8_t> xml((std::istreambuf_iterator<char>(minIn)), {});
-            const int minSdk = Loader::parseManifest(xml).minSdkVersion;
+            const Loader::ApkManifest manifest = Loader::parseManifest(xml);
+            const int minSdk = manifest.minSdkVersion;
+            if (manifest.glEsVersion >= 0x30000) p.service<Library>().gles3Loaded = true;
             if (minSdk > sdkInt) sdkInt = minSdk;
             j.staticFields["hvm.leastSdk"] = uint64_t(std::max(minSdk, 0));
         }
     }
+    p.service<Library>().sdk = sdkInt;
     j.staticFields["android/os/Build$VERSION.SDK_INT"] = uint64_t(sdkInt);
     j.staticFields["android/os/Build$VERSION.SDK"] = permanentString(j, std::to_string(sdkInt));
-    j.staticFields["android/os/Build$VERSION.RELEASE"] = permanentString(j, sdkInt >= 21 ? "5.0" : "4.4.4");
+    j.staticFields["android/os/Build$VERSION.RELEASE"] = permanentString(j, androidRelease(sdkInt));
     j.staticFields["android/os/Build$VERSION.INCREMENTAL"] = permanentString(j, "1");
     j.staticFields["android/os/Build$VERSION.CODENAME"] = permanentString(j, "REL");
 

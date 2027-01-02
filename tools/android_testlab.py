@@ -72,7 +72,7 @@ def build_bundle(work: Path, src: Path = SRC, lib: str = LIB, name: str = "Andro
     flags = [f if not f.startswith("-Wl,-soname,") else f"-Wl,-soname,{lib}" for f in CLANG_FLAGS]
     if src == SRC:   # it needs a library of its own, as a game needs its C++ one
         own = [f if not f.startswith("-Wl,-soname,") else "-Wl,-soname,libhvmown.so" for f in CLANG_FLAGS]
-        subprocess.run([find_clang(), *own, str(src.parent / "testlab_own.c"), "-o", str(libdir / "libhvmown.so")], check=True)
+        subprocess.run([find_clang(), *own, "-Wl,--hash-style=gnu,--pack-dyn-relocs=android+relr", str(src.parent / "testlab_own.c"), "-o", str(libdir / "libhvmown.so")], check=True)
         flags.append(str(libdir / "libhvmown.so"))
     cmd = [find_clang(), *flags, "-I", str(src.parent), str(src), "-o", str(libdir / lib)]
     subprocess.run(cmd, check=True)
@@ -146,8 +146,35 @@ def check_picture(run: dict, png: Path, name: str, wanted: dict) -> None:
     run["cases"].append({"name": name, "passed": good, "detail": "" if good else str(seen)})
 
 
+def newer_manifest(sdk: int, needs_es3: bool) -> bytes:
+    """Binary XML of a game for Android `sdk` and newer that knows OpenGL ES 3, and may need it."""
+    return binary_xml(lambda element: element("manifest", {"package": "com.example.newer"}, (
+        element("uses-sdk", {"minSdkVersion": sdk}),
+        element("uses-feature", {"glEsVersion": 0x20000}),
+        element("uses-feature", {"glEsVersion": 0x30000, **({} if needs_es3 else {"required": False})}))))
+
+
 def launcher_manifest() -> bytes:
     """Binary XML for a launcher alias preceded by misleading intent filters."""
+    return binary_xml(launcher_elements)
+
+
+def launcher_elements(element) -> bytes:
+    action = element("action", {"name": "android.intent.action.MAIN"})
+    category = element("category", {"name": "android.intent.category.LAUNCHER"})
+    launcher = element("intent-filter", children=(action, category))
+    app = element("application", children=(
+        element("activity", {"name": ".SplitFilters", "screenOrientation": 0}, (
+            element("intent-filter", children=(action,)), element("intent-filter", children=(category,)))),
+        element("activity", {"name": ".Disabled", "enabled": False}, (launcher,)),
+        element("activity", {"name": "com.example.launcher.Play", "screenOrientation": 12}),   # userPortrait
+        element("activity-alias", {"name": ".FromHome", "targetActivity": ".Play"}, (launcher,)),
+    ))
+    return element("manifest", {"package": "com.example.launcher"}, (app,))
+
+
+def binary_xml(build) -> bytes:
+    """What `build` makes with element(tag, attributes, children), with its strings before it."""
     strings: list[str] = []
 
     def string(value: str) -> int:
@@ -169,17 +196,7 @@ def launcher_manifest() -> bytes:
             start += struct.pack("<IIIHBBI", 0xffffffff, attr_name, attr_value, 8, 0, kind, data)
         return node(0x0102, start) + b"".join(children) + node(0x0103, struct.pack("<II", 0xffffffff, name))
 
-    action = element("action", {"name": "android.intent.action.MAIN"})
-    category = element("category", {"name": "android.intent.category.LAUNCHER"})
-    launcher = element("intent-filter", children=(action, category))
-    app = element("application", children=(
-        element("activity", {"name": ".SplitFilters", "screenOrientation": 0}, (
-            element("intent-filter", children=(action,)), element("intent-filter", children=(category,)))),
-        element("activity", {"name": ".Disabled", "enabled": False}, (launcher,)),
-        element("activity", {"name": "com.example.launcher.Play", "screenOrientation": 12}),   # userPortrait
-        element("activity-alias", {"name": ".FromHome", "targetActivity": ".Play"}, (launcher,)),
-    ))
-    body = element("manifest", {"package": "com.example.launcher"}, (app,))
+    body = build(element)
     values = bytearray()
     offsets = []
     for value in strings:
@@ -348,6 +365,10 @@ def main() -> int:
             shutil.copytree(screens_app, made)
             props["HydrogenVMAndroidLauncherActivity"] = "hvm.screens." + activity
             (made / "Info.plist").write_bytes(plistlib.dumps(props))
+        newer_apps = []
+        for sdk, needs_es3 in ((26, True), (16, False)):
+            newer_apps.append(build_bundle(work, ROOT / "tests/android/newer_android.c", LIB, f"Newer{sdk}.app"))
+            (newer_apps[-1] / "AndroidManifest.xml").write_bytes(newer_manifest(sdk, needs_es3))
         lifecycle_app = build_bundle(work, LIFECYCLE_SRC, LIFECYCLE_LIB, "NativeLifecycleTest.app", "NativeActivity")
         slow_app = build_bundle(work, SLOW_SRC, "libunity.so", "SlowPauseTest.app", "Unity")
         xash_app = build_bundle(work, java / "XashActivityDriver.c", "libxash.so", "XashActivity.app", "Xash3D")
@@ -373,6 +394,10 @@ def main() -> int:
             home = work / ("home-phone" if phone else "home")
             home.mkdir()
             runs.append(run_once(args.hvm, app, home, phone, args.timeout))
+            for made in newer_apps:
+                newer_home = work / (made.stem + ("-phone" if phone else ""))
+                newer_home.mkdir()
+                runs.append(run_once(args.hvm, made, newer_home, phone, args.timeout, mode_suffix=f" ({made.stem})"))
             bridge_home = work / ("jni-home-phone" if phone else "jni-home")
             bridge_home.mkdir()
             runs.append(run_once(args.hvm, bridge_app, bridge_home, phone, args.timeout,

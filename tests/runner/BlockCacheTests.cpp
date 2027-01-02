@@ -59,6 +59,25 @@ int runBlockCacheTests(const std::function<void(bool, const char*)>& check) {
             arena.write<uint16_t>(kThumb + uint32_t(i * 2), thumbFn[i]);
     };
 
+    // A jump to an address that was just put in lr (LuaJIT leaves its generated code so) is no call, though a call is
+    // "lr = where to go on, then jump" too.
+    {
+        GuestArena arena;
+        arena.map(kCode, 4096);
+        arena.map(kStack - 4096, 4096);
+        const uint32_t arm[] = {0xE1A0C00Eu, 0xE300E018u, 0xE340E010u, 0xE12FFF1Eu,    // mov r12, lr; movw lr, #0x18; movt lr, #0x10; bx lr
+                                0xE2800001u, 0xE12FFF1Cu, 0xE2800007u, 0xE12FFF1Cu};   // add r0, r0, #1; bx r12; [0x18] add r0, r0, #7; bx r12
+        for (uint32_t i = 0; i < 8; ++i) arena.write<uint32_t>(kCode + i * 4, arm[i]);
+        const uint16_t thumb[] = {0x46F4, 0xF240, 0x1E19, 0xF2C0, 0x0E10, 0x4770,      // the same to 0x119, which is Thumb
+                                  0x3001, 0x4760, 0, 0, 0, 0, 0x3007, 0x4760};
+        for (uint32_t i = 0; i < 14; ++i) arena.write<uint16_t>(kThumb + i * 2, thumb[i]);
+        Engine eng(arena);
+        Cpu cpu;
+        cpu.r[kSP] = kStack - 16;
+        ck(uint32_t(eng.callGuest(cpu, kCode, {10})) == 17, "ARM code that jumps to the address it put in lr gets there");
+        ck(uint32_t(eng.callGuest(cpu, kThumb | 1u, {10})) == 17, "Thumb code that jumps to the address it put in lr gets there");
+    }
+
     // 1. Cold run: decode and save cache.
     {
         GuestArena arena;

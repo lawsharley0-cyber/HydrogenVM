@@ -102,6 +102,16 @@ next to it. The Home key (`--key 3@SECONDS`; Back is 4) leads back.
 - Settings are saved as in Android (`shared_prefs/*.xml`), with Android's own XML classes. Those are in the boot library, so games have them
   too: until now they had none (`XmlPullParser`, SAX, DOM, and writing a document with `Transformer`).
 
+### Games built for newer Androids
+
+Android 4's framework is not the limit for a game whose own code is 32-bit: the loader reads the packed relocations and GNU hash tables of
+Android 6 to 8, and Java and native code hear the same version number, the one that the game's manifest asks for (never below 4.4).
+AAudio is there from 8.0 on, OpenSL ES takes decimals, and a game that requires OpenGL ES 3 gets it. `android.os.LocaleList` is what AppCompat asks
+for first from Android 7 on. Of 44 free games, 39 show a picture on the framework and 31 on HydrogenVM's own classes, on Linux.
+
+The open-source Half-Life engine (Xash3D) starts with made-up data and reaches its console, with sound and every function it imports. What it
+does with the game's real data is not tested: see [ANDROID_VALVE_LAUNCH.md](ANDROID_VALVE_LAUNCH.md).
+
 Not there yet: broadcasts to games (the log says which), an answer from another app's activity, Back to the app that opened this one, and pictures that Android 4 can't read as an icon (Android 8's adaptive icons).
 
 ## On the iPhone (2027-01-02)

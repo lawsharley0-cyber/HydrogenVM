@@ -447,8 +447,9 @@ private:
             }
 
             // 2. BL / BLX: H_MovImm(kLR, ret) + BranchDirect / BranchDirectX / BranchIndirect
+            //    (a jump to lr itself is none: it goes to the address that was just put there)
             if (a.fn == &H_MovImm && a.a == kLR) {
-                if (b.fn == &H_BranchDirect || b.fn == &H_BranchDirectX || b.fn == &H_BranchIndirect) {
+                if (b.fn == &H_BranchDirect || b.fn == &H_BranchDirectX || (b.fn == &H_BranchIndirect && b.a != kLR)) {
                     const uint32_t lrVal = a.imm;
                     Op f = b;
                     f.fn = (b.fn == &H_BranchDirect) ? &H_CallDirect

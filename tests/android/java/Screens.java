@@ -176,6 +176,14 @@ public class Screens extends Activity {
         say((of.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES && of.fontScale == 1 && of.orientation == Configuration.ORIENTATION_LANDSCAPE);
         say((getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_NO
                 && new ContextThemeWrapper(dark, 0).getResources() == dark.getResources() && dark.getString(R.string.name).equals(getString(R.string.name)));
+        Class<?> languages = Class.forName("android.os.LocaleList");   // what AppCompat asks for from Android 7 on
+        Object two = languages.getMethod("forLanguageTags", String.class).invoke(null, "de-DE,fr-FR");
+        Configuration german = new Configuration();
+        Configuration.class.getMethod("setLocales", languages).invoke(german, two);
+        Object one = Configuration.class.getMethod("getLocales").invoke(german);
+        say(german.locale.equals(java.util.Locale.GERMANY) && languages.getMethod("size").invoke(one).equals(1) && languages.getMethod("toLanguageTags").invoke(one).equals("de-DE")
+                && languages.getMethod("get", int.class).invoke(two, 1).equals(java.util.Locale.FRANCE)
+                && languages.getMethod("isEmpty").invoke(Configuration.class.getMethod("getLocales").invoke(new Configuration())).equals(true));
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -189,6 +197,6 @@ public class Screens extends Activity {
         } catch (Throwable e) {
             android.util.Log.e("Screens", "after check " + count, e);
         }
-        check(0, count == 44);
+        check(0, count == 45);
     }
 }

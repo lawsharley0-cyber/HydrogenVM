@@ -643,6 +643,9 @@ void registerJavaClasses(Jni& j) {
         }
         return JValue(dm);
     });
+    // LÖVE's activity (org.love2d.android.GameActivity), which the game asks for on top of SDL's: the same screen as above.
+    j.method(kAct, "getDPIScale", "()F", [](Jni&, Ctx&, jobject, const auto&) { return JValue(jfloat(1.0f)); });
+    j.method(kAct, "getImmersiveMode", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(1); });   // nothing lies over the game
     for (const auto& [name, sig] : std::vector<std::pair<std::string, std::string>>{
              {"getManifestEnvironmentVariables", "()Z"},
              {"setActivityTitle", "(Ljava/lang/String;)Z"},

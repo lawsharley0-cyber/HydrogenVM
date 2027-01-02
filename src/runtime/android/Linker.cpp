@@ -381,7 +381,7 @@ uint32_t dl_open(Ctx& x, GuestPtr fileP, int32_t) {
             return gameSoinfo(x, L, i);
         }
     if (name == "libGLESv3.so") L.gles3Loaded = true;
-    if (isSystemLibrary(name)) return systemSoinfo(x, name);
+    if (isSystemLibrary(name) || (name == "libaaudio.so" && L.sdk >= 26)) return systemSoinfo(x, name);   // new in Android 8
     // A library of the APK that wasn't in the ABI folder (a path in the app's data, say).
     const std::string host = x.proc.hostPath(file);
     std::error_code ec;
@@ -465,12 +465,38 @@ int32_t dl_addr(Ctx& x, uint32_t addr, GuestPtr info) {
 
 } // namespace
 
+// Each library the game brought, as C++ and Rust look for where a crash or an exception came from.
+int32_t dl_iterate(Ctx& x, GuestPtr fn, uint32_t data) {
+    struct One { uint32_t base, headers, count; GuestPtr name; };
+    std::vector<One> all;
+    {
+        auto& L = x.proc.service<Library>();
+        std::lock_guard<std::recursive_mutex> lk(L.mu);
+        for (const auto& l : L.libs)   // the file's header is at the start of what is mapped
+            if (const uint32_t at = l->so.image.lowest; x.mem.read<uint32_t>(at) == 0x464C457F)
+                all.push_back({l->so.image.load_bias, at + x.mem.read<uint32_t>(at + 28), x.mem.read<uint16_t>(at + 44), x.proc.internCString(l->name)});
+    }
+    const uint32_t info = x.proc.heap().allocZeroed(40);
+    int32_t result = 0;
+    for (const One& l : all) {
+        x.mem.write<uint32_t>(info, l.base);
+        x.mem.write<uint32_t>(info + 4, l.name);
+        x.mem.write<uint32_t>(info + 8, l.headers);
+        x.mem.write<uint32_t>(info + 12, l.count);   // and nothing unloaded, no thread-local block
+        x.mem.write<uint32_t>(info + 16, uint32_t(all.size()));
+        if ((result = int32_t(x.proc.callGuest(x.cpu, fn, {info, 16u, data})))) break;
+    }
+    x.proc.heap().free(info);
+    return result;
+}
+
 void registerLibdl(Process& p) {
     supportDef<&dl_open>(p, "android:dlopen", SupportStatus::Real, "the APK's libraries, loaded and initialized; system libraries are HydrogenVM's");
     supportDef<&dl_sym>(p, "android:dlsym", SupportStatus::Real, "game library symbols, then HydrogenVM's");
     supportDef<&dl_close>(p, "android:dlclose", SupportStatus::Approx, "libraries stay loaded");
     supportDef<&dl_error>(p, "android:dlerror", SupportStatus::Real, "the last dlopen/dlsym failure");
     supportDef<&dl_addr>(p, "android:dladdr", SupportStatus::Real, "the library and nearest symbol");
+    supportDef<&dl_iterate>(p, "android:dl_iterate_phdr", SupportStatus::Real, "the game's libraries");
 }
 
 } // namespace Hydrogen::Runtime::Android
