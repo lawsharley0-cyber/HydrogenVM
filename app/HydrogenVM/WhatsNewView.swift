@@ -11,6 +11,10 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-12", date: "An Android tab", items: [
+            Item(icon: "rectangle.split.2x1", title: "Android has its own tab now", text: "Tap Android next to iPhone in the library and Android starts, with all your Android games on its home screen. Its HydrogenVM icon leads back to their pages. Settings can turn this off."),
+            Item(icon: "wrench.and.screwdriver", title: "Boot into Android works", text: "It stopped at \u{201C}Directory not empty\u{201D} on the iPhone. That is fixed, and nothing has to be deleted.")
+        ]),
         WhatsNew(id: "2027-01-11", date: "A whole Android", items: [
             Item(icon: "house.fill", title: "Home keeps your game open", text: "Press Home in a game that you opened from Android and it waits where you left it. Tap its icon, or find it in Android\u{2019}s list of recent apps, and play on."),
             Item(icon: "bell.fill", title: "Status bar and notifications", text: "Android\u{2019}s own bar shows the time, your battery and what your games want to tell you. Pull it down, tap a message to open its game, or clear them all."),

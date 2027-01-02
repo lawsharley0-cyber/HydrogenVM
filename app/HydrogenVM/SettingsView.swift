@@ -30,6 +30,7 @@ struct SettingsView: View {
     @AppStorage(PlayerSettings.scaleModeKey) private var scaleMode = PlayerScaleMode.fit.rawValue
     @AppStorage(PlayerOverlay.settingKey) private var showOverlay = PlayerOverlay.settingDefault
     @AppStorage("player.safeModeAlwaysRetry") private var safeModeAlwaysRetry = false
+    @AppStorage(AndroidPhone.tabKey) private var tabBoots = true
     @AppStorage(ClipRecorder.settingKey) private var savesClips = false
     @AppStorage(SaveBackup.automaticKey) private var autoBackup = true
 
@@ -98,10 +99,11 @@ struct SettingsView: View {
     private var androidSection: some View {
         GlossSection {
             Button("Boot into Android", systemImage: "power") { desk.bootAndroid() }.accessibilityIdentifier("settings-boot-android")
+            Toggle("\u{201C}Android\u{201D} in the library opens it", isOn: $tabBoots)
         } header: {
             Text("Android")
         } footer: {
-            Text("Android 4\u{2019}s own home screen, with your Android games, its Calculator and its Clock. A game that you open there uses the same save as always. To just play, you don\u{2019}t need it: games start from the library without it.")
+            Text("Android 4\u{2019}s own home screen, with your Android games, its Calculator and its Clock. A game that you open there uses the same save as always. Its HydrogenVM icon leads back to your games\u{2019} pages, for mods, files and saves.")
         }
     }
 

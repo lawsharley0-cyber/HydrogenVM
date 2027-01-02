@@ -9,7 +9,22 @@ be very slow (not measured), and every game would carry it.
 - **Just launch my game**: as today. Nothing of the environment loads, so it costs a game nothing.
 - **Boot into Android**: the home screen, with the player's Android games and Android's own apps on it.
 
-Launching a game stays the default.
+The library's "Android", next to "iPhone", boots into Android (the owner's idea, 2027-01-02); a switch in Settings turns that off.
+Leaving Android shows the same games with their pages. A game's own page and its Home Screen icon still just launch it.
+
+## Games on Android's own framework, first measurement (2027-01-02)
+
+A game tapped on Android's home screen still runs on HydrogenVM's engine, so booting into Android doesn't make more games work yet.
+`hvm run GAME --android-system DIR` runs one on Android's framework instead (step 6). Nothing was prepared for that, and of the 40 free
+games 26 draw on the engine and 4 on the framework. But Freedoom, Tux Rider and Meritous draw there and not on the engine. The
+others mostly stop at the same few places:
+
+| Missing | Games that stop there first |
+|---|---|
+| `SensorManager`'s native methods | 9 |
+| `androidx.startup`'s content provider can't start | 10 |
+| EGL's native methods (`com.google.android.gles_jni`), for `GLSurfaceView` | 9 |
+| Others: input devices, `SoundPool`, native activities | 8 |
 
 ## Order
 

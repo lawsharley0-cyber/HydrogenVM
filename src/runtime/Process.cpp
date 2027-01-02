@@ -182,6 +182,8 @@ Process::Process(ProcessConfig cfg) : cfg_(std::move(cfg)), identity_(nextProces
     // (a trailing slash here turned ".../Documents" into "<UUID>Documents").
     auto trimSlash = [](std::string s) { while (s.size() > 1 && s.back() == '/') s.pop_back(); return s; };
     cfg_.bundlePath = trimSlash(cfg_.bundlePath);
+    cfg_.homePath = trimSlash(cfg_.homePath);
+    cfg_.androidSystem = trimSlash(cfg_.androidSystem);
     homePath_ = trimSlash(cfg_.homePath.empty() ? fs::path(cfg_.bundlePath).parent_path().string() : cfg_.homePath);
     std::error_code ec;
     fs::create_directories(homePath_, ec);

@@ -801,7 +801,7 @@ int hvmRunMain(int argc, char** argv) {
         const auto atFirst = cfg;
         while (status == 0 && opened) {
             const auto next = *opened;
-            const bool androids = next.bundlePath.starts_with(cfg.androidSystem + "/");
+            const bool androids = next.bundlePath.starts_with((fs::path(cfg.androidSystem) / "").string());
             if (!quiet) std::fprintf(stderr, "[hvm] ---- opens %s %s ----\n", fs::path(next.bundlePath).filename().string().c_str(), next.intent.c_str());
             cfg.bundlePath = next.bundlePath;
             cfg.androidIntent = next.intent;
