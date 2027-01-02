@@ -1,29 +1,29 @@
-# HydrogenVM report — 230a538
+# HydrogenVM report — f9ac4c6
 
-2027-01-01T23:10:26+00:00 · AMD EPYC 7763 64-Core Processor (x86_64, Linux 7.0.0-1020-azure)
+2027-01-02T06:09:51+00:00 · AMD EPYC 9V74 80-Core Processor (x86_64, Linux 7.0.0-1020-azure)
 
 **All tests passed.**
 
 | Suite | Passed | Failed | Skipped | Time |
 |---|---:|---:|---:|---:|
-| build | 1 | 0 | 0 | 662.4s |
-| tools | 1 | 0 | 0 | 6.6s |
-| cpu | 15 | 0 | 0 | 0.7s |
-| ios | 6 | 0 | 0 | 2.3s |
-| bench | 5 | 0 | 0 | 24.7s |
+| build | 1 | 0 | 0 | 479.9s |
+| tools | 1 | 0 | 0 | 6.5s |
+| cpu | 15 | 0 | 0 | 0.6s |
+| ios | 6 | 0 | 0 | 2.2s |
+| bench | 5 | 0 | 0 | 18.6s |
 
 ## Speed
 
-CoreMark **1707.4** iterations/s (571.6 guest MIPS)
+CoreMark **2279.8** iterations/s (762.5 guest MIPS)
 
 | Original device | CPU | Device CoreMark (est.) | Emulator | Effective clock |
 |---|---|---:|---:|---:|
-| iPhone 3GS | Cortex-A8 | 1440 | **118.6%** | 711 MHz |
-| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **88.9%** | 711 MHz |
-| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **71.1%** | 569 MHz |
-| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **37.5%** | 488 MHz |
+| iPhone 3GS | Cortex-A8 | 1440 | **158.3%** | 950 MHz |
+| iPhone 4 | Apple A4 (Cortex-A8) | 1920 | **118.7%** | 950 MHz |
+| iPhone 4S | Apple A5 (Cortex-A9) | 2400 | **95.0%** | 760 MHz |
+| iPhone 5 ← goal | Apple A6 (Swift) | 4550 | **50.1%** | 651 MHz |
 
-Raw interpreter speed (CPU test programs): ctests_thumb 467 MIPS, ctests_arm 523 MIPS, ftests_vfp_thumb_softfp 462 MIPS, ftests_neon_thumb 428 MIPS
+Raw interpreter speed (CPU test programs): ctests_thumb 557 MIPS, ctests_arm 600 MIPS, ftests_vfp_thumb_softfp 586 MIPS, ftests_neon_thumb 488 MIPS
 
 | App | Wall | Frames | Avg frame | Max frame | Slow frames |
 |---|---:|---:|---:|---:|---:|
@@ -32,15 +32,15 @@ Raw interpreter speed (CPU test programs): ctests_thumb 467 MIPS, ctests_arm 523
 | BinPlist | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | ObjCTest | 0.06s | 0 | 0.00 ms | 0.00 ms | 0 |
 | FoundationTest | 0.67s | 0 | 0.00 ms | 0.00 ms | 0 |
-| UIKitTest | 1.04s | 61 | 0.44 ms | 10.19 ms | 0 |
+| UIKitTest | 1.04s | 61 | 0.31 ms | 5.64 ms | 0 |
 
-## Problems (51)
+## Problems (52)
 
 ### Below speed goal (1)
 
-- **bench / coremark**: 37.5% of iPhone 5 single-core speed (goal: 100%)
+- **bench / coremark**: 50.1% of iPhone 5 single-core speed (goal: 100%)
 
-### Warnings (50)
+### Warnings (51)
 
 - **build / compiler**: src/loader/MachO.cpp:213:31: warning: 'atomic_load<Hydrogen::Loader::MethodSymbols>' is deprecated: use 'std::atomic<std::shared_ptr<T>>' instead [-Wdeprecated-declarations]
 - **build / compiler**: src/runtime/android/JavaServices.cpp:311:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
@@ -48,8 +48,9 @@ Raw interpreter speed (CPU test programs): ctests_thumb 467 MIPS, ctests_arm 523
 - **build / compiler**: src/runtime/android/OpenSLES.cpp:36:85: warning: unused variable 'kLocatorOutputMix' [-Wunused-const-variable]
 - **build / compiler**: src/runtime/android/dex/CoreLang.cpp:56:16: warning: unused function 'utf8ToU16' [-Wunused-function]
 - **build / compiler**: src/runtime/android/dex/CoreLang.cpp:81:13: warning: unused function 'u16ToUtf8' [-Wunused-function]
-- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:339:31: warning: comparison of integers of different signs: 'int32_t' (aka 'int') and 'uint32_t' (aka 'unsigned int') [-Wsign-compare]
-- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:999:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
+- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:1043:14: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
+- **build / compiler**: src/runtime/android/dex/JniBridge.cpp:324:31: warning: comparison of integers of different signs: 'int32_t' (aka 'int') and 'uint32_t' (aka 'unsigned int') [-Wsign-compare]
+- **build / compiler**: src/runtime/android/dex/System.cpp:372:89: warning: add explicit braces to avoid dangling else [-Wdangling-else]
 - **build / compiler**: src/runtime/foundation/Collections.cpp:1321:10: warning: missing field 'lengths' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/CompatibilityClasses.cpp:240:42: warning: missing field 'retained' initializer [-Wmissing-field-initializers]
 - **build / compiler**: src/runtime/foundation/NSNumber.cpp:153:9: warning: variable 'depth' set but not used [-Wunused-but-set-variable]
