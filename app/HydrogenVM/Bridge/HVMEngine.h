@@ -313,6 +313,8 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 @property (nonatomic, copy) NSArray<NSString *> *androidApps;
 /// What to open in the bundle, from the nextIntent of the one before.
 @property (nonatomic, copy, nullable) NSString *androidIntent;
+/// A game that was opened from Android's home screen: its notifications go into this file, for the status bar there.
+@property (nonatomic, copy, nullable) NSString *androidNotices;
 /// The app that this one opened, known in onExit: one of Android's own apps or of androidApps. nil: none.
 @property (nonatomic, readonly, copy, nullable) NSString *nextApp;
 @property (nonatomic, readonly, copy, nullable) NSString *nextIntent;
@@ -540,6 +542,8 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 + (nullable HVMAppInfo *)importIPA:(NSString *)ipaPath intoDirectory:(NSString *)appsRoot error:(NSError **)error;
 /// Import an Android .apk (32-bit ARM native code) into the same Apps folder.
 + (nullable HVMAppInfo *)importAPK:(NSString *)apkPath intoDirectory:(NSString *)appsRoot error:(NSError **)error;
+/// The phone's battery, for Android's status bar: 0 to 100.
++ (void)setBattery:(NSInteger)percent charging:(BOOL)charging;
 /// Makes the folder for HVMSession.androidSystem from the archive that the app brings along. Quick when it is there already.
 /// Call off the main thread.
 + (BOOL)installAndroidSystem:(NSString *)archive into:(NSString *)folder error:(NSError **)error;

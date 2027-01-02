@@ -202,6 +202,7 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--internet")) cfg.internetAccess = true;
         else if (!std::strcmp(argv[i], "--phone")) phone = true;
         else if (!std::strcmp(argv[i], "--android-system") && i + 1 < argc) cfg.androidSystem = fs::absolute(argv[++i]).lexically_normal().string();
+        else if (!std::strcmp(argv[i], "--android-notices") && i + 1 < argc) cfg.androidNotices = fs::absolute(argv[++i]).lexically_normal().string();
         else if (!std::strcmp(argv[i], "--android-app") && i + 1 < argc) cfg.androidApps.push_back(fs::absolute(argv[++i]).lexically_normal().string());
         else if (!std::strcmp(argv[i], "--android-height") && i + 1 < argc) cfg.screenHeight = std::clamp(std::atoi(argv[++i]), 480, 1024);   // as tall as the phone's
         else if (!std::strcmp(argv[i], "--phone-memory") && i + 1 < argc) { phone = true; phoneMemoryMB = std::max(64, std::atoi(argv[++i])); }
@@ -805,6 +806,7 @@ int hvmRunMain(int argc, char** argv) {
             cfg.bundlePath = next.bundlePath;
             cfg.androidIntent = next.intent;
             cfg.androidLib.clear();
+            if (!androids) cfg.androidNotices = cfg.homePath + "/data/system/notifications.txt";
             if (!androids) cfg.androidSystem.clear(), cfg.androidApps.clear(), cfg.homePath.clear(), cfg.containerPath.clear();   // a game runs as it always does
             continued = true;
             status = runOnce(launch);

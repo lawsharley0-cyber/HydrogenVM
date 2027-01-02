@@ -8,8 +8,10 @@ struct PlayerActivity {
     enum Command { case background, foreground }
     var userPaused = false
     var hostBackgrounded = false
+    /// The player is on Android's home screen; the game waits there.
+    var putAway = false
     private(set) var phase = Phase.active
-    var wantsBackground: Bool { userPaused || hostBackgrounded }
+    var wantsBackground: Bool { userPaused || hostBackgrounded || putAway }
     var acceptsInput: Bool { !wantsBackground && phase == .active }
 
     mutating func reconcile(ready: Bool, backgrounded: Bool, running: Bool) -> Command? {

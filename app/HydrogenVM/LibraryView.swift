@@ -116,15 +116,20 @@ struct LibraryView: View {
                     recentTitles: recent.map(\.title), leaveFor: { index in
                         goHome = true
                         if let index, recent.indices.contains(index) { nextBundle = recent[index].info.bundleIdentifier }
+                    }, android: !backToAndroid ? nil : AndroidVisit(games: androidGames) { game in
+                        nextBundle = game?.info.bundleIdentifier
+                        backToAndroid = game != nil
+                        goHome = true
                     })
                 .alert("Can't open that game", isPresented: Binding(get: { router.message != nil }, set: { if !$0 { router.message = nil } })) {
                     Button("OK") { router.message = nil }
                 } message: { Text(router.message ?? "") }
         }
         .fullScreenCover(isPresented: $inAndroid, onDismiss: androidLeft) {
-            AndroidPhoneView(games: store.apps.filter { $0.info.isAndroid && $0.info.runnable }) { game in
+            AndroidPhoneView(games: androidGames) { game in
                 nextBundle = game?.info.bundleIdentifier
                 backToAndroid = game != nil
+                inAndroid = false
             }
         }
         .onChange(of: desk.boots) { if running == nil { inAndroid = true } }
@@ -179,6 +184,8 @@ struct LibraryView: View {
         play(game)
         return true
     }
+
+    private var androidGames: [InstalledApp] { store.apps.filter { $0.info.isAndroid && $0.info.runnable } }
 
     private func androidLeft() {
         if router.pending != nil { backToAndroid = false; nextBundle = nil; openPendingLink() }

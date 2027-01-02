@@ -28,6 +28,7 @@ public final class Phone {
     static Notices notices;
     static Typing typing;
     static Bar bar;
+    static Recents recents;
     private static MessageQueue queue;
     private static final HashMap<String, IBinder> services = new HashMap<String, IBinder>();
     private static final HashSet<String> missed = new HashSet<String>();
@@ -100,6 +101,7 @@ public final class Phone {
         for (String app : apps) packages.add(app);
         final Intent icon = packages.launchIntent(apps[0]);
         own = icon.getComponent().getPackageName();
+        recents = new Recents();
         activities.open(intent.length() == 0 ? icon : Intent.parseUri(intent, Intent.URI_INTENT_SCHEME));
         android.app.ActivityThread.start();
     }
@@ -129,6 +131,10 @@ public final class Phone {
     public static boolean key(int code, boolean down) {
         if (code == android.view.KeyEvent.KEYCODE_HOME) {
             if (down) activities.home();
+            return true;
+        }
+        if (code == android.view.KeyEvent.KEYCODE_APP_SWITCH) {
+            try { if (down) bar.toggleRecentApps(); } catch (android.os.RemoteException e) { throw new RuntimeException(e); }
             return true;
         }
         return windows.key(code, down);

@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// What a game needs that was opened from Android's home screen, to go back there and wait.
+struct AndroidVisit {
+    enum Page { case home, recents }
+    let games: [InstalledApp]
+    /// The game isn't waited for any longer: another one was chosen, or none.
+    let left: (InstalledApp?) -> Void
+}
+
 /// "Boot into Android" (docs/ANDROID_ENVIRONMENT.md): Android 4's own home screen and its own apps. Every app runs in a
 /// session of its own. When one opens another, it ends, and here the next one starts.
 @Observable
@@ -15,6 +23,24 @@ final class AndroidPhone {
     /// What its apps keep: where the icons are, the alarms, the Calculator's history.
     private nonisolated static var home: URL { folder.appending(path: "AndroidPhone", directoryHint: .isDirectory) }
 
+    private nonisolated static var files: URL { home.appending(path: "data/system", directoryHint: .isDirectory) }
+    /// What games put into the status bar (runtime/android/JavaNotices.cpp).
+    nonisolated static var notices: String { files.appending(path: "notifications.txt").path(percentEncoded: false) }
+    /// How a game looked when it was left, for Android's recent apps (Recents.java).
+    nonisolated static func keep(_ picture: URL, of game: String) {
+        let folder = files.appending(path: "recent", directoryHint: .isDirectory), place = folder.appending(path: game)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: place)
+        try? FileManager.default.copyItem(at: picture, to: place)
+    }
+    /// The games that the player swiped away there since the last time this was asked.
+    static func ended() -> Set<String> {
+        let list = files.appending(path: "ended.txt")
+        let games = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
+        try? FileManager.default.removeItem(at: list)
+        return Set(games.split(separator: "\n").map(String.init))
+    }
+
     private(set) var frame: CGImage?
     private(set) var glLayer: CALayer?
     private(set) var screenSize = CGSize(width: 320, height: 568)
@@ -29,9 +55,11 @@ final class AndroidPhone {
     @ObservationIgnored private var height = 568
     @ObservationIgnored private var closing = false
     @ObservationIgnored private var asleep = false
+    @ObservationIgnored private var opensRecents = false
 
-    func start(games: [InstalledApp], place: CGSize) {
+    func start(games: [InstalledApp], place: CGSize, first: AndroidVisit.Page) {
         guard session == nil, !finished, !closing else { return }
+        opensRecents = first == .recents
         self.games = games
         if place.width > 0 { height = min(1024, max(480, Int((320 * place.height / place.width).rounded(.down)))) }
         Task { await boot() }
@@ -71,6 +99,10 @@ final class AndroidPhone {
             MainActor.assumeIsolated {
                 guard let self, let s, self.session === s else { return }
                 self.frame = image
+                if self.opensRecents {   // as soon as there is something behind them
+                    self.opensRecents = false
+                    self.press(187)
+                }
                 self.screenSize = s.screenSize
                 self.orientation = GuestOrientation(rawValue: s.interfaceOrientation) ?? .portrait
             }
@@ -98,7 +130,8 @@ final class AndroidPhone {
         if closing { finished = true }
         else if let crash { problem = crash.components(separatedBy: "\n").first ?? crash }
         else if let next {
-            if let game = games.first(where: { $0.info.bundlePath == next }) { (chosen, finished) = (game, true) }
+            if next.hasSuffix("/apps/HydrogenVM.app") { finished = true }   // the icon that leads out
+            else if let game = games.first(where: { $0.info.bundlePath == next }) { (chosen, finished) = (game, true) }
             else { open(next, intent) }
         }
         else if app != Self.launcher { open(Self.launcher, nil) }   // Back closed it
@@ -109,7 +142,7 @@ final class AndroidPhone {
         session?.touch(phase, x: Float(point.x), y: Float(point.y), finger: UInt(finger))
     }
 
-    /// Android's numbers: 4 is Back, 3 is Home.
+    /// Android's numbers: 4 is Back, 3 is Home, 187 is Recent apps.
     func press(_ key: Int32) {
         guard let session else { return }
         session.sendAndroidKey(key, down: true)
@@ -133,34 +166,36 @@ final class AndroidPhone {
 
 struct AndroidPhoneView: View {
     let games: [InstalledApp]
-    /// The page is about to close, for a game or for none.
+    var first = AndroidVisit.Page.home
+    /// The page is to close, for a game or for none.
     let left: (InstalledApp?) -> Void
+    /// It is closed.
+    var gone: () -> Void = { OrientationLock.shared.lock(.all) }
     @State private var phone = AndroidPhone()
-    @State private var leaving = false
     @State private var place = CGSize.zero
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         VStack(spacing: 0) {
             screen.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { place = $0 }
-            HoloKeys(recentName: "Leave Android", back: { phone.press(4) }, home: { phone.press(3) }, recents: { leaving = true })
+            HoloKeys(back: { phone.press(4) }, home: { phone.press(3) }, recents: { phone.press(187) })
         }
-        .modifier(StatusRow(look: .black))
         .environment(\.androidAppearance, true)
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .confirmationDialog("Leave Android?", isPresented: $leaving, titleVisibility: .visible) {
-            Button("Back to HydrogenVM") { phone.close() }
-            Button("Stay", role: .cancel) {}
-        }
         .task {
             OrientationLock.shared.lock(.portrait)
             // The rows above and below settle first: Android's screen is as high as what they leave.
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            phone.start(games: games, place: place)
+            phone.start(games: games, place: place, first: first)
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            while !Task.isCancelled {
+                let battery = UIDevice.current   // -1: a simulator has none
+                HVMEngine.setBattery(battery.batteryLevel < 0 ? 100 : Int((battery.batteryLevel * 100).rounded()), charging: [.charging, .full].contains(battery.batteryState))
+                try? await Task.sleep(for: .seconds(20))
+            }
         }
         .onChange(of: phase) { _, now in
             if now == .background { phone.sleep(true) } else if now == .active { phone.sleep(false) }
@@ -168,11 +203,10 @@ struct AndroidPhoneView: View {
         .onChange(of: phone.finished) { _, done in
             guard done else { return }
             left(phone.chosen)
-            dismiss()
         }
         .onDisappear {
             if !phone.finished { phone.close() }
-            OrientationLock.shared.lock(.all)
+            gone()
         }
     }
 

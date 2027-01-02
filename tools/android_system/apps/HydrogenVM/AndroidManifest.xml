@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon on Android's home screen that leads back to HydrogenVM. Its app closes Android when this one is opened. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hydrogenvm.leave">
+    <application android:label="@string/name" android:icon="@drawable/icon">
+        <activity android:name=".Leave" android:theme="@android:style/Theme.Holo" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

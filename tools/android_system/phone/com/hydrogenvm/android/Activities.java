@@ -93,7 +93,10 @@ final class Activities extends Services {
         Phone.windows.closeSystemDialogs(why);
         broadcastIntent(null, new Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS).putExtra("reason", why), null, null, 0, null, null, null, false, false);
     }
-    private static void open(Record r) { Phone.open(r.info.applicationInfo.sourceDir, r.intent.toUri(Intent.URI_INTENT_SCHEME)); }
+    private static void open(Record r) {
+        if (!r.intent.hasCategory(Intent.CATEGORY_HOME) && !r.info.packageName.equals("com.hydrogenvm.leave")) Phone.recents.opened(r.info.packageName);
+        Phone.open(r.info.applicationInfo.sourceDir, r.intent.toUri(Intent.URI_INTENT_SCHEME));
+    }
     private static boolean others(Record r) { return !r.info.packageName.equals(Phone.own); }
 
     /** An activity that there is to be only one of gets the intent instead of being made again. */
@@ -143,6 +146,7 @@ final class Activities extends Services {
             r.request = request;
         }
         if (before != null && before.running) {
+            if (others(r) && !Phone.own.equals("com.android.launcher")) Phone.recents.look(before);
             next = r;
             app.schedulePauseActivity(before, false, true, 0);
         } else {
@@ -267,6 +271,9 @@ final class Activities extends Services {
             app.scheduleRelaunchActivity(front, null, null, ActivityInfo.CONFIG_FONT_SCALE, false, Phone.configuration());
         }
     }
+    @Override public java.util.List<ActivityManager.RecentTaskInfo> getRecentTasks(int most, int flags) throws RemoteException { return Phone.recents.tasks(most); }
+    @Override public ActivityManager.TaskThumbnails getTaskThumbnails(int id) { return Phone.recents.pictures(id); }
+    @Override public boolean removeTask(int id, int flags) { return Phone.recents.remove(id); }
     @Override public int checkPermission(String permission, int pid, int uid) { return Phone.packages.may(permission) ? 0 : -1; }
     @Override public Configuration getConfiguration() { return Phone.configuration(); }
     @Override public boolean testIsSystemReady() { return true; }

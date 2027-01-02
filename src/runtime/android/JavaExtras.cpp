@@ -915,6 +915,7 @@ void registerJavaExtras(Jni& j) {
     registerFiles(j);
     registerText(j);
     registerJavaExtrasMore(j);
+    registerJavaNotices(j);
     registerJavaThreads(j);
     registerJavaGenerics(j);
     registerJavaResources(j);

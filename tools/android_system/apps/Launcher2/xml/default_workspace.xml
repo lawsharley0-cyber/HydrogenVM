@@ -3,6 +3,13 @@
 <favorites xmlns:launcher="http://schemas.android.com/apk/res/com.android.launcher">
     <!-- The row at the bottom; number 2 opens the list of all apps. -->
     <favorite
+        launcher:packageName="com.android.settings"
+        launcher:className="com.android.settings.Settings"
+        launcher:container="-101"
+        launcher:screen="0"
+        launcher:x="0"
+        launcher:y="0" />
+    <favorite
         launcher:packageName="com.android.calculator2"
         launcher:className="com.android.calculator2.Calculator"
         launcher:container="-101"
@@ -15,5 +22,13 @@
         launcher:container="-101"
         launcher:screen="3"
         launcher:x="3"
+        launcher:y="0" />
+    <!-- Back to HydrogenVM. -->
+    <favorite
+        launcher:packageName="com.hydrogenvm.leave"
+        launcher:className="com.hydrogenvm.leave.Leave"
+        launcher:container="-101"
+        launcher:screen="4"
+        launcher:x="4"
         launcher:y="0" />
 </favorites>

@@ -1081,7 +1081,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     const bool useBlockCache = _useBlockCache;
     const int resolutionScale = int(std::max<NSInteger>(1, std::min<NSInteger>(3, _resolutionScale)));
     const int androidHeight = (_androidScreenHeight >= 480 && _androidScreenHeight <= 1024) ? int(_androidScreenHeight) : 0;
-    const std::string androidSystem = _androidSystem.fileSystemRepresentation ?: "", androidIntent = _androidIntent.UTF8String ?: "";
+    const std::string androidSystem = _androidSystem.fileSystemRepresentation ?: "", androidIntent = _androidIntent.UTF8String ?: "", androidNotices = _androidNotices.fileSystemRepresentation ?: "";
     std::vector<std::string> androidApps;
     for (NSString *one in _androidApps) androidApps.push_back(one.fileSystemRepresentation);
     const uint32_t displayShortSidePixels = uint32_t(std::max<NSInteger>(0, std::min<NSInteger>(16384, _displayShortSidePixels)));
@@ -1153,6 +1153,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         cfg.homePath = home;
         cfg.androidSystem = androidSystem;
         cfg.androidIntent = androidIntent;
+        cfg.androidNotices = androidNotices;
         cfg.androidApps = androidApps;
         cfg.containerPath = NSHomeDirectory().UTF8String;   // the other games, backups and mods in it are not this game's
         cfg.recordPath = recordPath;
@@ -1981,6 +1982,10 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             *error = [NSError errorWithDomain:@"HydrogenVM" code:1 userInfo:@{NSLocalizedDescriptionKey: str(e.what())}];
         return nil;
     }
+}
+
++ (void)setBattery:(NSInteger)percent charging:(BOOL)charging {
+    RT::Android::setHostBattery(int(std::max<NSInteger>(0, std::min<NSInteger>(100, percent))) | (charging ? 0x100 : 0));
 }
 
 + (BOOL)installAndroidSystem:(NSString *)archive into:(NSString *)folder error:(NSError **)error {

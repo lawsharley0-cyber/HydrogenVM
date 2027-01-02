@@ -369,7 +369,7 @@ void registerJavaServices(Jni& j) {
         {"uimode", "android/app/UiModeManager"}, {"keyguard", "android/app/KeyguardManager"},
         {"input", "android/hardware/input/InputManager"}, {"clipboard", "android/content/ClipboardManager"},
         {"layout_inflater", "android/view/LayoutInflater"},
-        {"storage", "android/os/storage/StorageManager"}};
+        {"storage", "android/os/storage/StorageManager"}, {"notification", "android/app/NotificationManager"}};
     for (const char* ctx : {"android/content/Context", "android/app/Activity"}) {
         j.method(ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", [&p, serviceClass](Jni& j, Ctx&, jobject, const auto& a) {
             const std::string name = str(j, a[0]);

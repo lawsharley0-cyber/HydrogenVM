@@ -44,6 +44,7 @@ OF_LIBCORE = ("dalvik/", "libcore/", "org/apache/harmony/", "org/apache/commons/
 LEFT_OUT = ("android/webkit/", "android/net/http/", "org/apache/harmony/xnet/", "org/apache/harmony/xml/")
 APPS = {"Calculator": ("packages/apps/Calculator", ""), "DeskClock": ("packages/apps/DeskClock", ""), "Launcher2": ("packages/apps/Launcher2", ""),
         "Settings": ("packages/apps/Settings", ""), "SystemUI": (BASE, "packages/SystemUI"), "LatinIME": ("packages/inputmethods/LatinIME", "java")}
+OWN = ("HydrogenVM",)   # whole apps in apps/: the icon that leads out of Android
 NAMES = {"DeskClock": "Clock", "Launcher2": "Launcher", "LatinIME": "Keyboard"}   # as the player knows them
 # Only these, and what they need, where an app has pages for parts that a phone in a phone doesn't have.
 STARTS = {"Settings": [f"com/android/settings/{name}" for name in ("Settings", "SubSettings", "DisplaySettings", "WallpaperTypeSettings",
@@ -263,7 +264,7 @@ def only_there(manifest, classes, to):
 
 def make_app(name, work, tools):
     """One of Android's own apps, ready for "hvm import"."""
-    source, out, build = work / "aosp" / name, work / "apps" / f"{name}.apk", work / "build" / name
+    source, out, build = HERE / "apps" / name if name in OWN else work / "aosp" / name, work / "apps" / f"{name}.apk", work / "build" / name
     shutil.rmtree(build, ignore_errors=True)
     out.parent.mkdir(exist_ok=True)
     build.mkdir(parents=True)
@@ -279,7 +280,7 @@ def make_app(name, work, tools):
     for file in res.glob("layout*/*.xml"):
         file.write_text(re.sub(r"@\+android:id/(text_layout|apn_radiobutton|battery_history_chart)", r"@+id/\1", file.read_text()))
     run(tools.aapt2, "compile", "--dir", res, "-o", build / "res.zip")
-    ours = ["-R", build / "ours.zip"] if (HERE / "apps" / name).exists() else []
+    ours = ["-R", build / "ours.zip"] if (HERE / "apps" / name).exists() and name not in OWN else []
     if ours:
         run(tools.aapt2, "compile", "--dir", HERE / "apps" / name, "-o", build / "ours.zip")
     link = [tools.aapt2, "link", "-I", work / "resources.apk", "--java", build / "names", "-o", build / "app.zip", "--auto-add-overlay",
@@ -328,17 +329,17 @@ def main():
     for tool in ("--d8", "--library", "--aapt2"):
         parse.add_argument(tool, type=lambda path: Path(path).resolve(strict=True), required=True)
     parse.add_argument("--save", action="store_true", help="first write what W/tree changes to changes.patch")
-    parse.add_argument("--apps", nargs="*", choices=APPS, default=None, help="only these of Android's own apps (none after it: no app)")
+    parse.add_argument("--apps", nargs="*", choices=[*APPS, *OWN], default=None, help="only these of Android's own apps (none after it: no app)")
     parse.add_argument("--apps-only", action="store_true", help="leave the framework as it is")
     parse.add_argument("--pack", type=Path, metavar="FILE", help="write all of it to this archive, which the app brings along")
     tools = parse.parse_args()
     work, out = tools.work.resolve(), tools.out.resolve()
     aosp = work / "aosp"
     aosp.mkdir(parents=True, exist_ok=True)
-    apps = list(APPS) if tools.apps is None else tools.apps
+    apps = [*APPS, *OWN] if tools.apps is None else tools.apps
     wanted = {**PARTS, "res": (BASE, "core/res"), "fonts": (BASE, "data/fonts"), "support": SUPPORT, "common": ("frameworks/ex", "common/java")}
     jobs = [(SOURCE.format(*wanted[part]), aosp / part) for part in wanted]
-    jobs += [(SOURCE.format(*APPS[app]).replace("/.tar.gz", ".tar.gz"), aosp / app) for app in apps]
+    jobs += [(SOURCE.format(*APPS[app]).replace("/.tar.gz", ".tar.gz"), aosp / app) for app in apps if app in APPS]
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(lambda job: fetch(*job), jobs))
     if not tools.apps_only:
