@@ -582,7 +582,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
             return callBoundary(owner, key, false, false, args);
         }
         auto& declared = *site.declared;
-        if (!arena.assignable(receiver.name, declared.name)) throw JavaException{u"Ljava/lang/IncompatibleClassChangeError;"};
+        if (!arena.assignable(receiver.name, declared.name)) throw JavaException{u"Ljava/lang/IncompatibleClassChangeError;", 0, receiver.name + u" isn't a " + declared.name};
         const BoundMethod* resolved = nullptr;
         switch (kind) {
             case InvokeKind::Direct: {

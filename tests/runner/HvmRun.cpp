@@ -196,6 +196,8 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--offline-clash")) cfg.offlineClash = true;
         else if (!std::strcmp(argv[i], "--internet")) cfg.internetAccess = true;
         else if (!std::strcmp(argv[i], "--phone")) phone = true;
+        else if (!std::strcmp(argv[i], "--android-system") && i + 1 < argc) cfg.androidSystem = argv[++i];
+        else if (!std::strcmp(argv[i], "--android-app") && i + 1 < argc) cfg.androidApps.push_back(argv[++i]);
         else if (!std::strcmp(argv[i], "--phone-memory") && i + 1 < argc) { phone = true; phoneMemoryMB = std::max(64, std::atoi(argv[++i])); }
         else if (!std::strcmp(argv[i], "--unlock-fps")) cfg.unlockFrameRate = true;
         // The player's choices on a game's page: --date 2011-12-24[T18:00], --language de, --ipad, --vibration,

@@ -485,6 +485,8 @@ std::optional<ClassLocation> ClassPath::find(std::u16string_view descriptor) {
     std::lock_guard lock(mutex_);
     // As on a phone, its own classes come first: a game can carry a copy or an empty stand-in of one (D8 makes those
     // for classes newer than the oldest Android the game is for).
+    if (system_)
+        if (auto id = system_->findClass(descriptor)) return ClassLocation{system_, *id, true};
     if (platform_)
         if (auto id = platform_->findClass(descriptor)) return ClassLocation{platform_, *id, true};
     if (platformHas_ && platformHas_(descriptor)) return {};

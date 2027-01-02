@@ -1,0 +1,1 @@
+package org.apache.commons.codec.binary; public class Hex { public static native char[] encodeHex(byte[] b); }

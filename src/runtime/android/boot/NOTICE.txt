@@ -20,7 +20,7 @@ Changed, with a "HydrogenVM:" remark at each place: libcore/net/UriCodec.java an
 helpers of Android's own); in java/util, Arrays, BitSet, Collection, Comparator, Iterator, List and Map (methods of later
 Androids added), EnumMap and EnumSet (how they get an enum's constants), EventObject, Vector (text of an error) and
 Properties (without its XML files); android/util/FloatMath.java (was native); android/view (without a check for Android's
-own developers); java/lang/Number.java, java/text, java/math and the dates of java/util (Calendar, Date, TimeZone and theirs; libcore/util/ZoneInfo.java):
+own developers); java/lang/Number.java, java/text, java/math and the dates of java/util (Calendar, Date, TimeZone and theirs; libcore/util/ZoneInfo.java; libcore/icu/NativeBreakIterator.java, which has the rules in Java instead of asking ICU):
 DecimalFormat, SimpleDateFormat, TimeZone, BigInteger and Formatter in a few lines; in java/io, ObjectStreamClass, ObjectOutputStream and
 ObjectInputStream (classes, strings and numbers are the engine's), RandomAccessFile, PrintStream, InputStreamReader, OutputStreamWriter,
 Writer, BufferedWriter, CharArrayWriter and LineNumberReader; java/nio/channels/Channels.java and spi/AbstractInterruptibleChannel.java;

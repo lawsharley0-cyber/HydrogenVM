@@ -1,0 +1,1 @@
+package junit.framework; public class Assert { public static void assertTrue(boolean b){} public static void assertTrue(String s,boolean b){} public static void assertFalse(boolean b){} public static void assertNotNull(Object o){} public static void assertEquals(Object a,Object b){} public static void fail(){} public static void fail(String s){} }

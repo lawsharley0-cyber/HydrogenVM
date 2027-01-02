@@ -1,0 +1,1 @@
+package org.apache.harmony.xnet.provider.jsse; public class OpenSSLSocketImpl { public static void setFeature(String a, boolean b) {} }

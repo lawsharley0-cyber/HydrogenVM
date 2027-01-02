@@ -1056,6 +1056,7 @@ struct Drawing::State {
     std::shared_mutex mutex;
     std::unordered_map<int32_t, std::shared_ptr<Thing>> things;
     int32_t next = 1;
+    std::function<std::vector<uint8_t>(int32_t)> asset;
     int32_t add(std::shared_ptr<Thing> thing) {
         std::lock_guard lock(mutex);
         things[next] = std::move(thing);
@@ -1817,6 +1818,10 @@ void Drawing::State::bitmaps(Drawing& drawing) {
         }
         return decode(c, file, padding, o);
     });
+    on(F, u"nativeDecodeAsset", [decode](Call& c, int32_t asset, IRect padding, Options o) {
+        if (!c.state.asset) raise(kArgument, u"no assets");
+        return decode(c, c.state.asset(asset), padding, o);
+    });
     on(F, u"nativeSetDefaultConfig", [](Call&, int32_t) {});
     on(F, u"nativeIsSeekable", [](Call&, Ref<u"Ljava/io/FileDescriptor;">) { return false; });   // then it is read as a stream
     on(F, u"nativeScaleNinePatch", [](Call& c, Bytes chunk, float scale, IRect padding) {
@@ -2072,6 +2077,7 @@ std::shared_ptr<Picture> Drawing::pictureOf(Machine& machine, uint32_t bitmap) {
     const State::Call call{*state_, machine, 0};
     return pictureOf(int32_t(uint32_t(call.read(u"Landroid/graphics/Bitmap;", u"mNativeBitmap", bitmap))));
 }
+void Drawing::setAssets(std::function<std::vector<uint8_t>(int32_t)> read) { state_->asset = std::move(read); }
 std::shared_ptr<Picture> Drawing::pictureOf(int32_t handle) {
     const auto thing = state_->find<PictureThing>(handle);
     return thing ? thing->p : nullptr;

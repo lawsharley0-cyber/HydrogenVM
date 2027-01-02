@@ -27,6 +27,7 @@ jobject bitmapFromJni(Process& process, Jni& jni, std::shared_ptr<Picture> pictu
 uint32_t typefaceFromJni(Process& process, std::vector<uint8_t> file);   // what a Typeface keeps of a font; 0 if it isn't one
 void registerReflection(Jni& jni);
 void registerFormat(Jni& jni);   // String.format, for libraries and the host's own classes
+jobject causeOf(Process& process, Jni& jni, jobject exception);   // Throwable.getCause; 0 for none
 // Class and method of each place where an exception was made, or where this thread is now (0). The innermost is first.
 std::vector<std::pair<std::string, std::string>> stackTrace(Process& process, Jni& jni, jobject throwable);
 std::vector<jobject> collectionElementsFromJni(Process& process, Jni& jni, jobject ref);

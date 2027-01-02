@@ -156,11 +156,13 @@ public:
     ClassPath(std::vector<std::string> names, Reader reader);
     std::optional<ClassLocation> find(std::u16string_view descriptor);
     // The phone's own classes, asked before the game's: those in `file`, and those that the host answers for.
+    // Android's own framework, before both of them ("Boot into Android").
+    void setSystem(std::shared_ptr<const File> file) { system_ = std::move(file); }
     void setPlatform(std::shared_ptr<const File> file, std::function<bool(std::u16string_view)> has = {}) { platform_ = std::move(file), platformHas_ = std::move(has); }
 private:
     struct Image { std::string name; std::shared_ptr<const File> file; };
     std::vector<Image> images_;
-    std::shared_ptr<const File> platform_;
+    std::shared_ptr<const File> platform_, system_;
     std::function<bool(std::u16string_view)> platformHas_;
     Reader reader_;
     std::mutex mutex_;

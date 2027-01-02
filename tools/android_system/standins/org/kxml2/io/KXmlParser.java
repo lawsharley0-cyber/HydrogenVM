@@ -1,0 +1,1 @@
+package org.kxml2.io; public abstract class KXmlParser extends hvmx.NoXml { }

@@ -2184,7 +2184,58 @@ struct DexActivityDriver final : Driver {
     bool ownsGl() const override { return true; }
 };
 
+// "Boot into Android": Android's own ActivityThread runs the app. Everything goes through com.hydrogenvm.android.Phone.
+struct SystemDriver : Driver {
+    Jni& j;
+    explicit SystemDriver(Jni& jni) : j(jni) {}
+    const char* name() const override { return "Android's own framework"; }
+
+    JValue call(Ctx& x, const char* name, const char* signature, const std::vector<JValue>& args) {
+        JValue result = 0;
+        if (!Dex::invokeFromJni(j, x, {"com/hydrogenvm/android/Phone", name, signature, true}, 0, args, "", false, result))
+            throw std::runtime_error(std::string("Android's framework has no Phone.") + name);
+        if (const auto thrown = std::exchange(Dex::pendingException(x.proc), 0u)) {
+            std::string where;
+            jobject first = thrown;   // where it began
+            for (int i = 0; i < 16; ++i) if (const auto under = Dex::causeOf(x.proc, j, first)) first = under; else break;
+            for (const auto& [type, method] : Dex::stackTrace(x.proc, j, first)) where += "\n    at " + type + "." + method;
+            throw std::runtime_error(std::string("Android: ") + name + " raised " + Dex::describeException(j, x.proc, thrown) + where);
+        }
+        return result;
+    }
+    void create(Ctx& x) override {
+        const auto& config = x.proc.config();
+        std::string apps = config.bundlePath;
+        for (const auto& one : config.androidApps) apps += "\n" + one;
+        const Surface s = surfaceFor(x.proc);
+        call(x, "start", "(Ljava/lang/String;Ljava/lang/String;IIF)V",
+             {j.newString(apps), j.newString(config.homePath + "/data"), uint32_t(s.width), uint32_t(s.height), std::bit_cast<uint32_t>(s.scale)});
+    }
+    void frame(Ctx& x) override { call(x, "frame", "()V", {}); }
+    void touch(Ctx& x, TouchPhase phase, float px, float py, uint32_t id, uint32_t) override {
+        const int action = phase == TouchPhase::Began ? 0 : phase == TouchPhase::Ended ? 1 : phase == TouchPhase::Moved ? 2 : 3;
+        call(x, "touch", "(IIFF)V", {uint32_t(action), id, std::bit_cast<uint32_t>(px), std::bit_cast<uint32_t>(py)});
+    }
+    bool key(Ctx& x, int32_t code, bool down) override { return call(x, "key", "(IZ)Z", {uint32_t(code), down}) & 1; }
+    void pause(Ctx& x) override {
+        if (x.proc.stopping()) return;
+        call(x, "pause", "()V", {});
+        for (int i = 0; i < 3; ++i) frame(x);
+    }
+    void resume(Ctx& x) override { call(x, "resume", "()V", {}); }
+    void surfaceReady(Ctx&, const Surface&) override {}
+    bool wantsExit(Ctx&) override {
+        std::lock_guard lock(j.mu);
+        return j.staticFields["hvm.activityFinished"] != 0;
+    }
+    bool ownsGl() const override { return true; }
+};
+
 std::unique_ptr<Driver> driverFor(Process& p, Jni& j) {
+    if (!p.config().androidSystem.empty()) {
+        j.interpretsDex.store(true, std::memory_order_relaxed);
+        return std::make_unique<SystemDriver>(j);
+    }
     const auto& lib = p.service<Library>();
     if (EaBlastDriver::matches(lib)) return std::make_unique<EaBlastDriver>(j);
     if (UbisoftUafDriver::matches(lib)) return std::make_unique<UbisoftUafDriver>(j);

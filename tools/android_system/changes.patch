@@ -1,0 +1,1368 @@
+--- a/android/app/ActivityThread.java
++++ b/android/app/ActivityThread.java
+@@ -720,5 +720,5 @@
+         public void clearDnsCache() {
+             // a non-standard API to get this to libcore
+-            InetAddress.clearDnsCache();
++            
+         }
+ 
+@@ -4426,3 +4426,9 @@
+         throw new RuntimeException("Main thread loop unexpectedly exited");
+     }
++    /** HydrogenVM: what main() does, but the caller turns the loop. */
++    public static void start() {
++        CloseGuard.setEnabled(false);
++        sMainThreadHandler = new Handler();
++        new ActivityThread().attach(false);
++    }
+ }
+--- a/android/app/ApplicationLoaders.java
++++ b/android/app/ApplicationLoaders.java
+@@ -37,5 +37,6 @@
+          * bootstrap class loader.
+          */
+-        ClassLoader baseParent = ClassLoader.getSystemClassLoader().getParent();
++        if (true) return ClassLoader.getSystemClassLoader();   // HydrogenVM: one program at a time
++        ClassLoader baseParent = null;
+ 
+         synchronized (mLoaders) {
+--- a/android/content/pm/PackageParser.java
++++ b/android/content/pm/PackageParser.java
+@@ -393,10 +393,10 @@
+ 
+         mArchiveSourcePath = sourceFile.getPath();
+-        if (!sourceFile.isFile()) {
++        if (!sourceFile.exists()) {   // HydrogenVM: an app is unpacked, in a folder
+             Slog.w(TAG, "Skipping dir: " + mArchiveSourcePath);
+             mParseError = PackageManager.INSTALL_PARSE_FAILED_NOT_APK;
+             return null;
+         }
+-        if (!isPackageFilename(sourceFile.getName())
++        if (false && !isPackageFilename(sourceFile.getName())
+                 && (flags&PARSE_MUST_BE_APK) != 0) {
+             if ((flags&PARSE_IS_SYSTEM) == 0) {
+--- a/android/os/Binder.java
++++ b/android/os/Binder.java
+@@ -61,5 +61,5 @@
+      * then its own pid is returned.
+      */
+-    public static final native int getCallingPid();
++    public static final int getCallingPid() { return Process.myPid(); }   // HydrogenVM
+     
+     /**
+@@ -70,5 +70,5 @@
+      * incoming transaction, then its own uid is returned.
+      */
+-    public static final native int getCallingUid();
++    public static final int getCallingUid() { return Process.myUid(); }   // HydrogenVM
+     
+     /**
+@@ -88,5 +88,5 @@
+      * @see #restoreCallingIdentity(long)
+      */
+-    public static final native long clearCallingIdentity();
++    public static final long clearCallingIdentity() { return 0; }   // HydrogenVM
+ 
+     /**
+@@ -100,5 +100,5 @@
+      * @see #clearCallingIdentity
+      */
+-    public static final native void restoreCallingIdentity(long token);
++    public static final void restoreCallingIdentity(long token) {  }   // HydrogenVM
+ 
+     /**
+@@ -115,5 +115,5 @@
+      * @hide
+      */
+-    public static final native void setThreadStrictModePolicy(int policyMask);
++    public static final void setThreadStrictModePolicy(int policyMask) {  }   // HydrogenVM
+ 
+     /**
+@@ -123,5 +123,5 @@
+      * @hide
+      */
+-    public static final native int getThreadStrictModePolicy();
++    public static final int getThreadStrictModePolicy() { return 0; }   // HydrogenVM
+ 
+     /**
+@@ -133,5 +133,5 @@
+      * it needs to.
+      */
+-    public static final native void flushPendingCommands();
++    public static final void flushPendingCommands() {  }   // HydrogenVM
+     
+     /**
+@@ -139,5 +139,5 @@
+      * not return until the current process is exiting.
+      */
+-    public static final native void joinThreadPool();
++    public static final void joinThreadPool() {  }   // HydrogenVM
+     
+     /**
+@@ -199,4 +199,5 @@
+      */
+     public IInterface queryLocalInterface(String descriptor) {
++        if (mOwner == null && this instanceof IInterface) return (IInterface) this;   // HydrogenVM: both ends are here
+         if (mDescriptor.equals(descriptor)) {
+             return mOwner;
+@@ -323,6 +324,6 @@
+     }
+     
+-    private native final void init();
+-    private native final void destroy();
++    private final void init() {  }   // HydrogenVM
++    private final void destroy() {  }   // HydrogenVM
+ 
+     // Entry point from android_util_Binder.cpp's onTransact
+@@ -355,6 +356,6 @@
+ 
+ final class BinderProxy implements IBinder {
+-    public native boolean pingBinder();
+-    public native boolean isBinderAlive();
++    public boolean pingBinder() { return true; }   // HydrogenVM
++    public boolean isBinderAlive() { return true; }   // HydrogenVM
+     
+     public IInterface queryLocalInterface(String descriptor) {
+@@ -362,10 +363,10 @@
+     }
+     
+-    public native String getInterfaceDescriptor() throws RemoteException;
+-    public native boolean transact(int code, Parcel data, Parcel reply,
+-            int flags) throws RemoteException;
+-    public native void linkToDeath(DeathRecipient recipient, int flags)
+-            throws RemoteException;
+-    public native boolean unlinkToDeath(DeathRecipient recipient, int flags);
++    public String getInterfaceDescriptor() throws RemoteException { return null; }   // HydrogenVM
++    public boolean transact(int code, Parcel data, Parcel reply,
++            int flags) throws RemoteException { throw new UnsupportedOperationException(); }   // HydrogenVM
++    public void linkToDeath(DeathRecipient recipient, int flags)
++            throws RemoteException {  }   // HydrogenVM
++    public boolean unlinkToDeath(DeathRecipient recipient, int flags) { return true; }   // HydrogenVM
+ 
+     public void dump(FileDescriptor fd, String[] args) throws RemoteException {
+@@ -410,5 +411,5 @@
+     }
+     
+-    private native final void destroy();
++    private final void destroy() {  }   // HydrogenVM
+     
+     private static final void sendDeathNotice(DeathRecipient recipient) {
+--- a/android/os/FileUtils.java
++++ b/android/os/FileUtils.java
+@@ -84,14 +84,14 @@
+     }
+ 
+-    private static native boolean getFileStatusNative(String path, FileStatus status);
++    private static boolean getFileStatusNative(String path, FileStatus status) { return false; }   // HydrogenVM
+ 
+     /** Regular expression for safe filenames: no spaces or metacharacters */
+     private static final Pattern SAFE_FILENAME_PATTERN = Pattern.compile("[\\w%+,./=_-]+");
+ 
+-    public static native int setPermissions(String file, int mode, int uid, int gid);
+-
+-    public static native int getPermissions(String file, int[] outPermissions);
+-
+-    public static native int setUMask(int mask);
++    public static int setPermissions(String file, int mode, int uid, int gid) { return 0; }   // HydrogenVM
++
++    public static int getPermissions(String file, int[] outPermissions) { return -1; }   // HydrogenVM
++
++    public static int setUMask(int mask) { return 0; }   // HydrogenVM
+ 
+     /** returns the FAT file system volume ID for the volume mounted 
+@@ -100,5 +100,5 @@
+      * @return volume ID or -1
+      */
+-    public static native int getFatVolumeId(String mountPoint);
++    public static int getFatVolumeId(String mountPoint) { return -1; }   // HydrogenVM
+ 
+     /**
+--- a/android/os/MessageQueue.java
++++ b/android/os/MessageQueue.java
+@@ -32,4 +32,8 @@
+ public class MessageQueue {
+     Message mMessages;
++    private final Object mWake = new Object();
++    private boolean mWoken;
++    /** HydrogenVM: next() answers null instead of waiting (the main thread, which also draws each frame). */
++    public boolean inTurns;
+     private final ArrayList<IdleHandler> mIdleHandlers = new ArrayList<IdleHandler>();
+     private IdleHandler[] mPendingIdleHandlers;
+@@ -43,8 +47,8 @@
+     private int mPtr; // used by native code
+     
+-    private native void nativeInit();
+-    private native void nativeDestroy();
+-    private native void nativePollOnce(int ptr, int timeoutMillis);
+-    private native void nativeWake(int ptr);
++    private void nativeInit() {  }   // HydrogenVM
++    private void nativeDestroy() {  }   // HydrogenVM
++    private void nativePollOnce(int ptr, int timeoutMillis) { if (timeoutMillis == 0) return; synchronized (mWake) { if (!mWoken) try { if (timeoutMillis < 0) mWake.wait(); else mWake.wait(timeoutMillis); } catch (InterruptedException e) {} mWoken = false; } }   // HydrogenVM
++    private void nativeWake(int ptr) { synchronized (mWake) { mWoken = true; mWake.notifyAll(); } }   // HydrogenVM
+ 
+     /**
+@@ -108,5 +112,5 @@
+     }
+ 
+-    final Message next() {
++    public final Message next() {
+         int pendingIdleHandlerCount = -1; // -1 only during first iteration
+         int nextPollTimeoutMillis = 0;
+@@ -145,4 +149,5 @@
+                     // No idle handlers to run.  Loop and wait some more.
+                     mBlocked = true;
++                    if (inTurns) return null;
+                     continue;
+                 }
+--- a/android/os/Parcel.java
++++ b/android/os/Parcel.java
+@@ -277,5 +277,5 @@
+      * Returns the total amount of data contained in the parcel.
+      */
+-    public final native int dataSize();
++    public final int dataSize() { return kept.size(); }   // HydrogenVM
+ 
+     /**
+@@ -283,5 +283,5 @@
+      * parcel.  That is, {@link #dataSize}-{@link #dataPosition}.
+      */
+-    public final native int dataAvail();
++    public final int dataAvail() { return kept.size() - at; }   // HydrogenVM
+ 
+     /**
+@@ -289,5 +289,5 @@
+      * more than {@link #dataSize}.
+      */
+-    public final native int dataPosition();
++    public final int dataPosition() { return at; }   // HydrogenVM
+ 
+     /**
+@@ -297,5 +297,5 @@
+      * data buffer.
+      */
+-    public final native int dataCapacity();
++    public final int dataCapacity() { return kept.size(); }   // HydrogenVM
+ 
+     /**
+@@ -306,5 +306,5 @@
+      * @param size The new number of bytes in the Parcel.
+      */
+-    public final native void setDataSize(int size);
++    public final void setDataSize(int size) { while (kept.size() > size) kept.remove(kept.size() - 1); while (kept.size() < size) kept.add(null); at = Math.min(at, size); }   // HydrogenVM
+ 
+     /**
+@@ -313,5 +313,5 @@
+      * {@link #dataSize}.
+      */
+-    public final native void setDataPosition(int pos);
++    public final void setDataPosition(int pos) { at = pos; }   // HydrogenVM
+ 
+     /**
+@@ -322,11 +322,11 @@
+      * with this method.
+      */
+-    public final native void setDataCapacity(int size);
++    public final void setDataCapacity(int size) {  }   // HydrogenVM
+ 
+     /** @hide */
+-    public final native boolean pushAllowFds(boolean allowFds);
++    public final boolean pushAllowFds(boolean allowFds) { return true; }   // HydrogenVM
+ 
+     /** @hide */
+-    public final native void restoreAllowFds(boolean lastValue);
++    public final void restoreAllowFds(boolean lastValue) {  }   // HydrogenVM
+ 
+     /**
+@@ -341,17 +341,17 @@
+      * in different versions of the platform.
+      */
+-    public final native byte[] marshall();
++    public final byte[] marshall() { throw new UnsupportedOperationException("Parcel.marshall"); }   // HydrogenVM
+ 
+     /**
+      * Set the bytes in data to be the raw bytes of this Parcel.
+      */
+-    public final native void unmarshall(byte[] data, int offest, int length);
+-
+-    public final native void appendFrom(Parcel parcel, int offset, int length);
++    public final void unmarshall(byte[] data, int offest, int length) { throw new UnsupportedOperationException("Parcel.unmarshall"); }   // HydrogenVM
++
++    public final void appendFrom(Parcel parcel, int offset, int length) { for (int i = offset; i < offset + length; ++i) put(parcel.kept.get(i)); }   // HydrogenVM
+ 
+     /**
+      * Report whether the parcel contains any marshalled file descriptors.
+      */
+-    public final native boolean hasFileDescriptors();
++    public final boolean hasFileDescriptors() { return false; }   // HydrogenVM
+ 
+     /**
+@@ -360,6 +360,6 @@
+      * transaction is intended for the target interface.
+      */
+-    public final native void writeInterfaceToken(String interfaceName);
+-    public final native void enforceInterface(String interfaceName);
++    public final void writeInterfaceToken(String interfaceName) { put(interfaceName); }   // HydrogenVM
++    public final void enforceInterface(String interfaceName) { take(); }   // HydrogenVM
+ 
+     /**
+@@ -384,9 +384,9 @@
+             return;
+         }
+-        Arrays.checkOffsetAndCount(b.length, offset, len);
++        if ((offset | len) < 0 || offset > b.length || b.length - offset < len) throw new ArrayIndexOutOfBoundsException(offset);
+         writeNative(b, offset, len);
+     }
+ 
+-    private native void writeNative(byte[] b, int offset, int len);
++    private void writeNative(byte[] b, int offset, int len) { byte[] copy = new byte[len]; System.arraycopy(b, offset, copy, 0, len); put(copy); }   // HydrogenVM
+ 
+     /**
+@@ -394,5 +394,5 @@
+      * growing dataCapacity() if needed.
+      */
+-    public final native void writeInt(int val);
++    public final void writeInt(int val) { put(val); }   // HydrogenVM
+ 
+     /**
+@@ -400,5 +400,5 @@
+      * growing dataCapacity() if needed.
+      */
+-    public final native void writeLong(long val);
++    public final void writeLong(long val) { put(val); }   // HydrogenVM
+ 
+     /**
+@@ -406,5 +406,5 @@
+      * dataPosition(), growing dataCapacity() if needed.
+      */
+-    public final native void writeFloat(float val);
++    public final void writeFloat(float val) { put(val); }   // HydrogenVM
+ 
+     /**
+@@ -412,5 +412,5 @@
+      * current dataPosition(), growing dataCapacity() if needed.
+      */
+-    public final native void writeDouble(double val);
++    public final void writeDouble(double val) { put(val); }   // HydrogenVM
+ 
+     /**
+@@ -418,5 +418,5 @@
+      * growing dataCapacity() if needed.
+      */
+-    public final native void writeString(String val);
++    public final void writeString(String val) { put(val); }   // HydrogenVM
+ 
+     /**
+@@ -433,5 +433,5 @@
+      * growing dataCapacity() if needed.
+      */
+-    public final native void writeStrongBinder(IBinder val);
++    public final void writeStrongBinder(IBinder val) { put(val); }   // HydrogenVM
+ 
+     /**
+@@ -453,5 +453,5 @@
+      * if {@link Parcelable#PARCELABLE_WRITE_RETURN_VALUE} is set.</p>
+      */
+-    public final native void writeFileDescriptor(FileDescriptor val);
++    public final void writeFileDescriptor(FileDescriptor val) { put(val); }   // HydrogenVM
+ 
+     /**
+@@ -1342,10 +1342,10 @@
+      * Read an integer value from the parcel at the current dataPosition().
+      */
+-    public final native int readInt();
++    public final int readInt() { Object o = take(); return o instanceof Integer ? (Integer) o : 0; }   // HydrogenVM
+ 
+     /**
+      * Read a long integer value from the parcel at the current dataPosition().
+      */
+-    public final native long readLong();
++    public final long readLong() { Object o = take(); return o instanceof Long ? (Long) o : 0; }   // HydrogenVM
+ 
+     /**
+@@ -1353,5 +1353,5 @@
+      * dataPosition().
+      */
+-    public final native float readFloat();
++    public final float readFloat() { Object o = take(); return o instanceof Float ? (Float) o : 0; }   // HydrogenVM
+ 
+     /**
+@@ -1359,10 +1359,10 @@
+      * current dataPosition().
+      */
+-    public final native double readDouble();
++    public final double readDouble() { Object o = take(); return o instanceof Double ? (Double) o : 0; }   // HydrogenVM
+ 
+     /**
+      * Read a string value from the parcel at the current dataPosition().
+      */
+-    public final native String readString();
++    public final String readString() { Object o = take(); return o instanceof String ? (String) o : null; }   // HydrogenVM
+ 
+     /**
+@@ -1377,5 +1377,5 @@
+      * Read an object from the parcel at the current dataPosition().
+      */
+-    public final native IBinder readStrongBinder();
++    public final IBinder readStrongBinder() { Object o = take(); return o instanceof IBinder ? (IBinder) o : null; }   // HydrogenVM
+ 
+     /**
+@@ -1387,5 +1387,5 @@
+     }
+ 
+-    private native FileDescriptor internalReadFileDescriptor();
++    private FileDescriptor internalReadFileDescriptor() { return (FileDescriptor) take(); }   // HydrogenVM
+     /*package*/ static native FileDescriptor openFileDescriptor(String file,
+             int mode) throws FileNotFoundException;
+@@ -1472,5 +1472,5 @@
+      * Read and return a byte[] object from the parcel.
+      */
+-    public final native byte[] createByteArray();
++    public final byte[] createByteArray() { Object o = take(); return o instanceof byte[] ? ((byte[]) o).clone() : null; }   // HydrogenVM
+ 
+     /**
+@@ -2084,7 +2084,7 @@
+     }
+ 
+-    private native void freeBuffer();
+-    private native void init(int obj);
+-    private native void destroy();
++    private void freeBuffer() { kept.clear(); at = 0; }   // HydrogenVM
++    private void init(int obj) {  }   // HydrogenVM
++    private void destroy() {  }   // HydrogenVM
+ 
+     /* package */ void readMapInternal(Map outVal, int N,
+@@ -2138,3 +2138,8 @@
+         }
+     }
++    // HydrogenVM: nothing leaves this program, so it keeps the objects; a position counts them.
++    private final ArrayList<Object> kept = new ArrayList<Object>();
++    private int at;
++    private void put(Object o) { if (at < kept.size()) kept.set(at, o); else kept.add(o); at++; }
++    private Object take() { return at < kept.size() ? kept.get(at++) : null; }
+ }
+--- a/android/os/Process.java
++++ b/android/os/Process.java
+@@ -527,5 +527,5 @@
+      * @return  Returns the number of milliseconds this process has return.
+      */
+-    public static final native long getElapsedCpuTime();
++    public static final long getElapsedCpuTime() { return SystemClock.uptimeMillis(); }   // HydrogenVM
+     
+     /**
+@@ -533,5 +533,5 @@
+      * {@link #killProcess} and {@link #sendSignal}.
+      */
+-    public static final native int myPid();
++    public static final int myPid() { return 1000; }   // HydrogenVM
+ 
+     /**
+@@ -539,10 +539,10 @@
+      * {@link #setThreadPriority(int, int)}.
+      */
+-    public static final native int myTid();
++    public static final int myTid() { return (int) Thread.currentThread().getId(); }   // HydrogenVM
+ 
+     /**
+      * Returns the identifier of this process's user.
+      */
+-    public static final native int myUid();
++    public static final int myUid() { return FIRST_APPLICATION_UID; }   // HydrogenVM
+ 
+     /**
+@@ -551,5 +551,5 @@
+      * directly to a uid.
+      */
+-    public static final native int getUidForName(String name);
++    public static final int getUidForName(String name) { return -1; }   // HydrogenVM
+     
+     /**
+@@ -558,5 +558,5 @@
+      * directly to a gid.
+      */
+-    public static final native int getGidForName(String name);
++    public static final int getGidForName(String name) { return -1; }   // HydrogenVM
+ 
+     /**
+@@ -601,6 +601,6 @@
+      * priority.
+      */
+-    public static final native void setThreadPriority(int tid, int priority)
+-            throws IllegalArgumentException, SecurityException;
++    public static final void setThreadPriority(int tid, int priority)
++            throws IllegalArgumentException, SecurityException {  }   // HydrogenVM
+ 
+     /**
+@@ -611,5 +611,5 @@
+      * @hide
+      */
+-    public static final native void setCanSelfBackground(boolean backgroundOk);
++    public static final void setCanSelfBackground(boolean backgroundOk) {  }   // HydrogenVM
+ 
+     /**
+@@ -625,6 +625,6 @@
+      * priority.
+      */
+-    public static final native void setThreadGroup(int tid, int group)
+-            throws IllegalArgumentException, SecurityException;
++    public static final void setThreadGroup(int tid, int group)
++            throws IllegalArgumentException, SecurityException {  }   // HydrogenVM
+     /**
+      * Sets the scheduling group for a process and all child threads
+@@ -639,6 +639,6 @@
+      * priority.
+      */
+-    public static final native void setProcessGroup(int pid, int group)
+-            throws IllegalArgumentException, SecurityException;
++    public static final void setProcessGroup(int pid, int group)
++            throws IllegalArgumentException, SecurityException {  }   // HydrogenVM
+     
+     /**
+@@ -657,6 +657,6 @@
+      * @see #setThreadPriority(int, int)
+      */
+-    public static final native void setThreadPriority(int priority)
+-            throws IllegalArgumentException, SecurityException;
++    public static final void setThreadPriority(int priority)
++            throws IllegalArgumentException, SecurityException {  }   // HydrogenVM
+     
+     /**
+@@ -672,6 +672,6 @@
+      * <var>tid</var> does not exist.
+      */
+-    public static final native int getThreadPriority(int tid)
+-            throws IllegalArgumentException;
++    public static final int getThreadPriority(int tid)
++            throws IllegalArgumentException { return 0; }   // HydrogenVM
+     
+     /**
+@@ -699,5 +699,5 @@
+      * {@hide}
+      */
+-    public static final native boolean setOomAdj(int pid, int amt);
++    public static final boolean setOomAdj(int pid, int amt) { return false; }   // HydrogenVM
+ 
+     /**
+@@ -709,5 +709,5 @@
+      * {@hide}
+      */
+-    public static final native void setArgV0(String text);
++    public static final void setArgV0(String text) {  }   // HydrogenVM
+ 
+     /**
+@@ -727,8 +727,8 @@
+ 
+     /** @hide */
+-    public static final native int setUid(int uid);
+-
+-    /** @hide */
+-    public static final native int setGid(int uid);
++    public static final int setUid(int uid) { return -1; }   // HydrogenVM
++
++    /** @hide */
++    public static final int setGid(int uid) { return -1; }   // HydrogenVM
+ 
+     /**
+@@ -738,5 +738,5 @@
+      * @param signal The signal to send.
+      */
+-    public static final native void sendSignal(int pid, int signal);
++    public static final void sendSignal(int pid, int signal) {  }   // HydrogenVM
+     
+     /**
+@@ -756,8 +756,8 @@
+      * beat you up.
+      */
+-    public static final native void sendSignalQuiet(int pid, int signal);
+-    
+-    /** @hide */
+-    public static final native long getFreeMemory();
++    public static final void sendSignalQuiet(int pid, int signal) {  }   // HydrogenVM
++    
++    /** @hide */
++    public static final long getFreeMemory() { return Runtime.getRuntime().freeMemory(); }   // HydrogenVM
+     
+     /** @hide */
+@@ -803,5 +803,5 @@
+      * @hide
+      */
+-    public static final native long getPss(int pid);
++    public static final long getPss(int pid) { return 0; }   // HydrogenVM
+ 
+     /**
+--- a/android/os/SystemProperties.java
++++ b/android/os/SystemProperties.java
+@@ -29,10 +29,10 @@
+     public static final int PROP_VALUE_MAX = 91;
+ 
+-    private static native String native_get(String key);
+-    private static native String native_get(String key, String def);
+-    private static native int native_get_int(String key, int def);
+-    private static native long native_get_long(String key, long def);
+-    private static native boolean native_get_boolean(String key, boolean def);
+-    private static native void native_set(String key, String def);
++    private static String native_get(String key) { final String v = KNOWN.get(key); return v == null ? "" : v; }   // HydrogenVM
++    private static String native_get(String key, String def) { final String v = KNOWN.get(key); return v == null ? def : v; }   // HydrogenVM
++    private static int native_get_int(String key, int def) { final String v = KNOWN.get(key); return v == null ? def : (int) Long.parseLong(v); }   // HydrogenVM
++    private static long native_get_long(String key, long def) { final String v = KNOWN.get(key); return v == null ? def : (int) Long.parseLong(v); }   // HydrogenVM
++    private static boolean native_get_boolean(String key, boolean def) { return def; }   // HydrogenVM
++    private static void native_set(String key, String def) { KNOWN.put(key, def); }   // HydrogenVM
+ 
+     /**
+@@ -125,3 +125,11 @@
+         native_set(key, val);
+     }
++    // HydrogenVM: what Build and the like ask for.
++    private static final java.util.Hashtable<String, String> KNOWN = new java.util.Hashtable<String, String>();
++    static {
++        final String[] all = { "ro.build.version.sdk", "15", "ro.build.version.release", "4.0.4", "ro.build.version.codename", "REL", "ro.build.version.incremental", "1",
++            "ro.product.model", "HydrogenVM", "ro.product.brand", "HydrogenVM", "ro.product.manufacturer", "HydrogenVM", "ro.product.device", "hydrogenvm", "ro.product.name", "hydrogenvm",
++            "ro.product.cpu.abi", "armeabi-v7a", "ro.product.cpu.abi2", "armeabi", "ro.build.type", "user", "ro.build.tags", "release-keys", "ro.build.id", "IMM76D", "ro.debuggable", "0" };
++        for (int i = 0; i < all.length; i += 2) KNOWN.put(all[i], all[i + 1]);
++    }
+ }
+--- a/android/util/EventLog.java
++++ b/android/util/EventLog.java
+@@ -158,5 +158,5 @@
+      * @return The number of bytes written
+      */
+-    public static native int writeEvent(int tag, int value);
++    public static int writeEvent(int tag, int value) { return 0; }   // HydrogenVM
+ 
+     /**
+@@ -166,5 +166,5 @@
+      * @return The number of bytes written
+      */
+-    public static native int writeEvent(int tag, long value);
++    public static int writeEvent(int tag, long value) { return 0; }   // HydrogenVM
+ 
+     /**
+@@ -174,5 +174,5 @@
+      * @return The number of bytes written
+      */
+-    public static native int writeEvent(int tag, String str);
++    public static int writeEvent(int tag, String str) { return 0; }   // HydrogenVM
+ 
+     /**
+@@ -182,5 +182,5 @@
+      * @return The number of bytes written
+      */
+-    public static native int writeEvent(int tag, Object... list);
++    public static int writeEvent(int tag, Object... list) { return 0; }   // HydrogenVM
+ 
+     /**
+@@ -190,6 +190,6 @@
+      * @throws IOException if something goes wrong reading events
+      */
+-    public static native void readEvents(int[] tags, Collection<Event> output)
+-            throws IOException;
++    public static void readEvents(int[] tags, Collection<Event> output)
++            throws IOException {  }   // HydrogenVM
+ 
+     /**
+--- a/android/util/Log.java
++++ b/android/util/Log.java
+@@ -210,5 +210,5 @@
+      * @throws IllegalArgumentException is thrown if the tag.length() > 23.
+      */
+-    public static native boolean isLoggable(String tag, int level);
++    public static boolean isLoggable(String tag, int level) { return level >= INFO; }   // HydrogenVM
+ 
+     /*
+--- a/android/view/Display.java
++++ b/android/view/Display.java
+@@ -70,5 +70,5 @@
+      * currently undefined; do not use.
+      */
+-    native static int getDisplayCount();
++    static int getDisplayCount() { return 1; }   // HydrogenVM
+     
+     /**
+@@ -230,5 +230,5 @@
+         return w;
+     }
+-    private native int getRawWidthNative();
++    private int getRawWidthNative() { return com.hydrogenvm.android.Phone.width; }   // HydrogenVM
+ 
+     /**
+@@ -245,5 +245,5 @@
+         return h;
+     }
+-    private native int getRawHeightNative();
++    private int getRawHeightNative() { return com.hydrogenvm.android.Phone.height; }   // HydrogenVM
+     
+     /**
+@@ -272,5 +272,5 @@
+      * @return orientation of this display.
+      */
+-    @Deprecated native public int getOrientation();
++    @Deprecated public int getOrientation() { return com.hydrogenvm.android.Phone.rotation(); }   // HydrogenVM
+ 
+     /**
+@@ -379,7 +379,7 @@
+      * field offsets.
+      */
+-    native private static void nativeClassInit();
+-    
+-    private native void init(int display);
++    private static void nativeClassInit() {  }   // HydrogenVM
++    
++    private void init(int display) { mPixelFormat = android.graphics.PixelFormat.RGBA_8888; mRefreshRate = 60; mDensity = com.hydrogenvm.android.Phone.density; mDpiX = mDpiY = com.hydrogenvm.android.Phone.density * 160; }   // HydrogenVM
+ 
+     private final CompatibilityInfoHolder mCompatibilityInfo;
+--- a/android/view/GLES20Canvas.java
++++ b/android/view/GLES20Canvas.java
+@@ -69,5 +69,5 @@
+     ///////////////////////////////////////////////////////////////////////////
+ 
+-    private static native boolean nIsAvailable();
++    private static boolean nIsAvailable() { return false; }   // HydrogenVM
+     private static boolean sIsAvailable = nIsAvailable();
+ 
+--- a/android/view/HardwareRenderer.java
++++ b/android/view/HardwareRenderer.java
+@@ -236,5 +236,5 @@
+     }
+ 
+-    private static native void nSetupShadersDiskCache(String cacheFile);
++    private static void nSetupShadersDiskCache(String cacheFile) {  }   // HydrogenVM
+ 
+     /**
+--- a/android/view/InputChannel.java
++++ b/android/view/InputChannel.java
+@@ -49,12 +49,12 @@
+     private int mPtr; // used by native code
+     
+-    private static native InputChannel[] nativeOpenInputChannelPair(String name);
++    private static InputChannel[] nativeOpenInputChannelPair(String name) { return new InputChannel[] { new InputChannel(), new InputChannel() }; }   // HydrogenVM
+     
+-    private native void nativeDispose(boolean finalized);
+-    private native void nativeTransferTo(InputChannel other);
+-    private native void nativeReadFromParcel(Parcel parcel);
+-    private native void nativeWriteToParcel(Parcel parcel);
++    private void nativeDispose(boolean finalized) {  }   // HydrogenVM
++    private void nativeTransferTo(InputChannel other) { other.handler = handler; }   // HydrogenVM
++    private void nativeReadFromParcel(Parcel parcel) {  }   // HydrogenVM
++    private void nativeWriteToParcel(Parcel parcel) {  }   // HydrogenVM
+     
+-    private native String nativeGetName();
++    private String nativeGetName() { return "window"; }   // HydrogenVM
+ 
+     /**
+@@ -152,3 +152,5 @@
+         return getName();
+     }
++    /** HydrogenVM: who gets what the player does; the window manager hands it over on the main thread. */
++    public InputHandler handler;
+ }
+--- a/android/view/InputQueue.java
++++ b/android/view/InputQueue.java
+@@ -51,8 +51,8 @@
+     private static final Object sLock = new Object();
+     
+-    private static native void nativeRegisterInputChannel(InputChannel inputChannel,
+-            InputHandler inputHandler, MessageQueue messageQueue);
+-    private static native void nativeUnregisterInputChannel(InputChannel inputChannel);
+-    private static native void nativeFinished(long finishedToken, boolean handled);
++    private static void nativeRegisterInputChannel(InputChannel inputChannel,
++            InputHandler inputHandler, MessageQueue messageQueue) { inputChannel.handler = inputHandler; }   // HydrogenVM
++    private static void nativeUnregisterInputChannel(InputChannel inputChannel) { inputChannel.handler = null; }   // HydrogenVM
++    private static void nativeFinished(long finishedToken, boolean handled) {  }   // HydrogenVM
+     
+     /** @hide */
+--- a/android/view/KeyEvent.java
++++ b/android/view/KeyEvent.java
+@@ -2853,5 +2853,5 @@
+     }
+ 
+-    private native boolean native_isSystemKey(int keyCode);
+-    private native boolean native_hasDefaultAction(int keyCode);
++    private boolean native_isSystemKey(int keyCode) { return keyCode == KEYCODE_BACK || keyCode == KEYCODE_HOME || keyCode == KEYCODE_MENU || keyCode == KEYCODE_SEARCH || keyCode == KEYCODE_CALL || keyCode == KEYCODE_ENDCALL || keyCode == KEYCODE_POWER || keyCode == KEYCODE_CAMERA || keyCode == KEYCODE_FOCUS || keyCode >= KEYCODE_VOLUME_UP && keyCode <= KEYCODE_VOLUME_DOWN || keyCode >= KEYCODE_MEDIA_PLAY_PAUSE && keyCode <= KEYCODE_MEDIA_FAST_FORWARD || keyCode == KEYCODE_HEADSETHOOK || keyCode == KEYCODE_MUTE; }   // HydrogenVM
++    private boolean native_hasDefaultAction(int keyCode) { return native_isSystemKey(keyCode); }   // HydrogenVM
+ }
+--- a/android/view/Surface.java
++++ b/android/view/Surface.java
+@@ -59,5 +59,5 @@
+      * returns false.
+      */
+-    public native   boolean isValid();
++    public   boolean isValid() { return picture != null; }   // HydrogenVM
+ 
+     /** Release the local reference to the server-side surface.  
+@@ -65,5 +65,5 @@
+      * make the surface invalid.
+      */
+-    public native void release();
++    public void release() { picture = null; }   // HydrogenVM
+ 
+     /** draw into a surface */
+@@ -78,5 +78,5 @@
+ 
+     /** unlock the surface and asks a page flip */
+-    public native   void unlockCanvasAndPost(Canvas canvas);
++    public   void unlockCanvasAndPost(Canvas canvas) { com.hydrogenvm.android.Windows.drawn(this); }   // HydrogenVM
+ 
+     /** 
+@@ -84,5 +84,5 @@
+      * post() or postAll() is called
+      */
+-    public native   void unlockCanvas(Canvas canvas);
++    public   void unlockCanvas(Canvas canvas) {  }   // HydrogenVM
+ 
+     @Override
+@@ -95,6 +95,6 @@
+     }
+ 
+-    public native   void readFromParcel(Parcel source);
+-    public native   void writeToParcel(Parcel dest, int flags);
++    public   void readFromParcel(Parcel source) { }   // HydrogenVM
++    public   void writeToParcel(Parcel dest, int flags) { }   // HydrogenVM
+ 
+     /**
+@@ -238,5 +238,5 @@
+      * field offsets.
+      */
+-    native private static void nativeClassInit();
++    private static void nativeClassInit() { }   // HydrogenVM
+     static { nativeClassInit(); }
+ 
+@@ -289,5 +289,5 @@
+      * @hide
+      */
+-    public native void copyFrom(Surface o);
++    public void copyFrom(Surface o) { transferFrom(o); }   // HydrogenVM
+ 
+     /**
+@@ -299,5 +299,5 @@
+      * @hide.
+      */
+-    public native void transferFrom(Surface o);
++    public void transferFrom(Surface o) { if (o.picture != picture) { picture = o.picture; mSurfaceGenerationId++; } }   // HydrogenVM
+ 
+     /** @hide */
+@@ -380,7 +380,7 @@
+     /** Free all server-side state associated with this surface and
+      * release this object's reference. @hide */
+-    public native void destroy();
+-    
+-    private native Canvas lockCanvasNative(Rect dirty);   
++    public void destroy() { picture = null; }   // HydrogenVM
++    
++    private Canvas lockCanvasNative(Rect dirty) { if (picture == null) return null; mCanvas.setBitmap(picture); mCanvas.restoreToCount(1); mCanvas.save(); if (dirty == null || dirty.isEmpty()) { if (dirty != null) dirty.set(0, 0, picture.getWidth(), picture.getHeight()); } else mCanvas.clipRect(dirty); return mCanvas; }   // HydrogenVM   
+     
+     /*
+@@ -395,5 +395,5 @@
+      * @hide
+      */
+-    public static native   void freezeDisplay(int display);
++    public static   void freezeDisplay(int display) { }   // HydrogenVM
+ 
+     /**
+@@ -402,5 +402,5 @@
+      * @hide
+      */
+-    public static native   void unfreezeDisplay(int display);
++    public static   void unfreezeDisplay(int display) { }   // HydrogenVM
+ 
+     /**
+@@ -411,5 +411,5 @@
+      * @hide
+      */
+-    public static native   void setOrientation(int display, int orientation, int flags);
++    public static   void setOrientation(int display, int orientation, int flags) { }   // HydrogenVM
+ 
+     /**
+@@ -429,5 +429,5 @@
+      * @hide
+      */
+-    public static native Bitmap screenshot(int width, int height);
++    public static Bitmap screenshot(int width, int height) { return null; }   // HydrogenVM
+     
+     /**
+@@ -446,5 +446,5 @@
+      * @hide
+      */
+-    public static native Bitmap screenshot(int width, int height, int minLayer, int maxLayer);
++    public static Bitmap screenshot(int width, int height, int minLayer, int maxLayer) { return null; }   // HydrogenVM
+ 
+     
+@@ -455,33 +455,33 @@
+     
+     /** start a transaction @hide */
+-    public static native   void openTransaction();
++    public static   void openTransaction() { }   // HydrogenVM
+     /** end a transaction @hide */
+-    public static native   void closeTransaction();
+-    /** @hide */
+-    public native   void setLayer(int zorder);
++    public static   void closeTransaction() { }   // HydrogenVM
++    /** @hide */
++    public   void setLayer(int zorder) { }   // HydrogenVM
+     /** @hide */
+     public void setPosition(int x, int y) { setPosition((float)x, (float)y); }
+     /** @hide */
+-    public native   void setPosition(float x, float y);
+-    /** @hide */
+-    public native   void setSize(int w, int h);
+-    /** @hide */
+-    public native   void hide();
+-    /** @hide */
+-    public native   void show();
+-    /** @hide */
+-    public native   void setTransparentRegionHint(Region region);
+-    /** @hide */
+-    public native   void setAlpha(float alpha);
+-    /** @hide */
+-    public native   void setMatrix(float dsdx, float dtdx, float dsdy, float dtdy);
+-    /** @hide */
+-    public native   void freeze();
+-    /** @hide */
+-    public native   void unfreeze();
+-    /** @hide */
+-    public native   void setFreezeTint(int tint);
+-    /** @hide */
+-    public native   void setFlags(int flags, int mask);
++    public   void setPosition(float x, float y) { }   // HydrogenVM
++    /** @hide */
++    public   void setSize(int w, int h) { }   // HydrogenVM
++    /** @hide */
++    public   void hide() { }   // HydrogenVM
++    /** @hide */
++    public   void show() { }   // HydrogenVM
++    /** @hide */
++    public   void setTransparentRegionHint(Region region) { }   // HydrogenVM
++    /** @hide */
++    public   void setAlpha(float alpha) { }   // HydrogenVM
++    /** @hide */
++    public   void setMatrix(float dsdx, float dtdx, float dsdy, float dtdy) { }   // HydrogenVM
++    /** @hide */
++    public   void freeze() { }   // HydrogenVM
++    /** @hide */
++    public   void unfreeze() { }   // HydrogenVM
++    /** @hide */
++    public   void setFreezeTint(int tint) { }   // HydrogenVM
++    /** @hide */
++    public   void setFlags(int flags, int mask) { }   // HydrogenVM
+ 
+ 
+@@ -522,12 +522,14 @@
+     }
+     
+-    private native void init(SurfaceSession s,
++    private void init(SurfaceSession s,
+             int pid, String name, int display, int w, int h, int format, int flags)
+-            throws OutOfResourcesException;
+-
+-    private native void init(Parcel source);
+-
+-    private native void initFromSurfaceTexture(SurfaceTexture surfaceTexture);
+-
+-    private native int getIdentity();
++            throws OutOfResourcesException { }   // HydrogenVM
++
++    private void init(Parcel source) { }   // HydrogenVM
++
++    private void initFromSurfaceTexture(SurfaceTexture surfaceTexture) { }   // HydrogenVM
++
++    private int getIdentity() { return mSurfaceGenerationId; }   // HydrogenVM
++    /** HydrogenVM: what is drawn on. */
++    public Bitmap picture;
+ }
+--- a/com/android/internal/policy/impl/Policy.java
++++ b/com/android/internal/policy/impl/Policy.java
+@@ -27,5 +27,5 @@
+ import com.android.internal.policy.impl.PhoneLayoutInflater;
+ import com.android.internal.policy.impl.PhoneWindow;
+-import com.android.internal.policy.impl.PhoneWindowManager;
++
+ 
+ /**
+@@ -69,5 +69,5 @@
+ 
+     public WindowManagerPolicy makeNewWindowManager() {
+-        return new PhoneWindowManager();
++        throw new UnsupportedOperationException();   // HydrogenVM: see Windows
+     }
+ 
+--- a/dalvik/system/VMRuntime.java
++++ b/dalvik/system/VMRuntime.java
+@@ -114,5 +114,5 @@
+      * allocated version numbers start at 1).
+      */
+-    public native void setTargetSdkVersion(int targetSdkVersion);
++    public void setTargetSdkVersion(int targetSdkVersion) {  }   // HydrogenVM
+ 
+     /**
+@@ -156,5 +156,5 @@
+      *                  This value may be adjusted internally.
+      */
+-    private native void nativeSetTargetHeapUtilization(float newTarget);
++    private void nativeSetTargetHeapUtilization(float newTarget) {  }   // HydrogenVM
+ 
+     /**
+@@ -187,5 +187,5 @@
+      * implementation, calling this method should have no effect.
+      */
+-    public native void startJitCompilation();
++    public void startJitCompilation() {  }   // HydrogenVM
+ 
+     /**
+@@ -193,5 +193,5 @@
+      * implementation, calling this method should have no effect.
+      */
+-    public native void disableJitCompilation();
++    public void disableJitCompilation() {  }   // HydrogenVM
+ 
+     /**
+@@ -212,9 +212,9 @@
+      * up to the maximum heap size.
+      */
+-    public native void clearGrowthLimit();
++    public void clearGrowthLimit() {  }   // HydrogenVM
+ 
+     /**
+      * Returns true if either a Java debugger or native debugger is active.
+      */
+-    public native boolean isDebuggerActive();
++    public boolean isDebuggerActive() { return false; }   // HydrogenVM
+ }
+--- a/dalvik/system/BlockGuard.java
++++ b/dalvik/system/BlockGuard.java
+@@ -23,5 +23,5 @@
+ import java.math.BigInteger;
+ import java.net.SocketException;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ 
+ /**
+--- a/dalvik/system/CloseGuard.java
++++ b/dalvik/system/CloseGuard.java
+@@ -225,5 +225,5 @@
+     private static final class DefaultReporter implements Reporter {
+         public void report (String message, Throwable allocationSite) {
+-            System.logW(message, allocationSite);
++            System.err.println(message);
+         }
+     }
+--- a/dalvik/system/DexPathList.java
++++ b/dalvik/system/DexPathList.java
+@@ -210,5 +210,5 @@
+                     dex = loadDexFile(file, optimizedDirectory);
+                 } catch (IOException ex) {
+-                    System.logE("Unable to load dex file: " + file, ex);
++                    hvmx.X.log("Unable to load dex file: " + file, ex);
+                 }
+             } else if (name.endsWith(APK_SUFFIX) || name.endsWith(JAR_SUFFIX)
+@@ -223,5 +223,5 @@
+                      * file).
+                      */
+-                    System.logE("Unable to open zip file: " + file, ex);
++                    hvmx.X.log("Unable to open zip file: " + file, ex);
+                 }
+ 
+@@ -238,5 +238,5 @@
+                 }
+             } else {
+-                System.logW("Unknown file type for: " + file);
++                hvmx.X.log("Unknown file type for: " + file);
+             }
+ 
+--- a/dalvik/system/SocketTagger.java
++++ b/dalvik/system/SocketTagger.java
+@@ -52,5 +52,5 @@
+     public final void tag(Socket socket) throws SocketException {
+         if (!socket.isClosed()) {
+-            tag(socket.getFileDescriptor$());
++            tag(hvmx.X.fd(socket));
+         }
+     }
+@@ -58,5 +58,5 @@
+     public final void untag(Socket socket) throws SocketException {
+         if (!socket.isClosed()) {
+-            untag(socket.getFileDescriptor$());
++            untag(hvmx.X.fd(socket));
+         }
+     }
+--- a/dalvik/system/Zygote.java
++++ b/dalvik/system/Zygote.java
+@@ -51,5 +51,5 @@
+ 
+     private static void preFork() {
+-        Daemons.stop();
++        
+         waitUntilAllThreadsStopped();
+     }
+@@ -72,5 +72,5 @@
+ 
+     private static void postFork() {
+-        Daemons.start();
++        
+     }
+ 
+--- a/libcore/icu/TimeZones.java
++++ b/libcore/icu/TimeZones.java
+@@ -75,5 +75,5 @@
+             long duration = end - start;
+             long nativeDuration = nativeEnd - nativeStart;
+-            System.logI("Loaded time zone names for " + locale + " in " + duration + "ms" +
++            hvmx.X.log("Loaded time zone names for " + locale + " in " + duration + "ms" +
+                     " (" + nativeDuration + "ms in ICU)");
+             return result;
+--- a/libcore/io/ErrnoException.java
++++ b/libcore/io/ErrnoException.java
+@@ -61,5 +61,5 @@
+ 
+     public SocketException rethrowAsSocketException() throws SocketException {
+-        throw new SocketException(getMessage(), this);
++        throw new SocketException(getMessage());
+     }
+ }
+--- a/libcore/io/IoUtils.java
++++ b/libcore/io/IoUtils.java
+@@ -17,4 +17,5 @@
+ package libcore.io;
+ 
++import hvmx.UnsafeByteSequence;
+ import java.io.File;
+ import java.io.FileDescriptor;
+@@ -22,5 +23,5 @@
+ import java.io.RandomAccessFile;
+ import java.net.Socket;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ import static libcore.io.OsConstants.*;
+ 
+--- a/libcore/io/MemoryMappedFile.java
++++ b/libcore/io/MemoryMappedFile.java
+@@ -21,5 +21,5 @@
+ import java.io.RandomAccessFile;
+ import java.nio.ByteOrder;
+-import java.nio.NioUtils;
++import hvmx.NioUtils;
+ import java.nio.channels.FileChannel;
+ import libcore.io.ErrnoException;
+--- a/libcore/io/Posix.java
++++ b/libcore/io/Posix.java
+@@ -22,5 +22,5 @@
+ import java.net.SocketAddress;
+ import java.nio.ByteBuffer;
+-import java.nio.NioUtils;
++import hvmx.NioUtils;
+ import libcore.util.MutableInt;
+ import libcore.util.MutableLong;
+--- a/libcore/util/BasicLruCache.java
++++ b/libcore/util/BasicLruCache.java
+@@ -80,5 +80,5 @@
+     private void trimToSize(int maxSize) {
+         while (map.size() > maxSize) {
+-            Map.Entry<K, V> toEvict = map.eldest();
++            Map.Entry<K, V> toEvict = (map.isEmpty() ? null : map.entrySet().iterator().next());
+ 
+             K key = toEvict.getKey();
+--- a/libcore/util/ZoneInfoDB.java
++++ b/libcore/util/ZoneInfoDB.java
+@@ -22,5 +22,5 @@
+ import java.nio.ByteOrder;
+ import java.nio.channels.FileChannel.MapMode;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+--- a/android/content/pm/ManifestDigest.java
++++ b/android/content/pm/ManifestDigest.java
+@@ -88,5 +88,5 @@
+         for (int i = 0; i < N; i++) {
+             final byte b = mDigest[i];
+-            IntegralToString.appendByteAsHex(sb, b, false);
++            sb.append(String.format("%02x", b));
+             sb.append(',');
+         }
+--- a/android/net/NetworkUtils.java
++++ b/android/net/NetworkUtils.java
+@@ -168,5 +168,5 @@
+     public static InetAddress numericToInetAddress(String addrString)
+             throws IllegalArgumentException {
+-        return InetAddress.parseNumericAddress(addrString);
++        return hvmx.X.parse(addrString);
+     }
+ 
+--- a/android/net/RouteInfo.java
++++ b/android/net/RouteInfo.java
+@@ -50,7 +50,7 @@
+             if (gateway != null) {
+                 if (gateway instanceof Inet4Address) {
+-                    destination = new LinkAddress(Inet4Address.ANY, 0);
++                    destination = new LinkAddress(((InetAddress) null), 0);
+                 } else {
+-                    destination = new LinkAddress(Inet6Address.ANY, 0);
++                    destination = new LinkAddress(((InetAddress) null), 0);
+                 }
+             } else {
+@@ -61,7 +61,7 @@
+         if (gateway == null) {
+             if (destination.getAddress() instanceof Inet4Address) {
+-                gateway = Inet4Address.ANY;
++                gateway = ((InetAddress) null);
+             } else {
+-                gateway = Inet6Address.ANY;
++                gateway = ((InetAddress) null);
+             }
+         }
+@@ -92,5 +92,5 @@
+ 
+     private boolean isHost() {
+-        return (mGateway.equals(Inet4Address.ANY) || mGateway.equals(Inet6Address.ANY));
++        return (mGateway.equals(((InetAddress) null)) || mGateway.equals(((InetAddress) null)));
+     }
+ 
+--- a/android/nfc/NdefRecord.java
++++ b/android/nfc/NdefRecord.java
+@@ -23,5 +23,5 @@
+ import java.lang.UnsupportedOperationException;
+ import java.nio.charset.Charset;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ import java.util.Arrays;
+ 
+--- a/android/os/ParcelFileDescriptor.java
++++ b/android/os/ParcelFileDescriptor.java
+@@ -188,5 +188,5 @@
+      */
+     public static ParcelFileDescriptor fromSocket(Socket socket) {
+-        FileDescriptor fd = socket.getFileDescriptor$();
++        FileDescriptor fd = hvmx.X.fd(socket);
+         return fd != null ? new ParcelFileDescriptor(fd) : null;
+     }
+@@ -202,5 +202,5 @@
+      */
+     public static ParcelFileDescriptor fromDatagramSocket(DatagramSocket datagramSocket) {
+-        FileDescriptor fd = datagramSocket.getFileDescriptor$();
++        FileDescriptor fd = hvmx.X.fd(datagramSocket);
+         return fd != null ? new ParcelFileDescriptor(fd) : null;
+     }
+--- a/android/provider/Browser.java
++++ b/android/provider/Browser.java
+@@ -569,5 +569,5 @@
+     public static final void requestAllIcons(ContentResolver cr, String where,
+             WebIconDatabase.IconListener listener) {
+-        WebIconDatabase.getInstance().bulkRequestIconForPageUrl(cr, where, listener);
++        
+     }
+ 
+--- a/android/util/LruCache.java
++++ b/android/util/LruCache.java
+@@ -183,5 +183,5 @@
+                 }
+ 
+-                Map.Entry<K, V> toEvict = map.eldest();
++                Map.Entry<K, V> toEvict = (map.isEmpty() ? null : map.entrySet().iterator().next());
+                 if (toEvict == null) {
+                     break;
+--- a/android/util/Xml.java
++++ b/android/util/Xml.java
+@@ -53,5 +53,5 @@
+             throws SAXException {
+         try {
+-            XMLReader reader = new ExpatReader();
++            XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
+             reader.setContentHandler(contentHandler);
+             reader.parse(new InputSource(new StringReader(xml)));
+@@ -67,5 +67,5 @@
+     public static void parse(Reader in, ContentHandler contentHandler)
+             throws IOException, SAXException {
+-        XMLReader reader = new ExpatReader();
++        XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
+         reader.setContentHandler(contentHandler);
+         reader.parse(new InputSource(in));
+@@ -78,5 +78,5 @@
+     public static void parse(InputStream in, Encoding encoding,
+             ContentHandler contentHandler) throws IOException, SAXException {
+-        XMLReader reader = new ExpatReader();
++        XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
+         reader.setContentHandler(contentHandler);
+         InputSource source = new InputSource(in);
+@@ -90,5 +90,5 @@
+     public static XmlPullParser newPullParser() {
+         try {
+-            KXmlParser parser = new KXmlParser();
++            KXmlParser parser = null;
+             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, true);
+             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true);
+--- a/com/android/internal/os/WrapperInit.java
++++ b/com/android/internal/os/WrapperInit.java
+@@ -106,5 +106,5 @@
+         }
+         command.append(" com.android.internal.os.WrapperInit ");
+-        command.append(pipeFd != null ? pipeFd.getInt$() : 0);
++        command.append(pipeFd != null ? hvmx.X.getInt(pipeFd) : 0);
+         command.append(' ');
+         command.append(targetSdkVersion);
+--- a/com/android/internal/util/ProcFileReader.java
++++ b/com/android/internal/util/ProcFileReader.java
+@@ -20,5 +20,5 @@
+ import java.io.IOException;
+ import java.io.InputStream;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ 
+ /**
+--- a/com/android/server/NetworkManagementSocketTagger.java
++++ b/com/android/server/NetworkManagementSocketTagger.java
+@@ -30,5 +30,5 @@
+ import java.math.BigInteger;
+ import java.net.SocketException;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ 
+ /**
+@@ -73,5 +73,5 @@
+         final SocketTags options = threadSocketTags.get();
+         if (LOGD) {
+-            Log.d(TAG, "tagSocket(" + fd.getInt$() + ") with statsTag=0x"
++            Log.d(TAG, "tagSocket(" + hvmx.X.getInt(fd) + ") with statsTag=0x"
+                     + Integer.toHexString(options.statsTag) + ", statsUid=" + options.statsUid);
+         }
+@@ -86,5 +86,5 @@
+         errno = native_tagSocketFd(fd, tag, uid);
+         if (errno < 0) {
+-            Log.i(TAG, "tagSocketFd(" + fd.getInt$() + ", "
++            Log.i(TAG, "tagSocketFd(" + hvmx.X.getInt(fd) + ", "
+                   + tag + ", " +
+                   + uid + ") failed with errno" + errno);
+@@ -95,5 +95,5 @@
+     public void untag(FileDescriptor fd) throws SocketException {
+         if (LOGD) {
+-            Log.i(TAG, "untagSocket(" + fd.getInt$() + ")");
++            Log.i(TAG, "untagSocket(" + hvmx.X.getInt(fd) + ")");
+         }
+         unTagSocketFd(fd);
+@@ -107,5 +107,5 @@
+         errno = native_untagSocketFd(fd);
+         if (errno < 0) {
+-            Log.w(TAG, "untagSocket(" + fd.getInt$() + ") failed with errno " + errno);
++            Log.w(TAG, "untagSocket(" + hvmx.X.getInt(fd) + ") failed with errno " + errno);
+         }
+     }
+--- a/com/android/internal/telephony/sip/SipPhone.java
++++ b/com/android/internal/telephony/sip/SipPhone.java
+@@ -732,5 +732,5 @@
+         AudioGroup getAudioGroup() {
+             if (mSipAudioCall == null) return null;
+-            return mSipAudioCall.getAudioGroup();
++            return null;
+         }
+ 
+@@ -752,5 +752,5 @@
+ 
+         void unhold(AudioGroup audioGroup) throws CallStateException {
+-            mSipAudioCall.setAudioGroup(audioGroup);
++            
+             setState(Call.State.ACTIVE);
+             try {
+@@ -850,5 +850,5 @@
+                 AudioGroup audioGroup = call.getAudioGroup(); // may be null
+                 call.add(this);
+-                mSipAudioCall.setAudioGroup(audioGroup);
++                
+ 
+                 // put the original call to bg; and the separated call becomes

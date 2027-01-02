@@ -1,0 +1,1 @@
+package org.apache.harmony.xml; public abstract class ExpatReader implements org.xml.sax.XMLReader { }

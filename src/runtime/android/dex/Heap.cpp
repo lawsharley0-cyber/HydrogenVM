@@ -787,8 +787,9 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
     if (from == u"Landroid/content/res/XmlBlock$Parser;" || from == u"Landroid/content/res/XmlResourceParser;")
         return to == u"Landroid/content/res/XmlResourceParser;" || to == u"Lorg/xmlpull/v1/XmlPullParser;" || to == u"Landroid/util/AttributeSet;" || to == u"Ljava/lang/AutoCloseable;";
     if (to == u"Landroid/graphics/drawable/Drawable$Callback;" && (from == u"Landroid/view/View;" || assignable(from, u"Landroid/view/View;"))) return true;
-    if (to == u"Landroid/view/ViewParent;" || to == u"Landroid/view/ViewManager;")
-        return from == u"Landroid/view/ViewGroup;" || assignable(from, u"Landroid/view/ViewGroup;");
+    if ((to == u"Landroid/view/ViewParent;" || to == u"Landroid/view/ViewManager;") &&
+        (from == u"Landroid/view/ViewGroup;" || assignable(from, u"Landroid/view/ViewGroup;")))
+        return true;   // a class of the DEX can be one too (classAssignable_)
     if (to == u"Landroid/view/Window$Callback;" && (from == u"Landroid/app/Activity;" || assignable(from, u"Landroid/app/Activity;"))) return true;
     if (to == u"Ljava/io/DataInput;" && (from == u"Ljava/io/DataInputStream;" || from == u"Ljava/io/RandomAccessFile;" || from == u"Ljava/io/ObjectInputStream;")) return true;
     if (to == u"Ljava/io/DataOutput;" && (from == u"Ljava/io/DataOutputStream;" || from == u"Ljava/io/RandomAccessFile;" || from == u"Ljava/io/ObjectOutputStream;")) return true;

@@ -1,0 +1,139 @@
+package com.hydrogenvm.android;
+
+import android.content.res.CompatibilityInfo;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
+import android.os.MessageQueue;
+import android.util.DisplayMetrics;
+import android.util.Log;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+
+/** The phone around Android's own code: HydrogenVM calls start, frame and the input methods from its main thread. */
+public final class Phone {
+    static final String TAG = "HydrogenVM";
+    public static int width, height;
+    public static float density;
+    static String data;   // the folder where the apps keep their files
+    static Activities activities;
+    static Packages packages;
+    static Windows windows;
+    private static MessageQueue queue;
+    private static final HashMap<String, IBinder> services = new HashMap<String, IBinder>();
+    private static final HashSet<String> missed = new HashSet<String>();
+
+    private Phone() {}
+
+    /** Put a picture of the screen's size on the screen. */
+    static native void show(Bitmap screen);
+    static native void turn(boolean portrait);
+    static native void exit();
+    /** Once for each: what a part of Android asked for that isn't there. */
+    private static native void report(String what);
+    public static void missing(String what) {
+        synchronized (missed) { if (!missed.add(what)) return; }
+        report(what);
+    }
+
+    /** What a part of the system offers to apps, under the names of Context.*_SERVICE. */
+    public static IBinder service(String name) {
+        final IBinder one = services.get(name);
+        if (one == null) missing("service " + name);
+        return one;
+    }
+
+    /** @param folders of the installed apps, a line each; the first is opened */
+    public static void start(String folders, String dataFolder, int w, int h, float scale) throws Exception {
+        final String[] apps = folders.split("\n");
+        width = w;
+        height = h;
+        density = scale;
+        data = dataFolder;
+        Looper.prepareMainLooper();
+        queue = Looper.myQueue();
+        queue.inTurns = true;
+        services.put("package", packages = new Packages());
+        services.put("activity", activities = new Activities());
+        services.put("window", windows = new Windows());
+        services.put("input_method", new Keyboard());
+        services.put("textservices", new com.android.internal.textservice.ITextServicesManagerDefault());
+        // Answer "nothing" for now, and say once what was asked.
+        services.put("accessibility", new android.view.accessibility.IAccessibilityManagerDefault());
+        services.put("audio", new android.media.IAudioServiceDefault());
+        services.put("notification", new android.app.INotificationManagerDefault());
+        services.put("clipboard", new android.content.IClipboardDefault());
+        services.put("power", new android.os.IPowerManagerDefault());
+        services.put("vibrator", new android.os.IVibratorServiceDefault());
+        services.put("alarm", new android.app.IAlarmManagerDefault());
+        services.put("search", new android.app.ISearchManagerDefault());
+        services.put("connectivity", new android.net.IConnectivityManagerDefault());
+        services.put("phone", new com.android.internal.telephony.ITelephonyDefault());
+        services.put("wallpaper", new android.app.IWallpaperManagerDefault());
+        services.put("content", new android.content.IContentServiceDefault());
+        services.put("statusbar", new com.android.internal.statusbar.IStatusBarServiceDefault());
+        services.put("uimode", new android.app.IUiModeManagerDefault());
+        for (String app : apps) packages.add(app);
+        activities.open(packages.launchIntent(apps[0]));
+        android.app.ActivityThread.start();
+    }
+
+    /** What is due on the main thread; not more than one picture. */
+    public static void frame() {
+        windows.drawn = false;
+        for (int n = 0; n < 2000 && !windows.drawn; ++n) {
+            final Message m = queue.next();
+            if (m == null || m.getTarget() == null) break;
+            m.getTarget().dispatchMessage(m);
+            m.recycle();
+        }
+        windows.show();
+    }
+
+    public static void touch(int action, int pointer, float x, float y) { windows.touch(action, pointer, x, y); }
+    public static boolean key(int code, boolean down) { return windows.key(code, down); }
+    public static void pause() { activities.pause(); }
+    public static void resume() { activities.resume(); }
+
+    public static int rotation() { return width > height ? 1 : 0; }
+
+    static DisplayMetrics metrics() {
+        final DisplayMetrics m = new DisplayMetrics();
+        m.widthPixels = m.noncompatWidthPixels = width;
+        m.heightPixels = m.noncompatHeightPixels = height;
+        m.density = m.scaledDensity = m.noncompatDensity = m.noncompatScaledDensity = density;
+        m.densityDpi = (int) (density * 160);
+        m.xdpi = m.ydpi = m.noncompatXdpi = m.noncompatYdpi = density * 160;
+        return m;
+    }
+
+    static Configuration configuration() {
+        final Configuration c = new Configuration();
+        c.setToDefaults();
+        c.fontScale = 1;
+        c.locale = Locale.getDefault();
+        c.touchscreen = Configuration.TOUCHSCREEN_FINGER;
+        c.keyboard = Configuration.KEYBOARD_NOKEYS;
+        c.keyboardHidden = Configuration.KEYBOARDHIDDEN_YES;
+        c.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_YES;
+        c.navigation = Configuration.NAVIGATION_NONAV;
+        c.navigationHidden = Configuration.NAVIGATIONHIDDEN_YES;
+        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | Configuration.UI_MODE_NIGHT_NO;
+        c.orientation = width > height ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+        c.screenWidthDp = c.compatScreenWidthDp = (int) (width / density);
+        c.screenHeightDp = c.compatScreenHeightDp = (int) (height / density);
+        c.smallestScreenWidthDp = c.compatSmallestScreenWidthDp = Math.min(c.screenWidthDp, c.screenHeightDp);
+        final int small = c.smallestScreenWidthDp, big = Math.max(c.screenWidthDp, c.screenHeightDp);
+        c.screenLayout = (small >= 720 ? Configuration.SCREENLAYOUT_SIZE_XLARGE : small >= 480 ? Configuration.SCREENLAYOUT_SIZE_LARGE : Configuration.SCREENLAYOUT_SIZE_NORMAL)
+            | (big * 3 / 5 >= small - 1 ? Configuration.SCREENLAYOUT_LONG_YES : Configuration.SCREENLAYOUT_LONG_NO);
+        return c;
+    }
+
+    static CompatibilityInfo compatibility() { return CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO; }
+
+    /** Nothing is typed with a keyboard on the screen yet; text fields ask for one all the same. */
+    static final class Keyboard extends com.android.internal.view.IInputMethodManagerDefault {}
+}

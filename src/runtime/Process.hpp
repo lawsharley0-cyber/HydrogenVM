@@ -70,6 +70,10 @@ struct ProcessConfig {
     // Android game (runtime/android/Android.hpp): the native library to run, extracted from the
     // APK. bundlePath is then the folder the APK's assets/ were extracted to.
     std::string androidLib;
+    // "Boot into Android": the folder with Android's own framework (classes.dex, resources.arsc, res/), which then runs the
+    // app in bundlePath and those in androidApps instead of HydrogenVM's own android.* classes. Empty: just the game.
+    std::string androidSystem;
+    std::vector<std::string> androidApps;
     // Android, frames read back from the GPU (no direct presentation): turn a landscape game's
     // frame to the portrait screen, as the app shows it. The bench keeps it landscape.
     bool rotateAndroidReadback = false;

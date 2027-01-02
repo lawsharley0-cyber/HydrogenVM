@@ -77,9 +77,10 @@ ResourceTable::ResourceTable(std::vector<uint8_t> arsc) : data_(std::move(arsc))
     for (size_t at = u16(2); at + 8 <= data_.size();) {
         const size_t size = u32(at + 4);
         if (size < 8 || size > data_.size() - at) break;
-        if (u16(at) == 0x0001 && texts_.empty())
+        if (u16(at) == 0x0001 && texts_.empty()) {
+            textsAt_ = at;
             for (auto& text : strings(bytes, at, size)) texts_.push_back(std::make_shared<const std::string>(std::move(text)));
-        else if (u16(at) == 0x0200) readPackage(at, size);
+        } else if (u16(at) == 0x0200) readPackage(at, size);
         at += size;
     }
 }
@@ -112,6 +113,15 @@ void ResourceTable::readPackage(size_t at, size_t size) {
         c += length;
     }
     packages_.push_back(std::move(package));
+}
+
+std::vector<uint32_t> ResourceTable::spans(uint32_t number) const {
+    std::vector<uint32_t> out;
+    if (texts_.empty() || number >= u32(textsAt_ + 12)) return out;
+    for (size_t at = textsAt_ + u32(textsAt_ + 24) + u32(textsAt_ + 28 + size_t(u32(textsAt_ + 8)) * 4 + size_t(number) * 4);
+         at + 12 <= data_.size() && u32(at) != 0xFFFFFFFFu; at += 12)
+        out.insert(out.end(), {u32(at), u32(at + 4), u32(at + 8)});
+    return out;
 }
 
 void ResourceTable::setDevice(const ResDevice& device) {
