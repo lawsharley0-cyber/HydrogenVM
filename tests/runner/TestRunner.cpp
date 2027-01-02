@@ -9699,6 +9699,29 @@ int runFullSubsystemTests() {
                       createPlayer(engine, "file:///etc/passwd") == 10 &&
                       createPlayer(engine, "file:///bad%00path") == 10,
                       "OpenSL URI player rejects remote, out-of-sandbox and invalid paths");
+                {   // SLAndroidDataFormat_PCM_EX: two channels of floats, from a queue
+                    const uint32_t queue = android.heap().allocZeroed(8), format = android.heap().allocZeroed(32), from = android.heap().allocZeroed(8);
+                    const uint32_t sound = android.heap().alloc(512 * 8), nothing = android.heap().allocZeroed(4);
+                    mem.write<uint32_t>(queue, 0x800007BD), mem.write<uint32_t>(queue + 4, 2);
+                    uint32_t at = format;
+                    for (const uint32_t word : {4u, 2u, 44100000u, 32u, 32u, 3u, 2u, 3u}) mem.write<uint32_t>(at, word), at += 4;
+                    mem.write<uint32_t>(from, queue), mem.write<uint32_t>(from + 4, format);
+                    for (uint32_t i = 0; i < 512; ++i) mem.write<float>(sound + i * 8, 0.5f), mem.write<float>(sound + i * 8 + 4, i < 256 ? -0.25f : -9.0f);
+                    const auto create = [&] { return invoke(engine, 2, {engine, out, from, sink, 0, nothing, nothing}); };
+                    bool good = create() == 0;
+                    const uint32_t object = mem.read<uint32_t>(out);
+                    good = good && getInterface(object, "android:SL_IID_ANDROIDCONFIGURATION") && !getInterface(object, "android:SL_IID_PLAY");   // not yet
+                    good = good && invoke(object, 0, {object, 0}) == 0;
+                    const uint32_t play = good ? getInterface(object, "android:SL_IID_PLAY") : 0, fill = good ? getInterface(object, "android:SL_IID_BUFFERQUEUE") : 0;
+                    good = play && fill && invoke(fill, 0, {fill, sound, 512 * 8}) == 0 && invoke(play, 0, {play, 3}) == 0;
+                    std::array<float, 512> left{}, right{};
+                    mixer.render(left.data(), right.data(), left.size());
+                    check(good && std::abs(left[200] - 0.5f) < 0.01f && std::abs(right[200] + 0.25f) < 0.01f && right[400] < -0.9f && right[400] > -1.01f, "OpenSL plays floats as they are, and no louder than full");
+                    if (object && good) invoke(object, 6, {object});
+                    for (int i = 0; i < 200; ++i) mixer.render(left.data(), right.data(), left.size());   // the mixer eased the loud part: let it forget
+                    mem.write<uint32_t>(format + 12, 64);
+                    check(create() == 9, "OpenSL refuses samples of a kind Android doesn't have");
+                }
                 using AudioReference = std::array<int16_t, 512 * 2>;
                 const auto matchesPcm = [](const AudioReference& reference, const std::array<float, 512>& left,
                                            const std::array<float, 512>& right) {

@@ -203,6 +203,7 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--phone")) phone = true;
         else if (!std::strcmp(argv[i], "--android-system") && i + 1 < argc) cfg.androidSystem = fs::absolute(argv[++i]).lexically_normal().string();
         else if (!std::strcmp(argv[i], "--android-notices") && i + 1 < argc) cfg.androidNotices = fs::absolute(argv[++i]).lexically_normal().string();
+        else if (!std::strcmp(argv[i], "--android-intent") && i + 1 < argc) cfg.androidIntent = argv[++i];   // as Intent.toUri writes it
         else if (!std::strcmp(argv[i], "--android-app") && i + 1 < argc) cfg.androidApps.push_back(fs::absolute(argv[++i]).lexically_normal().string());
         else if (!std::strcmp(argv[i], "--android-height") && i + 1 < argc) cfg.screenHeight = std::clamp(std::atoi(argv[++i]), 480, 1024);   // as tall as the phone's
         else if (!std::strcmp(argv[i], "--phone-memory") && i + 1 < argc) { phone = true; phoneMemoryMB = std::max(64, std::atoi(argv[++i])); }

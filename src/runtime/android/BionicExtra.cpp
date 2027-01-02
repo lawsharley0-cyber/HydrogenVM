@@ -213,10 +213,16 @@ int32_t p_clockGetres(Ctx& x, int32_t, GuestPtr ts) {
 uint32_t p_null(Ctx&, GuestPtr) { return 0; }
 void p_noop(Ctx&) {}
 
+} // namespace
+const char* androidRelease(int sdk) {
+    static const char* const kNames[] = {"4.4.4", "4.4W", "5.0", "5.1", "6.0", "7.0", "7.1", "8.0.0", "8.1.0", "9", "10", "11", "12", "12", "13", "14", "15", "16"};
+    return kNames[std::clamp(sdk - 19, 0, int(std::size(kNames)) - 1)];
+}
+namespace {
+
 // System properties: the few games read, as a device of the API level we report.
 int32_t p_propertyGet(Ctx& x, GuestPtr name, GuestPtr value) {
     static const std::map<std::string, std::string> kProps = {
-        {"ro.build.version.sdk", "19"}, {"ro.build.version.release", "4.4.4"},
         {"ro.product.model", "HydrogenVM"}, {"ro.product.manufacturer", "HydrogenVM"},
         {"ro.product.brand", "HydrogenVM"}, {"ro.product.device", "hydrogenvm"},
         {"ro.product.name", "hydrogenvm"}, {"ro.product.cpu.abi", "armeabi-v7a"},
@@ -226,7 +232,9 @@ int32_t p_propertyGet(Ctx& x, GuestPtr name, GuestPtr value) {
     };
     const std::string n = x.proc.readCString(name, 128);
     auto it = kProps.find(n);
-    const std::string v = it == kProps.end() ? std::string() : it->second;
+    const int sdk = x.proc.service<Library>().sdk;
+    const std::string v = n == "ro.build.version.sdk" ? std::to_string(sdk) : n == "ro.build.version.release" ? androidRelease(sdk)
+                        : it == kProps.end() ? std::string() : it->second;
     x.mem.copyIn(value, v.c_str(), v.size() + 1);
     return int32_t(v.size());
 }
@@ -342,6 +350,11 @@ void c_fdSetChk(Ctx& x, int32_t fd, GuestPtr set, uint32_t setsize) {
     if (fd < 0 || !set || uint32_t(fd / 8) >= setsize) return;
     const uint32_t w = set + uint32_t(fd / 32) * 4;
     x.mem.write<uint32_t>(w, x.mem.read<uint32_t>(w) | (1u << (fd & 31)));
+}
+void c_fdClrChk(Ctx& x, int32_t fd, GuestPtr set, uint32_t setsize) {
+    if (fd < 0 || !set || uint32_t(fd / 8) >= setsize) return;
+    const uint32_t w = set + uint32_t(fd / 32) * 4;
+    x.mem.write<uint32_t>(w, x.mem.read<uint32_t>(w) & ~(1u << (fd & 31)));
 }
 int32_t c_fdIssetChk(Ctx& x, int32_t fd, GuestPtr set, uint32_t setsize) {
     if (fd < 0 || !set || uint32_t(fd / 8) >= setsize) return 0;
@@ -532,6 +545,13 @@ int32_t f_link(Ctx& x, GuestPtr oldp, GuestPtr newp) {
                   x.proc.hostEntry(x.proc.readCString(newp), true).c_str()) < 0 ? failHost<int32_t>(x) : 0;
 }
 int32_t f_pathconf(Ctx&, GuestPtr, int32_t name) { return name == 3 ? 255 : name == 4 ? 4096 : 1; }
+int32_t f_fpathconf(Ctx& x, int32_t, int32_t name) { return f_pathconf(x, 0, name); }
+GuestPtr c_memchrChk(Ctx& x, GuestPtr s, int32_t c, uint32_t n, uint32_t) { return uint32_t(callIos(x, "_memchr", {s, uint32_t(c), n})); }
+int32_t c_readlinkChk(Ctx& x, GuestPtr path, GuestPtr to, uint32_t size, uint32_t) { return int32_t(callIos(x, "_readlink", {path, to, size})); }
+GuestPtr n_hstrerror(Ctx& x, int32_t error) {   // netdb.h's h_errno
+    static const char* const kTexts[] = {"Resolver Error 0 (no error)", "Unknown host", "Host name lookup failure", "Unknown server error", "No address associated with name"};
+    return x.proc.internCString(error >= 0 && error < 5 ? kTexts[error] : error < 0 ? "Resolver internal error" : "Unknown resolver error");
+}
 int32_t f_utimensat(Ctx&, int32_t, GuestPtr, GuestPtr, int32_t) { return 0; }
 int32_t f_inotifyAddWatch(Ctx& x, int32_t, GuestPtr, uint32_t) { setLinuxErrno(x, 9); return -1; }
 
@@ -556,6 +576,7 @@ GuestPtr z_gzerror(Ctx& x, uint32_t, GuestPtr errnum) {
 GuestPtr z_zError(Ctx& x, int32_t err) { return x.proc.internCString(err == 0 ? "ok" : "zlib error"); }
 
 int32_t p_ok1(Ctx&, uint32_t) { return 0; }
+int32_t p_notPermitted(Ctx& x) { setLinuxErrno(x, 1); return -1; }
 int32_t p_ok4(Ctx&, uint32_t, uint32_t, uint32_t, uint32_t) { return 0; }
 void p_libcInit(Ctx&, GuestPtr, GuestPtr, GuestPtr, GuestPtr) {}
 int32_t p_getentropy(Ctx& x, GuestPtr buf, uint32_t len) {
@@ -704,6 +725,10 @@ void registerBionicExtra(Process& p) {
     R(c_strrchrChk, "__strrchr_chk", "FORTIFY strrchr");
     R(c_strncpyChk2, "__strncpy_chk2", "FORTIFY strncpy");
     R(c_fdSetChk, "__FD_SET_chk", "FORTIFY FD_SET");
+    R(c_fdClrChk, "__FD_CLR_chk", "FORTIFY FD_CLR");
+    R(c_memchrChk, "__memchr_chk", "FORTIFY memchr");
+    R(c_readlinkChk, "__readlink_chk", "FORTIFY readlink");
+    R(n_hstrerror, "hstrerror", "bionic's words");
     R(c_fdIssetChk, "__FD_ISSET_chk", "FORTIFY FD_ISSET");
     R(c_readChk, "__read_chk", "FORTIFY read");
     R(c_writeChk, "__write_chk", "FORTIFY write");
@@ -766,6 +791,7 @@ void registerBionicExtra(Process& p) {
     A(f_mallinfo, "mallinfo", "zeroed mallinfo struct");
     R(f_link, "link", "host link");
     A(f_pathconf, "pathconf", "NAME_MAX=255, PATH_MAX=4096");
+    A(f_fpathconf, "fpathconf", "NAME_MAX=255, PATH_MAX=4096");
     A(f_utimensat, "utimensat", "accepted");
     A(p_enosys, "inotify_init", "no inotify: ENOSYS");
     A(f_inotifyAddWatch, "inotify_add_watch", "no inotify: EBADF");
@@ -781,6 +807,9 @@ void registerBionicExtra(Process& p) {
     R(p_gettid, "gettid", "guest thread id");
     A(p_getresuid, "getresuid", "one app user");
     A(p_ok1, "setuid", "one app user: accepted");
+    R(p_notPermitted, "setgroups", "EPERM, as for an Android app");
+    R(p_notPermitted, "setsid", "EPERM: an app leads its own session");
+    A(p_ok1, "setpgid", "an app leads its own group");
     A(p_ok3, "setresuid", "accepted");
     A(p_ok3, "pthread_atfork", "no fork: accepted");
     A(p_ok4, "__register_atfork", "no fork: accepted");

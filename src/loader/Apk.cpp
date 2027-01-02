@@ -91,6 +91,8 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
                 uint64_t(16) + attrStart + uint64_t(attrCount) * attrSize > size) break;
             Element element;
             element.tag = name;
+            uint32_t glEs = 0;
+            bool required = true;
             for (uint32_t i = 0; i < attrCount; ++i) {
                 const size_t a = at + 16 + attrStart + size_t(i) * attrSize;
                 const uint32_t an = r.u32(a + 4), raw = r.u32(a + 8), dataType = r.u8(a + 15), data = r.u32(a + 16);
@@ -112,6 +114,8 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
                     if (dataType >= 0x10 && dataType <= 0x1F) m.minSdkVersion = int(data);
                     else if (!rawStr.empty()) m.minSdkVersion = std::atoi(rawStr.c_str());
                 }
+                if (name == "uses-feature" && attr == "glEsVersion" && dataType >= 0x10 && dataType <= 0x1F) glEs = data;
+                if (name == "uses-feature" && attr == "required") required = data != 0;
                 if (name == "application" && attr == "name" && !rawStr.empty()) {
                     if (rawStr[0] == '.') m.applicationClass = m.package + rawStr;
                     else if (rawStr.find('.') == std::string::npos && !m.package.empty()) m.applicationClass = m.package + "." + rawStr;
@@ -129,6 +133,7 @@ ApkManifest parseManifest(const std::vector<uint8_t>& d) {
             }
             if (name == "activity" && !sawActivity) sawActivity = true, m.screenOrientation = element.orientation;
             if (name == "activity") orientations[element.activity] = element.orientation;
+            if (required) m.glEsVersion = std::max(m.glEsVersion, glEs);
             elements.push_back(std::move(element));
         } else if (type == 0x0103 && size >= 24 && !elements.empty()) {
             const uint32_t nameIdx = r.u32(at + 20);

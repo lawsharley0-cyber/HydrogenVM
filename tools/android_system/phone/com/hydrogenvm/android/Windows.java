@@ -23,13 +23,15 @@ public final class Windows extends IWindowManagerDefault {
         final Rect givenContent = new Rect(), givenSeen = new Rect();
         final Region givenTouchable = new Region();
         final Surface surface = new Surface();
-        boolean visible, drawn, focused;
+        Bitmap finished;   // of a SurfaceView: the last whole picture, while the game draws the next one
+        boolean visible, drawn, focused, fixed;
         float across = .5f, down = .5f;   // which part of the wallpaper it wants
     }
-    private final ArrayList<Window> windows = new ArrayList<Window>();
+    private final java.util.List<Window> windows = new java.util.concurrent.CopyOnWriteArrayList<Window>();   // a game draws in a thread of its own
     private final Session session = new Session();
-    boolean drawn;          // a window has another picture since the last frame
-    private boolean changed;
+    volatile boolean drawn;   // a window has another picture since the last frame
+    private volatile boolean changed;
+    private boolean gl;
     private Bitmap screen;
     private Window touched;
 
@@ -37,8 +39,22 @@ public final class Windows extends IWindowManagerDefault {
     public static void drawn(Surface of) {
         final Windows all = Phone.windows;
         for (Window w : all.windows)
-            if (w.surface.picture == of.picture) w.drawn = true;
+            if (w.surface.picture == of.picture) {
+                if (media(w)) finish(w, of.picture);
+                w.drawn = true;
+            }
         all.drawn = all.changed = true;
+    }
+
+    private static void finish(Window w, Bitmap picture) {
+        if (picture == null) return;
+        synchronized (w) {
+            if (w.finished == null || w.finished.getWidth() != picture.getWidth() || w.finished.getHeight() != picture.getHeight())
+                w.finished = Bitmap.createBitmap(picture.getWidth(), picture.getHeight(), Bitmap.Config.ARGB_8888);
+            final Paint paint = new Paint();
+            paint.setXfermode(new android.graphics.PorterDuffXfermode(PorterDuff.Mode.SRC));
+            new Canvas(w.finished).drawBitmap(picture, 0, 0, paint);
+        }
     }
 
     @Override public IWindowSession openSession(com.android.internal.view.IInputMethodClient client, com.android.internal.view.IInputContext context) {
@@ -48,6 +64,7 @@ public final class Windows extends IWindowManagerDefault {
     @Override public void getDisplaySize(Point size) { size.set(Phone.width, Phone.height); }
     @Override public void getRealDisplaySize(Point size) { size.set(Phone.width, Phone.height); }
     @Override public int getMaximumSizeDimension() { return Math.max(Phone.width, Phone.height); }
+    @Override public int[] getInputDeviceIds() { return new int[0]; }
     @Override public int getRotation() { return Phone.rotation(); }
     @Override public int watchRotation(IRotationWatcher watcher) { return Phone.rotation(); }
     @Override public float getAnimationScale(int which) { return 1; }
@@ -88,6 +105,14 @@ public final class Windows extends IWindowManagerDefault {
             case LayoutParams.TYPE_SYSTEM_ERROR: return 19;
             default: return 2;
         }
+    }
+    /** A SurfaceView's own window. */
+    private static boolean media(Window w) {
+        return w.attributes.type == LayoutParams.TYPE_APPLICATION_MEDIA || w.attributes.type == LayoutParams.TYPE_APPLICATION_MEDIA_OVERLAY;
+    }
+    /** Its picture has a size of its own (SurfaceHolder.setFixedSize), and is shown as large as the view. */
+    private static boolean scaled(Window w) {
+        return (w.attributes.flags & LayoutParams.FLAG_SCALED) != 0 && w.attributes.width > 0 && w.attributes.height > 0 && w.askedWidth > 0 && w.askedHeight > 0;
     }
     private Window parent(Window w) {
         for (Window one : windows) if (one.client.asBinder() == w.attributes.token) return one;
@@ -141,8 +166,9 @@ public final class Windows extends IWindowManagerDefault {
             content.set(limits);
             seen.set(limits);
         }
-        final int width = a.width == LayoutParams.MATCH_PARENT ? in.width() : Math.min(w.askedWidth, Phone.width),
-                  height = a.height == LayoutParams.MATCH_PARENT ? in.height() : (a.flags & LayoutParams.FLAG_LAYOUT_NO_LIMITS) != 0 ? w.askedHeight : Math.min(w.askedHeight, Phone.height);
+        final boolean scaled = scaled(w);
+        final int width = a.width == LayoutParams.MATCH_PARENT ? in.width() : scaled ? a.width : Math.min(w.askedWidth, Phone.width),
+                  height = a.height == LayoutParams.MATCH_PARENT ? in.height() : scaled ? a.height : (a.flags & LayoutParams.FLAG_LAYOUT_NO_LIMITS) != 0 ? w.askedHeight : Math.min(w.askedHeight, Phone.height);
         Gravity.apply(typed ? Gravity.BOTTOM : a.gravity, width, height, in, (int) (a.x + a.horizontalMargin * in.width()), (int) (a.y + a.verticalMargin * in.height()), w.frame);
         Gravity.applyDisplay(a.gravity, limits, w.frame);
         insets(w.frame, content, w.content);
@@ -236,6 +262,7 @@ public final class Windows extends IWindowManagerDefault {
 
     /** All windows, the newest on top, as one picture. */
     void show() {
+        if (gl != Phone.openGl()) gl = changed = true;
         if (!changed) return;
         changed = false;
         Window only = null;
@@ -243,13 +270,13 @@ public final class Windows extends IWindowManagerDefault {
         for (Window w : windows) if (shown(w)) { only = w; count++; }
         if (count == 0) return;
         if (count == 1 && only.frame.width() == Phone.width && only.frame.height() == Phone.height && (only.attributes.flags & LayoutParams.FLAG_SHOW_WALLPAPER) == 0) {
-            Phone.show(only.surface.picture);
+            synchronized (only) { Phone.show(only.finished != null ? only.finished : only.surface.picture); }
             return;
         }
         if (screen == null || screen.getWidth() != Phone.width || screen.getHeight() != Phone.height)
             screen = Bitmap.createBitmap(Phone.width, Phone.height, Bitmap.Config.ARGB_8888);
         final Canvas canvas = new Canvas(screen);
-        canvas.drawColor(Color.BLACK);
+        canvas.drawColor(gl ? Color.TRANSPARENT : Color.BLACK, PorterDuff.Mode.SRC);   // what OpenGL draws is under it
         final Paint paint = new Paint();
         Window behind = null;   // the topmost that wants the wallpaper under it
         for (Window w : windows) if (shown(w) && (w.attributes.flags & LayoutParams.FLAG_SHOW_WALLPAPER) != 0) behind = w;
@@ -258,7 +285,7 @@ public final class Windows extends IWindowManagerDefault {
             if (w == behind) drawWallpaper(canvas, w);
             if ((w.attributes.flags & LayoutParams.FLAG_DIM_BEHIND) != 0) canvas.drawColor(Color.argb((int) (255 * w.attributes.dimAmount), 0, 0, 0));
             paint.setAlpha((int) (255 * w.attributes.alpha));
-            canvas.drawBitmap(w.surface.picture, null, w.frame, paint);   // as many pixels as there are, whatever density they say
+            synchronized (w) { canvas.drawBitmap(w.finished != null ? w.finished : w.surface.picture, null, w.frame, paint); }   // as many pixels as there are, whatever density they say
         }
         Phone.show(screen);
     }
@@ -348,11 +375,16 @@ public final class Windows extends IWindowManagerDefault {
             w.channel = channel;
             int at = windows.size();
             while (at > 0 && layer(windows.get(at - 1)) > layer(w)) at--;
+            final Window on = parent(w);
+            if (on != null && media(w)) at = windows.indexOf(on);   // seen through the hole that its view makes
             windows.add(at, w);
             insets.set(0, (attributes.flags & (LayoutParams.FLAG_LAYOUT_IN_SCREEN | LayoutParams.FLAG_FULLSCREEN | LayoutParams.FLAG_LAYOUT_INSET_DECOR))
                 == (LayoutParams.FLAG_LAYOUT_IN_SCREEN | LayoutParams.FLAG_LAYOUT_INSET_DECOR) && Phone.bar.there ? barHeight() : 0, 0, 0);
             return WindowManagerImpl.ADD_OKAY | WindowManagerImpl.ADD_FLAG_APP_VISIBLE | WindowManagerImpl.ADD_FLAG_IN_TOUCH_MODE;
         }
+
+        /** A SurfaceView's: touches go to the window that it is in. */
+        @Override public int addWithoutInputChannel(IWindow client, int seq, LayoutParams attributes, int visibility, Rect insets) { return add(client, seq, attributes, visibility, insets, null); }
 
         @Override public void remove(IWindow client) {
             final Window w = of(client);
@@ -379,16 +411,22 @@ public final class Windows extends IWindowManagerDefault {
             if (visible || was) layout(w, null);
             told(w);
             if (visible) {
-                final int width = w.frame.width(), height = w.frame.height();
+                final boolean own = scaled(w);
+                final int width = own ? w.askedWidth : w.frame.width(), height = own ? w.askedHeight : w.frame.height();
+                final boolean fixed = own && (width != w.frame.width() || height != w.frame.height());
+                if (fixed || w.fixed) Phone.fix(fixed ? width : 0, fixed ? height : 0);
+                w.fixed = fixed;
                 final Bitmap now = w.surface.picture;
                 if (now == null || now.getWidth() != Math.max(width, 1) || now.getHeight() != Math.max(height, 1)) {
                     w.surface.picture = Bitmap.createBitmap(Math.max(width, 1), Math.max(height, 1), Bitmap.Config.ARGB_8888);
+                    if (media(w) && PixelFormat.formatHasAlpha(a.format) == false) w.surface.picture.setHasAlpha(false);
                     w.drawn = false;
-                    result |= WindowManagerImpl.RELAYOUT_RES_SURFACE_CHANGED;
+                    if (now == null || !media(w)) result |= WindowManagerImpl.RELAYOUT_RES_SURFACE_CHANGED;   // else it is the same surface with another size
                 }
                 if (first) result |= WindowManagerImpl.RELAYOUT_RES_FIRST_TIME;
             } else {
                 w.surface.picture = null;
+                w.finished = null;
                 w.drawn = false;
             }
             if (was != visible) changed = true;

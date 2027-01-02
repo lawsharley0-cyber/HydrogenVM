@@ -54,7 +54,8 @@ struct Library {
     std::string name;                               // main's file name
     std::string libDir;                             // host folder of the libraries
     uint32_t nextBase = kLibraryBase;
-    bool gles3Loaded = false;                       // set when a guest explicitly dlopens libGLESv3.so
+    int sdk = 19;                                   // the Android version the game sees: 4.4, or the oldest one it runs on
+    bool gles3Loaded = false;                       // a guest dlopens libGLESv3.so, or its manifest says it can't do without OpenGL ES 3
     std::recursive_mutex mu;
 
     // A symbol any of the game's libraries defines, in load order.

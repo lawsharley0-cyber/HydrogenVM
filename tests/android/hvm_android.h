@@ -126,6 +126,8 @@ typedef const void* const* JNIEnv;
 #define JNI_CallObjectMethodA 36
 #define JNI_CallBooleanMethodA 39
 #define JNI_CallIntMethodA 51
+#define JNI_GetObjectClass 31
+#define JNI_CallFloatMethodA 57
 #define JNI_CallVoidMethodA 63
 #define JNI_GetStaticMethodID 113
 #define JNI_CallStaticObjectMethodA 116

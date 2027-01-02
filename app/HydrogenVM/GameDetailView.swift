@@ -18,6 +18,7 @@ struct GameDetailView: View {
     @AppStorage private var fastLaunchCache: Bool
     @AppStorage private var softwareRenderer: Bool
     @AppStorage private var gles1Emulate: Bool
+    @AppStorage private var androidSystem: String
     @AppStorage private var virtualControllerEnabled: Bool
     @AppStorage private var vibration: Bool
     @AppStorage private var dateDays: Int
@@ -62,6 +63,7 @@ struct GameDetailView: View {
         _fillScreen = State(initialValue: GuestScreenSettings.virtualScreen(bundleID: id))
         _fastLaunchCache = AppStorage(wrappedValue: true, RunModel.fastLaunchCacheKey(id))
         _gles1Emulate = AppStorage(wrappedValue: PlaySettings.choice(id).gles1Emulate, PlaySettings.key(.gles1Emulate, id))
+        _androidSystem = AppStorage(wrappedValue: "", PlaySettings.key(.androidSystem, id))
         _softwareRenderer = AppStorage(wrappedValue: RunModel.softwareRendering(for: id), RunModel.softwareRenderingKey(id))
         _vibration = AppStorage(wrappedValue: true, PlaySettings.key(.vibration, id))
         _dateDays = AppStorage(wrappedValue: 0, PlaySettings.key(.dateDays, id))
@@ -94,7 +96,7 @@ struct GameDetailView: View {
                 worldCard
                 controlsCard
                 corruptionCard
-                GameFixCard(app: app, fastLaunchCache: $fastLaunchCache, softwareRenderer: $softwareRenderer, gles1Emulate: $gles1Emulate,
+                GameFixCard(app: app, fastLaunchCache: $fastLaunchCache, softwareRenderer: $softwareRenderer, gles1Emulate: $gles1Emulate, androidSystem: $androidSystem,
                             record: record, reinstall: reinstall)
                 manageCard
             }
@@ -506,6 +508,7 @@ private struct GameFixCard: View {
     @Binding var fastLaunchCache: Bool
     @Binding var softwareRenderer: Bool
     @Binding var gles1Emulate: Bool
+    @Binding var androidSystem: String
     let record: () -> Void
     let reinstall: (URL) -> Void
 
@@ -535,6 +538,23 @@ private struct GameFixCard: View {
                 GlossToggleRow(title: "OpenGL ES 1 compatibility",
                                hint: "Use shaders for older games with blank walls or models. Takes effect on the next launch.",
                                isOn: $gles1Emulate)
+                GlossRule()
+            }
+            if app.info.isAndroid && AndroidPhone.isIncluded {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Runs on").font(.old(16, .bold)).foregroundStyle(Gloss.ink)
+                    Picker("Runs on", selection: $androidSystem) {
+                        Text("Automatic").tag(PlaySettings.AndroidSystem.automatic.rawValue)
+                        Text("HydrogenVM").tag(PlaySettings.AndroidSystem.engine.rawValue)
+                        Text("Android").tag(PlaySettings.AndroidSystem.android.rawValue)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("android-system")
+                    Text("Android\u{2019}s own system starts some games that HydrogenVM\u{2019}s doesn\u{2019}t, but takes longer. Automatic tries it after a start that failed. Your save stays the same.")
+                        .font(.old(13)).foregroundStyle(Gloss.inkSoft)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
                 GlossRule()
             }
             GlossToggleRow(title: "Fast launch cache",

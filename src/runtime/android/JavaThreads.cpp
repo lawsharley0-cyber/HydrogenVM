@@ -108,6 +108,8 @@ void start(Jni& j, Ctx& x, jobject self) {
                 Dex::pendingException(*process) = 0;
             }
         } catch (const ProcessExit&) {   // the game is being closed
+        } catch (const CPU::GuestFault& e) {
+            x.proc.logf(LogLevel::Error, "Java thread \"%s\" stopped: %s (reason %u at 0x%08x, 0x%08x)", state->name.c_str(), e.what(), unsigned(e.exit), e.pc, e.info);
         } catch (const std::exception& e) {
             x.proc.logf(LogLevel::Error, "Java thread \"%s\" stopped: %s", state->name.c_str(), e.what());
         }

@@ -12,19 +12,29 @@ be very slow (not measured), and every game would carry it.
 The library's "Android", next to "iPhone", boots into Android (the owner's idea, 2027-01-02); a switch in Settings turns that off.
 Leaving Android shows the same games with their pages. A game's own page and its Home Screen icon still just launch it.
 
-## Games on Android's own framework, first measurement (2027-01-02)
+## Games on Android's own framework (2027-01-02)
 
-A game tapped on Android's home screen still runs on HydrogenVM's engine, so booting into Android doesn't make more games work yet.
-`hvm run GAME --android-system DIR` runs one on Android's framework instead (step 6). Nothing was prepared for that, and of the 40 free
-games 26 draw on the engine and 4 on the framework. But Freedoom, Tux Rider and Meritous draw there and not on the engine. The
-others mostly stop at the same few places:
+A game runs on one of two: HydrogenVM's engine, which has its own stand-ins for Android's classes, or Android's framework on top of
+the same engine. The game's page has **Runs on** under "Fix a problem":
 
-| Missing | Games that stop there first |
+- **Automatic**: the engine's, until a start fails there (`PlaySettings.started`: it crashed in the first minute, closed itself or
+  stayed without a picture for 30 seconds). Then the framework, unless that fails too. No game is named anywhere.
+- **HydrogenVM** or **Android**: always that one.
+
+Both keep a save in the same files: `Library/files`, `Library/app_NAME` and `Library/shared_prefs/NAME.prefs`, so a player can change
+between them, and the save editor and the backups know every game's. `GamePreferences.java` reads and writes the engine's format.
+What Android's own apps store beside a game is in `Library/Caches/android`.
+
+| 40 free games, a picture after 9 seconds | Games |
 |---|---|
-| `SensorManager`'s native methods | 9 |
-| `androidx.startup`'s content provider can't start | 10 |
-| EGL's native methods (`com.google.android.gles_jni`), for `GLSurfaceView` | 9 |
-| Others: input devices, `SoundPool`, native activities | 8 |
+| Engine, before this work | 26 |
+| Engine, now | 29 |
+| Framework, before | 4 |
+| Framework, now | 37 |
+
+Better on the framework: Kumquats, AppleFlinger, Hyper Roid, Simon Tatham's Puzzles, Meritous, Freedoom, Flare, Box Smasher and Quinb. Of these Kumquats
+and Quinb show an empty page and the puzzles a page without its list. Ball2Box is slow to start and had no picture yet there. Boxcars and Minesweeper stop
+on both. `hvm run GAME --android-system DIR` is the framework on the bench. A picture on the bench is no promise for the iPhone.
 
 ## Order
 
@@ -91,6 +101,16 @@ next to it. The Home key (`--key 3@SECONDS`; Back is 4) leads back.
 - A game that asks for a newer Android is listed too, as HydrogenVM's engine runs it. One whose manifest can't be read is left out, with a log line.
 - Settings are saved as in Android (`shared_prefs/*.xml`), with Android's own XML classes. Those are in the boot library, so games have them
   too: until now they had none (`XmlPullParser`, SAX, DOM, and writing a document with `Transformer`).
+
+### Games built for newer Androids
+
+Android 4's framework is not the limit for a game whose own code is 32-bit: the loader reads the packed relocations and GNU hash tables of
+Android 6 to 8, and Java and native code hear the same version number, the one that the game's manifest asks for (never below 4.4).
+AAudio is there from 8.0 on, OpenSL ES takes decimals, and a game that requires OpenGL ES 3 gets it. `android.os.LocaleList` is what AppCompat asks
+for first from Android 7 on. Of 44 free games, 39 show a picture on the framework and 31 on HydrogenVM's own classes, on Linux.
+
+The open-source Half-Life engine (Xash3D) starts with made-up data and reaches its console, with sound and every function it imports. What it
+does with the game's real data is not tested: see [ANDROID_VALVE_LAUNCH.md](ANDROID_VALVE_LAUNCH.md).
 
 Not there yet: broadcasts to games (the log says which), an answer from another app's activity, Back to the app that opened this one, and pictures that Android 4 can't read as an icon (Android 8's adaptive icons).
 

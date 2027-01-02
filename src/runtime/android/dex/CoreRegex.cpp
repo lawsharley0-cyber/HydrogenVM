@@ -1,6 +1,7 @@
 #include "runtime/android/dex/CoreRegex.hpp"
 #include "runtime/android/dex/DexFile.hpp"
 
+#include <array>
 #include <bit>
 #include <utility>
 
@@ -331,6 +332,7 @@ std::u16string CoreRegex::replaceRegex(std::u16string_view input, std::u16string
 std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16string_view owner,
                                        std::u16string_view name, std::u16string_view sig,
                                        bool isStatic, std::span<const Value> args) {
+    if (owner == u"Ljava/util/regex/MatchResult;") owner = u"Ljava/util/regex/Matcher;";   // the only class with that interface
     if (owner == u"Ljava/lang/String;" && !isStatic && !args.empty()) {
         const uint32_t self = asRef(args[0]);
         if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
@@ -393,7 +395,7 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
         if (args.empty()) return std::nullopt;
         const uint32_t self = asRef(args[0]);
         if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
-        if (name == u"pattern" && sig == u"()Ljava/lang/String;") {
+        if ((name == u"pattern" || name == u"toString") && sig == u"()Ljava/lang/String;") {
             std::lock_guard lock(mutex_);
             return ref(heap.newString(patterns_.at(self).source));
         }
@@ -407,7 +409,7 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
             const std::u16string input = lang.formatObject(heap, cs);
             const uint32_t id = heap.object(u"Ljava/util/regex/Matcher;");
             std::lock_guard lock(mutex_);
-            matchers_[id] = MatcherState{self, input, 0, false, {}};
+            matchers_[id].patternRef = self, matchers_[id].input = input;
             return ref(id);
         }
         if (name == u"split" && (sig == u"(Ljava/lang/CharSequence;)[Ljava/lang/String;" ||
@@ -430,58 +432,117 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
         return std::nullopt;
     }
 
+    if (owner == u"Ljava/util/regex/Matcher;" && isStatic && name == u"quoteReplacement" && args.size() == 1) {
+        const uint32_t s = asRef(args[0]);
+        if (!s) throw JavaException{u"Ljava/lang/NullPointerException;"};
+        std::u16string out;
+        for (const char16_t c : heap.string(s)) { if (c == u'\\' || c == u'$') out += u'\\'; out += c; }
+        return ref(heap.newString(out));
+    }
     if (owner == u"Ljava/util/regex/Matcher;" && !isStatic && !args.empty()) {
         const uint32_t self = asRef(args[0]);
         if (!self) throw JavaException{u"Ljava/lang/NullPointerException;"};
-        if (name == u"matches" && sig == u"()Z") {
+        const auto needMatch = [](const MatcherState& st) { if (!st.hasMatch) throw JavaException{u"Ljava/lang/IllegalStateException;", 0, u"No successful match so far"}; };
+        const bool whole = name == u"matches" && sig == u"()Z", atStart = name == u"lookingAt" && sig == u"()Z";
+        if (whole || atStart || (name == u"find" && (sig == u"()Z" || sig == u"(I)Z"))) {
             std::shared_ptr<const HostRegexPattern> impl;
             std::u16string input;
-            {
-                std::lock_guard lock(mutex_);
-                const auto& st = matchers_.at(self);
-                impl = patterns_.at(st.patternRef).impl;
-                input = st.input;
-            }
-            std::vector<RegexGroup> groups;
-            const bool ok = impl->matches(input, groups);
-            std::lock_guard lock(mutex_);
-            auto& st = matchers_.at(self);
-            st.hasMatch = ok;
-            st.groups = std::move(groups);
-            if (ok) st.searchPos = st.input.size();
-            return word(ok ? 1u : 0u);
-        }
-        if (name == u"find" && (sig == u"()Z" || sig == u"(I)Z")) {
-            std::shared_ptr<const HostRegexPattern> impl;
-            std::u16string input;
-            size_t startPos = 0;
+            size_t from = 0, startPos = 0;
             {
                 std::lock_guard lock(mutex_);
                 auto& st = matchers_.at(self);
                 if (sig == u"(I)Z" && args.size() == 2) {
                     const int32_t start = asInt(args[1]);
-                    if (start < 0 || size_t(start) > st.input.size())
-                        throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                    if (start < 0 || size_t(start) > st.input.size()) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                    st.from = 0, st.to = std::u16string::npos;
+                    st.restart();
                     st.searchPos = size_t(start);
                 }
-                if (st.searchPos > st.input.size()) { st.hasMatch = false; return word(0); }
+                if (whole || atStart) st.searchPos = st.from;
+                if (st.searchPos > st.end()) { st.hasMatch = false; return word(0); }
                 impl = patterns_.at(st.patternRef).impl;
-                input = st.input;
-                startPos = st.searchPos;
+                from = st.from, startPos = st.searchPos;
+                input = st.input.substr(from, st.end() - from);
             }
             std::vector<RegexGroup> groups;
-            const bool ok = impl->find(input, startPos, groups);
+            bool ok = whole ? impl->matches(input, groups) : impl->find(input, startPos - from, groups);
+            if (atStart && ok && groups[0].start) ok = false;   // the first match is further on
+            for (auto& g : groups) g.start += from, g.end += from;
             std::lock_guard lock(mutex_);
             auto& st = matchers_.at(self);
             st.hasMatch = ok;
             st.groups = std::move(groups);
-            if (ok && !st.groups.empty()) {
-                const size_t endPos = st.groups[0].end;
-                st.searchPos = (endPos == startPos) ? (endPos + 1) : endPos;
-            } else {
-                st.searchPos = st.input.size() + 1;
-            }
+            if (!ok || st.groups.empty()) st.searchPos = st.end() + (whole || atStart ? 0 : 1);
+            else st.searchPos = st.groups[0].end == st.groups[0].start ? st.groups[0].end + 1 : st.groups[0].end;
             return word(ok ? 1u : 0u);
+        }
+        if (name == u"pattern" && sig == u"()Ljava/util/regex/Pattern;") {
+            std::lock_guard lock(mutex_);
+            return ref(matchers_.at(self).patternRef);
+        }
+        if (name == u"usePattern" && args.size() == 2) {
+            const uint32_t pattern = asRef(args[1]);
+            if (!pattern) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+            std::lock_guard lock(mutex_);
+            auto& st = matchers_.at(self);
+            st.patternRef = pattern, st.hasMatch = false;
+            st.groups.clear();
+            return ref(self);
+        }
+        if (name == u"toMatchResult" && sig == u"()Ljava/util/regex/MatchResult;") {
+            const uint32_t id = heap.object(u"Ljava/util/regex/Matcher;");
+            std::lock_guard lock(mutex_);
+            needMatch(matchers_.at(self));
+            matchers_[id] = MatcherState(matchers_.at(self));
+            return ref(id);
+        }
+        if (name == u"region" && sig == u"(II)Ljava/util/regex/Matcher;" && args.size() == 3) {
+            const int32_t from = asInt(args[1]), to = asInt(args[2]);
+            std::lock_guard lock(mutex_);
+            auto& st = matchers_.at(self);
+            if (from < 0 || to < from || size_t(to) > st.input.size()) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+            st.from = size_t(from), st.to = size_t(to);
+            st.restart();
+            return ref(self);
+        }
+        if ((name == u"regionStart" || name == u"regionEnd" || name == u"hitEnd") && args.size() == 1) {
+            std::lock_guard lock(mutex_);
+            const auto& st = matchers_.at(self);
+            if (name == u"hitEnd") return word(!st.hasMatch || st.groups[0].end == st.end());
+            return word(uint32_t(name == u"regionStart" ? st.from : st.end()));
+        }
+        if ((name == u"appendReplacement" && args.size() == 3) || (name == u"appendTail" && args.size() == 2)) {
+            const uint32_t to = asRef(args[1]), with = args.size() == 3 ? asRef(args[2]) : 0;
+            if (!to || (args.size() == 3 && !with)) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const std::u16string replacement = with ? heap.string(with) : u"";
+            std::u16string out;
+            {
+                std::lock_guard lock(mutex_);
+                auto& st = matchers_.at(self);
+                if (with) {
+                    needMatch(st);
+                    out = st.input.substr(st.copied, st.groups[0].start - st.copied);
+                    for (size_t i = 0; i < replacement.size(); ++i) {   // \x is x, $1 the text of group 1
+                        char16_t c = replacement[i];
+                        if (c == u'\\' && i + 1 < replacement.size()) { out += replacement[++i]; continue; }
+                        if (c != u'$') { out += c; continue; }
+                        const auto digit = [&](size_t at) { return at < replacement.size() && replacement[at] >= u'0' && replacement[at] <= u'9'; };
+                        if (!digit(i + 1)) throw JavaException{u"Ljava/lang/IllegalArgumentException;", 0, u"Illegal group reference"};
+                        size_t group = replacement[++i] - u'0';
+                        if (group >= st.groups.size()) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                        while (digit(i + 1) && group * 10 + (replacement[i + 1] - u'0') < st.groups.size()) group = group * 10 + (replacement[++i] - u'0');
+                        const auto& g = st.groups[group];
+                        if (g.matched) out.append(st.input, g.start, g.end - g.start);
+                    }
+                    st.copied = st.groups[0].end;
+                } else {
+                    out = st.input.substr(st.copied);
+                }
+            }
+            const std::u16string type = sig.find(u"(Ljava/lang/StringBuilder;") == 0 ? u"Ljava/lang/StringBuilder;" : u"Ljava/lang/StringBuffer;";
+            const std::array<Value, 2> put{args[1], ref(heap.newString(out))};
+            lang.invoke(heap, type, u"append", u"(Ljava/lang/String;)" + type, false, put);
+            return ref(with ? self : to);
         }
         if (name == u"group" && (sig == u"()Ljava/lang/String;" || sig == u"(I)Ljava/lang/String;")) {
             const int32_t idx = (sig == u"(I)Ljava/lang/String;" && args.size() == 2) ? asInt(args[1]) : 0;
@@ -489,7 +550,7 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
             {
                 std::lock_guard lock(mutex_);
                 const auto& st = matchers_.at(self);
-                if (!st.hasMatch) throw JavaException{u"Ljava/lang/IllegalStateException;"};
+                needMatch(st);
                 if (idx < 0 || size_t(idx) >= st.groups.size())
                     throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
                 const auto& g = st.groups[size_t(idx)];
@@ -506,7 +567,7 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
             const int32_t idx = (sig == u"(I)I" && args.size() == 2) ? asInt(args[1]) : 0;
             std::lock_guard lock(mutex_);
             const auto& st = matchers_.at(self);
-            if (!st.hasMatch) throw JavaException{u"Ljava/lang/IllegalStateException;"};
+            needMatch(st);
             if (idx < 0 || size_t(idx) >= st.groups.size())
                 throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
             const auto& g = st.groups[size_t(idx)];
@@ -516,9 +577,8 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
         if (name == u"reset" && sig == u"()Ljava/util/regex/Matcher;") {
             std::lock_guard lock(mutex_);
             auto& st = matchers_.at(self);
-            st.searchPos = 0;
-            st.hasMatch = false;
-            st.groups.clear();
+            st.from = 0, st.to = std::u16string::npos;
+            st.restart();
             return ref(self);
         }
         if (name == u"reset" && sig == u"(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;" && args.size() == 2) {
@@ -528,9 +588,8 @@ std::optional<Value> CoreRegex::invoke(Heap& heap, CoreLang& lang, std::u16strin
             std::lock_guard lock(mutex_);
             auto& st = matchers_.at(self);
             st.input = input;
-            st.searchPos = 0;
-            st.hasMatch = false;
-            st.groups.clear();
+            st.from = 0, st.to = std::u16string::npos;
+            st.restart();
             return ref(self);
         }
         if ((name == u"replaceAll" || name == u"replaceFirst") &&

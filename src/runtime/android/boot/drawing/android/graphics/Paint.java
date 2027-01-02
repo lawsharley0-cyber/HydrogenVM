@@ -2174,4 +2174,16 @@ public class Paint {
     private static native void nativeGetCharArrayBounds(int nativePaint,
                                 char[] text, int index, int count, Rect bounds);
     private static native void finalizer(int nativePaint);
+
+    // HydrogenVM: from later versions of Android, for apps that ask for one.
+    private java.util.Locale mLocale;
+    private String mFeatures;
+    public java.util.Locale getTextLocale() { return mLocale == null ? java.util.Locale.getDefault() : mLocale; }
+    public void setTextLocale(java.util.Locale locale) { mLocale = locale; }   // Roboto has one look for all
+    public float getLetterSpacing() { return 0; }
+    public void setLetterSpacing(float ems) {}   // letters stand as the font says
+    public String getFontFeatureSettings() { return mFeatures; }
+    public void setFontFeatureSettings(String settings) { mFeatures = settings; }
+    public boolean isElegantTextHeight() { return false; }
+    public void setElegantTextHeight(boolean elegant) {}
 }

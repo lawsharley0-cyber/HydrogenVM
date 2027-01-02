@@ -222,6 +222,15 @@ static void test_jni(JNIEnv* env) {
     long long cap = direct ? JNI_FN(env, JNI_GetDirectBufferCapacity, DirectCapacity)(env, direct) : -1;
     check("direct buffer keeps its address", addr == buffer, "address", (long)addr);
     check("direct buffer keeps its capacity", cap == (long long)sizeof buffer, "capacity", (long)cap);
+
+    /* LÖVE asks its activity, which it gets from SDL, how many pixels a point is: 0 would hide every letter. */
+    void* sdl = JNI_FN(env, JNI_FindClass, FindClass)(env, "org/libsdl/app/SDLActivity");
+    jobject activity = JNI_FN(env, JNI_CallStaticObjectMethodA, CallStaticObjectA)(env, sdl,
+        JNI_FN(env, JNI_GetStaticMethodID, GetStaticMethodID)(env, sdl, "getContext", "()Landroid/app/Activity;"), 0);
+    jobject itsClass = JNI_FN(env, JNI_GetObjectClass, jobject (*)(JNIEnv*, jobject))(env, activity);
+    jmethodID scale = JNI_FN(env, JNI_GetMethodID, GetStaticMethodID)(env, itsClass, "getDPIScale", "()F");
+    const float points = JNI_FN(env, JNI_CallFloatMethodA, float (*)(JNIEnv*, jobject, jmethodID, const jvalue*))(env, activity, scale, 0);
+    check("SDL's activity knows the screen's scale", points == 1.0f, "times 100", (long)(points * 100));
 }
 
 /* ----------------------------------------------------------- bionic & NDK --- */
@@ -713,8 +722,214 @@ static void test_folder_descriptors(void) {
     rmdir("/tmp/hvm-at");
 }
 
+/* What bionic's structs look like: each call may write only as much as they hold. */
+extern int uname(void* names);
+extern void* memset(void* to, int byte, size_t n);
+extern int fclose(void* file);
+extern int getrlimit(int what, void* limit);
+extern void* getpwuid(int user);
+extern int getpwuid_r(int user, void* to, char* text, size_t size, void** result);
+extern int getuid(void);
+extern int sched_getscheduler(int pid);
+extern int sched_get_priority_max(int plan);
+extern long syscall(long number, ...);
+extern int gettid(void);
+extern void* funopen(const void* cookie, int (*read)(void*, char*, int), int (*write)(void*, const char*, int), long (*seek)(void*, long, int), int (*close)(void*));
+extern int fseek(void* file, long to, int from);
+extern char* fgets(char* to, int size, void* file);
+struct own_text { const char* text; long at, size; int closed; };
+static int own_read(void* self, char* to, int n) {
+    struct own_text* own = self;
+    int i = 0;
+    for (; i < n && own->at < own->size; ++i) to[i] = own->text[own->at++];
+    return i;
+}
+static long own_seek(void* self, long to, int from) {
+    struct own_text* own = self;
+    return own->at = (from == 0 ? 0 : from == 1 ? own->at : own->size) + to;
+}
+static int own_close(void* self) { return ((struct own_text*)self)->closed++; }
+
+static int still(const unsigned char* from, int n) {
+    while (n--) if (*from++ != 0xA5) return 0;
+    return 1;
+}
+static void test_bionic_layouts(void) {
+    unsigned char room[1400];
+    memset(room, 0xA5, sizeof room);
+    const int named = uname(room);
+    check("uname is Linux on ARM and writes 390 bytes", named == 0 && !strcmp((char*)room, "Linux") && !strcmp((char*)room + 4 * 65, "armv7l") && still(room + 6 * 65, 800), "named", named);
+    memset(room, 0xA5, sizeof room);
+    check("getrlimit writes two words", getrlimit(7, room) == 0 && *(unsigned*)room == 1024 && still(room + 8, 64), "files", *(int*)room);
+    const unsigned* user = getpwuid(getuid());
+    memset(room, 0xA5, sizeof room);
+    void* result = 0;
+    const int copied = getpwuid_r(getuid(), room, 0, 0, &result);
+    check("getpwuid has bionic's layout", user && (int)user[2] == getuid() && !strcmp((const char*)user[5], "/system/bin/sh") && copied == 0 && result == room && still(room + 24, 64), "copied", copied);
+    check("priorities and numbers of calls are Linux's", sched_getscheduler(0) == 0 && sched_get_priority_max(1) == 99 && sched_get_priority_max(0) == 0 && syscall(224) == gettid(), "tid", (int)syscall(224));
+    struct own_text own = {"first\nsecond", 0, 12, 0};
+    void* file = funopen(&own, own_read, 0, own_seek, own_close);
+    const int ok = file && fgets((char*)room, 64, file) && !strcmp((char*)room, "first\n") && fseek(file, -3, 2) == 0 && fgets((char*)room, 64, file) && !strcmp((char*)room, "ond");
+    check("funopen seeks with 32-bit positions", ok && fclose(file) == 0 && own.closed == 1, "closed", own.closed);
+}
+
+extern void* __cxa_get_exception_ptr(void* of);
+extern unsigned _Unwind_GetRegionStart(void* of);
+extern int getppid(void);
+static void test_own_cxx(void) {
+    check("throwing and catching come from the C++ library a game brings", __cxa_get_exception_ptr((void*)8) == (void*)0x123C && _Unwind_GetRegionStart((void*)8) == 0x4329, "got", (int)(size_t)__cxa_get_exception_ptr((void*)8));
+    check("what Android has comes from Android", getppid() != -7, "got", getppid());
+}
+
+extern const int* const own_near[70];
+extern const struct __attribute__((packed)) Odd { char gap; const int* at; } own_odd[6];
+extern void* const own_far[24];
+static void test_packed_library(void) {
+    check("pointers in a library with packed relocations", *own_near[0] == 11 && *own_near[1] == 22 && !own_near[2] && *own_near[3] == 33 && !own_near[67] &&
+          *own_near[68] == 11 && *own_near[69] == 33, "first", *own_near[0]);
+    int good = 1;
+    for (int i = 0; i < 6; ++i) good &= *own_odd[i].at == 11 * (i % 3 + 1);
+    check("and those at odd places", good, "first", *own_odd[0].at);
+    check("and those to other libraries", ((int (*)(void))own_far[0])() == -7 && own_far[4] == own_far[19] && own_far[4] != own_far[23] && ((unsigned (*)(const char*))own_far[23])("four") == 4,
+          "got", (int)(size_t)own_far[23]);
+}
+
+extern int mkdir(const char* path, unsigned mode);
+extern void* opendir(const char* path);
+extern int dirfd(void* folder);
+extern int fstatat(int dir, const char* name, void* to, int flags);
+extern int unlinkat(int dir, const char* name, int flags);
+extern int clock_nanosleep(int clock, int flags, const void* asked, void* left);
+extern long long lseek64(int fd, long long to, int from);
+extern int sched_getaffinity(int who, size_t size, void* cores);
+extern long sysconf(int name);
+extern int fpathconf(int fd, int name);
+extern int symlink(const char* to, const char* at);
+extern size_t strlen(const char* text);
+extern void* __memchr_chk(const void* in, int byte, size_t n, size_t size);
+extern long __readlink_chk(const char* path, char* to, size_t n, size_t size);
+extern void __FD_CLR_chk(int fd, void* set, size_t size);
+extern const char* hstrerror(int error);
+struct Loaded { unsigned base; const char* name; const unsigned* headers; unsigned short count; };
+extern int dl_iterate_phdr(int (*each)(struct Loaded*, size_t, void*), void* data);
+static int library_here(struct Loaded* one, size_t size, void* found) {
+    if (size < 16 || strcmp(one->name, "libhvmown.so")) return 0;
+    for (int i = 0; i < one->count; ++i) {
+        const unsigned* h = one->headers + i * 8;   /* type, offset, address, , , size */
+        const unsigned at = one->base + h[2], what = (unsigned)(size_t)__cxa_get_exception_ptr & ~1u;
+        if (h[0] == 1 && what >= at && what < at + h[5]) *(int*)found = 1;
+    }
+    return 7;
+}
+struct timer_event { int value, signal, notify; void (*function)(int); void* attributes; };   /* struct sigevent */
+int timer_create(int, struct timer_event*, int*);
+int timer_settime(int, int, const struct b3_itimerspec*, struct b3_itimerspec*);
+int timer_gettime(int, struct b3_itimerspec*);
+int timer_getoverrun(int);
+int timer_delete(int);
+int fchdir(int);
+int chdir(const char*);
+char* getcwd(char*, size_t);
+int ftruncate64(int, long long);
+
+static volatile int timer_calls, timer_value, timer_thread;
+static void on_timer(int value) { timer_value = value; timer_thread = gettid(); timer_calls++; }
+
+static void test_timers(void) {
+    struct timer_event call = {77, 0, 2, on_timer, 0}, raise_it = {0, SIGUSR1, 0, 0, 0}, count = {0, 0, 1, 0, 0}, odd = {0, 0, 9, 0, 0};
+    struct b3_itimerspec again = {{0, 10000000}, {0, 20000000}}, once = {{0, 0}, {0, 20000000}}, off = {{0, 0}, {0, 0}}, left = {{-1, -1}, {-1, -1}};
+    int id = 0, other = 0;
+    check("timer_create makes a timer", timer_create(1, &call, &id) == 0 && timer_settime(id, 0, &again, 0) == 0 && timer_gettime(id, &left) == 0 &&
+          left.interval.tv_nsec == 10000000 && left.value.tv_sec == 0 && left.value.tv_nsec > 0, "errno", errno);
+    for (int i = 0; i < 400 && timer_calls < 3; i++) usleep(5000);
+    check("it calls the function again and again, on a thread of its own", timer_calls >= 3 && timer_value == 77 && timer_thread != gettid(), "calls", timer_calls);
+    timer_settime(id, 0, &off, 0);
+    usleep(30000);
+    const int stopped = timer_calls;
+    usleep(60000);
+    check("and stops when told to", timer_calls == stopped && timer_gettime(id, &left) == 0 && left.value.tv_nsec == 0, "calls more", timer_calls - stopped);
+    check("timer_delete takes it away", timer_delete(id) == 0 && timer_settime(id, 0, &again, 0) == -1 && errno == 22, "errno", errno);
+
+    struct sigaction_t act = {0};
+    act.handler = on_usr1;
+    sigaction(SIGUSR1, &act, 0);
+    usr1_hits = 0;
+    const int made = timer_create(0, &raise_it, &id);
+    timer_settime(id, 0, &once, 0);
+    for (int i = 0; i < 400 && !usr1_hits; i++) usleep(5000);
+    usleep(40000);
+    check("a timer raises its signal, once", made == 0 && usr1_hits == 1, "times", usr1_hits);
+    timer_delete(id);
+
+    timer_create(1, &count, &id);
+    timer_settime(id, 0, &once, 0);
+    timer_gettime(id, &left);
+    const long before = left.value.tv_nsec;
+    usleep(40000);
+    timer_gettime(id, &left);
+    check("a silent timer only counts", before > 0 && left.value.tv_sec == 0 && left.value.tv_nsec == 0 && timer_getoverrun(id) == 0, "left", left.value.tv_nsec);
+    timer_delete(id);
+    check("timer_create refuses what it can't do", timer_create(1, &odd, &other) == -1 && errno == 22 && timer_create(99, &call, &other) == -1, "errno", errno);
+}
+
+static void test_folder_calls(void) {
+    struct { int s, ns; } at, rest = {0, 20000000};
+    unsigned st[26];
+    char text[16] = {0};
+    mkdir("/tmp/hvm-dirfd", 0700);
+    void* all = opendir("/tmp/hvm-dirfd");
+    const int folder = all ? dirfd(all) : -1;
+    const int file = openat(folder, "leaf", 2 | 0x40, 0600);
+    check("dirfd gives a folder's descriptor", folder >= 0 && dirfd(all) == folder && file >= 0, "errno", errno);
+    check("lseek64 goes where 32 bits can't", lseek64(file, 5000000000ll, 0) == 5000000000ll && lseek64(file, -1, 1) == 4999999999ll && lseek64(file, 0, 0) == 0, "errno", errno);
+    symlink("leaf", "/tmp/hvm-dirfd/link");
+    check("fstatat tells a link from its file", fstatat(folder, "link", st, 0x100) == 0 && (st[4] & 0xF000) == 0xA000 && fstatat(folder, "link", st, 0) == 0 && (st[4] & 0xF000) == 0x8000 &&
+          fstatat(folder, "none", st, 0) == -1 && errno == 2, "mode", (int)st[4]);
+    check("__readlink_chk reads it", __readlink_chk("/tmp/hvm-dirfd/link", text, 15, 16) == 4 && !strcmp(text, "leaf"), "errno", errno);
+    check("ftruncate64 makes a file longer", ftruncate64(file, 300) == 0 && lseek64(file, 0, 2) == 300, "errno", errno);
+    char home[256], here[256];
+    getcwd(home, sizeof home);
+    const int moved = fchdir(folder), there = access("leaf", 0);
+    chdir(home);
+    check("fchdir goes to an open folder", moved == 0 && there == 0 && getcwd(here, sizeof here) && !strcmp(home, here) && fchdir(999) == -1 && errno == 9, "errno", errno);
+    check("unlinkat removes files and folders", unlinkat(folder, "link", 0) == 0 && unlinkat(folder, "leaf", 0) == 0 && unlinkat(-100, "/tmp/hvm-dirfd", 0x200) == 0 && fstatat(-100, "/tmp/hvm-dirfd", st, 0) == -1, "errno", errno);
+    if (file >= 0) close(file);
+    if (all) closedir(all);
+    const int after_close = fstatat(folder, "leaf", st, 0), still = lseek64(folder, 0, 1) != -1;
+    check("closedir closes that descriptor too", after_close == -1 && !still, "which", after_close * 10 + still);
+
+    struct { int s, ns; } before, after;
+    clock_gettime(1, &before);
+    at.s = before.s + (before.ns + 40000000) / 1000000000;
+    at.ns = (before.ns + 40000000) % 1000000000;
+    const int slept = clock_nanosleep(1, 1, &at, 0);   /* until then */
+    clock_gettime(1, &after);
+    const int first = (after.s - before.s) * 1000 + (after.ns - before.ns) / 1000000;
+    clock_nanosleep(1, 0, &rest, 0);                     /* for so long */
+    clock_gettime(1, &before);
+    const int second = (before.s - after.s) * 1000 + (before.ns - after.ns) / 1000000;
+    check("clock_nanosleep sleeps until a moment, or for a while", slept == 0 && first >= 39 && first < 2000 && second >= 19 && second < 2000 && clock_nanosleep(99, 0, &rest, 0) == 22, "ms", first);
+
+    unsigned cores[4] = {~0u, ~0u, ~0u, ~0u}, set[32];
+    int count = 0;
+    const int known = sched_getaffinity(0, sizeof cores, cores);
+    for (int i = 0; i < 128; ++i) count += cores[i / 32] >> (i % 32) & 1;
+    check("sched_getaffinity names as many cores as sysconf", known >= 0 && count == sysconf(0x61), "cores", count);
+    memset(set, 0xFF, sizeof set);
+    __FD_CLR_chk(35, set, sizeof set);
+    check("__FD_CLR_chk takes one out", set[0] == ~0u && set[1] == ~8u, "set", (int)set[1]);
+    check("__memchr_chk, hstrerror and fpathconf", (const char*)__memchr_chk("four", 'u', 4, 5) - "four" == 2 && !strcmp(hstrerror(1), "Unknown host") && fpathconf(1, 4) == 4096, "max", fpathconf(1, 4));
+    int found = 0;
+    check("dl_iterate_phdr names the library that holds a function", dl_iterate_phdr(library_here, &found) == 7 && found, "found", found);
+}
+
 static void test_phase_b3(void) {
+    test_packed_library();
+    test_own_cxx();
+    test_bionic_layouts();
     test_folder_descriptors();
+    test_folder_calls();
+    test_timers();
     test_b3_sockets();
     test_b3_descriptors();
     test_b3_files();

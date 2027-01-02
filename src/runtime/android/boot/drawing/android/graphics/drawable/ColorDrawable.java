@@ -27,7 +27,7 @@ import java.io.IOException;
 
 /**
  * A specialized Drawable that fills the Canvas with a specified color.
- * Note that a ColorDrawable ignores the ColorFilter.
+ * HydrogenVM: it follows a ColorFilter, as since Android 5.0; before, it ignored one.
  *
  * <p>It can be defined in an XML file with the <code>&lt;color></code> element.</p>
  *
@@ -65,7 +65,7 @@ public class ColorDrawable extends Drawable {
 
     @Override
     public void draw(Canvas canvas) {
-        if ((mState.mUseColor >>> 24) != 0) {
+        if ((mState.mUseColor >>> 24) != 0 || mPaint.getColorFilter() != null) {
             mPaint.setColor(mState.mUseColor);
             canvas.drawRect(getBounds(), mPaint);
         }
@@ -119,11 +119,12 @@ public class ColorDrawable extends Drawable {
     }
 
     /**
-     * Setting a color filter on a ColorDrawable has no effect.
-     *
-     * @param colorFilter Ignore.
+     * HydrogenVM: see above.
      */
     public void setColorFilter(ColorFilter colorFilter) {
+        if (mPaint.getColorFilter() == colorFilter) return;
+        mPaint.setColorFilter(colorFilter);
+        invalidateSelf();
     }
 
     public int getOpacity() {

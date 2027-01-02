@@ -239,6 +239,7 @@ final class RunModel {
     @ObservationIgnored private var memoryTimer: Timer?
     @ObservationIgnored private var memorySamples: [[String: Any]] = []
     var exitMessage: String?
+    @ObservationIgnored private var triesAndroidNext = false
     /// Set when the session ended because the user pressed Stop.
     private(set) var finished = false
     /// The app was asked to close and is saving.
@@ -725,7 +726,17 @@ final class RunModel {
         activeMods = modded?.mods ?? []
         if !activeMods.isEmpty { append("[mods] on: \(activeMods.joined(separator: ", "))", .info) }
         else if store.needsRebuild { append("[mods] off: the game changed since they were applied", .info) }
-        s.beforeLaunch = glitches ? Self.prepare(store, copying: own, into: app.saves) : Self.prepare(store, backingUp: SaveBackup.automaticIsOn ? own : nil)
+        let prepare = glitches ? Self.prepare(store, copying: own, into: app.saves) : Self.prepare(store, backingUp: SaveBackup.automaticIsOn ? own : nil)
+        s.beforeLaunch = prepare
+        if app.info.isAndroid, let android = AndroidPhone.archive, PlaySettings.runsOnAndroid(app.info.bundleIdentifier) {
+            s.androidSystem = AndroidPhone.systemPath
+            s.beforeLaunch = {
+                prepare()
+                do { try AndroidPhone.install(android) }
+                catch { Self.console("[android] the system couldn't be unpacked: \(error.localizedDescription)") }
+            }
+            append("[android] on Android's own framework", .info)
+        }
         s.afterExit = Self.release(modded, own)
         let id = app.info.bundleIdentifier, choice = PlaySettings.choice(id)
         enhancement = Enhancement.valid(id)
@@ -887,6 +898,7 @@ final class RunModel {
                 }
                 self.endBackgroundTask()
                 self.memoryTimer?.invalidate()
+                self.noteAndroid(crashed: crash != nil)
                 // Some games crash whenever they close, whatever their picture is. What the player saw until then counts.
                 self.enhance(crashed: crash != nil && !self.userStopped)
                 if let crash {
@@ -948,7 +960,7 @@ final class RunModel {
                     self.session = nil
                     CrashReport.clearPending()
                     if self.userStopped { self.finished = true }
-                    else { self.exitMessage = "The app exited (status \(code))." }
+                    else { self.exitMessage = "The app exited (status \(code))." + (self.triesAndroidNext ? " Its next start uses Android\u{2019}s own system, which may suit it better." : "") }
                 }
             }
         }
@@ -1060,6 +1072,16 @@ final class RunModel {
             self.append("[hvm] safe-mode retry: relaunching with fallback \(fallback)", .info)
             self.start(keepGoing: self.lastKeepGoing)
         }
+    }
+
+    /// An Android game that didn't start: on automatic the next start is on the other Android.
+    private func noteAndroid(crashed: Bool) {
+        guard app.info.isAndroid, AndroidPhone.isIncluded, let session, let sessionStartTime else { return }
+        let id = app.info.bundleIdentifier, was = session.androidSystem != nil
+        PlaySettings.learn(id, onAndroid: was, started: PlaySettings.started(hasPicture: hasPicture, seconds: Date().timeIntervalSince(sessionStartTime),
+                                                                             crashed: crashed, wasStopped: userStopped))
+        triesAndroidNext = !was && PlaySettings.runsOnAndroid(id)
+        if triesAndroidNext { append("[android] it didn't start, so its next start is on Android's own framework", .info) }
     }
 
     func declineSafeModeRetry() {

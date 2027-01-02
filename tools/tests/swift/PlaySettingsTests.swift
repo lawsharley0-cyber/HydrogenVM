@@ -20,7 +20,42 @@ struct PlaySettingsTests {
         days()
         occasions()
         buzzes()
+        androids()
         print("Play settings: \(checks) checks passed")
+    }
+
+    static func androids() {
+        let suite = "hvm.play.android.tests", id = "com.example.game", defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func android() -> Bool { PlaySettings.runsOnAndroid(id, defaults: defaults) }
+        func learn(_ onAndroid: Bool, _ started: Bool?) { PlaySettings.learn(id, onAndroid: onAndroid, started: started, defaults: defaults) }
+        func began(_ picture: Bool, _ seconds: Double, crashed: Bool = false, stopped: Bool = true) -> Bool? {
+            PlaySettings.started(hasPicture: picture, seconds: seconds, crashed: crashed, wasStopped: stopped)
+        }
+        check(!android(), "a game begins on the engine's own system")
+        learn(false, nil)
+        check(!android(), "and a start that says nothing changes nothing")
+        learn(false, false)
+        check(android(), "one that didn't start there is tried on Android's")
+        check(!PlaySettings.runsOnAndroid("com.example.other", defaults: defaults), "other games stay")
+        learn(true, true)
+        check(android(), "and stays when that works")
+        learn(true, false)
+        check(!android(), "neither works: the usual one")
+        learn(false, true)
+        check(!android(), "the usual one works after all")
+        defaults.set("android", forKey: PlaySettings.key(.androidSystem, id))
+        check(android(), "the player's choice counts, whatever failed")
+        learn(false, false)
+        defaults.set("engine", forKey: PlaySettings.key(.androidSystem, id))
+        check(!android(), "the other way round too")
+        PlaySettings.forget(id, defaults: defaults)
+        check(!android() && defaults.string(forKey: PlaySettings.key(.androidFailed, id)) == nil, "nothing of it stays with a deleted game")
+        check(began(true, 20, crashed: true, stopped: false) == false && began(false, 2, stopped: false) == false, "crashed or gone before it began")
+        check(began(false, 45) == false && began(false, 8) == nil, "black for long, or closed at once")
+        check(began(true, 300, crashed: true, stopped: false) == true && began(true, 90) == true && began(true, 20) == nil, "a game that was played")
+        check(began(true, 20, crashed: true) == nil, "a crash while it closes is no failed start")
     }
 
     static func choices() {

@@ -360,7 +360,97 @@ void drainGlSurfaceViewEvents(Jni& j, Ctx& x) {
     }
 }
 
+// The native methods of Android's own OpenGL classes ("Boot into Android"): the same functions as a library calls, so what
+// a method takes says how. Nothing for other classes, and for functions that aren't there.
+std::optional<JValue> javaGl(Jni& j, Ctx& x, const std::string& cls, std::string name, const std::string& sig, const std::vector<JValue>& a) {
+    if (cls != "com/google/android/gles_jni/GLImpl" && !cls.starts_with("android/opengl/GLES")) return std::nullopt;
+    if (name == "_nativeClassInit") return JValue(0);
+    const size_t end = sig.find(')');
+    if (name.starts_with("_gl")) name.erase(0, 1);   // as GLImpl has those that check their buffer first
+    if (!name.starts_with("gl") || end == std::string::npos) return std::nullopt;
+    const bool bounded = name.ends_with("Bounds");   // the last number says how much is left in the buffer
+    if (bounded) name.resize(name.size() - 6);
+    if (!x.proc.lookupSymbol("android:" + name) && !glFn(x.proc, name.c_str())) return std::nullopt;
+    struct Lent {
+        jobject array;
+        GuestScratch at;
+        size_t bytes;
+        Lent(Process& p, jobject of, size_t size) : array(of), at(p, uint32_t(size) + 16), bytes(size) {}
+    };
+    std::vector<std::unique_ptr<Lent>> lent;
+    std::vector<BufferSpan> buffers;
+    std::vector<uint32_t> words;
+    size_t n = 0;
+    for (size_t at = 1; at < end && n < a.size(); ++n) {
+        const size_t from = at;
+        while (sig[at] == '[') ++at;
+        at = sig[at] == 'L' ? sig.find(';', at) + 1 : at + 1;
+        const std::string type = sig.substr(from, at - from);
+        if (type[0] == '[') {   // and where in it: the next argument
+            const jobject array = jobject(a[n]);
+            const size_t skip = n + 1 < a.size() ? size_t(uint32_t(a[++n])) : 0;
+            at = std::min(at + 1, end);
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            const JObject* o = j.get(array);
+            if (!o) { words.push_back(0); continue; }
+            auto one = std::make_unique<Lent>(x.proc, array, o->data.size());
+            if (one->bytes) std::memcpy(x.mem.host(one->at.addr), o->data.data(), one->bytes);
+            const size_t each = type[1] == 'B' || type[1] == 'Z' ? 1 : type[1] == 'S' || type[1] == 'C' ? 2 : 4;
+            words.push_back(one->at.addr + uint32_t(std::min(skip * each, one->bytes)));
+            lent.push_back(std::move(one));
+        } else if (type == "Ljava/lang/String;") {
+            const std::string text = a[n] ? j.string(jobject(a[n])) : "";
+            auto one = std::make_unique<Lent>(x.proc, 0, text.size());
+            std::memcpy(x.mem.host(one->at.addr), text.c_str(), text.size() + 1);
+            words.push_back(one->at.addr);
+            lent.push_back(std::move(one));
+        } else if (type[0] == 'L') {
+            buffers.push_back(resolveBuffer(j, x, jobject(a[n]), true));
+            words.push_back(buffers.back().addr);
+        } else {
+            words.push_back(uint32_t(a[n]));
+        }
+    }
+    if (bounded && !words.empty()) words.pop_back();
+    if (name == "glBindFramebuffer" && words.size() == 2 && !words[1] && currentSurface()) words[1] = currentSurface()->fbo;
+    const auto own = x.proc.lookupSymbol("android:" + name);
+    const uint32_t result = uint32_t(x.proc.callGuest(x.cpu, own ? *own : glFn(x.proc, name.c_str()), words));
+    std::lock_guard<std::recursive_mutex> lk(j.mu);
+    for (const auto& one : lent)
+        if (JObject* o = one->array ? j.get(one->array) : nullptr; o && o->data.size() == one->bytes && one->bytes) std::memcpy(o->data.data(), x.mem.host(one->at.addr), one->bytes);
+    for (const auto& one : buffers)
+        if (JObject* o = one.scratch && one.backingArray ? j.get(one.backingArray) : nullptr; o && o->data.size() == one.bytes && one.bytes) std::memcpy(o->data.data(), x.mem.host(one.addr), one.bytes);
+    if (sig.ends_with("Ljava/lang/String;")) return JValue(result ? j.newString(x.proc.readCString(result, 65536)) : 0);
+    return JValue(result);
+}
+// EGL for them: com.google.android.gles_jni.EGLImpl has the objects and gives the numbers here (changes.patch).
+void registerSystemEgl(Jni& j) {
+    const std::string cls = "com/google/android/gles_jni/EGLImpl";
+    j.method(cls, "call", "(Ljava/lang/String;[I[I[I[I)I", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        const std::string name = j.string(jobject(a[0]));
+        std::vector<uint32_t> words;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            const JObject* o = j.get(jobject(a[1]));
+            words.resize(o ? o->data.size() / 4 : 0);
+            if (!words.empty()) std::memcpy(words.data(), o->data.data(), words.size() * 4);
+        }
+        Ints lists[] = {Ints(j, x, jobject(a[2]), 0), Ints(j, x, jobject(a[3]), 0), Ints(j, x, jobject(a[4]), 0)};
+        for (uint32_t& word : words)
+            if (word >= 0x7fff0001 && word <= 0x7fff0003) word = lists[word - 0x7fff0001].address();
+        const JValue result = eglCall(x, name.c_str(), words);
+        for (auto& one : lists) one.back();
+        return result;
+    });
+    j.method(cls, "text", "(II)Ljava/lang/String;", [](Jni& j, Ctx& x, jobject, const auto& a) {
+        const uint32_t text = eglCall(x, "eglQueryString", {uint32_t(a[0]), uint32_t(a[1])});
+        return JValue(text ? j.newString(x.proc.readCString(text)) : 0);
+    });
+    j.method(cls, "window", "(Landroid/view/Surface;)I", [](Jni&, Ctx& x, jobject, const auto& a) { return JValue(eglCall(x, "ANativeWindow_fromSurface", {0, uint32_t(a[0])})); });
+}
+
 void registerJavaGles(Jni& j) {
+    registerSystemEgl(j);
     registerGlUtils(j);
     // android.opengl.GLSurfaceView
     const std::string kGsv = "android/opengl/GLSurfaceView";

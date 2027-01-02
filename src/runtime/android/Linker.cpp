@@ -5,6 +5,7 @@
 // Symbol lookup follows Android's linker for a library's imports: the system libraries (here
 // the "android:" definitions, then the iOS functions of the same name) come before the app's
 // own libraries, because the zygote loaded them first; among the app's libraries, load order.
+// Android has no C++ library that throws: that part comes from the one the app brings along.
 // A library's references to its own symbols were bound when it was loaded (no interposition).
 #include "runtime/android/Android.hpp"
 #include "runtime/android/BionicInternal.hpp"
@@ -119,6 +120,29 @@ LoadedLib* mapWithDependencies(Process& p, Library& L, const std::string& path, 
     return lib;
 }
 
+// What a game's own C++ library (libc++_shared, libgnustl_shared) does, and no library of Android's: throwing and
+// catching, types and std:: itself. It has its own tables and layouts, so all of it comes from there or none.
+bool isOfCxxRuntime(const std::string& n) {
+    if (n.starts_with("__cxa_")) return n != "__cxa_atexit" && n != "__cxa_finalize" && n != "__cxa_pure_virtual" && !n.starts_with("__cxa_guard") && !n.starts_with("__cxa_thread_atexit");
+    for (const char* start : {"_Unwind_", "__gxx_personality", "__gnu_unwind", "__aeabi_unwind_cpp", "__dynamic_cast", "_ZT", "_ZS", "_ZNS", "_ZNKS"})
+        if (n.starts_with(start)) return true;
+    return false;
+}
+
+// `symbol` of the libraries that `lib` names as needed, and then of theirs.
+std::optional<uint32_t> fromNeeded(const Library& L, const LoadedLib& lib, const std::string& symbol) {
+    std::vector<const LoadedLib*> order{&lib};
+    for (size_t i = 0; i < order.size(); ++i) {
+        if (i)
+            if (auto s = order[i]->so.image.symbols.find(symbol); s != order[i]->so.image.symbols.end()) return s->second;
+        for (const auto& l : L.libs)
+            if (std::find(order.begin(), order.end(), l.get()) == order.end() &&
+                std::any_of(order[i]->so.needed.begin(), order[i]->so.needed.end(), [&](const std::string& n) { return n == l->name || n == l->so.soname; }))
+                order.push_back(l.get());
+    }
+    return std::nullopt;
+}
+
 // Binds a library's imports. Returns the demangled names nothing provides.
 std::vector<std::string> bind(Process& p, Library& L, LoadedLib& lib) {
     std::vector<std::string> missing;
@@ -127,9 +151,10 @@ std::vector<std::string> bind(Process& p, Library& L, LoadedLib& lib) {
         uint32_t target;
         if (auto it = cache.find(imp.symbol); it != cache.end()) target = it->second;
         else {
-            const bool host = p.lookupSymbol("android:" + imp.symbol) || p.lookupSymbol("_" + imp.symbol);
             std::optional<uint32_t> fromLib;
-            if (!host)
+            if (isOfCxxRuntime(imp.symbol)) fromLib = fromNeeded(L, lib, imp.symbol);
+            const bool host = !fromLib && (p.lookupSymbol("android:" + imp.symbol) || p.lookupSymbol("_" + imp.symbol));
+            if (!host && !fromLib)
                 for (const auto& other : L.libs) {
                     if (other.get() == &lib) continue;
                     auto s = other->so.image.symbols.find(imp.symbol);
@@ -356,7 +381,7 @@ uint32_t dl_open(Ctx& x, GuestPtr fileP, int32_t) {
             return gameSoinfo(x, L, i);
         }
     if (name == "libGLESv3.so") L.gles3Loaded = true;
-    if (isSystemLibrary(name)) return systemSoinfo(x, name);
+    if (isSystemLibrary(name) || (name == "libaaudio.so" && L.sdk >= 26)) return systemSoinfo(x, name);   // new in Android 8
     // A library of the APK that wasn't in the ABI folder (a path in the app's data, say).
     const std::string host = x.proc.hostPath(file);
     std::error_code ec;
@@ -440,12 +465,38 @@ int32_t dl_addr(Ctx& x, uint32_t addr, GuestPtr info) {
 
 } // namespace
 
+// Each library the game brought, as C++ and Rust look for where a crash or an exception came from.
+int32_t dl_iterate(Ctx& x, GuestPtr fn, uint32_t data) {
+    struct One { uint32_t base, headers, count; GuestPtr name; };
+    std::vector<One> all;
+    {
+        auto& L = x.proc.service<Library>();
+        std::lock_guard<std::recursive_mutex> lk(L.mu);
+        for (const auto& l : L.libs)   // the file's header is at the start of what is mapped
+            if (const uint32_t at = l->so.image.lowest; x.mem.read<uint32_t>(at) == 0x464C457F)
+                all.push_back({l->so.image.load_bias, at + x.mem.read<uint32_t>(at + 28), x.mem.read<uint16_t>(at + 44), x.proc.internCString(l->name)});
+    }
+    const uint32_t info = x.proc.heap().allocZeroed(40);
+    int32_t result = 0;
+    for (const One& l : all) {
+        x.mem.write<uint32_t>(info, l.base);
+        x.mem.write<uint32_t>(info + 4, l.name);
+        x.mem.write<uint32_t>(info + 8, l.headers);
+        x.mem.write<uint32_t>(info + 12, l.count);   // and nothing unloaded, no thread-local block
+        x.mem.write<uint32_t>(info + 16, uint32_t(all.size()));
+        if ((result = int32_t(x.proc.callGuest(x.cpu, fn, {info, 16u, data})))) break;
+    }
+    x.proc.heap().free(info);
+    return result;
+}
+
 void registerLibdl(Process& p) {
     supportDef<&dl_open>(p, "android:dlopen", SupportStatus::Real, "the APK's libraries, loaded and initialized; system libraries are HydrogenVM's");
     supportDef<&dl_sym>(p, "android:dlsym", SupportStatus::Real, "game library symbols, then HydrogenVM's");
     supportDef<&dl_close>(p, "android:dlclose", SupportStatus::Approx, "libraries stay loaded");
     supportDef<&dl_error>(p, "android:dlerror", SupportStatus::Real, "the last dlopen/dlsym failure");
     supportDef<&dl_addr>(p, "android:dladdr", SupportStatus::Real, "the library and nearest symbol");
+    supportDef<&dl_iterate>(p, "android:dl_iterate_phdr", SupportStatus::Real, "the game's libraries");
 }
 
 } // namespace Hydrogen::Runtime::Android

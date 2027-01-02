@@ -995,4 +995,35 @@ public class StaticLayout extends Layout {
      */
     private MeasuredText mMeasured;
     private Paint.FontMetricsInt mFontMetricsInt = new Paint.FontMetricsInt();
+
+    // HydrogenVM: from later versions of Android, for apps that ask for one.
+    public static final class Builder {   // Android 6
+        private CharSequence mText;
+        private final int mStart, mEnd, mWidth;
+        private final TextPaint mPaint;
+        private Alignment mAlign = Alignment.ALIGN_NORMAL;
+        private TextDirectionHeuristic mDirection = TextDirectionHeuristics.FIRSTSTRONG_LTR;
+        private float mAdd, mTimes = 1;
+        private boolean mPad = true;
+        private TextUtils.TruncateAt mEllipsize;
+        private int mEllipsizedWidth, mMaxLines = Integer.MAX_VALUE;
+        private Builder(CharSequence text, int start, int end, TextPaint paint, int width) {
+            mText = text; mStart = start; mEnd = end; mPaint = paint; mWidth = mEllipsizedWidth = width;
+        }
+        public static Builder obtain(CharSequence text, int start, int end, TextPaint paint, int width) { return new Builder(text, start, end, paint, width); }
+        public Builder setText(CharSequence text) { mText = text; return this; }
+        public Builder setAlignment(Alignment alignment) { mAlign = alignment; return this; }
+        public Builder setTextDirection(TextDirectionHeuristic direction) { mDirection = direction; return this; }
+        public Builder setLineSpacing(float add, float times) { mAdd = add; mTimes = times; return this; }
+        public Builder setIncludePad(boolean pad) { mPad = pad; return this; }
+        public Builder setEllipsize(TextUtils.TruncateAt at) { mEllipsize = at; return this; }
+        public Builder setEllipsizedWidth(int width) { mEllipsizedWidth = width; return this; }
+        public Builder setMaxLines(int lines) { mMaxLines = lines; return this; }
+        public Builder setBreakStrategy(int strategy) { return this; }   // lines break at the last word that fits
+        public Builder setHyphenationFrequency(int often) { return this; }
+        public Builder setIndents(int[] left, int[] right) { return this; }
+        public StaticLayout build() {
+            return new StaticLayout(mText, mStart, mEnd, mPaint, mWidth, mAlign, mDirection, mTimes, mAdd, mPad, mEllipsize, mEllipsizedWidth, mMaxLines);
+        }
+    }
 }

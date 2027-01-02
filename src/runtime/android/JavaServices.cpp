@@ -34,6 +34,8 @@ namespace Hydrogen::Runtime::Android {
 namespace {
 
 std::vector<uint8_t> readHostBytes(const std::string& path) {
+    std::error_code error;
+    if (!fs::is_regular_file(path, error)) return {};   // a stream opens a folder, and fails as it reads
     std::ifstream in(path, std::ios::binary);
     if (!in) return {};
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), {});
@@ -86,7 +88,7 @@ jobject permanentString(Jni& j, const std::string& s) {
 // One file per preferences name: "type<TAB>key<TAB>value" lines, with \\, \t and \n escaped.
 struct Prefs {
     std::string file;
-    std::map<std::string, std::pair<char, std::string>> values;   // key -> (type Z I J F S, text)
+    std::map<std::string, std::pair<char, std::string>> values;   // key -> (type Z I J F S T, text); T: a set of strings, each escaped and with a tab after it
 };
 std::string escape(const std::string& s) {
     std::string r;
@@ -154,6 +156,27 @@ jobject boxed(Jni& j, char t, JValue v) {
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     field(j, b, "value") = v;
     return b;
+}
+// A value of the preferences as the object that getAll() has for it.
+jobject prefsObject(Jni& j, Ctx& x, const std::pair<char, std::string>& value) {
+    const auto& [type, text] = value;
+    const auto boxed = [&](const char* name, const char* of, JValue v) {
+        const std::string cls = std::string("java/lang/") + name;
+        return jobject(j.invoke(x, j.methodId(cls, "valueOf", std::string("(") + of + ")L" + cls + ";", true), 0, {v}));
+    };
+    switch (type) {
+        case 'Z': return boxed("Boolean", "Z", JValue(text == "true"));
+        case 'I': return boxed("Integer", "I", JValue(uint32_t(std::stol(text))));
+        case 'J': return boxed("Long", "J", JValue(uint64_t(std::stoll(text))));
+        case 'F': return boxed("Float", "F", jfloat(std::strtof(text.c_str(), nullptr)));
+        case 'T': break;
+        default: return j.newString(text);
+    }
+    const jobject set = j.newObject("java/util/HashSet");
+    const uint32_t add = j.methodId("java/util/Set", "add", "(Ljava/lang/Object;)Z", false);
+    for (size_t at = 0, end; (end = text.find('\t', at)) != std::string::npos; at = end + 1)
+        j.invoke(x, add, set, {JValue(j.newString(unescape(text.substr(at, end - at))))});
+    return set;
 }
 
 // FMOD's Java output (org.fmod.FMODAudioDevice): a thread that asks the library for mixed
@@ -338,13 +361,17 @@ void registerJavaServices(Jni& j) {
         std::ifstream minIn(p.config().bundlePath + "/AndroidManifest.xml", std::ios::binary);
         if (minIn) {
             const std::vector<uint8_t> xml((std::istreambuf_iterator<char>(minIn)), {});
-            const int minSdk = Loader::parseManifest(xml).minSdkVersion;
+            const Loader::ApkManifest manifest = Loader::parseManifest(xml);
+            const int minSdk = manifest.minSdkVersion;
+            if (manifest.glEsVersion >= 0x30000) p.service<Library>().gles3Loaded = true;
             if (minSdk > sdkInt) sdkInt = minSdk;
+            j.staticFields["hvm.leastSdk"] = uint64_t(std::max(minSdk, 0));
         }
     }
+    p.service<Library>().sdk = sdkInt;
     j.staticFields["android/os/Build$VERSION.SDK_INT"] = uint64_t(sdkInt);
     j.staticFields["android/os/Build$VERSION.SDK"] = permanentString(j, std::to_string(sdkInt));
-    j.staticFields["android/os/Build$VERSION.RELEASE"] = permanentString(j, sdkInt >= 21 ? "5.0" : "4.4.4");
+    j.staticFields["android/os/Build$VERSION.RELEASE"] = permanentString(j, androidRelease(sdkInt));
     j.staticFields["android/os/Build$VERSION.INCREMENTAL"] = permanentString(j, "1");
     j.staticFields["android/os/Build$VERSION.CODENAME"] = permanentString(j, "REL");
 
@@ -475,14 +502,20 @@ void registerJavaServices(Jni& j) {
              [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(kSp, "getAll", "()Ljava/util/Map;", [](Jni& j, Ctx& x, jobject self, const auto&) {
         const jobject m = j.newObject("java/util/HashMap");
-        std::vector<std::pair<std::string, std::string>> items;
+        std::map<std::string, std::pair<char, std::string>> items;
         if (auto pr = prefsOf(j, self)) {
             std::lock_guard<std::recursive_mutex> lk(j.mu);
-            for (const auto& [k, tv] : pr->values) items.emplace_back(k, tv.second);
+            items = pr->values;
         }
         const uint32_t putMid = j.methodId("java/util/Map", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
-        for (const auto& [k, v] : items) j.invoke(x, putMid, m, {j.newString(k), j.newString(v)});
+        for (const auto& [k, v] : items) j.invoke(x, putMid, m, {j.newString(k), prefsObject(j, x, v)});
         return JValue(m);
+    });
+    j.method(kSp, "getStringSet", "(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;", [](Jni& j, Ctx& x, jobject self, const auto& a) -> JValue {
+        auto pr = prefsOf(j, self);
+        if (!pr) return a[1];
+        const auto it = pr->values.find(str(j, a[0]));
+        return it == pr->values.end() || it->second.first != 'T' ? a[1] : JValue(prefsObject(j, x, it->second));
     });
     j.method(kSp, "edit", "()Landroid/content/SharedPreferences$Editor;", [kEd](Jni& j, Ctx&, jobject self, const auto&) {
         auto pr = prefsOf(j, self);
@@ -513,6 +546,18 @@ void registerJavaServices(Jni& j) {
     putter("putLong", "(Ljava/lang/String;J)Landroid/content/SharedPreferences$Editor;", 'J');
     putter("putFloat", "(Ljava/lang/String;F)Landroid/content/SharedPreferences$Editor;", 'F');
     putter("putBoolean", "(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;", 'Z');
+    j.method(kEd, "putStringSet", "(Ljava/lang/String;Ljava/util/Set;)Landroid/content/SharedPreferences$Editor;", [](Jni& j, Ctx& x, jobject self, const auto& a) {
+        auto pr = prefsOf(j, self);
+        if (!pr) return JValue(self);
+        const std::string key = str(j, a[0]);
+        if (!a[1]) return pr->values.erase(key), JValue(self);
+        std::string all;
+        const jobject each = jobject(j.invoke(x, j.methodId("java/util/Set", "iterator", "()Ljava/util/Iterator;", false), jobject(a[1]), {}));
+        const uint32_t more = j.methodId("java/util/Iterator", "hasNext", "()Z", false), next = j.methodId("java/util/Iterator", "next", "()Ljava/lang/Object;", false);
+        while (each && (j.invoke(x, more, each, {}) & 1)) all += escape(str(j, j.invoke(x, next, each, {}))) + "\t";
+        pr->values[key] = {'T', all};
+        return JValue(self);
+    });
     j.method(kEd, "remove", "(Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;", [](Jni& j, Ctx&, jobject self, const auto& a) {
         if (auto pr = prefsOf(j, self)) pr->values.erase(str(j, a[0]));
         return JValue(self);

@@ -361,4 +361,7 @@ public class LongSparseArray<E> {
     private long[] mKeys;
     private Object[] mValues;
     private int mSize;
+
+    // HydrogenVM: from later versions of Android, for apps that ask for one.
+    public void removeAt(int index) { remove(keyAt(index)); }
 }

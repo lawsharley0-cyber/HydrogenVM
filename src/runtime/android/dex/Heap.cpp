@@ -783,6 +783,7 @@ bool Arena::assignable(std::u16string_view from, std::u16string_view to) const {
             from == u"Ljava/util/Hashtable;" || from == u"Ljava/util/Properties;")
             return true;
     }
+    if (from == u"Ljava/util/regex/Matcher;") return to == u"Ljava/util/regex/MatchResult;";
     if (from == u"Ljava/util/Properties;" && (to == u"Ljava/util/Hashtable;" || to == u"Ljava/util/Map;")) return true;
     if (from == u"Landroid/content/res/XmlBlock$Parser;" || from == u"Landroid/content/res/XmlResourceParser;")
         return to == u"Landroid/content/res/XmlResourceParser;" || to == u"Lorg/xmlpull/v1/XmlPullParser;" || to == u"Landroid/util/AttributeSet;" || to == u"Ljava/lang/AutoCloseable;";

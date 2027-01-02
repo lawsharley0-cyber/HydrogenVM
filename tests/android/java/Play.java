@@ -140,6 +140,7 @@ public class Play extends Activity implements SurfaceHolder.Callback {
         row.addView(box = new CheckBox(this), new ViewGroup.LayoutParams(70, 20));
         scroll = new ScrollView(this);
         scroll.addView(low = new View(this), new FrameLayout.LayoutParams(50, 5000));
+        low.setMinimumHeight(5000);                                         // a ScrollView asks how high it likes to be
         frame.addView(scroll, new FrameLayout.LayoutParams(80, 300, Gravity.RIGHT));
         setContentView(frame);
         say(first.getWidth() == 0);                                         // not before Android has laid them out
@@ -171,10 +172,10 @@ public class Play extends Activity implements SurfaceHolder.Callback {
     }
 
     void after(final Runnable next) {                                       // the next layout
-        final ViewTreeObserver all = getWindow().getDecorView().getViewTreeObserver();
-        all.addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+        final View decor = getWindow().getDecorView();   // its observer is another one once it is in a window
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
             public void onGlobalLayout() {
-                all.removeGlobalOnLayoutListener(this);
+                decor.getViewTreeObserver().removeGlobalOnLayoutListener(this);
                 next.run();
             }
         });
@@ -228,6 +229,16 @@ public class Play extends Activity implements SurfaceHolder.Callback {
             surface.getHolder().setFixedSize(320, 200);
         } else if (life.toString().equals("created changed fixed ")) {
             say(h.getSurfaceFrame().right == 320);
+            EGL10 egl = (EGL10) EGLContext.getEGL();                       // OpenGL draws that large too
+            EGLDisplay display = egl.eglGetDisplay(EGL10.EGL_DEFAULT_DISPLAY);
+            EGLConfig[] some = new EGLConfig[1];
+            int[] value = new int[1];
+            egl.eglInitialize(display, new int[2]);
+            egl.eglChooseConfig(display, new int[] {EGL10.EGL_RED_SIZE, 8, EGL10.EGL_NONE}, some, 1, value);
+            EGLSurface small = egl.eglCreateWindowSurface(display, some[0], h, null);
+            boolean wide = egl.eglQuerySurface(display, small, EGL10.EGL_WIDTH, value) && value[0] == 320;
+            say(wide && egl.eglQuerySurface(display, small, EGL10.EGL_HEIGHT, value) && value[0] == 200);
+            egl.eglDestroySurface(display, small);
             surface.setVisibility(View.INVISIBLE);
             handler.postDelayed(new Runnable() {
                 public void run() {
@@ -292,7 +303,7 @@ public class Play extends Activity implements SurfaceHolder.Callback {
         }
         android.util.Log.i("Play", told.toString());
         say(told.toString().startsWith("a01 ") && told.toString().contains("b01 ") && told.toString().contains("b11 ") && told.toString().endsWith("a11 "));
-        Screens.check(0, count == 29);
+        Screens.check(0, count == 30);
     }
 
     @Override protected void onCreate(Bundle state) {

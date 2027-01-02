@@ -42,6 +42,7 @@ PARTS = {"policy": (BASE, "policy/src"), "core": (BASE, "core/java"), "telephony
          "tagsoup": ("external/tagsoup", "src"), "server": (BASE, "services/java")}
 OF_LIBCORE = ("dalvik/", "libcore/", "org/apache/harmony/", "org/apache/commons/", "org/kxml2/")   # the rest is in boot/java
 LEFT_OUT = ("android/webkit/", "android/net/http/", "org/apache/harmony/xnet/", "org/apache/harmony/xml/")
+KEPT = ("android/webkit/MimeTypeMap.java", "android/webkit/URLUtil.java", "android/webkit/DebugFlags.java")   # HydrogenVM's own phone/ has the rest of it
 APPS = {"Calculator": ("packages/apps/Calculator", ""), "DeskClock": ("packages/apps/DeskClock", ""), "Launcher2": ("packages/apps/Launcher2", ""),
         "Settings": ("packages/apps/Settings", ""), "SystemUI": (BASE, "packages/SystemUI"), "LatinIME": ("packages/inputmethods/LatinIME", "java")}
 OWN = ("HydrogenVM",)   # whole apps in apps/: the icon that leads out of Android
@@ -109,7 +110,7 @@ def make_tree(work):
     for part in PARTS:
         for file in (aosp / part).rglob("*"):
             name = file.relative_to(aosp / part).as_posix()
-            if file.suffix not in (".java", ".aidl") or name.startswith(LEFT_OUT) or (part in ("dalvik", "luni") and not name.startswith(OF_LIBCORE)):
+            if file.suffix not in (".java", ".aidl") or (name.startswith(LEFT_OUT) and name not in KEPT) or (part in ("dalvik", "luni") and not name.startswith(OF_LIBCORE)):
                 continue
             if not (half / name).exists():
                 (half / name).parent.mkdir(parents=True, exist_ok=True)

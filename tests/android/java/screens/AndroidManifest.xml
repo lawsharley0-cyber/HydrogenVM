@@ -1,8 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="hvm.screens">
     <uses-sdk android:minSdkVersion="9" android:targetSdkVersion="15" />
     <application android:label="@string/name" android:theme="@style/Plain">
-        <activity android:name=".Screens" android:theme="@style/Plain.Night">
+        <activity android:name=".Screens" android:theme="@style/Plain.Night" android:screenOrientation="landscape">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
+        <activity android:name=".Play" android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:exported="true" android:screenOrientation="landscape" />
+        <activity android:name=".Draw" android:exported="true" android:screenOrientation="landscape" />
+        <activity android:name=".Views" android:exported="true" android:screenOrientation="landscape" />
+        <activity android:name=".Kept" android:exported="true" android:screenOrientation="landscape" />
+        <activity android:name=".Words" android:exported="true" android:screenOrientation="landscape" />
+        <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="landscape">
+            <meta-data android:name="android.app.lib_name" android:value="hvmnativeactivity" />
         </activity>
     </application>
 </manifest>

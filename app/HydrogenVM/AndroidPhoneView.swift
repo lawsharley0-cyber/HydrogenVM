@@ -76,23 +76,30 @@ final class AndroidPhone {
         guard let archive = Self.archive else { return problem = "This build of HydrogenVM came without Android." }
         do {
             try await Task.detached(priority: .userInitiated) {
-                for folder in [Self.folder, Self.home] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-                try HVMEngine.installAndroidSystem(archive.path(percentEncoded: false), into: Self.system.path(percentEncoded: false))
-                // It can be made again at any time, so it needs no room in the player's backups.
-                var system = Self.system, values = URLResourceValues()
-                values.isExcludedFromBackup = true
-                try system.setResourceValues(values)
+                try FileManager.default.createDirectory(at: Self.home, withIntermediateDirectories: true)
+                try Self.install(archive)
             }.value
         } catch { return problem = error.localizedDescription }
         open(Self.launcher, nil)
     }
+
+    /// Quick when it is there already.
+    nonisolated static func install(_ archive: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try HVMEngine.installAndroidSystem(archive.path(percentEncoded: false), into: systemPath)
+        // It can be made again at any time, so it needs no room in the player's backups.
+        var system = Self.system, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try system.setResourceValues(values)
+    }
+    nonisolated static var systemPath: String { system.path(percentEncoded: false) }
 
     private static var launcher: String { system.appending(path: "apps/Launcher.app").path(percentEncoded: false) }
 
     private func open(_ app: String, _ intent: String?) {
         guard !closing else { return finished = true }
         let s = HVMSession(bundlePath: app, homePath: Self.home.path(percentEncoded: false))
-        s.androidSystem = Self.system.path(percentEncoded: false)
+        s.androidSystem = Self.systemPath
         s.androidApps = games.map(\.info.bundlePath)
         s.androidIntent = intent
         s.androidScreenHeight = height

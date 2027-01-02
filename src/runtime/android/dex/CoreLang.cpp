@@ -599,6 +599,24 @@ std::optional<Value> CoreLang::boxedMethod(Heap& heap, std::u16string_view owner
             }
             if (name == u"toString" && sig == u"(C)Ljava/lang/String;" && args.size() == 1)
                 return ref(heap.newString(std::u16string(1, char16_t(args[0].bits))));
+            if (sig.starts_with(u"([CI") && args.size() >= 2 && (name.starts_with(u"codePoint") || name == u"offsetByCodePoints")) {
+                // In a part of an array: codePointAt(a, i[, end]), codePointBefore(a, i[, start]), codePointCount(a, from, n), offsetByCodePoints(a, from, n, i, by)
+                const uint32_t array = asRef(args[0]);
+                if (!array) throw JavaException{u"Ljava/lang/NullPointerException;"};
+                const int64_t size = heap.length(array), i = asInt(args[1]), third = args.size() > 2 ? asInt(args[2]) : 0;
+                const bool counts = name == u"codePointCount", moves = name == u"offsetByCodePoints", before = name == u"codePointBefore";
+                const int64_t from = counts || moves ? i : before ? third : 0;
+                const int64_t end = counts || moves ? i + third : !before && args.size() > 2 ? third : size;
+                if (from < 0 || end > size || from > end) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                std::u16string part;
+                for (int64_t at = from; at < end; ++at) part.push_back(char16_t(heap.element(array, int32_t(at)).bits));
+                const Value text = ref(heap.newString(std::move(part)));
+                const auto as = [](int64_t n) { return word(uint32_t(int32_t(n))); };
+                if (counts) return stringMethod(heap, name, u"(II)I", false, std::array{text, as(0), as(end - from)});
+                if (!moves) return stringMethod(heap, name, u"(I)I", false, std::array{text, as(i - from)});
+                const auto moved = args.size() == 5 ? stringMethod(heap, name, u"(II)I", false, std::array{text, as(asInt(args[3]) - from), args[4]}) : std::nullopt;
+                return moved ? std::optional(as(asInt(*moved) + from)) : moved;
+            }
             if (!args.empty() && (sig.starts_with(u"(C") || sig.starts_with(u"(I"))) {
                 const uint32_t c = sig[1] == u'C' ? uint16_t(args[0].bits) : uint32_t(args[0].bits);
                 const int kind = JavaText::kind(c);

@@ -70,6 +70,7 @@ struct Egl {
     explicit Egl(Process&) {}
     std::recursive_mutex mu;
     std::unordered_map<uint32_t, Window> windows;
+    int fixedW = 0, fixedH = 0;              // SurfaceHolder.setFixedSize; 0 = the screen's size
     std::unordered_map<uint32_t, EglSurface> surfaces;
     std::unordered_map<uint32_t, EglContext> contexts;
 };
@@ -84,6 +85,7 @@ uint32_t ok(uint32_t v = 1) { tCur.error = EGL_SUCCESS; return v; }
 // orientation.
 std::pair<int, int> windowSize(Ctx& x, const Window& w) {
     if (w.bufferW > 0 && w.bufferH > 0) return {w.bufferW, w.bufferH};
+    if (const auto& e = E(x); e.fixedW > 0 && e.fixedH > 0) return {e.fixedW, e.fixedH};
     const Surface s = surfaceFor(x.proc);
     return {s.width, s.height};
 }
@@ -381,7 +383,7 @@ uint32_t e_createContext(Ctx& x, uint32_t, uint32_t config, uint32_t share, Gues
     if (attribs)
         for (uint32_t a = attribs; x.mem.read<uint32_t>(a) != EGL_NONE; a += 8)
             if (x.mem.read<uint32_t>(a) == 0x3098 /*CONTEXT_CLIENT_VERSION*/) version = int(x.mem.read<uint32_t>(a + 4));
-    // ES 3 is offered only when HostGL is active and the guest explicitly links/dlopens libGLESv3.so.
+    // ES 3 is offered only when HostGL is active and the guest links/dlopens libGLESv3.so or its manifest requires ES 3.
     // Otherwise refuse with EGL_BAD_MATCH so engines without explicit ES 3 (Unity 2017) fall back to ES 2.
     const bool allowEs3 = HostGL::enabled(x.proc) && (lib.gles3Loaded || lib.needs("libGLESv3.so"));
     if (version >= 3 && !allowEs3) {
@@ -516,6 +518,9 @@ uint32_t e_true1(Ctx&, uint32_t) { return ok(); }
 uint32_t e_true2(Ctx&, uint32_t, int32_t) { return ok(); }
 uint32_t e_true4(Ctx&, uint32_t, uint32_t, int32_t, int32_t) { return ok(); }
 uint32_t e_true0(Ctx&) { return ok(); }
+uint32_t e_noTexture(Ctx&, uint32_t, uint32_t, int32_t) { return fail(EGL_BAD_MATCH); }   // no config can be bound to one
+uint32_t e_noPixmap(Ctx&, uint32_t, uint32_t, uint32_t) { return fail(0x300A); }            // EGL_BAD_NATIVE_PIXMAP
+uint32_t e_noClientBuffer(Ctx&, uint32_t, uint32_t, uint32_t, uint32_t, GuestPtr) { return fail(EGL_BAD_PARAMETER); }
 uint32_t e_queryApi(Ctx&) { return 0x30A0; }
 uint32_t e_getProcAddress(Ctx& x, GuestPtr nameP) {
     const std::string name = x.proc.readCString(nameP, 256);
@@ -527,6 +532,10 @@ uint32_t e_getProcAddress(Ctx& x, GuestPtr nameP) {
 } // namespace
 
 uint32_t screenNativeWindow(Process& p) { return screenWindow(p); }
+void fixScreenWindow(Process& p, int32_t width, int32_t height) {
+    auto& e = p.service<Egl>(); std::lock_guard<std::recursive_mutex> lk(e.mu);
+    e.fixedW = width, e.fixedH = height;
+}
 
 void registerEgl(Process& p) {
 #define R(F, NAME, WHAT) supportDef<&F>(p, std::string("android:") + NAME, SupportStatus::Real, WHAT)
@@ -569,6 +578,10 @@ void registerEgl(Process& p) {
     A(e_true0, "eglWaitGL", "accepted");
     A(e_true1, "eglWaitNative", "accepted");
     A(e_true4, "eglSurfaceAttrib", "accepted");
+    R(e_noTexture, "eglBindTexImage", "no config can be bound to a texture: EGL_BAD_MATCH");
+    R(e_noTexture, "eglReleaseTexImage", "no config can be bound to a texture: EGL_BAD_MATCH");
+    R(e_noPixmap, "eglCopyBuffers", "there are no pixmaps: EGL_BAD_NATIVE_PIXMAP");
+    R(e_noClientBuffer, "eglCreatePbufferFromClientBuffer", "only OpenVG has such buffers: EGL_BAD_PARAMETER");
     R(e_getProcAddress, "eglGetProcAddress", "HydrogenVM's GL and EGL functions");
 #undef R
 #undef A

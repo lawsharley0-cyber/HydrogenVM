@@ -34,7 +34,7 @@ constexpr uint32_t kOk = 0, kParameterInvalid = 2, kMemoryFailure = 3, kPrecondi
 constexpr uint32_t kStateUnrealized = 1, kStateRealized = 2;
 constexpr uint32_t kPlayStopped = 1, kPlayPaused = 2, kPlayPlaying = 3;
 constexpr uint32_t kLocatorAndroidSimpleBQ = 0x800007BD, kLocatorBufferQueue = 0x6, kLocatorOutputMix = 0x4;
-constexpr uint32_t kLocatorUri = 0x1, kFormatMime = 0x1, kFormatPcm = 0x2;
+constexpr uint32_t kLocatorUri = 0x1, kFormatMime = 0x1, kFormatPcm = 0x2, kFormatPcmEx = 0x4;
 constexpr uint32_t kTimeUnknown = 0xFFFFFFFFu;
 constexpr uint32_t kSeekFast = 1, kSeekAccurate = 2;
 
@@ -43,6 +43,7 @@ enum class Itf { Object, Engine, OutputMix, Play, BufferQueue, Volume, AndroidCo
 struct Player {
     uint32_t voice = 0;
     uint32_t channels = 2, rate = 44100, bits = 16;
+    bool floats = false;
     uint32_t state = kPlayStopped;
     uint32_t callback = 0, context = 0;
     uint32_t queued = 0, played = 0;      // buffers enqueued and not yet finished; total finished
@@ -159,8 +160,8 @@ uint32_t o_getInterface(Ctx& x, GuestPtr self, GuestPtr iid, GuestPtr out) {
     uint32_t id = 0;
     Object* o = objectOf(x, self, &id);
     if (!o) return kParameterInvalid;
-    if (o->state != kStateRealized) return kPreconditions;
     const Itf want = itfOf(x, iid);
+    if (o->state != kStateRealized && want != Itf::Object && want != Itf::AndroidConfiguration) return kPreconditions;   // these two are there before
     if (!supports(o->kind, want, bool(o->player.file))) {
         x.proc.reportDefaulted("OpenSL ES interface the object doesn't have (" + std::to_string(int(want)) + ")");
         return kFeatureUnsupported;
@@ -283,11 +284,16 @@ uint32_t e_createAudioPlayer(Ctx& x, GuestPtr, GuestPtr out, GuestPtr src, Guest
         }
         if (!pl.file) return kContentUnsupported;
     } else if (locType == kLocatorAndroidSimpleBQ || locType == kLocatorBufferQueue) {
-        if (!fmt || x.mem.read<uint32_t>(fmt) != kFormatPcm) return kContentUnsupported;
+        const uint32_t format = fmt ? x.mem.read<uint32_t>(fmt) : 0;
+        if (format != kFormatPcm && format != kFormatPcmEx) return kContentUnsupported;
         pl.channels = x.mem.read<uint32_t>(fmt + 4);
         pl.rate = x.mem.read<uint32_t>(fmt + 8) / 1000;   // milliHertz
         pl.bits = x.mem.read<uint32_t>(fmt + 12);
-        if ((pl.channels != 1 && pl.channels != 2) || (pl.bits != 8 && pl.bits != 16) || pl.rate < 1000)
+        // SLAndroidDataFormat_PCM_EX (Android 5) says too what the bits are: 1 whole numbers, 2 from 0 up, 3 floats. Sound
+        // libraries ask for floats.
+        const uint32_t kind = format == kFormatPcmEx ? x.mem.read<uint32_t>(fmt + 28) : pl.bits == 8 ? 2 : 1;
+        pl.floats = kind == 3 && pl.bits == 32;
+        if ((pl.channels != 1 && pl.channels != 2) || pl.rate < 1000 || !(pl.floats || (kind == 1 && pl.bits == 16) || (kind == 2 && pl.bits == 8)))
             return kContentUnsupported;
     } else {
         x.proc.reportDefaulted("OpenSL ES audio player of unsupported data locator " + std::to_string(locType));
@@ -432,7 +438,10 @@ Audio::Pcm toStereo16(Ctx& x, const Player& p, GuestPtr data, uint32_t bytes) {
         for (uint32_t c = 0; c < 2; ++c) {
             const uint32_t ch = p.channels == 1 ? 0 : c;
             const uint8_t* s = src + (f * p.channels + ch) * bps;
-            (*out)[size_t(f) * 2 + c] = bps == 1 ? int16_t((int(s[0]) - 128) << 8) : int16_t(s[0] | (s[1] << 8));
+            float value = 0;
+            if (p.floats) std::memcpy(&value, s, 4);
+            (*out)[size_t(f) * 2 + c] = p.floats ? int16_t(std::lround(std::clamp(std::isnan(value) ? 0.0f : value, -1.0f, 1.0f) * 32767))
+                                      : bps == 1 ? int16_t((int(s[0]) - 128) << 8) : int16_t(s[0] | (s[1] << 8));
         }
     return out;
 }

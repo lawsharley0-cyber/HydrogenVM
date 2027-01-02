@@ -1222,4 +1222,10 @@ public final class Bitmap implements Parcelable {
     /* package */ final int ni() {
         return mNativeBitmap;
     }
+
+    // HydrogenVM: from later versions of Android, for apps that ask for one.
+    public final int getAllocationByteCount() { return getByteCount(); }
+    public final boolean hasMipMap() { return false; }
+    public final void setHasMipMap(boolean has) {}   // only speed
+    public boolean isPremultiplied() { return hasAlpha(); }
 }

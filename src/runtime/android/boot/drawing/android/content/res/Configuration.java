@@ -78,6 +78,15 @@ public final class Configuration implements Parcelable, Comparable<Configuration
      */
     public boolean userSetLocale;
 
+    /** HydrogenVM: the languages (Android 7), here the one that there is. */
+    public android.os.LocaleList getLocales() {
+        return locale == null ? android.os.LocaleList.getEmptyLocaleList() : new android.os.LocaleList(locale);
+    }
+
+    public void setLocales(android.os.LocaleList locales) {
+        setLocale(locales == null || locales.isEmpty() ? null : locales.get(0));
+    }
+
     /** Constant for {@link #screenLayout}: bits that encode the size. */
     public static final int SCREENLAYOUT_SIZE_MASK = 0x0f;
     /** Constant for {@link #screenLayout}: a {@link #SCREENLAYOUT_SIZE_MASK}

@@ -7,6 +7,7 @@ android/app/IWallpaperManager.java
 android/content/IClipboard.java
 android/content/IContentService.java
 android/content/pm/IPackageManager.java
+android/hardware/usb/IUsbManager.java
 android/media/IAudioService.java
 android/net/IConnectivityManager.java
 android/net/wifi/IWifiManager.java

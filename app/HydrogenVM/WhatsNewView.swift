@@ -11,6 +11,16 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-14", date: "Newer Android games", items: [
+            Item(icon: "shippingbox", title: "Games from newer tools", text: "Games built for Android 6 to 8 store their code in a smaller form. HydrogenVM reads it now, so more of them get to start."),
+            Item(icon: "ladybug", title: "An old crash is gone", text: "Games that run their rules in LuaJIT could jump to the wrong place and close. That mistake was HydrogenVM\u{2019}s, and it is fixed."),
+            Item(icon: "speaker.wave.3", title: "Sound in newer games", text: "Games that mix their sound in decimals, as most newer ones do, can be heard.")
+        ]),
+        WhatsNew(id: "2027-01-13", date: "Games on real Android", items: [
+            Item(icon: "cpu", title: "Two ways to run a game", text: "Your Android games can now run on Android\u{2019}s own system, built from its open source. In our test of 40 free games, 37 show a picture there and 29 on HydrogenVM\u{2019}s. If a game doesn\u{2019}t start, its next start tries the other one by itself. You can also choose: open the game\u{2019}s page and look for Runs on, under Fix a problem."),
+            Item(icon: "externaldrive.fill.badge.checkmark", title: "The same save on both", text: "Change between them whenever you like. Your progress, backups and edited saves go along."),
+            Item(icon: "wrench.and.screwdriver", title: "Fewer stops in big games", text: "Games in C++ that bring their own runtime can handle their own errors again instead of closing, and numbers they pass to Java arrive as they are.")
+        ]),
         WhatsNew(id: "2027-01-12", date: "An Android tab", items: [
             Item(icon: "rectangle.split.2x1", title: "Android has its own tab now", text: "Tap Android next to iPhone in the library and Android starts, with all your Android games on its home screen. Its HydrogenVM icon leads back to their pages. Settings can turn this off."),
             Item(icon: "wrench.and.screwdriver", title: "Boot into Android works", text: "It stopped at \u{201C}Directory not empty\u{201D} on the iPhone. That is fixed, and nothing has to be deleted.")

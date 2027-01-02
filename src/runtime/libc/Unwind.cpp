@@ -167,9 +167,9 @@ bool isPointerType(Ctx& x, uint32_t ti) {
     return vt == eh(x).vtPointer + 8 || vt == eh(x).vtPbase + 8;
 }
 
-uint32_t findSubobject(Ctx& x, uint32_t obj, uint32_t t, uint32_t dst, int depth = 0) {
-    if (!obj || !t || !dst || depth > 32) return 0;
-    if (t == dst || typeName(x, t) == typeName(x, dst)) return obj;
+uint32_t findSubobject(Ctx& x, uint32_t obj, uint32_t t, const std::string& dst, int depth = 0) {
+    if (!obj || !t || depth > 32) return 0;
+    if (typeName(x, t) == dst) return obj;
     Eh& e = eh(x);
     const uint32_t vt = x.mem.read<uint32_t>(t);
     if (vt == e.vtSi + 8) return findSubobject(x, obj, x.mem.read<uint32_t>(t + 8), dst, depth + 1);
@@ -199,7 +199,7 @@ uint32_t x_dynamic_cast(Ctx& x, GuestPtr sub, GuestPtr src, GuestPtr dst, int32_
     const int32_t offsetToTop = x.mem.read<int32_t>(vptr - 8);
     const uint32_t wholeType = x.mem.read<uint32_t>(vptr - 4);
     const uint32_t whole = uint32_t(int32_t(sub) + offsetToTop);
-    if (uint32_t r = findSubobject(x, whole, wholeType, dst)) return r;
+    if (uint32_t r = findSubobject(x, whole, wholeType, typeName(x, dst))) return r;
     if (src && src2dst >= 0) {
         int32_t off = 0;
         if (classMatch(x, src, dst, off)) return sub + uint32_t(src2dst);
@@ -271,7 +271,14 @@ std::string describe(Ctx& x, const Exception& ex) {
     std::string type = ex.typeinfo ? typeName(x, ex.typeinfo) : "?";
     int st = 0;
     if (char* d = abi::__cxa_demangle(type.c_str(), nullptr, nullptr, &st)) { if (!st) type = d; std::free(d); }
-    return "Uncaught C++ exception of type " + type;
+    std::string why;
+    if (const uint32_t at = ex.object && ex.typeinfo ? findSubobject(x, ex.object, ex.typeinfo, "St9exception") : 0) {
+        try {   // std::exception::what(), after the two destructors
+            const uint32_t text = uint32_t(x.proc.callGuest(x.cpu, x.mem.read<uint32_t>(x.mem.read<uint32_t>(at) + 8), {at}));
+            if (text) why = ": " + x.proc.readCString(text, 300);
+        } catch (const std::exception&) {}   // then its type has to do
+    }
+    return "Uncaught C++ exception of type " + type + why;
 }
 
 void land(Ctx& x, GuestThread& t, uint32_t fc, uint32_t lp, int32_t selector, uint32_t ue) {

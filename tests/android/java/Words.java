@@ -29,6 +29,7 @@ public class Words extends Activity {
         beside();
         groups();
         small();
+        newer();
         shapes();
         setContentView(new FrameLayout(this));
         frames();   // the last ones come from the frame callbacks
@@ -183,6 +184,58 @@ public class Words extends Activity {
         say(other.onCreatePanelMenu(0, null) && other.onPreparePanel(0, null, null) && !other.onCreatePanelMenu(3, null) && menus.toString().equals("c"));
     }
 
+    volatile int whole;
+    volatile long wide;
+    /** What Java and later versions of Android have, and libraries use wherever they run. */
+    void newer() {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([a-z])(\\d)").matcher("a1 b2 c3");
+        StringBuffer out = new StringBuffer();
+        while (m.find()) m.appendReplacement(out, "$2$1");
+        say(m.appendTail(out).toString().equals("1a 2b 3c"));
+        m.reset();
+        m.region(3, 5);
+        boolean there = m.lookingAt();
+        java.util.regex.MatchResult kept = m.toMatchResult();
+        m.reset();
+        m.find();
+        say(there && kept.group(1).equals("b") && kept.start() == 3 && m.group().equals("a1") && m.regionStart() == 0 && m.regionEnd() == 8);
+        say("x".replaceAll("x", java.util.regex.Matcher.quoteReplacement("$1\\")).equals("$1\\") && m.pattern().toString().equals("([a-z])(\\d)"));
+        java.util.concurrent.atomic.AtomicIntegerFieldUpdater<Words> ints = java.util.concurrent.atomic.AtomicIntegerFieldUpdater.newUpdater(Words.class, "whole");
+        java.util.concurrent.atomic.AtomicLongFieldUpdater<Words> longs = java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(Words.class, "wide");
+        say(ints.getAndAdd(this, 5) == 0 && ints.incrementAndGet(this) == 6 && ints.getAndSet(this, 2) == 6 && ints.decrementAndGet(this) == 1 && whole == 1
+            && longs.addAndGet(this, 1L << 40) == 1L << 40 && longs.getAndIncrement(this) == 1L << 40 && wide == (1L << 40) + 1);
+        char[] smile = {'a', 0xD83D, 0xDE00, 'b'};
+        say(Character.codePointAt(smile, 1) == 0x1F600 && Character.codePointAt(smile, 1, 2) == 0xD83D && Character.codePointBefore(smile, 3) == 0x1F600
+            && Character.codePointCount(smile, 0, 4) == 3 && Character.offsetByCodePoints(smile, 0, 4, 1, 1) == 3);
+        ColorDrawable red = new ColorDrawable(0xFFFF0000);
+        Bitmap b = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        call(red, "setTint", 0xFF00FF00);   // by name: this is built for an older Android
+        red.setBounds(0, 0, 1, 1);
+        red.draw(new Canvas(b));
+        say(b.getPixel(0, 0) == 0xFF00FF00 && call(b, "getAllocationByteCount").equals(4) && call(b, "isPremultiplied").equals(true));
+        Object builder = null;
+        try {
+            builder = Class.forName("android.text.StaticLayout$Builder").getMethod("obtain", CharSequence.class, int.class, int.class, TextPaint.class, int.class).invoke(null, "one\ntwo", 0, 7, new TextPaint(), 500);
+        } catch (Exception e) { e.printStackTrace(); }
+        call(builder, "setAlignment", Layout.Alignment.ALIGN_CENTER);
+        call(builder, "setMaxLines", 5);
+        StaticLayout two = (StaticLayout) call(builder, "build");
+        say(two.getLineCount() == 2 && two.getWidth() == 500 && two.getAlignment() == Layout.Alignment.ALIGN_CENTER);
+        boolean toTheLeft = false;
+        try {
+            Object by = Class.forName("android.text.TextDirectionHeuristics").getField("FIRSTSTRONG_LTR").get(null);
+            Method rtl = Class.forName("android.text.TextDirectionHeuristic").getMethod("isRtl", CharSequence.class, int.class, int.class);
+            toTheLeft = rtl.invoke(by, "\u05D0", 0, 1).equals(true) && rtl.invoke(by, "a", 0, 1).equals(false);
+        } catch (Exception e) { e.printStackTrace(); }
+        say(toTheLeft && call(new TextPaint(), "getLetterSpacing").equals(0f));
+    }
+    static Object call(Object on, String name, Object... with) {
+        for (Method m : on.getClass().getMethods())
+            if (m.getName().equals(name) && m.getParameterTypes().length == with.length)
+                try { return m.invoke(on, with); } catch (Exception e) { throw new RuntimeException(e); }
+        throw new IllegalStateException(name);
+    }
+
     void small() {
         View v = new View(this);
         v.layout(10, 20, 30, 50);
@@ -304,7 +357,7 @@ public class Words extends Activity {
                 if (frames < 5) { Choreographer.getInstance().postFrameCallback(this); return; }
                 say(frames == 5);
                 say(asks.wanted);   // while a parent measures, its children still want it
-                Screens.check(0, count == 48);
+                Screens.check(0, count == 56);
             }
         });
     }

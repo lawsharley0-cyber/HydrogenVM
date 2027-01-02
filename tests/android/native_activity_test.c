@@ -128,7 +128,7 @@ static void* android_main(void* arg) {
     check("NativeActivity callbacks",
           g_started && g_resumed && g_focused && g_window && g_queue &&
           g_activity->assetManager != 0 && g_activity->internalDataPath != 0 &&
-          g_activity->sdkVersion == 19,
+          (g_activity->sdkVersion == 19 || g_activity->sdkVersion == 15 /* Android's own framework, 4.0.4 */),
           "missing lifecycle callback or field");
 
     AInputQueue_attachLooper(g_queue, looper, 1, 0, 0);

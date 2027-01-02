@@ -4,7 +4,7 @@ import Foundation
 enum PlaySettings {
     enum Name: String, CaseIterable {
         case gles1Emulate, vibration, dateDays, language, tabletVersion, trophies, musicLevel, effectLevel, sharp2D, look, scale, enhance, speed
-        case corruptEnabled, corruptInterval, corruptLimit, corruptMemory, corruptGraphics, corruptAudio, corruptStrength, corruptCode
+        case corruptEnabled, corruptInterval, corruptLimit, corruptMemory, corruptGraphics, corruptAudio, corruptStrength, corruptCode, androidSystem, androidFailed
     }
 
     static func key(_ name: Name, _ bundleID: String) -> String { "play.\(name.rawValue).\(bundleID)" }
@@ -75,6 +75,37 @@ enum PlaySettings {
                       corruptEnabled: value(.corruptEnabled, false), corruptInterval: interval, corruptLimit: limit,
                       corruptMemory: value(.corruptMemory, true), corruptGraphics: value(.corruptGraphics, true), corruptAudio: value(.corruptAudio, true),
                       corruptStrength: min(max(value(.corruptStrength, usual.corruptStrength), 1), 3), corruptCode: value(.corruptCode, ""))
+    }
+
+    /// What an Android game runs on: HydrogenVM's own stand-in for Android, or the real one's open-source framework.
+    /// Both go on with the same save.
+    enum AndroidSystem: String, CaseIterable, Sendable { case automatic = "", engine, android }
+
+    /// On automatic it is the engine's own, until a game didn't start there. Then it is Android's, unless that was no better.
+    static func runsOnAndroid(_ bundleID: String, defaults: UserDefaults = .standard) -> Bool {
+        switch AndroidSystem(rawValue: defaults.string(forKey: key(.androidSystem, bundleID)) ?? "") ?? .automatic {
+        case .engine: false
+        case .android: true
+        case .automatic: androidFailures(bundleID, defaults) == [.engine]
+        }
+    }
+    private static func androidFailures(_ bundleID: String, _ defaults: UserDefaults) -> Set<AndroidSystem> {
+        Set((defaults.string(forKey: key(.androidFailed, bundleID)) ?? "").split(separator: " ").compactMap { AndroidSystem(rawValue: String($0)) })
+    }
+
+    /// Whether a game started at all. nil: it was over too soon to say.
+    static func started(hasPicture: Bool, seconds: TimeInterval, crashed: Bool, wasStopped: Bool) -> Bool? {
+        if crashed && !wasStopped && seconds <= 60 { return false }
+        if !hasPicture { return !wasStopped || seconds >= 30 ? false : nil }
+        return seconds >= 60 ? true : nil
+    }
+    static func learn(_ bundleID: String, onAndroid: Bool, started: Bool?, defaults: UserDefaults = .standard) {
+        guard let started else { return }
+        var failed = androidFailures(bundleID, defaults)
+        let this = onAndroid ? AndroidSystem.android : .engine
+        if started { failed.remove(this) } else { failed.insert(this) }
+        let text = failed.map(\.rawValue).sorted().joined(separator: " ")
+        if text.isEmpty { defaults.removeObject(forKey: key(.androidFailed, bundleID)) } else { defaults.set(text, forKey: key(.androidFailed, bundleID)) }
     }
 
     /// Nothing of a deleted game stays behind.

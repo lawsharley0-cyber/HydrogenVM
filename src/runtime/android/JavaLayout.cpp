@@ -1,5 +1,6 @@
 // HydrogenVM — android.view: sizes and places of views, surfaces that come and go, touches to the view under the finger.
 // The rules are those of Android 4's View, ViewGroup, FrameLayout, LinearLayout, RelativeLayout and ScrollView.
+#include "runtime/android/BionicInternal.hpp"
 #include "runtime/android/JavaResources.hpp"
 #include "runtime/android/JavaViews.hpp"
 #include "runtime/android/dex/Heap.hpp"
@@ -337,7 +338,7 @@ JValue place(Jni& j, Ctx& x, jobject self, const std::vector<JValue>& a) {
 
 struct Surfaces {
     explicit Surfaces(Process&) {}
-    struct One { jobject view, holder, surface; std::vector<jobject> callbacks; bool there = false; int32_t w = 0, h = 0, fixedW = 0, fixedH = 0, format = 4, told = 0;
+    struct One { jobject view, holder, surface; std::vector<jobject> callbacks; bool there = false, scaled = false; int32_t w = 0, h = 0, fixedW = 0, fixedH = 0, format = 4, told = 0;
                  jobject bitmap = 0, canvas = 0; int32_t saves = 0; };   // for a game that draws without OpenGL
     std::vector<One> all;                       // under Jni's lock
     std::vector<std::pair<jobject, jobject>> attaching;   // a view and its OnAttachStateChangeListener
@@ -385,6 +386,7 @@ void updateSurfaces(Jni& j, Ctx& x, jobject decor, bool shown) {
             if (auto* kept = surfaceBy(j, one.view)) {
                 if (!goes) kept->there = visible;
                 if (changes) kept->w = w, kept->h = h, kept->told = one.format;
+                if (const bool fixed = one.fixedW > 0 && one.fixedH > 0; changes && (fixed || kept->scaled)) kept->scaled = fixed, fixScreenWindow(x.proc, one.fixedW, one.fixedH);
             }
         }
         if (comes) tell(j, x, one, "surfaceCreated", "(Landroid/view/SurfaceHolder;)V", {});

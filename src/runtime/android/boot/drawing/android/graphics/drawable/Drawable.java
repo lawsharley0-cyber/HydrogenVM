@@ -461,7 +461,9 @@ public abstract class Drawable {
     public boolean setState(final int[] stateSet) {
         if (!Arrays.equals(mStateSet, stateSet)) {
             mStateSet = stateSet;
-            return onStateChange(stateSet);
+            final boolean tinted = mTint != null && mTint.isStateful();
+            if (tinted) showTint();
+            return onStateChange(stateSet) | tinted;
         }
         return false;
     }
@@ -854,6 +856,8 @@ public abstract class Drawable {
             if (r != null) {
                ((BitmapDrawable) drawable).setTargetDensity(r.getDisplayMetrics());
             }
+        } else if (name.equals("ripple")) {   // HydrogenVM: Android 5
+            return RippleDrawable.from(r, parser, attrs);
         } else if (name.equals("nine-patch")) {
             drawable = new NinePatchDrawable();
             if (r != null) {
@@ -924,6 +928,8 @@ public abstract class Drawable {
      * Drawable.
      */
     public static abstract class ConstantState {
+        public boolean canApplyTheme() { return false; }   // HydrogenVM: Android 5
+        public Drawable newDrawable(Resources res, Resources.Theme theme) { return newDrawable(res); }
         /**
          * Create a new drawable without supplying resources the caller
          * is running in.  Note that using this means the density-dependent
@@ -968,5 +974,37 @@ public abstract class Drawable {
 
         return new BitmapDrawable(res, bm);
     }
-}
 
+    // HydrogenVM: from later versions of Android, for apps that ask for one.
+    private android.content.res.ColorStateList mTint;
+    private PorterDuff.Mode mTintMode = PorterDuff.Mode.SRC_IN;
+    private boolean mAutoMirrored;
+    private int mLayoutDirection;
+    private void showTint() {
+        if (mTint == null) clearColorFilter();
+        else setColorFilter(mTint.getColorForState(mStateSet, mTint.getDefaultColor()), mTintMode);
+    }
+    public void setTint(int color) { setTintList(android.content.res.ColorStateList.valueOf(color)); }
+    public void setTintList(android.content.res.ColorStateList tint) { mTint = tint; showTint(); }
+    public void setTintMode(PorterDuff.Mode mode) { mTintMode = mode == null ? PorterDuff.Mode.SRC_IN : mode; if (mTint != null) showTint(); }
+    public int getAlpha() { return 255; }
+    public ColorFilter getColorFilter() { return null; }
+    public Rect getDirtyBounds() { return getBounds(); }
+    public void setHotspot(float x, float y) {}
+    public void setHotspotBounds(int left, int top, int right, int bottom) {}
+    public void getHotspotBounds(Rect out) { out.set(getBounds()); }
+    public void setAutoMirrored(boolean mirrored) { mAutoMirrored = mirrored; }
+    public boolean isAutoMirrored() { return mAutoMirrored; }
+    public final boolean setLayoutDirection(int direction) {
+        if (mLayoutDirection == direction) return false;
+        mLayoutDirection = direction;
+        return onLayoutDirectionChanged(direction);
+    }
+    public int getLayoutDirection() { return mLayoutDirection; }
+    public boolean onLayoutDirectionChanged(int direction) { return false; }
+    public boolean canApplyTheme() { return false; }
+    public void applyTheme(Resources.Theme theme) {}
+    public void inflate(Resources r, XmlPullParser parser, AttributeSet attrs, Resources.Theme theme) throws XmlPullParserException, IOException { inflate(r, parser, attrs); }
+    public static Drawable createFromXml(Resources r, XmlPullParser parser, Resources.Theme theme) throws XmlPullParserException, IOException { return createFromXml(r, parser); }
+    public static Drawable createFromXmlInner(Resources r, XmlPullParser parser, AttributeSet attrs, Resources.Theme theme) throws XmlPullParserException, IOException { return createFromXmlInner(r, parser, attrs); }
+}

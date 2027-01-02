@@ -1,9 +1,15 @@
 package android.graphics.drawable;
 
 import android.content.res.ColorStateList;
+import android.content.res.Resources;
+import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.util.AttributeSet;
+import java.io.IOException;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
 
 /**
  * HydrogenVM: the button look of Android 5. Its colour lies over the content while a finger is on it, without the wave
@@ -24,6 +30,33 @@ public class RippleDrawable extends LayerDrawable {
         this.color = color;
         this.mask = mask;
     }
+
+    /** From a file with <ripple android:color> and its <item>s. */
+    static RippleDrawable from(Resources r, XmlPullParser parser, AttributeSet attrs) throws XmlPullParserException, IOException {
+        TypedArray a = r.obtainAttributes(attrs, new int[] {android.R.attr.color});
+        final ColorStateList color = a.getColorStateList(0);
+        a.recycle();
+        if (color == null) throw new XmlPullParserException(parser.getPositionDescription() + ": <ripple> requires a valid color attribute");
+        Drawable content = null, mask = null;
+        final int depth = parser.getDepth();
+        for (int type; (type = parser.next()) != XmlPullParser.END_DOCUMENT && (type != XmlPullParser.END_TAG || parser.getDepth() > depth);) {
+            if (type != XmlPullParser.START_TAG || !parser.getName().equals("item")) continue;
+            a = r.obtainAttributes(attrs, new int[] {android.R.attr.id, android.R.attr.drawable});
+            final boolean edge = a.getResourceId(0, 0) == ID_MASK;
+            Drawable one = a.getDrawable(1);
+            a.recycle();
+            if (one == null) {
+                while ((type = parser.next()) == XmlPullParser.TEXT) {}
+                if (type != XmlPullParser.START_TAG) throw new XmlPullParserException(parser.getPositionDescription() + ": <item> needs a drawable");
+                one = Drawable.createFromXmlInner(r, parser, attrs);
+            }
+            if (edge) mask = one;
+            else if (content == null) content = one;
+            else content = new LayerDrawable(new Drawable[] {content, one});
+        }
+        return new RippleDrawable(color, content, mask);
+    }
+    private static final int ID_MASK = 0x0102002e;   // android.R.id.mask
 
     public void setColor(ColorStateList color) {
         this.color = color;

@@ -21,6 +21,7 @@ struct ApkManifest {
     uint32_t iconRes = 0;       // @drawable/... id of the application icon
     std::string screenOrientation;   // of the activity that a phone starts, or the first: "landscape", "portrait", "sensorLandscape", ... or ""
     int minSdkVersion = 0;           // <uses-sdk android:minSdkVersion="...">, or 0 if absent
+    uint32_t glEsVersion = 0;        // the OpenGL ES it can't do without, <uses-feature android:glEsVersion="0x00030000">, or 0
 };
 
 // Parses a compiled (binary XML) AndroidManifest.xml. Missing fields stay empty.

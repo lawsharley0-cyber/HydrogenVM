@@ -1,3 +1,60 @@
+--- a/android/animation/Animator.java
++++ b/android/animation/Animator.java
+@@ -274,3 +274,7 @@
+         void onAnimationRepeat(Animator animation);
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public interface AnimatorPauseListener { void onAnimationPause(Animator animation); void onAnimationResume(Animator animation); }
++    public void addPauseListener(AnimatorPauseListener listener) {}
++    public void removePauseListener(AnimatorPauseListener listener) {}
+ }
+--- a/android/animation/AnimatorInflater.java
++++ b/android/animation/AnimatorInflater.java
+@@ -311,3 +311,5 @@
+         return anim;
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public static StateListAnimator loadStateListAnimator(Context context, int id) { return new StateListAnimator(); }
+ }
+--- a/android/animation/LayoutTransition.java
++++ b/android/animation/LayoutTransition.java
+@@ -1036,6 +1036,6 @@
+             }
+         }
+-        runChangeTransition(parent, child, APPEARING);
+-        runAppearingTransition(parent, child);
++        if (isTransitionTypeEnabled(CHANGE_APPEARING)) runChangeTransition(parent, child, APPEARING);
++        if (isTransitionTypeEnabled(APPEARING)) runAppearingTransition(parent, child);
+     }
+ 
+@@ -1072,6 +1072,6 @@
+             }
+         }
+-        runChangeTransition(parent, child, DISAPPEARING);
+-        runDisappearingTransition(parent, child);
++        if (isTransitionTypeEnabled(CHANGE_DISAPPEARING)) runChangeTransition(parent, child, DISAPPEARING);
++        if (isTransitionTypeEnabled(DISAPPEARING)) runDisappearingTransition(parent, child);
+     }
+ 
+@@ -1158,3 +1158,10 @@
+     }
+ 
++
++    // HydrogenVM: from Android 4.1. CHANGING (a new layout with the same children) is never animated here.
++    public static final int CHANGING = 4;
++    private int mOff;
++    public void enableTransitionType(int transitionType) { mOff &= ~(1 << transitionType); }
++    public void disableTransitionType(int transitionType) { mOff |= 1 << transitionType; }
++    public boolean isTransitionTypeEnabled(int transitionType) { return transitionType != CHANGING && (mOff & 1 << transitionType) == 0; }
+ }
+--- a/android/animation/ObjectAnimator.java
++++ b/android/animation/ObjectAnimator.java
+@@ -495,3 +495,5 @@
+         return returnVal;
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void setAutoCancel(boolean cancel) {}
+ }
 --- a/android/animation/PropertyValuesHolder.java
 +++ b/android/animation/PropertyValuesHolder.java
 @@ -1004,7 +1004,7 @@
@@ -13,6 +70,59 @@
 +    static private void nCallFloatMethod(Object target, int methodID, float arg) { throw new UnsupportedOperationException(); }
  }
 \ No newline at end of file
+--- a/android/app/Activity.java
++++ b/android/app/Activity.java
+@@ -3973,5 +3973,5 @@
+      */
+     public SharedPreferences getPreferences(int mode) {
+-        return getSharedPreferences(getLocalClassName(), mode);
++        return getSharedPreferences(com.hydrogenvm.android.Phone.isGame(this) ? "activity" : getLocalClassName(), mode);
+     }
+     
+@@ -4655,3 +4655,22 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public boolean shouldUpRecreateTask(Intent target) { return false; }
++    public Intent getParentActivityIntent() { return null; }
++    public boolean navigateUpTo(Intent target) { finish(); return true; }
++    public void finishAffinity() { finish(); }
++    public void finishAndRemoveTask() { finish(); }
++    public void finishAfterTransition() { finish(); }
++    public void reportFullyDrawn() {}
++    public void startActivityForResult(Intent intent, int code, Bundle options) { startActivityForResult(intent, code); }
++    public void startActivityFromFragment(Fragment fragment, Intent intent, int code, Bundle options) { startActivityFromFragment(fragment, intent, code); }
++    public void startIntentSenderForResult(IntentSender intent, int code, Intent fill, int mask, int values, int extra, Bundle options) throws IntentSender.SendIntentException { startIntentSenderForResult(intent, code, fill, mask, values, extra); }
++    public void setTaskDescription(ActivityManager.TaskDescription description) {}
++    public void postponeEnterTransition() {}
++    public void startPostponedEnterTransition() {}
++    public void setEnterSharedElementCallback(SharedElementCallback callback) {}
++    public void setExitSharedElementCallback(SharedElementCallback callback) {}
++    public boolean requestVisibleBehind(boolean visible) { return false; }
++    public void onVisibleBehindCanceled() {}
++    public void onEnterAnimationComplete() {}
+ }
+--- a/android/app/ActivityManager.java
++++ b/android/app/ActivityManager.java
+@@ -1573,3 +1573,18 @@
+     }
+ 
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public boolean isLowRamDevice() { return false; }
++    /** What the list of recent apps would say about the app. */
++    public static class TaskDescription {
++        private final String label;
++        private final android.graphics.Bitmap icon;
++        private final int color;
++        public TaskDescription(String label, android.graphics.Bitmap icon, int color) { this.label = label; this.icon = icon; this.color = color; }
++        public TaskDescription(String label, android.graphics.Bitmap icon) { this(label, icon, 0); }
++        public TaskDescription(String label) { this(label, null, 0); }
++        public TaskDescription() { this(null, null, 0); }
++        public String getLabel() { return label; }
++        public android.graphics.Bitmap getIcon() { return icon; }
++        public int getPrimaryColor() { return color; }
++    }
+ }
 --- a/android/app/ActivityThread.java
 +++ b/android/app/ActivityThread.java
 @@ -720,5 +720,5 @@
@@ -32,6 +142,15 @@
 +        new ActivityThread().attach(false);
 +    }
  }
+--- a/android/app/AlarmManager.java
++++ b/android/app/AlarmManager.java
+@@ -304,3 +304,6 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void setExact(int type, long when, PendingIntent what) { set(type, when, what); }
++    public void setWindow(int type, long when, long length, PendingIntent what) { set(type, when, what); }
+ }
 --- a/android/app/ApplicationLoaders.java
 +++ b/android/app/ApplicationLoaders.java
 @@ -37,5 +37,7 @@
@@ -45,7 +164,22 @@
          synchronized (mLoaders) {
 --- a/android/app/ContextImpl.java
 +++ b/android/app/ContextImpl.java
-@@ -1214,10 +1214,5 @@
+@@ -570,5 +570,6 @@
+ 
+     public File getSharedPrefsFile(String name) {
+-        return makeFilename(getPreferencesDir(), name + ".xml");
++        // HydrogenVM: a game's are in the engine's own format (GamePreferences)
++        return makeFilename(getPreferencesDir(), name.replace('/', '_') + (com.hydrogenvm.android.Phone.isGame(this) ? ".prefs" : ".xml"));
+     }
+ 
+@@ -707,5 +708,5 @@
+         synchronized (mSync) {
+             if (mCacheDir == null) {
+-                mCacheDir = new File(getDataDirFile(), "cache");
++                mCacheDir = new File(getDataDirFile(), com.hydrogenvm.android.Phone.isGame(this) ? "Caches/app" : "cache");
+             }
+             if (!mCacheDir.exists()) {
+@@ -1214,10 +1215,5 @@
          }
  
 -        int pid = Binder.getCallingPid();
@@ -57,6 +191,17 @@
 +        return checkPermission(permission, Binder.getCallingPid(), Binder.getCallingUid());   // HydrogenVM: the phone is in the same program
      }
  
+@@ -1625,3 +1621,10 @@
+         private final ActivityThread mMainThread;
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    static {
++        registerService("input", new StaticServiceFetcher() { public Object createStaticService() { return new android.hardware.input.InputManager(); } });
++        registerService("display", new StaticServiceFetcher() { public Object createStaticService() { return new android.hardware.display.DisplayManager(); } });
++        registerService("user", new StaticServiceFetcher() { public Object createStaticService() { return new android.os.UserManager(); } });
++        registerService("appops", new StaticServiceFetcher() { public Object createStaticService() { return new AppOpsManager(); } });
++    }
+ }
 --- a/android/app/Notification.java
 +++ b/android/app/Notification.java
 @@ -48,4 +48,7 @@
@@ -74,13 +219,124 @@
 +        text = contentText;
          RemoteViews contentView = new RemoteViews(context.getPackageName(),
                  R.layout.status_bar_latest_event_content);
-@@ -1018,4 +1023,6 @@
+@@ -629,4 +634,35 @@
+      */
+     public static class Builder {
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++        private final Notification later = new Notification();   // what only later versions have
++        private final java.util.ArrayList<Action> laterActions = new java.util.ArrayList<Action>();
++        public Notification build() {
++            final Notification n = getNotification();
++            n.priority = later.priority; n.color = later.color; n.visibility = later.visibility; n.category = later.category;
++            n.extras = later.extras; n.publicVersion = later.publicVersion; n.mGroup = later.mGroup; n.mSort = later.mSort;
++            if (!laterActions.isEmpty()) n.actions = laterActions.toArray(new Action[laterActions.size()]);
++            return n;
++        }
++        public Builder setPriority(int priority) { later.priority = priority; return this; }
++        public Builder setColor(int color) { later.color = color; return this; }
++        public Builder setVisibility(int visibility) { later.visibility = visibility; return this; }
++        public Builder setCategory(String category) { later.category = category; return this; }
++        public Builder setPublicVersion(Notification other) { later.publicVersion = other; return this; }
++        public Builder setExtras(android.os.Bundle extras) { later.extras = extras == null ? new android.os.Bundle() : extras; return this; }
++        public Builder addExtras(android.os.Bundle extras) { later.extras.putAll(extras); return this; }
++        public android.os.Bundle getExtras() { return later.extras; }
++        public Builder setGroup(String group) { later.mGroup = group; return this; }
++        public Builder setGroupSummary(boolean summary) { return this; }
++        public Builder setSortKey(String key) { later.mSort = key; return this; }
++        public Builder setLocalOnly(boolean only) { return this; }
++        public Builder setSubText(CharSequence text) { return this; }
++        public Builder setShowWhen(boolean show) { return this; }
++        public Builder setUsesChronometer(boolean uses) { return this; }
++        public Builder setStyle(Style style) { if (style != null) style.setBuilder(this); return this; }
++        public Builder addPerson(String uri) { return this; }
++        public Builder addAction(int icon, CharSequence title, PendingIntent intent) { return addAction(new Action(icon, title, intent)); }
++        public Builder addAction(Action action) { laterActions.add(action); return this; }
++        public Builder setSound(Uri sound, android.media.AudioAttributes attributes) { return setSound(sound); }
++
+         private Context mContext;
+ 
+@@ -1018,4 +1054,6 @@
          public Notification getNotification() {
              Notification n = new Notification();
 +            n.title = mContentTitle;
 +            n.text = mContentText;
              n.when = mWhen;
              n.icon = mSmallIcon;
+@@ -1046,3 +1084,57 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public static final int PRIORITY_MIN = -2, PRIORITY_LOW = -1, PRIORITY_DEFAULT = 0, PRIORITY_HIGH = 1, PRIORITY_MAX = 2;
++    public int priority, color, visibility;
++    public String category;
++    public android.os.Bundle extras = new android.os.Bundle();
++    public Notification publicVersion;
++    public Action[] actions;
++    private String mGroup, mSort;
++    public String getGroup() { return mGroup; }
++    public String getSortKey() { return mSort; }
++    /** Kept with the notification; the list doesn't show its buttons. */
++    public static class Action {
++        public int icon;
++        public CharSequence title;
++        public PendingIntent actionIntent;
++        private final android.os.Bundle extras = new android.os.Bundle();
++        public Action(int icon, CharSequence title, PendingIntent intent) { this.icon = icon; this.title = title; actionIntent = intent; }
++        public android.os.Bundle getExtras() { return extras; }
++        public static final class Builder {
++            private final Action one;
++            public Builder(int icon, CharSequence title, PendingIntent intent) { one = new Action(icon, title, intent); }
++            public Builder addExtras(android.os.Bundle more) { one.extras.putAll(more); return this; }
++            public android.os.Bundle getExtras() { return one.extras; }
++            public Action build() { return one; }
++        }
++    }
++    /** What a notification looks like when it is pulled open. They stay closed here, so it is its text in short. */
++    public static abstract class Style {
++        protected Builder mBuilder;
++        public void setBuilder(Builder builder) { if (mBuilder != builder) { mBuilder = builder; if (builder != null) builder.setStyle(this); } }
++        public Notification build() { return mBuilder.build(); }
++    }
++    public static class BigTextStyle extends Style {
++        public BigTextStyle() {}
++        public BigTextStyle(Builder builder) { setBuilder(builder); }
++        public BigTextStyle setBigContentTitle(CharSequence title) { return this; }
++        public BigTextStyle setSummaryText(CharSequence text) { return this; }
++        public BigTextStyle bigText(CharSequence text) { return this; }
++    }
++    public static class BigPictureStyle extends Style {
++        public BigPictureStyle() {}
++        public BigPictureStyle(Builder builder) { setBuilder(builder); }
++        public BigPictureStyle setBigContentTitle(CharSequence title) { return this; }
++        public BigPictureStyle setSummaryText(CharSequence text) { return this; }
++        public BigPictureStyle bigPicture(Bitmap picture) { return this; }
++        public BigPictureStyle bigLargeIcon(Bitmap icon) { return this; }
++    }
++    public static class InboxStyle extends Style {
++        public InboxStyle() {}
++        public InboxStyle(Builder builder) { setBuilder(builder); }
++        public InboxStyle setBigContentTitle(CharSequence title) { return this; }
++        public InboxStyle setSummaryText(CharSequence text) { return this; }
++        public InboxStyle addLine(CharSequence line) { return this; }
++    }
+ }
+--- a/android/app/SharedPreferencesImpl.java
++++ b/android/app/SharedPreferencesImpl.java
+@@ -111,5 +111,5 @@
+                 BufferedInputStream str = new BufferedInputStream(
+                         new FileInputStream(mFile), 16*1024);
+-                map = XmlUtils.readMapXml(str);
++                map = mFile.getName().endsWith(".prefs") ? com.hydrogenvm.android.GamePreferences.read(str) : XmlUtils.readMapXml(str);
+                 str.close();
+             } catch (XmlPullParserException e) {
+@@ -574,5 +574,6 @@
+                 return;
+             }
+-            XmlUtils.writeMapXml(mcr.mapToWriteToDisk, str);
++            if (mFile.getName().endsWith(".prefs")) com.hydrogenvm.android.GamePreferences.write(mcr.mapToWriteToDisk, str);
++            else XmlUtils.writeMapXml(mcr.mapToWriteToDisk, str);
+             FileUtils.sync(str);
+             str.close();
 --- a/android/app/WallpaperManager.java
 +++ b/android/app/WallpaperManager.java
 @@ -252,26 +252,7 @@
@@ -210,6 +466,56 @@
 +        changed();
      }
      
+--- a/android/content/ContentResolver.java
++++ b/android/content/ContentResolver.java
+@@ -1658,3 +1658,8 @@
+     private final Context mContext;
+     private static final String TAG = "ContentResolver";
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public final Cursor query(Uri uri, String[] projection, String selection, String[] args, String order, android.os.CancellationSignal cancel) { return query(uri, projection, selection, args, order); }
++    public final ParcelFileDescriptor openFileDescriptor(Uri uri, String mode, android.os.CancellationSignal cancel) throws FileNotFoundException { return openFileDescriptor(uri, mode); }
++    public void takePersistableUriPermission(Uri uri, int flags) {}
++    public void releasePersistableUriPermission(Uri uri, int flags) {}
+ }
+--- a/android/content/Context.java
++++ b/android/content/Context.java
+@@ -2201,3 +2201,17 @@
+         return false;
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public final android.graphics.drawable.Drawable getDrawable(int id) { return getResources().getDrawable(id, getTheme()); }
++    public Context createConfigurationContext(android.content.res.Configuration overrides) { return new ConfigurationContext(this, overrides); }
++    public Context createDisplayContext(android.view.Display display) { return this; }
++    public File[] getExternalFilesDirs(String type) { return new File[] { getExternalFilesDir(type) }; }
++    public File[] getExternalCacheDirs() { return new File[] { getExternalCacheDir() }; }
++    public File[] getObbDirs() { return new File[] { getObbDir() }; }
++    public File[] getExternalMediaDirs() { return new File[] { getExternalFilesDir("media") }; }
++    private File own(String name) { final File f = new File(getFilesDir().getParentFile(), name); f.mkdirs(); return f; }
++    public File getCodeCacheDir() { return own("code_cache"); }
++    public File getNoBackupFilesDir() { return own("no_backup"); }
++    public void startActivity(Intent intent, android.os.Bundle options) { startActivity(intent); }
++    public void startActivities(Intent[] intents, android.os.Bundle options) { startActivities(intents); }
++    public void startIntentSender(IntentSender intent, Intent fill, int mask, int values, int extra, android.os.Bundle options) throws IntentSender.SendIntentException { startIntentSender(intent, fill, mask, values, extra); }
+ }
+--- a/android/content/ContextWrapper.java
++++ b/android/content/ContextWrapper.java
+@@ -488,3 +488,5 @@
+         return mBase.isRestricted();
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    @Override public Context createConfigurationContext(android.content.res.Configuration overrides) { return mBase.createConfigurationContext(overrides); }
+ }
+--- a/android/content/Intent.java
++++ b/android/content/Intent.java
+@@ -6230,3 +6230,8 @@
+         return intent;
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    private ClipData mClip;
++    public void setClipData(ClipData clip) { mClip = clip; }
++    public ClipData getClipData() { return mClip; }
++    public void removeUnsafeExtras() {}
+ }
 --- a/android/content/pm/ManifestDigest.java
 +++ b/android/content/pm/ManifestDigest.java
 @@ -88,5 +88,5 @@
@@ -219,6 +525,16 @@
 +            sb.append(String.format("%02x", b));
              sb.append(',');
          }
+--- a/android/content/pm/PackageManager.java
++++ b/android/content/pm/PackageManager.java
+@@ -1753,4 +1753,7 @@
+             int flags);
+ 
++    /** HydrogenVM: Android 4.4's. No app here offers documents. */
++    public List<ResolveInfo> queryIntentContentProviders(Intent intent, int flags) { return new java.util.ArrayList<ResolveInfo>(); }
++
+     /**
+      * Find a single content provider by its base path name.
 --- a/android/content/pm/PackageParser.java
 +++ b/android/content/pm/PackageParser.java
 @@ -393,10 +393,10 @@
@@ -268,6 +584,100 @@
 +    private native String placeOf(int cookie, String fileName);
      private native final void destroyAsset(int asset);
      private native final int readAssetChar(int asset);
+--- a/android/content/res/Resources.java
++++ b/android/content/res/Resources.java
+@@ -1088,4 +1088,8 @@
+      */
+     public final class Theme {
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++        public Drawable getDrawable(int id) throws NotFoundException { return Resources.this.getDrawable(id); }
++        public Resources getResources() { return Resources.this; }
++
+         /**
+          * Place new attribute values into the theme.  The style resource
+@@ -2208,3 +2212,6 @@
+         mCompatibilityInfo = CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO;
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public Drawable getDrawable(int id, Theme theme) throws NotFoundException { return getDrawable(id); }
++    public Drawable getDrawableForDensity(int id, int density, Theme theme) { return getDrawableForDensity(id, density); }
+ }
+--- a/android/content/res/TypedArray.java
++++ b/android/content/res/TypedArray.java
+@@ -738,3 +738,6 @@
+         return Arrays.toString(mData);
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public int getType(int index) { final TypedValue v = peekValue(index); return v == null ? TypedValue.TYPE_NULL : v.type; }
++    public int getChangingConfigurations() { return 0; }
+ }
+--- a/android/database/Cursor.java
++++ b/android/database/Cursor.java
+@@ -28,5 +28,5 @@
+  * threads should perform its own synchronization when using the Cursor.
+  */
+-public interface Cursor {
++public interface Cursor extends java.io.Closeable {
+     /*
+      * Values returned by {@link #getType(int)}.
+--- a/android/database/sqlite/SQLiteDatabase.java
++++ b/android/database/sqlite/SQLiteDatabase.java
+@@ -2671,3 +2671,7 @@
+      */
+     private native void native_setSqliteSoftHeapLimit(int softHeapLimit);
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void setForeignKeyConstraintsEnabled(boolean enable) { execSQL("PRAGMA foreign_keys = " + (enable ? "ON" : "OFF")); }
++    public boolean isWriteAheadLoggingEnabled() { return false; }
++    public static boolean deleteDatabase(java.io.File file) { boolean gone = file.delete(); gone |= new java.io.File(file.getPath() + "-journal").delete(); return gone; }
+ }
+--- a/android/database/sqlite/SQLiteOpenHelper.java
++++ b/android/database/sqlite/SQLiteOpenHelper.java
+@@ -317,3 +317,5 @@
+      */
+     public void onOpen(SQLiteDatabase db) {}
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void setWriteAheadLoggingEnabled(boolean enabled) {}
+ }
+--- a/android/hardware/SensorManager.java
++++ b/android/hardware/SensorManager.java
+@@ -2060,13 +2060,17 @@
+     }
+ 
+-    private static native void nativeClassInit();
+-
+-    private static native int sensors_module_init();
+-    private static native int sensors_module_get_next_sensor(Sensor sensor, int next);
++    private static void nativeClassInit() { }   // HydrogenVM
++
++    private static int sensors_module_init() { return 0; }   // HydrogenVM
++    private static int sensors_module_get_next_sensor(Sensor sensor, int next) { return -1; }   // HydrogenVM: none
+ 
+     // Used within this module from outside SensorManager, don't make private
+-    static native int sensors_create_queue();
+-    static native void sensors_destroy_queue(int queue);
+-    static native boolean sensors_enable_sensor(int queue, String name, int sensor, int enable);
+-    static native int sensors_data_poll(int queue, float[] values, int[] status, long[] timestamp);
++    static int sensors_create_queue() { return 0; }   // HydrogenVM
++    static void sensors_destroy_queue(int queue) { }   // HydrogenVM
++    static boolean sensors_enable_sensor(int queue, String name, int sensor, int enable) { return false; }   // HydrogenVM
++    static int sensors_data_poll(int queue, float[] values, int[] status, long[] timestamp) { return -1; }   // HydrogenVM
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public boolean registerListener(SensorEventListener listener, Sensor sensor, int rate, int latency) { return registerListener(listener, sensor, rate); }
++    public boolean registerListener(SensorEventListener listener, Sensor sensor, int rate, int latency, Handler handler) { return registerListener(listener, sensor, rate, handler); }
++    public boolean flush(SensorEventListener listener) { return false; }
+ }
+--- a/android/media/AudioManager.java
++++ b/android/media/AudioManager.java
+@@ -2047,3 +2047,9 @@
+     }
+ 
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public static final String PROPERTY_OUTPUT_SAMPLE_RATE = "android.media.property.OUTPUT_SAMPLE_RATE", PROPERTY_OUTPUT_FRAMES_PER_BUFFER = "android.media.property.OUTPUT_FRAMES_PER_BUFFER";
++    public String getProperty(String key) { return key.equals(PROPERTY_OUTPUT_SAMPLE_RATE) ? "44100" : key.equals(PROPERTY_OUTPUT_FRAMES_PER_BUFFER) ? "512" : null; }
++    public boolean isVolumeFixed() { return false; }
++    public int generateAudioSessionId() { return ++sSessions; }
++    private static int sSessions;
+ }
 --- a/android/media/MediaPlayer.java
 +++ b/android/media/MediaPlayer.java
 @@ -523,6 +523,4 @@
@@ -524,6 +934,20 @@
 +    private void native_finalize() { if (mNativeContext != 0) drop(mNativeContext); }   // HydrogenVM
  
      /**
+@@ -1932,3 +2020,5 @@
+     private OnInfoListener mOnInfoListener;
+ 
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void setAudioAttributes(AudioAttributes attributes) { setAudioStreamType(attributes.stream()); }
+ }
+--- a/android/net/ConnectivityManager.java
++++ b/android/net/ConnectivityManager.java
+@@ -835,3 +835,5 @@
+         return false;
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public boolean isActiveNetworkMetered() { return false; }
+ }
 --- a/android/net/NetworkUtils.java
 +++ b/android/net/NetworkUtils.java
 @@ -168,5 +168,5 @@
@@ -677,6 +1101,27 @@
 +    private final void destroy() {  }   // HydrogenVM
      
      private static final void sendDeathNotice(DeathRecipient recipient) {
+--- a/android/os/Bundle.java
++++ b/android/os/Bundle.java
+@@ -1668,3 +1668,6 @@
+         return "Bundle[" + mMap.toString() + "]";
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void putBinder(String key, IBinder value) { putIBinder(key, value); }
++    public IBinder getBinder(String key) { return getIBinder(key); }
+ }
+--- a/android/os/Environment.java
++++ b/android/os/Environment.java
+@@ -462,3 +462,9 @@
+         return path == null ? new File(defaultPath) : new File(path);
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public static final String DIRECTORY_DOCUMENTS = "Documents";
++    public static String getStorageState(java.io.File path) { return getExternalStorageState(); }
++    public static String getExternalStorageState(java.io.File path) { return getExternalStorageState(); }
++    public static boolean isExternalStorageRemovable(java.io.File path) { return false; }
++    public static boolean isExternalStorageEmulated(java.io.File path) { return true; }
+ }
 --- a/android/os/FileUtils.java
 +++ b/android/os/FileUtils.java
 @@ -84,14 +84,26 @@
@@ -719,6 +1164,22 @@
 +    public static int getFatVolumeId(String mountPoint) { return -1; }   // HydrogenVM
  
      /**
+--- a/android/os/HandlerThread.java
++++ b/android/os/HandlerThread.java
+@@ -106,3 +106,5 @@
+         return mTid;
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public boolean quitSafely() { return quit(); }
+ }
+--- a/android/os/Looper.java
++++ b/android/os/Looper.java
+@@ -252,3 +252,5 @@
+                 long threadStart, long threadTime);
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void quitSafely() { quit(); }
+ }
 --- a/android/os/MessageQueue.java
 +++ b/android/os/MessageQueue.java
 @@ -32,4 +32,8 @@
@@ -1049,6 +1510,15 @@
 +        FileDescriptor fd = hvmx.X.fd(datagramSocket);
          return fd != null ? new ParcelFileDescriptor(fd) : null;
      }
+--- a/android/os/PowerManager.java
++++ b/android/os/PowerManager.java
+@@ -558,3 +558,6 @@
+     IPowerManager mService;
+     Handler mHandler;
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public boolean isInteractive() { return isScreenOn(); }
++    public boolean isPowerSaveMode() { return false; }
+ }
 --- a/android/os/Process.java
 +++ b/android/os/Process.java
 @@ -527,5 +527,5 @@
@@ -1268,6 +1738,24 @@
 +        for (int i = 0; i < all.length; i += 2) KNOWN.put(all[i], all[i + 1]);
 +    }
  }
+--- a/android/os/Vibrator.java
++++ b/android/os/Vibrator.java
+@@ -125,3 +125,6 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void vibrate(long time, android.media.AudioAttributes attributes) { vibrate(time); }
++    public void vibrate(long[] times, int repeat, android.media.AudioAttributes attributes) { vibrate(times, repeat); }
+ }
+--- a/android/preference/PreferenceManager.java
++++ b/android/preference/PreferenceManager.java
+@@ -369,5 +369,5 @@
+ 
+     private static String getDefaultSharedPreferencesName(Context context) {
+-        return context.getPackageName() + "_preferences";
++        return com.hydrogenvm.android.Phone.isGame(context) ? "default_prefs" : context.getPackageName() + "_preferences";
+     }
+ 
 --- a/android/provider/Browser.java
 +++ b/android/provider/Browser.java
 @@ -569,5 +569,5 @@
@@ -1277,6 +1765,48 @@
 +        
      }
  
+--- a/android/text/Html.java
++++ b/android/text/Html.java
+@@ -862,3 +862,16 @@
+       }
+ 
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public static String escapeHtml(CharSequence text) {
++        final StringBuilder out = new StringBuilder();
++        for (int i = 0; i < text.length(); ++i) {
++            final char c = text.charAt(i);
++            if (c == '<') out.append("&lt;");
++            else if (c == '>') out.append("&gt;");
++            else if (c == '&') out.append("&amp;");
++            else if (c > 0x7e || c < ' ') out.append("&#").append((int) c).append(';');
++            else out.append(c);
++        }
++        return out.toString();
++    }
+ }
+--- a/android/text/TextDirectionHeuristic.java
++++ b/android/text/TextDirectionHeuristic.java
+@@ -23,4 +23,5 @@
+  */
+ public interface TextDirectionHeuristic {
+-    /** @hide */ boolean isRtl(char[] text, int start, int count);
++    boolean isRtl(char[] text, int start, int count);
++    boolean isRtl(CharSequence text, int start, int count);
+ }
+--- a/android/text/TextDirectionHeuristics.java
++++ b/android/text/TextDirectionHeuristics.java
+@@ -90,4 +90,11 @@
+ 
+         @Override
++        public boolean isRtl(CharSequence text, int start, int count) {
++            if (text == null || start < 0 || count < 0 || text.length() - count < start) throw new IllegalArgumentException();
++            char[] chars = new char[count];
++            TextUtils.getChars(text, start, start + count, chars, 0);
++            return isRtl(chars, 0, count);
++        }
++
+         public boolean isRtl(char[] chars, int start, int count) {
+             if (chars == null || start < 0 || count < 0 || chars.length - count < start) {
 --- a/android/text/format/Time.java
 +++ b/android/text/format/Time.java
 @@ -204,5 +204,31 @@
@@ -1656,6 +2186,24 @@
 +    private void init(int display) { mPixelFormat = android.graphics.PixelFormat.RGBA_8888; mRefreshRate = 60; mDensity = com.hydrogenvm.android.Phone.density; mDpiX = mDpiY = com.hydrogenvm.android.Phone.density * 160; }   // HydrogenVM
  
      private final CompatibilityInfoHolder mCompatibilityInfo;
+@@ -407,4 +407,16 @@
+         return new Display(displayId, compat);
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public String getName() { return "Built-in Screen"; }
++    public int getFlags() { return 0; }
++    public boolean isValid() { return true; }
++    public int getState() { return 2; }
++    public float[] getSupportedRefreshRates() { return new float[] { getRefreshRate() }; }
++    public long getAppVsyncOffsetNanos() { return 0; }
++    public long getPresentationDeadlineNanos() { return 16666667; }
++    public void getCurrentSizeRange(Point small, Point large) {
++        final int w = getWidth(), h = getHeight();
++        small.set(Math.min(w, h), Math.min(w, h));
++        large.set(Math.max(w, h), Math.max(w, h));
++    }
+ }
+-
 --- a/android/view/GLES20Canvas.java
 +++ b/android/view/GLES20Canvas.java
 @@ -69,5 +69,5 @@
@@ -1700,6 +2248,21 @@
      }
 +    /** HydrogenVM: who gets what the player does; the window manager hands it over on the main thread. */
 +    public InputHandler handler;
+ }
+--- a/android/view/InputDevice.java
++++ b/android/view/InputDevice.java
+@@ -629,3 +629,12 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public String getDescriptor() { return "hydrogenvm:" + getId(); }
++    public int getVendorId() { return 0; }
++    public int getProductId() { return 0; }
++    public int getControllerNumber() { return 0; }
++    public boolean isVirtual() { return getId() < 0; }
++    public android.os.Vibrator getVibrator() { return new android.os.Vibrator() { @Override public boolean hasVibrator() { return false; } @Override public void vibrate(long time) {} @Override public void vibrate(long[] times, int repeat) {} @Override public void cancel() {} }; }
++    public boolean[] hasKeys(int... keys) { return new boolean[keys.length]; }
++    public boolean supportsSource(int source) { return (getSources() & source) == source; }
  }
 --- a/android/view/InputQueue.java
 +++ b/android/view/InputQueue.java
@@ -1754,6 +2317,24 @@
 +    private boolean native_isSystemKey(int keyCode) { return keyCode == KEYCODE_BACK || keyCode == KEYCODE_HOME || keyCode == KEYCODE_MENU || keyCode == KEYCODE_SEARCH || keyCode == KEYCODE_CALL || keyCode == KEYCODE_ENDCALL || keyCode == KEYCODE_POWER || keyCode == KEYCODE_CAMERA || keyCode == KEYCODE_FOCUS || keyCode >= KEYCODE_VOLUME_UP && keyCode <= KEYCODE_VOLUME_DOWN || keyCode >= KEYCODE_MEDIA_PLAY_PAUSE && keyCode <= KEYCODE_MEDIA_FAST_FORWARD || keyCode == KEYCODE_HEADSETHOOK || keyCode == KEYCODE_MUTE; }   // HydrogenVM
 +    private boolean native_hasDefaultAction(int keyCode) { return native_isSystemKey(keyCode); }   // HydrogenVM
  }
+--- a/android/view/MotionEvent.java
++++ b/android/view/MotionEvent.java
+@@ -3423,3 +3423,5 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public boolean isFromSource(int source) { return (getSource() & source) == source; }
+ }
+--- a/android/view/ScaleGestureDetector.java
++++ b/android/view/ScaleGestureDetector.java
+@@ -736,3 +736,7 @@
+         return mCurrEvent.getEventTime();
+     }
++
++    // HydrogenVM: Android 4.4's. Two fingers only here.
++    public void setQuickScaleEnabled(boolean scales) {}
++    public boolean isQuickScaleEnabled() { return false; }
+ }
 --- a/android/view/Surface.java
 +++ b/android/view/Surface.java
 @@ -59,5 +59,5 @@
@@ -1774,7 +2355,7 @@
  
      /** unlock the surface and asks a page flip */
 -    public native   void unlockCanvasAndPost(Canvas canvas);
-+    public   void unlockCanvasAndPost(Canvas canvas) { com.hydrogenvm.android.Windows.drawn(this); }   // HydrogenVM
++    public   void unlockCanvasAndPost(Canvas canvas) { if (!locked) throw new IllegalStateException("Surface was not locked"); locked = false; com.hydrogenvm.android.Windows.drawn(this); }   // HydrogenVM
  
      /** 
 @@ -84,5 +84,5 @@
@@ -1822,7 +2403,7 @@
 -    private native Canvas lockCanvasNative(Rect dirty);   
 +    public void destroy() { picture = null; }   // HydrogenVM
 +    
-+    private Canvas lockCanvasNative(Rect dirty) { if (picture == null) return null; mCanvas.setBitmap(picture); mCanvas.restoreToCount(1); mCanvas.save(); if (dirty == null || dirty.isEmpty()) { if (dirty != null) dirty.set(0, 0, picture.getWidth(), picture.getHeight()); } else mCanvas.clipRect(dirty); return mCanvas; }   // HydrogenVM   
++    private Canvas lockCanvasNative(Rect dirty) { if (picture == null) return null; if (locked) throw new IllegalArgumentException("Surface was already locked"); locked = true; mCanvas.setBitmap(picture); mCanvas.restoreToCount(1); mCanvas.save(); if (dirty == null || dirty.isEmpty()) { if (dirty != null) dirty.set(0, 0, picture.getWidth(), picture.getHeight()); } else mCanvas.clipRect(dirty); return mCanvas; }   // HydrogenVM   
      
      /*
 @@ -395,5 +395,5 @@
@@ -1919,7 +2500,7 @@
 +    public   void setFlags(int flags, int mask) { }   // HydrogenVM
  
  
-@@ -522,12 +522,14 @@
+@@ -522,12 +522,15 @@
      }
      
 -    private native void init(SurfaceSession s,
@@ -1941,6 +2522,367 @@
 +    private int getIdentity() { return mSurfaceGenerationId; }   // HydrogenVM
 +    /** HydrogenVM: what is drawn on. */
 +    public Bitmap picture;
++    private boolean locked;
+ }
+--- a/android/view/SurfaceView.java
++++ b/android/view/SurfaceView.java
+@@ -492,4 +492,5 @@
+                     }
+                     
++                    if (isFixedSize()) mSurfaceFrame.set(0, 0, myWidth, myHeight);   // HydrogenVM: the surface's size, not the view's
+                     final int surfaceWidth = mSurfaceFrame.right;
+                     final int surfaceHeight = mSurfaceFrame.bottom;
+--- a/android/view/View.java
++++ b/android/view/View.java
+@@ -4551,4 +4551,5 @@
+      */
+     protected boolean fitSystemWindows(Rect insets) {
++        if (heardInsets(insets)) return false;   // HydrogenVM
+         if ((mViewFlags & FITS_SYSTEM_WINDOWS) == FITS_SYSTEM_WINDOWS) {
+             mPaddingLeft = insets.left;
+@@ -14852,4 +14853,8 @@
+      */
+     public static class AccessibilityDelegate {
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++        public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider(View host) { return null; }
++        public boolean performAccessibilityAction(View host, int action, android.os.Bundle arguments) { return false; }
++
+ 
+         /**
+@@ -14997,3 +15002,116 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public static final int IMPORTANT_FOR_ACCESSIBILITY_AUTO = 0, IMPORTANT_FOR_ACCESSIBILITY_YES = 1, IMPORTANT_FOR_ACCESSIBILITY_NO = 2, IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS = 4;
++    private static final java.util.concurrent.atomic.AtomicInteger NEXT_ID = new java.util.concurrent.atomic.AtomicInteger(1);
++    public static int generateViewId() {
++        for (;;) {
++            final int id = NEXT_ID.get();
++            if (NEXT_ID.compareAndSet(id, id + 1 > 0x00FFFFFF ? 1 : id + 1)) return id;
++        }
++    }
++    public interface OnApplyWindowInsetsListener { WindowInsets onApplyWindowInsets(View v, WindowInsets insets); }
++    private static final class Later {   // most views have none of it
++        int important, live, labelFor, textAlignment, transientStates;
++        float elevation, translationZ;
++        boolean clip, nested, laidOut;
++        Rect bounds;
++        String transition;
++        ViewOutlineProvider outline = ViewOutlineProvider.BACKGROUND;
++        android.animation.StateListAnimator states;
++        android.content.res.ColorStateList tint;
++        android.graphics.PorterDuff.Mode tintMode;
++        OnApplyWindowInsetsListener insets;
++    }
++    private Later mLater;
++    private Later later() { return mLater != null ? mLater : (mLater = new Later()); }
++    private static final Later NONE = new Later();
++    private Later known() { return mLater != null ? mLater : NONE; }
++    public void setBackground(Drawable background) { setBackgroundDrawable(background); }
++    public int getMinimumWidth() { return mMinWidth; }
++    public int getMinimumHeight() { return mMinHeight; }
++    public boolean getFitsSystemWindows() { return (mViewFlags & FITS_SYSTEM_WINDOWS) == FITS_SYSTEM_WINDOWS; }
++    public int getImportantForAccessibility() { return known().important; }
++    public void setImportantForAccessibility(int mode) { later().important = mode; }
++    public boolean isImportantForAccessibility() { final int mode = known().important; return mode == IMPORTANT_FOR_ACCESSIBILITY_YES || mode == IMPORTANT_FOR_ACCESSIBILITY_AUTO && isClickable(); }
++    public int getAccessibilityLiveRegion() { return known().live; }
++    public void setAccessibilityLiveRegion(int mode) { later().live = mode; }
++    public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider() { return mAccessibilityDelegate == null ? null : mAccessibilityDelegate.getAccessibilityNodeProvider(this); }
++    public boolean performAccessibilityAction(int action, android.os.Bundle arguments) { return mAccessibilityDelegate != null && mAccessibilityDelegate.performAccessibilityAction(this, action, arguments); }
++    public void announceForAccessibility(CharSequence text) {}   // nobody reads the screen aloud
++    public ViewParent getParentForAccessibility() { return mParent; }
++    public int getLabelFor() { return known().labelFor == 0 ? NO_ID : known().labelFor; }
++    public void setLabelFor(int id) { later().labelFor = id; }
++    public void setTextAlignment(int alignment) { later().textAlignment = alignment; }
++    public int getTextAlignment() { return known().textAlignment == 0 ? 1 : known().textAlignment; }
++    public void postInvalidateOnAnimation() { postInvalidate(); }
++    public void postInvalidateOnAnimation(int left, int top, int right, int bottom) { postInvalidate(left, top, right, bottom); }
++    public void postOnAnimation(Runnable action) { postDelayed(action, 16); }
++    public void postOnAnimationDelayed(Runnable action, long delay) { postDelayed(action, 16 + delay); }
++    public boolean hasTransientState() { return known().transientStates > 0; }
++    public void setHasTransientState(boolean has) { later().transientStates += has ? 1 : -1; }
++    public boolean hasOverlappingRendering() { return true; }
++    public boolean isAttachedToWindow() { return mAttachInfo != null; }
++    public boolean isLaidOut() { return mAttachInfo != null && getWidth() > 0 && !isLayoutRequested() || known().laidOut; }
++    public boolean isInLayout() { return false; }
++    public boolean isLayoutDirectionResolved() { return true; }
++    public Display getDisplay() { return mAttachInfo == null ? null : WindowManagerImpl.getDefault().getDefaultDisplay(); }
++    public void setLayerPaint(Paint paint) { setLayerType(getLayerType(), paint); }
++    public Rect getClipBounds() { return known().bounds == null ? null : new Rect(known().bounds); }
++    public void setClipBounds(Rect bounds) { later().bounds = bounds == null ? null : new Rect(bounds); invalidate(); }
++    public void requestFitSystemWindows() { requestLayout(); }
++    public void requestApplyInsets() { requestLayout(); }
++    public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener listener) { later().insets = listener; }
++    public WindowInsets onApplyWindowInsets(WindowInsets insets) { return insets; }
++    public WindowInsets getRootWindowInsets() { return mAttachInfo == null ? null : new WindowInsets(mAttachInfo.mContentInsets); }
++    public WindowInsets dispatchApplyWindowInsets(WindowInsets insets) {
++        return known().insets != null ? known().insets.onApplyWindowInsets(this, insets) : onApplyWindowInsets(insets);
++    }
++    public WindowInsets computeSystemWindowInsets(WindowInsets in, Rect out) { return in; }
++    private boolean heardInsets(Rect insets) {   // from fitSystemWindows
++        if (known().insets == null) return false;
++        known().insets.onApplyWindowInsets(this, new WindowInsets(insets));
++        return true;
++    }
++    // Kept, but no shadow is drawn.
++    public void setElevation(float elevation) { later().elevation = elevation; }
++    public float getElevation() { return known().elevation; }
++    public void setTranslationZ(float z) { later().translationZ = z; }
++    public float getTranslationZ() { return known().translationZ; }
++    public void setZ(float z) { setTranslationZ(z - getElevation()); }
++    public float getZ() { return getElevation() + getTranslationZ(); }
++    public void setOutlineProvider(ViewOutlineProvider provider) { later().outline = provider; }
++    public ViewOutlineProvider getOutlineProvider() { return known().outline; }
++    public void invalidateOutline() {}
++    public void setClipToOutline(boolean clip) { later().clip = clip; }
++    public boolean getClipToOutline() { return known().clip; }
++    public void setStateListAnimator(android.animation.StateListAnimator animator) { later().states = animator; }
++    public android.animation.StateListAnimator getStateListAnimator() { return known().states; }
++    public void setTransitionName(String name) { later().transition = name; }
++    public String getTransitionName() { return known().transition; }
++    public void drawableHotspotChanged(float x, float y) {}
++    public void setBackgroundTintList(android.content.res.ColorStateList tint) { later().tint = tint; tintBackground(); }
++    public android.content.res.ColorStateList getBackgroundTintList() { return known().tint; }
++    public void setBackgroundTintMode(android.graphics.PorterDuff.Mode mode) { later().tintMode = mode; tintBackground(); }
++    public android.graphics.PorterDuff.Mode getBackgroundTintMode() { return known().tintMode; }
++    private void tintBackground() {
++        final Drawable back = getBackground();
++        if (back == null) return;
++        final android.content.res.ColorStateList tint = known().tint;
++        if (tint == null) back.clearColorFilter();
++        else back.setColorFilter(tint.getColorForState(getDrawableState(), tint.getDefaultColor()), known().tintMode != null ? known().tintMode : android.graphics.PorterDuff.Mode.SRC_IN);
++    }
++    public void setNestedScrollingEnabled(boolean enabled) { later().nested = enabled; }
++    public boolean isNestedScrollingEnabled() { return known().nested; }
++    public boolean startNestedScroll(int axes) { return false; }
++    public void stopNestedScroll() {}
++    public boolean hasNestedScrollingParent() { return false; }
++    public boolean dispatchNestedScroll(int dx, int dy, int leftX, int leftY, int[] offset) { return false; }
++    public boolean dispatchNestedPreScroll(int dx, int dy, int[] consumed, int[] offset) { return false; }
++    public boolean dispatchNestedFling(float x, float y, boolean consumed) { return false; }
++    public boolean dispatchNestedPreFling(float x, float y) { return false; }
++    public void onRtlPropertiesChanged(int direction) {}
++    public int getWindowSystemUiVisibility() { return mAttachInfo != null ? mAttachInfo.mSystemUiVisibility : 0; }
++    public void onWindowSystemUiVisibilityChanged(int visible) {}
++    public void cancelPendingInputEvents() { cancelLongPress(); }
+ }
+--- a/android/view/ViewGroup.java
++++ b/android/view/ViewGroup.java
+@@ -5375,4 +5375,10 @@
+      */
+     public static class MarginLayoutParams extends ViewGroup.LayoutParams {
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++        public int getLayoutDirection() { return 0; }
++        public void setLayoutDirection(int direction) {}
++        public void setMarginStart(int start) { startMargin = start; leftMargin = start; }
++        public void setMarginEnd(int end) { endMargin = end; rightMargin = end; }
++
+         /**
+          * The left margin in pixels of the child. Whenever this value is changed, a call to
+@@ -5709,3 +5715,22 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    private int mLayoutMode;
++    private boolean mAsOne;
++    public boolean getClipToPadding() { return (mGroupFlags & FLAG_CLIP_TO_PADDING) == FLAG_CLIP_TO_PADDING; }
++    public boolean getClipChildren() { return (mGroupFlags & FLAG_CLIP_CHILDREN) != 0; }
++    public int getLayoutMode() { return mLayoutMode; }
++    public void setLayoutMode(int mode) { mLayoutMode = mode; }
++    public int getNestedScrollAxes() { return 0; }
++    public boolean isTransitionGroup() { return mAsOne; }
++    public void setTransitionGroup(boolean one) { mAsOne = one; }
++    public void setTouchscreenBlocksFocus(boolean blocks) {}
++    public boolean getTouchscreenBlocksFocus() { return false; }
++    public boolean onStartNestedScroll(View child, View target, int axes) { return false; }
++    public void onNestedScrollAccepted(View child, View target, int axes) {}
++    public void onStopNestedScroll(View child) {}
++    public void onNestedScroll(View target, int dx, int dy, int leftX, int leftY) {}
++    public void onNestedPreScroll(View target, int dx, int dy, int[] consumed) {}
++    public boolean onNestedFling(View target, float x, float y, boolean consumed) { return false; }
++    public boolean onNestedPreFling(View target, float x, float y) { return false; }
+ }
+--- a/android/view/ViewPropertyAnimator.java
++++ b/android/view/ViewPropertyAnimator.java
+@@ -631,4 +631,7 @@
+         }
+         mAnimatorMap.put(animator, new PropertyBundle(propertyMask, nameValueList));
++        if (mStart != null) mStarts.put(animator, mStart);   // HydrogenVM
++        if (mEnd != null) mEnds.put(animator, mEnd);
++        mStart = mEnd = null;
+         animator.addUpdateListener(mAnimatorEventListener);
+         animator.addListener(mAnimatorEventListener);
+@@ -804,4 +807,5 @@
+                 mListener.onAnimationStart(animation);
+             }
++            later(mStarts, animation);   // HydrogenVM
+         }
+ 
+@@ -811,4 +815,5 @@
+                 mListener.onAnimationCancel(animation);
+             }
++            mEnds.remove(animation);   // HydrogenVM
+         }
+ 
+@@ -826,4 +831,5 @@
+             }
+             mAnimatorMap.remove(animation);
++            later(mEnds, animation);   // HydrogenVM
+         }
+ 
+@@ -871,5 +877,23 @@
+             // via the call to setAlphaNoInvalidation(), above
+             mView.invalidate(alphaHandled);
+-        }
+-    }
++            if (mOnUpdate != null) mOnUpdate.onAnimationUpdate(animation);   // HydrogenVM
++        }
++    }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    private Runnable mStart, mEnd;
++    private ValueAnimator.AnimatorUpdateListener mOnUpdate;
++    private final HashMap<Animator, Runnable> mStarts = new HashMap<Animator, Runnable>(), mEnds = new HashMap<Animator, Runnable>();
++    private static void later(HashMap<Animator, Runnable> of, Animator animation) {
++        final Runnable one = of.remove(animation);
++        if (one != null) one.run();
++    }
++    public TimeInterpolator getInterpolator() { return mInterpolatorSet ? mInterpolator : null; }
++    public ViewPropertyAnimator setUpdateListener(ValueAnimator.AnimatorUpdateListener listener) { mOnUpdate = listener; return this; }
++    public ViewPropertyAnimator withLayer() { return this; }
++    public ViewPropertyAnimator withStartAction(Runnable action) { mStart = action; return this; }
++    public ViewPropertyAnimator withEndAction(Runnable action) { mEnd = action; return this; }
++    public ViewPropertyAnimator z(float value) { mView.setZ(value); return this; }
++    public ViewPropertyAnimator zBy(float value) { mView.setZ(mView.getZ() + value); return this; }
++    public ViewPropertyAnimator translationZ(float value) { mView.setTranslationZ(value); return this; }
++    public ViewPropertyAnimator translationZBy(float value) { mView.setTranslationZ(mView.getTranslationZ() + value); return this; }
+ }
+--- a/android/view/ViewRootImpl.java
++++ b/android/view/ViewRootImpl.java
+@@ -1821,4 +1821,5 @@
+ 
+     private void draw(boolean fullRedrawNeeded) {
++        if (mAttachInfo != null) mAttachInfo.mTreeObserver.dispatchOnDraw();   // HydrogenVM
+         Surface surface = mSurface;
+         if (surface == null || !surface.isValid()) {
+@@ -2556,4 +2557,5 @@
+                     mAttachInfo.mKeyDispatchState.reset();
+                     mView.dispatchWindowFocusChanged(hasWindowFocus);
++                    if (mAttachInfo != null) mAttachInfo.mTreeObserver.dispatchOnWindowFocusChange(hasWindowFocus);   // HydrogenVM
+                 }
+ 
+--- a/android/view/ViewTreeObserver.java
++++ b/android/view/ViewTreeObserver.java
+@@ -650,3 +650,26 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public interface OnDrawListener { void onDraw(); }
++    public interface OnWindowFocusChangeListener { void onWindowFocusChanged(boolean has); }
++    public interface OnWindowAttachListener { void onWindowAttached(); void onWindowDetached(); }
++    private CopyOnWriteArrayList<OnDrawListener> mOnDraw;
++    private CopyOnWriteArrayList<OnWindowFocusChangeListener> mOnFocus;
++    public void removeOnGlobalLayoutListener(OnGlobalLayoutListener victim) { removeGlobalOnLayoutListener(victim); }
++    public void addOnDrawListener(OnDrawListener one) {
++        checkIsAlive();
++        if (mOnDraw == null) mOnDraw = new CopyOnWriteArrayList<OnDrawListener>();
++        mOnDraw.add(one);
++    }
++    public void removeOnDrawListener(OnDrawListener one) { if (mOnDraw != null) mOnDraw.remove(one); }
++    public void addOnWindowFocusChangeListener(OnWindowFocusChangeListener one) {
++        checkIsAlive();
++        if (mOnFocus == null) mOnFocus = new CopyOnWriteArrayList<OnWindowFocusChangeListener>();
++        mOnFocus.add(one);
++    }
++    public void removeOnWindowFocusChangeListener(OnWindowFocusChangeListener one) { if (mOnFocus != null) mOnFocus.remove(one); }
++    public void addOnWindowAttachListener(OnWindowAttachListener one) {}
++    public void removeOnWindowAttachListener(OnWindowAttachListener one) {}
++    final void dispatchOnDraw() { if (mOnDraw != null) for (OnDrawListener one : mOnDraw) one.onDraw(); }
++    final void dispatchOnWindowFocusChange(boolean has) { if (mOnFocus != null) for (OnWindowFocusChangeListener one : mOnFocus) one.onWindowFocusChanged(has); }
+ }
+--- a/android/view/Window.java
++++ b/android/view/Window.java
+@@ -1258,3 +1258,14 @@
+      */
+     public void setUiOptions(int uiOptions, int mask) { }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    private int mStatusBarColor = 0xff000000, mNavigationBarColor = 0xff000000;
++    public void setStatusBarColor(int color) { mStatusBarColor = color; }
++    public int getStatusBarColor() { return mStatusBarColor; }
++    public void setNavigationBarColor(int color) { mNavigationBarColor = color; }
++    public int getNavigationBarColor() { return mNavigationBarColor; }
++    public void setElevation(float elevation) {}
++    public void setClipToOutline(boolean clip) {}
++    public void setTransitionBackgroundFadeDuration(long time) {}
++    public void setAllowEnterTransitionOverlap(boolean allow) {}
++    public void setAllowReturnTransitionOverlap(boolean allow) {}
+ }
+--- a/android/view/accessibility/AccessibilityManager.java
++++ b/android/view/accessibility/AccessibilityManager.java
+@@ -400,3 +400,7 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public interface TouchExplorationStateChangeListener { void onTouchExplorationStateChanged(boolean enabled); }
++    public boolean addTouchExplorationStateChangeListener(TouchExplorationStateChangeListener listener) { return true; }   // it never changes
++    public boolean removeTouchExplorationStateChangeListener(TouchExplorationStateChangeListener listener) { return true; }
+ }
+--- a/android/widget/ImageView.java
++++ b/android/widget/ImageView.java
+@@ -1061,3 +1061,17 @@
+         }
+     }
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    private android.content.res.ColorStateList mTint;
++    private PorterDuff.Mode mTintMode = PorterDuff.Mode.SRC_IN;
++    public void setImageTintList(android.content.res.ColorStateList tint) { mTint = tint; if (tint == null) clearColorFilter(); else setColorFilter(tint.getColorForState(getDrawableState(), tint.getDefaultColor()), mTintMode); }
++    public android.content.res.ColorStateList getImageTintList() { return mTint; }
++    public void setImageTintMode(PorterDuff.Mode mode) { mTintMode = mode == null ? PorterDuff.Mode.SRC_IN : mode; setImageTintList(mTint); }
++    public PorterDuff.Mode getImageTintMode() { return mTintMode; }
++    public boolean getCropToPadding() { return mCropToPadding; }
++    public void setCropToPadding(boolean crop) { mCropToPadding = crop; requestLayout(); invalidate(); }
++    public int getMaxWidth() { return mMaxWidth; }
++    public int getMaxHeight() { return mMaxHeight; }
++    public boolean getAdjustViewBounds() { return mAdjustViewBounds; }
++    public int getImageAlpha() { return mAlpha; }
++    public void setImageAlpha(int alpha) { setAlpha(alpha); }
+ }
+--- a/android/widget/RemoteViews.java
++++ b/android/widget/RemoteViews.java
+@@ -1669,3 +1669,6 @@
+         }
+     };
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public void setTextViewTextSize(int view, int unit, float size) { setFloat(view, "setTextSize", android.util.TypedValue.applyDimension(unit, size, android.content.res.Resources.getSystem().getDisplayMetrics()) / android.content.res.Resources.getSystem().getDisplayMetrics().scaledDensity); }
++    public void setViewPadding(int view, int left, int top, int right, int bottom) {}
+ }
+--- a/android/widget/TextView.java
++++ b/android/widget/TextView.java
+@@ -11590,3 +11590,26 @@
+     // New state used to change background based on whether this TextView is multiline.
+     private static final int[] MULTILINE_STATE_SET = { R.attr.state_multiline };
++    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    private float mLetters;
++    public int getMaxLines() { return mMaxMode == LINES ? mMaximum : -1; }
++    public int getMinLines() { return mMinMode == LINES ? mMinimum : -1; }
++    public int getMaxHeight() { return mMaxMode == PIXELS ? mMaximum : -1; }
++    public int getMinHeight() { return mMinMode == PIXELS ? mMinimum : -1; }
++    public int getMinWidth() { return mMinWidthMode == PIXELS ? mMinWidth : -1; }
++    public int getMaxWidth() { return mMaxWidthMode == PIXELS ? mMaxWidth : -1; }
++    public int getMinEms() { return mMinWidthMode == EMS ? mMinWidth : -1; }
++    public int getMaxEms() { return mMaxWidthMode == EMS ? mMaxWidth : -1; }
++    public boolean getIncludeFontPadding() { return mIncludePad; }
++    public float getLineSpacingMultiplier() { return mSpacingMult; }
++    public float getLineSpacingExtra() { return mSpacingAdd; }
++    public int getMarqueeRepeatLimit() { return mMarqueeRepeatLimit; }
++    public java.util.Locale getTextLocale() { return java.util.Locale.getDefault(); }
++    public void setTextLocale(java.util.Locale locale) {}
++    public void setLetterSpacing(float spacing) { mLetters = spacing; }
++    public float getLetterSpacing() { return mLetters; }
++    public void setElegantTextHeight(boolean elegant) {}
++    public void setFontFeatureSettings(String settings) {}
++    public String getFontFeatureSettings() { return null; }
++    public void setShowSoftInputOnFocus(boolean show) {}
++    public boolean getShowSoftInputOnFocus() { return true; }
  }
 --- a/com/android/internal/os/WrapperInit.java
 +++ b/com/android/internal/os/WrapperInit.java
@@ -2134,6 +3076,86 @@
 +            Log.w(TAG, "untagSocket(" + hvmx.X.getInt(fd) + ") failed with errno " + errno);
          }
      }
+--- a/com/google/android/gles_jni/EGLImpl.java
++++ b/com/google/android/gles_jni/EGLImpl.java
+@@ -29,25 +29,25 @@
+     private EGLSurfaceImpl mSurface = new EGLSurfaceImpl(-1);
+ 
+-    public native boolean     eglInitialize(EGLDisplay display, int[] major_minor);
+-    public native boolean     eglQueryContext(EGLDisplay display, EGLContext context, int attribute, int[] value);
+-    public native boolean     eglQuerySurface(EGLDisplay display, EGLSurface surface, int attribute, int[] value);
++    public boolean     eglInitialize(EGLDisplay display, int[] major_minor) { final int[] major = new int[1], minor = new int[1]; final boolean done = call("eglInitialize", new int[] {id(display), A, B}, major, minor, null) != 0; if (major_minor != null) { if (major_minor.length > 0) major_minor[0] = major[0]; if (major_minor.length > 1) major_minor[1] = minor[0]; } return done; }   // HydrogenVM
++    public boolean     eglQueryContext(EGLDisplay display, EGLContext context, int attribute, int[] value) { return call("eglQueryContext", new int[] {id(display), id(context), attribute, A}, value, null, null) != 0; }   // HydrogenVM
++    public boolean     eglQuerySurface(EGLDisplay display, EGLSurface surface, int attribute, int[] value) { return call("eglQuerySurface", new int[] {id(display), id(surface), attribute, A}, value, null, null) != 0; }   // HydrogenVM
+     /** @hide **/
+-    public native boolean     eglReleaseThread();
+-    public native boolean     eglChooseConfig(EGLDisplay display, int[] attrib_list, EGLConfig[] configs, int config_size, int[] num_config);
+-    public native boolean     eglGetConfigAttrib(EGLDisplay display, EGLConfig config, int attribute, int[] value);
+-    public native boolean     eglGetConfigs(EGLDisplay display, EGLConfig[] configs, int config_size, int[] num_config);
+-    public native int         eglGetError();
+-    public native boolean     eglDestroyContext(EGLDisplay display, EGLContext context);
+-    public native boolean     eglDestroySurface(EGLDisplay display, EGLSurface surface);
+-    public native boolean     eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context);
+-    public native String      eglQueryString(EGLDisplay display, int name);
+-    public native boolean     eglSwapBuffers(EGLDisplay display, EGLSurface surface);
+-    public native boolean     eglTerminate(EGLDisplay display);
+-    public native boolean     eglCopyBuffers(EGLDisplay display, EGLSurface surface, Object native_pixmap);
+-    public native boolean     eglWaitGL();
+-    public native boolean     eglWaitNative(int engine, Object bindTarget);
++    public boolean     eglReleaseThread() { return call("eglReleaseThread", new int[] {}, null, null, null) != 0; }   // HydrogenVM
++    public boolean     eglChooseConfig(EGLDisplay display, int[] attrib_list, EGLConfig[] configs, int config_size, int[] num_config) { if (num_config == null) throw new IllegalArgumentException("num_config == null"); final int[] ids = new int[configs == null ? 1 : Math.max(1, Math.min(config_size, configs.length))]; final boolean done = call("eglChooseConfig", new int[] {id(display), attrib_list == null ? 0 : A, configs == null ? 0 : B, configs == null ? 0 : Math.min(config_size, configs.length), C}, attrib_list, ids, num_config) != 0; if (done && configs != null) for (int i = 0; i < num_config[0] && i < configs.length && i < config_size; ++i) configs[i] = new EGLConfigImpl(ids[i]); return done; }   // HydrogenVM
++    public boolean     eglGetConfigAttrib(EGLDisplay display, EGLConfig config, int attribute, int[] value) { return call("eglGetConfigAttrib", new int[] {id(display), id(config), attribute, A}, value, null, null) != 0; }   // HydrogenVM
++    public boolean     eglGetConfigs(EGLDisplay display, EGLConfig[] configs, int config_size, int[] num_config) { if (num_config == null) throw new IllegalArgumentException("num_config == null"); final int[] ids = new int[configs == null ? 1 : Math.max(1, Math.min(config_size, configs.length))]; final boolean done = call("eglGetConfigs", new int[] {id(display), configs == null ? 0 : B, configs == null ? 0 : Math.min(config_size, configs.length), C}, null, ids, num_config) != 0; if (done && configs != null) for (int i = 0; i < num_config[0] && i < configs.length && i < config_size; ++i) configs[i] = new EGLConfigImpl(ids[i]); return done; }   // HydrogenVM
++    public int         eglGetError() { return call("eglGetError", new int[0], null, null, null); }   // HydrogenVM
++    public boolean     eglDestroyContext(EGLDisplay display, EGLContext context) { return call("eglDestroyContext", new int[] {id(display), id(context)}, null, null, null) != 0; }   // HydrogenVM
++    public boolean     eglDestroySurface(EGLDisplay display, EGLSurface surface) { return call("eglDestroySurface", new int[] {id(display), id(surface)}, null, null, null) != 0; }   // HydrogenVM
++    public boolean     eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context) { return call("eglMakeCurrent", new int[] {id(display), id(draw), id(read), id(context)}, null, null, null) != 0; }   // HydrogenVM
++    public String      eglQueryString(EGLDisplay display, int name) { return text(id(display), name); }   // HydrogenVM
++    public boolean     eglSwapBuffers(EGLDisplay display, EGLSurface surface) { return call("eglSwapBuffers", new int[] {id(display), id(surface)}, null, null, null) != 0; }   // HydrogenVM
++    public boolean     eglTerminate(EGLDisplay display) { return call("eglTerminate", new int[] {id(display)}, null, null, null) != 0; }   // HydrogenVM
++    public boolean     eglCopyBuffers(EGLDisplay display, EGLSurface surface, Object native_pixmap) { return false; }   // HydrogenVM
++    public boolean     eglWaitGL() { return call("eglWaitGL", new int[] {}, null, null, null) != 0; }   // HydrogenVM
++    public boolean     eglWaitNative(int engine, Object bindTarget) { return call("eglWaitNative", new int[] {engine}, null, null, null) != 0; }   // HydrogenVM
+     
+     /** @hide **/
+-    public static native int  getInitCount(EGLDisplay display);
++    public static int  getInitCount(EGLDisplay display) { return 1; }   // HydrogenVM
+ 
+     public EGLContext eglCreateContext(EGLDisplay display, EGLConfig config, EGLContext share_context, int[] attrib_list) {
+@@ -145,15 +145,22 @@
+     }
+ 
+-    private native int _eglCreateContext(EGLDisplay display, EGLConfig config, EGLContext share_context, int[] attrib_list);
+-    private native int _eglCreatePbufferSurface(EGLDisplay display, EGLConfig config, int[] attrib_list);
+-    private native void _eglCreatePixmapSurface(EGLSurface sur, EGLDisplay display, EGLConfig config, Object native_pixmap, int[] attrib_list);
+-    private native int _eglCreateWindowSurface(EGLDisplay display, EGLConfig config, Object native_window, int[] attrib_list);
+-    private native int _eglCreateWindowSurfaceTexture(EGLDisplay display, EGLConfig config, Object native_window, int[] attrib_list);
+-    private native int _eglGetDisplay(Object native_display);
+-    private native int _eglGetCurrentContext();
+-    private native int _eglGetCurrentDisplay();
+-    private native int _eglGetCurrentSurface(int readdraw);
++    private int _eglCreateContext(EGLDisplay display, EGLConfig config, EGLContext share_context, int[] attrib_list) { return call("eglCreateContext", new int[] {id(display), id(config), id(share_context), attrib_list == null ? 0 : A}, attrib_list, null, null); }   // HydrogenVM
++    private int _eglCreatePbufferSurface(EGLDisplay display, EGLConfig config, int[] attrib_list) { return call("eglCreatePbufferSurface", new int[] {id(display), id(config), attrib_list == null ? 0 : A}, attrib_list, null, null); }   // HydrogenVM
++    private void _eglCreatePixmapSurface(EGLSurface sur, EGLDisplay display, EGLConfig config, Object native_pixmap, int[] attrib_list) {  }   // HydrogenVM
++    private int _eglCreateWindowSurface(EGLDisplay display, EGLConfig config, Object native_window, int[] attrib_list) { return call("eglCreateWindowSurface", new int[] {id(display), id(config), window((Surface) native_window), 0}, null, null, null); }   // HydrogenVM
++    private int _eglCreateWindowSurfaceTexture(EGLDisplay display, EGLConfig config, Object native_window, int[] attrib_list) { return 0; }   // HydrogenVM
++    private int _eglGetDisplay(Object native_display) { return call("eglGetDisplay", new int[] {0}, null, null, null); }   // HydrogenVM
++    private int _eglGetCurrentContext() { return call("eglGetCurrentContext", new int[0], null, null, null); }   // HydrogenVM
++    private int _eglGetCurrentDisplay() { return call("eglGetCurrentDisplay", new int[0], null, null, null); }   // HydrogenVM
++    private int _eglGetCurrentSurface(int readdraw) { return call("eglGetCurrentSurface", new int[] {readdraw}, null, null, null); }   // HydrogenVM
+ 
+-    native private static void _nativeClassInit();
+-    static { _nativeClassInit(); }
++    // HydrogenVM: in `words`, A, B and C stand for the addresses of the three lists.
++    private static final int A = 0x7fff0001, B = 0x7fff0002, C = 0x7fff0003;
++    private static native int call(String name, int[] words, int[] a, int[] b, int[] c);
++    private static native String text(int display, int name);
++    private static native int window(Surface of);
++    private static int id(EGLDisplay one) { return one == null ? 0 : ((EGLDisplayImpl) one).mEGLDisplay; }
++    private static int id(EGLContext one) { return one == null ? 0 : ((EGLContextImpl) one).mEGLContext; }
++    private static int id(EGLSurface one) { return one == null ? 0 : ((EGLSurfaceImpl) one).mEGLSurface; }
++    private static int id(EGLConfig one) { return one == null ? 0 : ((EGLConfigImpl) one).get(); }
+ }
 --- a/dalvik/system/BlockGuard.java
 +++ b/dalvik/system/BlockGuard.java
 @@ -23,5 +23,5 @@

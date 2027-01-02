@@ -107,7 +107,8 @@ ElfShared loadElfShared(Memory::GuestArena& mem, const std::vector<uint8_t>& f, 
 
     // Dynamic section, read from guest memory (it lies inside a loaded segment).
     auto rd = [&](uint32_t va) { return mem.read<uint32_t>(va + bias); };
-    uint32_t strtab = 0, symtab = 0, rel = 0, relSize = 0, jmprel = 0, pltSize = 0, hash = 0;
+    uint32_t strtab = 0, symtab = 0, rel = 0, relSize = 0, jmprel = 0, pltSize = 0, hash = 0, gnuHash = 0;
+    uint32_t packed = 0, packedSize = 0, relr = 0, relrSize = 0;
     uint32_t init = 0, initArray = 0, initArraySz = 0, fini = 0, finiArray = 0, finiArraySz = 0, soname = 0;
     std::vector<uint32_t> neededOffs;
     for (uint32_t off = 0; off + 8 <= dynSize; off += 8) {
@@ -130,6 +131,12 @@ ElfShared loadElfShared(Memory::GuestArena& mem, const std::vector<uint8_t>& f, 
             case 26: finiArray = val; break;                     // DT_FINI_ARRAY
             case 27: initArraySz = val; break;
             case 28: finiArraySz = val; break;
+            case 0x6FFFFEF5: gnuHash = val; break;               // DT_GNU_HASH
+            case 0x6000000F: packed = val; break;                // DT_ANDROID_REL
+            case 0x60000010: packedSize = val; break;
+            case 36: case 0x6FFFE000: relr = val; break;         // DT_RELR, DT_ANDROID_RELR
+            case 35: case 0x6FFFE001: relrSize = val; break;
+            case 0x60000011: throw std::runtime_error("ELF: RELA relocations are not supported on ARM");
             default: break;
         }
     }
@@ -146,8 +153,18 @@ ElfShared loadElfShared(Memory::GuestArena& mem, const std::vector<uint8_t>& f, 
     for (uint32_t o : neededOffs) out.needed.push_back(str(o));
     if (soname) out.soname = str(soname);
 
-    // Number of dynamic symbols: nchain of DT_HASH (every Android .so of this era has one).
-    const uint32_t nsyms = hash ? rd(hash + 4) : 0;
+    // Number of dynamic symbols: nchain of DT_HASH. Libraries built for Android 6 and newer have only DT_GNU_HASH, which
+    // doesn't say it: there it is the end of the last chain, and what comes before its first symbol is imported.
+    uint32_t nsyms = hash ? rd(hash + 4) : 0;
+    if (!hash && gnuHash) {
+        const uint32_t buckets = rd(gnuHash), first = rd(gnuHash + 4), table = gnuHash + 16 + rd(gnuHash + 8) * 4, chains = table + buckets * 4;
+        for (uint32_t i = 0; i < buckets; ++i) nsyms = std::max(nsyms, rd(table + i * 4));
+        if (nsyms < first) nsyms = first;
+        else {
+            while (!(rd(chains + (nsyms - first) * 4) & 1)) ++nsyms;
+            ++nsyms;
+        }
+    }
     struct DSym { uint32_t name, value; uint8_t info; uint16_t shndx; };
     auto sym = [&](uint32_t i) {
         const uint32_t a = symtab + i * 16;
@@ -161,9 +178,8 @@ ElfShared loadElfShared(Memory::GuestArena& mem, const std::vector<uint8_t>& f, 
         img.symbols[str(s.name)] = s.value + bias;
     }
 
-    auto relocate = [&](uint32_t tableVa, uint32_t size) {
-        for (uint32_t off = 0; off + 8 <= size; off += 8) {
-            const uint32_t where = rd(tableVa + off) + bias, info = rd(tableVa + off + 4);
+    const auto relocateOne = [&](uint32_t place, uint32_t info) {
+            const uint32_t where = place + bias;
             const uint32_t type = info & 0xFF, symIdx = info >> 8;
             switch (type) {
                 case 0: break;                                    // R_ARM_NONE
@@ -185,8 +201,56 @@ ElfShared loadElfShared(Memory::GuestArena& mem, const std::vector<uint8_t>& f, 
                 default:
                     throw std::runtime_error("ELF: unsupported relocation type " + std::to_string(type));
             }
-        }
     };
+    const auto relocate = [&](uint32_t table, uint32_t size) {
+        for (uint32_t off = 0; off + 8 <= size; off += 8) relocateOne(rd(table + off), rd(table + off + 4));
+    };
+    // DT_RELR: an even word is a place that gets the library's address; each bit of an odd one is one of the 31 words after it.
+    if (relr) {
+        const auto slide = [&](uint32_t va) { mem.write<uint32_t>(va + bias, rd(va) + bias); };
+        uint32_t next = 0;
+        for (uint32_t off = 0; off + 4 <= relrSize; off += 4) {
+            const uint32_t word = rd(relr + off);
+            if (!(word & 1)) {
+                slide(word);
+                next = word + 4;
+                continue;
+            }
+            for (uint32_t bit = 1; bit < 32; ++bit) if (word >> bit & 1) slide(next + (bit - 1) * 4);
+            next += 31 * 4;
+        }
+    }
+    // DT_ANDROID_REL: "APS2", then signed LEB128 numbers: how many there are, where the first is, and groups of them, which
+    // may share the distance between two places (2) or the kind (1).
+    if (packed) {
+        uint32_t at = packed + bias;
+        const uint32_t end = at + packedSize;
+        if (packedSize < 4 || mem.read<uint32_t>(at) != 0x32535041) throw std::runtime_error("ELF: unknown packed relocations");
+        at += 4;
+        const auto number = [&] {
+            uint64_t value = 0;
+            for (uint32_t shift = 0;; ) {
+                if (at >= end || shift > 63) throw std::runtime_error("ELF: bad packed relocations");
+                const uint8_t byte = mem.read<uint8_t>(at++);
+                value |= uint64_t(byte & 0x7F) << shift;
+                shift += 7;
+                if (byte & 0x80) continue;
+                if (byte & 0x40 && shift < 64) value |= ~uint64_t(0) << shift;
+                return uint32_t(value);
+            }
+        };
+        uint32_t left = number(), place = number();
+        while (left) {
+            const uint32_t size = number(), flags = number();
+            if (!size || size > left || flags & 8) throw std::runtime_error("ELF: bad packed relocations");
+            left -= size;
+            const uint32_t step = flags & 2 ? number() : 0, kind = flags & 1 ? number() : 0;
+            for (uint32_t i = 0; i < size; ++i) {
+                place += flags & 2 ? step : number();
+                relocateOne(place, flags & 1 ? kind : number());
+            }
+        }
+    }
     if (rel) relocate(rel, relSize);
     if (jmprel) relocate(jmprel, pltSize);
 

@@ -542,8 +542,10 @@ std::optional<std::vector<uint8_t>> GameResources::file(const std::string& path)
     const fs::path rel = fs::path(path).lexically_normal();
     if (rel.empty() || rel.is_absolute() || *rel.begin() == "..") return {};
     const std::string full = process_.fenced(bundle_ + "/" + rel.string());
+    std::error_code error;
+    if (full.empty() || !fs::is_regular_file(full, error)) return {};   // a stream opens a folder, and fails as it reads
     std::ifstream in(full, std::ios::binary);
-    if (full.empty() || !in) return {};
+    if (!in) return {};
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), {});
 }
 

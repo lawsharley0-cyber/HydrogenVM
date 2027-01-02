@@ -270,18 +270,27 @@ std::optional<std::string> pathOf(Ctx& x, int32_t fd) {
     x.proc.heap().free(out);
     return path;
 }
-// The name as it is from the folder `dir`: a whole path, or one from where the game stands, is itself.
-std::string nameFrom(Ctx& x, int32_t dir, GuestPtr path) {
+// The name as it is from the folder `dir`: a whole path, or one from where the game stands, is itself. None (EBADF) where
+// `dir` is no open folder.
+std::optional<std::string> nameFrom(Ctx& x, int32_t dir, GuestPtr path) {
     const std::string name = x.proc.readCString(path);
     if (dir == -100 || name.starts_with('/')) return name;   // AT_FDCWD
     const auto folder = pathOf(x, dir);
-    return folder ? *folder + "/" + name : name;
+    if (folder) return *folder + "/" + name;
+    setLinuxErrno(x, 9);
+    return std::nullopt;
 }
 int32_t b_faccessat(Ctx& x, int32_t dir, GuestPtr path, int32_t mode, int32_t) {
-    const bool there = ::access(x.proc.hostPath(nameFrom(x, dir, path)).c_str(), mode) == 0;
+    const auto name = nameFrom(x, dir, path);
+    if (!name) return -1;
+    const bool there = ::access(x.proc.hostPath(*name).c_str(), mode) == 0;
     if (!there) x.mem.write<uint32_t>(darwinErrnoAddr(x), uint32_t(errno));   // ENOENT, EACCES, ENOTDIR: the same number everywhere
     return there ? 0 : -1;
 }
+void b_Exit(Ctx& x, int32_t code) { callIos(x, "__exit", {uint32_t(code)}); }
+int32_t b_sigrtmin(Ctx&) { return 34; }   // as in bionic, which keeps 32 and 33. Nobody can wait for them here: sigaction says so (EINVAL)
+int32_t b_sigrtmax(Ctx&) { return 64; }
+int32_t b_ftruncate64(Ctx& x, int32_t fd, int64_t len) { return int32_t(callIos(x, "_ftruncate", {uint32_t(fd), 0u, uint32_t(len), uint32_t(len >> 32)})); }
 struct GuestName {   // the name, where guest code can read it
     Process& proc;
     GuestPtr at;
@@ -289,12 +298,20 @@ struct GuestName {   // the name, where guest code can read it
     GuestName(const GuestName&) = delete;
     ~GuestName() { proc.heap().free(at); }
 };
-int32_t b_mkdirat(Ctx& x, int32_t dir, GuestPtr path, uint32_t mode) { return int32_t(callIos(x, "_mkdir", {GuestName(x, nameFrom(x, dir, path)).at, mode})); }
+int32_t b_fchdir(Ctx& x, int32_t dir) {
+    const auto folder = pathOf(x, dir);
+    return folder ? int32_t(callIos(x, "_chdir", {GuestName(x, *folder).at})) : linuxFailure(x, 9);
+}
+int32_t b_mkdirat(Ctx& x, int32_t dir, GuestPtr path, uint32_t mode) {
+    const auto name = nameFrom(x, dir, path);
+    return name ? int32_t(callIos(x, "_mkdir", {GuestName(x, *name).at, mode})) : -1;
+}
 int32_t b_openat(Ctx& x, int32_t dir, GuestPtr path, uint32_t flags, VarArgs va) {
     const uint32_t mode = (flags & 0x40) ? va.args.word() : 0;
-    const std::string name = nameFrom(x, dir, path);
-    noteExternalPath(x.proc, x.proc.hostPath(name));
-    return int32_t(callIos(x, "_open", {GuestName(x, name).at, darwinOpenFlags(flags), mode}));
+    const auto name = nameFrom(x, dir, path);
+    if (!name) return -1;
+    noteExternalPath(x.proc, x.proc.hostPath(*name));
+    return int32_t(callIos(x, "_open", {GuestName(x, *name).at, darwinOpenFlags(flags), mode}));
 }
 int32_t b_open2(Ctx& x, GuestPtr path, uint32_t flags) {
     noteExternalPath(x.proc, x.proc.hostPath(x.proc.readCString(path)));
@@ -374,6 +391,18 @@ int32_t b_fstat(Ctx& x, int32_t fd, GuestPtr out) {
     if (::fstat(fd, &st) < 0) return failHost<int32_t>(x);
     storeStat(x, out, st);
     return 0;
+}
+int32_t b_fstatat(Ctx& x, int32_t dir, GuestPtr path, GuestPtr out, uint32_t flags) {
+    const auto name = nameFrom(x, dir, path);
+    if (!name) return -1;
+    return (flags & 0x100 ? b_lstat : b_stat)(x, GuestName(x, *name).at, out);   // AT_SYMLINK_NOFOLLOW
+}
+int32_t b_unlinkat(Ctx& x, int32_t dir, GuestPtr path, uint32_t flags) {
+    const auto name = nameFrom(x, dir, path);
+    return !name ? -1 : int32_t(callIos(x, flags & 0x200 ? "_rmdir" : "_unlink", {GuestName(x, *name).at}));   // AT_REMOVEDIR
+}
+int64_t b_lseek64(Ctx& x, int32_t fd, int64_t off, int32_t whence) {
+    return int64_t(callIos(x, "_lseek", {uint32_t(fd), 0u, uint32_t(off), uint32_t(off >> 32), uint32_t(whence)}));
 }
 int32_t b_lseek(Ctx& x, int32_t fd, int32_t off, int32_t whence) {
     const int64_t r = int64_t(callIos(x, "_lseek", {uint32_t(fd), 0u, uint32_t(off), off < 0 ? 0xFFFFFFFFu : 0u, uint32_t(whence)}));
@@ -506,20 +535,43 @@ struct Dirs {
     explicit Dirs(Process&) {}
     std::mutex mu;
     std::unordered_map<uint32_t, uint32_t> entry;   // guest DIR* -> its readdir buffer
+    std::unordered_map<uint32_t, int32_t> fd;       // and the descriptor that it reads, which closedir closes
+    std::unordered_map<uint32_t, std::string> path; // and its folder, for dirfd
 };
 uint32_t b_opendir(Ctx& x, GuestPtr path) {
+    const std::string folder = x.proc.readCString(path);
     const uint32_t d = uint32_t(callIos(x, "_opendir", {path}));
     if (!d) return 0;
     auto& ds = x.proc.service<Dirs>();
     std::lock_guard<std::mutex> lk(ds.mu);
     ds.entry[d] = x.proc.heap().allocZeroed(280);
+    ds.path[d] = folder;
     return d;
 }
 uint32_t b_fdopendir(Ctx& x, int32_t fd) {
     const auto folder = pathOf(x, fd);
     const uint32_t d = folder ? b_opendir(x, GuestName(x, *folder).at) : 0;
-    if (d) callIos(x, "_close", {uint32_t(fd)});   // closedir closes it
+    if (d) {
+        auto& ds = x.proc.service<Dirs>();
+        std::lock_guard<std::mutex> lk(ds.mu);
+        ds.fd[d] = fd;
+    }
     return d;
+}
+int32_t b_dirfd(Ctx& x, GuestPtr dir) {
+    auto& ds = x.proc.service<Dirs>();
+    std::string folder;
+    {
+        std::lock_guard<std::mutex> lk(ds.mu);
+        if (const auto known = ds.fd.find(dir); known != ds.fd.end()) return known->second;
+        const auto it = ds.path.find(dir);
+        if (it == ds.path.end()) { setLinuxErrno(x, 22); return -1; }
+        folder = it->second;
+    }
+    const int32_t fd = int32_t(callIos(x, "_open", {GuestName(x, folder).at, darwinOpenFlags(0), 0u}));
+    std::lock_guard<std::mutex> lk(ds.mu);
+    if (fd >= 0) ds.fd[dir] = fd;
+    return fd;
 }
 // Reads the next entry through the iOS readdir (Darwin dirent) into the bionic layout at `out`.
 bool nextEntry(Ctx& x, GuestPtr dir, GuestPtr out) {
@@ -551,12 +603,16 @@ int32_t b_readdir_r(Ctx& x, GuestPtr dir, GuestPtr entry, GuestPtr result) {
 }
 int32_t b_closedir(Ctx& x, GuestPtr dir) {
     uint32_t buf = 0;
+    int32_t fd = -1;
     {
         auto& ds = x.proc.service<Dirs>();
         std::lock_guard<std::mutex> lk(ds.mu);
         auto it = ds.entry.find(dir);
         if (it != ds.entry.end()) { buf = it->second; ds.entry.erase(it); }
+        if (const auto open = ds.fd.find(dir); open != ds.fd.end()) { fd = open->second; ds.fd.erase(open); }
+        ds.path.erase(dir);
     }
+    if (fd >= 0) callIos(x, "_close", {uint32_t(fd)});
     if (buf) x.proc.heap().free(buf);
     return int32_t(callIos(x, "_closedir", {dir}));
 }
@@ -605,12 +661,64 @@ int32_t b_sysconf(Ctx& x, int32_t name) {
         case 0x63: return 131072;               // _SC_AVPHYS_PAGES
         case 0x06: return 100;                  // _SC_CLK_TCK
         case 0x0b: return 1024;                 // _SC_OPEN_MAX
+        case 0x47: case 0x48: return 1024;      // _SC_GETGR_R_SIZE_MAX / _SC_GETPW_R_SIZE_MAX
         default:
             x.proc.reportDefaulted("sysconf(" + std::to_string(name) + ")");
             setLinuxErrno(x, 22);
             return -1;
     }
 }
+// Six names of 65 bytes. iOS has five of 256, which would write over the caller's stack.
+int32_t b_uname(Ctx& x, GuestPtr out) {
+    const char* const names[] = {"Linux", "localhost", "3.0.31", "#1 SMP PREEMPT HydrogenVM", "armv7l", "(none)"};
+    std::memset(x.mem.host(out), 0, 6 * 65);
+    for (uint32_t i = 0; i < 6; ++i) x.mem.copyIn(out + i * 65, names[i], std::strlen(names[i]));
+    return 0;
+}
+// Two words; iOS writes two of 64 bits.
+int32_t b_getrlimit(Ctx& x, int32_t what, GuestPtr out) {
+    constexpr uint32_t kNone = 0xFFFFFFFF;
+    x.mem.write<uint32_t>(out, what == 3 ? 8u << 20 : what == 7 ? 1024 : kNone);   // RLIMIT_STACK, RLIMIT_NOFILE
+    x.mem.write<uint32_t>(out + 4, what == 7 ? 4096 : kNone);
+    return 0;
+}
+// struct passwd: name, password, user, group, folder, shell. iOS has three more between them.
+constexpr uint32_t kPasswdSize = 24;
+GuestPtr theUser(Ctx& x) {
+    static const char key = 0;
+    uint32_t& at = x.proc.processSlot(&key);
+    if (!at) {
+        const uint32_t user = uint32_t(callIos(x, "_getuid", {}));
+        const uint32_t words[] = {x.proc.internCString("u0_a1"), 0, user, user, x.proc.internCString("/data"), x.proc.internCString("/system/bin/sh")};
+        const uint32_t made = x.proc.allocStatic(kPasswdSize);
+        x.mem.copyIn(made, words, sizeof words);
+        at = made;
+    }
+    return at;
+}
+bool isUser(Ctx& x, GuestPtr name) { return name && x.proc.readCString(name) == "u0_a1"; }
+bool isUser(Ctx& x, int32_t id) { return uint32_t(id) == x.mem.read<uint32_t>(theUser(x) + 8); }
+GuestPtr b_getpwuid(Ctx& x, int32_t id) { return isUser(x, id) ? theUser(x) : 0; }
+GuestPtr b_getpwnam(Ctx& x, GuestPtr name) { return isUser(x, name) ? theUser(x) : 0; }
+int32_t copyUser(Ctx& x, bool there, GuestPtr to, GuestPtr result) {
+    if (there) x.mem.copyIn(to, x.mem.host(theUser(x)), kPasswdSize);
+    x.mem.write<uint32_t>(result, there ? to : 0);
+    return 0;   // nobody has that name: no error either
+}
+int32_t b_getpwuidR(Ctx& x, int32_t id, GuestPtr to, GuestPtr, uint32_t, GuestPtr result) { return copyUser(x, isUser(x, id), to, result); }
+int32_t b_getpwnamR(Ctx& x, GuestPtr name, GuestPtr to, GuestPtr, uint32_t, GuestPtr result) { return copyUser(x, isUser(x, name), to, result); }
+// stack_t has its flags before its size there.
+int32_t b_sigaltstack(Ctx& x, GuestPtr, GuestPtr old) {
+    if (old) for (uint32_t i = 0; i < 3; ++i) x.mem.write<uint32_t>(old + i * 4, i == 1 ? 2 : 0);   // SS_DISABLE
+    return 0;
+}
+int32_t b_ioctl(Ctx& x, int32_t fd, uint32_t what, GuestPtr with) {
+    return int32_t(callIos(x, "_ioctl", {uint32_t(fd), what == 0x541B ? 0x4004667f : what == 0x5421 ? 0x8004667e : what, with}));   // FIONREAD, FIONBIO
+}
+// Threads have the usual plan (0), which has one priority. The other two have 1 to 99.
+int32_t b_schedGetscheduler(Ctx&, int32_t) { return 0; }
+int32_t b_schedPriorityMax(Ctx&, int32_t plan) { return plan == 1 || plan == 2 ? 99 : 0; }
+int32_t b_schedPriorityMin(Ctx&, int32_t plan) { return plan == 1 || plan == 2 ? 1 : 0; }
 int32_t b_clockGettime(Ctx& x, int32_t clk, GuestPtr ts) {
     uint32_t d = uint32_t(clk);
     switch (clk) {
@@ -621,6 +729,27 @@ int32_t b_clockGettime(Ctx& x, int32_t clk, GuestPtr ts) {
         default: break;
     }
     return int32_t(callIos(x, "_clock_gettime", {d, ts}));
+}
+// Gives the error itself. With TIMER_ABSTIME `asked` is a moment of that clock, else how long.
+int32_t b_clockNanosleep(Ctx& x, int32_t clk, int32_t flags, GuestPtr asked, GuestPtr left) {
+    if (clk < 0 || clk == 3 || clk > 11) return 22;
+    int64_t ns = x.mem.read<int32_t>(asked) * 1000000000ll + x.mem.read<int32_t>(asked + 4);
+    const uint32_t at = x.proc.heap().alloc(8);
+    if (flags & 1) {
+        b_clockGettime(x, clk, at);
+        ns = std::max<int64_t>(0, ns - (x.mem.read<int32_t>(at) * 1000000000ll + x.mem.read<int32_t>(at + 4)));
+    }
+    x.mem.write<int32_t>(at, int32_t(ns / 1000000000));
+    x.mem.write<int32_t>(at + 4, int32_t(ns % 1000000000));
+    callIos(x, "_nanosleep", {at, flags & 1 ? 0u : left});
+    x.proc.heap().free(at);
+    return 0;
+}
+int32_t b_schedGetaffinity(Ctx& x, int32_t, uint32_t size, GuestPtr set) {
+    if (size < 4) { setLinuxErrno(x, 22); return -1; }
+    std::memset(x.mem.host(set), 0, size);
+    x.mem.write<uint32_t>(set, (1u << b_sysconf(x, 0x61)) - 1);
+    return 0;
 }
 int32_t b_noChildProcesses(Ctx& x) { setLinuxErrno(x, 11); return -1; }        // fork: EAGAIN
 int32_t b_execv(Ctx& x, GuestPtr, GuestPtr) { setLinuxErrno(x, 13); return -1; }  // EACCES
@@ -950,6 +1079,7 @@ void registerBionic(Process& p) {
     registerSignals(p);
     registerFmodBridge(p);
     registerLooper(p);
+    registerTimers(p);
     installProcFs(p);
     p.defineFunction("android:glCompressedTexImage2D", [](Ctx& x) { callWrapped<&b_glCompressedTexImage2D>(x); });
     p.defineFunction("android:glCompressedTexSubImage2D", [](Ctx& x) { callWrapped<&b_glCompressedTexSubImage2D>(x); });
@@ -1023,7 +1153,19 @@ void registerBionic(Process& p) {
     B(b_lstat, "lstat", "bionic struct stat");
     B(b_fstat, "fstat", "bionic struct stat");
     B(b_lseek, "lseek", "32-bit off_t");
+    B(b_lseek64, "lseek64", "the iOS lseek");
+    B(b_fstatat, "fstatat", "stat or lstat from a folder's descriptor");
+    B(b_fstatat, "fstatat64", "stat or lstat from a folder's descriptor");
+    B(b_unlinkat, "unlinkat", "unlink or rmdir from a folder's descriptor");
+    B(b_dirfd, "dirfd", "the folder's descriptor, closed by closedir");
+    B(b_clockNanosleep, "clock_nanosleep", "nanosleep, or until a moment of the clock");
+    B(b_schedGetaffinity, "sched_getaffinity", "the cores that sysconf tells of");
     B(b_ftruncate, "ftruncate", "32-bit off_t");
+    B(b_Exit, "_Exit", "_exit");
+    BA(b_sigrtmin, "__libc_current_sigrtmin", "bionic's number; sigaction refuses real-time signals");
+    BA(b_sigrtmax, "__libc_current_sigrtmax", "Linux's number; sigaction refuses real-time signals");
+    B(b_ftruncate64, "ftruncate64", "64-bit off64_t");
+    B(b_fchdir, "fchdir", "chdir to the folder that a descriptor is open on");
     B(b_mmap, "mmap", "Linux file or anonymous mapping with a 32-bit offset");
     B(b_mmap64, "mmap64", "Linux file or anonymous mapping with a 64-bit offset");
     B(b_mmap2, "__mmap2", "Linux file or anonymous mapping with a page offset");
@@ -1043,6 +1185,17 @@ void registerBionic(Process& p) {
     B(b_scandir, "scandir", "directory scan into guest-allocated bionic dirents");
     BA(b_sysconf, "sysconf", "bionic names for page size, processors, memory and clock ticks; others EINVAL");
     B(b_clockGettime, "clock_gettime", "Linux clock ids translated");
+    B(b_uname, "uname", "Linux on ARM, in bionic's layout");
+    B(b_getrlimit, "getrlimit", "bionic layout: stack and open files have limits");
+    B(b_getpwuid, "getpwuid", "the app's own user, in bionic's layout");
+    B(b_getpwnam, "getpwnam", "the app's own user, in bionic's layout");
+    B(b_getpwuidR, "getpwuid_r", "the app's own user, in bionic's layout");
+    B(b_getpwnamR, "getpwnam_r", "the app's own user, in bionic's layout");
+    BA(b_sigaltstack, "sigaltstack", "no other stack for signals, in bionic's layout");
+    B(b_ioctl, "ioctl", "Linux numbers translated");
+    B(b_schedGetscheduler, "sched_getscheduler", "SCHED_OTHER");
+    B(b_schedPriorityMax, "sched_get_priority_max", "Linux priorities");
+    B(b_schedPriorityMin, "sched_get_priority_min", "Linux priorities");
     BA(b_noChildProcesses, "fork", "no child processes: EAGAIN");
     BA(b_execv, "execv", "no child processes: EACCES");
     BA(b_waitpid, "waitpid", "no child processes: ECHILD");

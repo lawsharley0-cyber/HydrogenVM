@@ -289,7 +289,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
                 return *value;
         if (!native && host.missing)
             if (auto value = host.missing(owner, symbol.first, symbol.second, isStatic, args)) return *value;
-        throw JavaException{native ? u"Ljava/lang/UnsatisfiedLinkError;" : u"Ljava/lang/NoSuchMethodError;"};
+        throw JavaException{native ? u"Ljava/lang/UnsatisfiedLinkError;" : u"Ljava/lang/NoSuchMethodError;", 0, std::u16string(owner) + u"." + symbol.first + symbol.second};
     }
 
     // The first class above `cls` that isn't the game's own: a game's Activity is an android/app/Activity.
@@ -624,7 +624,7 @@ struct Machine::State final : Linkage, std::enable_shared_from_this<Machine::Sta
 
     [[noreturn]] void noMethod(std::u16string_view type, const Symbol& key) {
         if (host.unresolved) host.unresolved(type, key.first, key.second);
-        throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
+        throw JavaException{u"Ljava/lang/NoSuchMethodError;", 0, std::u16string(type) + u"." + key.first + key.second};
     }
 
     const BoundMethod& staticMethod(LinkedClass* cls, const Symbol& key) {

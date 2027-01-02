@@ -14,7 +14,7 @@ namespace Hydrogen::CPU {
 namespace {
 
 constexpr uint32_t kCacheMagic = 0x43425648u; // "HVBC"
-constexpr uint32_t kCacheVersion = 2u;
+constexpr uint32_t kCacheVersion = 3u;
 constexpr uint32_t kMaxCachedBlocks = 250000u;
 constexpr uint32_t kMaxOpsPerBlock = 4096u;
 constexpr uint32_t kMaxCodeBytesPerBlock = 16384u;

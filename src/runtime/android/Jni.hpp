@@ -125,6 +125,7 @@ void registerJavaServices(Jni& j);
 void registerJavaUi(Jni& j);
 void registerJavaStdlib(Jni& j);
 void registerJavaGles(Jni& j);
+std::optional<JValue> javaGl(Jni& j, Ctx& x, const std::string& cls, std::string name, const std::string& sig, const std::vector<JValue>& args);
 jobject glSurfaceViewRenderer(Process& p);
 uint32_t glSurfaceViewVersion(Process& process);
 void drainGlSurfaceViewEvents(Jni& j, Ctx& x);
