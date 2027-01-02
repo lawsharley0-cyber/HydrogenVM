@@ -108,6 +108,10 @@ jobs:
         run: |
           sudo apt-get install -yq libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
           python3 tools/android_testlab.py --phone --out report/android-testlab
+      - name: Android's own system, for the check of its home screen and apps
+        uses: ./.github/actions/android-system
+      - name: Android's home screen, Calculator and Clock
+        run: python3 tools/android_environment_test.py --hvm build/hvm --archive AndroidSystem.zip
       - name: Guest termination watchdog is a failed run
         run: python3 tools/test_shutdown_watchdog.py --hvm build/hvm
       - name: HostGL sequential process lifetime

@@ -8,5 +8,5 @@ luni), external/tagsoup (Copyright (C) 2002-2008 John Cowan, same license) and p
 Parts of libcore are Copyright The Apache Software Foundation (Apache Harmony), under the same license. The Calculator
 uses arity 2.1.2, Copyright (C) 2007-2009 Mihai Preda, under the same license; it comes with the Calculator's source.
 
-changes.patch holds every change HydrogenVM makes to these files. phone/ and standins/ are HydrogenVM's own.
+changes.patch and apps/ hold every change HydrogenVM makes to these files. phone/ and standins/ are HydrogenVM's own.
 No Google app, service, logo or sound is part of it.

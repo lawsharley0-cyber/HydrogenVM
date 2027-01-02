@@ -22,29 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        id: made
-        with:
-          path: AndroidSystem.zip
-          key: android-system-${{ hashFiles('tools/android_system/**', 'src/runtime/android/boot/**/*.java', '.github/workflows/ipa.yml') }}
-      - uses: actions/setup-java@v4
-        if: steps.made.outputs.cache-hit != 'true'
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Build it
-        if: steps.made.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
-          get() { curl -fsSL --retry 5 -o "$1" "$3" && echo "$2  $1" | sha256sum -c; }
-          get r8.jar 58366f77067207c39a17d469de7b05701d2877212a9c55201bcb0af43e59e903 https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.7.18/r8-8.7.18.jar
-          get aapt2.jar 028916a040b58f34c9c89984e1bc48f8da6581662014f2b66391860def8b9c36 https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/8.7.3-12006047/aapt2-8.7.3-12006047-linux.jar
-          get platform.zip 5bc1f93aae86b4336ffc4cae9eb8ec41a9a8fd677582dd86a9629798f019bed9 https://dl.google.com/android/repository/android-15_r05.zip
-          unzip -qo aapt2.jar aapt2 && chmod +x aapt2
-          unzip -qoj platform.zip '*/android.jar'
-          cd "$GITHUB_WORKSPACE"
-          python3 tools/android_system/build.py --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/system" --d8 "$RUNNER_TEMP/tools/r8.jar" \
-            --library "$RUNNER_TEMP/tools/android.jar" --aapt2 "$RUNNER_TEMP/tools/aapt2" --pack AndroidSystem.zip
+      - uses: ./.github/actions/android-system
       - uses: actions/upload-artifact@v4
         with:
           name: AndroidSystem

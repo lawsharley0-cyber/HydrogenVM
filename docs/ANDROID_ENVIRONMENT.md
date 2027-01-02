@@ -96,3 +96,5 @@ Settings has "Boot into Android", and the Android theme's app drawer has "Boot A
 - The home screen starts with the Calculator and the Clock in its bottom row (`apps/Launcher2/`) and an icon for every game. `Shortcuts.java`
   asks for those icons as Android's shops did when something was installed, and takes one away when its game is gone. An icon that the
   player removed doesn't come back.
+- `tools/android_environment_test.py` starts the home screen, opens a game and the Calculator, goes back Home, removes the game, calculates
+  and opens the Clock, and looks at what each of them kept. CI runs it on every pull request.
