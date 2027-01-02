@@ -367,6 +367,7 @@ public final class Windows extends IWindowManagerDefault {
     }
 
     private final class Session extends IWindowSessionDefault {
+        @Override public boolean performHapticFeedback(IWindow client, int effect, boolean always) { return Device.Motor.tick(always); }
         @Override public int add(IWindow client, int seq, LayoutParams attributes, int visibility, Rect insets, InputChannel channel) {
             final Window w = new Window();
             w.client = client;

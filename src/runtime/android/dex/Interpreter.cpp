@@ -603,8 +603,8 @@ Execution executeLinked(Arena& heap, Linkage* linkage, Unit& unitOf, const Encod
                 if (traceExc) {
                     const auto mid = file.method(method.index);
                     auto ascii = [](std::u16string_view s) { std::string o; for (char16_t c : s) o.push_back(char(c < 128 ? c : '?')); return o; };
-                    std::fprintf(stderr, "[dex-exc] %s at %s.%s pc=%u op=0x%02x\n",
-                                 ascii(exception.type).c_str(), ascii(file.type(mid.owner)).c_str(),
+                    std::fprintf(stderr, "[dex-exc] %s (%s) at %s.%s pc=%u op=0x%02x\n",
+                                 ascii(exception.type).c_str(), ascii(exception.message).c_str(), ascii(file.type(mid.owner)).c_str(),
                                  ascii(file.string(mid.name)).c_str(), pc, op);
                 }
                 return exception;

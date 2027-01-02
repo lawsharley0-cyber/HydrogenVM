@@ -1536,6 +1536,24 @@ void registerJavaUi(Jni& j) {
     j.method("android/os/SystemClock", "uptimeMillis", "()J", [](Jni&, Ctx&, jobject, const auto&) {
         return JValue(uint64_t(GuestClock::monotonicNs() / 1000000));
     });
+    // The phone has run as long as it was awake: it never sleeps while a game runs.
+    j.method("android/os/SystemClock", "elapsedRealtime", "()J", [](Jni&, Ctx&, jobject, const auto&) { return JValue(uint64_t(GuestClock::monotonicNs() / 1000000)); });
+    j.method("android/os/SystemClock", "elapsedRealtimeNanos", "()J", [](Jni&, Ctx&, jobject, const auto&) { return JValue(uint64_t(GuestClock::monotonicNs())); });
+    j.method("android/os/SystemClock", "setCurrentTimeMillis", "(J)Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });   // only for the system's own apps
+    for (const auto& [name, unit] : {std::pair{"currentThreadTimeMillis", 1000000}, {"currentThreadTimeMicro", 1000}})
+        j.method("android/os/SystemClock", name, "()J", [unit = unit](Jni&, Ctx&, jobject, const auto&) {
+            timespec used{};
+            ::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &used);
+            return JValue((uint64_t(used.tv_sec) * 1000000000 + uint64_t(used.tv_nsec)) / uint64_t(unit));
+        });
+    j.method("android/os/SystemClock", "currentTimeMicro", "()J", [](Jni&, Ctx&, jobject, const auto&) {
+        return JValue(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count()));
+    });
+    for (const auto& [name, all] : {std::pair{"getNativeHeapSize", true}, {"getNativeHeapAllocatedSize", false}})
+        j.method("android/os/Debug", name, "()J", [all = all](Jni&, Ctx& x, jobject, const auto&) {
+            const auto used = x.proc.heap().stats();
+            return JValue(all ? std::max(used.committed, used.liveBytes) : used.liveBytes);
+        });
     j.method("android/os/Trace", "isEnabled", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Trace", "beginSection", "(Ljava/lang/String;)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("android/os/Trace", "endSection", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -1547,6 +1565,7 @@ void registerJavaUi(Jni& j) {
     });
     j.method("android/os/Process", "sendSignal", "(II)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     // Whether the player listens to music of another app.
+    j.method("android/media/AudioSystem", "isStreamActive", "(II)Z", [](Jni&, Ctx& x, jobject, const auto& a) { return JValue(uint32_t(a[0]) == 3 && x.proc.mixer().otherMusic() ? 1 : 0); });
     j.method("android/media/AudioManager", "isMusicActive", "()Z", [](Jni&, Ctx& x, jobject, const auto&) { return JValue(x.proc.mixer().otherMusic() ? 1 : 0); });
     // The phone's motor, when the player has vibration on (Process::vibrate).
     static constexpr int64_t kLongestBuzz = 60'000;   // a game that means "until I say stop" asks for more than that

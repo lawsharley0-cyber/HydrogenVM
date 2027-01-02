@@ -6,6 +6,9 @@
 
 namespace Hydrogen::Runtime::Android::Dex {
 
+// Roboto as a font file: 0 regular, 1 bold, 2 italic.
+std::vector<uint8_t> robotoFile(int which);
+
 // What belongs to a Bitmap: its pixels, kept as premultiplied RGBA whatever its Config says.
 struct Picture {
     Graphics::ImagePtr image;

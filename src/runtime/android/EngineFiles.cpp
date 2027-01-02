@@ -105,6 +105,18 @@ void registerEngineFiles(Process& p, Jni& j) {
         return JValue(out);
     });
 
+    const std::string parcel = "android/os/ParcelFileDescriptor";
+    j.method(parcel, "number", "(Ljava/io/FileDescriptor;)I", [](Jni& j, Ctx&, jobject, const auto& a) { return JValue(uint32_t(descriptorOf(j, a[0]))); });
+    j.method(parcel, "of", "(IZ)Ljava/io/FileDescriptor;", [](Jni& j, Ctx&, jobject, const auto& a) {
+        const int fd = int(int32_t(uint32_t(a[0]))), now = a[1] & 1 ? ::dup(fd) : fd;
+        return JValue(now < 0 ? 0 : newDescriptor(j, now));
+    });
+    j.method(parcel, "forget", "(Ljava/io/FileDescriptor;)V", [](Jni& j, Ctx&, jobject, const auto& a) {
+        std::lock_guard<std::recursive_mutex> lock(j.mu);
+        if (JObject* o = j.get(jobject(a[0]))) o->fields["descriptor"] = uint32_t(-1);
+        return JValue(0);
+    });
+
     const std::string file = "libcore/io/EngineFile";
     j.method(file, "open0", "(Ljava/lang/String;I)Ljava/io/FileDescriptor;", [&p](Jni& j, Ctx&, jobject, const auto& a) {
         const std::string path = p.hostPath(j.string(jobject(a[0])));

@@ -181,7 +181,6 @@ int32_t f_truncate(Ctx& x, GuestPtr path, int32_t len) {
     return ::truncate(x.proc.hostPath(x.proc.readCString(path)).c_str(), len) < 0 ? failHost<int32_t>(x) : 0;
 }
 uint32_t f_umask(Ctx&, uint32_t) { return 022; }
-void f_rewinddir(Ctx& x, GuestPtr dir) { (void)x; (void)dir; x.proc.reportDefaulted("rewinddir (directory not rewound)"); }
 
 // ----------------------------------------------------------- the process ---
 
@@ -795,9 +794,9 @@ void registerBionicExtra(Process& p) {
     A(f_utimensat, "utimensat", "accepted");
     A(p_enosys, "inotify_init", "no inotify: ENOSYS");
     A(f_inotifyAddWatch, "inotify_add_watch", "no inotify: EBADF");
+    A(f_inotifyAddWatch, "inotify_rm_watch", "no inotify: EBADF");
     R(f_truncate, "truncate", "host truncate");
     A(f_umask, "umask", "fixed 022");
-    A(f_rewinddir, "rewinddir", "not rewound");
     A(z_gzdopen, "gzdopen", "not supported on raw fd: null");
     R(z_gzgetc, "gzgetc", "one byte through gzread");
     R(z_gzputc, "gzputc", "one byte through gzwrite");

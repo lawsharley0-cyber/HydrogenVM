@@ -53,6 +53,11 @@ public final class Phone {
     static native void exit();
     /** The iPhone's: how full, 0 to 100, and 0x100 while it is charged. */
     static native int battery();
+    static native boolean hasMotor();
+    /** Pause, buzz, pause ... in milliseconds, again from a place on unless that is -1. Nothing in it: stop. */
+    static native void buzz(int[] pattern, int repeat);
+    /** Whether the player lets the game use the internet. */
+    static native boolean online();
     /** An app's classes join those of the one that runs: its services, receivers and widgets work in the same program. */
     public static native void load(String folder);
     /** Every app runs in a program of its own, so this one ends, and HydrogenVM starts that app's with the intent. */
@@ -102,11 +107,11 @@ public final class Phone {
         services.put("accessibility", new android.view.accessibility.IAccessibilityManagerDefault());
         services.put("audio", new Sounds());
         services.put("notification", notices = new Notices());
-        services.put("clipboard", new android.content.IClipboardDefault());
-        services.put("power", new android.os.IPowerManagerDefault());
-        services.put("vibrator", new android.os.IVibratorServiceDefault());
+        services.put("clipboard", new Device.Clipboard());
+        services.put("power", new Device.Power());
+        services.put("vibrator", new Device.Motor());
         services.put("search", new android.app.ISearchManagerDefault());
-        services.put("connectivity", new android.net.IConnectivityManagerDefault());
+        services.put("connectivity", new Device.Network());
         services.put("phone", new com.android.internal.telephony.ITelephonyDefault());
         services.put("wallpaper", new Wallpaper());
         services.put("statusbar", bar = new Bar());

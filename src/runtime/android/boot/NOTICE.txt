@@ -8,7 +8,7 @@ HydrogenVM runs them in its own interpreter, for the classes that it doesn't hav
 DEX file, made by tools/android_boot.py.
 
 The files in drawing/ are from platform/frameworks/base, same tag (graphics/java; core/java: android/text with android/text/style,
-android/util, android/view, com/android/internal/util); android/content/res/Configuration.java is from tag android-4.4.4_r1. android/widget there is HydrogenVM's: only Android's own ScaleType and BufferType. Their native halves are HydrogenVM's own (dex/Drawing.cpp). fonts.inc holds Android's
+android/util, android/view, com/android/internal/util; opengl/java: GLU.java and Matrix.java of android/opengl, as they were); android/content/res/Configuration.java is from tag android-4.4.4_r1. android/widget there is HydrogenVM's: only Android's own ScaleType and BufferType. Their native halves are HydrogenVM's own (dex/Drawing.cpp). fonts.inc holds Android's
 own fonts of that tag, as they were (data/fonts: Roboto-Regular.ttf, Roboto-Bold.ttf, Roboto-Italic.ttf, by Google), under the
 same Apache License 2.0.
 
@@ -19,7 +19,7 @@ members of JCP JSR-166 Expert Group and released to the public domain. Each file
 Changed, with a "HydrogenVM:" remark at each place: libcore/net/UriCodec.java and java/net/URLEncoder.java (they used two
 helpers of Android's own); in java/util, Arrays, BitSet, Collection, Comparator, Iterator, List and Map (methods of later
 Androids added), EnumMap and EnumSet (how they get an enum's constants), EventObject, Vector (text of an error) and
-Properties (without its XML files); android/util/FloatMath.java (was native) and LongSparseArray.java (removeAt); android/view (without a check for Android's
+Properties (without its XML files); android/util/FloatMath.java (was native) and LongSparseArray.java (removeAt); android/view/ScaleGestureDetector.java (methods of later Androids); android/view (without a check for Android's
 own developers); java/lang/Number.java, java/text, java/math and the dates of java/util (Calendar, Date, TimeZone and theirs; libcore/util/ZoneInfo.java; libcore/icu/NativeBreakIterator.java, which has the rules in Java instead of asking ICU):
 DecimalFormat, SimpleDateFormat, TimeZone, BigInteger and Formatter in a few lines; in java/io, ObjectStreamClass, ObjectOutputStream and
 ObjectInputStream (classes, strings and numbers are the engine's), RandomAccessFile, PrintStream, InputStreamReader, OutputStreamWriter,

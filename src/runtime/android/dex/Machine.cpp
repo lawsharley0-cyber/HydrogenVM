@@ -827,7 +827,7 @@ Execution Machine::callInstance(std::u16string_view type, std::u16string_view na
         if (nonvirtual) method = localMethod(&cls, key);
         else if (const auto it = cls.vtable.find(key); it != cls.vtable.end()) method = &it->second;
         else method = localMethod(&cls, key);
-        if (!method || (method->method.flags & 8)) throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
+        if (!method || (method->method.flags & 8)) throw JavaException{u"Ljava/lang/NoSuchMethodError;", 0, cls.name + u"." + key.first + key.second};
         if (name == u"<init>") state_->initialize(*method->owner, budget);
         return state_->run(*method, args, budget);
     } catch (const JavaException& exception) { return exception; }
@@ -952,7 +952,7 @@ Execution Machine::instantiate(std::u16string_view type, std::u16string_view cto
         if (!cls) throw JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, plainName(type)};
         const Symbol key{u"<init>", std::u16string(ctorSig)};
         const auto it = cls->local.find(key);
-        if (it == cls->local.end()) throw JavaException{u"Ljava/lang/NoSuchMethodError;"};
+        if (it == cls->local.end()) throw JavaException{u"Ljava/lang/NoSuchMethodError;", 0, cls->name + u".<init>" + key.second};
         std::vector<Value> args;
         args.reserve(1 + ctorArgs.size());
         args.push_back({ValueKind::Reference, obj});

@@ -29,6 +29,9 @@ public:
         Audio::Mixer* mixer = nullptr;                                                     // what MediaPlayer plays on
         std::function<void(const std::string& folder)> load;                               // the classes of another app
         std::function<void(int32_t width, int32_t height)> fix;                            // Phone.fix
+        std::function<bool()> hasMotor;                                                    // Phone.hasMotor, buzz and online
+        std::function<void(std::vector<uint32_t> pattern, int from)> buzz;
+        std::function<bool()> online;
     };
     explicit SystemNatives(Host host);
     ~SystemNatives();

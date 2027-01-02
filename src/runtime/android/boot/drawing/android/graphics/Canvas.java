@@ -1778,4 +1778,12 @@ public class Canvas {
     private static native void native_drawPicture(int nativeCanvas,
                                                   int nativePicture);
     private static native void finalizer(int nativeCanvas);
+    // HydrogenVM: from later versions of Android.
+    public int saveLayer(RectF bounds, Paint paint) { return saveLayer(bounds, paint, ALL_SAVE_FLAG); }
+    public int saveLayer(float left, float top, float right, float bottom, Paint paint) { return saveLayer(left, top, right, bottom, paint, ALL_SAVE_FLAG); }
+    public int saveLayerAlpha(RectF bounds, int alpha) { return saveLayerAlpha(bounds, alpha, ALL_SAVE_FLAG); }
+    public int saveLayerAlpha(float left, float top, float right, float bottom, int alpha) { return saveLayerAlpha(left, top, right, bottom, alpha, ALL_SAVE_FLAG); }
+    public void drawOval(float left, float top, float right, float bottom, Paint paint) { drawOval(new RectF(left, top, right, bottom), paint); }
+    public void drawArc(float left, float top, float right, float bottom, float from, float sweep, boolean center, Paint paint) { drawArc(new RectF(left, top, right, bottom), from, sweep, center, paint); }
+    public void drawRoundRect(float left, float top, float right, float bottom, float rx, float ry, Paint paint) { drawRoundRect(new RectF(left, top, right, bottom), rx, ry, paint); }
 }

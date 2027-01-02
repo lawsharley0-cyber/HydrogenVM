@@ -252,6 +252,16 @@ public class Save extends android.app.Activity {
         reads.close();
         say("a closed file, a missing one, one to read only and a folder say so", closed && missing && folder && readOnly);
 
+        Counted own = new Counted(file);   // a game's own stream over the engine's, read as a whole array
+        byte[] start = new byte[8];
+        int all = own.read(start);
+        InputStream above = own;
+        say("a game's own file stream reads arrays", all == 8 && own.read() >= 0 && above.read(start) > 0 && own.parts >= 2);
+        InputStream named = new Named(file);   // one that leaves reading to the engine
+        say("and so does one that only has a name", named.read(start) == 8 && named.skip(1) == 1);
+        named.close();
+        own.close();
+
         File copy = new File(dir, "copy.bin");
         FileInputStream in = new FileInputStream(file);
         FileOutputStream out = new FileOutputStream(copy);
@@ -460,11 +470,21 @@ public class Save extends android.app.Activity {
         }
     }
 
+    static class Named extends FileInputStream {
+        Named(File file) throws IOException { super(file); }
+    }
+
+    static class Counted extends FileInputStream {
+        int parts;
+        Counted(File file) throws IOException { super(file); }
+        @Override public int read(byte[] to, int at, int count) throws IOException { ++parts; return super.read(to, at, count); }
+    }
+
     @Override protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
         System.loadLibrary("main");
         all(getFilesDir());
-        Screens.check(0, count == 25);
+        Screens.check(0, count == 27);
         finish();
     }
 

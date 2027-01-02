@@ -1,5 +1,6 @@
 // HydrogenVM — Android GLSurfaceView, EGL10/GL10, and GLES20 Java bindings forwarding to HostGL.
 #include "runtime/android/Jni.hpp"
+#include "runtime/android/Etc1.hpp"
 #include "runtime/android/JavaViews.hpp"
 #include "runtime/android/dex/Drawing.hpp"
 #include "runtime/android/dex/Heap.hpp"
@@ -123,6 +124,10 @@ void glIntArrayIn(Jni& j, Ctx& x, const char* fn, int32_t n, jobject arrHandle, 
 uint32_t eglCall(Ctx& x, const char* name, const std::vector<uint32_t>& args) {
     const auto at = x.proc.lookupSymbol(std::string("android:") + name);
     if (!at) throw std::runtime_error(std::string("Android: no EGL function ") + name);
+    // GLSurfaceView has no second try: a game that tells it OpenGL ES 3 ends when that is refused.
+    if (args.size() == 4 && args[3] && std::string_view(name) == "eglCreateContext")
+        for (uint32_t i = args[3]; x.mem.read<uint32_t>(i) != 0x3038; i += 8)   // EGL_NONE
+            if (x.mem.read<uint32_t>(i) == 0x3098 && x.mem.read<uint32_t>(i + 4) >= 3) x.proc.service<Library>().gles3Loaded = true;   // EGL_CONTEXT_CLIENT_VERSION
     return uint32_t(x.proc.callGuest(x.cpu, *at, args));
 }
 struct Ints {   // a Java int[] where the native function can reach it
@@ -360,8 +365,8 @@ void drainGlSurfaceViewEvents(Jni& j, Ctx& x) {
     }
 }
 
-// The native methods of Android's own OpenGL classes ("Boot into Android"): the same functions as a library calls, so what
-// a method takes says how. Nothing for other classes, and for functions that aren't there.
+// The methods of Android's own OpenGL classes ("Boot into Android"), and GLES30 to GLES32 for both engines: the same functions
+// as a library calls, so what a method takes says how. Nothing for other classes, and for functions that aren't there.
 std::optional<JValue> javaGl(Jni& j, Ctx& x, const std::string& cls, std::string name, const std::string& sig, const std::vector<JValue>& a) {
     if (cls != "com/google/android/gles_jni/GLImpl" && !cls.starts_with("android/opengl/GLES")) return std::nullopt;
     if (name == "_nativeClassInit") return JValue(0);
@@ -370,7 +375,8 @@ std::optional<JValue> javaGl(Jni& j, Ctx& x, const std::string& cls, std::string
     if (!name.starts_with("gl") || end == std::string::npos) return std::nullopt;
     const bool bounded = name.ends_with("Bounds");   // the last number says how much is left in the buffer
     if (bounded) name.resize(name.size() - 6);
-    if (!x.proc.lookupSymbol("android:" + name) && !glFn(x.proc, name.c_str())) return std::nullopt;
+    if (!x.proc.lookupSymbol("android:" + name) && !x.proc.lookupSymbol("_" + name)) return std::nullopt;
+    const bool sync = name.ends_with("Sync") || name == "glGetSynciv";   // a GLsync is a long for Java and a pointer here
     struct Lent {
         jobject array;
         GuestScratch at;
@@ -386,16 +392,40 @@ std::optional<JValue> javaGl(Jni& j, Ctx& x, const std::string& cls, std::string
         while (sig[at] == '[') ++at;
         at = sig[at] == 'L' ? sig.find(';', at) + 1 : at + 1;
         const std::string type = sig.substr(from, at - from);
-        if (type[0] == '[') {   // and where in it: the next argument
+        if (type == "[Ljava/lang/String;") {   // all of it: their addresses, and the texts after those
+            std::vector<std::string> texts;
+            {
+                std::lock_guard<std::recursive_mutex> lk(j.mu);
+                if (const JObject* o = j.get(jobject(a[n]))) for (const auto one : o->refs) texts.push_back(one ? j.string(jobject(one)) : "");
+            }
+            size_t size = 4 * texts.size();
+            for (const auto& text : texts) size += text.size() + 1;
+            auto all = std::make_unique<Lent>(x.proc, 0, size);
+            uint32_t to = all->at.addr + uint32_t(4 * texts.size());
+            for (size_t i = 0; i < texts.size(); ++i) {
+                x.mem.write<uint32_t>(all->at.addr + uint32_t(4 * i), to);
+                std::memcpy(x.mem.host(to), texts[i].c_str(), texts[i].size() + 1);
+                to += uint32_t(texts[i].size()) + 1;
+            }
+            words.push_back(uint32_t(texts.size()));   // C is told how many, Java knows
+            words.push_back(all->at.addr);
+            lent.push_back(std::move(all));
+        } else if (type == "J" && !(sync && n == 0)) {
+            if (words.size() % 2) words.push_back(0);
+            words.push_back(uint32_t(a[n]));
+            words.push_back(uint32_t(uint64_t(a[n]) >> 32));
+        } else if (type[0] == '[') {   // and where in it: the next argument
             const jobject array = jobject(a[n]);
             const size_t skip = n + 1 < a.size() ? size_t(uint32_t(a[++n])) : 0;
             at = std::min(at + 1, end);
             std::lock_guard<std::recursive_mutex> lk(j.mu);
             const JObject* o = j.get(array);
             if (!o) { words.push_back(0); continue; }
+            const size_t each = type[1] == 'B' || type[1] == 'Z' ? 1 : type[1] == 'S' || type[1] == 'C' ? 2 : type[1] == 'J' ? 8 : 4;
+            const auto given = std::find_if(lent.begin(), lent.end(), [&](const auto& l) { return l->array == array; });   // one array for two answers
+            if (given != lent.end()) { words.push_back((*given)->at.addr + uint32_t(std::min(skip * each, (*given)->bytes))); continue; }
             auto one = std::make_unique<Lent>(x.proc, array, o->data.size());
             if (one->bytes) std::memcpy(x.mem.host(one->at.addr), o->data.data(), one->bytes);
-            const size_t each = type[1] == 'B' || type[1] == 'Z' ? 1 : type[1] == 'S' || type[1] == 'C' ? 2 : 4;
             words.push_back(one->at.addr + uint32_t(std::min(skip * each, one->bytes)));
             lent.push_back(std::move(one));
         } else if (type == "Ljava/lang/String;") {
@@ -413,13 +443,32 @@ std::optional<JValue> javaGl(Jni& j, Ctx& x, const std::string& cls, std::string
     }
     if (bounded && !words.empty()) words.pop_back();
     if (name == "glBindFramebuffer" && words.size() == 2 && !words[1] && currentSurface()) words[1] = currentSurface()->fbo;
+    const bool gives = sig.ends_with(")Ljava/lang/String;") && !name.starts_with("glGetString");   // a name that C writes where it is told
+    const bool mapped = name == "glGetBufferPointerv";
+    GuestScratch room(x.proc, 272);
+    if (gives) words.insert(words.begin() + std::min<size_t>(words.size(), 2), {256u, room.addr}), words.push_back(room.addr + 8);
+    if (mapped) words.push_back(room.addr);
     const auto own = x.proc.lookupSymbol("android:" + name);
-    const uint32_t result = uint32_t(x.proc.callGuest(x.cpu, own ? *own : glFn(x.proc, name.c_str()), words));
+    uint32_t result = uint32_t(x.proc.callGuest(x.cpu, own ? *own : glFn(x.proc, name.c_str()), words));
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     for (const auto& one : lent)
         if (JObject* o = one->array ? j.get(one->array) : nullptr; o && o->data.size() == one->bytes && one->bytes) std::memcpy(o->data.data(), x.mem.host(one->at.addr), one->bytes);
     for (const auto& one : buffers)
         if (JObject* o = one.scratch && one.backingArray ? j.get(one.backingArray) : nullptr; o && o->data.size() == one.bytes && one.bytes) std::memcpy(o->data.data(), x.mem.host(one.addr), one.bytes);
+    if (gives) result = room.addr + 8;
+    if (sig.ends_with(")Ljava/nio/Buffer;")) {
+        uint32_t size = words.size() > 2 ? words[2] : 0;
+        if (mapped) {
+            result = x.mem.read<uint32_t>(room.addr);
+            x.mem.write<uint32_t>(room.addr, 0);
+            glCall(x, "glGetBufferParameteriv", {words[0], 0x9120, room.addr});   // GL_BUFFER_MAP_LENGTH
+            size = x.mem.read<uint32_t>(room.addr);
+        }
+        if (!result) return JValue(0);
+        const jobject made = j.newObject("java/nio/DirectByteBuffer");
+        if (JObject* o = j.get(made)) { o->fields["hvm.address"] = result; o->fields["hvm.capacity"] = size; }
+        return JValue(made);
+    }
     if (sig.ends_with("Ljava/lang/String;")) return JValue(result ? j.newString(x.proc.readCString(result, 65536)) : 0);
     return JValue(result);
 }
@@ -1113,13 +1162,49 @@ void registerJavaGles(Jni& j) {
             return JValue(glCall(x, "glGetError", {}));
         });
     }
-    j.superclasses["android/opengl/GLU"] = "java/lang/Object";
-    j.method("android/opengl/GLU", "gluOrtho2D", "(Ljavax/microedition/khronos/opengles/GL10;FFFF)V",
-             [](Jni&, Ctx& x, jobject, const auto& a) {
-                 glCall(x, "glOrthof", {uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), uint32_t(a[4]),
-                                        uint32_t(jfloat(-1.0f)), uint32_t(jfloat(1.0f))});
-                 return JValue(0);
-             });
+    // android.opengl.ETC1 takes native buffers only.
+    const auto etc1 = [](Jni& j, Ctx& x, const auto& a, int width, int height, uint32_t size, uint32_t stride) {
+        const auto in = resolveBuffer(j, x, jobject(a[0]), false), out = resolveBuffer(j, x, jobject(a[1]), false);
+        const auto wrong = [](const char16_t* why) { return Dex::JavaException{u"Ljava/lang/IllegalArgumentException;", 0, why}; };
+        if (!in.direct || !out.direct) throw wrong(u"Must use a native order direct Buffer");
+        if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || (size != 2 && size != 3) || stride < uint32_t(width) * size) throw wrong(u"width, height, pixelSize or stride");
+        if (in.bytes < etc1Size(width, height) || out.bytes < uint64_t(stride) * uint32_t(height)) throw wrong(u"remaining() < needed");
+        const auto rgb = decodeEtc1(x.mem.host(in.addr), width, height);
+        for (int y = 0; y < height; ++y) {
+            uint8_t* to = x.mem.host(out.addr + uint32_t(y) * stride);
+            const uint8_t* from = rgb.data() + size_t(y) * size_t(width) * 3;
+            if (size == 3) std::memcpy(to, from, size_t(width) * 3);
+            else for (int n = 0; n < width; ++n, from += 3, to += 2) {
+                const auto packed = uint16_t((from[0] >> 3) << 11 | (from[1] >> 2) << 5 | from[2] >> 3);
+                std::memcpy(to, &packed, 2);
+            }
+        }
+        return JValue(0);
+    };
+    j.method("android/opengl/ETC1", "decodeBlock", "(Ljava/nio/Buffer;Ljava/nio/Buffer;)V", [etc1](Jni& j, Ctx& x, jobject, const auto& a) { return etc1(j, x, a, 4, 4, 3, 12); });
+    j.method("android/opengl/ETC1", "decodeImage", "(Ljava/nio/Buffer;Ljava/nio/Buffer;IIII)V", [etc1](Jni& j, Ctx& x, jobject, const auto& a) {
+        return etc1(j, x, a, int32_t(a[2]), int32_t(a[3]), uint32_t(a[4]), uint32_t(a[5]));
+    });
+    // The native half of android.opengl.Matrix: 4 x 4, a column after the other. The result may be one of the two.
+    for (const int columns : {4, 1})
+        j.method("android/opengl/Matrix", columns == 4 ? "multiplyMM" : "multiplyMV", "([FI[FI[FI)V", [columns](Jni& j, Ctx&, jobject, const auto& a) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            const auto at = [&](size_t n, size_t count) -> uint8_t* {
+                JObject* o = j.get(jobject(a[n]));
+                const size_t from = size_t(uint32_t(a[n + 1])) * 4;
+                if (!o || from + count * 4 > o->data.size()) throw Dex::JavaException{u"Ljava/lang/IllegalArgumentException;", 0, u"length - offset < n"};
+                return o->data.data() + from;
+            };
+            uint8_t* const to = at(0, size_t(columns) * 4);
+            float left[16], right[16], out[16];
+            std::memcpy(left, at(2, 16), 64);
+            std::memcpy(right, at(4, size_t(columns) * 4), size_t(columns) * 16);
+            for (int c = 0; c < columns; ++c)
+                for (int r = 0; r < 4; ++r)
+                    out[c * 4 + r] = left[r] * right[c * 4] + left[4 + r] * right[c * 4 + 1] + left[8 + r] * right[c * 4 + 2] + left[12 + r] * right[c * 4 + 3];
+            std::memcpy(to, out, size_t(columns) * 16);
+            return JValue(0);
+        });
 }
 
 } // namespace Hydrogen::Runtime::Android

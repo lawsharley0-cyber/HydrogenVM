@@ -322,7 +322,7 @@ public:
         const uint32_t pattern = uint32_t(args[args.size() - 2].bits), values = uint32_t(args.back().bits);
         if (!pattern || !values) return std::nullopt;
         bool native = true;
-        for (int32_t i = 0; i < heap.length(values) && native; ++i)
+        for (int32_t i = 0; i < int32_t(heap.length(values)) && native; ++i)
             if (const auto one = uint32_t(heap.element(values, i).bits)) {
                 const auto& type = heap.typeOf(one);
                 native = !type.starts_with(u"Ljava/math/Big") && !machine->isAssignable(type, u"Ljava/util/Formattable;");
@@ -664,6 +664,9 @@ public:
                 });
             },
             [this](int32_t width, int32_t height) { fixScreenWindow(process, width, height); },
+            [this] { return bool(process.config().vibrate); },
+            [this](std::vector<uint32_t> pattern, int from) { process.vibrate({.pattern = std::move(pattern), .repeatFrom = from}); },
+            [this] { return process.config().internetAccess; },
         });
         drawing.setAssets([this](int32_t number) { return android->asset(number); });
     }
@@ -958,7 +961,7 @@ public:
         if (native) {
             if (!j.dexNative(x, cls, method, sig, self, values, result)) {
                 JMethod own;   // the host's half of one of Android's classes
-                if (owner.starts_with(u"Landroid/graphics/") || owner.starts_with(u"Llibcore/") || owner == u"Ljava/math/BigInt;" || android) {
+                if (owner.starts_with(u"Landroid/graphics/") || owner.starts_with(u"Landroid/opengl/") || owner.starts_with(u"Llibcore/") || owner == u"Ljava/math/BigInt;" || android) {
                     std::lock_guard lock(j.mu);
                     if (const auto it = j.impls.find(cls + "." + method + sig); it != j.impls.end()) own = it->second;
                 }
@@ -1011,18 +1014,36 @@ public:
             if (!target && !stat && owner != u"Ljava/lang/Throwable;" && machine->isAssignable(owner, u"Ljava/lang/Throwable;"))   // getMessage of any
                 if (auto value = lang.invoke(machine->heap(), u"Ljava/lang/Throwable;", name, signature, false, args)) return value;
             if (!target && !stat) {   // the engine's own FileInputStream, and what Android's InputStream above it does
-                std::string at = startType;
+                // A class of the game over the engine's own counts as the engine's.
+                std::string from = startType;
+                for (const auto& t : dexChain)
+                    if (!machine->classInfo(descriptor(t)).defined) { from = t; break; }
+                std::string at = from;
                 for (unsigned depth = 0; depth < 64 && !at.empty() && !machine->classInfo(descriptor(at)).defined; ++depth) {
                     std::lock_guard lock(j.mu);
                     at = j.superOf(at);
                 }
-                if (at != startType)
+                if (at != from)
                     for (auto info = machine->classInfo(descriptor(at)); info.defined; info = machine->classInfo(info.superName)) {
                         if (!machine->hasMethod(info.name, name, signature, false)) continue;
                         const auto made = machine->callInstance(info.name, name, signature, args, true);
                         if (const auto* raised = std::get_if<JavaException>(&made)) throw *raised;
                         return std::get<Value>(made);
                     }
+            }
+            if (!target && stat && cls.starts_with("android/opengl/GLES3")) {   // GLES30 extends GLES20, GLES31 extends GLES30
+                static constexpr std::u16string_view kTwo = u"Landroid/opengl/GLES20;";
+                if (machine->hasMethod(kTwo, name, signature, true)) {
+                    const auto made = machine->callStatic(kTwo, name, signature, args);
+                    if (const auto* raised = std::get_if<JavaException>(&made)) throw *raised;
+                    return std::get<Value>(made);
+                }
+                {
+                    std::lock_guard lock(j.mu);
+                    if (const auto it = j.impls.find("android/opengl/GLES20." + method + sig); it != j.impls.end()) target = it->second;
+                }
+                if (!target)
+                    if (const auto value = javaGl(j, x, cls, method, sig, values)) target = [value](Jni&, Ctx&, jobject, const auto&) { return *value; };
             }
             if (!target) {
                 process.reportMissing("DEX " + cls + "." + method + sig);
@@ -1118,10 +1139,10 @@ bool invokeFromJni(Jni& j, Ctx& context, const Jni::MethodInfo& method, jobject 
     const auto actual = method.isStatic || nonvirtual || receiverClass.empty() ? cls : descriptor(receiverClass);
     if (!machine.hasMethod(actual, name, sig, method.isStatic) &&
         !machine.hasMethod(cls, name, sig, method.isStatic)) return false;
-    // An object of the engine's own class (FileInputStream) under a class from a DEX file (InputStream): what the
-    // engine has itself goes first, then what the class above has.
+    // An object of the engine's own class (FileInputStream), or of the game's class over it, under a class from a DEX
+    // file (InputStream): what the engine has itself goes first, then what the class above has.
     std::string from;
-    if (!method.isStatic && !nonvirtual && !receiverClass.empty() && method.name != "<init>" && !machine.classInfo(actual).defined) {
+    if (!method.isStatic && !nonvirtual && !receiverClass.empty() && method.name != "<init>" && !machine.hasMethod(actual, name, sig, false)) {
         std::string at = receiverClass;
         for (unsigned depth = 0; from.empty() && depth < 64 && !at.empty() && at != "java/lang/Object"; ++depth) {
             {

@@ -8,6 +8,7 @@
         <activity android:name=".Draw" android:exported="true" android:screenOrientation="landscape" />
         <activity android:name=".Views" android:exported="true" android:screenOrientation="landscape" />
         <activity android:name=".Kept" android:exported="true" android:screenOrientation="landscape" />
+        <activity android:name=".Later" android:exported="true" android:screenOrientation="landscape" />
         <activity android:name=".Words" android:exported="true" android:screenOrientation="landscape" />
         <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="landscape">
             <meta-data android:name="android.app.lib_name" android:value="hvmnativeactivity" />

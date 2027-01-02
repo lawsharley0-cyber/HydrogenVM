@@ -1054,5 +1054,18 @@ public class GradientDrawable extends Drawable {
             }
         }
     }
+    // HydrogenVM: from later versions of Android.
+    public Orientation getOrientation() { return mGradientState.mOrientation; }
+    public void setOrientation(Orientation orientation) {
+        mGradientState.mOrientation = orientation;
+        mRectIsDirty = true;
+        invalidateSelf();
+    }
+    public void setColors(int[] colors) {
+        mGradientState.mColors = colors;
+        mGradientState.mPositions = null;
+        mGradientState.mHasSolidColor = false;
+        mRectIsDirty = true;
+        invalidateSelf();
+    }
 }
-
