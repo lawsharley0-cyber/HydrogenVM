@@ -9,6 +9,7 @@ enum LibrarySettings {
 
 /// Everything that holds for all games, in one place. What belongs to one game is on its page.
 struct SettingsView: View {
+    @Environment(DeviceDesk.self) private var desk
     @Environment(\.androidAppearance) private var android
     @State private var showHome = false
     @State private var showAdvanced = false
@@ -37,6 +38,7 @@ struct SettingsView: View {
             GlossForm {
                 Group {
                     librarySection
+                    if AndroidPhone.isIncluded { androidSection }
                     playingSection
                     savesSection
                     ImprovementPackSettingsSection()
@@ -90,6 +92,16 @@ struct SettingsView: View {
             Text("Library")
         } footer: {
             Text("A kept .ipa or .apk lets you check and reinstall a game later. It takes the file's size in storage again.")
+        }
+    }
+
+    private var androidSection: some View {
+        GlossSection {
+            Button("Boot into Android", systemImage: "power") { desk.bootAndroid() }.accessibilityIdentifier("settings-boot-android")
+        } header: {
+            Text("Android")
+        } footer: {
+            Text("Android 4\u{2019}s own home screen, with your Android games, its Calculator and its Clock. A game that you open there uses the same save as always. To just play, you don\u{2019}t need it: games start from the library without it.")
         }
     }
 

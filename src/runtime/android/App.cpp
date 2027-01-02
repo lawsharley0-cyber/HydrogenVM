@@ -15,6 +15,7 @@
 #include "loader/Apk.hpp"
 #include "loader/Zip.hpp"
 #include "core/cpu/Engine.hpp"
+#include "runtime/QuietTurns.hpp"
 #include "runtime/Rest.hpp"
 #include <bit>
 #include <algorithm>
@@ -2233,7 +2234,10 @@ struct SystemDriver : Driver {
         call(x, "start", "(Ljava/lang/String;Ljava/lang/String;IIFLjava/lang/String;)V",
              {j.newString(apps), j.newString(config.homePath + "/data"), uint32_t(s.width), uint32_t(s.height), std::bit_cast<uint32_t>(s.scale), j.newString(config.androidIntent)});
     }
-    void frame(Ctx& x) override { call(x, "frame", "()V", {}); }
+    void frame(Ctx& x) override {
+        call(x, "frame", "()V", {});
+        ++x.proc.service<QuietTurns>().count;   // an app that waits for a touch has nothing to draw
+    }
     void touch(Ctx& x, TouchPhase phase, float px, float py, uint32_t id, uint32_t) override {
         const int action = phase == TouchPhase::Began ? 0 : phase == TouchPhase::Ended ? 1 : phase == TouchPhase::Moved ? 2 : 3;
         call(x, "touch", "(IIFF)V", {uint32_t(action), id, std::bit_cast<uint32_t>(px), std::bit_cast<uint32_t>(py)});

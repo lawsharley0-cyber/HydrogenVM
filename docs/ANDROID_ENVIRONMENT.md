@@ -71,7 +71,7 @@ Calculator and the Clock, and a tap starts one. A game starts exactly as with "J
 next to it. The Home key (`--key 3@SECONDS`; Back is 4) leads back.
 
 - Every app runs in a program (`Process`) of its own, one at a time. Opening another one ends the first: `Android::nextApp(process)`
-  then says what to start next, and whoever runs it (the CLI's loop in `HvmRun.cpp`, later the iPhone app) starts it.
+  then says what to start next, and whoever runs it (the CLI's loop in `HvmRun.cpp`, the iPhone app's `AndroidPhone`) starts it.
 - Android's own apps are in `DIR/apps/*.app` (`/system/apps` for them), the player's in `/data/app/1`, `/data/app/2`, ...
 - A game that asks for a newer Android is listed too, as HydrogenVM's engine runs it. One whose manifest can't be read is left out, with a log line.
 - Settings are saved as in Android (`shared_prefs/*.xml`), with Android's own XML classes. Those are in the boot library, so games have them
@@ -79,3 +79,17 @@ next to it. The Home key (`--key 3@SECONDS`; Back is 4) leads back.
 
 Not there yet: widgets on the home screen, broadcasts to other apps (the log says which), an answer from another app's activity,
 Back to the app that opened this one, and pictures that Android 4 can't read as an icon (Android 8's adaptive icons).
+
+## On the iPhone (2027-01-02)
+
+Settings has "Boot into Android", and the Android theme's app drawer has "Boot Android". Starting a game from the library is as before.
+
+- `ipa.yml` compiles Android's files on a Linux machine from Google's sources (`build.py --pack`) and puts the result into the app as one
+  file, `AndroidSystem.zip` (24 MB). It is never in the repository. It is kept between builds until something that goes into it changes.
+  The app of a build without it, such as one from Xcode, doesn't offer Android.
+- At the first start the phone unpacks it (`Loader::installAndroidSystem`, 50 MB; `hvm android-system ARCHIVE FOLDER` does the same) into
+  `Application Support/HydrogenVM/AndroidSystem`, and again when an update brings another version. What the apps keep is next to it, in
+  `AndroidPhone`, and stays.
+- `AndroidPhoneView.swift` shows the apps, one session after the other, between HydrogenVM's status bar and the three keys. The third
+  key leaves Android for now; the list of recent apps belongs to the status bar's step.
+- A game that is tapped there opens in HydrogenVM's own player, with its save, mods and settings. When it ends, the home screen comes back.

@@ -15,11 +15,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  android-system:
+    # "Boot into Android" (docs/ANDROID_ENVIRONMENT.md): Android 4's framework and apps, compiled from Google's open
+    # source. Kept until something that goes into it changes.
+    name: Build Android's own system
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: made
+        with:
+          path: AndroidSystem.zip
+          key: android-system-${{ hashFiles('tools/android_system/**', 'src/runtime/android/boot/**/*.java', '.github/workflows/ipa.yml') }}
+      - uses: actions/setup-java@v4
+        if: steps.made.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build it
+        if: steps.made.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          get() { curl -fsSL --retry 5 -o "$1" "$3" && echo "$2  $1" | sha256sum -c; }
+          get r8.jar 58366f77067207c39a17d469de7b05701d2877212a9c55201bcb0af43e59e903 https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.7.18/r8-8.7.18.jar
+          get aapt2.jar 028916a040b58f34c9c89984e1bc48f8da6581662014f2b66391860def8b9c36 https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/8.7.3-12006047/aapt2-8.7.3-12006047-linux.jar
+          get platform.zip 5bc1f93aae86b4336ffc4cae9eb8ec41a9a8fd677582dd86a9629798f019bed9 https://dl.google.com/android/repository/android-15_r05.zip
+          unzip -qo aapt2.jar aapt2 && chmod +x aapt2
+          unzip -qoj platform.zip '*/android.jar'
+          cd "$GITHUB_WORKSPACE"
+          python3 tools/android_system/build.py --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/system" --d8 "$RUNNER_TEMP/tools/r8.jar" \
+            --library "$RUNNER_TEMP/tools/android.jar" --aapt2 "$RUNNER_TEMP/tools/aapt2" --pack AndroidSystem.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AndroidSystem
+          if-no-files-found: error
+          path: AndroidSystem.zip
+          retention-days: 3
+
   ipa:
     name: Build unsigned device IPA
+    needs: android-system
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: AndroidSystem
+          path: app/android-system
       - name: Install tools
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -42,6 +84,7 @@ jobs:
           APP="xbuild/Release-iphoneos/HydrogenVM.app"
           test -d "$APP"
           rm -rf ipa && mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          cp android-system/AndroidSystem.zip ipa/Payload/HydrogenVM.app/
           (cd ipa && zip -qry "$PWD/../HydrogenVM-unsigned.ipa" Payload)
           unzip -l HydrogenVM-unsigned.ipa | tail -1
           python3 ../tools/verify_ipa.py HydrogenVM-unsigned.ipa --out HydrogenVM-unsigned.manifest.json --source-commit "$(git rev-parse HEAD)"

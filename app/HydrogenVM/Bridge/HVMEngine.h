@@ -306,6 +306,16 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 @property (nonatomic) NSInteger displayShortSidePixels;
 /// Android window height at a 320-point portrait width. Zero retains the standard 16:9 window.
 @property (nonatomic) NSInteger androidScreenHeight;
+/// "Boot into Android" (docs/ANDROID_ENVIRONMENT.md): the folder with Android's own framework. The bundle is then one of
+/// Android's own apps, such as its home screen. nil: a game, which runs as it always does. Set before start.
+@property (nonatomic, copy, nullable) NSString *androidSystem;
+/// The player's Android games, which the home screen lists.
+@property (nonatomic, copy) NSArray<NSString *> *androidApps;
+/// What to open in the bundle, from the nextIntent of the one before.
+@property (nonatomic, copy, nullable) NSString *androidIntent;
+/// The app that this one opened, known in onExit: one of Android's own apps or of androidApps. nil: none.
+@property (nonatomic, readonly, copy, nullable) NSString *nextApp;
+@property (nonatomic, readonly, copy, nullable) NSString *nextIntent;
 /// "Sharper 2D": the game's picture is enlarged along its edges, not across them. And the look: "vivid", "old-tv",
 /// "comic", "protan", "deutan" or "tritan"; "" is none. Both need displayShortSidePixels, and leave the game itself
 /// alone (runtime/gl/Finish.hpp). With the software renderer only a look's colours show.
@@ -530,6 +540,9 @@ typedef NS_ENUM(NSInteger, HVMRuleFit) {
 + (nullable HVMAppInfo *)importIPA:(NSString *)ipaPath intoDirectory:(NSString *)appsRoot error:(NSError **)error;
 /// Import an Android .apk (32-bit ARM native code) into the same Apps folder.
 + (nullable HVMAppInfo *)importAPK:(NSString *)apkPath intoDirectory:(NSString *)appsRoot error:(NSError **)error;
+/// Makes the folder for HVMSession.androidSystem from the archive that the app brings along. Quick when it is there already.
+/// Call off the main thread.
++ (BOOL)installAndroidSystem:(NSString *)archive into:(NSString *)folder error:(NSError **)error;
 /// Inspect an already extracted .app.
 + (nullable HVMAppInfo *)appInfoAtPath:(NSString *)appPath;
 /// The languages a game brings along, as "de" or "pt-BR", English first. Empty when it doesn't say. Reads its folder.

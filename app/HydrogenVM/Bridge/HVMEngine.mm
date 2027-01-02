@@ -10,9 +10,11 @@
 #include "core/memory/GuestArena.hpp"
 #include "loader/AppBundle.hpp"
 #include "loader/Apk.hpp"
+#include "loader/AndroidSystem.hpp"
 #include "loader/Languages.hpp"
 #include "runtime/MemoryDiagnostics.hpp"
 #include "runtime/Process.hpp"
+#include "runtime/android/Android.hpp"
 #include "runtime/NumberFinder.hpp"
 #include "runtime/NumberRules.hpp"
 #include "runtime/compat/Profiles.hpp"
@@ -1005,6 +1007,8 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
 
 @interface HVMSession ()
 @property (nonatomic, readwrite, copy, nullable) NSString *crashBundle;
+@property (nonatomic, readwrite, copy, nullable) NSString *nextApp;
+@property (nonatomic, readwrite, copy, nullable) NSString *nextIntent;
 @property (nonatomic, readwrite) CGSize screenSize;
 @property (nonatomic, readwrite) NSInteger interfaceOrientation;
 @property (nonatomic, readwrite, getter=isRunning) BOOL running;
@@ -1046,6 +1050,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         _resolutionScale = 1;
         _look = @"";
         _firstRules = @[];
+        _androidApps = @[];
         _musicLevel = 1;
         _effectLevel = 1;
         _corruptionIntervalSeconds = 5.0f;
@@ -1076,6 +1081,9 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
     const bool useBlockCache = _useBlockCache;
     const int resolutionScale = int(std::max<NSInteger>(1, std::min<NSInteger>(3, _resolutionScale)));
     const int androidHeight = (_androidScreenHeight >= 480 && _androidScreenHeight <= 1024) ? int(_androidScreenHeight) : 0;
+    const std::string androidSystem = _androidSystem.fileSystemRepresentation ?: "", androidIntent = _androidIntent.UTF8String ?: "";
+    std::vector<std::string> androidApps;
+    for (NSString *one in _androidApps) androidApps.push_back(one.fileSystemRepresentation);
     const uint32_t displayShortSidePixels = uint32_t(std::max<NSInteger>(0, std::min<NSInteger>(16384, _displayShortSidePixels)));
     const bool glTrace = _glTrace;
     const bool gles1Emulate = _gles1Emulate;
@@ -1143,6 +1151,9 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         RT::ProcessConfig cfg;
         cfg.bundlePath = bundle;
         cfg.homePath = home;
+        cfg.androidSystem = androidSystem;
+        cfg.androidIntent = androidIntent;
+        cfg.androidApps = androidApps;
         cfg.containerPath = NSHomeDirectory().UTF8String;   // the other games, backups and mods in it are not this game's
         cfg.recordPath = recordPath;
         cfg.detailedRecording = detailedRecording;
@@ -1270,6 +1281,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         } };
         int code = -1;
         std::string crash, bundleJSON;
+        std::optional<RT::Android::OpenApp> next;
         std::shared_ptr<RT::Process> proc;
         try {
             proc = std::make_shared<RT::Process>(std::move(cfg));
@@ -1326,6 +1338,7 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
                 if (core->stopRequested) proc->requestStop();
                 hostLog(RT::LogLevel::Info, "[teardown] waiting for the guest run to finish");
                 code = proc->run();
+                if (!proc->crashed() && !core->stopRequested) next = RT::Android::nextApp(*proc);
                 hostLog(RT::LogLevel::Info, "[teardown] guest run returned status " + std::to_string(code));
                 if (proc->closedLate() && core->stopRequested) {
                     // The player closed it and it is closed. iOS ends a game that takes too long just the same, and says nothing.
@@ -1373,6 +1386,8 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
             HVMSession *s = weakSelf;
             if (!s) return;
             s.running = NO;
+            s.nextApp = next ? str(next->bundlePath) : nil;
+            s.nextIntent = next ? str(next->intent) : nil;
             s.crashBundle = bundleJSON.empty() ? nil : str(bundleJSON);
             if (s.onExit) s.onExit(code, crash.empty() ? nil : str(crash));
         });
@@ -1965,6 +1980,17 @@ static G::ArtPlace artPlace(HVMArtPlace p, const G::Image &on) {
         if (error)
             *error = [NSError errorWithDomain:@"HydrogenVM" code:1 userInfo:@{NSLocalizedDescriptionKey: str(e.what())}];
         return nil;
+    }
+}
+
++ (BOOL)installAndroidSystem:(NSString *)archive into:(NSString *)folder error:(NSError **)error {
+    try {
+        Hydrogen::Loader::installAndroidSystem(archive.fileSystemRepresentation, folder.fileSystemRepresentation);
+        return YES;
+    } catch (const std::exception &e) {
+        if (error)
+            *error = [NSError errorWithDomain:@"HydrogenVM" code:1 userInfo:@{NSLocalizedDescriptionKey: str(e.what())}];
+        return NO;
     }
 }
 

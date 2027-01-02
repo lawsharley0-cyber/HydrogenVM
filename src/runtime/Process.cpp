@@ -1376,7 +1376,9 @@ void Process::findPlaces() {
         else if (::stat(folder->c_str(), &st) == 0) places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), zone});
     }
     // "Boot into Android" runs these apps as one program with the first, so they are its own too.
-    for (const auto& folder : cfg_.androidApps)
+    auto apps = cfg_.androidApps;
+    if (!cfg_.androidSystem.empty()) apps.push_back(cfg_.androidSystem);
+    for (const auto& folder : apps)
         if (struct stat st; ::stat(folder.c_str(), &st) == 0) places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), Zone::Own});
 }
 

@@ -11,6 +11,11 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-10", date: "Boot into Android", items: [
+            Item(icon: "power", title: "Android\u{2019}s own home screen", text: "Choose Boot into Android in Settings, or Boot Android in the app drawer. This is Android 4 itself, built from its open source: your Android games are on it, next to the real Calculator and Clock. Close a game and you are back on the home screen."),
+            Item(icon: "play.fill", title: "Or just play", text: "Nothing changes for games that you start from the library. Android only loads when you ask for it."),
+            Item(icon: "hammer", title: "Still growing", text: "Its notifications, settings and other apps come next. It can\u{2019}t take phone calls or texts: iOS lets no app do that.")
+        ]),
         WhatsNew(id: "2027-01-09", date: "Like the originals", items: [
             Item(icon: "tornado", title: "Corruption Mode", text: "Break a game on purpose, as in the corruption videos: stretched shapes, swapped pictures, wrong colors and broken sound. Switch it on from a game\u{2019}s page, choose how wild it gets, and share the seed so that a friend sees the same mess. It plays on a copy of your save."),
             Item(icon: "square.grid.3x3.fill", title: "Two real home screens", text: "iOS 6 and Android 4 are built again from the ground up, much closer to the phones of 2012. Android has its original icons and eleven of its wallpapers. Pull down from the top, open the drawer, swipe a recent game away."),

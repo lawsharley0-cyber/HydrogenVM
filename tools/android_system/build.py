@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Builds Android 4's own framework for HydrogenVM's "Boot into Android" (docs/ANDROID_ENVIRONMENT.md).
 
-    python3 tools/android_system/build.py --work W --out SYSTEM --d8 r8.jar --library android.jar --aapt2 aapt2
-    build/hvm import W/apps/Calculator.apk LIBRARY
-    build/hvm run LIBRARY/com.android.calculator2/Calculator.app --android-system SYSTEM --phone --gpu
+    python3 tools/android_system/build.py --work W --out FILES --d8 r8.jar --library android.jar --aapt2 aapt2 --pack AndroidSystem.zip
+    build/hvm android-system AndroidSystem.zip SYSTEM
+    build/hvm run SYSTEM/apps/Launcher.app --android-system SYSTEM --phone --gpu
+
+The app's build does the first (.github/workflows/ipa.yml) and the phone the second. Nothing that it makes is in the repository.
 
 The first run downloads Android 4.0.4's sources (Apache 2.0) to W/aosp. HydrogenVM's side of it is here:
   changes.patch   what is changed in Android's files: mostly native methods that answer in Java
@@ -14,12 +16,14 @@ Where to get the three tools: tools/android_boot.py.
 """
 import argparse
 import difflib
+import hashlib
 import io
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +41,7 @@ PARTS = {"policy": (BASE, "policy/src"), "core": (BASE, "core/java"), "telephony
 OF_LIBCORE = ("dalvik/", "libcore/", "org/apache/harmony/", "org/apache/commons/", "org/kxml2/")   # the rest is in boot/java
 LEFT_OUT = ("android/webkit/", "android/net/http/", "org/apache/harmony/xnet/", "org/apache/harmony/xml/")
 APPS = {"Calculator": "packages/apps/Calculator", "DeskClock": "packages/apps/DeskClock", "Launcher2": "packages/apps/Launcher2"}
+NAMES = {"DeskClock": "Clock", "Launcher2": "Launcher"}   # as the player knows them
 SUPPORT = ("frameworks/support", "v4")   # a source folder for each Android version
 HIDDEN = ["honeycomb_mr2/android/support/v4/os/ParcelableCompatHoneycombMR2.java"]   # its class has another name
 FONTS = ["AndroidClock.ttf", "AndroidClock_Highlight.ttf", "AndroidClock_Solid.ttf", "Clockopia.ttf"]   # Roboto is in the engine
@@ -61,8 +66,15 @@ def run(*command, **more):
 def fetch(where, to):
     if to.exists():
         return
-    with urllib.request.urlopen(where, timeout=120) as answer:
-        data = answer.read()
+    for wait in (5, 20, 60, 0):   # the server turns away those who ask for much at once
+        try:
+            with urllib.request.urlopen(where, timeout=120) as answer:
+                data = answer.read()
+            break
+        except OSError:
+            if not wait:
+                raise
+            time.sleep(wait)
     half = to.with_name(to.name + ".part")
     shutil.rmtree(half, ignore_errors=True)
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
@@ -239,6 +251,23 @@ def make_app(name, work, tools):
     print(f"made {out}")
 
 
+def pack(work, out, apps, to):
+    """Everything in one file for the app: a phone would sign and copy thousands of small ones."""
+    files = {file.relative_to(out).as_posix(): file for file in out.rglob("*") if file.is_file() and file.relative_to(out).parts[0] not in ("apps", "AndroidManifest.xml")}
+    files |= {f"apps/{NAMES.get(app, app)}.apk": work / "apps" / f"{app}.apk" for app in apps} | {"NOTICE.txt": HERE / "NOTICE.txt"}
+    version = hashlib.sha256()
+    with zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for name, file in sorted(files.items()):
+            data = file.read_bytes()
+            if name.endswith(".apk"):   # without the time of its making
+                with zipfile.ZipFile(file) as app:
+                    data = b"".join(part.encode() + app.read(part) for part in sorted(app.namelist()))
+            version.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+            archive.writestr(zipfile.ZipInfo(name, (2012, 3, 28, 0, 0, 0)), file.read_bytes(), zipfile.ZIP_DEFLATED)
+        archive.writestr(zipfile.ZipInfo("version.txt", (2012, 3, 28, 0, 0, 0)), version.hexdigest() + "\n")
+    print(f"{to}: {len(files)} files, {to.stat().st_size} bytes")
+
+
 def main():
     parse = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parse.add_argument("--work", type=Path, required=True)
@@ -248,6 +277,7 @@ def main():
     parse.add_argument("--save", action="store_true", help="first write what W/tree changes to changes.patch")
     parse.add_argument("--apps", nargs="*", choices=APPS, default=None, help="only these of Android's own apps (none after it: no app)")
     parse.add_argument("--apps-only", action="store_true", help="leave the framework as it is")
+    parse.add_argument("--pack", type=Path, metavar="FILE", help="write all of it to this archive, which the app brings along")
     tools = parse.parse_args()
     work, out = tools.work.resolve(), tools.out.resolve()
     aosp = work / "aosp"
@@ -272,6 +302,8 @@ def main():
             shutil.copyfile(aosp / "fonts" / font, out / "fonts" / font)
     for app in apps:
         make_app(app, work, tools)
+    if tools.pack:
+        pack(work, out, apps, tools.pack)
 
 
 if __name__ == "__main__":
