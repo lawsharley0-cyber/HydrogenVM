@@ -27,7 +27,7 @@ class Phone:
 
     def run(self, app, seconds, *does, game=True):
         """The log of an app that is used for some seconds and then closed."""
-        command = [self.hvm, "run", self.system / "apps" / f"{app}.app", "--gpu", "--phone", "--home", self.home, "--android-system", self.system,
+        command = [self.hvm, "run", self.system / "apps" / f"{app}.app", "--gpu", "--phone", "--home", f"{self.home}/", "--android-system", f"{self.system}/",
                    "--android-height", 610, "--run-for", seconds, "--graceful", *does] + (["--android-app", self.game] if game else [])
         done = subprocess.run([str(part) for part in command], capture_output=True, text=True, errors="replace", timeout=seconds + 90)
         log = done.stdout + done.stderr
@@ -138,10 +138,14 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
+        (work / "system/.part/apps").mkdir(parents=True)   # what an unpacking that failed has left
         for wanted in ("installed", "already there"):
-            said = subprocess.run([tools.hvm, "android-system", tools.archive, work / "system"], capture_output=True, text=True, check=True).stdout.strip()
-            if said != wanted:
-                sys.exit(f"Unpacking said {said!r}, not {wanted!r}")
+            # The app names its folders with a '/' at the end, and so does this.
+            done = subprocess.run([tools.hvm, "android-system", tools.archive, f"{work / 'system'}/"], capture_output=True, text=True)
+            if done.stdout.strip() != wanted:
+                sys.exit(f"Unpacking said {done.stdout + done.stderr!r}, not {wanted!r}")
+        if left := [one.name for one in (*work.iterdir(), *(work / "system").iterdir()) if ".part" in one.name or ".old" in one.name]:
+            sys.exit(f"Unpacking left {left}")
         shutil.copyfile(ROOT / "tests/android/java/screens.zip", work / "Lab.apk")
         subprocess.run([tools.hvm, "import", work / "Lab.apk", work / "games"], capture_output=True, check=True)
         parts = [alarm, home_screen, recent_apps, notifications, settings, clock, calculator]   # the longest first

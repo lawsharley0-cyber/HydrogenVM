@@ -10,7 +10,9 @@ namespace fs = std::filesystem;
 
 namespace Hydrogen::Loader {
 
-bool installAndroidSystem(const std::string& archive, const std::string& folder) {
+bool installAndroidSystem(const std::string& archive, const std::string& place) {
+    // The app's folders end in '/'. With it, "folder.part" would be inside the folder that it is to become.
+    const std::string folder = place.substr(0, place.find_last_not_of('/') + 1);
     const ZipReader zip(archive);
     const auto* stamp = zip.find("version.txt");
     if (!stamp || !zip.find("classes.dex") || !zip.find("resources.arsc")) throw ZipError("This isn't HydrogenVM's Android system.");
