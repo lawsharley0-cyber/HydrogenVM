@@ -648,6 +648,9 @@ final class PlayerUITests: XCTestCase {
         let useDefault = scale.buttons["Use Default"]
         func select(_ label: String) {
             let segment = scale.buttons[label]
+            // A stalled simulator can report no place at all, even for the window; asking whether
+            // the segment can be touched is an error until it does.
+            XCTAssertTrue(segment.wait(for: \.frame.isNull, toEqual: false, timeout: 10))
             expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: segment)
             waitForExpectations(timeout: 5)
             // Keep one deliberate finger gesture; do not retry a missed selection.

@@ -32,7 +32,8 @@ final class EditorUITests: XCTestCase {
         print("Switch before tap: \(control.debugDescription)")
         // SwiftUI can expose the label and thumb as one accessibility element.
         // Tap the actual thumb rather than the center of the label's row.
-        control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        // One finger-long press: a tap lasts 0.05 s, and a switch on a stalled simulator stayed off.
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).press(forDuration: 0.1)
         XCTAssertTrue(control.comesTo("1"), "The switch must change before testing persistence.")
     }
 
