@@ -424,7 +424,7 @@ void registerSmall(Jni& j) {
     add("decrementAndGet", "()I", -1, true); add("getAndDecrement", "()I", -1, false);
     add("addAndGet", "(I)I", 0, true); add("getAndAdd", "(I)I", 0, false);
 
-    // Annotations aren't kept in what the emulator runs: nothing has one.
+    // Whether a class of the app has an annotation is read from its file; what stands in one isn't yet.
     const std::string c = "java/lang/Class";
     for (const char* cls : {"java/lang/Class", "java/lang/reflect/Method", "java/lang/reflect/Field", "java/lang/reflect/Constructor"}) {
         j.method(cls, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -437,6 +437,15 @@ void registerSmall(Jni& j) {
                 return JValue(arr);
             });
     }
+    j.method(c, "isAnnotationPresent", "(Ljava/lang/Class;)Z", [](Jni& j, Ctx& x, jobject self, const auto& a) {
+        std::string cls, with;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(self)) cls = o->cls;
+            if (JObject* o = j.get(jobject(a[0]))) with = o->cls;
+        }
+        return JValue(!cls.empty() && !with.empty() && Dex::classAnnotatedFromJni(x.proc, cls, with));
+    });
     j.method(c, "desiredAssertionStatus", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(c, "asSubclass", "(Ljava/lang/Class;)Ljava/lang/Class;", [](Jni&, Ctx&, jobject self, const auto&) { return JValue(self); });
     j.method("java/lang/Object", "finalize", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });

@@ -38,6 +38,7 @@ jobject makeMapFromJni(Process& process, Jni& jni, const std::vector<std::pair<j
 jobject plainTextFromJni(Process& process, Jni& j, jobject object);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);
 jobject classFromDescriptor(Process& process, Jni& jni, const std::string& descriptor);   // [I, Ljava/lang/String; ...
+bool classAnnotatedFromJni(Process& process, const std::string& cls, const std::string& with);
 std::string classGenericSignatureFromJni(Process& process, const std::string& cls);
 std::vector<std::string> classInterfacesFromJni(Process& process, const std::string& cls);
 bool isAssignableFromJni(Process& process, const std::string& fromCls, const std::string& toCls);

@@ -110,6 +110,11 @@ public:
     std::optional<uint32_t> findClass(std::u16string_view descriptor) const;
     Class classDef(uint32_t index) const;
     // What the compiler kept of List<Level>; empty if the member isn't generic. `annotations` is its class's.
+    // The set of annotations of a class (Class::annotations says where they are), and of one of its methods or fields; 0: none.
+    uint32_t classAnnotations(uint32_t annotations) const;
+    uint32_t memberAnnotations(uint32_t annotations, bool method, uint32_t member) const;
+    // Whether this annotation is in a set, one that stays there while the app runs.
+    bool annotated(uint32_t set, std::u16string_view with) const;
     std::u16string memberSignature(uint32_t annotations, bool method, uint32_t member) const;
     Code code(uint32_t offset) const;
     uint32_t classCount() const { return tables_[5].count; }

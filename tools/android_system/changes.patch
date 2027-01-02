@@ -43,6 +43,20 @@
 +        ClassLoader baseParent = null;
  
          synchronized (mLoaders) {
+--- a/android/app/ContextImpl.java
++++ b/android/app/ContextImpl.java
+@@ -1214,10 +1214,5 @@
+         }
+ 
+-        int pid = Binder.getCallingPid();
+-        if (pid != Process.myPid()) {
+-            return checkPermission(permission, pid,
+-                    Binder.getCallingUid());
+-        }
+-        return PackageManager.PERMISSION_DENIED;
++        return checkPermission(permission, Binder.getCallingPid(), Binder.getCallingUid());   // HydrogenVM: the phone is in the same program
+     }
+ 
 --- a/android/app/Notification.java
 +++ b/android/app/Notification.java
 @@ -48,4 +48,7 @@
@@ -933,6 +947,278 @@
 +        
      }
  
+--- a/android/text/format/Time.java
++++ b/android/text/format/Time.java
+@@ -204,5 +204,31 @@
+      * @return the UTC milliseconds since the epoch
+      */
+-    native public long normalize(boolean ignoreDst);
++    public long normalize(boolean ignoreDst) {
++        final long millis = toMillis(ignoreDst);
++        if (millis != -1) set(millis);
++        return millis;
++    }
++
++    // HydrogenVM: what was done in C is done with java.util.Calendar
++
++    private java.util.GregorianCalendar calendar() {
++        final java.util.GregorianCalendar c = new java.util.GregorianCalendar(TimeZone.getTimeZone(timezone), Locale.US);
++        c.clear();
++        return c;
++    }
++
++    private static int number(String s, int from, int to) {
++        int out = 0;
++        for (int i = from; i < to; ++i) {
++            final char c = i < s.length() ? s.charAt(i) : 0;
++            if (c < '0' || c > '9') throw new android.util.TimeFormatException(i < s.length() ? "Parse error at pos=" + i : "String is too short: \"" + s + "\"");
++            out = out * 10 + c - '0';
++        }
++        return out;
++    }
++
++    private static void expect(String s, int at, char c) {
++        if (at >= s.length() || s.charAt(at) != c) throw new android.util.TimeFormatException("Unexpected character at pos=" + at + " in \"" + s + "\", expected '" + c + "'");
++    }
+ 
+     /**
+@@ -211,5 +237,9 @@
+      * normalize() in some cases
+      */
+-    native public void switchTimezone(String timezone);
++    public void switchTimezone(String timezone) {
++        final long millis = toMillis(false);
++        this.timezone = timezone;
++        set(millis);
++    }
+ 
+     private static final int[] DAYS_PER_MONTH = { 31, 28, 31, 30, 31, 30, 31,
+@@ -304,5 +334,13 @@
+     }
+ 
+-    private static native int nativeCompare(Time a, Time b);
++    private static int nativeCompare(Time a, Time b) {
++        if (!a.allDay && !b.allDay && !a.timezone.equals(b.timezone)) {
++            final long one = a.toMillis(false), two = b.toMillis(false);
++            return one < two ? -1 : one > two ? 1 : 0;
++        }
++        int d = a.year != b.year ? a.year - b.year : a.month != b.month ? a.month - b.month : a.monthDay - b.monthDay;
++        if (d == 0 && !a.allDay && !b.allDay) d = a.hour != b.hour ? a.hour - b.hour : a.minute != b.minute ? a.minute - b.minute : a.second - b.second;
++        return d;
++    }
+ 
+     /**
+@@ -393,5 +431,69 @@
+     }
+ 
+-    native private String format1(String format);
++    private String format1(String format) {
++        final StringBuilder out = new StringBuilder();
++        for (int i = 0; i < format.length(); ++i) {
++            char c = format.charAt(i);
++            if (c != '%' || i + 1 == format.length()) {
++                out.append(c);
++                continue;
++            }
++            char how = 0;
++            for (c = format.charAt(++i); "-_0^#EO".indexOf(c) >= 0 && i + 1 < format.length(); c = format.charAt(++i)) if (c != 'E' && c != 'O') how = c;
++            final int start = out.length(), twelve = hour % 12 == 0 ? 12 : hour % 12;
++            switch (c) {
++                case 'a': out.append(name(sShortWeekdays, weekDay)); break;
++                case 'A': out.append(name(sLongWeekdays, weekDay)); break;
++                case 'b': case 'h': out.append(name(sShortMonths, month)); break;
++                case 'B': out.append(name(how == '-' ? sLongStandaloneMonths : sLongMonths, month)); break;
++                case 'C': two(out, year / 100, how, '0'); break;
++                case 'c': out.append(format1(sDateTimeFormat)); break;
++                case 'D': out.append(format1("%m/%d/%y")); break;
++                case 'd': two(out, monthDay, how, '0'); break;
++                case 'e': two(out, monthDay, how, ' '); break;
++                case 'F': out.append(format1("%Y-%m-%d")); break;
++                case 'H': two(out, hour, how, '0'); break;
++                case 'I': two(out, twelve, how, '0'); break;
++                case 'j': out.append(String.format(Locale.US, "%03d", yearDay + 1)); break;
++                case 'k': two(out, hour, how, ' '); break;
++                case 'l': two(out, twelve, how, ' '); break;
++                case 'M': two(out, minute, how, '0'); break;
++                case 'm': two(out, month + 1, how, '0'); break;
++                case 'n': out.append('\n'); break;
++                case 'p': out.append(hour >= 12 ? sPm : sAm); break;
++                case 'P': out.append((hour >= 12 ? sPm : sAm).toLowerCase()); break;
++                case 'R': out.append(format1("%H:%M")); break;
++                case 'r': out.append(format1("%I:%M:%S %p")); break;
++                case 'S': two(out, second, how, '0'); break;
++                case 's': out.append(toMillis(false) / 1000); break;
++                case 'T': out.append(format1("%H:%M:%S")); break;
++                case 't': out.append('\t'); break;
++                case 'U': two(out, (yearDay + 7 - weekDay) / 7, how, '0'); break;
++                case 'u': out.append(weekDay == 0 ? 7 : weekDay); break;
++                case 'V': two(out, getWeekNumber(), how, '0'); break;
++                case 'v': out.append(format1("%e-%b-%Y")); break;
++                case 'W': two(out, (yearDay + 7 - (weekDay + 6) % 7) / 7, how, '0'); break;
++                case 'w': out.append(weekDay); break;
++                case 'X': out.append(format1(sTimeOnlyFormat)); break;
++                case 'x': out.append(format1(sDateOnlyFormat)); break;
++                case 'Y': out.append(year); break;
++                case 'y': two(out, year % 100, how, '0'); break;
++                case 'Z': out.append(TimeZone.getTimeZone(timezone).getDisplayName(isDst > 0, TimeZone.SHORT, Locale.US)); break;
++                case 'z': out.append(String.format(Locale.US, "%s%02d%02d", gmtoff < 0 ? "-" : "+", Math.abs(gmtoff) / 3600, Math.abs(gmtoff) / 60 % 60)); break;
++                case '+': out.append(format1(sDateCommand)); break;
++                default: out.append(c); break;
++            }
++            if (how == '^' || how == '#') out.replace(start, out.length(), out.substring(start).toUpperCase());
++        }
++        return out.toString();
++    }
++
++    private static String name(String[] of, int which) { return which < 0 || which >= of.length ? "?" : of[which]; }
++    private static void two(StringBuilder out, int value, char how, char filled) {
++        if (how == '_') filled = ' ';
++        if (how == '0') filled = '0';
++        if (value < 10 && how != '-') out.append(filled);
++        out.append(value);
++    }
+ 
+     /**
+@@ -399,5 +501,8 @@
+      */
+     @Override
+-    native public String toString();
++    public String toString() {
++        return String.format(Locale.US, "%04d%02d%02dT%02d%02d%02d%s(%d,%d,%d,%d,%d)", year, month + 1, monthDay, hour, minute, second, timezone, weekDay, yearDay, gmtoff, isDst,
++                toMillis(false) / 1000);
++    }
+ 
+     /**
+@@ -448,5 +553,29 @@
+      * Parse a time in the current zone in YYYYMMDDTHHMMSS format.
+      */
+-    native private boolean nativeParse(String s);
++    private boolean nativeParse(String s) {
++        final int y = number(s, 0, 4), m = number(s, 4, 6) - 1, d = number(s, 6, 8);
++        int h = 0, min = 0, sec = 0;
++        boolean utc = false;
++        if (s.length() > 8) {
++            expect(s, 8, 'T');
++            h = number(s, 9, 11);
++            min = number(s, 11, 13);
++            sec = number(s, 13, 15);
++            if (s.length() > 15) {
++                expect(s, 15, 'Z');
++                utc = true;
++            }
++        }
++        unknown(s.length() <= 8, sec, min, h, d, m, y);
++        return utc;
++    }
++
++    private void unknown(boolean day, int sec, int min, int h, int d, int m, int y) {
++        set(sec, min, h, d, m, y);
++        allDay = day;
++        weekDay = yearDay = 0;
++        isDst = -1;
++        gmtoff = 0;
++    }
+ 
+     /**
+@@ -489,5 +618,41 @@
+      }
+ 
+-     native private boolean nativeParse3339(String s);
++     private boolean nativeParse3339(String s) {
++         final int y = number(s, 0, 4);
++         expect(s, 4, '-');
++         final int m = number(s, 5, 7) - 1;
++         expect(s, 7, '-');
++         final int d = number(s, 8, 10);
++         int h = 0, min = 0, sec = 0, at = 19;
++         boolean utc = false;
++         if (s.length() > 10) {
++             expect(s, 10, 'T');
++             h = number(s, 11, 13);
++             expect(s, 13, ':');
++             min = number(s, 14, 16);
++             expect(s, 16, ':');
++             sec = number(s, 17, 19);
++             if (at < s.length() && s.charAt(at) == '.') do ++at; while (at < s.length() && Character.isDigit(s.charAt(at)));
++             if (at < s.length()) {
++                 utc = true;
++                 final char c = s.charAt(at);
++                 if (c == '+' || c == '-') {
++                     final int away = number(s, at + 1, at + 3) * 60 + number(s, at + 4, at + 6);
++                     expect(s, at + 3, ':');
++                     min += c == '-' ? away : -away;   // to UTC
++                 } else if (c != 'Z') {
++                     throw new android.util.TimeFormatException("Unexpected character at pos=" + at);
++                 }
++             }
++         }
++         if (utc) {
++             timezone = TIMEZONE_UTC;
++             set(sec, min, h, d, m, y);
++             isDst = 0;
++             set(toMillis(true));
++         }
++         unknown(s.length() <= 10, utc ? second : sec, utc ? minute : min, utc ? hour : h, utc ? monthDay : d, utc ? month : m, utc ? year : y);
++         return utc;
++     }
+ 
+     /**
+@@ -501,5 +666,5 @@
+      * Sets the time of the given Time object to the current time.
+      */
+-    native public void setToNow();
++    public void setToNow() { set(System.currentTimeMillis()); }
+ 
+     /**
+@@ -551,5 +716,15 @@
+      * or {@link #set(Time)} or after parsing a date string.
+      */
+-    native public long toMillis(boolean ignoreDst);
++    public long toMillis(boolean ignoreDst) {
++        final java.util.GregorianCalendar c = calendar();
++        c.set(year, month, monthDay, hour, minute, second);
++        long out = c.getTimeInMillis();
++        if (!ignoreDst && isDst >= 0) {   // one that says which of summer and winter time it means
++            final TimeZone zone = c.getTimeZone();
++            final boolean summer = c.get(java.util.Calendar.DST_OFFSET) != 0;
++            if (summer != isDst > 0 && zone.useDaylightTime()) out += summer ? zone.getDSTSavings() : -zone.getDSTSavings();
++        }
++        return out;
++    }
+ 
+     /**
+@@ -560,5 +735,20 @@
+      * @param millis the time in UTC milliseconds since the epoch.
+      */
+-    native public void set(long millis);
++    public void set(long millis) {
++        final java.util.GregorianCalendar c = calendar();
++        c.setTimeInMillis(millis);
++        allDay = false;
++        year = c.get(java.util.Calendar.YEAR);
++        month = c.get(java.util.Calendar.MONTH);
++        monthDay = c.get(java.util.Calendar.DAY_OF_MONTH);
++        hour = c.get(java.util.Calendar.HOUR_OF_DAY);
++        minute = c.get(java.util.Calendar.MINUTE);
++        second = c.get(java.util.Calendar.SECOND);
++        weekDay = c.get(java.util.Calendar.DAY_OF_WEEK) - 1;
++        yearDay = c.get(java.util.Calendar.DAY_OF_YEAR) - 1;
++        final int summer = c.get(java.util.Calendar.DST_OFFSET);
++        isDst = summer != 0 ? 1 : 0;
++        gmtoff = (c.get(java.util.Calendar.ZONE_OFFSET) + summer) / 1000;
++    }
+ 
+     /**
+@@ -568,5 +758,8 @@
+      * The same as format("%Y%m%dT%H%M%S").
+      */
+-    native public String format2445();
++    public String format2445() {
++        final String day = String.format(Locale.US, "%04d%02d%02d", year, month + 1, monthDay);
++        return allDay ? day : day + String.format(Locale.US, "T%02d%02d%02d", hour, minute, second) + (TIMEZONE_UTC.equals(timezone) ? "Z" : "");
++    }
+ 
+     /**
 --- a/android/util/EventLog.java
 +++ b/android/util/EventLog.java
 @@ -158,5 +158,5 @@
@@ -990,6 +1276,15 @@
 +                Map.Entry<K, V> toEvict = (map.isEmpty() ? null : map.entrySet().iterator().next());
                  if (toEvict == null) {
                      break;
+--- a/android/util/TimeFormatException.java
++++ b/android/util/TimeFormatException.java
+@@ -19,5 +19,5 @@
+ public class TimeFormatException extends RuntimeException
+ {
+-    TimeFormatException(String s)
++    public TimeFormatException(String s)
+     {
+         super(s);
 --- a/android/view/Display.java
 +++ b/android/view/Display.java
 @@ -70,5 +70,5 @@
@@ -1429,13 +1724,49 @@
 +    public AppWidgetService(Context context) {
          mContext = context;
          mPackageManager = context.getPackageManager();
-@@ -1427,5 +1427,5 @@
+@@ -655,4 +655,14 @@
+     }
+ 
++    /** HydrogenVM: what arrives in another program is a copy, and AppWidgetManager changes its sizes to pixels. */
++    private static AppWidgetProviderInfo copy(AppWidgetProviderInfo info) {
++        final android.os.Parcel parcel = android.os.Parcel.obtain();
++        info.writeToParcel(parcel, 0);
++        parcel.setDataPosition(0);
++        final AppWidgetProviderInfo out = new AppWidgetProviderInfo(parcel);
++        parcel.recycle();
++        return out;
++    }
++
+     public AppWidgetProviderInfo getAppWidgetInfo(int appWidgetId) {
+         synchronized (mAppWidgetIds) {
+@@ -660,5 +670,5 @@
+             AppWidgetId id = lookupAppWidgetIdLocked(appWidgetId);
+             if (id != null && id.provider != null && !id.provider.zombie) {
+-                return id.provider.info;
++                return copy(id.provider.info);
+             }
+             return null;
+@@ -685,5 +695,5 @@
+                 Provider p = mInstalledProviders.get(i);
+                 if (!p.zombie) {
+-                    result.add(p.info);
++                    result.add(copy(p.info));
+                 }
+             }
+@@ -1427,5 +1437,5 @@
  
      AtomicFile savedStateFile() {
 -        return new AtomicFile(new File("/data/system/" + SETTINGS_FILENAME));
 +        return new AtomicFile(new File(com.hydrogenvm.android.Phone.systemFolder(), SETTINGS_FILENAME));
      }
  
+@@ -1577,5 +1587,5 @@
+                                 if (id.host != null && id.host.callbacks != null) {
+                                     try {
+-                                        id.host.callbacks.providerChanged(id.appWidgetId, p.info);
++                                        id.host.callbacks.providerChanged(id.appWidgetId, copy(p.info));
+                                     } catch (RemoteException ex) {
+                                         // It failed; remove the callback. No need to prune because
 --- a/com/android/server/NetworkManagementSocketTagger.java
 +++ b/com/android/server/NetworkManagementSocketTagger.java
 @@ -30,5 +30,5 @@

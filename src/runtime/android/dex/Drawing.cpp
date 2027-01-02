@@ -406,7 +406,13 @@ struct Board final : Thing {
 
     void onto(std::shared_ptr<Picture> picture) {
         target = std::move(picture);   // what was moved and turned before, stays (Bitmap.createBitmap with a matrix)
-        clip = {0, 0, target ? target->image->width : 0, target ? target->image->height : 0, nullptr};
+        const G::Clip all{0, 0, target ? target->image->width : 0, target ? target->image->height : 0, nullptr};
+        // What was saved on the other bitmap comes back on this one, and only as much of it as there is (Skia's setDevice).
+        const auto within = [&](const G::Clip& c) { return all.x1 && c.x0 < c.x1 && c.y0 < c.y1 ? G::intersectClip(c, path({0, 0, float(all.x1), float(all.y1)}), false) : G::Clip{}; };
+        size_t first = saved.size();
+        while (first && !saved[first - 1].below) --first;   // those before a layer go back onto what is below it
+        for (size_t i = first; i < saved.size(); ++i) saved[i].clip = i ? within(saved[i].clip) : all;
+        clip = saved.empty() ? all : within(clip);
     }
     bool empty() const { return !target || clip.x0 >= clip.x1 || clip.y0 >= clip.y1; }
     int save() { saved.push_back({m, clip, nullptr, {}, {}}); return int(saved.size()); }

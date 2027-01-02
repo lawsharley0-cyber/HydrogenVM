@@ -1245,6 +1245,11 @@ jobject classFromDescriptor(Process& process, Jni& j, const std::string& type) {
     return j.classFor(type.size() > 2 && type[0] == 'L' ? type.substr(1, type.size() - 2) : type);
 }
 
+bool classAnnotatedFromJni(Process& process, const std::string& cls, const std::string& with) {
+    auto& bridge = process.service<Bridge>();
+    return bridge.machine && bridge.machine->annotated(descriptor(cls), descriptor(with));
+}
+
 std::string classGenericSignatureFromJni(Process& process, const std::string& cls) {
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return {};

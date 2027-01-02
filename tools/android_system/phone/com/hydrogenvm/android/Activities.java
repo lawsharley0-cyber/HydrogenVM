@@ -267,6 +267,7 @@ final class Activities extends Services {
             app.scheduleRelaunchActivity(front, null, null, ActivityInfo.CONFIG_FONT_SCALE, false, Phone.configuration());
         }
     }
+    @Override public int checkPermission(String permission, int pid, int uid) { return Phone.packages.may(permission) ? 0 : -1; }
     @Override public Configuration getConfiguration() { return Phone.configuration(); }
     @Override public boolean testIsSystemReady() { return true; }
     @Override public void overridePendingTransition(IBinder token, String name, int in, int out) {}

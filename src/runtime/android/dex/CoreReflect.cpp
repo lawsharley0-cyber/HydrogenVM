@@ -316,6 +316,10 @@ struct Call {
             const auto other = outside.read(refOf(args[1]));
             return word(other && other->owner == m->owner && other->name == m->name && other->signature == m->signature);
         }
+        if (name == u"isAnnotationPresent" && args.size() == 2) {
+            const auto with = machine.classMirrorType(refOf(args[1]));
+            return word(with && machine.annotated(m->owner, m->name, m->signature, *with));
+        }
         if (name == u"toString" || name == u"toGenericString") {
             static constexpr std::pair<uint32_t, std::u16string_view> kWords[] = {{1, u"public "}, {2, u"private "}, {4, u"protected "}, {0x400, u"abstract "}, {8, u"static "}, {0x10, u"final "}, {0x20, u"synchronized "}, {0x100, u"native "}};
             std::u16string out;

@@ -868,6 +868,29 @@ Machine::ClassInfo Machine::classInfo(std::u16string_view type) {
     return {std::u16string(type), type == u"Ljava/lang/Object;" ? std::u16string{} : std::u16string(u"Ljava/lang/Object;"), 0x1, false, {}, {}};
 }
 
+bool Machine::annotated(std::u16string_view type, std::u16string_view with) {
+    const auto* kind = state_->link(with);
+    const bool inherited = kind && kind->file->annotated(kind->file->classAnnotations(kind->annotations), u"Ljava/lang/annotation/Inherited;");
+    for (const auto* cls = state_->link(type); cls; cls = cls->superName.empty() ? nullptr : state_->link(cls->superName)) {
+        if (cls->file->annotated(cls->file->classAnnotations(cls->annotations), with)) return true;
+        if (!inherited) break;
+    }
+    return false;
+}
+
+bool Machine::annotated(std::u16string_view type, std::u16string_view name, std::u16string_view signature, std::u16string_view with) {
+    const auto* cls = state_->link(type);
+    if (!cls) return false;
+    const Symbol key{std::u16string(name), std::u16string(signature)};
+    uint32_t set = 0;
+    if (signature.starts_with(u'(')) {
+        if (const auto it = cls->local.find(key); it != cls->local.end()) set = cls->file->memberAnnotations(cls->annotations, true, it->second.method.index);
+    } else if (const auto it = cls->fields.find(key); it != cls->fields.end()) {
+        set = cls->file->memberAnnotations(cls->annotations, false, it->second.index);
+    }
+    return cls->file->annotated(set, with);
+}
+
 std::u16string Machine::genericSignature(std::u16string_view type, std::u16string_view name, std::u16string_view signature) {
     auto* cls = state_->link(type);
     if (!cls) return {};

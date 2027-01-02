@@ -105,6 +105,11 @@ final class Packages extends IPackageManagerDefault {
         return null;
     }
     @Override public ProviderInfo resolveContentProvider(String authority, int flags) { return provider(authority); }
+    /** Whether the program may do this: it is the app that runs and Android's own ones, and those ask in their manifests. */
+    boolean may(String permission) {
+        for (PackageParser.Package p : all.values()) if (runs(p.applicationInfo) && p.requestedPermissions.contains(permission)) return true;
+        return false;
+    }
     @Override public int checkPermission(String permission, String name) {
         final PackageParser.Package p = all.get(name);
         return p != null && p.requestedPermissions.contains(permission) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;

@@ -59,7 +59,8 @@ FIRST = ["android/view/View", "android/view/LayoutInflater", "android/widget/Edi
          "android/animation/TimeAnimator", "com/android/internal/policy/impl/Policy", "com/android/server/AppWidgetService",
          "com/android/internal/app/PlatLogoActivity", "com/android/internal/app/ExternalMediaFormatActivity", "com/android/internal/telephony/cdma/TtyIntent",
          "com/android/internal/content/PackageHelper", "android/preference/PreferenceFrameLayout", "android/preference/SeekBarDialogPreference", "android/widget/AppSecurityPermissions",
-         "com/android/internal/app/AlertActivity", "com/android/internal/app/IBatteryStatsDefault", "com/android/internal/widget/DialogTitle", "com/android/internal/widget/WeightedLinearLayout"]
+         "com/android/internal/app/AlertActivity", "com/android/internal/app/IBatteryStatsDefault", "com/android/internal/widget/DialogTitle", "com/android/internal/widget/WeightedLinearLayout", "android/widget/DateTimeView",
+         "android/inputmethodservice/ExtractButton"]
 # Need their own engines: pictures worked out by a graphics chip, files over USB, safe connections, a phone's numbers, a voice.
 NOT_PUBLIC = ("android/renderscript/", "android/mtp/", "android/test/", "android/net/SSL", "android/net/Vpn", "android/telephony/PhoneNumberFormatting",
               "android/speech/tts/", "android/os/RecoverySystem")
