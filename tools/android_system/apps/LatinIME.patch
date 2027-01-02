@@ -1,0 +1,85 @@
+--- a/src/com/android/inputmethod/keyboard/ProximityInfo.java
++++ b/src/com/android/inputmethod/keyboard/ProximityInfo.java
+@@ -80,10 +80,10 @@
+         Utils.loadNativeLibrary();
+     }
+-    private native int setProximityInfoNative(int maxProximityCharsSize, int displayWidth,
++    private int setProximityInfoNative(int maxProximityCharsSize, int displayWidth,
+             int displayHeight, int gridWidth, int gridHeight, int[] proximityCharsArray,
+             int keyCount, int[] keyXCoordinates, int[] keyYCoordinates,
+             int[] keyWidths, int[] keyHeights, int[] keyCharCodes,
+-            float[] sweetSpotCenterX, float[] sweetSpotCenterY, float[] sweetSpotRadii);
+-    private native void releaseProximityInfoNative(int nativeProximityInfo);
++            float[] sweetSpotCenterX, float[] sweetSpotCenterY, float[] sweetSpotRadii) { return 0; }   // HydrogenVM: no list of words
++    private void releaseProximityInfoNative(int nativeProximityInfo) { }   // HydrogenVM: no list of words
+ 
+     private final void setProximityInfo(int[][] gridNeighborKeyIndexes, int keyboardWidth,
+--- a/src/com/android/inputmethod/latin/BinaryDictionary.java
++++ b/src/com/android/inputmethod/latin/BinaryDictionary.java
+@@ -108,15 +108,15 @@
+     }
+ 
+-    private native int openNative(String sourceDir, long dictOffset, long dictSize,
++    private int openNative(String sourceDir, long dictOffset, long dictSize,
+             int typedLetterMultiplier, int fullWordMultiplier, int maxWordLength,
+-            int maxWords, int maxAlternatives);
+-    private native void closeNative(int dict);
+-    private native boolean isValidWordNative(int nativeData, char[] word, int wordLength);
+-    private native int getSuggestionsNative(int dict, int proximityInfo, int[] xCoordinates,
++            int maxWords, int maxAlternatives) { return 0; }   // HydrogenVM: no list of words
++    private void closeNative(int dict) { }   // HydrogenVM: no list of words
++    private boolean isValidWordNative(int nativeData, char[] word, int wordLength) { return false; }   // HydrogenVM: no list of words
++    private int getSuggestionsNative(int dict, int proximityInfo, int[] xCoordinates,
+             int[] yCoordinates, int[] inputCodes, int codesSize, int flags, char[] outputChars,
+-            int[] scores);
+-    private native int getBigramsNative(int dict, char[] prevWord, int prevWordLength,
++            int[] scores) { return 0; }   // HydrogenVM: no list of words
++    private int getBigramsNative(int dict, char[] prevWord, int prevWordLength,
+             int[] inputCodes, int inputCodesLength, char[] outputChars, int[] scores,
+-            int maxWordLength, int maxBigrams, int maxAlternatives);
++            int maxWordLength, int maxBigrams, int maxAlternatives) { return 0; }   // HydrogenVM: no list of words
+ 
+     private final void loadDictionary(String path, long startOffset, long length) {
+--- a/src/com/android/inputmethod/latin/DictionaryFactory.java
++++ b/src/com/android/inputmethod/latin/DictionaryFactory.java
+@@ -48,26 +48,5 @@
+     public static DictionaryCollection createDictionaryFromManager(final Context context,
+             final Locale locale, final int fallbackResId, final Flag[] flagArray) {
+-        if (null == locale) {
+-            Log.e(TAG, "No locale defined for dictionary");
+-            return new DictionaryCollection(createBinaryDictionary(context, fallbackResId, locale));
+-        }
+-
+-        final List<Dictionary> dictList = new LinkedList<Dictionary>();
+-        final List<AssetFileAddress> assetFileList =
+-                BinaryDictionaryGetter.getDictionaryFiles(locale, context, fallbackResId);
+-        if (null != assetFileList) {
+-            for (final AssetFileAddress f : assetFileList) {
+-                final BinaryDictionary binaryDictionary =
+-                        new BinaryDictionary(context, f.mFilename, f.mOffset, f.mLength, flagArray);
+-                if (binaryDictionary.isValidDictionary()) {
+-                    dictList.add(binaryDictionary);
+-                }
+-            }
+-        }
+-
+-        // If the list is empty, that means we should not use any dictionary (for example, the user
+-        // explicitly disabled the main dictionary), so the following is okay. dictList is never
+-        // null, but if for some reason it is, DictionaryCollection handles it gracefully.
+-        return new DictionaryCollection(dictList);
++        return new DictionaryCollection(new LinkedList<Dictionary>());   // HydrogenVM: no list of words
+     }
+ 
+--- a/src/com/android/inputmethod/latin/Utils.java
++++ b/src/com/android/inputmethod/latin/Utils.java
+@@ -630,9 +630,5 @@
+ 
+     public static void loadNativeLibrary() {
+-        try {
+-            System.loadLibrary("jni_latinime");
+-        } catch (UnsatisfiedLinkError ule) {
+-            Log.e(TAG, "Could not load native library jni_latinime");
+-        }
++        // HydrogenVM: what it had is in Java
+     }
+ 

@@ -1,4 +1,5 @@
 #include "runtime/android/dex/JniBridge.hpp"
+#include "runtime/android/Android.hpp"
 #include "runtime/android/JavaExtras.hpp"
 #include "runtime/NumberFinder.hpp"
 #include "runtime/android/dex/CoreLang.hpp"
@@ -599,7 +600,8 @@ public:
     void bootSystem(ClassPath& path, const std::string& folder) {
         std::ifstream in(std::filesystem::path(folder) / "classes.dex", std::ios::binary);
         if (!in) throw std::runtime_error("Android's own framework isn't in " + folder);
-        path.setSystem(std::make_shared<File>(std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), {})));
+        const auto read = [](std::ifstream& from) { return std::make_shared<const File>(std::vector<uint8_t>((std::istreambuf_iterator<char>(from)), {})); };
+        path.setSystem(read(in));
         android = std::make_unique<SystemNatives>(SystemNatives::Host{
             folder,
             [this] {
@@ -631,6 +633,17 @@ public:
             },
             [this](const std::string& path) { return process.hostPath(path); },
             [this](const std::string& what) { process.reportMissing("Android " + what); },
+            [] { return hostBattery(); },
+            [this, &path, read](const std::string& folder) {
+                const auto real = std::filesystem::path(process.hostPath(folder));
+                std::error_code none;
+                if (std::filesystem::equivalent(real, process.bundlePath(), none)) return;
+                path.add(folder, [&] {
+                    std::ifstream from(real / "classes.dex", std::ios::binary);
+                    if (!from) throw std::runtime_error("No classes in " + folder);
+                    return read(from);
+                });
+            },
         });
         drawing.setAssets([this](int32_t number) { return android->asset(number); });
     }

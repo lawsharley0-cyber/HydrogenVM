@@ -736,6 +736,8 @@ struct SystemNatives::State {
         on[u"turn"] = [this](Call& c) { host.turn(c.z(0)); return Value{ValueKind::Void}; };
         on[u"open"] = [this](Call& c) { host.open(c.text(0), c.text(1)); return Value{ValueKind::Void}; };
         on[u"exit"] = [this](Call&) { host.exit(); return Value{ValueKind::Void}; };
+        on[u"battery"] = [this](Call&) { return word(host.battery()); };
+        on[u"load"] = [this](Call& c) { host.load(c.text(0)); return Value{ValueKind::Void}; };
         on[u"report"] = [this](Call& c) { host.missing(c.text(0)); return Value{ValueKind::Void}; };
     }
 

@@ -55,6 +55,10 @@ struct NextApp {
     std::mutex mutex;
     std::optional<OpenApp> app;
 };
+static std::atomic<int> battery{100};
+int hostBattery() { return battery.load(std::memory_order_relaxed); }
+void setHostBattery(int now) { battery.store(now, std::memory_order_relaxed); }
+
 void openNext(Process& p, OpenApp app) {
     auto& next = p.service<NextApp>();
     std::lock_guard lock(next.mutex);

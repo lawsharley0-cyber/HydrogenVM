@@ -33,7 +33,7 @@ public:
 
     Execution callStatic(std::u16string_view type, std::u16string_view name,
                          std::u16string_view signature, std::span<const Value> args = {},
-                         uint64_t instructionLimit = 1'000'000);
+                         uint64_t instructionLimit = 0);   // 0: as long as it takes, as with callInstance
     uint32_t clone(uint32_t object);   // Object.clone(): another object with the same in its fields or elements
     bool hasConstructor(std::u16string_view type);   // of Android's own library, and one without arguments
     bool hasMethod(std::u16string_view type, std::u16string_view name, std::u16string_view signature, bool isStatic);

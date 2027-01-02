@@ -836,7 +836,7 @@ Execution Machine::callInstance(std::u16string_view type, std::u16string_view na
 Execution Machine::callStatic(std::u16string_view type, std::u16string_view name,
                               std::u16string_view signature, std::span<const Value> args,
                               uint64_t instructionLimit) {
-    Budget budget{instructionLimit};
+    Budget budget{.remaining = instructionLimit ? instructionLimit : Budget::kRound, .endless = instructionLimit == 0};
     try { return state_->callStatic(type, {std::u16string(name), std::u16string(signature)}, args, budget); }
     catch (const JavaException& exception) { return exception; }
 }

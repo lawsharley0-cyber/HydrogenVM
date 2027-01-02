@@ -57,15 +57,17 @@ final class Activities extends Services {
             Phone.configuration(), Phone.compatibility(), null, new Bundle());
         attached(thread);
         launch(first);
+        Phone.bar.start();
         broadcastIntent(null, new Intent(Intent.ACTION_BOOT_COMPLETED), null, null, 0, null, null, null, false, false);
         if (Phone.own.equals("com.android.launcher")) Shortcuts.update(ActivityThread.currentActivityThread().getSystemContext());
     }
 
+    private final SettingsStore store = new SettingsStore();
+    SettingsStore settings() { return store; }
     private ContentProviderHolder settings;
     @Override public synchronized ContentProviderHolder getContentProvider(IApplicationThread caller, String name) throws RemoteException {
         if (name.equals(android.provider.Settings.AUTHORITY)) {
             if (settings == null) {
-                final SettingsStore store = new SettingsStore();
                 final ContentProviderHolder one = new ContentProviderHolder(SettingsStore.info());
                 store.attachInfo(ActivityThread.currentActivityThread().getSystemContext(), one.info);
                 one.provider = store.getIContentProvider();
@@ -81,10 +83,15 @@ final class Activities extends Services {
 
     /** To the home screen, if there is one. */
     void home() {
+        try { closeSystemDialogs("homekey"); } catch (RemoteException e) { throw new RuntimeException(e); }
         final Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             if (Phone.packages.resolveIntent(intent, null, 0) != null) startActivity(null, intent, null, null, 0, null, null, -1, false, false, null, null, false);
         } catch (RemoteException e) { throw new RuntimeException(e); }
+    }
+    @Override public void closeSystemDialogs(String why) throws RemoteException {
+        Phone.windows.closeSystemDialogs(why);
+        broadcastIntent(null, new Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS).putExtra("reason", why), null, null, 0, null, null, null, false, false);
     }
     private static void open(Record r) { Phone.open(r.info.applicationInfo.sourceDir, r.intent.toUri(Intent.URI_INTENT_SCHEME)); }
     private static boolean others(Record r) { return !r.info.packageName.equals(Phone.own); }
@@ -248,6 +255,17 @@ final class Activities extends Services {
         final Record r = (Record) token;
         r.orientation = orientation;
         if (r == top() && r.running) turnAgain(r);
+    }
+    /** Settings chose another size of letters. */
+    @Override public void updatePersistentConfiguration(Configuration wanted) throws RemoteException {
+        android.provider.Settings.System.putFloat(Phone.context().getContentResolver(), android.provider.Settings.System.FONT_SCALE, wanted.fontScale);
+        app.scheduleConfigurationChanged(Phone.configuration());
+        final Record front = top();
+        for (Record r : stack) r.portrait = r != front && r.portrait;
+        if (front != null && front.running) {
+            turn(front);
+            app.scheduleRelaunchActivity(front, null, null, ActivityInfo.CONFIG_FONT_SCALE, false, Phone.configuration());
+        }
     }
     @Override public Configuration getConfiguration() { return Phone.configuration(); }
     @Override public boolean testIsSystemReady() { return true; }

@@ -155,6 +155,8 @@ public:
     using Reader = std::function<std::vector<uint8_t>(const std::string&)>;
     ClassPath(std::vector<std::string> names, Reader reader);
     std::optional<ClassLocation> find(std::u16string_view descriptor);
+    // Another app's classes, after all those that are there. Nothing when it has been added before.
+    void add(const std::string& name, const std::function<std::shared_ptr<const File>()>& open);
     // The phone's own classes, asked before the game's: those in `file`, and those that the host answers for.
     // Android's own framework, before both of them ("Boot into Android").
     void setSystem(std::shared_ptr<const File> file) { system_ = std::move(file); }

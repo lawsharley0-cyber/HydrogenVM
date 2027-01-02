@@ -34,14 +34,168 @@
  }
 --- a/android/app/ApplicationLoaders.java
 +++ b/android/app/ApplicationLoaders.java
-@@ -37,5 +37,6 @@
+@@ -37,5 +37,7 @@
           * bootstrap class loader.
           */
 -        ClassLoader baseParent = ClassLoader.getSystemClassLoader().getParent();
-+        if (true) return ClassLoader.getSystemClassLoader();   // HydrogenVM: one program at a time
++        if (zip.startsWith("/system/")) com.hydrogenvm.android.Phone.load(zip);   // HydrogenVM: one loader for all
++        if (true) return ClassLoader.getSystemClassLoader();
 +        ClassLoader baseParent = null;
  
          synchronized (mLoaders) {
+--- a/android/app/Notification.java
++++ b/android/app/Notification.java
+@@ -48,4 +48,7 @@
+ public class Notification implements Parcelable
+ {
++    /** HydrogenVM: to show it again in another program. @hide */
++    public CharSequence title, text;
++
+     /**
+      * Use all default values (where applicable).
+@@ -558,4 +561,6 @@
+     public void setLatestEventInfo(Context context,
+             CharSequence contentTitle, CharSequence contentText, PendingIntent contentIntent) {
++        title = contentTitle;
++        text = contentText;
+         RemoteViews contentView = new RemoteViews(context.getPackageName(),
+                 R.layout.status_bar_latest_event_content);
+@@ -1018,4 +1023,6 @@
+         public Notification getNotification() {
+             Notification n = new Notification();
++            n.title = mContentTitle;
++            n.text = mContentText;
+             n.when = mWhen;
+             n.icon = mSmallIcon;
+--- a/android/app/WallpaperManager.java
++++ b/android/app/WallpaperManager.java
+@@ -252,26 +252,7 @@
+ 
+         private Bitmap getCurrentWallpaperLocked() {
++            final java.io.File own = com.hydrogenvm.android.Phone.wallpaper();   // HydrogenVM: a file, not one handed over by another program
+             try {
+-                Bundle params = new Bundle();
+-                ParcelFileDescriptor fd = mService.getWallpaper(this, params);
+-                if (fd != null) {
+-                    int width = params.getInt("width", 0);
+-                    int height = params.getInt("height", 0);
+-
+-                    try {
+-                        BitmapFactory.Options options = new BitmapFactory.Options();
+-                        Bitmap bm = BitmapFactory.decodeFileDescriptor(
+-                                fd.getFileDescriptor(), null, options);
+-                        return generateBitmap(bm, width, height);
+-                    } catch (OutOfMemoryError e) {
+-                        Log.w(TAG, "Can't decode file", e);
+-                    } finally {
+-                        try {
+-                            fd.close();
+-                        } catch (IOException e) {
+-                            // Ignore
+-                        }
+-                    }
+-                }
++                if (own.exists()) return generateBitmap(BitmapFactory.decodeFile(own.getPath()), mService.getWidthHint(), mService.getHeightHint());
+             } catch (RemoteException e) {
+                 // Ignore
+@@ -456,23 +437,5 @@
+      */
+     public void setResource(int resid) throws IOException {
+-        try {
+-            Resources resources = mContext.getResources();
+-            /* Set the wallpaper to the default values */
+-            ParcelFileDescriptor fd = sGlobals.mService.setWallpaper(
+-                    "res:" + resources.getResourceName(resid));
+-            if (fd != null) {
+-                FileOutputStream fos = null;
+-                try {
+-                    fos = new ParcelFileDescriptor.AutoCloseOutputStream(fd);
+-                    setWallpaper(resources.openRawResource(resid), fos);
+-                } finally {
+-                    if (fos != null) {
+-                        fos.close();
+-                    }
+-                }
+-            }
+-        } catch (RemoteException e) {
+-            // Ignore
+-        }
++        setStream(mContext.getResources().openRawResource(resid));
+     }
+     
+@@ -488,21 +451,11 @@
+      */
+     public void setBitmap(Bitmap bitmap) throws IOException {
+-        try {
+-            ParcelFileDescriptor fd = sGlobals.mService.setWallpaper(null);
+-            if (fd == null) {
+-                return;
+-            }
+-            FileOutputStream fos = null;
+-            try {
+-                fos = new ParcelFileDescriptor.AutoCloseOutputStream(fd);
+-                bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos);
+-            } finally {
+-                if (fos != null) {
+-                    fos.close();
+-                }
+-            }
+-        } catch (RemoteException e) {
+-            // Ignore
+-        }
++        final FileOutputStream fos = new FileOutputStream(com.hydrogenvm.android.Phone.wallpaper());
++        try {
++            bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos);
++        } finally {
++            fos.close();
++        }
++        changed();
+     }
+ 
+@@ -520,21 +473,18 @@
+      */
+     public void setStream(InputStream data) throws IOException {
+-        try {
+-            ParcelFileDescriptor fd = sGlobals.mService.setWallpaper(null);
+-            if (fd == null) {
+-                return;
+-            }
+-            FileOutputStream fos = null;
+-            try {
+-                fos = new ParcelFileDescriptor.AutoCloseOutputStream(fd);
+-                setWallpaper(data, fos);
+-            } finally {
+-                if (fos != null) {
+-                    fos.close();
+-                }
+-            }
+-        } catch (RemoteException e) {
+-            // Ignore
+-        }
++        final FileOutputStream fos = new FileOutputStream(com.hydrogenvm.android.Phone.wallpaper());
++        try {
++            setWallpaper(data, fos);
++        } finally {
++            fos.close();
++        }
++        changed();
++    }
++
++    private static void changed() {
++        synchronized (sGlobals) {
++            sGlobals.mWallpaper = null;
++        }
++        com.hydrogenvm.android.Phone.wallpaperChanged();
+     }
+ 
+@@ -710,5 +660,6 @@
+      */
+     public void clear() throws IOException {
+-        setResource(com.android.internal.R.drawable.default_wallpaper);
++        com.hydrogenvm.android.Phone.wallpaper().delete();
++        changed();
+     }
+     
 --- a/android/content/pm/ManifestDigest.java
 +++ b/android/content/pm/ManifestDigest.java
 @@ -88,5 +88,5 @@
@@ -766,7 +920,7 @@
 +    static {
 +        final String[] all = { "ro.build.version.sdk", "15", "ro.build.version.release", "4.0.4", "ro.build.version.codename", "REL", "ro.build.version.incremental", "1",
 +            "ro.product.model", "HydrogenVM", "ro.product.brand", "HydrogenVM", "ro.product.manufacturer", "HydrogenVM", "ro.product.device", "hydrogenvm", "ro.product.name", "hydrogenvm",
-+            "ro.product.cpu.abi", "armeabi-v7a", "ro.product.cpu.abi2", "armeabi", "ro.build.type", "user", "ro.build.tags", "release-keys", "ro.build.id", "IMM76D", "ro.debuggable", "0" };
++            "ro.product.cpu.abi", "armeabi-v7a", "ro.product.cpu.abi2", "armeabi", "ro.build.type", "user", "ro.build.tags", "release-keys", "ro.build.id", "IMM76D", "ro.build.display.id", "HydrogenVM (IMM76D)", "ro.debuggable", "0" };
 +        for (int i = 0; i < all.length; i += 2) KNOWN.put(all[i], all[i + 1]);
 +    }
  }
@@ -937,6 +1091,34 @@
 +    private static void nativeFinished(long finishedToken, boolean handled) {  }   // HydrogenVM
      
      /** @hide */
+--- a/android/view/KeyCharacterMap.java
++++ b/android/view/KeyCharacterMap.java
+@@ -140,15 +140,14 @@
+     private int mPtr;
+ 
+-    private static native int nativeLoad(String file);
+-    private static native void nativeDispose(int ptr);
+-
+-    private static native char nativeGetCharacter(int ptr, int keyCode, int metaState);
+-    private static native boolean nativeGetFallbackAction(int ptr, int keyCode, int metaState,
+-            FallbackAction outFallbackAction);
+-    private static native char nativeGetNumber(int ptr, int keyCode);
+-    private static native char nativeGetMatch(int ptr, int keyCode, char[] chars, int metaState);
+-    private static native char nativeGetDisplayLabel(int ptr, int keyCode);
+-    private static native int nativeGetKeyboardType(int ptr);
+-    private static native KeyEvent[] nativeGetEvents(int ptr, int deviceId, char[] chars);
++    // HydrogenVM: the one keyboard there is, in Java
++    private static int nativeLoad(String file) { return 1; }
++    private static void nativeDispose(int ptr) {}
++    private static char nativeGetCharacter(int ptr, int keyCode, int metaState) { return com.hydrogenvm.android.Keys.letter(keyCode, metaState); }
++    private static boolean nativeGetFallbackAction(int ptr, int keyCode, int metaState, FallbackAction outFallbackAction) { return false; }
++    private static char nativeGetNumber(int ptr, int keyCode) { return com.hydrogenvm.android.Keys.number(keyCode); }
++    private static char nativeGetMatch(int ptr, int keyCode, char[] chars, int metaState) { return com.hydrogenvm.android.Keys.match(keyCode, chars, metaState); }
++    private static char nativeGetDisplayLabel(int ptr, int keyCode) { return com.hydrogenvm.android.Keys.label(keyCode); }
++    private static int nativeGetKeyboardType(int ptr) { return com.hydrogenvm.android.Keys.keyboard(); }
++    private static KeyEvent[] nativeGetEvents(int ptr, int deviceId, char[] chars) { return com.hydrogenvm.android.Keys.events(deviceId, chars); }
+ 
+     private KeyCharacterMap(int deviceId, int ptr) {
 --- a/android/view/KeyEvent.java
 +++ b/android/view/KeyEvent.java
 @@ -2853,5 +2853,5 @@

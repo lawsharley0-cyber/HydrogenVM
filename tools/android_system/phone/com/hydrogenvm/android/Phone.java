@@ -25,6 +25,9 @@ public final class Phone {
     static Activities activities;
     static Packages packages;
     static Windows windows;
+    static Notices notices;
+    static Typing typing;
+    static Bar bar;
     private static MessageQueue queue;
     private static final HashMap<String, IBinder> services = new HashMap<String, IBinder>();
     private static final HashSet<String> missed = new HashSet<String>();
@@ -35,6 +38,10 @@ public final class Phone {
     static native void show(Bitmap screen);
     static native void turn(boolean portrait);
     static native void exit();
+    /** The iPhone's: how full, 0 to 100, and 0x100 while it is charged. */
+    static native int battery();
+    /** An app's classes join those of the one that runs: its services, receivers and widgets work in the same program. */
+    public static native void load(String folder);
     /** Every app runs in a program of its own, so this one ends, and HydrogenVM starts that app's with the intent. */
     static native void open(String folder, String intent);
     /** Once for each: what a part of Android asked for that isn't there. */
@@ -71,15 +78,15 @@ public final class Phone {
         services.put("package", packages = new Packages());
         services.put("activity", activities = new Activities());
         services.put("window", windows = new Windows());
-        services.put("input_method", new Keyboard());
+        services.put("input_method", typing = new Typing());
         services.put("textservices", new com.android.internal.textservice.ITextServicesManagerDefault());
         services.put("alarm", new Alarms());
         services.put("content", new Observers());
         services.put("mount", new Storage());
         // Answer "nothing" for now, and say once what was asked.
         services.put("accessibility", new android.view.accessibility.IAccessibilityManagerDefault());
-        services.put("audio", new android.media.IAudioServiceDefault());
-        services.put("notification", new android.app.INotificationManagerDefault());
+        services.put("audio", new Sounds());
+        services.put("notification", notices = new Notices());
         services.put("clipboard", new android.content.IClipboardDefault());
         services.put("power", new android.os.IPowerManagerDefault());
         services.put("vibrator", new android.os.IVibratorServiceDefault());
@@ -87,7 +94,8 @@ public final class Phone {
         services.put("connectivity", new android.net.IConnectivityManagerDefault());
         services.put("phone", new com.android.internal.telephony.ITelephonyDefault());
         services.put("wallpaper", new Wallpaper());
-        services.put("statusbar", new com.android.internal.statusbar.IStatusBarServiceDefault());
+        services.put("statusbar", bar = new Bar());
+        services.put("wifi", new android.net.wifi.IWifiManagerDefault());
         services.put("uimode", new android.app.IUiModeManagerDefault());
         for (String app : apps) packages.add(app);
         final Intent icon = packages.launchIntent(apps[0]);
@@ -95,6 +103,8 @@ public final class Phone {
         activities.open(intent.length() == 0 ? icon : Intent.parseUri(intent, Intent.URI_INTENT_SCHEME));
         android.app.ActivityThread.start();
     }
+
+    static android.content.Context context() { return android.app.ActivityThread.currentActivityThread().getSystemContext(); }
 
     /** Where parts of Android itself keep their files. */
     public static java.io.File systemFolder() {
@@ -153,6 +163,9 @@ public final class Phone {
         final Configuration c = new Configuration();
         c.setToDefaults();
         c.fontScale = 1;
+        try {
+            c.fontScale = Float.parseFloat(activities.settings().value("system", "font_scale"));
+        } catch (NumberFormatException never) {}
         c.locale = Locale.getDefault();
         c.touchscreen = Configuration.TOUCHSCREEN_FINGER;
         c.keyboard = Configuration.KEYBOARD_NOKEYS;
@@ -184,6 +197,10 @@ public final class Phone {
         @Override public android.app.WallpaperInfo getWallpaperInfo() { return null; }   // no moving one
     }
 
-    /** Nothing is typed with a keyboard on the screen yet; text fields ask for one all the same. */
-    static final class Keyboard extends com.android.internal.view.IInputMethodManagerDefault {}
+    /** The picture that the player has chosen; WallpaperManager reads and writes it. */
+    public static java.io.File wallpaper() { return new java.io.File(systemFolder(), "wallpaper"); }
+    public static void wallpaperChanged() {
+        windows.newWallpaper();
+        context().sendBroadcast(new Intent(Intent.ACTION_WALLPAPER_CHANGED));
+    }
 }

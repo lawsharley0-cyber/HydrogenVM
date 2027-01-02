@@ -481,6 +481,12 @@ ClassPath::ClassPath(std::vector<std::string> names, Reader reader) : reader_(st
     for (auto& [ordinal, name] : ordered) images_.push_back({std::move(name), {}});
 }
 
+void ClassPath::add(const std::string& name, const std::function<std::shared_ptr<const File>()>& open) {
+    std::lock_guard lock(mutex_);
+    for (const auto& image : images_) if (image.name == name) return;
+    images_.push_back({name, open()});
+}
+
 std::optional<ClassLocation> ClassPath::find(std::u16string_view descriptor) {
     std::lock_guard lock(mutex_);
     // As on a phone, its own classes come first: a game can carry a copy or an empty stand-in of one (D8 makes those

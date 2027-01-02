@@ -23,8 +23,14 @@ final class SettingsStore extends ContentProvider {
         "transition_animation_scale", "1.0", "animator_duration_scale", "1.0", "accelerometer_rotation", "1", "screen_brightness", "102", "screen_brightness_mode", "0",
         "screen_off_timeout", "60000", "dtmf_tone", "1", "vibrate_when_ringing", "0", "volume_music", "11", "volume_ring", "5", "volume_alarm", "6", "volume_notification", "5" };
     private static final String[] SECURE = { "device_provisioned", "1", "user_setup_complete", "1", "install_non_market_apps", "1", "adb_enabled", "0", "bluetooth_on", "0",
-        "wifi_on", "1", "data_roaming", "0", "mobile_data", "0", "location_providers_allowed", "", "accessibility_enabled", "0", "long_press_timeout", "500" };
+        "wifi_on", "1", "data_roaming", "0", "mobile_data", "0", "location_providers_allowed", "", "accessibility_enabled", "0", "long_press_timeout", "500",
+        "default_input_method", "com.android.inputmethod.latin/.LatinIME", "enabled_input_methods", "com.android.inputmethod.latin/.LatinIME" };
     private final Properties system = new Properties(), secure = new Properties();
+
+    SettingsStore() {
+        load(system, "system", SYSTEM);
+        load(secure, "secure", SECURE);
+    }
 
     static ProviderInfo info() {
         final ProviderInfo p = new ProviderInfo();
@@ -60,6 +66,8 @@ final class SettingsStore extends ContentProvider {
         SystemProperties.set(version, Long.toString(SystemProperties.getLong(version, 0) + 1));
     }
 
+    synchronized String value(String table, String name) { return String.valueOf(table(table).getProperty(name)); }
+
     private Properties table(String name) {
         if (name.equals("system")) return system;
         if (name.equals("secure")) return secure;
@@ -67,8 +75,6 @@ final class SettingsStore extends ContentProvider {
     }
 
     @Override public boolean onCreate() {
-        load(system, "system", SYSTEM);
-        load(secure, "secure", SECURE);
         if (secure.getProperty(Settings.Secure.ANDROID_ID) == null) {
             secure.setProperty(Settings.Secure.ANDROID_ID, Long.toHexString(new java.security.SecureRandom().nextLong()));
             save("secure");

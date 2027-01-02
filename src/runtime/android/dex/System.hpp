@@ -22,6 +22,8 @@ public:
         std::function<void(const std::string& folder, const std::string& intent)> open;   // another app, in a program of its own
         std::function<std::string(const std::string& guestPath)> path;                     // where a file really is
         std::function<void(const std::string& what)> missing;
+        std::function<int()> battery;                                                      // Phone.battery
+        std::function<void(const std::string& folder)> load;                               // the classes of another app
     };
     explicit SystemNatives(Host host);
     ~SystemNatives();

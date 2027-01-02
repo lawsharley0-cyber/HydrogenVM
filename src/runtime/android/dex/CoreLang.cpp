@@ -920,6 +920,16 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             heap.setString(self, TextCodec::decode(bytes, charsetIn(sig, args.back())));
             return Value{ValueKind::Void};
         }
+        if (sig == u"([BI)V" || sig == u"([BIII)V") {   // the old way: a byte is a character, and the int its upper half
+            const uint32_t arr = asRef(args[1]);
+            if (!arr) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const int64_t len = int64_t(heap.length(arr)), off = args.size() > 3 ? asInt(args[3]) : 0, cnt = args.size() > 4 ? asInt(args[4]) : len;
+            if (off < 0 || cnt < 0 || off + cnt > len) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            std::u16string out;
+            for (int64_t i = 0; i < cnt; ++i) out.push_back(char16_t(asInt(args[2]) << 8 | uint8_t(heap.element(arr, int32_t(off + i)).bits)));
+            heap.setString(self, std::move(out));
+            return Value{ValueKind::Void};
+        }
         if ((sig == u"([BII)V" || sig == u"([BIILjava/nio/charset/Charset;)V" || sig == u"([BIILjava/lang/String;)V") &&
             args.size() >= 4) {
             const uint32_t arr = asRef(args[1]);

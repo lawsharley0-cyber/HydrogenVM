@@ -81,7 +81,7 @@ abstract class Messages extends IActivityManagerDefault {
         else for (Object one : first) ((IIntentReceiver) one).performReceive(new Intent(intent), code, data, extras, false, false);
         for (ActivityInfo one : Phone.packages.receivers(intent, type, ordered ? round.to : null, places)) round.to.add(one);
         for (int i = round.to.size(); --i >= 0; ) {
-            if (!(round.to.get(i) instanceof ActivityInfo) || ((ActivityInfo) round.to.get(i)).packageName.equals(Phone.own)) continue;
+            if (!(round.to.get(i) instanceof ActivityInfo) || Packages.runs(((ActivityInfo) round.to.get(i)).applicationInfo)) continue;
             Phone.missing("a broadcast to another app, " + ((ActivityInfo) round.to.get(i)).name);   // it isn't running
             round.to.remove(i);
         }
@@ -203,6 +203,17 @@ abstract class Messages extends IActivityManagerDefault {
         made.flags = flags & ~change;
         senders.add(made);
         return made;
+    }
+    /** What a PendingIntent does, to be written down. */
+    static final class Sent { int type, request; String intent; }
+    Sent sent(PendingIntent one) {
+        if (one == null || !(one.getTarget() instanceof Sender)) return null;
+        final Sender sender = (Sender) one.getTarget();
+        final Sent out = new Sent();
+        out.type = sender.type;
+        out.request = sender.request;
+        out.intent = sender.intents[sender.intents.length - 1].toUri(Intent.URI_INTENT_SCHEME);
+        return out;
     }
     private static Intent[] copies(Intent[] of) {
         if (of == null) return null;

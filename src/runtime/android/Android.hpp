@@ -40,6 +40,9 @@ struct LoadedLib {
 // whoever started it (the app, hvm run) starts the next: the bundle's folder and what to open in it (ProcessConfig::androidIntent).
 struct OpenApp { std::string bundlePath, intent; };
 void openNext(Process& p, OpenApp app);
+// The phone's battery for Android's status bar: 0 to 100, and 0x100 more while it is charged. Full until the app says otherwise.
+int hostBattery();
+void setHostBattery(int now);
 std::optional<OpenApp> nextApp(Process& p);   // none: it just ended
 
 // The game's native libraries (Process::service): every lib*.so of the APK's ABI folder, loaded

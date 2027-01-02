@@ -41,6 +41,9 @@ final class Packages extends IPackageManagerDefault {
         return out;
     }
 
+    /** Whether an app's parts work in this program: its own, and those of Android's apps. The player's games have one of their own. */
+    static boolean runs(ApplicationInfo app) { return app.packageName.equals(Phone.own) || app.sourceDir.startsWith("/system/"); }
+
     Intent launchIntent(String folder) {
         for (PackageParser.Package p : all.values())
             if (p.applicationInfo.sourceDir.equals(folder))

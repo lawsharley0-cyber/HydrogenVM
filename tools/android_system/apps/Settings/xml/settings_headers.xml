@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android's list has more: what isn't here has nothing to set in HydrogenVM. -->
+<preference-headers xmlns:android="http://schemas.android.com/apk/res/android">
+    <header android:title="@string/header_category_device" />
+    <header
+        android:id="@+id/display_settings"
+        android:fragment="com.android.settings.DisplaySettings"
+        android:icon="@drawable/ic_settings_display"
+        android:title="@string/display_settings" />
+    <header android:title="@string/header_category_personal" />
+    <header
+        android:id="@+id/language_settings"
+        android:fragment="com.android.settings.inputmethod.InputMethodAndLanguageSettings"
+        android:icon="@drawable/ic_settings_language"
+        android:title="@string/language_settings" />
+    <header android:title="@string/header_category_system" />
+    <header
+        android:id="@+id/date_time_settings"
+        android:fragment="com.android.settings.DateTimeSettings"
+        android:icon="@drawable/ic_settings_date_time"
+        android:title="@string/date_and_time_settings_title" />
+    <header
+        android:id="@+id/about_settings"
+        android:fragment="com.android.settings.DeviceInfoSettings"
+        android:icon="@drawable/ic_settings_about"
+        android:title="@string/about_settings" />
+</preference-headers>

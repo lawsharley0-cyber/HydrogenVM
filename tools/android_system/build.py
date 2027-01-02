@@ -27,6 +27,7 @@ import tarfile
 import time
 import urllib.request
 import zipfile
+import xml.etree.ElementTree as ElementTree
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -41,15 +42,24 @@ PARTS = {"policy": (BASE, "policy/src"), "core": (BASE, "core/java"), "telephony
          "tagsoup": ("external/tagsoup", "src"), "server": (BASE, "services/java")}
 OF_LIBCORE = ("dalvik/", "libcore/", "org/apache/harmony/", "org/apache/commons/", "org/kxml2/")   # the rest is in boot/java
 LEFT_OUT = ("android/webkit/", "android/net/http/", "org/apache/harmony/xnet/", "org/apache/harmony/xml/")
-APPS = {"Calculator": "packages/apps/Calculator", "DeskClock": "packages/apps/DeskClock", "Launcher2": "packages/apps/Launcher2"}
-NAMES = {"DeskClock": "Clock", "Launcher2": "Launcher"}   # as the player knows them
+APPS = {"Calculator": ("packages/apps/Calculator", ""), "DeskClock": ("packages/apps/DeskClock", ""), "Launcher2": ("packages/apps/Launcher2", ""),
+        "Settings": ("packages/apps/Settings", ""), "SystemUI": (BASE, "packages/SystemUI"), "LatinIME": ("packages/inputmethods/LatinIME", "java")}
+NAMES = {"DeskClock": "Clock", "Launcher2": "Launcher", "LatinIME": "Keyboard"}   # as the player knows them
+# Only these, and what they need, where an app has pages for parts that a phone in a phone doesn't have.
+STARTS = {"Settings": [f"com/android/settings/{name}" for name in ("Settings", "SubSettings", "DisplaySettings", "WallpaperTypeSettings",
+                       "DateTimeSettings", "DeviceInfoSettings", "PointerSpeedPreference", "BrightnessPreference", "inputmethod/InputMethodAndLanguageSettings")],
+          "SystemUI": ["com/android/systemui/SystemUIService", "com/android/systemui/statusbar/phone/PhoneStatusBar"],
+          "LatinIME": ["com/android/inputmethod/latin/LatinIME"]}
 SUPPORT = ("frameworks/support", "v4")   # a source folder for each Android version
 HIDDEN = ["honeycomb_mr2/android/support/v4/os/ParcelableCompatHoneycombMR2.java"]   # its class has another name
 FONTS = ["AndroidClock.ttf", "AndroidClock_Highlight.ttf", "AndroidClock_Solid.ttf", "Clockopia.ttf"]   # Roboto is in the engine
 # What nothing else refers to by name, or only its compiled form.
 FIRST = ["android/view/View", "android/view/LayoutInflater", "android/widget/EditText", "android/widget/ListView", "android/widget/ViewSwitcher",
          "android/widget/PopupMenu", "android/view/WindowManagerImpl", "android/app/LoaderManager", "android/app/FragmentManager",
-         "android/animation/TimeAnimator", "com/android/internal/policy/impl/Policy", "com/android/server/AppWidgetService"]
+         "android/animation/TimeAnimator", "com/android/internal/policy/impl/Policy", "com/android/server/AppWidgetService",
+         "com/android/internal/app/PlatLogoActivity", "com/android/internal/app/ExternalMediaFormatActivity", "com/android/internal/telephony/cdma/TtyIntent",
+         "com/android/internal/content/PackageHelper", "android/preference/PreferenceFrameLayout", "android/preference/SeekBarDialogPreference", "android/widget/AppSecurityPermissions",
+         "com/android/internal/app/AlertActivity", "com/android/internal/app/IBatteryStatsDefault", "com/android/internal/widget/DialogTitle", "com/android/internal/widget/WeightedLinearLayout"]
 # Need their own engines: pictures worked out by a graphics chip, files over USB, safe connections, a phone's numbers, a voice.
 NOT_PUBLIC = ("android/renderscript/", "android/mtp/", "android/test/", "android/net/SSL", "android/net/Vpn", "android/telephony/PhoneNumberFormatting",
               "android/speech/tts/", "android/os/RecoverySystem")
@@ -214,7 +224,7 @@ def make_classes(work, out, d8, library):
     make_defaults(tree, made)
     with zipfile.ZipFile(library) as jar:   # what an app may use, whether Android itself does or not
         public = [name[:-6] for name in jar.namelist() if re.fullmatch(r"android/[^$]*\.class", name) and not name.startswith(NOT_PUBLIC)]
-    first = [tree / f"{name}.java" for name in [*FIRST, *public] if (tree / f"{name}.java").exists()] + [*(HERE / "phone").rglob("*.java")]
+    first = [part / f"{name}.java" for name in [*FIRST, *public] for part in (tree, made) if (part / f"{name}.java").exists()] + [*(HERE / "phone").rglob("*.java")]
     shared = work / "shared"   # the XML classes come from HydrogenVM's Java library, as the other ones of Java's
     for part in ("org/kxml2", "org/apache/harmony/xml", "libcore/internal"):
         if not (shared / part).is_symlink():
@@ -232,6 +242,24 @@ def make_classes(work, out, d8, library):
     print(f"{len(files)} classes, {(out / 'classes.dex').stat().st_size} bytes of DEX")
 
 
+def only_there(manifest, classes, to):
+    """The manifest without the screens, services and receivers that are left out, so that Android doesn't offer them."""
+    space = "http://schemas.android.com/apk/res/android"
+    ElementTree.register_namespace("android", space)
+    tree = ElementTree.parse(manifest)
+    package, app = tree.getroot().get("package"), tree.find("application")
+    def there(name):
+        full = package + name if name.startswith(".") else name if "." in name else f"{package}.{name}"
+        return (classes / (full.replace(".", "/") + ".class")).exists()
+    for part in list(app):
+        if part.tag not in ("activity", "activity-alias", "service", "receiver", "provider"):
+            continue
+        shows = [data.get(f"{{{space}}}value") for data in part.findall("meta-data") if data.get(f"{{{space}}}name") == "com.android.settings.FRAGMENT_CLASS"]
+        if not all(map(there, [part.get(f"{{{space}}}targetActivity") or part.get(f"{{{space}}}name"), *shows])):
+            app.remove(part)
+    tree.write(to, encoding="utf-8", xml_declaration=True)
+
+
 def make_app(name, work, tools):
     """One of Android's own apps, ready for "hvm import"."""
     source, out, build = work / "aosp" / name, work / "apps" / f"{name}.apk", work / "build" / name
@@ -243,15 +271,30 @@ def make_app(name, work, tools):
         code = build / "src"
         shutil.copytree(source / "src", code)
         run("patch", "-p1", "--no-backup-if-mismatch", "-i", patch, cwd=build)
-    run(tools.aapt2, "compile", "--dir", source / "res", "-o", build / "res.zip")
+    res = build / "res"   # an app's own names among Android's, which today's aapt2 doesn't take
+    shutil.copytree(source / "res", res)
+    for file in res.glob("anim*/*.html"):   # the Clock's "undim", a slip in Android's source: a tap on the dimmed Clock would stop it
+        file.rename(file.with_suffix(".xml"))
+    for file in res.glob("layout*/*.xml"):
+        file.write_text(re.sub(r"@\+android:id/(text_layout|apn_radiobutton|battery_history_chart)", r"@+id/\1", file.read_text()))
+    run(tools.aapt2, "compile", "--dir", res, "-o", build / "res.zip")
     ours = ["-R", build / "ours.zip"] if (HERE / "apps" / name).exists() else []
     if ours:
         run(tools.aapt2, "compile", "--dir", HERE / "apps" / name, "-o", build / "ours.zip")
-    run(tools.aapt2, "link", "-I", work / "resources.apk", "--manifest", source / "AndroidManifest.xml", "--java", build / "names", "-o", build / "app.zip",
-        "--auto-add-overlay", "--min-sdk-version", "14", "--target-sdk-version", "15", build / "res.zip", *ours)
+    link = [tools.aapt2, "link", "-I", work / "resources.apk", "--java", build / "names", "-o", build / "app.zip", "--auto-add-overlay",
+            "--min-sdk-version", "14", "--target-sdk-version", "15", build / "res.zip", *ours, "--manifest"]
+    run(*link, source / "AndroidManifest.xml")
     jars = list(source.glob("*.jar"))
-    run("javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-g:source,lines", "--release", "8", "-cp", ":".join(map(str, [work / "classes", tools.library, *jars])), "-sourcepath", ":".join(map(str, sorted(path for path in [*(work / "aosp/support").iterdir(), work / "aosp/common"] if path.is_dir()))),
-        "-d", build / "classes", *code.rglob("*.java"), *(work / "aosp/support" / file for file in HIDDEN), *(build / "names").rglob("*.java"))
+    sources = [*code.rglob("*.java")]
+    if name in STARTS:   # those, and the views that layouts name
+        named = {one.replace(".", "/") for file in res.glob("layout*/*.xml") for one in re.findall(r"<([\w.]+\.\w+)", file.read_text())} if name != "Settings" else {}
+        sources = [file for one in sorted({*STARTS[name], *named}) if (file := code / f"{one}.java").exists()]
+    run("javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-g:source,lines", "--release", "8", "-cp", ":".join(map(str, [work / "classes", tools.library, *jars])), "-sourcepath",
+        ":".join(map(str, [code, HERE / "apps/standins", *sorted(path for path in [*(work / "aosp/support").iterdir(), work / "aosp/common"] if path.is_dir())])),
+        "-d", build / "classes", *sources, *(work / "aosp/support" / file for file in HIDDEN), *(build / "names").rglob("*.java"))
+    if name in STARTS:
+        only_there(source / "AndroidManifest.xml", build / "classes", build / "AndroidManifest.xml")
+        run(*link, build / "AndroidManifest.xml")
     run("java", "-cp", tools.d8, "com.android.tools.r8.D8", "--min-api", "15", "--release", "--classpath", work / "classes", "--lib", tools.library, "--output", build, *(build / "classes").rglob("*.class"), *jars)
     with zipfile.ZipFile(build / "app.zip") as linked, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as app:
         for entry in linked.namelist():
@@ -294,7 +337,7 @@ def main():
     apps = list(APPS) if tools.apps is None else tools.apps
     wanted = {**PARTS, "res": (BASE, "core/res"), "fonts": (BASE, "data/fonts"), "support": SUPPORT, "common": ("frameworks/ex", "common/java")}
     jobs = [(SOURCE.format(*wanted[part]), aosp / part) for part in wanted]
-    jobs += [(SOURCE.format(APPS[app], "").replace("/.tar.gz", ".tar.gz"), aosp / app) for app in apps]
+    jobs += [(SOURCE.format(*APPS[app]).replace("/.tar.gz", ".tar.gz"), aosp / app) for app in apps]
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(lambda job: fetch(*job), jobs))
     if not tools.apps_only:
