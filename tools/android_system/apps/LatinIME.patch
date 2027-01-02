@@ -70,6 +70,18 @@
 +        return new DictionaryCollection(new LinkedList<Dictionary>());   // HydrogenVM: no list of words
      }
  
+--- a/src/com/android/inputmethod/latin/Settings.java
++++ b/src/com/android/inputmethod/latin/Settings.java
+@@ -493,4 +493,9 @@
+         }
+         refreshEnablingsOfKeypressSoundAndVibrationSettings(prefs, res);
++        // HydrogenVM: there are no words to suggest, no voice and no click of the keys yet, so nothing offers them.
++        generalSettings.removePreference(findPreference(PREF_SOUND_ON));
++        generalSettings.removePreference(mVoicePreference);
++        getPreferenceScreen().removePreference(textCorrectionGroup);
++        getPreferenceScreen().removePreference(miscSettings);
+     }
+ 
 --- a/src/com/android/inputmethod/latin/Utils.java
 +++ b/src/com/android/inputmethod/latin/Utils.java
 @@ -630,9 +630,5 @@

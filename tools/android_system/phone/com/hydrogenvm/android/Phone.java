@@ -99,10 +99,11 @@ public final class Phone {
         services.put("wifi", new android.net.wifi.IWifiManagerDefault());
         services.put("uimode", new android.app.IUiModeManagerDefault());
         for (String app : apps) packages.add(app);
-        final Intent icon = packages.launchIntent(apps[0]);
-        own = icon.getComponent().getPackageName();
+        // An app without an icon, such as the keyboard, has screens that another app opens.
+        final Intent icon = intent.length() == 0 ? packages.launchIntent(apps[0]) : null;
+        own = packages.named(apps[0]);
         recents = new Recents();
-        activities.open(intent.length() == 0 ? icon : Intent.parseUri(intent, Intent.URI_INTENT_SCHEME));
+        activities.open(icon != null ? icon : Intent.parseUri(intent, Intent.URI_INTENT_SCHEME));
         android.app.ActivityThread.start();
     }
 

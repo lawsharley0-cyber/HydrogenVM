@@ -84,6 +84,7 @@ final class Typing extends IInputMethodManagerDefault {
         if (session != null) return true;
         if (starting || getInputMethodList().isEmpty()) return false;
         starting = true;
+        ++count;   // who asks now gets this number, and InputMethodManager takes only the keyboard that comes with the same
         final ComponentName name = keyboards.get(0).getComponent();
         Phone.activities.bindService(null, null, new Intent(InputMethod.SERVICE_INTERFACE).setComponent(name), null, new IServiceConnection.Stub() {
             @Override public void connected(ComponentName its, IBinder service) throws RemoteException {
@@ -102,7 +103,7 @@ final class Typing extends IInputMethodManagerDefault {
         keyboard.setSessionEnabled(made, true);
         keyboard.bindInput(new InputBinding(null, connection.asBinder(), android.os.Process.myUid(), android.os.Process.myPid()));
         if (field != null) keyboard.startInput(context, field);
-        client.onBindMethod(new InputBindResult(made, keyboards.get(0).getId(), ++count));
+        client.onBindMethod(new InputBindResult(made, keyboards.get(0).getId(), count));
         if (wanted) keyboard.showSoftInput(0, answer);
         answer = null;
     }
