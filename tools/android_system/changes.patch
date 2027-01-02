@@ -479,11 +479,13 @@
  }
 --- a/android/content/Context.java
 +++ b/android/content/Context.java
-@@ -2201,3 +2201,17 @@
+@@ -2201,3 +2201,19 @@
          return false;
      }
 +    // HydrogenVM: from later versions of Android, for apps that ask for one.
 +    public final android.graphics.drawable.Drawable getDrawable(int id) { return getResources().getDrawable(id, getTheme()); }
++    public final int getColor(int id) { return getResources().getColor(id, getTheme()); }
++    public final android.content.res.ColorStateList getColorStateList(int id) { return getResources().getColorStateList(id, getTheme()); }
 +    public Context createConfigurationContext(android.content.res.Configuration overrides) { return new ConfigurationContext(this, overrides); }
 +    public Context createDisplayContext(android.view.Display display) { return this; }
 +    public File[] getExternalFilesDirs(String type) { return new File[] { getExternalFilesDir(type) }; }
@@ -584,6 +586,80 @@
 +    private native String placeOf(int cookie, String fileName);
      private native final void destroyAsset(int asset);
      private native final int readAssetChar(int asset);
+--- a/android/content/res/ColorStateList.java
++++ b/android/content/res/ColorStateList.java
+@@ -114,4 +114,10 @@
+      */
+     public static ColorStateList createFromXml(Resources r, XmlPullParser parser)
++            throws XmlPullParserException, IOException { return createFromXml(r, parser, null); }
++
++    /*package*/ boolean mThemed;   // HydrogenVM: has colours of a theme
++
++    /** HydrogenVM: from Android 6, with the colours of a theme (?attr/...). */
++    public static ColorStateList createFromXml(Resources r, XmlPullParser parser, Resources.Theme theme)
+             throws XmlPullParserException, IOException {
+ 
+@@ -127,5 +133,5 @@
+         }
+ 
+-        return createFromXmlInner(r, parser, attrs);
++        return createFromXmlInner(r, parser, attrs, theme);
+     }
+ 
+@@ -135,5 +141,5 @@
+      */
+     private static ColorStateList createFromXmlInner(Resources r, XmlPullParser parser,
+-            AttributeSet attrs) throws XmlPullParserException, IOException {
++            AttributeSet attrs, Resources.Theme theme) throws XmlPullParserException, IOException {
+ 
+         ColorStateList colorStateList;
+@@ -148,5 +154,5 @@
+         }
+ 
+-        colorStateList.inflate(r, parser, attrs);
++        colorStateList.inflate(r, parser, attrs, theme);
+         return colorStateList;
+     }
+@@ -171,5 +177,5 @@
+      * Fill in this object based on the contents of an XML "selector" element.
+      */
+-    private void inflate(Resources r, XmlPullParser parser, AttributeSet attrs)
++    private void inflate(Resources r, XmlPullParser parser, AttributeSet attrs, Resources.Theme theme)
+         throws XmlPullParserException, IOException {
+ 
+@@ -198,4 +204,5 @@
+             int color = 0xffff0000;
+             boolean haveColor = false;
++            float opacity = 1;
+ 
+             int i;
+@@ -206,5 +213,18 @@
+                 final int stateResId = attrs.getAttributeNameResource(i);
+                 if (stateResId == 0) break;
+-                if (stateResId == com.android.internal.R.attr.color) {
++                if (stateResId == com.android.internal.R.attr.alpha) {   // HydrogenVM: from Android 6
++                    final TypedArray one = theme != null ? theme.obtainStyledAttributes(attrs, new int[] { stateResId }, 0, 0) : r.obtainAttributes(attrs, new int[] { stateResId });
++                    opacity = one.getFloat(0, 1);
++                    one.recycle();
++                } else if (stateResId == com.android.internal.R.attr.color) {
++                    final String named = attrs.getAttributeValue(i);
++                    if (theme != null && named != null && named.startsWith("?")) {   // HydrogenVM: the theme's
++                        final TypedArray one = theme.obtainStyledAttributes(attrs, new int[] { stateResId }, 0, 0);
++                        haveColor = one.hasValue(0);
++                        color = one.getColor(0, color);
++                        one.recycle();
++                        mThemed = true;
++                        continue;
++                    }
+                     colorRes = attrs.getAttributeResourceValue(i, 0);
+ 
+@@ -229,4 +249,6 @@
+             }
+ 
++            if (opacity != 1) color = color & 0xFFFFFF | Math.round((color >>> 24) * Math.max(0, Math.min(1, opacity))) << 24;
++
+             if (listSize == 0 || stateSpec.length == 0) {
+                 mDefaultColor = color;
 --- a/android/content/res/Resources.java
 +++ b/android/content/res/Resources.java
 @@ -1088,4 +1088,8 @@
@@ -595,18 +671,80 @@
 +
          /**
           * Place new attribute values into the theme.  The style resource
-@@ -2208,3 +2212,6 @@
+@@ -1144,4 +1148,5 @@
+             int len = attrs.length;
+             TypedArray array = getCachedStyledAttributes(len);
++            array.mTheme = this;
+             array.mRsrcs = attrs;
+             AssetManager.applyStyle(mTheme, 0, 0, 0, attrs,
+@@ -1174,4 +1179,5 @@
+             int len = attrs.length;
+             TypedArray array = getCachedStyledAttributes(len);
++            array.mTheme = this;
+             array.mRsrcs = attrs;
+ 
+@@ -1259,4 +1265,5 @@
+             int len = attrs.length;
+             TypedArray array = getCachedStyledAttributes(len);
++            array.mTheme = this;
+ 
+             // XXX note that for now we only work with compiled XML files.
+@@ -1997,5 +2004,8 @@
+     }
+ 
+-    /*package*/ ColorStateList loadColorStateList(TypedValue value, int id)
++    /*package*/ ColorStateList loadColorStateList(TypedValue value, int id) throws NotFoundException { return loadColorStateList(value, id, null); }
++
++    // HydrogenVM: with a theme, as from Android 6 on. What was made with a theme's colours is not kept for another one.
++    /*package*/ ColorStateList loadColorStateList(TypedValue value, int id, Theme theme)
+             throws NotFoundException {
+         if (TRACE_FOR_PRELOAD) {
+@@ -2048,5 +2058,5 @@
+                 XmlResourceParser rp = loadXmlResourceParser(
+                         file, id, value.assetCookie, "colorstatelist"); 
+-                csl = ColorStateList.createFromXml(this, rp);
++                csl = ColorStateList.createFromXml(this, rp, theme);
+                 rp.close();
+             } catch (Exception e) {
+@@ -2063,5 +2073,5 @@
+         }
+ 
+-        if (csl != null) {
++        if (csl != null && !csl.mThemed) {
+             if (mPreloading) {
+                 mPreloadedColorStateLists.put(key, csl);
+@@ -2174,4 +2184,5 @@
+ 
+                 attrs.mLength = len;
++                attrs.mTheme = null;   // HydrogenVM
+                 int fullLen = len * AssetManager.STYLE_NUM_ENTRIES;
+                 if (attrs.mData.length >= fullLen) {
+@@ -2208,3 +2219,12 @@
          mCompatibilityInfo = CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO;
      }
 +    // HydrogenVM: from later versions of Android, for apps that ask for one.
++    public ColorStateList getColorStateList(int id, Theme theme) throws NotFoundException {
++        final TypedValue value = new TypedValue();
++        getValue(id, value, true);
++        return loadColorStateList(value, id, theme);
++    }
++    public int getColor(int id, Theme theme) throws NotFoundException { return getColorStateList(id, theme).getDefaultColor(); }
 +    public Drawable getDrawable(int id, Theme theme) throws NotFoundException { return getDrawable(id); }
 +    public Drawable getDrawableForDensity(int id, int density, Theme theme) { return getDrawableForDensity(id, density); }
  }
 --- a/android/content/res/TypedArray.java
 +++ b/android/content/res/TypedArray.java
-@@ -738,3 +738,6 @@
+@@ -340,5 +340,5 @@
+         final TypedValue value = mValue;
+         if (getValueAt(index*AssetManager.STYLE_NUM_ENTRIES, value)) {
+-            return mResources.loadColorStateList(value, value.resourceId);
++            return mResources.loadColorStateList(value, value.resourceId, mTheme);
+         }
+         return null;
+@@ -738,3 +738,7 @@
          return Arrays.toString(mData);
      }
++    /*package*/ Resources.Theme mTheme;   // HydrogenVM: for colours that name one of the theme's
 +    // HydrogenVM: from later versions of Android, for apps that ask for one.
 +    public int getType(int index) { final TypedValue v = peekValue(index); return v == null ? TypedValue.TYPE_NULL : v.type; }
 +    public int getChangingConfigurations() { return 0; }
@@ -2540,7 +2678,26 @@
 +        if (heardInsets(insets)) return false;   // HydrogenVM
          if ((mViewFlags & FITS_SYSTEM_WINDOWS) == FITS_SYSTEM_WINDOWS) {
              mPaddingLeft = insets.left;
-@@ -14852,4 +14853,8 @@
+@@ -7044,11 +7045,13 @@
+      * @return The current transform matrix for the view
+      */
+-    public Matrix getMatrix() {
++    public Matrix getMatrix() {   // HydrogenVM: a copy, as from Android 5 on: there an app may change it
++        if (mGivenMatrix == null) mGivenMatrix = new Matrix();
+         if (mTransformationInfo != null) {
+             updateMatrix();
+-            return mTransformationInfo.mMatrix;
+-        }
+-        return Matrix.IDENTITY_MATRIX;
+-    }
++            mGivenMatrix.set(mTransformationInfo.mMatrix);
++        } else mGivenMatrix.reset();
++        return mGivenMatrix;
++    }
++    private Matrix mGivenMatrix;
+ 
+     /**
+@@ -14852,4 +14855,8 @@
       */
      public static class AccessibilityDelegate {
 +    // HydrogenVM: from later versions of Android, for apps that ask for one.
@@ -2549,7 +2706,7 @@
 +
  
          /**
-@@ -14997,3 +15002,116 @@
+@@ -14997,3 +15004,116 @@
          }
      }
 +    // HydrogenVM: from later versions of Android, for apps that ask for one.
@@ -2826,6 +2983,15 @@
 +    public boolean addTouchExplorationStateChangeListener(TouchExplorationStateChangeListener listener) { return true; }   // it never changes
 +    public boolean removeTouchExplorationStateChangeListener(TouchExplorationStateChangeListener listener) { return true; }
  }
+--- a/android/view/animation/AnimationUtils.java
++++ b/android/view/animation/AnimationUtils.java
+@@ -315,4 +315,6 @@
+             } else if (name.equals("anticipateOvershootInterpolator")) {
+                 interpolator = new AnticipateOvershootInterpolator(c, attrs);
++            } else if (name.equals("pathInterpolator")) {   // HydrogenVM: from Android 5
++                interpolator = new PathInterpolator(c, attrs);
+             } else if (name.equals("bounceInterpolator")) {
+                 interpolator = new BounceInterpolator(c, attrs);
 --- a/android/widget/ImageView.java
 +++ b/android/widget/ImageView.java
 @@ -1061,3 +1061,17 @@

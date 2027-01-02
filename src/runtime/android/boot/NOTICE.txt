@@ -28,7 +28,7 @@ java/security/MessageDigest.java (the engine computes the checksums); in drawing
 Configuration.java and, in android/text, TextUtils.java, Layout.java, StaticLayout.java (its Builder), TextDirectionHeuristic.java and TextDirectionHeuristics.java (for any text), AndroidBidi.java, AndroidCharacter.java (both without ICU) and
 style/TextAppearanceSpan.java (without spelling marks, suggestions or texts from Android's own resources). com/android/internal/R.java there is
 HydrogenVM's: numbers from Android's public list, and two of its own; so are android/emoji, android/util/LocaleUtil.java, android/os/LocaleList.java,
-android/view/Choreographer.java, and RippleDrawable.java and PlainBar.java in android/graphics/drawable. libcore/icu, libcore/io (all but Streams.java), dalvik/system,
+android/view/Choreographer.java, and RippleDrawable.java, VectorDrawable.java, PathText.java and PlainBar.java in android/graphics/drawable. libcore/icu, libcore/io (all but Streams.java), dalvik/system,
 libcore/util/ZoneInfoDB.java, java/math/BigInt.java, java/util/zip/CRC32.java and Adler32.java, and in java/nio/charset Charset, StandardCharsets and Charsets are HydrogenVM's. All others are as they were.
 
 This product includes software developed as part of the Apache Harmony project of The Apache Software Foundation.

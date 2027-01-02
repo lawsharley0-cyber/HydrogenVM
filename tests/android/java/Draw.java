@@ -54,6 +54,7 @@ public class Draw extends Activity implements SurfaceHolder.Callback {
         regions();
         files();
         drawables();
+        lines();
         SurfaceView view = new SurfaceView(this);
         view.getHolder().addCallback(this);
         setContentView(view);
@@ -382,6 +383,31 @@ public class Draw extends Activity implements SurfaceHolder.Callback {
         say(frames.getNumberOfFrames() == 2 && b.getPixel(1, 1) == RED);
     }
 
+    /** <vector>: what the games built for Android 5 and later have for most of their signs. */
+    void lines() {
+        Drawable d = getResources().getDrawable(R.drawable.lines);
+        float density = getResources().getDisplayMetrics().density;
+        say(d.getIntrinsicWidth() == (int) (24 * density) && d.getIntrinsicHeight() == (int) (24 * density));
+        Bitmap b = page(24, 24);
+        d.setBounds(0, 0, 24, 24);
+        d.draw(new Canvas(b));
+        say(b.getPixel(1, 1) == RED && b.getPixel(4, 4) == 0 && near(b.getPixel(16, 4), GREEN, 2) && b.getPixel(12, 0) == 0);   // a hole, arcs
+        say(b.getPixel(7, 16) == BLUE && b.getPixel(1, 13) == 0 && b.getPixel(13, 13) == BLACK && b.getPixel(18, 21) == 0 && b.getPixel(17, 14) == 0);   // turned, clipped
+        say(b.getPixel(4, 21) == WHITE && b.getPixel(20, 21) == 0);   // a line, half of it
+        say(near(b.getPixel(20, 12), 0xFFEF000F, 12) && near(b.getPixel(20, 19), 0xFF0F00EF, 12));   // a gradient
+        d = d.mutate();
+        d.setColorFilter(0xFF102030, PorterDuff.Mode.SRC_IN);
+        d.setAlpha(128);
+        b.eraseColor(0);
+        d.draw(new Canvas(b));
+        say(near(b.getPixel(1, 1), 0x80102030, 3) && b.getPixel(4, 4) == 0);
+        b.eraseColor(0);
+        d = getResources().getDrawable(R.drawable.moving);   // stands still, but is there
+        d.setBounds(0, 0, 24, 24);
+        d.draw(new Canvas(b));
+        say(b.getPixel(1, 1) == RED);
+    }
+
     // A game that draws on its surface without OpenGL.
     @Override public void surfaceCreated(SurfaceHolder h) {}
 
@@ -406,6 +432,6 @@ public class Draw extends Activity implements SurfaceHolder.Callback {
             h.unlockCanvasAndPost(c);
             say(false);
         } catch (IllegalStateException e) { say(true); }
-        Screens.check(0, count == 69);
+        Screens.check(0, count == 76);
     }
 }

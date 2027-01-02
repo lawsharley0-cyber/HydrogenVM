@@ -89,8 +89,8 @@ void registerWords(Jni& j) {
         res.apply(all, style, true);
         const auto at = [&](uint32_t id) { const auto found = all.find(id); return found == all.end() ? ResValue{} : res.resolve(theme.get(), found->second); };
         if (const auto v = at(0x01010095); v.type == ResValue::Dimension) run(j, x, self, kText, "setTextSize", "(IF)V", {0, jfloat(dimensionPixels(v.data, 2, 2))});
-        if (const auto v = at(0x01010098); v.type) if (const jobject list = colorList(j, x, v)) run(j, x, self, kText, "setTextColor", ("(" + colors + ")V").c_str(), {list});
-        if (const auto v = at(0x0101009a); v.type) if (const jobject list = colorList(j, x, v)) run(j, x, self, kText, "setHintTextColor", ("(" + colors + ")V").c_str(), {list});
+        if (const auto v = at(0x01010098); v.type) if (const jobject list = colorList(j, x, v, theme.get())) run(j, x, self, kText, "setTextColor", ("(" + colors + ")V").c_str(), {list});
+        if (const auto v = at(0x0101009a); v.type) if (const jobject list = colorList(j, x, v, theme.get())) run(j, x, self, kText, "setHintTextColor", ("(" + colors + ")V").c_str(), {list});
         if (const auto v = at(0x01010097); v.isInt()) run(j, x, self, kText, "setTypeface", "(Landroid/graphics/Typeface;I)V", {0, v.data});
         return JValue(0);
     };
