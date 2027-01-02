@@ -1015,6 +1015,30 @@ void runLibcExtraTests(Process& p, CPU::Cpu& cpu, const std::function<void(bool,
         try { c.u("__ZSt18__throw_bad_typeidv", {c.text("left in r0")}); } catch (const std::exception& e) { said = e.what(); }
         check(said.find("bad_typeid") != std::string::npos && said.find("left in r0") == std::string::npos && !c.missing, "std::bad_typeid has no text of its own to read");
 
+        {   // funopen: a file that is the game's own functions
+            std::string data = "first line\nsecond";
+            int64_t at = 0;
+            int closed = 0;
+            const uint32_t read = p.registerHostFunction("test stream read", [&](Ctx& x) {
+                const size_t n = std::min<size_t>(x.cpu.r[2], data.size() - size_t(at));
+                std::memcpy(x.mem.host(x.cpu.r[1]), data.data() + at, n);
+                at += int64_t(n), x.cpu.r[0] = uint32_t(n);
+            });
+            const uint32_t write = p.registerHostFunction("test stream write", [&](Ctx& x) { data.append(reinterpret_cast<const char*>(x.mem.host(x.cpu.r[1])), x.cpu.r[2]); x.cpu.r[0] = x.cpu.r[2]; });
+            const uint32_t seek = p.registerHostFunction("test stream seek", [&](Ctx& x) {   // (cookie, 64 bits, whence)
+                const int64_t by = int64_t(uint64_t(x.cpu.r[2]) << 32 | x.cpu.r[1]);
+                at = (x.cpu.r[3] == 0 ? 0 : x.cpu.r[3] == 1 ? at : int64_t(data.size())) + by;
+                x.cpu.r[0] = uint32_t(at), x.cpu.r[1] = uint32_t(uint64_t(at) >> 32);
+            });
+            const uint32_t close = p.registerHostFunction("test stream close", [&](Ctx& x) { closed += x.cpu.r[0] == 77 ? 1 : 100; x.cpu.r[0] = 0; });
+            const uint32_t from = c.u("_funopen", {77, read, 0, seek, close}), buf = c.mem(64);
+            const bool line = from && c.u("_fgets", {buf, 64, from}) == buf && p.readCString(buf) == "first line\n";
+            const bool end = line && c.i("_fseek", {from, uint32_t(-6), 2}) == 0 && c.i("_ftell", {from}) == 11 && c.u("_fread", {buf, 1, 64, from}) == 6 && std::memcmp(m.host(buf), "second", 6) == 0;
+            check(end && c.i("_fclose", {from}) == 0 && closed == 1 && !c.missing, "funopen reads and seeks with the game's own functions, and closes once");
+            data.clear();
+            const uint32_t to = c.u("_funopen", {77, 0, write, 0, close});
+            check(to && c.i("_fputs", {c.text("kept"), to}) >= 0 && c.i("_fclose", {to}) == 0 && data == "kept" && closed == 2 && c.u("_funopen", {77, 0, 0, 0, close}) == 0 && !c.missing, "funopen writes with the game's own functions");
+        }
         const uint32_t q = c.mem(4);
         std::vector<uint32_t> a;
         Libc::push(a, 1.7e308); Libc::push(a, 1e308); a.push_back(q);

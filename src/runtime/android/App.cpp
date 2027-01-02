@@ -1460,22 +1460,26 @@ struct NativeActivityDriver final : Driver {
             if (cls != "android/app/NativeActivity" && cls != "android/app/Activity" && cls != "java/lang/Object")
                 j.superclasses.try_emplace(cls, "android/app/NativeActivity");
         }
+        begin(x, *onCreate, jobject(j.staticFields["hvm.activity"]), x.proc.guestPath(internal), x.proc.guestPath(external), x.proc.guestPath(obb), 19, {});
+        cb(x, 0, {activityPtr});   // onStart
+        cb(x, 4, {activityPtr});   // onResume
+    }
+    void begin(Ctx& x, uint32_t onCreate, jobject activity, const std::string& internal, const std::string& external, const std::string& obb, int sdk, const std::vector<uint8_t>& saved) {
         callbacksPtr = x.proc.allocStatic(64);
         activityPtr = x.proc.allocStatic(40);
         x.mem.write<uint32_t>(activityPtr + 0, callbacksPtr);
         x.mem.write<uint32_t>(activityPtr + 4, j.vm);
         x.mem.write<uint32_t>(activityPtr + 8, j.envFor(x.proc));
-        x.mem.write<uint32_t>(activityPtr + 12, uint32_t(j.staticFields["hvm.activity"]));
-        x.mem.write<uint32_t>(activityPtr + 16, x.proc.allocCString(x.proc.guestPath(internal)));
-        x.mem.write<uint32_t>(activityPtr + 20, x.proc.allocCString(x.proc.guestPath(external)));
-        x.mem.write<int32_t>(activityPtr + 24, 19);   // sdkVersion
+        x.mem.write<uint32_t>(activityPtr + 12, uint32_t(activity));
+        x.mem.write<uint32_t>(activityPtr + 16, x.proc.allocCString(internal));
+        x.mem.write<uint32_t>(activityPtr + 20, x.proc.allocCString(external));
+        x.mem.write<int32_t>(activityPtr + 24, sdk);
         x.mem.write<uint32_t>(activityPtr + 28, 0);   // instance
         x.mem.write<uint32_t>(activityPtr + 32, assetManagerHandle(x.proc));
-        x.mem.write<uint32_t>(activityPtr + 36, x.proc.allocCString(x.proc.guestPath(obb)));
-
-        x.proc.callGuest(x.cpu, *onCreate, {activityPtr, 0, 0});
-        cb(x, 0, {activityPtr});   // onStart
-        cb(x, 4, {activityPtr});   // onResume
+        x.mem.write<uint32_t>(activityPtr + 36, x.proc.allocCString(obb));
+        uint32_t state = 0;
+        if (!saved.empty()) std::memcpy(x.mem.host(state = x.proc.allocStatic(uint32_t(saved.size()))), saved.data(), saved.size());
+        x.proc.callGuest(x.cpu, onCreate, {activityPtr, state, uint32_t(saved.size())});
     }
     void surfaceReady(Ctx& x, const Surface&) override {
         cb(x, 44, {activityPtr, inputQueue(x.proc)});           // onInputQueueCreated
@@ -1495,6 +1499,74 @@ struct NativeActivityDriver final : Driver {
         cb(x, 24, {activityPtr, 1});   // onWindowFocusChanged(true)
     }
 };
+
+// The native methods of Android's own NativeActivity ("Boot into Android").
+struct SystemNativeActivity {
+    explicit SystemNativeActivity(Process&) {}   // it can't ask for another service: that is how a service is made, one at a time
+    struct Game {
+        std::optional<NativeActivityDriver> of;
+        NativeActivityDriver* operator->() { return &*of; }
+        explicit operator bool() const { return of && of->callbacksPtr; }
+    } game;
+    std::atomic<bool> takesTouches{false};
+};
+void registerSystemNativeActivity(Jni& j) {
+    const std::string cls = "android/app/NativeActivity", surface = "Landroid/view/Surface;", channel = "Landroid/view/InputChannel;";
+    const auto on = [&](const char* name, const std::string& sig, auto work) {
+        j.method(cls, name, sig, [work](Jni&, Ctx& x, jobject, const auto& a) {
+            auto& one = x.proc.service<SystemNativeActivity>();
+            if (one.game) work(x, one, a);
+            return JValue(0);
+        });
+    };
+    j.method(cls, "loadNativeCode", "(Ljava/lang/String;Ljava/lang/String;Landroid/os/MessageQueue;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILandroid/content/res/AssetManager;[B)I",
+             [](Jni& j, Ctx& x, jobject self, const auto& a) {
+        const auto onCreate = x.proc.service<Library>().find(j.string(jobject(a[1])));
+        if (!onCreate) return JValue(0);
+        std::vector<uint8_t> saved;
+        {
+            std::lock_guard lock(j.mu);
+            if (JObject* o = j.get(self)) o->permanent = true;
+            if (const JObject* o = j.get(jobject(a[8]))) saved.assign(o->data.begin(), o->data.end());
+        }
+        auto& one = x.proc.service<SystemNativeActivity>();
+        for (const size_t i : {3, 4, 5}) x.proc.makeFolder(x.proc.hostPath(j.string(jobject(a[i]))));
+        linkExternalData(x.proc, externalRoot(x.proc));
+        one.game.of.emplace(j);
+        one.game->begin(x, *onCreate, self, j.string(jobject(a[3])), j.string(jobject(a[5])), j.string(jobject(a[4])), int(uint32_t(a[6])), saved);
+        return JValue(one.game->activityPtr);
+    });
+    const auto tell = [&](const char* name, uint32_t offset) { on(name, "(I)V", [offset](Ctx& x, auto& one, const auto&) { one.game->cb(x, offset, {one.game->activityPtr}); }); };
+    tell("onStartNative", 0), tell("onResumeNative", 4), tell("onPauseNative", 12), tell("onStopNative", 16), tell("unloadNativeCode", 20);
+    tell("onConfigurationChangedNative", 56), tell("onLowMemoryNative", 60);
+    on("onSurfaceDestroyedNative", "(I)V", [](Ctx& x, auto& one, const auto&) { one.game->cb(x, 40, {one.game->activityPtr, screenNativeWindow(x.proc)}); });
+    j.method(cls, "onSaveInstanceStateNative", "(I)[B", [](Jni& j, Ctx& x, jobject, const auto&) {
+        auto& one = x.proc.service<SystemNativeActivity>();
+        const uint32_t fn = one.game ? x.mem.template read<uint32_t>(one.game->callbacksPtr + 8) : 0;
+        if (!fn) return JValue(0);
+        const uint32_t size = x.proc.heap().allocZeroed(8);
+        const uint32_t data = uint32_t(x.proc.callGuest(x.cpu, fn, {one.game->activityPtr, size})), count = x.mem.template read<uint32_t>(size);
+        x.proc.heap().free(size);
+        if (!data) return JValue(0);
+        const jobject out = j.newArray('B', count);
+        std::lock_guard lock(j.mu);
+        if (JObject* o = j.get(out); o && count) std::memcpy(o->data.data(), x.mem.host(data), count);
+        return JValue(out);
+    });
+    on("onWindowFocusChangedNative", "(IZ)V", [](Ctx& x, auto& one, const auto& a) { one.game->cb(x, 24, {one.game->activityPtr, uint32_t(a[1]) & 1}); });
+    on("onSurfaceCreatedNative", "(I" + surface + ")V", [](Ctx& x, auto& one, const auto&) { one.game->cb(x, 28, {one.game->activityPtr, screenNativeWindow(x.proc)}); });
+    on("onSurfaceChangedNative", "(I" + surface + "III)V", [](Ctx& x, auto& one, const auto&) { one.game->cb(x, 32, {one.game->activityPtr, screenNativeWindow(x.proc)}); });
+    on("onSurfaceRedrawNeededNative", "(I" + surface + ")V", [](Ctx& x, auto& one, const auto&) { one.game->cb(x, 36, {one.game->activityPtr, screenNativeWindow(x.proc)}); });
+    on("onInputChannelCreatedNative", "(I" + channel + ")V", [](Ctx& x, auto& one, const auto&) { one.game->cb(x, 44, {one.game->activityPtr, inputQueue(x.proc)}), one.takesTouches = true; });
+    on("onInputChannelDestroyedNative", "(I" + channel + ")V", [](Ctx& x, auto& one, const auto&) { one.takesTouches = false, one.game->cb(x, 48, {one.game->activityPtr, inputQueue(x.proc)}); });
+    on("onContentRectChangedNative", "(IIIII)V", [](Ctx& x, auto& one, const auto& a) {
+        const uint32_t rect = x.proc.heap().allocZeroed(16);
+        const uint32_t edges[] = {uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[1]) + uint32_t(a[3]), uint32_t(a[2]) + uint32_t(a[4])};
+        for (uint32_t i = 0; i < 4; ++i) x.mem.template write<uint32_t>(rect + i * 4, edges[i]);
+        one.game->cb(x, 52, {one.game->activityPtr, rect});
+        x.proc.heap().free(rect);
+    });
+}
 
 // Marmalade SDK (libs3e_android.so, e.g. Vector): LoaderActivity / LoaderThread.
 struct MarmaladeDriver final : Driver {
@@ -2235,18 +2307,23 @@ struct SystemDriver : Driver {
         for (const auto& one : own) apps += "\n/system/apps/" + one;
         turnScreen(x.proc, true);   // as a phone is held; an app that wants it turns it
         const Surface s = surfaceFor(x.proc);
-        call(x, "start", "(Ljava/lang/String;Ljava/lang/String;IIFLjava/lang/String;)V",
-             {j.newString(apps), j.newString(config.homePath + "/data"), uint32_t(s.width), uint32_t(s.height), std::bit_cast<uint32_t>(s.scale), j.newString(config.androidIntent)});
+        call(x, "start", "(Ljava/lang/String;Ljava/lang/String;ZIIFLjava/lang/String;)V",
+             {j.newString(apps), j.newString(x.proc.guestPath(config.homePath)), uint32_t(!config.bundlePath.starts_with(config.androidSystem + "/")), uint32_t(s.width), uint32_t(s.height), std::bit_cast<uint32_t>(s.scale), j.newString(config.androidIntent)});
     }
     void frame(Ctx& x) override {
         call(x, "frame", "()V", {});
         ++x.proc.service<QuietTurns>().count;   // an app that waits for a touch has nothing to draw
     }
     void touch(Ctx& x, TouchPhase phase, float px, float py, uint32_t id, uint32_t) override {
+        if (x.proc.service<SystemNativeActivity>().takesTouches) pushTouchEvent(x.proc, phase, px, py, id, 0);
         const int action = phase == TouchPhase::Began ? 0 : phase == TouchPhase::Ended ? 1 : phase == TouchPhase::Moved ? 2 : 3;
         call(x, "touch", "(IIFF)V", {uint32_t(action), id, std::bit_cast<uint32_t>(px), std::bit_cast<uint32_t>(py)});
     }
-    bool key(Ctx& x, int32_t code, bool down) override { return call(x, "key", "(IZ)Z", {uint32_t(code), down}) & 1; }
+    bool key(Ctx& x, int32_t code, bool down) override {
+        // A game all in C++ reads its keys itself. Home stays the phone's.
+        if (code != 3 && x.proc.service<SystemNativeActivity>().takesTouches) { pushKeyEvent(x.proc, code, down); return true; }
+        return call(x, "key", "(IZ)Z", {uint32_t(code), down}) & 1;
+    }
     void pause(Ctx& x) override {
         if (x.proc.stopping()) return;
         call(x, "pause", "()V", {});
@@ -2263,6 +2340,7 @@ struct SystemDriver : Driver {
 
 std::unique_ptr<Driver> driverFor(Process& p, Jni& j) {
     if (!p.config().androidSystem.empty()) {
+        registerSystemNativeActivity(j);
         j.interpretsDex.store(true, std::memory_order_relaxed);
         p.setenv("EXTERNAL_STORAGE", externalRoot(p));
         std::error_code failed;

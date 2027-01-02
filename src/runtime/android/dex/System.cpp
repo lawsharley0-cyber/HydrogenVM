@@ -22,6 +22,8 @@ constexpr const char16_t *kNull = u"Ljava/lang/NullPointerException;", *kArgumen
 constexpr size_t kAxes = 9;   // MotionEvent.AXIS_X to AXIS_ORIENTATION
 
 std::optional<std::vector<uint8_t>> wholeFile(const std::filesystem::path& path) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) return std::nullopt;   // a stream opens a folder, and fails as it reads
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
@@ -746,6 +748,9 @@ struct SystemNatives::State {
         };
         auto& on = natives[u"Lcom/hydrogenvm/android/Phone;"];
         on[u"show"] = [this](Call& c) { host.show(c.ref(0)); return Value{ValueKind::Void}; };
+        on[u"openGl"] = [this](Call&) { return word(host.openGl()); };
+        on[u"fix"] = [this](Call& c) { host.fix(c.i(0), c.i(1)); return Value{ValueKind::Void}; };
+        on[u"version"] = [this](Call&) { return word(host.version()); };
         on[u"turn"] = [this](Call& c) { host.turn(c.z(0)); return Value{ValueKind::Void}; };
         on[u"open"] = [this](Call& c) { host.open(c.text(0), c.text(1)); return Value{ValueKind::Void}; };
         on[u"exit"] = [this](Call&) { host.exit(); return Value{ValueKind::Void}; };

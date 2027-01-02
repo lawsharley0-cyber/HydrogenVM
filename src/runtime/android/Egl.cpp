@@ -70,6 +70,7 @@ struct Egl {
     explicit Egl(Process&) {}
     std::recursive_mutex mu;
     std::unordered_map<uint32_t, Window> windows;
+    int fixedW = 0, fixedH = 0;              // SurfaceHolder.setFixedSize; 0 = the screen's size
     std::unordered_map<uint32_t, EglSurface> surfaces;
     std::unordered_map<uint32_t, EglContext> contexts;
 };
@@ -84,6 +85,7 @@ uint32_t ok(uint32_t v = 1) { tCur.error = EGL_SUCCESS; return v; }
 // orientation.
 std::pair<int, int> windowSize(Ctx& x, const Window& w) {
     if (w.bufferW > 0 && w.bufferH > 0) return {w.bufferW, w.bufferH};
+    if (const auto& e = E(x); e.fixedW > 0 && e.fixedH > 0) return {e.fixedW, e.fixedH};
     const Surface s = surfaceFor(x.proc);
     return {s.width, s.height};
 }
@@ -527,6 +529,10 @@ uint32_t e_getProcAddress(Ctx& x, GuestPtr nameP) {
 } // namespace
 
 uint32_t screenNativeWindow(Process& p) { return screenWindow(p); }
+void fixScreenWindow(Process& p, int32_t width, int32_t height) {
+    auto& e = p.service<Egl>(); std::lock_guard<std::recursive_mutex> lk(e.mu);
+    e.fixedW = width, e.fixedH = height;
+}
 
 void registerEgl(Process& p) {
 #define R(F, NAME, WHAT) supportDef<&F>(p, std::string("android:") + NAME, SupportStatus::Real, WHAT)

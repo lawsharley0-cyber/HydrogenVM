@@ -19,13 +19,13 @@ members of JCP JSR-166 Expert Group and released to the public domain. Each file
 Changed, with a "HydrogenVM:" remark at each place: libcore/net/UriCodec.java and java/net/URLEncoder.java (they used two
 helpers of Android's own); in java/util, Arrays, BitSet, Collection, Comparator, Iterator, List and Map (methods of later
 Androids added), EnumMap and EnumSet (how they get an enum's constants), EventObject, Vector (text of an error) and
-Properties (without its XML files); android/util/FloatMath.java (was native); android/view (without a check for Android's
+Properties (without its XML files); android/util/FloatMath.java (was native) and LongSparseArray.java (removeAt); android/view (without a check for Android's
 own developers); java/lang/Number.java, java/text, java/math and the dates of java/util (Calendar, Date, TimeZone and theirs; libcore/util/ZoneInfo.java; libcore/icu/NativeBreakIterator.java, which has the rules in Java instead of asking ICU):
 DecimalFormat, SimpleDateFormat, TimeZone, BigInteger and Formatter in a few lines; in java/io, ObjectStreamClass, ObjectOutputStream and
 ObjectInputStream (classes, strings and numbers are the engine's), RandomAccessFile, PrintStream, InputStreamReader, OutputStreamWriter,
 Writer, BufferedWriter, CharArrayWriter and LineNumberReader; java/nio/channels/Channels.java and spi/AbstractInterruptibleChannel.java;
-java/security/MessageDigest.java (the engine computes the checksums); in drawing/, Path.java (with the Op of Android 4.4), Drawable.java, InsetDrawable.java, StateSet.java, Gravity.java,
-Configuration.java and, in android/text, TextUtils.java, Layout.java, AndroidBidi.java, AndroidCharacter.java (both without ICU) and
+java/security/MessageDigest.java (the engine computes the checksums); in drawing/, Path.java (with the Op of Android 4.4), Drawable.java, ColorDrawable.java, InsetDrawable.java, Bitmap.java and Paint.java (methods of later Androids added), StateSet.java, Gravity.java,
+Configuration.java and, in android/text, TextUtils.java, Layout.java, StaticLayout.java (its Builder), TextDirectionHeuristic.java and TextDirectionHeuristics.java (for any text), AndroidBidi.java, AndroidCharacter.java (both without ICU) and
 style/TextAppearanceSpan.java (without spelling marks, suggestions or texts from Android's own resources). com/android/internal/R.java there is
 HydrogenVM's: numbers from Android's public list, and two of its own; so are android/emoji, android/util/LocaleUtil.java,
 android/view/Choreographer.java, and RippleDrawable.java and PlainBar.java in android/graphics/drawable. libcore/icu, libcore/io (all but Streams.java), dalvik/system,

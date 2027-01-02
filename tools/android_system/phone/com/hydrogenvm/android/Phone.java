@@ -21,6 +21,8 @@ public final class Phone {
     public static int width, height;
     public static float density;
     static String own;    // the package that this program runs
+    /** The opened app is a game of the player. It keeps its save where the engine does without the framework. */
+    private static String game;
     static String data;   // the folder where the apps keep their files
     static Activities activities;
     static Packages packages;
@@ -35,8 +37,18 @@ public final class Phone {
 
     private Phone() {}
 
+    static String dataOf(String app, boolean opened) { return opened && game != null ? game : data + "/" + app; }
+
+    public static boolean isGame(android.content.Context context) { return game != null && game.equals(context.getApplicationInfo().dataDir); }
+
     /** Put a picture of the screen's size on the screen. */
     static native void show(Bitmap screen);
+    /** The app draws with OpenGL, which shows what it draws by itself, under what show() gets. */
+    static native boolean openGl();
+    /** OpenGL draws at another size than the screen's, until told 0 x 0. */
+    static native void fix(int width, int height);
+    /** The version of Android that the app asks for at the least. */
+    private static native int version();
     static native void turn(boolean portrait);
     static native void exit();
     /** The iPhone's: how full, 0 to 100, and 0x100 while it is charged. */
@@ -66,13 +78,15 @@ public final class Phone {
 
     /** @param folders of the installed apps, a line each; the first is opened
      *  @param intent what to open in it (Intent.toUri), or "" for what its icon opens */
-    public static void start(String folders, String dataFolder, int w, int h, float scale, String intent) throws Exception {
+    public static void start(String folders, String home, boolean isGame, int w, int h, float scale, String intent) throws Exception {
         android.os.SystemProperties.set("ro.sf.lcd_density", Integer.toString((int) (scale * 160)));   // before DisplayMetrics is there
+        android.os.SystemProperties.set("ro.build.version.sdk", Integer.toString(version()));
         final String[] apps = folders.split("\n");
         width = w;
         height = h;
         density = scale;
-        data = dataFolder;
+        data = home + (isGame ? "/Library/Caches/android" : "/data");   // what Android's own apps keep beside a game needs no backup
+        if (isGame) game = home + "/Library";
         Looper.prepareMainLooper();
         queue = Looper.myQueue();
         queue.inTurns = true;
@@ -97,6 +111,7 @@ public final class Phone {
         services.put("wallpaper", new Wallpaper());
         services.put("statusbar", bar = new Bar());
         services.put("wifi", new android.net.wifi.IWifiManagerDefault());
+        services.put("usb", new android.hardware.usb.IUsbManagerDefault());
         services.put("uimode", new android.app.IUiModeManagerDefault());
         for (String app : apps) packages.add(app);
         // An app without an icon, such as the keyboard, has screens that another app opens.

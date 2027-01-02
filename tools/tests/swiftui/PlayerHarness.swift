@@ -17,7 +17,10 @@ struct AndroidVisit {
 }
 enum AndroidPhone {
     static let isIncluded = false
+    static let archive: URL? = nil
+    static let systemPath = ""
     static let notices = ""
+    static func install(_ archive: URL) throws {}
     static func keep(_ picture: URL, of game: String) {}
     static func ended() -> Set<String> { [] }
 }
@@ -169,6 +172,7 @@ final class HVMSession {
     var displayShortSidePixels = 0
     var androidScreenHeight = 0
     var androidNotices: String?
+    var androidSystem: String?
     var safeModeFallback: String?
     var gles1Emulate = false
     var maxTextureSize: UInt32 = 0

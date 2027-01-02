@@ -160,7 +160,7 @@ public class Screens extends Activity {
     }
 
     void configurations() throws Exception {
-        Configuration now = getResources().getConfiguration(), same = new Configuration(now);
+        Configuration now = new Configuration(getResources().getConfiguration()), same = new Configuration(now);
         say(now.orientation == Configuration.ORIENTATION_LANDSCAPE && now.fontScale == 1 && now.screenWidthDp > now.screenHeightDp
                 && now.smallestScreenWidthDp == now.screenHeightDp && now.locale.getLanguage().equals(java.util.Locale.getDefault().getLanguage()));
         say(now.equals(same) && now.hashCode() == same.hashCode() && now.diff(same) == 0);

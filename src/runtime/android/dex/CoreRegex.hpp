@@ -67,6 +67,10 @@ private:
         size_t searchPos = 0;
         bool hasMatch = false;
         std::vector<RegexGroup> groups;
+        size_t copied = 0;   // up to where appendReplacement took the text
+        size_t from = 0, to = std::u16string::npos;   // the part that region() chose
+        size_t end() const { return std::min(to, input.size()); }
+        void restart() { hasMatch = false; groups.clear(); copied = 0; searchPos = from; }
     };
     struct LocaleData {
         std::u16string language;

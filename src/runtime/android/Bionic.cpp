@@ -605,12 +605,64 @@ int32_t b_sysconf(Ctx& x, int32_t name) {
         case 0x63: return 131072;               // _SC_AVPHYS_PAGES
         case 0x06: return 100;                  // _SC_CLK_TCK
         case 0x0b: return 1024;                 // _SC_OPEN_MAX
+        case 0x47: case 0x48: return 1024;      // _SC_GETGR_R_SIZE_MAX / _SC_GETPW_R_SIZE_MAX
         default:
             x.proc.reportDefaulted("sysconf(" + std::to_string(name) + ")");
             setLinuxErrno(x, 22);
             return -1;
     }
 }
+// Six names of 65 bytes. iOS has five of 256, which would write over the caller's stack.
+int32_t b_uname(Ctx& x, GuestPtr out) {
+    const char* const names[] = {"Linux", "localhost", "3.0.31", "#1 SMP PREEMPT HydrogenVM", "armv7l", "(none)"};
+    std::memset(x.mem.host(out), 0, 6 * 65);
+    for (uint32_t i = 0; i < 6; ++i) x.mem.copyIn(out + i * 65, names[i], std::strlen(names[i]));
+    return 0;
+}
+// Two words; iOS writes two of 64 bits.
+int32_t b_getrlimit(Ctx& x, int32_t what, GuestPtr out) {
+    constexpr uint32_t kNone = 0xFFFFFFFF;
+    x.mem.write<uint32_t>(out, what == 3 ? 8u << 20 : what == 7 ? 1024 : kNone);   // RLIMIT_STACK, RLIMIT_NOFILE
+    x.mem.write<uint32_t>(out + 4, what == 7 ? 4096 : kNone);
+    return 0;
+}
+// struct passwd: name, password, user, group, folder, shell. iOS has three more between them.
+constexpr uint32_t kPasswdSize = 24;
+GuestPtr theUser(Ctx& x) {
+    static const char key = 0;
+    uint32_t& at = x.proc.processSlot(&key);
+    if (!at) {
+        const uint32_t user = uint32_t(callIos(x, "_getuid", {}));
+        const uint32_t words[] = {x.proc.internCString("u0_a1"), 0, user, user, x.proc.internCString("/data"), x.proc.internCString("/system/bin/sh")};
+        const uint32_t made = x.proc.allocStatic(kPasswdSize);
+        x.mem.copyIn(made, words, sizeof words);
+        at = made;
+    }
+    return at;
+}
+bool isUser(Ctx& x, GuestPtr name) { return name && x.proc.readCString(name) == "u0_a1"; }
+bool isUser(Ctx& x, int32_t id) { return uint32_t(id) == x.mem.read<uint32_t>(theUser(x) + 8); }
+GuestPtr b_getpwuid(Ctx& x, int32_t id) { return isUser(x, id) ? theUser(x) : 0; }
+GuestPtr b_getpwnam(Ctx& x, GuestPtr name) { return isUser(x, name) ? theUser(x) : 0; }
+int32_t copyUser(Ctx& x, bool there, GuestPtr to, GuestPtr result) {
+    if (there) x.mem.copyIn(to, x.mem.host(theUser(x)), kPasswdSize);
+    x.mem.write<uint32_t>(result, there ? to : 0);
+    return 0;   // nobody has that name: no error either
+}
+int32_t b_getpwuidR(Ctx& x, int32_t id, GuestPtr to, GuestPtr, uint32_t, GuestPtr result) { return copyUser(x, isUser(x, id), to, result); }
+int32_t b_getpwnamR(Ctx& x, GuestPtr name, GuestPtr to, GuestPtr, uint32_t, GuestPtr result) { return copyUser(x, isUser(x, name), to, result); }
+// stack_t has its flags before its size there.
+int32_t b_sigaltstack(Ctx& x, GuestPtr, GuestPtr old) {
+    if (old) for (uint32_t i = 0; i < 3; ++i) x.mem.write<uint32_t>(old + i * 4, i == 1 ? 2 : 0);   // SS_DISABLE
+    return 0;
+}
+int32_t b_ioctl(Ctx& x, int32_t fd, uint32_t what, GuestPtr with) {
+    return int32_t(callIos(x, "_ioctl", {uint32_t(fd), what == 0x541B ? 0x4004667f : what == 0x5421 ? 0x8004667e : what, with}));   // FIONREAD, FIONBIO
+}
+// Threads have the usual plan (0), which has one priority. The other two have 1 to 99.
+int32_t b_schedGetscheduler(Ctx&, int32_t) { return 0; }
+int32_t b_schedPriorityMax(Ctx&, int32_t plan) { return plan == 1 || plan == 2 ? 99 : 0; }
+int32_t b_schedPriorityMin(Ctx&, int32_t plan) { return plan == 1 || plan == 2 ? 1 : 0; }
 int32_t b_clockGettime(Ctx& x, int32_t clk, GuestPtr ts) {
     uint32_t d = uint32_t(clk);
     switch (clk) {
@@ -1043,6 +1095,17 @@ void registerBionic(Process& p) {
     B(b_scandir, "scandir", "directory scan into guest-allocated bionic dirents");
     BA(b_sysconf, "sysconf", "bionic names for page size, processors, memory and clock ticks; others EINVAL");
     B(b_clockGettime, "clock_gettime", "Linux clock ids translated");
+    B(b_uname, "uname", "Linux on ARM, in bionic's layout");
+    B(b_getrlimit, "getrlimit", "bionic layout: stack and open files have limits");
+    B(b_getpwuid, "getpwuid", "the app's own user, in bionic's layout");
+    B(b_getpwnam, "getpwnam", "the app's own user, in bionic's layout");
+    B(b_getpwuidR, "getpwuid_r", "the app's own user, in bionic's layout");
+    B(b_getpwnamR, "getpwnam_r", "the app's own user, in bionic's layout");
+    BA(b_sigaltstack, "sigaltstack", "no other stack for signals, in bionic's layout");
+    B(b_ioctl, "ioctl", "Linux numbers translated");
+    B(b_schedGetscheduler, "sched_getscheduler", "SCHED_OTHER");
+    B(b_schedPriorityMax, "sched_get_priority_max", "Linux priorities");
+    B(b_schedPriorityMin, "sched_get_priority_min", "Linux priorities");
     BA(b_noChildProcesses, "fork", "no child processes: EAGAIN");
     BA(b_execv, "execv", "no child processes: EACCES");
     BA(b_waitpid, "waitpid", "no child processes: ECHILD");

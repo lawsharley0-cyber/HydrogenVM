@@ -163,14 +163,14 @@ public:
     // Another app's classes, after all those that are there. Nothing when it has been added before.
     void add(const std::string& name, const std::function<std::shared_ptr<const File>()>& open);
     // The phone's own classes, asked before the game's: those in `file`, and those that the host answers for.
-    // Android's own framework, before both of them ("Boot into Android").
-    void setSystem(std::shared_ptr<const File> file) { system_ = std::move(file); }
+    // Android's own framework, before both of them ("Boot into Android"), but for the classes that `without` names.
+    void setSystem(std::shared_ptr<const File> file, std::function<bool(std::u16string_view)> without = {}) { system_ = std::move(file), systemWithout_ = std::move(without); }
     void setPlatform(std::shared_ptr<const File> file, std::function<bool(std::u16string_view)> has = {}) { platform_ = std::move(file), platformHas_ = std::move(has); }
 private:
     struct Image { std::string name; std::shared_ptr<const File> file; };
     std::vector<Image> images_;
     std::shared_ptr<const File> platform_, system_;
-    std::function<bool(std::u16string_view)> platformHas_;
+    std::function<bool(std::u16string_view)> platformHas_, systemWithout_;
     Reader reader_;
     std::mutex mutex_;
 };

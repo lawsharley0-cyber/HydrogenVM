@@ -55,6 +55,8 @@ void setAndroidAcceleration(Process& p, float gx, float gy, float gz);
 int sendSignalToTid(Process& p, CPU::Cpu& self, uint32_t tid, int sig);
 // The screen's ANativeWindow, for drivers that hand one to the game (Egl.cpp).
 uint32_t screenNativeWindow(Process& p);
+// SurfaceHolder.setFixedSize: OpenGL draws at this size and the screen scales it; 0 x 0: at the screen's again.
+void fixScreenWindow(Process& p, int32_t width, int32_t height);
 // The AAssetManager* handle for NativeActivity (LibAndroid.cpp).
 uint32_t assetManagerHandle(Process& p);
 

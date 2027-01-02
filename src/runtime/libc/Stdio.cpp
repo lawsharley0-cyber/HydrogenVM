@@ -26,7 +26,7 @@ constexpr uint32_t kFileSize = 88;
 struct Stdio {
     explicit Stdio(Process& p) : proc(p) {}
     Process& proc;
-    std::mutex mu;
+    std::recursive_mutex mu;   // a funopen stream's own functions use other files
     struct File { std::FILE* f = nullptr; int stream = 0; /*1 stdout 2 stderr*/ std::string pending; std::string unget; /* pushed-back bytes, the last one read first */ bool eof = false; uint64_t fileHandle = 0; int64_t bytesRead = 0; uint32_t line = 0; /* fgetln's { char*, capacity } */ };
     std::unordered_map<uint32_t, File> files;
     uint32_t sF = 0;   // __sF[3]
@@ -44,16 +44,16 @@ struct Stdio {
         }
         if (f.pending.size() > 4096) flush(f);
     }
-    void flush(File& f) {
+    bool flush(File& f) {
         if (f.stream && !f.pending.empty()) {
             proc.log(f.stream == 2 ? LogLevel::GuestStderr : LogLevel::GuestStdout, f.pending);
             f.pending.clear();
         }
-        if (f.f) std::fflush(f.f);
+        return !f.f || std::fflush(f.f) == 0;
     }
     // Returns bytes written.
     size_t write(uint32_t fp, const void* data, size_t n) {
-        std::lock_guard<std::mutex> lk(mu);
+        std::lock_guard<std::recursive_mutex> lk(mu);
         File* f = get(fp);
         if (!f) return 0;
         if (f->stream) { emit(*f, std::string(static_cast<const char*>(data), n)); return n; }
@@ -68,7 +68,7 @@ inline void setErrno(Ctx& x, int e) { if (const uint32_t a = x.proc.currentThrea
 
 uint32_t newFile(Ctx& x, std::FILE* f) {
     const uint32_t fp = x.proc.heap().allocZeroed(kFileSize);
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     S(x).files[fp].f = f;
     return fp;
 }
@@ -162,7 +162,7 @@ uint32_t f_fopen(Ctx& x, GuestPtr path, GuestPtr mode) {
     if (::fstat(fileno(f), &st) == 0) sz = st.st_size;
     const uint64_t h = x.proc.recordFileOpen(p, "fopen", 0, sz, 0, true);
     const uint32_t fp = newFile(x, f);
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* sf = S(x).get(fp);
     if (sf) { sf->fileHandle = h; sf->bytesRead = 0; }
     return fp;
@@ -178,7 +178,7 @@ uint32_t f_fdopen(Ctx& x, int32_t fd, GuestPtr mode) {
 uint32_t f_popen(Ctx& x, GuestPtr, GuestPtr) { setErrno(x, 78 /* ENOSYS */); return 0; }
 int32_t f_pclose(Ctx& x, GuestPtr) { setErrno(x, 10 /* ECHILD */); return -1; }
 uint32_t f_freopen(Ctx& x, GuestPtr path, GuestPtr mode, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f) return 0;
     if (f->stream) return fp;   // redirecting stdout/stderr: keep logging
@@ -187,8 +187,78 @@ uint32_t f_freopen(Ctx& x, GuestPtr path, GuestPtr mode, GuestPtr fp) {
     f->f = nf;
     return fp;
 }
+// A stream that the game's own functions read and write. The host's stdio buffers it, as it does a file.
+struct OwnStream {
+    Process& proc;
+    uint32_t cookie, read, write, seek, close;
+    bool wide;   // positions of 64 bits: iOS, and Android's funopen64
+    uint64_t call(uint32_t fn, const std::vector<uint32_t>& args) {
+        // Not through the C library's frames: what ends the game here comes again with the next call into it.
+        try { return proc.callGuest(proc.currentThread().cpu, fn, args); }
+        catch (const std::exception& e) { proc.logf(LogLevel::Warning, "funopen: the stream's own function stopped: %s", e.what()); }
+        errno = EIO;
+        return ~0ull;
+    }
+    static long readSome(void* self, char* to, size_t n) {
+        auto& s = *static_cast<OwnStream*>(self);
+        if (!s.read) { errno = EBADF; return -1; }
+        n = std::min<size_t>(n, 1u << 20);
+        const uint32_t at = s.proc.heap().alloc(uint32_t(n));
+        const int32_t got = std::min(int32_t(s.call(s.read, {s.cookie, at, uint32_t(n)})), int32_t(n));
+        if (got > 0) std::memcpy(to, s.proc.mem().host(at), size_t(got));
+        s.proc.heap().free(at);
+        return got;
+    }
+    static long writeSome(void* self, const char* from, size_t n) {
+        auto& s = *static_cast<OwnStream*>(self);
+        if (!s.write) { errno = EBADF; return -1; }
+        n = std::min<size_t>(n, 1u << 20);
+        const uint32_t at = s.proc.heap().alloc(uint32_t(n));
+        std::memcpy(s.proc.mem().host(at), from, n);
+        const int32_t done = std::min(int32_t(s.call(s.write, {s.cookie, at, uint32_t(n)})), int32_t(n));
+        s.proc.heap().free(at);
+        return done;
+    }
+    int64_t seekTo(int64_t to, int whence) {
+        if (!seek) { errno = ESPIPE; return -1; }
+        if (!wide) return int32_t(call(seek, {cookie, uint32_t(int32_t(to)), uint32_t(whence)}));
+        // iOS puts 64 bits into the next two registers, Android into an even pair.
+        const auto args = proc.isAndroid() ? std::vector<uint32_t>{cookie, 0, uint32_t(to), uint32_t(uint64_t(to) >> 32), uint32_t(whence)}
+                                           : std::vector<uint32_t>{cookie, uint32_t(to), uint32_t(uint64_t(to) >> 32), uint32_t(whence)};
+        return int64_t(call(seek, args));
+    }
+    static int closeIt(void* self) {
+        const std::unique_ptr<OwnStream> s(static_cast<OwnStream*>(self));
+        return s->close ? int32_t(s->call(s->close, {s->cookie})) : 0;
+    }
+};
+uint32_t openOwn(Ctx& x, uint32_t cookie, uint32_t read, uint32_t write, uint32_t seek, uint32_t close, bool wide) {
+    if (!read && !write) { setErrno(x, EINVAL); return 0; }
+    auto own = std::make_unique<OwnStream>(OwnStream{x.proc, cookie, read, write, seek, close, wide});
+#if defined(__APPLE__) || defined(__ANDROID__)
+    std::FILE* f = ::funopen(own.get(), read ? +[](void* s, char* to, int n) { return int(OwnStream::readSome(s, to, size_t(n))); } : nullptr,
+                             write ? +[](void* s, const char* from, int n) { return int(OwnStream::writeSome(s, from, size_t(n))); } : nullptr,
+                             seek ? +[](void* s, fpos_t to, int whence) { return fpos_t(static_cast<OwnStream*>(s)->seekTo(int64_t(to), whence)); } : nullptr,
+                             OwnStream::closeIt);
+#else
+    cookie_io_functions_t with{};
+    with.read = [](void* s, char* to, size_t n) { return ssize_t(OwnStream::readSome(s, to, n)); };
+    with.write = [](void* s, const char* from, size_t n) { return ssize_t(std::max(OwnStream::writeSome(s, from, n), 0l)); };
+    if (seek) with.seek = [](void* s, off64_t* at, int whence) {
+        const int64_t now = static_cast<OwnStream*>(s)->seekTo(*at, whence);
+        return now < 0 ? -1 : (*at = now, 0);
+    };
+    with.close = OwnStream::closeIt;
+    std::FILE* f = ::fopencookie(own.get(), read && write ? "r+" : read ? "r" : "w", with);
+#endif
+    if (!f) { setErrno(x, errno); return 0; }
+    own.release();   // closeIt has it
+    return newFile(x, f);
+}
+uint32_t f_funopen(Ctx& x, uint32_t cookie, uint32_t read, uint32_t write, uint32_t seek, uint32_t close) { return openOwn(x, cookie, read, write, seek, close, !x.proc.isAndroid()); }
+uint32_t f_funopen64(Ctx& x, uint32_t cookie, uint32_t read, uint32_t write, uint32_t seek, uint32_t close) { return openOwn(x, cookie, read, write, seek, close, true); }
 int32_t f_fclose(Ctx& x, GuestPtr fp) {
-    std::unique_lock<std::mutex> lk(S(x).mu);
+    std::unique_lock<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f) return -1;
     if (f->stream) { S(x).flush(*f); return 0; }
@@ -202,7 +272,7 @@ int32_t f_fclose(Ctx& x, GuestPtr fp) {
     return r;
 }
 uint32_t f_fread(Ctx& x, GuestPtr ptr, uint32_t size, uint32_t n, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f || !f->f || !size || !n) return 0;
     char* dst = reinterpret_cast<char*>(x.mem.host(ptr));
@@ -217,7 +287,7 @@ uint32_t f_fread(Ctx& x, GuestPtr ptr, uint32_t size, uint32_t n, GuestPtr fp) {
     return uint32_t(got / size);
 }
 int32_t f_fgetc(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f || !f->f) return -1;
     if (!f->unget.empty()) { const int c = uint8_t(f->unget.back()); f->unget.pop_back(); return c; }
@@ -229,7 +299,7 @@ int32_t f_fgetc(Ctx& x, GuestPtr fp) {
 int32_t f_srget(Ctx& x, GuestPtr fp) { return f_fgetc(x, fp); }
 int32_t f_getchar(Ctx&) { return -1; }
 int32_t f_ungetc(Ctx& x, int32_t c, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f || c == EOF) return -1;
     f->unget.push_back(char(c & 0xFF));
@@ -250,7 +320,7 @@ uint32_t f_fgets(Ctx& x, GuestPtr buf, int32_t n, GuestPtr fp) {
     return buf;
 }
 int32_t f_fseek(Ctx& x, GuestPtr fp, int32_t off, int32_t whence) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f || !f->f) return -1;
     // The stream's position is behind the host file's by the bytes pushed back.
@@ -260,7 +330,7 @@ int32_t f_fseek(Ctx& x, GuestPtr fp, int32_t off, int32_t whence) {
     return r;
 }
 int32_t f_fseeko(Ctx& x, GuestPtr fp, int64_t off, int32_t whence) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f || !f->f) return -1;
     const off_t adjusted = whence == SEEK_CUR ? off_t(off) - off_t(f->unget.size()) : off_t(off);
@@ -269,40 +339,41 @@ int32_t f_fseeko(Ctx& x, GuestPtr fp, int64_t off, int32_t whence) {
     return r;
 }
 int32_t f_ftell(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f || !f->f) return -1;
     return int32_t(std::ftell(f->f) - long(f->unget.size()));
 }
 int64_t f_ftello(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f || !f->f) return -1;
     return int64_t(ftello(f->f)) - int64_t(f->unget.size());
 }
 void f_rewind(Ctx& x, GuestPtr fp) { f_fseek(x, fp, 0, SEEK_SET); }
 int32_t f_feof(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     return f && f->unget.empty() && (f->eof || (f->f && std::feof(f->f))) ? 1 : 0;
 }
 int32_t f_ferror(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     return f && f->f ? std::ferror(f->f) : 0;
 }
 void f_clearerr(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     if (auto* f = S(x).get(fp)) { f->eof = false; if (f->f) std::clearerr(f->f); }
 }
 int32_t f_fflush(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
-    if (!fp) { for (auto& [k, f] : S(x).files) S(x).flush(f); return 0; }
-    if (auto* f = S(x).get(fp)) S(x).flush(*f);
-    return 0;
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
+    bool good = true;
+    if (!fp) { for (auto& [k, f] : S(x).files) good &= S(x).flush(f); }
+    else if (auto* f = S(x).get(fp)) good = S(x).flush(*f);
+    return good ? 0 : -1;
 }
 int32_t f_fileno(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f) return -1;
     if (f->stream) return f->stream;
@@ -590,7 +661,7 @@ int32_t f_getline(Ctx& x, GuestPtr linep, GuestPtr capp, GuestPtr fp) { return f
 uint32_t f_fgetln(Ctx& x, GuestPtr fp, GuestPtr lenp) {
     uint32_t cell = 0;
     {
-        std::lock_guard<std::mutex> lk(S(x).mu);
+        std::lock_guard<std::recursive_mutex> lk(S(x).mu);
         auto* f = S(x).get(fp);
         if (f && !f->line) f->line = x.proc.heap().allocZeroed(8);
         if (f) cell = f->line;
@@ -610,7 +681,7 @@ int32_t f_getw(Ctx& x, GuestPtr fp) {
 }
 int32_t f_putw(Ctx& x, int32_t v, GuestPtr fp) { return S(x).write(fp, &v, 4) == 4 ? 0 : -1; }
 int32_t f_fpurge(Ctx& x, GuestPtr fp) {
-    std::lock_guard<std::mutex> lk(S(x).mu);
+    std::lock_guard<std::recursive_mutex> lk(S(x).mu);
     auto* f = S(x).get(fp);
     if (!f) return -1;
     f->unget.clear();
@@ -666,13 +737,13 @@ void registerLibcRegex(Process& p);
 
 void flushGuestStdio(Process& p) {
     auto& s = p.service<Stdio>();
-    std::lock_guard<std::mutex> lk(s.mu);
+    std::lock_guard<std::recursive_mutex> lk(s.mu);
     for (auto& [k, f] : s.files) s.flush(f);
 }
 
 void registerStdioStreams(Process& p, uint32_t base, uint32_t stride) {
     auto& st = p.service<Stdio>();
-    std::lock_guard<std::mutex> lk(st.mu);
+    std::lock_guard<std::recursive_mutex> lk(st.mu);
     for (int i = 0; i < 3; ++i) st.files[base + uint32_t(i) * stride].stream = i;
 }
 
@@ -710,6 +781,8 @@ void registerLibcStdio(Process& p) {
     p.def<&f_perror>("_perror");
     p.def<&f_fopen>("_fopen");
     p.def<&f_fdopen>("_fdopen");
+    p.def<&f_funopen>("_funopen");
+    if (p.isAndroid()) p.def<&f_funopen64>("_funopen64");
     p.def<&f_popen>("_popen");
     p.def<&f_pclose>("_pclose");
     p.def<&f_freopen>("_freopen");

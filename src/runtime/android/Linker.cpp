@@ -5,6 +5,7 @@
 // Symbol lookup follows Android's linker for a library's imports: the system libraries (here
 // the "android:" definitions, then the iOS functions of the same name) come before the app's
 // own libraries, because the zygote loaded them first; among the app's libraries, load order.
+// Android has no C++ library that throws: that part comes from the one the app brings along.
 // A library's references to its own symbols were bound when it was loaded (no interposition).
 #include "runtime/android/Android.hpp"
 #include "runtime/android/BionicInternal.hpp"
@@ -119,6 +120,29 @@ LoadedLib* mapWithDependencies(Process& p, Library& L, const std::string& path, 
     return lib;
 }
 
+// What a game's own C++ library (libc++_shared, libgnustl_shared) does, and no library of Android's: throwing and
+// catching, types and std:: itself. It has its own tables and layouts, so all of it comes from there or none.
+bool isOfCxxRuntime(const std::string& n) {
+    if (n.starts_with("__cxa_")) return n != "__cxa_atexit" && n != "__cxa_finalize" && n != "__cxa_pure_virtual" && !n.starts_with("__cxa_guard") && !n.starts_with("__cxa_thread_atexit");
+    for (const char* start : {"_Unwind_", "__gxx_personality", "__gnu_unwind", "__aeabi_unwind_cpp", "__dynamic_cast", "_ZT", "_ZS", "_ZNS", "_ZNKS"})
+        if (n.starts_with(start)) return true;
+    return false;
+}
+
+// `symbol` of the libraries that `lib` names as needed, and then of theirs.
+std::optional<uint32_t> fromNeeded(const Library& L, const LoadedLib& lib, const std::string& symbol) {
+    std::vector<const LoadedLib*> order{&lib};
+    for (size_t i = 0; i < order.size(); ++i) {
+        if (i)
+            if (auto s = order[i]->so.image.symbols.find(symbol); s != order[i]->so.image.symbols.end()) return s->second;
+        for (const auto& l : L.libs)
+            if (std::find(order.begin(), order.end(), l.get()) == order.end() &&
+                std::any_of(order[i]->so.needed.begin(), order[i]->so.needed.end(), [&](const std::string& n) { return n == l->name || n == l->so.soname; }))
+                order.push_back(l.get());
+    }
+    return std::nullopt;
+}
+
 // Binds a library's imports. Returns the demangled names nothing provides.
 std::vector<std::string> bind(Process& p, Library& L, LoadedLib& lib) {
     std::vector<std::string> missing;
@@ -127,9 +151,10 @@ std::vector<std::string> bind(Process& p, Library& L, LoadedLib& lib) {
         uint32_t target;
         if (auto it = cache.find(imp.symbol); it != cache.end()) target = it->second;
         else {
-            const bool host = p.lookupSymbol("android:" + imp.symbol) || p.lookupSymbol("_" + imp.symbol);
             std::optional<uint32_t> fromLib;
-            if (!host)
+            if (isOfCxxRuntime(imp.symbol)) fromLib = fromNeeded(L, lib, imp.symbol);
+            const bool host = !fromLib && (p.lookupSymbol("android:" + imp.symbol) || p.lookupSymbol("_" + imp.symbol));
+            if (!host && !fromLib)
                 for (const auto& other : L.libs) {
                     if (other.get() == &lib) continue;
                     auto s = other->so.image.symbols.find(imp.symbol);

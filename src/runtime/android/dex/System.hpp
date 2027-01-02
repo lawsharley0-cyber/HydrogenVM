@@ -18,6 +18,8 @@ public:
         std::function<ResDevice()> device;
         std::function<void(int level, const std::string& tag, const std::string& text)> log;
         std::function<void(uint32_t bitmap)> show;
+        std::function<bool()> openGl;                                                     // Phone.openGl
+        std::function<int()> version;                                                     // Phone.version
         std::function<void(bool portrait)> turn;
         std::function<void()> exit;
         std::function<void(const std::string& folder, const std::string& intent)> open;   // another app, in a program of its own
@@ -26,6 +28,7 @@ public:
         std::function<int()> battery;                                                      // Phone.battery
         Audio::Mixer* mixer = nullptr;                                                     // what MediaPlayer plays on
         std::function<void(const std::string& folder)> load;                               // the classes of another app
+        std::function<void(int32_t width, int32_t height)> fix;                            // Phone.fix
     };
     explicit SystemNatives(Host host);
     ~SystemNatives();

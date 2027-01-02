@@ -6,15 +6,20 @@
 The archive comes from tools/android_system/build.py --pack. The player's game is the lab's own (tests/android/java/screens.zip). Places are in
 points of a screen of 320 x 610."""
 import argparse
+import plistlib
 import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import android_testlab as lab
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -130,10 +135,68 @@ def alarm(phone):
     yield "an alarm goes off while another app is open", not phone.alarms()[0][2], log[-1500:]   # it was for once, so it is off now
 
 
+# What a game does by itself (tests/android), on Android's own framework.
+# On a phone a click comes a moment after the finger has left, and these look at once.
+LATER = {"Play": {4, 5, 13}}
+
+
+FINGERS = "touch 0 160 142 1\ntouch 0 160 426 2\ntouch 1 170 142 1\ntouch 3 160 426 2\ntouch 3 170 142 1\n"   # one on each half
+
+
+def game(phone, source, library, activity, seconds, ready=None, framework=True):
+    """The log of a game of the lab; the fingers come a moment after the line `ready`. Without Android's framework the engine has its own."""
+    name = activity.rsplit(".", 1)[-1]
+    lab.build_bundle(phone.home, source, library, f"{name}.app")
+    with zipfile.ZipFile(ROOT / "tests/android/java/screens.zip") as made:
+        made.extractall(phone.home / f"{name}.app")
+    info = phone.home / f"{name}.app/Info.plist"
+    info.write_bytes(plistlib.dumps(plistlib.loads(info.read_bytes()) | {"CFBundleIdentifier": "hvm.screens", "HydrogenVMAndroidLauncherActivity": f"hvm.screens{activity}"}))
+    (phone.home / name).mkdir(exist_ok=True)
+    touches = phone.home / f"{name}.touches"
+    touches.write_text("")
+    command = [phone.hvm, "run", phone.home / f"{name}.app", "--gpu", "--phone", "--home", f"{phone.home / name}/", "--run-for", seconds, "--graceful", "--input-file", touches]
+    if framework:
+        command += ["--android-system", f"{phone.system}/", "--android-intent", f"intent:#Intent;component=hvm.screens/{activity};end"]
+    log = []
+    with subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as running:
+        stop = threading.Timer(seconds + 90, running.kill)
+        stop.start()
+        for line in running.stdout:
+            log.append(line)
+            if ready and ready in line:
+                ready = None
+                threading.Timer(1, touches.write_text, [FINGERS]).start()
+        stop.cancel()
+    return "".join(log)
+
+
+def games(phone):
+    screens = ROOT / "tests/android/java/DexScreens.c", "libgdx.so"
+    for what, checks, *how in (("its own views and resources", 44, *screens, ".Screens", 6), ("pictures, a Canvas on its surface", 69, *screens, ".Draw", 7),
+                               ("layouts, OpenGL on its surface, fingers", 30, *screens, ".Play", 12, "created ES 3 context"),
+                               ("all in C++", 10, lab.NA_SRC, lab.NA_LIB, "android.app.NativeActivity", 10, "created ES 2 context")):
+        log = game(phone, *how)
+        good, bad = (len(re.findall(rf"^\s*{word}\b.*", log, re.M)) for word in ("ok", "FAIL"))
+        late = sum(f"FAIL a game's own screens, check {n:02}" in log for n in LATER.get(how[2][1:], ()))
+        yield f"a game with {what}", bad == late and good + late >= checks and "raised" not in log, \
+            "\n".join(re.findall(r".*(?:FAIL|raised|done:).*", log)) + log[-3000:]
+
+
+def saves(phone):
+    for turn, framework in enumerate((False, True, False, True)):
+        log = game(phone, ROOT / "tests/android/java/DexScreens.c", "libgdx.so", ".Kept", 5, framework=framework)
+        yield f"a save goes on with{'' if framework else 'out'} Android's framework, turn {turn}", \
+            f"turn {turn}" in log and "done: a game's own screens" in log and "FAIL" not in log and "raised" not in log, log[-4000:]
+    kept = phone.home / "Kept"
+    strangers = [one.relative_to(kept) for one in kept.rglob("*") if one.is_file() and not {"Caches", "HydrogenVM", "tmp"} & {*one.relative_to(kept).parts}]
+    yield "nothing but the game's own is in its save", sorted(one.name for one in strangers) == ["activity.prefs", "cellar", "default_prefs.prefs", "save.dat", "slot_one.prefs"], strangers
+
+
 def main():
     parse = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parse.add_argument("--hvm", type=lambda path: Path(path).resolve(strict=True), required=True)
     parse.add_argument("--archive", type=Path, required=True)
+    parse.add_argument("--only", nargs="+", default=[], help="these parts, such as games or clock")
     tools = parse.parse_args()
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
@@ -148,7 +211,8 @@ def main():
             sys.exit(f"Unpacking left {left}")
         shutil.copyfile(ROOT / "tests/android/java/screens.zip", work / "Lab.apk")
         subprocess.run([tools.hvm, "import", work / "Lab.apk", work / "games"], capture_output=True, check=True)
-        parts = [alarm, home_screen, recent_apps, notifications, settings, clock, calculator]   # the longest first
+        parts = [alarm, home_screen, recent_apps, notifications, settings, clock, calculator, saves, games]   # the longest first, and the busiest last
+        parts = [part for part in parts if not tools.only or part.__name__ in tools.only]
         with ThreadPoolExecutor(4) as pool:
             for answers in pool.map(lambda part: list(part(Phone(tools.hvm, work, part.__name__))), parts):
                 for what, good, seen in answers:

@@ -27,7 +27,7 @@ final class Activities extends Services {
         Record askedBy;
         int request = -1, orientation;
         Bundle state;
-        boolean running, leaving, stopped, portrait;   // and how the screen was when it was last seen
+        boolean opened, running, leaving, stopped, portrait;   // and how the screen was when it was last seen
         int code;
         Intent answer;
     }
@@ -123,7 +123,8 @@ final class Activities extends Services {
                 above.running = false;
                 gone(above);
             }
-            app.scheduleNewIntent(Collections.singletonList(wanted.intent), r);
+            if (r.opened) app.scheduleNewIntent(Collections.singletonList(wanted.intent), r);
+            else r.intent = wanted.intent;
             bring(r);
             return true;
         }
@@ -137,7 +138,7 @@ final class Activities extends Services {
             return;
         }
         if (!stack.contains(r)) stack.add(r);
-        r.running = true;
+        r.opened = r.running = true;
         turn(r);
         app.scheduleLaunchActivity(r.intent, r, ++count, r.info, Phone.configuration(), Phone.compatibility(), r.state, null, null, false, true, null, null, false);
     }
@@ -164,6 +165,27 @@ final class Activities extends Services {
         return START_SUCCESS;
     }
 
+    /** The last one opens. The others lie under it, and are made when the player comes back to them. */
+    @Override public int startActivities(IApplicationThread caller, Intent[] intents, String[] types, IBinder resultTo) throws RemoteException {
+        final Record before = top();
+        int at = stack.size();
+        for (int i = 0; i < intents.length - 1; ++i) {
+            final Record r = made(intents[i]);
+            if (r == null) return START_CLASS_NOT_FOUND;
+            if (!others(r)) stack.add(at++, r);
+        }
+        final Intent last = intents[intents.length - 1];
+        final Record r = made(last);
+        if (r == null) return START_CLASS_NOT_FOUND;
+        if (before != null && before.running) {
+            next = r;
+            app.schedulePauseActivity(before, false, true, 0);
+        } else {
+            launch(r);
+        }
+        return START_SUCCESS;
+    }
+
     @Override public boolean finishActivity(IBinder token, int code, Intent data) throws RemoteException {
         final Record r = (Record) token;
         if (r.leaving) return true;
@@ -177,7 +199,7 @@ final class Activities extends Services {
 
     private void gone(Record r) throws RemoteException {
         stack.remove(r);
-        app.scheduleDestroyActivity(r, true, 0);
+        if (r.opened) app.scheduleDestroyActivity(r, true, 0);
         if (r.askedBy != null && stack.contains(r.askedBy))
             app.scheduleSendResult(r.askedBy, Collections.singletonList(new ResultInfo(null, r.request, r.code, r.answer)));
     }
@@ -224,6 +246,10 @@ final class Activities extends Services {
 
     private void bring(Record r) throws RemoteException {
         if (r.running) return;
+        if (!r.opened) {
+            launch(r);
+            return;
+        }
         r.running = true;
         if (turnAgain(r)) {
             r.stopped = false;
@@ -287,4 +313,16 @@ final class Activities extends Services {
     @Override public Configuration getConfiguration() { return Phone.configuration(); }
     @Override public boolean testIsSystemReady() { return true; }
     @Override public void overridePendingTransition(IBinder token, String name, int in, int out) {}
+
+    @Override public android.content.pm.ConfigurationInfo getDeviceConfigurationInfo() {
+        final android.content.pm.ConfigurationInfo info = new android.content.pm.ConfigurationInfo();
+        info.reqTouchScreen = android.content.res.Configuration.TOUCHSCREEN_FINGER;
+        info.reqGlEsVersion = 0x20000;
+        return info;
+    }
+    @Override public void getMemoryInfo(ActivityManager.MemoryInfo out) {
+        out.availMem = 512L << 20;   // as the engine tells libraries
+        out.threshold = 64L << 20;
+        out.lowMemory = false;
+    }
 }

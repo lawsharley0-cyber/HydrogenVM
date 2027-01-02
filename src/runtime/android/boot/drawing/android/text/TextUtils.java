@@ -1651,4 +1651,7 @@ public class TextUtils {
 
     private static final String ELLIPSIS_NORMAL = "\u2026";   // HydrogenVM: as above
     private static final String ELLIPSIS_TWO_DOTS = "\u2025";
+
+    // HydrogenVM: from later versions of Android, for apps that ask for one.
+    public static int getLayoutDirectionFromLocale(java.util.Locale locale) { return android.util.LocaleUtil.getLayoutDirectionFromLocale(locale); }
 }

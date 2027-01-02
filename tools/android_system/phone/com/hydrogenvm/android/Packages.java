@@ -26,8 +26,9 @@ final class Packages extends IPackageManagerDefault {
         if (all.containsKey(p.packageName)) return;   // the one being opened is among the others too
         final ApplicationInfo app = p.applicationInfo;
         app.sourceDir = app.publicSourceDir = folder;
-        app.dataDir = Phone.data + "/" + p.packageName;
+        app.dataDir = Phone.dataOf(p.packageName, all.isEmpty());
         app.nativeLibraryDir = folder + "/lib";
+        for (String kind : new String[] {"/armeabi", "/armeabi-v7a"}) if (new File(folder + "/lib" + kind).isDirectory()) app.nativeLibraryDir = folder + "/lib" + kind;
         app.uid = android.os.Process.myUid();
         new File(app.dataDir).mkdirs();
         all.put(p.packageName, p);
@@ -65,7 +66,8 @@ final class Packages extends IPackageManagerDefault {
     }
 
     @Override public PackageInfo getPackageInfo(String name, int flags) {
-        return PackageParser.generatePackageInfo(all.get(name), null, flags, 0, 0);
+        final PackageParser.Package p = all.get(name);
+        return p == null ? null : PackageParser.generatePackageInfo(p, null, flags, 0, 0);
     }
     @Override public ApplicationInfo getApplicationInfo(String name, int flags) { return PackageParser.generateApplicationInfo(all.get(name), flags); }
     @Override public int getPackageUid(String name) { return all.containsKey(name) ? android.os.Process.myUid() : -1; }
@@ -77,6 +79,11 @@ final class Packages extends IPackageManagerDefault {
     @Override public ActivityInfo getReceiverInfo(ComponentName name, int flags) {
         final PackageParser.Package p = name == null ? null : all.get(name.getPackageName());
         return p == null ? null : PackageParser.generateActivityInfo(find(p.receivers, name), flags);
+    }
+    @Override public ProviderInfo getProviderInfo(ComponentName name, int flags) {
+        final PackageParser.Package p = name == null ? null : all.get(name.getPackageName());
+        if (p != null) for (PackageParser.Provider one : p.providers) if (one.getComponentName().equals(name)) return PackageParser.generateProviderInfo(one, flags);
+        return null;
     }
     @Override public ServiceInfo getServiceInfo(ComponentName name, int flags) {
         final PackageParser.Package p = name == null ? null : all.get(name.getPackageName());

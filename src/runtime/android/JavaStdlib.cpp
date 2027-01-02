@@ -944,6 +944,7 @@ void registerJavaStdlib(Jni& j) {
             if (JObject* obj = j.get(target)) obj->fields[std::string(fallbackPrefix) + fname] = val;
         };
 
+        j.superclasses["java/lang/Void"] = "java/lang/Object";
         const std::string kAIFU = "java/util/concurrent/atomic/AtomicIntegerFieldUpdater";
         j.superclasses[kAIFU] = "java/lang/Object";
         j.method(kAIFU, "newUpdater", "(Ljava/lang/Class;Ljava/lang/String;)Ljava/util/concurrent/atomic/AtomicIntegerFieldUpdater;",
@@ -956,55 +957,6 @@ void registerJavaStdlib(Jni& j) {
         j.method(kAIFU, "get", "(Ljava/lang/Object;)I", [readAtomic](Jni& j, Ctx& x, jobject self, const auto& a) {
             return JValue(uint32_t(readAtomic(j, x, self, jobject(a[0]), "aifu.")));
         });
-        for (const char* m : {"set", "lazySet"}) {
-            j.method(kAIFU, m, "(Ljava/lang/Object;I)V", [writeAtomic](Jni& j, Ctx& x, jobject self, const auto& a) {
-                writeAtomic(j, x, self, jobject(a[0]), uint32_t(a[1]), "aifu.");
-                return JValue(0);
-            });
-        }
-        j.method(kAIFU, "compareAndSet", "(Ljava/lang/Object;II)Z", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            if (uint32_t(readAtomic(j, x, self, jobject(a[0]), "aifu.")) != uint32_t(a[1])) return JValue(0);
-            writeAtomic(j, x, self, jobject(a[0]), uint32_t(a[2]), "aifu.");
-            return JValue(1);
-        });
-        j.method(kAIFU, "incrementAndGet", "(Ljava/lang/Object;)I", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint32_t nv = uint32_t(int32_t(uint32_t(readAtomic(j, x, self, jobject(a[0]), "aifu."))) + 1);
-            writeAtomic(j, x, self, jobject(a[0]), nv, "aifu.");
-            return JValue(nv);
-        });
-        j.method(kAIFU, "decrementAndGet", "(Ljava/lang/Object;)I", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint32_t nv = uint32_t(int32_t(uint32_t(readAtomic(j, x, self, jobject(a[0]), "aifu."))) - 1);
-            writeAtomic(j, x, self, jobject(a[0]), nv, "aifu.");
-            return JValue(nv);
-        });
-        j.method(kAIFU, "getAndIncrement", "(Ljava/lang/Object;)I", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint32_t prev = uint32_t(readAtomic(j, x, self, jobject(a[0]), "aifu."));
-            writeAtomic(j, x, self, jobject(a[0]), uint32_t(int32_t(prev) + 1), "aifu.");
-            return JValue(prev);
-        });
-        j.method(kAIFU, "getAndDecrement", "(Ljava/lang/Object;)I", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint32_t prev = uint32_t(readAtomic(j, x, self, jobject(a[0]), "aifu."));
-            writeAtomic(j, x, self, jobject(a[0]), uint32_t(int32_t(prev) - 1), "aifu.");
-            return JValue(prev);
-        });
-        j.method(kAIFU, "addAndGet", "(Ljava/lang/Object;I)I", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint32_t nv = uint32_t(int32_t(uint32_t(readAtomic(j, x, self, jobject(a[0]), "aifu."))) + int32_t(a[1]));
-            writeAtomic(j, x, self, jobject(a[0]), nv, "aifu.");
-            return JValue(nv);
-        });
-        j.method(kAIFU, "getAndSet", "(Ljava/lang/Object;I)I", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint32_t prev = uint32_t(readAtomic(j, x, self, jobject(a[0]), "aifu."));
-            writeAtomic(j, x, self, jobject(a[0]), uint32_t(a[1]), "aifu.");
-            return JValue(prev);
-        });
-
         const std::string kALFU = "java/util/concurrent/atomic/AtomicLongFieldUpdater";
         j.superclasses[kALFU] = "java/lang/Object";
         j.method(kALFU, "newUpdater", "(Ljava/lang/Class;Ljava/lang/String;)Ljava/util/concurrent/atomic/AtomicLongFieldUpdater;",
@@ -1017,42 +969,28 @@ void registerJavaStdlib(Jni& j) {
         j.method(kALFU, "get", "(Ljava/lang/Object;)J", [readAtomic](Jni& j, Ctx& x, jobject self, const auto& a) {
             return readAtomic(j, x, self, jobject(a[0]), "alfu.");
         });
-        for (const char* m : {"set", "lazySet"}) {
-            j.method(kALFU, m, "(Ljava/lang/Object;J)V", [writeAtomic](Jni& j, Ctx& x, jobject self, const auto& a) {
-                writeAtomic(j, x, self, jobject(a[0]), a[1], "alfu.");
-                return JValue(0);
-            });
-        }
-        j.method(kALFU, "compareAndSet", "(Ljava/lang/Object;JJ)Z", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            if (readAtomic(j, x, self, jobject(a[0]), "alfu.") != a[1]) return JValue(0);
-            writeAtomic(j, x, self, jobject(a[0]), a[2], "alfu.");
-            return JValue(1);
-        });
-        j.method(kALFU, "addAndGet", "(Ljava/lang/Object;J)J", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint64_t nv = uint64_t(int64_t(readAtomic(j, x, self, jobject(a[0]), "alfu.")) + int64_t(a[1]));
-            writeAtomic(j, x, self, jobject(a[0]), nv, "alfu.");
-            return JValue(nv);
-        });
-        j.method(kALFU, "getAndAdd", "(Ljava/lang/Object;J)J", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint64_t prev = readAtomic(j, x, self, jobject(a[0]), "alfu.");
-            writeAtomic(j, x, self, jobject(a[0]), uint64_t(int64_t(prev) + int64_t(a[1])), "alfu.");
-            return JValue(prev);
-        });
-        j.method(kALFU, "incrementAndGet", "(Ljava/lang/Object;)J", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint64_t nv = uint64_t(int64_t(readAtomic(j, x, self, jobject(a[0]), "alfu.")) + 1);
-            writeAtomic(j, x, self, jobject(a[0]), nv, "alfu.");
-            return JValue(nv);
-        });
-        j.method(kALFU, "decrementAndGet", "(Ljava/lang/Object;)J", [readAtomic, writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
-            std::lock_guard<std::mutex> lk(*swaps);
-            const uint64_t nv = uint64_t(int64_t(readAtomic(j, x, self, jobject(a[0]), "alfu.")) - 1);
-            writeAtomic(j, x, self, jobject(a[0]), nv, "alfu.");
-            return JValue(nv);
-        });
+        const auto numbers = [&](const std::string& cls, const std::string& kind, const char* prefix, auto zero) {
+            using Number = decltype(zero);   // unsigned, so that a number past the largest goes on from the smallest
+            const auto change = [&](const char* name, const std::string& more, const std::string& gives, auto work) {   // what it becomes, and what is told
+                j.method(cls, name, "(Ljava/lang/Object;" + more + ")" + gives, [=](Jni& j, Ctx& x, jobject self, const auto& a) {
+                    std::lock_guard<std::mutex> lk(*swaps);
+                    const Number was = Number(readAtomic(j, x, self, jobject(a[0]), prefix));
+                    const std::optional<Number> now = work(was, a);
+                    if (now) writeAtomic(j, x, self, jobject(a[0]), *now, prefix);
+                    if (gives == "Z") return JValue(now.has_value());
+                    return gives == "V" ? JValue(0) : JValue(std::string_view(name).ends_with("AndGet") ? *now : was);
+                });
+            };
+            for (const char* m : {"set", "lazySet"}) change(m, kind, "V", [](Number, const auto& a) { return std::optional<Number>(Number(a[1])); });
+            for (const char* m : {"compareAndSet", "weakCompareAndSet"})
+                change(m, kind + kind, "Z", [](Number was, const auto& a) { return was == Number(a[1]) ? std::optional<Number>(Number(a[2])) : std::nullopt; });
+            change("getAndSet", kind, kind, [](Number, const auto& a) { return std::optional<Number>(Number(a[1])); });
+            for (const char* m : {"getAndAdd", "addAndGet"}) change(m, kind, kind, [](Number was, const auto& a) { return std::optional<Number>(was + Number(a[1])); });
+            for (const char* m : {"getAndIncrement", "incrementAndGet"}) change(m, "", kind, [](Number was, const auto&) { return std::optional<Number>(was + 1); });
+            for (const char* m : {"getAndDecrement", "decrementAndGet"}) change(m, "", kind, [](Number was, const auto&) { return std::optional<Number>(was - 1); });
+        };
+        numbers(kAIFU, "I", "aifu.", uint32_t(0));
+        numbers(kALFU, "J", "alfu.", uint64_t(0));
 
         const std::string kARFU = "java/util/concurrent/atomic/AtomicReferenceFieldUpdater";
         j.superclasses[kARFU] = "java/lang/Object";
@@ -1067,7 +1005,8 @@ void registerJavaStdlib(Jni& j) {
             return readAtomic(j, x, self, jobject(a[0]), "arfu.");
         });
         for (const char* m : {"set", "lazySet"}) {
-            j.method(kARFU, m, "(Ljava/lang/Object;Ljava/lang/Object;)V", [writeAtomic](Jni& j, Ctx& x, jobject self, const auto& a) {
+            j.method(kARFU, m, "(Ljava/lang/Object;Ljava/lang/Object;)V", [writeAtomic, swaps](Jni& j, Ctx& x, jobject self, const auto& a) {
+                std::lock_guard<std::mutex> lk(*swaps);   // not between a compareAndSet's two halves
                 writeAtomic(j, x, self, jobject(a[0]), a[1], "arfu.");
                 return JValue(0);
             });

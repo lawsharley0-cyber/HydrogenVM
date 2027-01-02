@@ -1,3 +1,4 @@
+#include "runtime/android/BionicInternal.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include "runtime/android/Android.hpp"
 #include "runtime/android/JavaExtras.hpp"
@@ -485,6 +486,13 @@ public:
         return std::make_shared<ArrayBacking>(ArrayBacking{std::move(read), std::move(write)});
     }
 
+    // A number as an object: it crosses with its value.
+    static bool isBox(const std::string& cls) {
+        static const std::set<std::string> kBoxes{"java/lang/Boolean", "java/lang/Byte", "java/lang/Character", "java/lang/Short",
+                                                  "java/lang/Integer", "java/lang/Long", "java/lang/Float", "java/lang/Double"};
+        return kBoxes.contains(cls);
+    }
+
     // Both of these take the lock of the objects outside first and `references` second. Code outside may already hold the
     // first when it asks for an object, so the other order leaves two threads waiting for each other.
     uint32_t importReference(Jni& j, jobject handle) {
@@ -497,6 +505,8 @@ public:
         const bool isClassObj = object->isClass;
         const std::string cls = object->cls, text = object->str;
         const char elem = object->elem;
+        const auto boxed = isBox(cls) ? object->fields.find("value") : object->fields.end();
+        const std::optional<uint64_t> value = boxed == object->fields.end() ? std::nullopt : std::optional<uint64_t>(boxed->second);
         const size_t length = !elem ? 0 : elem == 'L' ? object->refs.size() : object->data.size() / elementBytes(elem);
         uint32_t made = 0;
         if (!isClassObj && !elem && (cls.starts_with("java/util/") || cls == "java/io/PrintStream") && machine->hasConstructor(descriptor(cls))) {
@@ -516,7 +526,7 @@ public:
             if (length > INT32_MAX) throw JavaException{u"Ljava/lang/OutOfMemoryError;"};
             ref = heap.array(descriptor(cls), int32_t(length));
         } else {
-            ref = made ? made : cls == "java/lang/String" ? heap.newString(fromUtf8(text)) : heap.object(descriptor(cls));
+            ref = made ? made : cls == "java/lang/String" ? heap.newString(fromUtf8(text)) : value ? lang.box(heap, descriptor(cls), *value) : heap.object(descriptor(cls));
         }
         fromJni.emplace(handle, ref);
         toJni.try_emplace(ref, handle);
@@ -550,6 +560,7 @@ public:
             }
         } else {
             out = cls == "java/lang/String" ? j.newString(toMutf8(heap.string(reference))) : j.newObject(cls);
+            if (isBox(cls)) if (auto* object = j.get(out)) object->fields["value"] = heap.held(reference);
         }
         toJni[reference] = out;
         fromJni[out] = reference;
@@ -597,18 +608,23 @@ public:
     }
 
     // "Boot into Android": Android's own framework runs, and only the native methods under it are HydrogenVM's.
+    int systemSdk() {   // Android 4.0.4, or what the app is for at the least: it asks about what came later than that
+        auto& j = jni(process);
+        std::lock_guard lock(j.mu);
+        return std::max(15, int(j.staticFields["hvm.leastSdk"]));
+    }
     void bootSystem(ClassPath& path, const std::string& folder) {
         std::ifstream in(std::filesystem::path(folder) / "classes.dex", std::ios::binary);
         if (!in) throw std::runtime_error("Android's own framework isn't in " + folder);
         const auto read = [](std::ifstream& from) { return std::make_shared<const File>(std::vector<uint8_t>((std::istreambuf_iterator<char>(from)), {})); };
-        path.setSystem(read(in));
+        path.setSystem(read(in), hostsClass);
         android = std::make_unique<SystemNatives>(SystemNatives::Host{
             folder,
             [this] {
                 const Surface screen = surfaceFor(process);
                 ResDevice device;
                 device.language = process.phoneLanguage().androidLanguage(), device.region = process.phoneLanguage().region;
-                device.portrait = screen.portrait, device.sdk = 15, device.densityDpi = uint16_t(screen.scale * 160);
+                device.portrait = screen.portrait, device.sdk = uint16_t(systemSdk()), device.densityDpi = uint16_t(screen.scale * 160);
                 device.widthDp = uint16_t(float(screen.width) / screen.scale), device.heightDp = uint16_t(float(screen.height) / screen.scale);
                 return device;
             },
@@ -619,6 +635,8 @@ public:
             [this](uint32_t bitmap) {
                 if (const auto picture = drawing.pictureOf(*machine, bitmap)) showWindow(process, std::make_shared<const Graphics::Image>(*picture->image));
             },
+            [this] { return overGl(process); },
+            [this] { return systemSdk(); },
             [this](bool portrait) { turnScreen(process, portrait); },
             [this] {
                 auto& j = jni(process);
@@ -645,6 +663,7 @@ public:
                     return read(from);
                 });
             },
+            [this](int32_t width, int32_t height) { fixScreenWindow(process, width, height); },
         });
         drawing.setAssets([this](int32_t number) { return android->asset(number); });
     }
@@ -666,13 +685,17 @@ public:
     }
 
     bool hasClass(std::u16string_view descriptor) {
-        if (android && isAndroid(className(descriptor))) return false;   // Android's own framework has it, or nobody
+        if (android && isAndroid(className(descriptor)) && !hostsClass(descriptor)) return false;   // Android's own framework has it, or nobody
         if (knownOutsideDex(descriptor)) return true;
         const std::string cls = className(descriptor);
         process.reportMissing("DEX class " + cls);
         return isAndroid(cls);   // an object that does nothing; its methods go to answerMissing
     }
 
+    // Of Android's own classes, those that the engine's stand for there too: they play on the emulator's mixer, or give a picture to its graphics.
+    static bool hostsClass(std::u16string_view type) {
+        return type.starts_with(u"Landroid/media/AudioTrack") || type.starts_with(u"Landroid/media/SoundPool") || type == u"Landroid/opengl/GLUtils;";
+    }
     static bool isAndroid(std::string_view cls) { return cls.starts_with("android/"); }
 
     // A method of Android's that HydrogenVM doesn't have (external() reported it). A library that asks through JNI gets
@@ -939,6 +962,8 @@ public:
                     std::lock_guard lock(j.mu);
                     if (const auto it = j.impls.find(cls + "." + method + sig); it != j.impls.end()) own = it->second;
                 }
+                if (!own && android)   // OpenGL for Java
+                    if (const auto value = javaGl(j, x, cls, method, sig, values)) own = [value](Jni&, Ctx&, jobject, const auto&) { return *value; };
                 if (!own) {
                     if (isAndroid(cls)) process.reportMissing("DEX " + cls + "." + method + sig);
                     return std::nullopt;
@@ -1129,7 +1154,7 @@ std::string describeException(Jni& j, Process& process, jobject exception) {
     auto& bridge = process.service<Bridge>();
     std::string description;
     jobject cur = exception;
-    for (int depth = 0; cur && depth < 4; ++depth) {
+    for (int depth = 0; cur && depth < 6; ++depth) {
         std::string cls = "unknown Java exception";
         {
             std::lock_guard lock(j.mu);
@@ -1146,8 +1171,7 @@ std::string describeException(Jni& j, Process& process, jobject exception) {
                     if (!text.empty()) description += ": " + text;
                 }
             }
-            if (depth == 0)
-                for (const auto& [owner, name] : bridge.stackOf(dexRef, 3)) description += " at " + owner + "." + name;
+            for (const auto& [owner, name] : bridge.stackOf(dexRef, 8)) description += " at " + owner + "." + name;
             cur = 0;
             if (auto cause = bridge.lang.invoke(bridge.machine->heap(), u"Ljava/lang/Throwable;", u"getCause",
                                                 u"()Ljava/lang/Throwable;", false, std::array<Value, 1>{{{ValueKind::Reference, dexRef}}})) {

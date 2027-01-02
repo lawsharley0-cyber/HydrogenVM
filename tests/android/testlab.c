@@ -713,7 +713,68 @@ static void test_folder_descriptors(void) {
     rmdir("/tmp/hvm-at");
 }
 
+/* What bionic's structs look like: each call may write only as much as they hold. */
+extern int uname(void* names);
+extern void* memset(void* to, int byte, size_t n);
+extern int fclose(void* file);
+extern int getrlimit(int what, void* limit);
+extern void* getpwuid(int user);
+extern int getpwuid_r(int user, void* to, char* text, size_t size, void** result);
+extern int getuid(void);
+extern int sched_getscheduler(int pid);
+extern int sched_get_priority_max(int plan);
+extern long syscall(long number, ...);
+extern int gettid(void);
+extern void* funopen(const void* cookie, int (*read)(void*, char*, int), int (*write)(void*, const char*, int), long (*seek)(void*, long, int), int (*close)(void*));
+extern int fseek(void* file, long to, int from);
+extern char* fgets(char* to, int size, void* file);
+struct own_text { const char* text; long at, size; int closed; };
+static int own_read(void* self, char* to, int n) {
+    struct own_text* own = self;
+    int i = 0;
+    for (; i < n && own->at < own->size; ++i) to[i] = own->text[own->at++];
+    return i;
+}
+static long own_seek(void* self, long to, int from) {
+    struct own_text* own = self;
+    return own->at = (from == 0 ? 0 : from == 1 ? own->at : own->size) + to;
+}
+static int own_close(void* self) { return ((struct own_text*)self)->closed++; }
+
+static int still(const unsigned char* from, int n) {
+    while (n--) if (*from++ != 0xA5) return 0;
+    return 1;
+}
+static void test_bionic_layouts(void) {
+    unsigned char room[1400];
+    memset(room, 0xA5, sizeof room);
+    const int named = uname(room);
+    check("uname is Linux on ARM and writes 390 bytes", named == 0 && !strcmp((char*)room, "Linux") && !strcmp((char*)room + 4 * 65, "armv7l") && still(room + 6 * 65, 800), "named", named);
+    memset(room, 0xA5, sizeof room);
+    check("getrlimit writes two words", getrlimit(7, room) == 0 && *(unsigned*)room == 1024 && still(room + 8, 64), "files", *(int*)room);
+    const unsigned* user = getpwuid(getuid());
+    memset(room, 0xA5, sizeof room);
+    void* result = 0;
+    const int copied = getpwuid_r(getuid(), room, 0, 0, &result);
+    check("getpwuid has bionic's layout", user && (int)user[2] == getuid() && !strcmp((const char*)user[5], "/system/bin/sh") && copied == 0 && result == room && still(room + 24, 64), "copied", copied);
+    check("priorities and numbers of calls are Linux's", sched_getscheduler(0) == 0 && sched_get_priority_max(1) == 99 && sched_get_priority_max(0) == 0 && syscall(224) == gettid(), "tid", (int)syscall(224));
+    struct own_text own = {"first\nsecond", 0, 12, 0};
+    void* file = funopen(&own, own_read, 0, own_seek, own_close);
+    const int ok = file && fgets((char*)room, 64, file) && !strcmp((char*)room, "first\n") && fseek(file, -3, 2) == 0 && fgets((char*)room, 64, file) && !strcmp((char*)room, "ond");
+    check("funopen seeks with 32-bit positions", ok && fclose(file) == 0 && own.closed == 1, "closed", own.closed);
+}
+
+extern void* __cxa_get_exception_ptr(void* of);
+extern unsigned _Unwind_GetRegionStart(void* of);
+extern int getppid(void);
+static void test_own_cxx(void) {
+    check("throwing and catching come from the C++ library a game brings", __cxa_get_exception_ptr((void*)8) == (void*)0x123C && _Unwind_GetRegionStart((void*)8) == 0x4329, "got", (int)(size_t)__cxa_get_exception_ptr((void*)8));
+    check("what Android has comes from Android", getppid() != -7, "got", getppid());
+}
+
 static void test_phase_b3(void) {
+    test_own_cxx();
+    test_bionic_layouts();
     test_folder_descriptors();
     test_b3_sockets();
     test_b3_descriptors();

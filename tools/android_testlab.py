@@ -70,6 +70,10 @@ def build_bundle(work: Path, src: Path = SRC, lib: str = LIB, name: str = "Andro
     libdir = app / "lib" / "armeabi-v7a"
     libdir.mkdir(parents=True, exist_ok=True)
     flags = [f if not f.startswith("-Wl,-soname,") else f"-Wl,-soname,{lib}" for f in CLANG_FLAGS]
+    if src == SRC:   # it needs a library of its own, as a game needs its C++ one
+        own = [f if not f.startswith("-Wl,-soname,") else "-Wl,-soname,libhvmown.so" for f in CLANG_FLAGS]
+        subprocess.run([find_clang(), *own, str(src.parent / "testlab_own.c"), "-o", str(libdir / "libhvmown.so")], check=True)
+        flags.append(str(libdir / "libhvmown.so"))
     cmd = [find_clang(), *flags, "-I", str(src.parent), str(src), "-o", str(libdir / lib)]
     subprocess.run(cmd, check=True)
     (app / "Info.plist").write_text(PLIST.format(lib=lib, engine=engine))

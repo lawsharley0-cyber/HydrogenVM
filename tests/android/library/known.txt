@@ -57,7 +57,6 @@ tests.api.java.util.EnumSetTest.test_addAll_LCollection
 
 # a method or a case that is not there yet
 libcore.java.lang.CharacterTest.test_getName
-libcore.java.lang.OldCharacterTest.test_codePointCountLjava_lang_CharArrayII
 libcore.java.lang.OldCharacterTest.test_getDirectionality
 libcore.java.lang.OldSystemTest.test_getProperties
 libcore.java.lang.OldSystemTest.test_getenv

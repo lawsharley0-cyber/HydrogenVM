@@ -89,6 +89,13 @@ public class TextDirectionHeuristics {
         abstract protected boolean defaultIsRtl();
 
         @Override
+        public boolean isRtl(CharSequence text, int start, int count) {   // HydrogenVM: Android 4.3
+            if (text == null || start < 0 || count < 0 || text.length() - count < start) throw new IllegalArgumentException();
+            char[] chars = new char[count];
+            TextUtils.getChars(text, start, start + count, chars, 0);
+            return isRtl(chars, 0, count);
+        }
+
         public boolean isRtl(char[] chars, int start, int count) {
             if (chars == null || start < 0 || count < 0 || chars.length - count < start) {
                 throw new IllegalArgumentException();
