@@ -175,7 +175,8 @@ public final class Phone {
 
     /** How large the home screen wants its background: wider than the screen, to move with its pages. */
     private static final class Wallpaper extends android.app.IWallpaperManagerDefault {
-        private int width, height;
+        // As Android's home screen asks for it. Another app that shows it runs in a program of its own, where nobody has asked.
+        private int width = Math.max(Phone.width * 2, Phone.height), height = Math.max(Phone.width, Phone.height);
         @Override public void setDimensionHints(int w, int h) { width = w; height = h; }
         @Override public int getWidthHint() { return width; }
         @Override public int getHeightHint() { return height; }

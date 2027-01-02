@@ -213,7 +213,7 @@ struct LibraryView: View {
                                         recentRaw = recentRaw.split(separator: "\n").filter { $0 != game.info.bundleIdentifier }.joined(separator: "\n")
                                     },
                                     add: { pickingFile = true }, diary: { path.append(LibraryRoute.diary) },
-                                    settings: openSettings, boot: AndroidPhone.isIncluded ? desk.bootAndroid : nil, switchHome: {
+                                    settings: openSettings, boot: bootAndroid, switchHome: {
                                         layout = "icons"
                                         filter = .iphone
                                         forceClassic = true
@@ -224,6 +224,11 @@ struct LibraryView: View {
             .autocorrectionDisabled()
             .refreshable { store.refresh() }
         }
+    }
+
+    private var bootAndroid: (() -> Void)? {
+        guard AndroidPhone.isIncluded else { return nil }
+        return { desk.bootAndroid() }
     }
 
     private func destination(_ route: LibraryRoute) -> some View {

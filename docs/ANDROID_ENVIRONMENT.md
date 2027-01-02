@@ -93,3 +93,6 @@ Settings has "Boot into Android", and the Android theme's app drawer has "Boot A
 - `AndroidPhoneView.swift` shows the apps, one session after the other, between HydrogenVM's status bar and the three keys. The third
   key leaves Android for now; the list of recent apps belongs to the status bar's step.
 - A game that is tapped there opens in HydrogenVM's own player, with its save, mods and settings. When it ends, the home screen comes back.
+- The home screen starts with the Calculator and the Clock in its bottom row (`apps/Launcher2/`) and an icon for every game. `Shortcuts.java`
+  asks for those icons as Android's shops did when something was installed, and takes one away when its game is gone. An icon that the
+  player removed doesn't come back.

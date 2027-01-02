@@ -33,6 +33,14 @@ final class Packages extends IPackageManagerDefault {
         all.put(p.packageName, p);
     }
 
+    /** What the icons of the player's games open. */
+    List<ActivityInfo> games() {
+        final ArrayList<ActivityInfo> out = new ArrayList<ActivityInfo>();
+        for (ResolveInfo one : queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), null, 0))
+            if (one.activityInfo.applicationInfo.sourceDir.startsWith("/data/app/")) out.add(one.activityInfo);
+        return out;
+    }
+
     Intent launchIntent(String folder) {
         for (PackageParser.Package p : all.values())
             if (p.applicationInfo.sourceDir.equals(folder))

@@ -196,6 +196,16 @@ public class Draw extends Activity implements SurfaceHolder.Callback {
         c.drawColor(WHITE);
         c.restoreToCount(at);
         say(near(b.getPixel(1, 0), 0xFF808080, 1) && b.getPixel(2, 0) == BLACK);
+        // Without CLIP_TO_LAYER only what is drawn inside the layer's bounds goes to the layer, the rest past it: so a view fades its edge.
+        c.drawColor(BLACK);
+        at = c.saveLayer(2, 0, 4, 1, null, Canvas.HAS_ALPHA_LAYER_SAVE_FLAG);
+        c.drawColor(GREEN);
+        Paint away = new Paint();
+        away.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
+        c.drawRect(3, 0, 4, 1, away);
+        c.restoreToCount(at);
+        say(b.getPixel(0, 0) == GREEN && b.getPixel(2, 0) == GREEN && b.getPixel(3, 0) == BLACK);
+        c.drawColor(BLACK);
         Paint p = new Paint();
         p.setShader(new LinearGradient(0, 0, 4, 0, RED, BLUE, Shader.TileMode.CLAMP));
         c.drawPaint(p);
@@ -396,6 +406,6 @@ public class Draw extends Activity implements SurfaceHolder.Callback {
             h.unlockCanvasAndPost(c);
             say(false);
         } catch (IllegalStateException e) { say(true); }
-        Screens.check(0, count == 68);
+        Screens.check(0, count == 69);
     }
 }

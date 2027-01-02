@@ -10,6 +10,7 @@ The app's build does the first (.github/workflows/ipa.yml) and the phone the sec
 The first run downloads Android 4.0.4's sources (Apache 2.0) to W/aosp. HydrogenVM's side of it is here:
   changes.patch   what is changed in Android's files: mostly native methods that answer in Java
   phone/          what Android expects around it: its list of apps, screens, windows and settings
+  apps/           what is changed in Android's apps: a patch, or resources in place of theirs
   standins/       empty classes for what is left out (certificates, phone numbers, the web)
 To change one of Android's files, edit it in W/tree and add --save, which writes changes.patch anew.
 Where to get the three tools: tools/android_boot.py.
@@ -237,12 +238,20 @@ def make_app(name, work, tools):
     shutil.rmtree(build, ignore_errors=True)
     out.parent.mkdir(exist_ok=True)
     build.mkdir(parents=True)
+    code = source / "src"
+    if (patch := HERE / "apps" / f"{name}.patch").exists():
+        code = build / "src"
+        shutil.copytree(source / "src", code)
+        run("patch", "-p1", "--no-backup-if-mismatch", "-i", patch, cwd=build)
     run(tools.aapt2, "compile", "--dir", source / "res", "-o", build / "res.zip")
+    ours = ["-R", build / "ours.zip"] if (HERE / "apps" / name).exists() else []
+    if ours:
+        run(tools.aapt2, "compile", "--dir", HERE / "apps" / name, "-o", build / "ours.zip")
     run(tools.aapt2, "link", "-I", work / "resources.apk", "--manifest", source / "AndroidManifest.xml", "--java", build / "names", "-o", build / "app.zip",
-        "--auto-add-overlay", "--min-sdk-version", "14", "--target-sdk-version", "15", build / "res.zip")
+        "--auto-add-overlay", "--min-sdk-version", "14", "--target-sdk-version", "15", build / "res.zip", *ours)
     jars = list(source.glob("*.jar"))
     run("javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-g:source,lines", "--release", "8", "-cp", ":".join(map(str, [work / "classes", tools.library, *jars])), "-sourcepath", ":".join(map(str, sorted(path for path in [*(work / "aosp/support").iterdir(), work / "aosp/common"] if path.is_dir()))),
-        "-d", build / "classes", *(source / "src").rglob("*.java"), *(work / "aosp/support" / file for file in HIDDEN), *(build / "names").rglob("*.java"))
+        "-d", build / "classes", *code.rglob("*.java"), *(work / "aosp/support" / file for file in HIDDEN), *(build / "names").rglob("*.java"))
     run("java", "-cp", tools.d8, "com.android.tools.r8.D8", "--min-api", "15", "--release", "--classpath", work / "classes", "--lib", tools.library, "--output", build, *(build / "classes").rglob("*.class"), *jars)
     with zipfile.ZipFile(build / "app.zip") as linked, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as app:
         for entry in linked.namelist():

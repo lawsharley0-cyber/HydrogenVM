@@ -399,6 +399,7 @@ struct Board final : Thing {
         G::Clip clip;
         std::shared_ptr<Picture> below;   // what the layer that began here goes onto
         PaintThing how;
+        std::optional<G::Clip> open;      // only this part is a layer: what is drawn past it is on `below` all the same
     };
     std::vector<Saved> saved;
     std::shared_ptr<FlagsThing> flags;
@@ -408,15 +409,28 @@ struct Board final : Thing {
         clip = {0, 0, target ? target->image->width : 0, target ? target->image->height : 0, nullptr};
     }
     bool empty() const { return !target || clip.x0 >= clip.x1 || clip.y0 >= clip.y1; }
-    int save() { saved.push_back({m, clip, nullptr, {}}); return int(saved.size()); }
-    int saveLayer(const Box* bounds, const PaintThing& how) {
-        saved.push_back({m, clip, target, how});
-        if (bounds) clipTo(path(*bounds), false, 1);
+    int save() { saved.push_back({m, clip, nullptr, {}, {}}); return int(saved.size()); }
+    enum { ClipToLayer = 16 };
+    int saveLayer(const Box* bounds, const PaintThing& how, int flags) {
+        saved.push_back({m, clip, target, how, {}});
+        if (bounds && (flags & ClipToLayer)) clipTo(path(*bounds), false, 1);
         if (target) {
             auto layer = std::make_shared<Picture>();
             layer->image = std::make_shared<G::Image>();
             layer->image->width = target->image->width, layer->image->height = target->image->height;
             layer->image->rgba.resize(target->image->rgba.size());
+            if (bounds && !(flags & ClipToLayer)) {
+                // The layer is as large as the canvas, so its rest can hold what is below. It goes back at the end.
+                const Box on = mapped(m, *bounds);
+                G::Clip part = clip;
+                const auto at = [](float v, int low, int high) { return int(std::clamp(v, float(low), float(high))); };
+                part.x0 = at(std::floor(on.l), clip.x0, clip.x1), part.x1 = at(std::ceil(on.r), part.x0, clip.x1);
+                part.y0 = at(std::floor(on.t), clip.y0, clip.y1), part.y1 = at(std::ceil(on.b), part.y0, clip.y1);
+                part.mask = nullptr;
+                copyAround(part, *target->image, *layer->image);
+                layer->alpha = true;
+                saved.back().open = part;
+            }
             target = std::move(layer);
         }
         return int(saved.size());
@@ -429,9 +443,28 @@ struct Board final : Thing {
             const auto layer = std::move(target);
             target = back.below;
             m = {};
+            clip = back.clip;
+            if (back.open) {
+                copyAround(*back.open, *layer->image, *target->image);
+                ++target->generation;
+                G::Path part;
+                part.addRect({float(back.open->x0), float(back.open->y0), float(back.open->x1 - back.open->x0), float(back.open->y1 - back.open->y0)});
+                clipDevice(part, false, 1);
+            }
             drawPicture(*layer, {0, 0, float(layer->image->width), float(layer->image->height)}, {}, back.how);   // what was clipped then, is
         }
         m = back.m, clip = back.clip;
+    }
+    // What is in the clip but not in `part`.
+    void copyAround(const G::Clip& part, const G::Image& from, G::Image& to) const {
+        for (int y = clip.y0; y < clip.y1; ++y) {
+            const auto row = [&](int x0, int x1) {
+                const size_t at = (size_t(y) * size_t(from.width) + size_t(x0)) * 4;
+                if (x1 > x0) std::memcpy(to.rgba.data() + at, from.rgba.data() + at, size_t(x1 - x0) * 4);
+            };
+            if (y < part.y0 || y >= part.y1) row(clip.x0, clip.x1);
+            else row(clip.x0, part.x0), row(part.x1, clip.x1);
+        }
     }
     static G::Path path(const Box& b) { G::Path p; p.addRect(rectOf(b)); return p; }
 
@@ -1606,12 +1639,12 @@ void Drawing::State::canvases() {
     on(C, u"native_quickReject", [b, away](Call& c, int32_t n, FRect r, int32_t) { return away(b(c, n), c.box(r)); });
     on(C, u"native_quickReject", [b, away](Call& c, int32_t n, int32_t path, int32_t) { return away(b(c, n), boxOf(c.state.get<PathThing>(path).p.bounds())); });
     on(C, u"native_quickReject", [b, away](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t) { return away(b(c, n), {l, t, r, bottom}); });
-    const auto layer = [b](Call& c, int32_t n, const Box* bounds, const PaintThing& how) { auto& board = b(c, n); return int32_t(board.saveLayer(bounds, how)); };
+    const auto layer = [b](Call& c, int32_t n, const Box* bounds, const PaintThing& how, int32_t flags) { auto& board = b(c, n); return int32_t(board.saveLayer(bounds, how, flags)); };
     const auto faint = [](int32_t alpha) { PaintThing how; how.color = uint32_t(std::clamp(alpha, 0, 255)) << 24; return how; };
-    on(C, u"native_saveLayer", [layer, p](Call& c, int32_t n, FRect r, int32_t paint, int32_t) { if (!r) return layer(c, n, nullptr, p(c, paint)); const Box box = c.box(r); return layer(c, n, &box, p(c, paint)); });
-    on(C, u"native_saveLayer", [layer, p](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t paint, int32_t) { const Box box{l, t, r, bottom}; return layer(c, n, &box, p(c, paint)); });
-    on(C, u"native_saveLayerAlpha", [layer, faint](Call& c, int32_t n, FRect r, int32_t alpha, int32_t) { if (!r) return layer(c, n, nullptr, faint(alpha)); const Box box = c.box(r); return layer(c, n, &box, faint(alpha)); });
-    on(C, u"native_saveLayerAlpha", [layer, faint](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t alpha, int32_t) { const Box box{l, t, r, bottom}; return layer(c, n, &box, faint(alpha)); });
+    on(C, u"native_saveLayer", [layer, p](Call& c, int32_t n, FRect r, int32_t paint, int32_t flags) { if (!r) return layer(c, n, nullptr, p(c, paint), flags); const Box box = c.box(r); return layer(c, n, &box, p(c, paint), flags); });
+    on(C, u"native_saveLayer", [layer, p](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t paint, int32_t flags) { const Box box{l, t, r, bottom}; return layer(c, n, &box, p(c, paint), flags); });
+    on(C, u"native_saveLayerAlpha", [layer, faint](Call& c, int32_t n, FRect r, int32_t alpha, int32_t flags) { if (!r) return layer(c, n, nullptr, faint(alpha), flags); const Box box = c.box(r); return layer(c, n, &box, faint(alpha), flags); });
+    on(C, u"native_saveLayerAlpha", [layer, faint](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t alpha, int32_t flags) { const Box box{l, t, r, bottom}; return layer(c, n, &box, faint(alpha), flags); });
 
     const auto flood = [](Board& board, const PaintThing& how) { if (!board.empty()) board.paintOver(board.clip.x0, board.clip.y0, board.clip.x1, board.clip.y1, nullptr, how); };
     const auto color = [flood](Board& board, uint32_t argb, int mode) { PaintThing how; how.color = argb, how.mode = mode; flood(board, how); };

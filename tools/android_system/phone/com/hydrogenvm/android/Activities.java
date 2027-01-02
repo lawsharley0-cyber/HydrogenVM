@@ -58,6 +58,7 @@ final class Activities extends Services {
         attached(thread);
         launch(first);
         broadcastIntent(null, new Intent(Intent.ACTION_BOOT_COMPLETED), null, null, 0, null, null, null, false, false);
+        if (Phone.own.equals("com.android.launcher")) Shortcuts.update(ActivityThread.currentActivityThread().getSystemContext());
     }
 
     private ContentProviderHolder settings;
