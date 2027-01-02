@@ -107,7 +107,20 @@ next to it. The Home key (`--key 3@SECONDS`; Back is 4) leads back.
 Android 4's framework is not the limit for a game whose own code is 32-bit: the loader reads the packed relocations and GNU hash tables of
 Android 6 to 8, and Java and native code hear the same version number, the one that the game's manifest asks for (never below 4.4).
 AAudio is there from 8.0 on, OpenSL ES takes decimals, and a game that requires OpenGL ES 3 gets it. `android.os.LocaleList` is what AppCompat asks
-for first from Android 7 on. Of 44 free games, 39 show a picture on the framework and 31 on HydrogenVM's own classes, on Linux.
+for first from Android 7 on.
+
+Of 44 free games, 42 show a picture on the framework within 9 seconds on Linux, and the other two with more time (Apple Flinger in 25
+seconds, OpenSGolf in 170). Two of the 44 pictures are the game's own page about data that it lacks (FLARE, Meritous). HydrogenVM's own
+classes show 31 within 9 seconds. A picture means that the game starts, not that it was played to the end; an iPhone is slower.
+
+What the newest of them needed:
+
+- Flutter: the system's fonts with their lists (`/system/fonts`, `fonts.xml`; `SystemFonts.cpp` serves them from the app's own Roboto),
+  `ANDROID_ROOT`, and a main thread whose message queue also serves native code's `ALooper` (`Looper.cpp`).
+- Go (Ebitengine): a signal stack for each thread and the kernel calls that Go makes itself (`Signals.cpp`, `Syscalls.cpp`).
+- Jetpack Compose and newer AppCompat: about sixty calls of Android 5 to 8, all in `changes.patch`; OpenGL ES 3 from Java.
+- The phone's services (`Device.java`): the screen is on, vibration, copy and paste, and the network, which is connected only when the
+  player allows the internet. There is no camera and no microphone, and games hear so.
 
 The open-source Half-Life engine (Xash3D) starts with made-up data and reaches its console, with sound and every function it imports. What it
 does with the game's real data is not tested: see [ANDROID_VALVE_LAUNCH.md](ANDROID_VALVE_LAUNCH.md).
