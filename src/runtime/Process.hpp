@@ -188,6 +188,10 @@ struct GuestThread {
     std::atomic<bool> finished{false};
     bool detached = false;
     bool pthreadExited = false;   // left via pthread_exit()
+    uint32_t signalStack = 0, signalStackSize = 0;   // sigaltstack (Android): where handlers that ask for it run
+    bool onSignalStack(uint32_t sp) const { return sp - signalStack - 1 < signalStackSize; }
+    // Where a handler's frame starts: that stack's top, or below `sp` if the thread is on it already or has none.
+    uint32_t handlerStack(uint32_t sp, bool wanted) const { return wanted && signalStackSize && !onSignalStack(sp) ? signalStack + signalStackSize : sp - 128; }
     uint32_t retval = 0;
     std::mutex m;
     std::condition_variable cv;
@@ -613,6 +617,8 @@ public:
     // Android: a stand-in for Linux's /proc (runtime/android/ProcFs.cpp). Given a normalized guest
     // path under /proc, returns the host file or folder that answers for it.
     std::function<std::string(const std::string&)> procPath;
+    // Android: the files under /system that the engine has itself (runtime/android/SystemFonts.cpp); "" for others.
+    std::function<std::string(const std::string&)> systemPath;
     std::string guestPath(const std::string& hostPath) const;
 
     // ---- logging / diagnostics

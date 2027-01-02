@@ -233,6 +233,10 @@ def make_classes(work, out, d8, library):
         if not (shared / part).is_symlink():
             (shared / part).parent.mkdir(parents=True, exist_ok=True)
             (shared / part).symlink_to(ROOT / "src/runtime/android/boot/java" / part)
+    drawn = Path("android/graphics/drawable/PathText.java")   # HydrogenVM's own, from its drawing classes
+    if not (shared / drawn).is_symlink():
+        (shared / drawn).parent.mkdir(parents=True, exist_ok=True)
+        (shared / drawn).symlink_to(ROOT / "src/runtime/android/boot/drawing" / drawn)
     path = [HERE / "phone", HERE / "standins", shared, tree, made, work / "names"]
     run("javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-g:source,lines", "--release", "8", "-Xprefer:source", "-Xmaxerrs", "1000", "-cp", outside,
         "-sourcepath", ":".join(map(str, path)), "-d", classes, *first)

@@ -757,6 +757,24 @@ GlSurface* currentSurface() { return tCurrent; }
 void glBindFramebufferRemap(Ctx& x, uint32_t target, uint32_t fb) {
     x.proc.callGuest(x.cpu, glFn(x.proc, "glBindFramebufferOES"), {target, fb == 0 && tCurrent && tCurrent->fbo ? tCurrent->fbo : fb});
 }
+// The screen's buffers by the names that OpenGL ES 3 has for them: here the screen is a framebuffer with attachments.
+uint32_t screenBuffer(uint32_t name) {
+    if (!tCurrent || !tCurrent->fbo) return name;
+    return name == 0x0405 /*BACK*/ || name == 0x1800 /*COLOR*/ ? 0x8CE0 : name == 0x1801 /*DEPTH*/ ? 0x8D00 : name == 0x1802 /*STENCIL*/ ? 0x8D20 : name;
+}
+void glReadBufferRemap(Ctx& x, uint32_t name) { x.proc.callGuest(x.cpu, glFn(x.proc, "glReadBuffer"), {screenBuffer(name)}); }
+void withScreenBuffers(Ctx& x, const char* call, std::optional<uint32_t> target, int32_t n, GuestPtr names) {
+    const uint32_t count = n > 0 && n <= 16 && names ? uint32_t(n) : 0;
+    static const char key = 0;
+    uint32_t& own = x.proc.threadSlot(&key);
+    if (!own) own = x.proc.allocStatic(64);
+    for (uint32_t i = 0; i < count; ++i) x.mem.write<uint32_t>(own + 4 * i, screenBuffer(x.mem.read<uint32_t>(names + 4 * i)));
+    const uint32_t list = count ? own : names;
+    if (target) x.proc.callGuest(x.cpu, glFn(x.proc, call), {*target, uint32_t(n), list});
+    else x.proc.callGuest(x.cpu, glFn(x.proc, call), {uint32_t(n), list});
+}
+void glDrawBuffersRemap(Ctx& x, int32_t n, GuestPtr names) { withScreenBuffers(x, "glDrawBuffers", std::nullopt, n, names); }
+void glInvalidateFramebufferRemap(Ctx& x, uint32_t target, int32_t n, GuestPtr names) { withScreenBuffers(x, "glInvalidateFramebuffer", target, n, names); }
 void glBindFramebufferCoreRemap(Ctx& x, uint32_t target, uint32_t fb) {
     x.proc.callGuest(x.cpu, glFn(x.proc, "glBindFramebuffer"), {target, fb == 0 && tCurrent && tCurrent->fbo ? tCurrent->fbo : fb});
 }
@@ -852,6 +870,9 @@ void registerSurfaceFunctions(Process& p) {
     // Framebuffer 0 and its binding query go to the surface.
     p.defineFunction("android:glBindFramebufferOES", [](Ctx& x) { callWrapped<&glBindFramebufferRemap>(x); });
     p.defineFunction("android:glBindFramebuffer", [](Ctx& x) { callWrapped<&glBindFramebufferCoreRemap>(x); });
+    p.defineFunction("android:glReadBuffer", [](Ctx& x) { callWrapped<&glReadBufferRemap>(x); });
+    p.defineFunction("android:glDrawBuffers", [](Ctx& x) { callWrapped<&glDrawBuffersRemap>(x); });
+    p.defineFunction("android:glInvalidateFramebuffer", [](Ctx& x) { callWrapped<&glInvalidateFramebufferRemap>(x); });
     p.defineFunction("android:glGetIntegerv", [](Ctx& x) { callWrapped<&glGetIntegervRemap>(x); });
 }
 
@@ -2344,6 +2365,7 @@ struct SystemDriver : Driver {
 std::unique_ptr<Driver> driverFor(Process& p, Jni& j) {
     if (!p.config().androidSystem.empty()) {
         registerSystemNativeActivity(j);
+        registerSystemLooper(j);
         j.interpretsDex.store(true, std::memory_order_relaxed);
         p.setenv("EXTERNAL_STORAGE", externalRoot(p));
         std::error_code failed;

@@ -401,6 +401,18 @@ int32_t b_unlinkat(Ctx& x, int32_t dir, GuestPtr path, uint32_t flags) {
     const auto name = nameFrom(x, dir, path);
     return !name ? -1 : int32_t(callIos(x, flags & 0x200 ? "_rmdir" : "_unlink", {GuestName(x, *name).at}));   // AT_REMOVEDIR
 }
+int32_t b_renameat(Ctx& x, int32_t dir, GuestPtr path, int32_t toDir, GuestPtr to) {
+    const auto from = nameFrom(x, dir, path), name = from ? nameFrom(x, toDir, to) : std::nullopt;
+    return !name ? -1 : int32_t(callIos(x, "_rename", {GuestName(x, *from).at, GuestName(x, *name).at}));
+}
+int32_t b_symlinkat(Ctx& x, GuestPtr target, int32_t dir, GuestPtr path) {
+    const auto name = nameFrom(x, dir, path);
+    return !name ? -1 : int32_t(callIos(x, "_symlink", {target, GuestName(x, *name).at}));
+}
+int32_t b_readlinkat(Ctx& x, int32_t dir, GuestPtr path, GuestPtr to, uint32_t size) {
+    const auto name = nameFrom(x, dir, path);
+    return !name ? -1 : int32_t(callIos(x, "_readlink", {GuestName(x, *name).at, to, size}));
+}
 int64_t b_lseek64(Ctx& x, int32_t fd, int64_t off, int32_t whence) {
     return int64_t(callIos(x, "_lseek", {uint32_t(fd), 0u, uint32_t(off), uint32_t(off >> 32), uint32_t(whence)}));
 }
@@ -708,10 +720,6 @@ int32_t copyUser(Ctx& x, bool there, GuestPtr to, GuestPtr result) {
 int32_t b_getpwuidR(Ctx& x, int32_t id, GuestPtr to, GuestPtr, uint32_t, GuestPtr result) { return copyUser(x, isUser(x, id), to, result); }
 int32_t b_getpwnamR(Ctx& x, GuestPtr name, GuestPtr to, GuestPtr, uint32_t, GuestPtr result) { return copyUser(x, isUser(x, name), to, result); }
 // stack_t has its flags before its size there.
-int32_t b_sigaltstack(Ctx& x, GuestPtr, GuestPtr old) {
-    if (old) for (uint32_t i = 0; i < 3; ++i) x.mem.write<uint32_t>(old + i * 4, i == 1 ? 2 : 0);   // SS_DISABLE
-    return 0;
-}
 int32_t b_ioctl(Ctx& x, int32_t fd, uint32_t what, GuestPtr with) {
     return int32_t(callIos(x, "_ioctl", {uint32_t(fd), what == 0x541B ? 0x4004667f : what == 0x5421 ? 0x8004667e : what, with}));   // FIONREAD, FIONBIO
 }
@@ -1081,6 +1089,7 @@ void registerBionic(Process& p) {
     registerLooper(p);
     registerTimers(p);
     installProcFs(p);
+    installSystemFonts(p);
     p.defineFunction("android:glCompressedTexImage2D", [](Ctx& x) { callWrapped<&b_glCompressedTexImage2D>(x); });
     p.defineFunction("android:glCompressedTexSubImage2D", [](Ctx& x) { callWrapped<&b_glCompressedTexSubImage2D>(x); });
     // Data.
@@ -1157,6 +1166,9 @@ void registerBionic(Process& p) {
     B(b_fstatat, "fstatat", "stat or lstat from a folder's descriptor");
     B(b_fstatat, "fstatat64", "stat or lstat from a folder's descriptor");
     B(b_unlinkat, "unlinkat", "unlink or rmdir from a folder's descriptor");
+    B(b_renameat, "renameat", "rename from and to a folder's descriptor");
+    B(b_symlinkat, "symlinkat", "symlink in a descriptor's folder");
+    B(b_readlinkat, "readlinkat", "readlink from a folder's descriptor");
     B(b_dirfd, "dirfd", "the folder's descriptor, closed by closedir");
     B(b_clockNanosleep, "clock_nanosleep", "nanosleep, or until a moment of the clock");
     B(b_schedGetaffinity, "sched_getaffinity", "the cores that sysconf tells of");
@@ -1191,7 +1203,6 @@ void registerBionic(Process& p) {
     B(b_getpwnam, "getpwnam", "the app's own user, in bionic's layout");
     B(b_getpwuidR, "getpwuid_r", "the app's own user, in bionic's layout");
     B(b_getpwnamR, "getpwnam_r", "the app's own user, in bionic's layout");
-    BA(b_sigaltstack, "sigaltstack", "no other stack for signals, in bionic's layout");
     B(b_ioctl, "ioctl", "Linux numbers translated");
     B(b_schedGetscheduler, "sched_getscheduler", "SCHED_OTHER");
     B(b_schedPriorityMax, "sched_get_priority_max", "Linux priorities");
@@ -1199,6 +1210,7 @@ void registerBionic(Process& p) {
     BA(b_noChildProcesses, "fork", "no child processes: EAGAIN");
     BA(b_execv, "execv", "no child processes: EACCES");
     BA(b_waitpid, "waitpid", "no child processes: ECHILD");
+    BA(b_waitpid, "wait", "no child processes: ECHILD");
     BA(b_system, "system", "no shell");
     BA(b_prctl, "prctl", "accepted and ignored");
     B(b_mutexattrInit, "pthread_mutexattr_init", "one-word bionic attribute");

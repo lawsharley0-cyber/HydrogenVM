@@ -126,7 +126,15 @@ final class Packages extends IPackageManagerDefault {
         final PackageParser.Package p = all.get(name);
         return p != null && p.requestedPermissions.contains(permission) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
-    @Override public boolean hasSystemFeature(String name) { return PackageManager.FEATURE_TOUCHSCREEN.equals(name) || PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH.equals(name); }
+    private static final String[] FEATURES = {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH};
+    @Override public boolean hasSystemFeature(String name) { return java.util.Arrays.asList(FEATURES).contains(name); }
+    @Override public FeatureInfo[] getSystemAvailableFeatures() {
+        final FeatureInfo[] all = new FeatureInfo[FEATURES.length + 1];
+        for (int i = 0; i < all.length; i++) all[i] = new FeatureInfo();
+        for (int i = 0; i < FEATURES.length; i++) all[i].name = FEATURES[i];
+        all[FEATURES.length].reqGlEsVersion = 0x20000;   // the one without a name, as in Activities
+        return all;
+    }
     @Override public int getComponentEnabledSetting(ComponentName name) { return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT; }
     @Override public int getApplicationEnabledSetting(String name) { return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT; }
 

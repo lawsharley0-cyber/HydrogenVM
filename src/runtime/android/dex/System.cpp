@@ -755,6 +755,14 @@ struct SystemNatives::State {
         on[u"open"] = [this](Call& c) { host.open(c.text(0), c.text(1)); return Value{ValueKind::Void}; };
         on[u"exit"] = [this](Call&) { host.exit(); return Value{ValueKind::Void}; };
         on[u"battery"] = [this](Call&) { return word(host.battery()); };
+        on[u"hasMotor"] = [this](Call&) { return word(host.hasMotor()); };
+        on[u"buzz"] = [this](Call& c) {
+            std::vector<uint32_t> pattern(size_t(c.heap().length(c.ref(0))));
+            for (size_t i = 0; i < pattern.size(); ++i) pattern[i] = uint32_t(c.at(c.ref(0), i));
+            host.buzz(std::move(pattern), c.i(1));
+            return Value{ValueKind::Void};
+        };
+        on[u"online"] = [this](Call&) { return word(host.online()); };
         on[u"load"] = [this](Call& c) { host.load(c.text(0)); return Value{ValueKind::Void}; };
         on[u"report"] = [this](Call& c) { host.missing(c.text(0)); return Value{ValueKind::Void}; };
     }

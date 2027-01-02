@@ -1,7 +1,12 @@
 package android.view.animation;
 
+import android.content.Context;
+import android.content.res.TypedArray;
 import android.graphics.Path;
 import android.graphics.PathMeasure;
+import android.graphics.drawable.PathText;
+import android.util.AttributeSet;
+import android.view.InflateException;
 
 /** Follows a curve from (0, 0) to (1, 1). */
 public class PathInterpolator implements Interpolator {
@@ -19,6 +24,23 @@ public class PathInterpolator implements Interpolator {
         path.cubicTo(controlX1, controlY1, controlX2, controlY2, 1, 1);
         init(path);
     }
+    /** From a file: pathData, or the points that the curve is pulled to. */
+    public PathInterpolator(Context context, AttributeSet attrs) {
+        final TypedArray a = context.obtainStyledAttributes(attrs, IDS);
+        final String text = a.getString(4);
+        final Path path = text != null ? PathText.read(text) : new Path();
+        if (text == null) {
+            if (!a.hasValue(0) || !a.hasValue(1)) throw new InflateException("pathInterpolator requires the controlX1 and controlY1 attributes");
+            if (a.hasValue(2) != a.hasValue(3)) throw new InflateException("pathInterpolator requires both controlX2 and controlY2 for cubic Beziers.");
+            final float x1 = a.getFloat(0, 0), y1 = a.getFloat(1, 0);
+            if (a.hasValue(2)) path.cubicTo(x1, y1, a.getFloat(2, 0), a.getFloat(3, 0), 1, 1);
+            else path.quadTo(x1, y1, 1, 1);
+        }
+        a.recycle();
+        init(path);
+    }
+    private static final int[] IDS = {0x010103fc, 0x010103fd, 0x010103fe, 0x010103ff, 0x01010405};   // controlX1, controlY1, controlX2, controlY2, pathData
+
     private void init(Path path) {
         final PathMeasure measure = new PathMeasure(path, false);
         final float length = measure.getLength();

@@ -4,7 +4,9 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.*;
+import android.opengl.Matrix;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.*;
 import android.text.style.*;
 import android.view.Choreographer;
@@ -31,6 +33,7 @@ public class Words extends Activity {
         small();
         newer();
         shapes();
+        room();
         setContentView(new FrameLayout(this));
         frames();   // the last ones come from the frame callbacks
     }
@@ -346,6 +349,31 @@ public class Words extends Activity {
     static int frames;
     static long last;
 
+    /** What a game in Java works out its places in space with, and the clocks. */
+    void room() {
+        float[] move = new float[18], turn = new float[16], both = new float[16], point = {1, 0, 0, 1}, moved = new float[4];
+        Matrix.setIdentityM(move, 2);
+        Matrix.translateM(move, 2, 5, 6, 7);
+        Matrix.setRotateM(turn, 0, 90, 0, 0, 1);
+        Matrix.multiplyMM(both, 0, move, 2, turn, 0);   // turned first, then moved
+        Matrix.multiplyMV(moved, 0, both, 0, point, 0);
+        say(near(moved, 5, 7, 7, 1));
+        float[] back = new float[16];
+        say(Matrix.invertM(back, 0, both, 0));
+        Matrix.multiplyMM(back, 0, back, 0, both, 0);
+        Matrix.multiplyMV(moved, 0, back, 0, moved, 0);   // over one of its own
+        say(near(moved, 5, 7, 7, 1));
+        boolean refused = false;
+        try { Matrix.multiplyMM(both, 1, both, 0, both, 0); } catch (IllegalArgumentException e) { refused = true; }
+        say(refused);
+        long up = SystemClock.uptimeMillis(), real = SystemClock.elapsedRealtime(), used = SystemClock.currentThreadTimeMillis();
+        say(real >= up && real - up < 2000 && used >= 0 && used <= real);
+    }
+    static boolean near(float[] is, float... wanted) {
+        for (int i = 0; i < wanted.length; i++) if (Math.abs(is[i] - wanted[i]) > 1e-4f) return false;
+        return true;
+    }
+
     void frames() {
         asks = new Asks(this);
         asks.addView(new View(this));
@@ -357,7 +385,7 @@ public class Words extends Activity {
                 if (frames < 5) { Choreographer.getInstance().postFrameCallback(this); return; }
                 say(frames == 5);
                 say(asks.wanted);   // while a parent measures, its children still want it
-                Screens.check(0, count == 56);
+                Screens.check(0, count == 61);
             }
         });
     }

@@ -1,0 +1,4 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true" android:alpha="@dimen/faded" android:color="?attr/paint" />
+    <item android:color="?attr/paint" />
+</selector>

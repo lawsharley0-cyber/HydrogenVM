@@ -10,6 +10,7 @@
 // pushTouchEvent. Sensors: one accelerometer, reporting the device lying flat.
 #include "runtime/android/Android.hpp"
 #include "runtime/android/BionicInternal.hpp"
+#include "runtime/android/Jni.hpp"
 #include "runtime/Support.hpp"
 #include "core/cpu/Engine.hpp"
 #include "runtime/Rest.hpp"
@@ -189,6 +190,19 @@ int32_t l_pollAll(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents,
 }
 int32_t l_pollOnce(Ctx& x, int32_t timeoutMs, GuestPtr outFd, GuestPtr outEvents, GuestPtr outData) {
     return pollLoop(x, true, timeoutMs, outFd, outEvents, outData);
+}
+
+// For Android's own MessageQueue, whose thread waits here when its ALooper has something to watch (changes.patch).
+int32_t l_watching(Ctx& x) {
+    const uint32_t l = l_forThread(x);
+    if (!l) return 0;
+    auto& s = P(x.proc);
+    std::lock_guard<std::mutex> lk(s.mu);
+    return s.loopers[l].sources.empty() ? 0 : int32_t(l);
+}
+void l_serve(Ctx& x, int32_t timeoutMs) {
+    int32_t what = l_pollOnce(x, timeoutMs, 0, 0, 0);
+    for (int n = 0; n < 64 && (what == kPollCallback || what == kPollWake); ++n) what = l_pollOnce(x, 0, 0, 0, 0);   // all that is there now, then Java's messages again
 }
 
 // ------------------------------------------------------------- input queue ---
@@ -521,6 +535,13 @@ void setAndroidAcceleration(Process& p, float gx, float gy, float gz) {
     s.accelX = -gx * kG;
     s.accelY = -gy * kG;
     s.accelZ = -gz * kG;
+}
+
+void registerSystemLooper(Jni& j) {
+    const std::string cls = "android/os/MessageQueue";
+    j.method(cls, "looper", "()I", [](Jni&, Ctx& x, jobject, const auto&) { return JValue(uint32_t(l_watching(x))); });
+    j.method(cls, "serve", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) { l_serve(x, int32_t(a[0])); return JValue(0); });
+    j.method(cls, "wake", "(I)V", [](Jni&, Ctx& x, jobject, const auto& a) { l_wake(x, uint32_t(a[0])); return JValue(0); });
 }
 
 void registerLooper(Process& p) {

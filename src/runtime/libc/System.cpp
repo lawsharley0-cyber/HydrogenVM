@@ -915,6 +915,11 @@ uint32_t f_readdir(Ctx& x, GuestPtr h) {
     x.mem.write<uint8_t>(o + 21 + uint32_t(n), 0);
     return o;
 }
+void f_rewinddir(Ctx& x, GuestPtr h) {
+    auto& ds = x.proc.service<Dirs>();
+    std::lock_guard<std::mutex> lk(ds.mu);
+    if (const auto it = ds.open.find(h); it != ds.open.end()) ::rewinddir(it->second.d);
+}
 int32_t f_closedir(Ctx& x, GuestPtr h) {
     auto& ds = x.proc.service<Dirs>();
     uint32_t entry = 0;
@@ -1122,7 +1127,7 @@ bool deliverGuestFault(Process& p, CPU::Cpu& c, CPU::Exit why = CPU::Exit::MemFa
         // size}, sigcontext {trap_no, error_code, oldmask, r0-r10, fp, ip, sp, lr, pc, cpsr,
         // fault_address}, sigmask[128], regspace[128]}. Linux SIGBUS is 7; SIGILL is 4.
         const int linuxSig = sig == 10 ? 7 : sig;
-        const uint32_t ucl = (c.r[CPU::kSP] - 128 - 768) & ~15u;
+        const uint32_t ucl = (p.currentThread().handlerStack(c.r[CPU::kSP], a.flags & 1) - 768) & ~15u;   // 1: SA_ONSTACK, Darwin's number
         const uint32_t sil = (ucl - 128) & ~15u;
         const uint32_t spl = (sil - 16) & ~15u;
         std::memset(m.host(sil), 0, ucl + 768 - sil);
@@ -1576,6 +1581,7 @@ void registerLibcSystem(Process& p) {
     for (const char* n : {"_opendir", "_opendir$INODE64", "_opendir$INODE64$UNIX2003", "_opendir$UNIX2003"}) p.def<&f_opendir>(n);
     for (const char* n : {"_readdir", "_readdir$INODE64"}) p.def<&f_readdir>(n);
     for (const char* n : {"_closedir", "_closedir$UNIX2003"}) p.def<&f_closedir>(n);
+    for (const char* n : {"_rewinddir", "_rewinddir$UNIX2003", "_rewinddir$INODE64", "_rewinddir$INODE64$UNIX2003"}) p.def<&f_rewinddir>(n);
     p.def<&m_mmap>("_mmap");
     supportDef<&m_munmap>(p, "_munmap", SupportStatus::Approx,
         "Gives back reservation-area pages exactly; elsewhere frees a mapping when the range covers all of it (smaller pieces stay committed)");

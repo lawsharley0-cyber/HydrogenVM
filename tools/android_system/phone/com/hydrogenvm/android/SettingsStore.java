@@ -19,7 +19,7 @@ import java.util.Properties;
 
 /** The phone's settings, which Android keeps in an app of its own (SettingsProvider): names and values, kept in a file for each table. */
 final class SettingsStore extends ContentProvider {
-    private static final String[] SYSTEM = { "sound_effects_enabled", "1", "haptic_feedback_enabled", "0", "font_scale", "1.0", "window_animation_scale", "1.0",
+    private static final String[] SYSTEM = { "sound_effects_enabled", "1", "haptic_feedback_enabled", "1", "font_scale", "1.0", "window_animation_scale", "1.0",
         "transition_animation_scale", "1.0", "animator_duration_scale", "1.0", "accelerometer_rotation", "1", "screen_brightness", "102", "screen_brightness_mode", "0",
         "screen_off_timeout", "60000", "dtmf_tone", "1", "vibrate_when_ringing", "0", "volume_music", "11", "volume_ring", "5", "volume_alarm", "6", "volume_notification", "5" };
     private static final String[] SECURE = { "device_provisioned", "1", "user_setup_complete", "1", "install_non_market_apps", "1", "adb_enabled", "0", "bluetooth_on", "0",

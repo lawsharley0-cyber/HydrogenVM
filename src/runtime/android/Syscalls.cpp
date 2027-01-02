@@ -4,12 +4,14 @@
 // Runtimes that generate code (Mono's JIT in Unity games, LuaJIT, V8) call cacheflush after
 // writing it; decoded blocks over that range are dropped, with the other guest threads held
 // for the moment it takes. Engines also make a few calls by number rather than through libc
-// (gettid, futex, clock_gettime). Everything else answers -ENOSYS, which callers handle.
+// (gettid, futex, clock_gettime), and Go programs (Ebitengine's games) make nearly all of theirs
+// that way. Everything else answers -ENOSYS, which callers handle.
 #include "runtime/android/Android.hpp"
 #include "runtime/android/BionicInternal.hpp"
 #include "runtime/Support.hpp"
 #include "core/cpu/Engine.hpp"
 #include "runtime/Rest.hpp"
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -115,6 +117,39 @@ int32_t cacheflush(Process& p, CPU::Cpu& self, uint32_t start, uint32_t end) {
     return 0;
 }
 
+// rt_sigaction: the kernel's struct is handler, flags, restorer and a mask of 64 signals, bionic's handler, mask, flags, restorer.
+// Real-time signals are only remembered: nothing here sends one, and Go asks about all 64 before it starts.
+struct RealTime {
+    explicit RealTime(Process&) {}
+    std::mutex mu;
+    std::array<std::array<uint32_t, 5>, 65> acts{};
+};
+int32_t rtSigaction(Ctx& x, int32_t sig, uint32_t act, uint32_t old, uint32_t size) {
+    if (sig < 1 || sig > 64 || size != 8) return -kEINVAL;
+    if (sig > 32) {
+        auto& kept = x.proc.service<RealTime>();
+        std::lock_guard<std::mutex> lk(kept.mu);
+        const auto before = kept.acts[size_t(sig)];
+        if (act) for (uint32_t i = 0; i < 5; ++i) kept.acts[size_t(sig)][i] = x.mem.read<uint32_t>(act + 4 * i);
+        if (old) for (uint32_t i = 0; i < 5; ++i) x.mem.write<uint32_t>(old + 4 * i, before[i]);
+        return 0;
+    }
+    static const char key = 0;
+    uint32_t& scratch = x.proc.threadSlot(&key);
+    if (!scratch) scratch = x.proc.allocStatic(32);
+    if (act) {
+        const uint32_t from[] = {0, 12, 4, 8};
+        for (uint32_t i = 0; i < 4; ++i) x.mem.write<uint32_t>(scratch + 4 * i, x.mem.read<uint32_t>(act + from[i]));
+    }
+    if (int32_t(callIos(x, "android:sigaction", {uint32_t(sig), act ? scratch : 0u, old ? scratch + 16 : 0u}))) return -takeLinuxErrno(x);
+    if (old) {
+        const uint32_t to[] = {0, 12, 4, 8};
+        for (uint32_t i = 0; i < 4; ++i) x.mem.write<uint32_t>(old + to[i], x.mem.read<uint32_t>(scratch + 16 + 4 * i));
+        x.mem.write<uint32_t>(old + 16, 0);
+    }
+    return 0;
+}
+
 // The call: number and arguments as the kernel takes them. Returns r0.
 int32_t linuxSyscall(Process& p, CPU::Cpu& c, uint32_t nr, const uint32_t a[6]) {
     Ctx x{p, c, p.mem()};
@@ -177,6 +212,74 @@ int32_t linuxSyscall(Process& p, CPU::Cpu& c, uint32_t nr, const uint32_t a[6]) 
         case 359: return bionic("android:pipe2", {a[0], a[1]});
         case 366: return bionic("android:accept4", {a[0], a[1], a[2], a[3]});
         case 172: return 0;                                                // prctl
+        case 5: return bionic("android:open", {a[0], a[1], a[2]});
+        case 19: return bionic("android:lseek", {a[0], a[1], a[2]});
+        case 45: return 0;                                                 // brk: there is no such heap, as a program sees that asks where it ends
+        case 54: return bionic("android:ioctl", {a[0], a[1], a[2]});
+        case 120: return -kENOSYS;                                         // clone: threads come from pthread_create
+        case 122: return bionic("android:uname", {a[0]});
+        case 125: return bionic("_mprotect", {a[0], a[1], a[2]});
+        case 140: {                                                        // _llseek: the place goes to a[3]
+            const uint64_t at = callIos(x, "android:lseek64", {a[0], 0, a[2], a[1], a[4]});
+            if (at == ~0ull) return -takeLinuxErrno(x);
+            x.mem.write<uint64_t>(a[3], at);
+            return 0;
+        }
+        case 162: return bionic("_nanosleep", {a[0], a[1]});
+        case 174: return rtSigaction(x, int32_t(a[0]), a[1], a[2], a[3]);
+        case 175: {                                                        // rt_sigprocmask
+            if (a[3] != 8) return -kEINVAL;
+            const int32_t r = bionic("android:sigprocmask", {a[0], a[1], a[2]});
+            if (r == 0 && a[2]) x.mem.write<uint32_t>(a[2] + 4, 0);
+            return r;
+        }
+        case 186: return bionic("android:sigaltstack", {a[0], a[1]});
+        case 197: return bionic("android:fstat", {a[0], a[1]});
+        case 199: case 201: case 200: case 202: return int32_t(callIos(x, "_getuid", {}));   // getuid32, geteuid32, and the groups of the same number
+        case 220: return bionic("_madvise", {a[0], a[1], a[2]});
+        case 221: return bionic("android:fcntl", {a[0], a[1], a[2]});
+        case 242: {                                                        // sched_getaffinity: the kernel answers how many bytes it wrote
+            if (a[1] < 4) return -kEINVAL;
+            const int32_t r = bionic("android:sched_getaffinity", {a[0], 4, a[2]});
+            return r < 0 ? r : 4;
+        }
+        case 248: return bionic("android:_exit", {a[0]});                  // exit_group
+        case 265: return -int32_t(callIos(x, "android:clock_nanosleep", {a[0], a[1], a[2], a[3]}));
+        case 322: return bionic("android:openat", {a[0], a[1], a[2], a[3]});
+        case 327: return bionic("android:fstatat", {a[0], a[1], a[2], a[3]});
+        case 334: return bionic("android:faccessat", {a[0], a[1], a[2], 0});
+        case 33: return bionic("_access", {a[0], a[1]});
+        case 42: return bionic("android:pipe", {a[0]});
+        case 55: return bionic("android:fcntl", {a[0], a[1], a[2]});
+        case 118: return bionic("_fsync", {a[0]});
+        case 146: return bionic("_writev", {a[0], a[1], a[2]});
+        case 183: {                                                        // getcwd: the length, with its end
+            const uint32_t at = uint32_t(callIos(x, "_getcwd", {a[0], a[1]}));
+            return at ? int32_t(callIos(x, "_strlen", {at})) + 1 : -takeLinuxErrno(x);
+        }
+        case 195: return bionic("android:stat", {a[0], a[1]});
+        case 196: return bionic("android:lstat", {a[0], a[1]});
+        case 323: return bionic("android:mkdirat", {a[0], a[1], a[2]});
+        case 329: return bionic("android:renameat", {a[0], a[1], a[2], a[3]});
+        case 331: return bionic("android:symlinkat", {a[0], a[1], a[2]});
+        case 332: return bionic("android:readlinkat", {a[0], a[1], a[2], a[3]});
+        case 328: return bionic("android:unlinkat", {a[0], a[1], a[2]});
+        case 358: {                                                        // dup3
+            if (a[0] == a[1]) return -kEINVAL;
+            const int32_t r = bionic("android:dup2", {a[0], a[1]});
+            if (r >= 0 && (a[2] & 02000000)) callIos(x, "android:fcntl", {a[1], 2, 1});   // O_CLOEXEC
+            return r;
+        }
+        case 369: {                                                        // prlimit64: the limits can be read, not changed
+            if (a[0] && a[0] != 1000) return -3;
+            if (a[2]) return -1;
+            if (!a[3]) return 0;
+            const int32_t r = bionic("android:getrlimit", {a[1], a[3]});
+            const uint32_t now = x.mem.read<uint32_t>(a[3]), most = x.mem.read<uint32_t>(a[3] + 4);
+            for (const auto& [at, v] : {std::pair{a[3], now}, std::pair{a[3] + 8, most}}) x.mem.write<uint64_t>(at, v == ~0u ? ~0ull : v);
+            return r;
+        }
+        case 384: callIos(x, "_arc4random_buf", {a[0], a[1]}); return int32_t(a[1]);   // getrandom
         default:
             p.reportDefaulted("Linux system call " + std::to_string(nr) + " -> ENOSYS");
             return -kENOSYS;

@@ -354,6 +354,9 @@ void registerDates(Jni& j) {
 }
 
 void registerSmall(Jni& j) {
+    // Android's own way to draw views, never open to apps. Compose tries it and draws with views when it isn't there; an empty answer would have it draw nothing.
+    j.method("android/view/RenderNode", "create", "(Ljava/lang/String;Landroid/view/View;)Landroid/view/RenderNode;",
+             [](Jni&, Ctx&, jobject, const auto&) -> JValue { throw Dex::JavaException{u"Ljava/lang/NoClassDefFoundError;", 0, u"android.view.RenderNode"}; });
     const std::string locale = "java/util/Locale";
     const auto parts = [](Jni& j, jobject self) { return std::pair(str(j, field(j, self, "hvm.lang")), str(j, field(j, self, "hvm.country"))); };
     j.method(locale, "forLanguageTag", "(Ljava/lang/String;)Ljava/util/Locale;", [](Jni& j, Ctx&, jobject, const auto& a) {

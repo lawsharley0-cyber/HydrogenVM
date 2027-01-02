@@ -28,7 +28,7 @@ namespace Hydrogen::Runtime::Android {
 namespace {
 
 constexpr int kSigKill = 9, kSigStop = 19, kMaxSig = 64;
-constexpr uint32_t kSaSiginfo = 4, kSaNodefer = 0x40000000u, kSaResethand = 0x80000000u;
+constexpr uint32_t kSaSiginfo = 4, kSaOnstack = 0x08000000u, kSaNodefer = 0x40000000u, kSaResethand = 0x80000000u;
 
 int darwinSignal(int s) {
     static const int kMap[32] = {0, 1, 2, 3, 4, 5, 6, 10, 8, 9, 30, 11, 31, 13, 14, 15,
@@ -73,26 +73,46 @@ void kick(Process& p, uint32_t id, Signals::Thread& t) {
 }
 
 // Runs one signal's handler on the current thread with a Linux ARM siginfo / ucontext built
-// from its registers (the guest state when the signal came in).
+// from its registers (the guest state when the signal came in). What the handler changes there
+// holds when it returns: Go moves a busy thread to its scheduler that way.
 void runHandler(Process& p, CPU::Cpu& c, int sig, const Signals::Act& a, uint64_t blockedBefore) {
     auto& m = p.mem();
-    const uint32_t ucl = (c.r[CPU::kSP] - 256 - 768) & ~15u;
+    const GuestThread& gt = p.currentThread();
+    const uint32_t ucl = (gt.handlerStack(c.r[CPU::kSP] - 128, a.flags & kSaOnstack) - 768) & ~15u;
     const uint32_t sil = (ucl - 128) & ~15u;
     const uint32_t spl = (sil - 16) & ~15u;
     std::memset(m.host(sil), 0, ucl + 768 - sil);
     m.write<uint32_t>(sil + 0, uint32_t(sig));
     m.write<int32_t>(sil + 8, -6);                              // SI_TKILL
     m.write<uint32_t>(sil + 12, 1000);                          // si_pid
+    m.write<uint32_t>(ucl + 8, gt.signalStack);
+    m.write<uint32_t>(ucl + 12, !gt.signalStackSize ? 2u : gt.onSignalStack(c.r[CPU::kSP]) ? 1u : 0u);   // SS_DISABLE, SS_ONSTACK
+    m.write<uint32_t>(ucl + 16, gt.signalStackSize);
     const uint32_t sc = ucl + 20;
-    for (int i = 0; i < 16; ++i) m.write<uint32_t>(sc + 12 + 4 * i, c.r[i]);
-    m.write<uint32_t>(sc + 76, c.cpsr() | (c.thumb ? 0x20u : 0u));
+    uint32_t before[17];
+    std::memcpy(before, c.r, 64);
+    before[16] = c.cpsr() | (c.thumb ? 0x20u : 0u);
+    std::memcpy(m.host(sc + 12), before, sizeof before);
+    uint64_t vfp[std::extent_v<decltype(c.d)>];
+    std::memcpy(vfp, c.d, sizeof vfp);
+    const uint32_t fpscr = c.fpscr;
     m.write<uint32_t>(ucl + 104, uint32_t(blockedBefore));     // uc_sigmask
-    const uint32_t savedSp = c.r[CPU::kSP];
-    c.r[CPU::kSP] = spl;
-    struct RestoreSp { CPU::Cpu& c; uint32_t sp; ~RestoreSp() { c.r[CPU::kSP] = sp; } } restore{c, savedSp};
-    (void)restore;
-    if (a.flags & kSaSiginfo) p.engine().callGuest(c, a.handler, {uint32_t(sig), sil, ucl});
-    else p.engine().callGuest(c, a.handler, {uint32_t(sig)});
+    {
+        c.r[CPU::kSP] = spl;
+        struct RestoreSp { CPU::Cpu& c; uint32_t sp; ~RestoreSp() { c.r[CPU::kSP] = sp; } } restore{c, before[CPU::kSP]};
+        (void)restore;
+        if (a.flags & kSaSiginfo) p.engine().callGuest(c, a.handler, {uint32_t(sig), sil, ucl});
+        else p.engine().callGuest(c, a.handler, {uint32_t(sig)});
+    }
+    std::memcpy(c.d, vfp, sizeof vfp);
+    c.fpscr = fpscr;
+    uint32_t after[17];
+    std::memcpy(after, m.host(sc + 12), sizeof after);
+    if (!(a.flags & kSaSiginfo) || !std::memcmp(before, after, sizeof after)) return;
+    std::memcpy(c.r, after, 64);
+    c.setApsrFlags(after[16]);
+    c.thumb = ((after[16] >> 5) & 1) | (after[CPU::kPC] & 1);
+    c.r[CPU::kPC] &= ~1u;
 }
 
 // The safepoint hook: delivers every pending, unblocked signal of the current thread.
@@ -233,6 +253,26 @@ int32_t g_tkill(Ctx& x, int32_t tid, int32_t sig) {
 }
 int32_t g_tgkill(Ctx& x, int32_t, int32_t tid, int32_t sig) { return g_tkill(x, tid, sig); }
 
+// stack_t: sp, flags (SS_ONSTACK 1, SS_DISABLE 2), size. Each thread has its own.
+int32_t g_sigaltstack(Ctx& x, GuestPtr want, GuestPtr old) {
+    GuestThread& t = x.proc.currentThread();
+    const bool on = t.onSignalStack(x.cpu.r[CPU::kSP]);
+    uint32_t next[3]{};
+    if (want) for (uint32_t i = 0; i < 3; ++i) next[i] = x.mem.read<uint32_t>(want + 4 * i);
+    if (old) {
+        x.mem.write<uint32_t>(old, t.signalStack);
+        x.mem.write<uint32_t>(old + 4, !t.signalStackSize ? 2u : on ? 1u : 0u);
+        x.mem.write<uint32_t>(old + 8, t.signalStackSize);
+    }
+    if (!want) return 0;
+    const bool off = next[1] & 2;
+    const int e = on ? 1 : (next[1] & ~3u) ? 22 : !off && next[2] < 2048 ? 12 : 0;   // EPERM, EINVAL, ENOMEM
+    if (e) { setLinuxErrno(x, e); return -1; }
+    t.signalStack = off ? 0 : next[0];
+    t.signalStackSize = off ? 0 : next[2];
+    return 0;
+}
+
 // Mask changes: SIG_BLOCK 0, SIG_UNBLOCK 1, SIG_SETMASK 2. Returns 0 or a Linux errno.
 int changeMask(Ctx& x, int32_t how, GuestPtr set, GuestPtr old) {
     if (set && (how < 0 || how > 2)) return 22;
@@ -321,6 +361,7 @@ int sendSignalToTid(Process& p, CPU::Cpu& self, uint32_t tid, int sig) {
 void registerSignals(Process& p) {
 #define R(F, NAME, WHAT) supportDef<&F>(p, std::string("android:") + NAME, SupportStatus::Real, WHAT)
     R(g_sigaction, "sigaction", "Linux numbers and flags; faults delivered by the iOS side");
+    R(g_sigaltstack, "sigaltstack", "per thread; handlers with SA_ONSTACK run there");
     R(g_signal, "signal", "sigaction with SA_RESTART");
     R(g_signal, "bsd_signal", "sigaction with SA_RESTART");
     R(g_raise, "raise", "handler runs before the call returns");

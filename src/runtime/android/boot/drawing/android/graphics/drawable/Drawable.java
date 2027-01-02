@@ -823,7 +823,7 @@ public abstract class Drawable {
 
         final String name = parser.getName();
 
-        if (name.equals("selector")) {
+        if (name.equals("selector") || name.equals("animated-selector")) {   // HydrogenVM: the second one's transitions are not shown
             drawable = new StateListDrawable();
         } else if (name.equals("level-list")) {
             drawable = new LevelListDrawable();
@@ -858,6 +858,14 @@ public abstract class Drawable {
             }
         } else if (name.equals("ripple")) {   // HydrogenVM: Android 5
             return RippleDrawable.from(r, parser, attrs);
+        } else if (name.equals("vector")) {
+            drawable = new VectorDrawable();
+        } else if (name.equals("animated-vector")) {   // the picture it starts from, which stands still
+            final android.content.res.TypedArray a = r.obtainAttributes(attrs, new int[] {android.R.attr.drawable});
+            drawable = a.getDrawable(0);
+            a.recycle();
+            if (drawable == null) throw new XmlPullParserException(parser.getPositionDescription() + ": <animated-vector> needs a drawable");
+            return drawable;
         } else if (name.equals("nine-patch")) {
             drawable = new NinePatchDrawable();
             if (r != null) {

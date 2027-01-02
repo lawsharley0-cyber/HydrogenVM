@@ -1313,6 +1313,10 @@ void Process::setupEnvironment() {
     argv_ = allocStatic(uint32_t(args.size() + 1) * 4);
     for (size_t i = 0; i < args.size(); ++i) mem_->write<uint32_t>(argv_ + uint32_t(i) * 4, internCString(args[i]));
     mem_->write<uint32_t>(argv_ + uint32_t(args.size()) * 4, 0);
+    if (isAndroid()) {   // as on every phone: Flutter finds the fonts with the first one
+        env_.emplace_back("ANDROID_ROOT", "/system");
+        env_.emplace_back("ANDROID_DATA", "/data");
+    }
     envp_ = allocStatic(uint32_t(env_.size() + 1 + 32) * 4);   // room for setenv additions
     for (size_t i = 0; i < env_.size(); ++i) {
         const uint32_t s = internCString(env_[i].first + "=" + env_[i].second);
@@ -1558,6 +1562,8 @@ std::string Process::mapPath(const std::string& guestPath) const {
     // Phone mode: the iPhone has no /proc or /sys; never let the Linux host's answer.
     if (cfg_.phoneMode && (matchesPathPrefix(norm, "/proc") || matchesPathPrefix(norm, "/sys")))
         return homePath_ + "/.hvm-phone-absent" + norm;
+    if (systemPath && norm.starts_with("/system/"))
+        if (std::string own = systemPath(norm); !own.empty()) return own;
     // "Boot into Android": Android's own files, such as the fonts of its apps.
     if (!cfg_.androidSystem.empty() && matchesPathPrefix(norm, "/system")) return cfg_.androidSystem + norm.substr(7);
     // The other installed apps are numbered: their own folders on the host could be anywhere.

@@ -710,5 +710,29 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
             return mCanConstantState;
         }
     }
+    // HydrogenVM: from later versions of Android.
+    public int getLayerInsetLeft(int index) { return mLayerState.mChildren[index].mInsetL; }
+    public void setLayerInsetLeft(int index, int inset) {
+        mLayerState.mChildren[index].mInsetL = inset;
+        onBoundsChange(getBounds());
+        invalidateSelf();
+    }
+    public int getLayerInsetTop(int index) { return mLayerState.mChildren[index].mInsetT; }
+    public void setLayerInsetTop(int index, int inset) {
+        mLayerState.mChildren[index].mInsetT = inset;
+        onBoundsChange(getBounds());
+        invalidateSelf();
+    }
+    public int getLayerInsetRight(int index) { return mLayerState.mChildren[index].mInsetR; }
+    public void setLayerInsetRight(int index, int inset) {
+        mLayerState.mChildren[index].mInsetR = inset;
+        onBoundsChange(getBounds());
+        invalidateSelf();
+    }
+    public int getLayerInsetBottom(int index) { return mLayerState.mChildren[index].mInsetB; }
+    public void setLayerInsetBottom(int index, int inset) {
+        mLayerState.mChildren[index].mInsetB = inset;
+        onBoundsChange(getBounds());
+        invalidateSelf();
+    }
 }
-

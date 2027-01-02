@@ -6,6 +6,7 @@
 #include "runtime/android/dex/Heap.hpp"
 #include "runtime/android/dex/JniBridge.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -83,7 +84,7 @@ void fill(Jni& j, jobject to, const ResValue& v) {
 struct ColorStates { std::vector<std::pair<std::vector<int32_t>, uint32_t>> all; };
 
 } // namespace
-jobject colorList(Jni& j, Ctx& x, const ResValue& v) {
+jobject colorList(Jni& j, Ctx& x, const ResValue& v, const ThemeValues* theme) {
     ResValue color = v;
     auto states = std::make_shared<ColorStates>();
     if (v.type == ResValue::String && v.text && v.text->ends_with(".xml")) {   // for no special state: the last one
@@ -92,7 +93,11 @@ jobject colorList(Jni& j, Ctx& x, const ResValue& v) {
             for (const auto& event : *events) {
                 const auto* item = event.kind == XmlEvent::StartTag ? event.attribute(0x010101a5) : nullptr;
                 if (!item) continue;
-                color = res(x).resolve(nullptr, item->value);
+                color = res(x).resolve(theme, item->value);
+                if (const auto* faded = event.attribute(0x0101031f); faded && color.isInt()) {   // android:alpha, from Android 6 on
+                    const auto by = res(x).resolve(theme, faded->value);
+                    if (by.type == ResValue::Float) color.data = (color.data & 0xffffff) | uint32_t(std::lround(float(color.data >> 24) * std::clamp(std::bit_cast<float>(by.data), 0.0f, 1.0f))) << 24;
+                }
                 std::vector<int32_t> wanted;
                 for (const auto& one : event.attributes)
                     if (one.value.type == ResValue::IntBoolean) wanted.push_back(one.value.data ? int32_t(one.id) : -int32_t(one.id));
@@ -690,11 +695,13 @@ jobject drawableFrom(Jni& j, Ctx& x, const ResValue& v) {
         auto events = res(x).xml(*v.text);
         if (!events) return 0;
         const auto tag = std::find_if(events->begin(), events->end(), [](const auto& e) { return e.kind == XmlEvent::StartTag; });
-        static const std::set<std::string> kinds{"selector", "level-list", "layer-list", "transition", "color", "shape", "scale", "clip", "rotate", "animated-rotate", "animation-list", "inset", "bitmap", "nine-patch"};
-        if (tag != events->end() && !kinds.contains(tag->name)) {   // <vector>, <ripple>: of later Androids
+        static const std::set<std::string> kinds{"selector", "level-list", "layer-list", "transition", "color", "shape", "scale", "clip", "rotate", "animated-rotate", "animation-list", "inset", "bitmap", "nine-patch",
+                                                  "ripple", "vector", "animated-vector", "animated-selector"};
+        if (tag != events->end() && !kinds.contains(tag->name)) {   // <adaptive-icon>: of later Androids
             x.proc.reportMissing("a <" + tag->name + "> drawable");
             return Dex::instantiateFromJni(j, x, package + "ColorDrawable", "(I)V", {0}, made) ? made : 0;
         }
+        if (tag != events->end() && tag->name.starts_with("animated-") && tag->name != "animated-rotate") x.proc.reportMissing("the movement of a <" + tag->name + "> drawable");
         made = jobject(j.invoke(x, j.methodId(kDrawable, "createFromXml", res_ + "Lorg/xmlpull/v1/XmlPullParser;)Landroid/graphics/drawable/Drawable;", true), 0, {resources, newXmlParser(j, std::move(events))}));
     } else {
         const jobject value = j.newObject(kValue);
@@ -704,7 +711,11 @@ jobject drawableFrom(Jni& j, Ctx& x, const ResValue& v) {
         made = jobject(j.invoke(x, j.methodId(kDrawable, "createFromResourceStream", res_ + "Landroid/util/TypedValue;Ljava/io/InputStream;Ljava/lang/String;)Landroid/graphics/drawable/Drawable;", true), 0,
                                 {resources, value, in, j.newString(*v.text)}));
     }
-    if (!made || Dex::pendingException(x.proc)) return 0;
+    if (const auto thrown = Dex::pendingException(x.proc)) {
+        x.proc.log(LogLevel::Warning, "Android: the picture " + *v.text + " could not be read: " + Dex::describeException(j, x.proc, thrown));
+        return 0;
+    }
+    if (!made) return 0;
     const auto state = jobject(j.invoke(x, j.methodId(kDrawable, "getConstantState", "()Landroid/graphics/drawable/Drawable$ConstantState;", false), made, {}));
     if (!state || Dex::pendingException(x.proc)) return made;
     Tree::keep(j, state);
@@ -745,7 +756,7 @@ void registerJavaResources(Jni& j) {
     const auto color = [](Jni& j, Ctx& x, Args a) {
         const auto v = valueOf(x, uint32_t(a[0]));
         if (v.isInt()) return JValue(v.data);
-        const jobject list = colorList(j, x, v);
+        const jobject list = colorList(j, x, v, a.size() > 1 && a[1] ? themeValues(j, jobject(a[1])).get() : nullptr);
         if (!list) notFound(uint32_t(a[0]));
         std::lock_guard<std::recursive_mutex> lk(j.mu);
         return JValue(j.get(list)->fields["hvm.color"]);
@@ -753,7 +764,7 @@ void registerJavaResources(Jni& j) {
     add("getColor", "(I)I", color);
     add("getColor", "(ILandroid/content/res/Resources$Theme;)I", color);
     j.method(kContext, "getColor", "(I)I", [color](Jni& j, Ctx& x, jobject, const auto& a) { return color(j, x, a); });
-    const auto list = [](Jni& j, Ctx& x, Args a) { return colorList(j, x, valueOf(x, uint32_t(a[0]))); };
+    const auto list = [](Jni& j, Ctx& x, Args a) { return colorList(j, x, valueOf(x, uint32_t(a[0])), a.size() > 1 && a[1] ? themeValues(j, jobject(a[1])).get() : nullptr); };
     add("getColorStateList", "(I)Landroid/content/res/ColorStateList;", list);
     add("getColorStateList", "(ILandroid/content/res/Resources$Theme;)Landroid/content/res/ColorStateList;", list);
     const std::string listClass = "android/content/res/ColorStateList";

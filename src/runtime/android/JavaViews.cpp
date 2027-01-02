@@ -153,7 +153,7 @@ void readView(Jni& j, Ctx& x, jobject self, jobject context, jobject set) {
     }
     if (const auto v = at(0x01010109); v.type) put(j, self, "hvm.foreground", drawableFrom(j, x, v), true);
     for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x01010098, "hvm.textColors"}, {0x0101009a, "hvm.hintColors"}})
-        if (const auto v = at(id); v.type) put(j, self, name, colorList(j, x, v), true);
+        if (const auto v = at(id); v.type) put(j, self, name, colorList(j, x, v, theme.get()), true);
     for (const auto& [id, name] : std::initializer_list<std::pair<uint32_t, const char*>>{{0x01010097, "hvm.textStyle"}, {0x01010096, "hvm.typeface"}, {0x0101011d, "hvm.scaleType"}, {0x0101015d, "hvm.single"},
                                                                                          {0x01010153, "hvm.maxLines"}, {0x01010154, "hvm.maxLines"}, {0x0101011e, "hvm.adjust"}, {0x0101038c, "hvm.capitals"}})
         if (const auto v = at(id); v.isInt()) put(j, self, name, v.data);

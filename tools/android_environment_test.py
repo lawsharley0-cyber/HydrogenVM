@@ -172,7 +172,8 @@ def game(phone, source, library, activity, seconds, ready=None, framework=True):
 
 def games(phone):
     screens = ROOT / "tests/android/java/DexScreens.c", "libgdx.so"
-    for what, checks, *how in (("its own views and resources", 45, *screens, ".Screens", 6), ("pictures, a Canvas on its surface", 69, *screens, ".Draw", 7),
+    for what, checks, *how in (("its own views and resources", 50, *screens, ".Screens", 6), ("pictures, a Canvas on its surface", 76, *screens, ".Draw", 7),
+                               ("calls of newer Androids", 43, *screens, ".Later", 6),
                                ("layouts, OpenGL on its surface, fingers", 30, *screens, ".Play", 12, "created ES 3 context"),
                                ("all in C++", 10, lab.NA_SRC, lab.NA_LIB, "android.app.NativeActivity", 10, "created ES 2 context")):
         log = game(phone, *how)

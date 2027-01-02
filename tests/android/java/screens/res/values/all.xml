@@ -12,6 +12,7 @@
     <color name="pressed">#ff123456</color>
     <dimen name="ten">10dp</dimen>
     <dimen name="small">0.2dp</dimen>
+    <item name="faded" type="dimen" format="float">0.5</item>
     <dimen name="three">3px</dimen>
     <item name="half" type="fraction">50%</item>
     <string-array name="days"><item>Mo</item><item>@string/name</item><item>We</item></string-array>

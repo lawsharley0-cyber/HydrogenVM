@@ -45,6 +45,7 @@ void registerTimers(Process& p);
 void registerAAudio(Process& p);
 // Generated files for guest paths under /proc (ProcFs.cpp).
 void installProcFs(Process& p);
+void installSystemFonts(Process& p);
 // Placeholders from tools/android_gaps.py (Placeholders.cpp); registered after everything real.
 void registerNativePlaceholders(Process& p);
 // The AInputQueue a NativeActivity gets, and a touch/key/joystick/accel delivered through it (Looper.cpp).

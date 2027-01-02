@@ -41,6 +41,90 @@ static void test_signal_numbers(void) {
     check("raise(10) runs the SIGUSR1 handler", usr1_hits == 1, "handler hits", usr1_hits);
 }
 
+/* A handler on a stack of its own, and what it changes in the thread it interrupted. */
+struct own_stack { void* at; int flags; size_t size; };
+extern int sigaltstack(const struct own_stack* to, struct own_stack* old);
+static char other_stack[16384] __attribute__((aligned(16)));
+static char* volatile handler_sp;
+static volatile int handler_flags;
+static void on_other_stack(int sig, void* info, void* context) {
+    struct own_stack now = {0};
+    (void)sig; (void)info;
+    handler_sp = (char*)__builtin_frame_address(0);
+    sigaltstack(0, &now);
+    handler_flags = now.flags;
+    if (now.flags == 1) ((unsigned*)context)[5 + 3 + 4] = 42;   /* r4, for the first raise: it may be in use in C */
+    __asm__ volatile("vmov.f64 d5, #1.0" ::: "d5");
+}
+static void test_signal_stack(void) {
+    struct own_stack mine = {other_stack, 0, sizeof other_stack}, old = {0}, small = {other_stack, 0, 100}, none = {0, 2, 0};
+    sigaltstack(0, &old);
+    check("a thread starts without a stack for signals", old.flags == 2, "flags", old.flags);
+    check("a stack for signals can't be tiny", sigaltstack(&small, 0) == -1, "accepted", 0);
+    const int set = sigaltstack(&mine, 0);
+    sigaltstack(0, &old);
+    check("sigaltstack is remembered", set == 0 && old.at == other_stack && old.size == sizeof other_stack && old.flags == 0, "flags", old.flags);
+    struct sigaction_t sa = {0}, before = {0};
+    sa.handler = (void (*)(int))on_other_stack;
+    sa.flags = 4 | 0x08000000;   /* SA_SIGINFO | SA_ONSTACK */
+    sigaction(SIGUSR1, &sa, &before);
+    int changed;
+    double kept;
+    __asm__ volatile("mov r4, #1\n vmov.f64 d5, #2.0\n mov r0, %2\n bl raise\n mov %0, r4\n vmov.f64 %P1, d5" : "=r"(changed), "=w"(kept) : "I"(SIGUSR1)
+                     : "r0", "r1", "r2", "r3", "r4", "r12", "lr", "cc", "memory", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7");
+    check("a handler runs on the stack it asked for", handler_sp > other_stack && handler_sp < other_stack + sizeof other_stack && handler_flags == 1, "flags", handler_flags);
+    check("what a handler changes in the thread's registers holds", changed == 42, "r4", changed);
+    check("a handler leaves the rest as it was", kept == 2.0, "d5", (long)kept);
+    sa.flags = 4;
+    sigaction(SIGUSR1, &sa, 0);
+    raise(SIGUSR1);
+    check("a handler that didn't ask stays on the thread's stack", handler_sp < other_stack || handler_sp >= other_stack + sizeof other_stack, "flags", handler_flags);
+    check("the stack for signals can be taken away", sigaltstack(&none, &old) == 0 && old.at == other_stack && sigaltstack(0, &old) == 0 && old.flags == 2, "flags", old.flags);
+    sigaction(SIGUSR1, &before, 0);
+}
+
+/* The kernel's own calls, as a program without a C library makes them (Go). */
+extern long syscall(long number, ...);
+extern char* getenv(const char* name);
+extern char* strstr(const char* text, const char* part);
+static void test_system_fonts(void);
+static void test_kernel_calls(void) {
+    unsigned act[5] = {(unsigned)(size_t)on_usr1, 0x10000000, 0, 0xFFFFFFFF, 0xFFFFFFFF}, old[5], all = 0;
+    for (int sig = 1; sig <= 64; ++sig) all += syscall(174, sig, 0, old, 8) == 0;
+    check("rt_sigaction knows all 64 signals", all == 64, "known", all);
+    syscall(174, SIGUSR1, 0, old, 8);
+    const int set = (int)syscall(174, SIGUSR1, act, 0, 8);
+    usr1_hits = 0;
+    raise(SIGUSR1);
+    unsigned now[5] = {0};
+    syscall(174, SIGUSR1, old, now, 8);
+    check("rt_sigaction sets a handler, in the kernel's order", set == 0 && usr1_hits == 1 && now[0] == act[0] && now[1] == act[1] && now[3] == ~0u, "hits", usr1_hits);
+    unsigned wanted[2] = {1u << (SIGUSR1 - 1), 0}, was[2] = {9, 9}, is[2] = {9, 9};
+    syscall(175, 0, wanted, was, 8);
+    syscall(175, 2, was, is, 8);
+    check("rt_sigprocmask has sets of two words", is[0] == (was[0] | wanted[0]) && !was[1] && !is[1], "set", is[0]);
+    unsigned cores[4] = {0};
+    const int size = (int)syscall(242, 0, sizeof cores, cores);
+    check("sched_getaffinity tells how much it wrote", size == 4 && (cores[0] & 1), "size", size);
+    char random[16] = {0};
+    int any = 0;
+    const int given = (int)syscall(384, random, sizeof random, 0);
+    for (int i = 0; i < 16; ++i) any |= random[i];
+    check("getrandom fills what it is given", given == 16 && any, "given", given);
+    const int file = (int)syscall(322, -100, "/tmp/hvm-kernel-calls", 0102 | 01000, 0600);
+    long long at = -1;
+    const int wrote = (int)syscall(4, file, "kernel", 6), moved = (int)syscall(140, file, 0, 2, &at, 0);
+    check("files by the kernel's calls", file >= 0 && wrote == 6 && moved == 0 && at == 2 && syscall(6, file) == 0, "moved", moved);
+    struct { int s, ns; } rest = {0, 1000000};
+    check("a rest by the kernel's calls", syscall(162, &rest, 0) == 0 && syscall(265, 1, 0, &rest, 0) == 0, "failed", 0);
+    unsigned long long limit[2] = {0};
+    char where[64] = {0};
+    const int limits = (int)syscall(369, 0, 7, 0, limit), length = (int)syscall(183, where, sizeof where);
+    check("limits and the folder by the kernel's calls", limits == 0 && limit[0] == 1024 && limit[1] == 4096 && length == len(where) + 1 && where[0] == '/', "length", length);
+    check("the kernel's calls give their error", syscall(33, "/there/is/no/such/file", 0) == -1 && errno == 2, "errno", errno);
+    check("a call that isn't there says so", syscall(999) == -1, "answered", 0);
+}
+
 static void test_signal_mask(void) {
     sigset_t block = 1ul << (SIGUSR1 - 1), pending = 0, old = 0;
     usr1_hits = 0;
@@ -531,6 +615,9 @@ int hvm_test_main(JNIEnv* env, void* vm) {
     (void)vm;
     say("HydrogenVM Android Test Lab\n");
     test_signal_numbers();
+    test_signal_stack();
+    test_kernel_calls();
+    test_system_fonts();
     test_signal_mask();
     test_pthread_kill();
     test_recursive_mutex();
@@ -796,6 +883,10 @@ static void test_packed_library(void) {
 
 extern int mkdir(const char* path, unsigned mode);
 extern void* opendir(const char* path);
+extern void rewinddir(void* dir);
+extern int renameat(int dir, const char* name, int to_dir, const char* to);
+extern int symlinkat(const char* target, int dir, const char* name);
+extern long readlinkat(int dir, const char* name, char* to, size_t size);
 extern int dirfd(void* folder);
 extern int fstatat(int dir, const char* name, void* to, int flags);
 extern int unlinkat(int dir, const char* name, int flags);
@@ -872,6 +963,31 @@ static void test_timers(void) {
     check("timer_create refuses what it can't do", timer_create(1, &odd, &other) == -1 && errno == 22 && timer_create(99, &call, &other) == -1, "errno", errno);
 }
 
+/* Flutter reads the list to find any letters at all; older games open a font by its path. */
+static void test_system_fonts(void) {
+    const char* root = getenv("ANDROID_ROOT");
+    check("ANDROID_ROOT says where Android is", root && !strcmp(root, "/system"), "set", root != 0);
+    char text[800] = {0};
+    unsigned char head[4] = {0};
+    int lists = 0, fonts = 0;
+    for (int i = 0; i < 3; ++i) {
+        const char* const names[] = {"/system/etc/system_fonts.xml", "/system/etc/fallback_fonts.xml", "/system/etc/fonts.xml"};
+        const int fd = openat(-100, names[i], 0, 0);
+        memset(text, 0, sizeof text);
+        lists += fd >= 0 && read(fd, text, sizeof text - 1) > 0 && strstr(text, "<familyset") && strstr(text, "Roboto-Regular.ttf");
+        if (fd >= 0) close(fd);
+    }
+    for (int i = 0; i < 4; ++i) {
+        const char* const names[] = {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/Roboto-Bold.ttf", "/system/fonts/Roboto-Italic.ttf", "/system/fonts/DroidSans.ttf"};
+        const int fd = openat(-100, names[i], 0, 0);
+        fonts += fd >= 0 && read(fd, head, 4) == 4 && head[1] == 1 && lseek64(fd, 0, 2) > 50000;
+        if (fd >= 0) close(fd);
+    }
+    check("Android's lists of fonts", lists == 3, "lists", lists);
+    check("and the fonts themselves", fonts == 4, "fonts", fonts);
+    check("a font that isn't there isn't there", access("/system/fonts/None.ttf", 0) == -1 && errno == 2, "errno", errno);
+}
+
 static void test_folder_calls(void) {
     struct { int s, ns; } at, rest = {0, 20000000};
     unsigned st[26];
@@ -887,6 +1003,18 @@ static void test_folder_calls(void) {
           fstatat(folder, "none", st, 0) == -1 && errno == 2, "mode", (int)st[4]);
     check("__readlink_chk reads it", __readlink_chk("/tmp/hvm-dirfd/link", text, 15, 16) == 4 && !strcmp(text, "leaf"), "errno", errno);
     check("ftruncate64 makes a file longer", ftruncate64(file, 300) == 0 && lseek64(file, 0, 2) == 300, "errno", errno);
+    const int again = symlinkat("leaf", folder, "other") | renameat(folder, "other", folder, "third");
+    memset(text, 0, sizeof text);
+    const long length = readlinkat(folder, "third", text, sizeof text);
+    check("symlinkat, renameat and readlinkat", again == 0 && length == 4 && !strcmp(text, "leaf") && readlinkat(folder, "other", text, sizeof text) == -1 && errno == 2 && renameat(folder, "none", -100, "/tmp/x") == -1, "errno", errno);
+    unlinkat(folder, "third", 0);
+    int once = 0, more = 0;
+    void* twice = opendir("/tmp/hvm-dirfd");
+    while (readdir(twice)) ++once;
+    rewinddir(twice);
+    while (readdir(twice)) ++more;
+    closedir(twice);
+    check("rewinddir starts a folder again", once == 4 && more == 4, "more", more);
     char home[256], here[256];
     getcwd(home, sizeof home);
     const int moved = fchdir(folder), there = access("leaf", 0);

@@ -724,4 +724,9 @@ public class ScaleGestureDetector {
     public long getEventTime() {
         return mCurrEvent.getEventTime();
     }
+    // HydrogenVM: from Android 4.4 on. Two fingers only here.
+    public boolean isQuickScaleEnabled() { return false; }
+    public void setQuickScaleEnabled(boolean scales) {}
+    public boolean isStylusScaleEnabled() { return false; }
+    public void setStylusScaleEnabled(boolean scales) {}
 }

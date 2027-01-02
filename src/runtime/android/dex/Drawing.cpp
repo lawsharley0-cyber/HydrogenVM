@@ -2182,4 +2182,8 @@ uint32_t Drawing::newBitmap(Machine& machine, std::shared_ptr<Picture> picture, 
     return uint32_t(std::get<Value>(made).bits);
 }
 
+std::vector<uint8_t> robotoFile(int which) {
+    return which == 1 ? unpacked(kRobotoBold, kRobotoBoldSize) : which == 2 ? unpacked(kRobotoItalic, kRobotoItalicSize) : unpacked(kRobotoRegular, kRobotoRegularSize);
+}
+
 } // namespace Hydrogen::Runtime::Android::Dex

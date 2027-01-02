@@ -102,6 +102,28 @@ public class Screens extends Activity {
         say(getTheme().resolveAttribute(R.attr.speed, v, true) && v.data == 1);                  // the wrapper's stays its own
     }
 
+    /** What came after Android 4.0. */
+    void newer() throws Exception {
+        Resources r = getResources();
+        android.content.res.ColorStateList list = (android.content.res.ColorStateList) Resources.class.getMethod("getColorStateList", int.class, Resources.Theme.class)
+                .invoke(r, R.color.themed, getTheme());   // the theme's colour (?attr/paint), and half of it
+        say(list.getDefaultColor() == 0x8040a0ff && list.getColorForState(new int[] {android.R.attr.state_pressed}, 0) == 0x4040a0ff);
+        say(Resources.class.getMethod("getColor", int.class, Resources.Theme.class).invoke(r, R.color.themed, getTheme()).equals(0x8040a0ff));
+        boolean without = false;
+        try {
+            android.view.RenderNode.create("Compose", null);
+        } catch (NoClassDefFoundError e) { without = true; }
+        say(without);
+        View one = new View(this);
+        one.getMatrix().preTranslate(5, 0);   // the app's own copy
+        say(one.getMatrix().isIdentity());
+        one.setTranslationX(3);
+        one.getMatrix().reset();
+        float[] place = {0, 0};
+        one.getMatrix().mapPoints(place);
+        say(place[0] == 3 && place[1] == 0);
+    }
+
     void views() {
         setContentView(R.layout.main);
         LinearLayout root = (LinearLayout) findViewById(R.id.root);
@@ -191,12 +213,13 @@ public class Screens extends Activity {
         try {
             values();
             themes();
+            newer();
             views();
             twoAtOnce();
             configurations();
         } catch (Throwable e) {
             android.util.Log.e("Screens", "after check " + count, e);
         }
-        check(0, count == 45);
+        check(0, count == 50);
     }
 }

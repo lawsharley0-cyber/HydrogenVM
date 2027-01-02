@@ -11,6 +11,12 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-15", date: "All 44 test games start", items: [
+            Item(icon: "sparkles", title: "Every test game gets going", text: "We test with 44 free Android games on a computer. On Android\u{2019}s own system all of them now start. Two of them then ask for data of their own, and big ones take a while to load."),
+            Item(icon: "textformat", title: "Flutter and Go games", text: "Many newer games are made with Flutter, Go or Compose. They find their fonts, draw their screens and hear your taps now."),
+            Item(icon: "iphone.radiowaves.left.and.right", title: "Vibration, copy and paste", text: "Games on Android\u{2019}s own system can vibrate, and you can copy a seed or a code from one and paste it again."),
+            Item(icon: "externaldrive.fill.badge.checkmark", title: "Files read right", text: "Some games that read their saves through code of their own stopped with an error. They load now, whichever way you run them.")
+        ]),
         WhatsNew(id: "2027-01-14", date: "Newer Android games", items: [
             Item(icon: "shippingbox", title: "Games from newer tools", text: "Games built for Android 6 to 8 store their code in a smaller form. HydrogenVM reads it now, so more of them get to start."),
             Item(icon: "ladybug", title: "An old crash is gone", text: "Games that run their rules in LuaJIT could jump to the wrong place and close. That mistake was HydrogenVM\u{2019}s, and it is fixed."),

@@ -656,6 +656,13 @@ uint32_t n_ifNameToIndex(Ctx& x, GuestPtr name) {
     return n == "lo0" ? 1 : n == "en0" ? 2 : 0;
 }
 
+uint32_t n_ifIndexToName(Ctx& x, uint32_t index, GuestPtr out) {
+    const char* const name = index == 1 ? "lo0" : index == 2 ? "en0" : nullptr;
+    if (!name) { setErrno(x, 6); return 0; }   // ENXIO
+    x.mem.copyIn(out, name, 4);
+    return out;
+}
+
 // ---- inet_*
 uint32_t n_inetAddr(Ctx& x, GuestPtr s) {
     in_addr a{};
@@ -1098,6 +1105,7 @@ void registerLibcNet(Process& p) {
     supportDef<&n_gethostbyname>(p, "_gethostbyname", SupportStatus::Real, "IPv4 resolver; names other than numeric/localhost resolve only when the game is allowed online");
     p.def<&n_nullHost3>("_gethostbyaddr");
     p.def<&n_ifNameToIndex>("_if_nametoindex");
+    p.def<&n_ifIndexToName>("_if_indextoname");
     p.def<&n_linkNtoa>("_link_ntoa");
     p.def<&n_inetAddr>("_inet_addr");
     p.def<&n_inetAton>("_inet_aton");
