@@ -27,29 +27,29 @@ final class LibraryUITests: XCTestCase {
         let home = holo ? app.buttons["Apps"].firstMatch : app.buttons["dock-settings"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 15))
         shot(layout + " Home")
-        if holo { home.tap() }
+        if holo { home.touch() }
         // iOS keeps the phone's own apps on the last Home page, Android in the drawer, by name.
         turn(to: "calculator")
         shot(layout + " applications")
         let apps = holo ? ["browser", "calculator", "calendar", "camera", "clock", "contacts", "photos", "messages", "music", "notes", "phone", "weather"]
                         : ["calculator", "notes", "clock", "weather", "music", "photos", "camera", "messages", "contacts", "calendar", "browser", "phone"]
         for item in apps {
-            turn(to: item).tap()
+            turn(to: item).touch()
             let close = app.buttons["desk-back"].firstMatch
             XCTAssertTrue(close.waitForExistence(timeout: 5))
             if item == "calculator" {
-                for key in ["C","3","+","4","="] { app.buttons[key].firstMatch.tap() }
+                for key in ["C","3","+","4","="] { app.buttons[key].firstMatch.touch() }
                 XCTAssertEqual(app.staticTexts["calculation"].label, "7")
             }
             shot(layout + " " + item)
-            close.tap()
+            close.touch()
             XCTAssertTrue(app.buttons["desk-" + item].firstMatch.waitForExistence(timeout: 5))
         }
-        turn(to: "settings").tap()
+        turn(to: "settings").touch()
         let looks = app.buttons["device-preferences"].firstMatch
         XCTAssertTrue(looks.waitForExistence(timeout: 8))
         shot(layout + " settings")
-        looks.tap()
+        looks.touch()
         XCTAssertTrue(app.switches["device-lock-on-start"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.switches["device-sounds"].exists, holo, "Only Android has sounds that are free to use.")
         shot(layout + " Home screen settings")
@@ -105,7 +105,7 @@ final class LibraryUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.navigationBars["What's New"].waitForExistence(timeout: 15))
         shot("What's new")
-        app.buttons["Done"].tap()
+        app.buttons["Done"].touch()
         XCTAssertTrue(app.navigationBars["What's New"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 5))
     }
@@ -119,20 +119,20 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(mods.label.contains("1 added, all off"), mods.label)
         bring(mods)
         shot("Mod creator")
-        mods.tap()
+        mods.touch()
         let night = app.switches["mod-switch-Night sky"].firstMatch
         XCTAssertTrue(night.waitForExistence(timeout: 5))
         shot("Mods")
         // The row's middle is its name; the switch itself is at the right end.
-        night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).touch()
         XCTAssertTrue(app.buttons["Start the modded save over…"].waitForExistence(timeout: 10), "The modded game has its own save.")
         XCTAssertTrue(night.comesTo("1"))
         shot("A mod that is on")
         // Its save has backups and files of its own.
-        app.buttons["mods-files"].tap()
+        app.buttons["mods-files"].touch()
         XCTAssertTrue(app.navigationBars["Modded Files & Saves"].waitForExistence(timeout: 5))
         XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 5), "It started as a copy of the normal save.")
-        app.buttons["files-back-up"].tap()
+        app.buttons["files-back-up"].touch()
         XCTAssertTrue(app.buttons["Restore"].firstMatch.waitForExistence(timeout: 10))
         shot("Modded files and saves")
         back()
@@ -140,7 +140,7 @@ final class LibraryUITests: XCTestCase {
         back()
         XCTAssertTrue(app.buttons["game-mods"].label.contains("1 of 1 on"), app.buttons["game-mods"].label)
         openRow("game-mods")
-        night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        night.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).touch()
         XCTAssertTrue(night.comesTo("0"))
     }
 
@@ -151,13 +151,13 @@ final class LibraryUITests: XCTestCase {
         // The page looks for the time in the save's files, which takes a moment.
         let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Saved'"), object: app.buttons["game-files"])
         XCTAssertEqual(XCTWaiter().wait(for: [saved], timeout: 5), .completed, app.buttons["game-files"].label)
-        app.buttons["game-players"].tap()
+        app.buttons["game-players"].touch()
         XCTAssertTrue(app.buttons["players-new"].waitForExistence(timeout: 5))
-        app.buttons["players-new"].tap()
+        app.buttons["players-new"].touch()
         let name = app.alerts.textFields.firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.typeText("Lea")
-        app.alerts.buttons["Start"].tap()
+        app.alerts.buttons["Start"].touch()
         XCTAssertTrue(button("Lea").waitForExistence(timeout: 10))
         XCTAssertTrue(button("Lea").wait(for: \.isSelected, toEqual: true, timeout: 5), "The new save plays next.")
         XCTAssertFalse(button("First save").isSelected)
@@ -170,15 +170,15 @@ final class LibraryUITests: XCTestCase {
         XCTAssertFalse(button("slot1.json").exists, "It starts empty.")
         back()
 
-        app.buttons["game-players"].tap()
+        app.buttons["game-players"].touch()
         XCTAssertTrue(button("First save").waitForExistence(timeout: 5))
-        button("First save").tap()
+        button("First save").touch()
         XCTAssertTrue(button("First save").wait(for: \.isSelected, toEqual: true, timeout: 5))
-        app.buttons["More for Lea"].tap()
-        app.buttons["Delete…"].tap()
+        app.buttons["More for Lea"].touch()
+        app.buttons["Delete…"].touch()
         XCTAssertTrue(app.alerts.buttons["Delete Save"].waitForExistence(timeout: 5), "Deleting asks first.")
         shot("Delete a save")
-        app.alerts.buttons["Delete Save"].tap()
+        app.alerts.buttons["Delete Save"].touch()
         XCTAssertTrue(button("Lea").waitForNonExistence(timeout: 10))
         back()
         openFiles()
@@ -187,7 +187,7 @@ final class LibraryUITests: XCTestCase {
 
     func testTimeMachineAndTrophies() {
         openGame("Sky Racer")
-        app.buttons["game-trophies"].tap()
+        app.buttons["game-trophies"].touch()
         XCTAssertTrue(app.switches["trophies-keep"].waitForExistence(timeout: 5))
         XCTAssertTrue(anything("Ten laps").waitForExistence(timeout: 5))
         XCTAssertTrue(anything("Best lap").exists)
@@ -198,13 +198,13 @@ final class LibraryUITests: XCTestCase {
         shot("What the game sees")
         XCTAssertTrue(anything("iPad version").exists)
         XCTAssertTrue(app.descendants(matching: .any)["game-language"].waitForExistence(timeout: 5))
-        date.tap()
+        date.touch()
         XCTAssertTrue(button("Christmas").waitForExistence(timeout: 5))
-        button("Christmas").tap()
-        if !app.buttons["date-today"].waitForExistence(timeout: 5) { button("Halloween").tap() }   // today is Christmas
+        button("Christmas").touch()
+        if !app.buttons["date-today"].waitForExistence(timeout: 5) { button("Halloween").touch() }   // today is Christmas
         XCTAssertTrue(app.buttons["date-today"].waitForExistence(timeout: 5))
         shot("Time machine")
-        app.buttons["date-today"].tap()
+        app.buttons["date-today"].touch()
         XCTAssertTrue(app.buttons["date-today"].waitForNonExistence(timeout: 5))
     }
 
@@ -213,7 +213,7 @@ final class LibraryUITests: XCTestCase {
     /// The made-up diary: 4 h 12 min on five visits, three days in a row up to yesterday.
     func testThePlayDiary() {
         XCTAssertTrue(app.buttons["library-diary"].waitForExistence(timeout: 15))
-        app.buttons["library-diary"].tap()
+        app.buttons["library-diary"].touch()
         XCTAssertTrue(anything("4 h 12 min").waitForExistence(timeout: 5))
         XCTAssertTrue(anything("in the last 7 days").exists)
         let streak = anything("Days in a row")
@@ -225,7 +225,7 @@ final class LibraryUITests: XCTestCase {
         let year = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'diary-year-'")).firstMatch
         scroll(to: year)
         shot("Play diary, further down")
-        year.tap()
+        year.touch()
         XCTAssertTrue(app.buttons["year-share"].waitForExistence(timeout: 5))
         shot("The year in games")
         back()
@@ -240,7 +240,7 @@ final class LibraryUITests: XCTestCase {
         openGame("Sky Racer")
         let row = app.buttons["game-look"]
         scroll(to: row)
-        row.tap()
+        row.touch()
         let compare = app.descendants(matching: .any)["look-compare"]
         XCTAssertTrue(compare.waitForExistence(timeout: 10), "The picture the game starts with is there to compare.")
         let after = { Int((compare.value as? String ?? "").prefix { $0.isNumber }) ?? -1 }
@@ -258,7 +258,7 @@ final class LibraryUITests: XCTestCase {
         for look in ["old-tv", "comic"] {   // from the top down
             let row = app.buttons["look-\(look)"]
             scroll(to: row, in: list)
-            row.tap()
+            row.touch()
             XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertTrue(compare.isHittable, "The picture stays while the choices scroll.")
             shot("Looks, \(look)")
@@ -266,10 +266,10 @@ final class LibraryUITests: XCTestCase {
         back()
         XCTAssertTrue(app.buttons["game-look"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["game-look"].label.contains("Comic"), app.buttons["game-look"].label)
-        app.buttons["game-look"].tap()
+        app.buttons["game-look"].touch()
         XCTAssertTrue(compare.waitForExistence(timeout: 10))
         scroll(to: app.buttons["look-none"], in: app.collectionViews.firstMatch)
-        app.buttons["look-none"].tap()
+        app.buttons["look-none"].touch()
         XCTAssertTrue(app.buttons["look-none"].wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
@@ -278,7 +278,7 @@ final class LibraryUITests: XCTestCase {
         let row = app.buttons["game-enhance"]
         scroll(to: row)
         XCTAssertTrue(row.label.contains("while you play"), row.label)
-        row.tap()
+        row.touch()
         let trying = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'the sharpest picture and crisp edges'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [trying], timeout: 5), .completed, row.label)
         shot("Enhance for me")
@@ -288,15 +288,15 @@ final class LibraryUITests: XCTestCase {
         // Clear of the tab bar, with the row above it still on the screen.
         if fill.frame.maxY > app.tabBars.firstMatch.frame.minY { drag(app, from: CGVector(dx: 0.5, dy: 0.7), to: CGVector(dx: 0.5, dy: 0.5)) }
         XCTAssertTrue(fill.comesTo("0"), "The full screen is only offered. \(String(describing: fill.value))")
-        fill.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        fill.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).touch()
         let dropped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'while you play'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [dropped], timeout: 5), .completed, row.label)
-        fill.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        fill.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).touch()
         let again = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'the sharpest picture'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [again], timeout: 5), .completed, row.label)
-        row.tap()
+        row.touch()
         XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5))
-        app.buttons["Undo"].tap()
+        app.buttons["Undo"].touch()
         let undone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'while you play'"), object: row)
         XCTAssertEqual(XCTWaiter().wait(for: [undone], timeout: 5), .completed, row.label)
     }
@@ -308,48 +308,48 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(red.waitForExistence(timeout: 10), "Figures are cut out of their sheet.")
         XCTAssertTrue(app.buttons["museum-Blue plane"].exists)
         shot("Museum, figures")
-        red.tap()
+        red.touch()
         XCTAssertTrue(app.buttons["picture-choose"].waitForExistence(timeout: 5))
         shot("Museum, a figure")
-        app.buttons["Done"].tap()
+        app.buttons["Done"].touch()
         XCTAssertTrue(app.buttons["picture-choose"].waitForNonExistence(timeout: 5))
-        app.buttons["Songs"].tap()
+        app.buttons["Songs"].touch()
         XCTAssertTrue(app.buttons["museum-Theme"].waitForExistence(timeout: 5))
-        app.buttons["Sounds"].tap()
+        app.buttons["Sounds"].touch()
         XCTAssertTrue(app.buttons["museum-Jump"].waitForExistence(timeout: 5))
         shot("Museum, sounds")
-        app.buttons["museum-play-Jump"].tap()
+        app.buttons["museum-play-Jump"].touch()
 
         // The crash is heard in the place of the jump.
-        app.buttons["museum-Jump"].tap()
+        app.buttons["museum-Jump"].touch()
         XCTAssertTrue(app.buttons["sound-swap"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["sound-record"].exists)
         shot("Workshop, a sound")
-        app.buttons["sound-swap"].tap()
+        app.buttons["sound-swap"].touch()
         XCTAssertTrue(app.buttons["sound-other-Crash"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["sound-other-Jump"].exists)
-        app.buttons["sound-other-Crash"].tap()
+        app.buttons["sound-other-Crash"].touch()
         XCTAssertTrue(app.buttons["sound-use"].waitForExistence(timeout: 5))
-        app.buttons["sound-use"].tap()
+        app.buttons["sound-use"].touch()
         XCTAssertTrue(app.buttons["sound-undo"].waitForExistence(timeout: 15), "It is the player's now.")
         shot("Workshop, changed")
-        app.buttons["Done"].tap()
+        app.buttons["Done"].touch()
         XCTAssertTrue(anything("Yours").waitForExistence(timeout: 5))
         back()
         openRow("game-mods")
         XCTAssertTrue(app.switches["mod-switch-My mod"].waitForExistence(timeout: 5), "What is made in the workshop is a mod.")
         shot("My mod")
-        app.buttons["More for My mod"].tap()
-        app.buttons["Share…"].tap()
+        app.buttons["More for My mod"].touch()
+        app.buttons["Share…"].touch()
         XCTAssertTrue(app.alerts["This one can't be shared"].waitForExistence(timeout: 5), "The crash is the game's own sound.")
-        app.alerts.buttons["OK"].tap()
+        app.alerts.buttons["OK"].touch()
         back()
         openRow("game-museum")
         XCTAssertTrue(app.buttons["Sounds"].waitForExistence(timeout: 10))
-        app.buttons["Sounds"].tap()
-        app.buttons["museum-Jump"].tap()
+        app.buttons["Sounds"].touch()
+        app.buttons["museum-Jump"].touch()
         XCTAssertTrue(app.buttons["sound-undo"].waitForExistence(timeout: 5))
-        app.buttons["sound-undo"].tap()
+        app.buttons["sound-undo"].touch()
         XCTAssertTrue(app.buttons["sound-undo"].waitForNonExistence(timeout: 15))
     }
 
@@ -359,20 +359,20 @@ final class LibraryUITests: XCTestCase {
         openRow("game-museum")
         XCTAssertTrue(app.buttons["museum-World"].waitForExistence(timeout: 10), "A picture that no file name speaks of.")
         shot("Museum, inside a larger file")
-        app.buttons["Sounds"].tap()
+        app.buttons["Sounds"].touch()
         let sound = app.buttons["museum-World 1"]
         XCTAssertTrue(sound.waitForExistence(timeout: 5))
-        sound.tap()
+        sound.touch()
         XCTAssertTrue(app.buttons["sound-swap"].waitForExistence(timeout: 5))
-        app.buttons["sound-swap"].tap()
+        app.buttons["sound-swap"].touch()
         XCTAssertTrue(app.buttons["sound-other-World 2"].waitForExistence(timeout: 5))
-        app.buttons["sound-other-World 2"].tap()
+        app.buttons["sound-other-World 2"].touch()
         XCTAssertTrue(app.buttons["sound-use"].waitForExistence(timeout: 5))
-        app.buttons["sound-use"].tap()
+        app.buttons["sound-use"].touch()
         let undo = app.buttons["sound-undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 15), "It lies in the large file now.")
         shot("Workshop, a sound inside a larger file")
-        undo.tap()
+        undo.touch()
         XCTAssertTrue(undo.waitForNonExistence(timeout: 15))
     }
 
@@ -383,13 +383,13 @@ final class LibraryUITests: XCTestCase {
         let comic = app.buttons["remix-comic"], make = app.buttons["remix-make"], code = app.staticTexts["remix-code"], enter = app.buttons["remix-type-code"]
         XCTAssertTrue(comic.waitForExistence(timeout: 10))
         bring(comic)
-        comic.tap()
+        comic.touch()
         bring(make)
-        make.tap()
+        make.touch()
         XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
-        app.alerts["The remix is ready"].buttons.firstMatch.tap()
+        app.alerts["The remix is ready"].buttons.firstMatch.touch()
         XCTAssertTrue(comic.waitForNonExistence(timeout: 5), "The page closes when the remix is ready, and the museum is behind it.")
-        app.buttons["museum-remix"].tap()
+        app.buttons["museum-remix"].touch()
         XCTAssertTrue(comic.waitForExistence(timeout: 10))
         bring(code)
         let letters = code.label
@@ -397,28 +397,28 @@ final class LibraryUITests: XCTestCase {
         shot("Remix code")
         func type(_ text: String) {
             bring(enter)
-            enter.tap()
+            enter.touch()
             let field = app.alerts["Remix code"].textFields.firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 5))
-            field.tap()
+            field.touch()
             if let old = field.value as? String, old.contains("AAAA") { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
             field.typeText(text)
-            app.alerts["Remix code"].buttons["Make it"].tap()
+            app.alerts["Remix code"].buttons["Make it"].touch()
         }
         type("AAAAA-AAAAA")
         let ok = app.alerts.buttons["OK"]
         XCTAssertTrue(ok.waitForExistence(timeout: 5))
-        ok.tap()
+        ok.touch()
         type(letters)
         XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
-        app.alerts["The remix is ready"].buttons.firstMatch.tap()
+        app.alerts["The remix is ready"].buttons.firstMatch.touch()
         // Off again: with a mod on, the game has another save, and the tests after this one look at the normal one.
         XCTAssertTrue(comic.waitForNonExistence(timeout: 5))
-        app.buttons["museum-remix"].tap()
+        app.buttons["museum-remix"].touch()
         XCTAssertTrue(comic.waitForExistence(timeout: 10))
         let remove = app.buttons["remix-remove"]
         bring(remove)
-        remove.tap()
+        remove.touch()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
     }
 
@@ -427,15 +427,15 @@ final class LibraryUITests: XCTestCase {
         openRow("game-museum")
         let gallery = app.buttons["museum-captured"]
         XCTAssertTrue(gallery.waitForExistence(timeout: 10))
-        gallery.tap()
+        gallery.touch()
         XCTAssertTrue(app.navigationBars["Captured textures"].waitForExistence(timeout: 5))
-        app.buttons["catch-close"].tap()
+        app.buttons["catch-close"].touch()
         let remix = app.buttons["museum-remix"]
         XCTAssertTrue(remix.waitForExistence(timeout: 10))
-        remix.tap()
+        remix.touch()
         let focused = app.buttons["Focused"]
         bring(focused)
-        focused.tap()
+        focused.touch()
         XCTAssertTrue(focused.isSelected)
         let pictures = app.switches["remix-pictures"].firstMatch
         bring(pictures)
@@ -447,26 +447,26 @@ final class LibraryUITests: XCTestCase {
         openGame("Sky Racer")
         openRow("game-museum")
         XCTAssertTrue(app.buttons["museum-remix"].waitForExistence(timeout: 10))
-        app.buttons["museum-remix"].tap()
+        app.buttons["museum-remix"].touch()
         XCTAssertTrue(app.buttons["remix-comic"].waitForExistence(timeout: 5))
         scroll(to: app.buttons["remix-comic"])
-        app.buttons["remix-comic"].tap()
+        app.buttons["remix-comic"].touch()
         shot("Remix, comic")
         // The planes give way to a picture of the other game.
         let list = app.collectionViews.firstMatch, mixed = app.switches["remix-pictures"].firstMatch
         scroll(to: mixed, in: list)
-        mixed.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        mixed.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).touch()
         XCTAssertTrue(mixed.comesTo("1"))
         for choice in ["remix-from-picked", "remix-game-Block Quest"] {
             scroll(to: app.buttons[choice], in: list)
-            app.buttons[choice].tap()
+            app.buttons[choice].touch()
         }
         shot("Remix, from another game")
         let make = app.buttons["remix-make"]
         scroll(to: make)
-        make.tap()
+        make.touch()
         XCTAssertTrue(app.alerts["The remix is ready"].waitForExistence(timeout: 60))
-        app.alerts.buttons["OK"].tap()
+        app.alerts.buttons["OK"].touch()
         XCTAssertTrue(app.buttons["museum-remix"].waitForExistence(timeout: 5))
         back()
         openRow("game-mods")
@@ -478,7 +478,7 @@ final class LibraryUITests: XCTestCase {
         let remove = app.buttons["remix-remove"]
         XCTAssertTrue(app.buttons["remix-none"].waitForExistence(timeout: 10))
         scroll(to: remove)
-        remove.tap()
+        remove.touch()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
     }
 
@@ -487,24 +487,24 @@ final class LibraryUITests: XCTestCase {
     /// Coins with a tap, and back again, with the save as it was among the backups.
     func testTheSaveEditor() {
         openGame("Sky Racer")
-        app.buttons["game-save-editor"].tap()
+        app.buttons["game-save-editor"].touch()
         let coins = value("Coins")
         XCTAssertTrue(coins.waitForExistence(timeout: 10))
         shot("Save editor")
-        coins.tap()
+        coins.touch()
         let field = app.textFields["value-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         shot("Save editor, another number")
-        app.buttons["value-idea-999,999"].tap()
-        app.buttons["value-change"].tap()
+        app.buttons["value-idea-999,999"].touch()
+        app.buttons["value-change"].touch()
         XCTAssertTrue(app.staticTexts["Was 1,250"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["999,999"].exists)
         shot("Save editor, changed")
-        app.buttons["value-undo-Coins"].tap()
+        app.buttons["value-undo-Coins"].touch()
         XCTAssertTrue(app.staticTexts["Was 1,250"].waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["1,250"].exists)
         // A switch in the preferences
-        app.buttons["save-file-test.hydrogenvm.skyracer.plist"].tap()
+        app.buttons["save-file-test.hydrogenvm.skyracer.plist"].touch()
         XCTAssertTrue(value("Music").waitForExistence(timeout: 5))
         shot("Save editor, one file")
         back()
@@ -516,21 +516,21 @@ final class LibraryUITests: XCTestCase {
     /// A number in a file that only the game can read: the first step.
     func testFindingANumberInASave() {
         openGame("Sky Racer")
-        app.buttons["game-save-editor"].tap()
+        app.buttons["game-save-editor"].touch()
         let hunt = app.buttons["save-hunt"]
         XCTAssertTrue(value("Coins").waitForExistence(timeout: 10))
         scroll(to: hunt)
-        hunt.tap()
+        hunt.touch()
         let field = app.textFields["hunt-number"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
+        field.touch()
         field.typeText("4210")
-        app.buttons["hunt-look"].tap()
+        app.buttons["hunt-look"].touch()
         XCTAssertTrue(app.buttons["hunt-over"].waitForExistence(timeout: 10))
         shot("Save editor, a number to find")
-        app.buttons["hunt-over"].tap()
+        app.buttons["hunt-over"].touch()
         XCTAssertTrue(app.buttons["hunt-over"].waitForNonExistence(timeout: 5))
-        app.buttons["Done"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.touch()
     }
 
     /// Twice the damage is a mod, and gone again.
@@ -539,21 +539,21 @@ final class LibraryUITests: XCTestCase {
         openRow("game-tweaks")
         let damage = app.buttons["tweak-damage"]
         XCTAssertTrue(damage.waitForExistence(timeout: 10))
-        damage.tap()
-        app.buttons["×2"].tap()
+        damage.touch()
+        app.buttons["×2"].touch()
         shot("Game tweaks")
         let list = app.collectionViews.firstMatch, make = app.buttons["tweaks-make"]
         scroll(to: app.buttons["tweaks-fine-damage"], in: list)
-        app.buttons["tweaks-fine-damage"].tap()
-        app.buttons["tweaks-family-Damage"].tap()
+        app.buttons["tweaks-fine-damage"].touch()
+        app.buttons["tweaks-family-Damage"].touch()
         XCTAssertTrue(app.buttons["tweak-value-Red baron"].waitForExistence(timeout: 5))
         shot("Game tweaks, one by one")
         back()
         back()
         scroll(to: make, in: list)
-        make.tap()
+        make.touch()
         XCTAssertTrue(app.alerts["The tweaks are on"].waitForExistence(timeout: 30))
-        app.alerts.buttons["OK"].tap()
+        app.alerts.buttons["OK"].touch()
         back()
         openRow("game-mods")
         XCTAssertTrue(app.switches["mod-switch-Tweaks: Damage ×2"].waitForExistence(timeout: 5))
@@ -562,7 +562,7 @@ final class LibraryUITests: XCTestCase {
         let remove = app.buttons["tweaks-remove"]
         XCTAssertTrue(damage.waitForExistence(timeout: 10))
         scroll(to: remove, in: list)
-        remove.tap()
+        remove.touch()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 30))
     }
 
@@ -576,22 +576,22 @@ final class LibraryUITests: XCTestCase {
         openRow("game-mods")
         let again = app.buttons["Switch the mods on again"]
         XCTAssertTrue(again.waitForExistence(timeout: 5))
-        again.tap()
+        again.touch()
         let notice = app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Make it again under Game tweaks")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 30), "It says what to do.")
         shot("Mods after an update of the game")
-        app.alerts.buttons["OK"].tap()
+        app.alerts.buttons["OK"].touch()
         let row = app.buttons["mods-tweaks"], make = app.buttons["tweaks-make"]
         scroll(to: row, in: app.collectionViews.firstMatch)
-        row.tap()
+        row.touch()
         XCTAssertTrue(app.buttons["tweak-damage"].waitForExistence(timeout: 10))
         scroll(to: make, in: app.collectionViews.firstMatch)
         XCTAssertEqual(make.label, "Make them again")
         XCTAssertTrue(make.isEnabled)
         shot("Game tweaks after an update of the game")
-        make.tap()
+        make.touch()
         XCTAssertTrue(app.alerts["The tweaks are on"].waitForExistence(timeout: 30))
-        app.alerts.buttons["OK"].tap()
+        app.alerts.buttons["OK"].touch()
         let isOff = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == false"), object: make)
         XCTAssertEqual(XCTWaiter().wait(for: [isOff], timeout: 5), .completed, "They fit the game now.")
     }
@@ -635,24 +635,24 @@ final class LibraryUITests: XCTestCase {
             button("Cave Diver").press(forDuration: 1.2)
             XCTAssertTrue(app.buttons["Delete…"].waitForExistence(timeout: 5))
             if let picture { shot(picture) }
-            app.buttons["Delete…"].tap()
+            app.buttons["Delete…"].touch()
             XCTAssertTrue(app.buttons["Delete Game"].waitForExistence(timeout: 5))
         }
         XCTAssertTrue(button("Cave Diver").waitForExistence(timeout: 15))
         ask("Game menu")
         shot("Delete game question")
-        app.alerts.buttons["Cancel"].tap()
+        app.alerts.buttons["Cancel"].touch()
         XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(button("Cave Diver").exists, "Cancel keeps the game.")
         ask()
-        app.buttons["Delete Game"].tap()
+        app.buttons["Delete Game"].touch()
         XCTAssertTrue(button("Cave Diver").waitForNonExistence(timeout: 10))
         XCTAssertTrue(button("Sky Racer").exists)
     }
 
     func testSettingsHoldsEverythingForAllGames() {
         XCTAssertTrue(app.buttons["dock-settings"].waitForExistence(timeout: 15))
-        app.buttons["dock-settings"].tap()
+        app.buttons["dock-settings"].touch()
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.switches["Retry crashed games in Safe Mode"].exists)
         shot("Settings")
@@ -663,37 +663,37 @@ final class LibraryUITests: XCTestCase {
         shot("Settings, lower part")
         let reports = app.buttons["Problem reports"]
         scroll(to: reports)
-        reports.tap()
+        reports.touch()
         XCTAssertTrue(app.navigationBars["Problem reports"].waitForExistence(timeout: 5))
         shot("Problem reports")
         back()
-        app.buttons["Advanced"].tap()
+        app.buttons["Advanced"].touch()
         XCTAssertTrue(app.switches["Continue past missing functions"].waitForExistence(timeout: 5))
         shot("Advanced")
         back()
         scroll(to: app.buttons["Check this iPhone"])
-        app.buttons["Check this iPhone"].tap()
+        app.buttons["Check this iPhone"].touch()
         XCTAssertTrue(app.buttons["Run self-test"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["Library"].tap()
+        app.tabBars.buttons["Library"].touch()
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 5))
     }
 
     func testTheWallpaperChanges() {
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 15))
-        app.buttons["dock-settings"].tap()
+        app.buttons["dock-settings"].touch()
         let row = app.buttons["settings-wallpaper"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.tap()
+        row.touch()
         let rain = app.buttons["wallpaper-rain"]
         XCTAssertTrue(rain.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["wallpaper-ocean"].isSelected)
-        rain.tap()
+        rain.touch()
         XCTAssertTrue(rain.wait(for: \.isSelected, toEqual: true, timeout: 5))
         shot("Wallpapers")
         back()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(row.label.contains("Rain"), row.label)
-        app.tabBars.buttons["Library"].tap()
+        app.tabBars.buttons["Library"].touch()
         XCTAssertTrue(button("Sky Racer").waitForExistence(timeout: 5))
         shot("Home screen with rain")
     }
@@ -703,30 +703,30 @@ final class LibraryUITests: XCTestCase {
     func testADeletedSaveComesBackFromABackup() {
         openGame("Sky Racer")
         openFiles()
-        app.buttons["files-back-up"].tap()
+        app.buttons["files-back-up"].touch()
         XCTAssertTrue(app.buttons["Restore"].firstMatch.waitForExistence(timeout: 10))
         shot("Files with a backup")
 
         openDocuments()
         shot("Folder")
-        button("slots").tap()
+        button("slots").touch()
         XCTAssertTrue(button("slot1.json").waitForExistence(timeout: 5))
         button("slot1.json").swipeLeft()
-        app.buttons["Delete"].firstMatch.tap()
+        app.buttons["Delete"].firstMatch.touch()
         XCTAssertTrue(app.buttons["Delete File"].waitForExistence(timeout: 5), "Deleting asks first.")
         XCTAssertTrue(button("slot1.json").exists, "Nothing is gone before the answer.")
         shot("Delete file question")
-        app.buttons["Delete File"].tap()
+        app.buttons["Delete File"].touch()
         XCTAssertTrue(button("slot1.json").waitForNonExistence(timeout: 10))
         back()
         back()
 
         // The page is still where it was left, at its end.
         for _ in 0..<4 where !app.buttons["Restore"].firstMatch.isHittable { app.swipeDown() }
-        app.buttons["Restore"].firstMatch.tap()
+        app.buttons["Restore"].firstMatch.touch()
         XCTAssertTrue(app.buttons["Restore Backup"].waitForExistence(timeout: 5))
         shot("Restore question")
-        app.buttons["Restore Backup"].tap()
+        app.buttons["Restore Backup"].touch()
         // What the restore replaced is a backup of its own.
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Before a restore'")).firstMatch
             .waitForExistence(timeout: 10))
@@ -737,18 +737,18 @@ final class LibraryUITests: XCTestCase {
         openGame("Sky Racer")
         let reset = button("Reset game")
         for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
-        reset.tap()
+        reset.touch()
         XCTAssertTrue(app.buttons["Back Up, Then Reset"].waitForExistence(timeout: 5))
         shot("Reset question")
-        app.buttons["Back Up, Then Reset"].tap()
+        app.buttons["Back Up, Then Reset"].touch()
         for _ in 0..<4 where !app.buttons["game-files"].isHittable { app.swipeDown() }
         openFiles()
         XCTAssertFalse(button("slot1.json").exists)
         let backup = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Before reset'")).firstMatch
         XCTAssertTrue(backup.waitForExistence(timeout: 10))
         shot("Files after a reset")
-        app.buttons["Restore"].firstMatch.tap()
-        app.buttons["Restore Backup"].tap()
+        app.buttons["Restore"].firstMatch.touch()
+        app.buttons["Restore Backup"].touch()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Before a restore'")).firstMatch
             .waitForExistence(timeout: 10))
         XCTAssertTrue(isListed("slot1.json"), "The backup brings the saves back.")
@@ -758,14 +758,14 @@ final class LibraryUITests: XCTestCase {
         openGame("Sky Racer")
         openFiles()
         openDocuments()
-        app.buttons["folder-options"].tap()
+        app.buttons["folder-options"].touch()
         shot("Folder menu")
-        app.buttons["Select"].tap()
+        app.buttons["Select"].touch()
         XCTAssertTrue(app.buttons["Select all"].waitForExistence(timeout: 5))
-        app.buttons["Select all"].tap()
+        app.buttons["Select all"].touch()
         XCTAssertTrue(app.navigationBars["3 selected"].waitForExistence(timeout: 5))
         shot("Selecting")
-        app.buttons["Delete"].firstMatch.tap()
+        app.buttons["Delete"].firstMatch.touch()
         XCTAssertTrue(app.buttons["Delete 3 Items"].waitForExistence(timeout: 5), "Deleting several asks first.")
     }
 
@@ -774,15 +774,15 @@ final class LibraryUITests: XCTestCase {
         openFiles()
         let search = app.searchFields["Find a file"]
         if !search.waitForExistence(timeout: 2) || !search.isHittable { app.swipeDown() }
-        search.tap()
+        search.touch()
         search.typeText("SLOT1")
         XCTAssertTrue(app.staticTexts["1 found"].waitForExistence(timeout: 10))
         shot("Search")
-        button("slot1.json").tap()
+        button("slot1.json").touch()
         XCTAssertTrue(app.buttons["save-changes"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.navigationBars["slot1.json"].exists, "The editor says which file is open.")
         shot("Editor")
-        app.buttons["file-options"].tap()
+        app.buttons["file-options"].touch()
         XCTAssertTrue(app.buttons["Earlier versions"].waitForExistence(timeout: 5))
         shot("Editor menu")
     }
@@ -794,12 +794,12 @@ final class LibraryUITests: XCTestCase {
         shot("Dark game page")
         openFiles()
         shot("Dark Files")
-        app.tabBars.buttons["Settings"].tap()
+        app.tabBars.buttons["Settings"].touch()
         XCTAssertTrue(app.switches["Keep imported files"].waitForExistence(timeout: 5))
         shot("Dark Settings")
-        app.tabBars.buttons["Library"].tap()
+        app.tabBars.buttons["Library"].touch()
         for _ in 0..<3 where !app.buttons["library-diary"].exists { back() }
-        app.buttons["library-diary"].tap()
+        app.buttons["library-diary"].touch()
         XCTAssertTrue(anything("in the last 7 days").waitForExistence(timeout: 5))
         shot("Dark play diary")
         // This test is the last one of all, so the diary can go: first each game, and then what couldn't be read.
@@ -808,16 +808,16 @@ final class LibraryUITests: XCTestCase {
             scroll(to: row)
             row.swipeLeft()
             let forget = app.buttons["Forget"].firstMatch
-            if forget.waitForExistence(timeout: 3) { forget.tap() }   // a long swipe does it by itself
+            if forget.waitForExistence(timeout: 3) { forget.touch() }   // a long swipe does it by itself
             XCTAssertTrue(row.waitForNonExistence(timeout: 5))
         }
         XCTAssertTrue(anything("Nothing here yet").waitForExistence(timeout: 5))
         let clear = app.buttons["diary-clear"]
         scroll(to: clear)
         XCTAssertTrue(clear.exists, "There is still one that can't be read.")
-        clear.tap()
+        clear.touch()
         XCTAssertTrue(app.alerts["Clear the diary?"].waitForExistence(timeout: 5))
-        app.alerts.buttons["Clear It"].tap()
+        app.alerts.buttons["Clear It"].touch()
         XCTAssertTrue(clear.waitForNonExistence(timeout: 5), "Nothing is left to clear.")
     }
 
@@ -878,7 +878,7 @@ final class LibraryUITests: XCTestCase {
 
     private func openGame(_ name: String) {
         XCTAssertTrue(button(name).waitForExistence(timeout: 15))
-        button(name).tap()
+        button(name).touch()
         XCTAssertTrue(app.buttons["game-files"].waitForExistence(timeout: 5))
     }
 
@@ -887,7 +887,7 @@ final class LibraryUITests: XCTestCase {
         let row = app.buttons[id]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         bring(row)
-        row.tap()
+        row.touch()
     }
     /// A long page makes its rows only when they come into sight: one that isn't there yet is further down.
     private func bring(_ row: XCUIElement) {
@@ -898,7 +898,7 @@ final class LibraryUITests: XCTestCase {
     }
 
     private func openFiles() {
-        app.buttons["game-files"].tap()
+        app.buttons["game-files"].touch()
         XCTAssertTrue(app.buttons["files-back-up"].waitForExistence(timeout: 5))
         _ = app.staticTexts["Preferences"].waitForExistence(timeout: 3)   // the lists are read in the background
     }
@@ -906,11 +906,11 @@ final class LibraryUITests: XCTestCase {
     private func openDocuments() {
         let place = app.buttons["files-place-documents"]
         for _ in 0..<4 where !place.isHittable { app.swipeUp() }
-        place.tap()
+        place.touch()
         XCTAssertTrue(button("slots").waitForExistence(timeout: 5))
     }
 
-    private func back() { app.buttons["BackButton"].firstMatch.tap() }
+    private func back() { app.buttons["BackButton"].firstMatch.touch() }
 
     /// White digits on the dark status strip, wherever they stand beside the camera.
     private func clockIsWhite() -> Bool {

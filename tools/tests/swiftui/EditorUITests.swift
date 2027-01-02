@@ -9,6 +9,17 @@ extension XCUIElement {
     }
 }
 
+/// One touch, as long as a finger's. `tap()` lifts after 0.05 s, and a simulator that lags behind
+/// sometimes misses that completely: the finger was in the right place and nothing happened.
+/// Nothing here tries a second time.
+extension XCUIElement {
+    @MainActor func touch() { press(forDuration: 0.1) }
+}
+
+extension XCUICoordinate {
+    @MainActor func touch() { press(forDuration: 0.1) }
+}
+
 @MainActor
 final class EditorUITests: XCTestCase {
     var app: XCUIApplication!
@@ -21,10 +32,10 @@ final class EditorUITests: XCTestCase {
     }
 
     func openNestedJSON() {
-        app.buttons["Open JSON"].tap()
+        app.buttons["Open JSON"].touch()
         let nested = app.buttons["json-container-nested"]
         XCTAssertTrue(nested.waitForExistence(timeout: 10))
-        nested.tap()
+        nested.touch()
         XCTAssertTrue(app.switches["enabled"].waitForExistence(timeout: 5))
     }
 
@@ -32,8 +43,7 @@ final class EditorUITests: XCTestCase {
         print("Switch before tap: \(control.debugDescription)")
         // SwiftUI can expose the label and thumb as one accessibility element.
         // Tap the actual thumb rather than the center of the label's row.
-        // One finger-long press: a tap lasts 0.05 s, and a switch on a stalled simulator stayed off.
-        control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).press(forDuration: 0.1)
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).touch()
         XCTAssertTrue(control.comesTo("1"), "The switch must change before testing persistence.")
     }
 
@@ -41,8 +51,8 @@ final class EditorUITests: XCTestCase {
         openNestedJSON()
         turnOn(app.switches["enabled"])
         XCTAssertTrue(app.buttons["save-changes"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
-        app.buttons["editor-close"].tap()
-        app.buttons["Save & Close"].tap()
+        app.buttons["editor-close"].touch()
+        app.buttons["Save & Close"].touch()
         XCTAssertTrue(app.staticTexts["disk-json"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["disk-json"].label, "nested=true")
         openNestedJSON()
@@ -52,8 +62,8 @@ final class EditorUITests: XCTestCase {
     func testDiscardFromNestedJSONPreservesDisk() {
         openNestedJSON()
         turnOn(app.switches["enabled"])
-        app.buttons["editor-close"].tap()
-        app.buttons["Discard Changes"].tap()
+        app.buttons["editor-close"].touch()
+        app.buttons["Discard Changes"].touch()
         XCTAssertTrue(app.staticTexts["disk-json"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["disk-json"].label, "nested=false")
     }
@@ -64,14 +74,14 @@ final class EditorUITests: XCTestCase {
         app.launch()
         openNestedJSON()
         turnOn(app.switches["enabled"])
-        app.buttons["BackButton"].tap()
+        app.buttons["BackButton"].touch()
         // The root must retain the edited model and a reachable Save button.
         let save = app.buttons["save-changes"]
         XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5))
-        save.tap()
+        save.touch()
         XCTAssertTrue(app.buttons["Save Anyway"].waitForExistence(timeout: 5))
-        app.buttons["Save Anyway"].tap()
-        app.buttons["editor-close"].tap()
+        app.buttons["Save Anyway"].touch()
+        app.buttons["editor-close"].touch()
         XCTAssertTrue(app.staticTexts["disk-json"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["disk-json"].label, "nested=true")
     }
@@ -79,9 +89,9 @@ final class EditorUITests: XCTestCase {
     func testSavingAsksNothingWhenNoGameIsInMemory() {
         openNestedJSON()
         turnOn(app.switches["enabled"])
-        app.buttons["save-changes"].tap()
+        app.buttons["save-changes"].touch()
         XCTAssertFalse(app.buttons["Save Anyway"].waitForExistence(timeout: 2))
-        app.buttons["editor-close"].tap()
+        app.buttons["editor-close"].touch()
         XCTAssertTrue(app.staticTexts["disk-json"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["disk-json"].label, "nested=true")
     }
@@ -92,24 +102,24 @@ final class EditorUITests: XCTestCase {
         turnOn(app.switches["enabled"])
         let saved = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Saved ✓")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
-        app.buttons["editor-close"].tap()
+        app.buttons["editor-close"].touch()
         XCTAssertTrue(app.staticTexts["disk-json"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["disk-json"].label, "nested=true")
     }
 
     func testKeyboardSavePersistsText() {
-        app.buttons["Open Text"].tap()
+        app.buttons["Open Text"].touch()
         let editor = app.textViews["plain-text-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.3)).tap()
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.3)).touch()
         editor.typeText("edited")
         XCTAssertTrue((editor.value as? String)?.contains("edited") == true, "Native text input must arrive before saving.")
         let save = app.buttons["keyboard-save"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertTrue(save.isHittable)
-        save.tap()
-        app.buttons["Done"].tap()
-        app.buttons["editor-close"].tap()
+        save.touch()
+        app.buttons["Done"].touch()
+        app.buttons["editor-close"].touch()
         XCTAssertTrue(app.staticTexts["disk-text"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["disk-text"].label.contains("edited"))
     }
