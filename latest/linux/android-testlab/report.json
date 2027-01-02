@@ -1023,7 +1023,7 @@
           "detail": ""
         },
         {
-          "name": "lang OldCharacterTest (libcore): 5 of 7",
+          "name": "lang OldCharacterTest (libcore): 6 of 7",
           "passed": true,
           "detail": ""
         },
@@ -1710,6 +1710,11 @@
           "detail": ""
         },
         {
+          "name": "SDL's activity knows the screen's scale",
+          "passed": true,
+          "detail": ""
+        },
+        {
           "name": "sincosf(0) writes sin=0, cos=1",
           "passed": true,
           "detail": ""
@@ -1780,6 +1785,56 @@
           "detail": ""
         },
         {
+          "name": "pointers in a library with packed relocations",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "and those at odd places",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "and those to other libraries",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "throwing and catching come from the C++ library a game brings",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "what Android has comes from Android",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "uname is Linux on ARM and writes 390 bytes",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "getrlimit writes two words",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "getpwuid has bionic's layout",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "priorities and numbers of calls are Linux's",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "funopen seeks with 32-bit positions",
+          "passed": true,
+          "detail": ""
+        },
+        {
           "name": "mkdirat and openat start at a folder's descriptor",
           "passed": true,
           "detail": ""
@@ -1791,6 +1846,106 @@
         },
         {
           "name": "fdopendir lists the folder of a descriptor",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "dirfd gives a folder's descriptor",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "lseek64 goes where 32 bits can't",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "fstatat tells a link from its file",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "__readlink_chk reads it",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "ftruncate64 makes a file longer",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "fchdir goes to an open folder",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "unlinkat removes files and folders",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "closedir closes that descriptor too",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "clock_nanosleep sleeps until a moment, or for a while",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "sched_getaffinity names as many cores as sysconf",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "__FD_CLR_chk takes one out",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "__memchr_chk, hstrerror and fpathconf",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "dl_iterate_phdr names the library that holds a function",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "timer_create makes a timer",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "it calls the function again and again, on a thread of its own",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "and stops when told to",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "timer_delete takes it away",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a timer raises its signal, once",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a silent timer only counts",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "timer_create refuses what it can't do",
           "passed": true,
           "detail": ""
         },
@@ -1950,7 +2105,63 @@
           "detail": ""
         }
       ],
-      "log": "HydrogenVM Android Test Lab\nok sigaction(SIGUSR1=10) installs\nok raise(10) runs the SIGUSR1 handler\nok blocked signal is held\nok sigpending reports it\nok unblocking delivers it\nok pthread_kill reaches another thread\nok recursive mutex (type 1) relocks\nok errorcheck mutex (type 2) reports EDEADLK\nok futex wait times out with ETIMEDOUT\nok futex wake with no waiters returns 0\nok sched_setaffinity succeeds\nok /proc/self/maps exists\nok /proc/self/maps lists mappings\nok /proc/cpuinfo reports neon\nok auxv AT_HWCAP has NEON (bit 12)\nok generated code runs\nok cacheflush returns 0\nok rewritten code runs the new version\nok FindClass of an unknown plugin class\nok GetStaticMethodID on the plugin\nok plugin call returns an object, no exception\nok ToReflectedMethod/FromReflectedMethod round-trip\nok direct buffer keeps its address\nok direct buffer keeps its capacity\nok sincosf(0) writes sin=0, cos=1\nok sincos(0) writes sin=0, cos=1\nok __strlen_chk returns string length\nok __strchr_chk finds first match\nok __strrchr_chk finds last match\nok __FD_SET_chk / __FD_ISSET_chk tracks fd bit\nok __open_2 + __read_chk reads file bytes\nok strtoimax parses signed 64-bit decimal\nok strtoumax parses unsigned 64-bit hex\nok scandir + alphasort lists directory entries in order\nok getentropy(32) fills buffer and >256 sets EIO\nok SL_IID_RECORD OpenSL ES symbol resolves\nok feholdexcept/fesetenv use 4-byte Bionic fenv_t and accept FE_DFL_ENV (-1)\nok Linux ARMv7 kuser helpers (version, dmb, cmpxchg)\nok mkdirat and openat start at a folder's descriptor\nok faccessat finds the file there and not beside it\nok fdopendir lists the folder of a descriptor\nok socket Linux SOL_SOCKET, SO_REUSEADDR, SOCK_CLOEXEC\nok IPv4 loopback TCP and accept4 descriptor flags\nok MSG_PEEK preserves a byte and MSG_DONTWAIT returns Linux EAGAIN\nok offline IPv4 connect and sendto return ENETUNREACH\nok IPv6 loopback uses the 28-byte Linux sockaddr_in6\nok bionic numeric getaddrinfo places ai_addr after ai_canonname\nok AI_NUMERICHOST failure returns bionic EAI_NONAME (8)\nok bionic AI_NUMERICSERV value 8 rejects a named service\nok eventfd semaphore returns one per read and EAGAIN at zero\nok eventfd write updates poll readability\nok pipe2 descriptors inherit both requested flags\nok epoll ARM EABI payload and EPOLLONESHOT disable/rearm\nok timerfd one-shot awakens poll and reports one expiration\nok open Android scratch file for positional I/O\nok pread/pwrite and aligned 64-bit offsets preserve the descriptor position\nok MAP_PRIVATE writes are isolated and mmap offset selects a file page\nok ARM mmap2 takes a 4096-byte page index\nok sendfile updates its offset pointer while leaving input position unchanged\nok test WAV file created\nok MediaPlayer loads 100ms WAV, plays, and seeks\nok SoundPool loads, plays, stops, and unloads WAV\nok AAudio builder/stream opens, starts, writes 256 frames, and closes\nok __aeabi_uidivmod: 100 / 7 = 14 remainder 2\nok __aeabi_idivmod: -100 / 7 = -14 remainder -2\nok __aeabi_uldivmod: 10000000000 / 3 = 3333333333 remainder 1\nok __aeabi_ldivmod: -10000000000 / 7 = -1428571428 remainder -4\nok bionic __fpclassifyf: zero 0x10, normal 0x04, subnormal 0x08, infinite 0x01, NaN 0x02\nok bionic __fpclassifyd: zero 0x10, normal 0x04\nok dlopen of a system library returns a bionic soinfo\nok soinfo names its library and its hash table finds strlen\nok a symbol found through soinfo is callable and matches dlsym on the same handle\ndone: 0 failure(s)\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 89 imports, 0 initializers\n[hvm:warn] Missing: JNI com/hvmtest/SomePlugin.instance()Lcom/hvmtest/SomePlugin;\n[hvm] Android Test Lab: 0 failure(s)\n[hvm] exited 0 with 1 stub hits (1 distinct missing APIs); see \"missingApis\" in the report\n"
+      "log": "HydrogenVM Android Test Lab\nok sigaction(SIGUSR1=10) installs\nok raise(10) runs the SIGUSR1 handler\nok blocked signal is held\nok sigpending reports it\nok unblocking delivers it\nok pthread_kill reaches another thread\nok recursive mutex (type 1) relocks\nok errorcheck mutex (type 2) reports EDEADLK\nok futex wait times out with ETIMEDOUT\nok futex wake with no waiters returns 0\nok sched_setaffinity succeeds\nok /proc/self/maps exists\nok /proc/self/maps lists mappings\nok /proc/cpuinfo reports neon\nok auxv AT_HWCAP has NEON (bit 12)\nok generated code runs\nok cacheflush returns 0\nok rewritten code runs the new version\nok FindClass of an unknown plugin class\nok GetStaticMethodID on the plugin\nok plugin call returns an object, no exception\nok ToReflectedMethod/FromReflectedMethod round-trip\nok direct buffer keeps its address\nok direct buffer keeps its capacity\nok SDL's activity knows the screen's scale\nok sincosf(0) writes sin=0, cos=1\nok sincos(0) writes sin=0, cos=1\nok __strlen_chk returns string length\nok __strchr_chk finds first match\nok __strrchr_chk finds last match\nok __FD_SET_chk / __FD_ISSET_chk tracks fd bit\nok __open_2 + __read_chk reads file bytes\nok strtoimax parses signed 64-bit decimal\nok strtoumax parses unsigned 64-bit hex\nok scandir + alphasort lists directory entries in order\nok getentropy(32) fills buffer and >256 sets EIO\nok SL_IID_RECORD OpenSL ES symbol resolves\nok feholdexcept/fesetenv use 4-byte Bionic fenv_t and accept FE_DFL_ENV (-1)\nok Linux ARMv7 kuser helpers (version, dmb, cmpxchg)\nok pointers in a library with packed relocations\nok and those at odd places\nok and those to other libraries\nok throwing and catching come from the C++ library a game brings\nok what Android has comes from Android\nok uname is Linux on ARM and writes 390 bytes\nok getrlimit writes two words\nok getpwuid has bionic's layout\nok priorities and numbers of calls are Linux's\nok funopen seeks with 32-bit positions\nok mkdirat and openat start at a folder's descriptor\nok faccessat finds the file there and not beside it\nok fdopendir lists the folder of a descriptor\nok dirfd gives a folder's descriptor\nok lseek64 goes where 32 bits can't\nok fstatat tells a link from its file\nok __readlink_chk reads it\nok ftruncate64 makes a file longer\nok fchdir goes to an open folder\nok unlinkat removes files and folders\nok closedir closes that descriptor too\nok clock_nanosleep sleeps until a moment, or for a while\nok sched_getaffinity names as many cores as sysconf\nok __FD_CLR_chk takes one out\nok __memchr_chk, hstrerror and fpathconf\nok dl_iterate_phdr names the library that holds a function\nok timer_create makes a timer\nok it calls the function again and again, on a thread of its own\nok and stops when told to\nok timer_delete takes it away\nok a timer raises its signal, once\nok a silent timer only counts\nok timer_create refuses what it can't do\nok socket Linux SOL_SOCKET, SO_REUSEADDR, SOCK_CLOEXEC\nok IPv4 loopback TCP and accept4 descriptor flags\nok MSG_PEEK preserves a byte and MSG_DONTWAIT returns Linux EAGAIN\nok offline IPv4 connect and sendto return ENETUNREACH\nok IPv6 loopback uses the 28-byte Linux sockaddr_in6\nok bionic numeric getaddrinfo places ai_addr after ai_canonname\nok AI_NUMERICHOST failure returns bionic EAI_NONAME (8)\nok bionic AI_NUMERICSERV value 8 rejects a named service\nok eventfd semaphore returns one per read and EAGAIN at zero\nok eventfd write updates poll readability\nok pipe2 descriptors inherit both requested flags\nok epoll ARM EABI payload and EPOLLONESHOT disable/rearm\nok timerfd one-shot awakens poll and reports one expiration\nok open Android scratch file for positional I/O\nok pread/pwrite and aligned 64-bit offsets preserve the descriptor position\nok MAP_PRIVATE writes are isolated and mmap offset selects a file page\nok ARM mmap2 takes a 4096-byte page index\nok sendfile updates its offset pointer while leaving input position unchanged\nok test WAV file created\nok MediaPlayer loads 100ms WAV, plays, and seeks\nok SoundPool loads, plays, stops, and unloads WAV\nok AAudio builder/stream opens, starts, writes 256 frames, and closes\nok __aeabi_uidivmod: 100 / 7 = 14 remainder 2\nok __aeabi_idivmod: -100 / 7 = -14 remainder -2\nok __aeabi_uldivmod: 10000000000 / 3 = 3333333333 remainder 1\nok __aeabi_ldivmod: -10000000000 / 7 = -1428571428 remainder -4\nok bionic __fpclassifyf: zero 0x10, normal 0x04, subnormal 0x08, infinite 0x01, NaN 0x02\nok bionic __fpclassifyd: zero 0x10, normal 0x04\nok dlopen of a system library returns a bionic soinfo\nok soinfo names its library and its hash table finds strlen\nok a symbol found through soinfo is callable and matches dlsym on the same handle\ndone: 0 failure(s)\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 135 imports, 0 initializers\n[hvm] Loaded libhvmown.so at 0x04100000: 16 imports, 0 initializers\n[hvm:warn] Missing: JNI com/hvmtest/SomePlugin.instance()Lcom/hvmtest/SomePlugin;\n[hvm] Android Test Lab: 0 failure(s)\n[hvm] exited 0 with 1 stub hits (1 distinct missing APIs); see \"missingApis\" in the report\n"
+    },
+    {
+      "mode": "desktop (Newer26)",
+      "exitCode": 0,
+      "finished": true,
+      "cases": [
+        {
+          "name": "the properties name the version the game is for",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "AAudio is there from Android 8 on",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "OpenGL ES 3 is given to the game that can't do without",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "eglCopyBuffers says that there are no pixmaps",
+          "passed": true,
+          "detail": ""
+        }
+      ],
+      "log": "ok the properties name the version the game is for\nok AAudio is there from Android 8 on\nok OpenGL ES 3 is given to the game that can't do without\nok eglCopyBuffers says that there are no pixmaps\ndone: 0 failure(s)\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 10 imports, 0 initializers\n[hvm] EGL: created ES 3 context\n[hvm] Android Test Lab: 0 failure(s)\n"
+    },
+    {
+      "mode": "desktop (Newer16)",
+      "exitCode": 0,
+      "finished": true,
+      "cases": [
+        {
+          "name": "the properties name the version the game is for",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "AAudio is there from Android 8 on",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "OpenGL ES 3 is given to the game that can't do without",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "eglCopyBuffers says that there are no pixmaps",
+          "passed": true,
+          "detail": ""
+        }
+      ],
+      "log": "ok the properties name the version the game is for\nok AAudio is there from Android 8 on\nok OpenGL ES 3 is given to the game that can't do without\nok eglCopyBuffers says that there are no pixmaps\ndone: 0 failure(s)\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 10 imports, 0 initializers\n[hvm] EGL: ES 3 request refused, waiting for ES 2 fallback\n[hvm] Android Test Lab: 0 failure(s)\n"
     },
     {
       "mode": "desktop (DEX JNI round-trip)",
@@ -2465,7 +2676,7 @@
           "detail": ""
         }
       ],
-      "log": "ok Android's own java.util.concurrent, check 01\nok Android's own java.util.concurrent, check 02\nok Android's own java.util.concurrent, check 03\nok Android's own java.util.concurrent, check 04\nok Android's own java.util.concurrent, check 05\nok Android's own java.util.concurrent, check 06\nok Android's own java.util.concurrent, check 07\nok Android's own java.util.concurrent, check 08\nok Android's own java.util.concurrent, check 09\nok Android's own java.util.concurrent, check 10\nok Android's own java.util.concurrent, check 11\nok Android's own java.util.concurrent, check 12\nok Android's own java.util.concurrent, check 13\nok Android's own java.util.concurrent, check 14\nok Android's own java.util.concurrent, check 15\nok Android's own java.util.concurrent, check 16\nok Android's own java.util.concurrent, check 17\nok Android's own java.util.concurrent, check 18\nok Android's own java.util.concurrent, check 19\nok Android's own java.util.concurrent, check 20\nok Android's own java.util.concurrent, check 21\nok Android's own java.util.concurrent, check 22\nok Android's own java.util.concurrent, check 23\nok Android's own java.util.concurrent, check 24\nok Android's own java.util.concurrent, check 25\nok Android's own java.util.concurrent, check 26\nok Android's own java.util.concurrent, check 27\nok Android's own java.util.concurrent, check 28\nok Android's own java.util.concurrent, check 29\nok Android's own java.util.concurrent, check 30\nok Android's own java.util.concurrent, check 31\nok Android's own java.util.concurrent, check 32\nok Android's own java.util.concurrent, check 33\nok Android's own java.util.concurrent, check 34\nok Android's own java.util.concurrent, check 35\nok Android's own java.util.concurrent, check 36\nok Android's own java.util.concurrent, check 37\nok Android's own java.util.concurrent, check 38\nok Android's own java.util.concurrent, check 39\nok Android's own java.util.concurrent, check 40\nok Android's own java.util.concurrent, check 41\nok Android's own java.util.concurrent, check 42\nok Android's own java.util.concurrent, check 43\nok Android's own java.util.concurrent, check 44\nok Android's own java.util.concurrent, check 45\nok Android's own java.util.concurrent, check 46\nok Android's own java.util.concurrent, check 47\nok Android's own java.util.concurrent, check 48\nok Android's own java.util.concurrent, check 49\nok Android's own java.util.concurrent, check 50\nok Android's own java.util.concurrent, check 51\nok Android's own java.util.concurrent, check 52\nok Android's own java.util.concurrent, check 53\nok Android's own java.util.concurrent, check 54\nok Android's own java.util.concurrent, check 55\nok Android's own java.util.concurrent, check 56\nok Android's own java.util.concurrent, check 57\nok Android's own java.util.concurrent, check 58\nok Android's own java.util.concurrent, check 59\nok Android's own java.util.concurrent, check 60\nok Android's own java.util.concurrent, check 61\nok Android's own java.util.concurrent, check 62\nok Android's own java.util.concurrent, check 63\nok Android's own java.util.concurrent, check 64\nok Android's own java.util.concurrent, check 65\nok Android's own java.util.concurrent, check 66\nok Android's own java.util.concurrent, check 67\nok Android's own java.util.concurrent, check 68\nok Android's own java.util.concurrent, check 69\nok Android's own java.util.concurrent, check 70\nok Android's own java.util.concurrent, check 71\nok Android's own java.util.concurrent, check 72\nok Android's own java.util.concurrent, check 73\nok Android's own java.util.concurrent, check 74\nok Android's own java.util.concurrent, check 75\nok Android's own java.util.concurrent, check 76\nok Android's own java.util.concurrent, check 77\nok Android's own java.util.concurrent, check 78\nok Android's own java.util.concurrent, check 79\nok Android's own java.util.concurrent, check 80\ndone: Android's own classes\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 4.9 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
+      "log": "ok Android's own java.util.concurrent, check 01\nok Android's own java.util.concurrent, check 02\nok Android's own java.util.concurrent, check 03\nok Android's own java.util.concurrent, check 04\nok Android's own java.util.concurrent, check 05\nok Android's own java.util.concurrent, check 06\nok Android's own java.util.concurrent, check 07\nok Android's own java.util.concurrent, check 08\nok Android's own java.util.concurrent, check 09\nok Android's own java.util.concurrent, check 10\nok Android's own java.util.concurrent, check 11\nok Android's own java.util.concurrent, check 12\nok Android's own java.util.concurrent, check 13\nok Android's own java.util.concurrent, check 14\nok Android's own java.util.concurrent, check 15\nok Android's own java.util.concurrent, check 16\nok Android's own java.util.concurrent, check 17\nok Android's own java.util.concurrent, check 18\nok Android's own java.util.concurrent, check 19\nok Android's own java.util.concurrent, check 20\nok Android's own java.util.concurrent, check 21\nok Android's own java.util.concurrent, check 22\nok Android's own java.util.concurrent, check 23\nok Android's own java.util.concurrent, check 24\nok Android's own java.util.concurrent, check 25\nok Android's own java.util.concurrent, check 26\nok Android's own java.util.concurrent, check 27\nok Android's own java.util.concurrent, check 28\nok Android's own java.util.concurrent, check 29\nok Android's own java.util.concurrent, check 30\nok Android's own java.util.concurrent, check 31\nok Android's own java.util.concurrent, check 32\nok Android's own java.util.concurrent, check 33\nok Android's own java.util.concurrent, check 34\nok Android's own java.util.concurrent, check 35\nok Android's own java.util.concurrent, check 36\nok Android's own java.util.concurrent, check 37\nok Android's own java.util.concurrent, check 38\nok Android's own java.util.concurrent, check 39\nok Android's own java.util.concurrent, check 40\nok Android's own java.util.concurrent, check 41\nok Android's own java.util.concurrent, check 42\nok Android's own java.util.concurrent, check 43\nok Android's own java.util.concurrent, check 44\nok Android's own java.util.concurrent, check 45\nok Android's own java.util.concurrent, check 46\nok Android's own java.util.concurrent, check 47\nok Android's own java.util.concurrent, check 48\nok Android's own java.util.concurrent, check 49\nok Android's own java.util.concurrent, check 50\nok Android's own java.util.concurrent, check 51\nok Android's own java.util.concurrent, check 52\nok Android's own java.util.concurrent, check 53\nok Android's own java.util.concurrent, check 54\nok Android's own java.util.concurrent, check 55\nok Android's own java.util.concurrent, check 56\nok Android's own java.util.concurrent, check 57\nok Android's own java.util.concurrent, check 58\nok Android's own java.util.concurrent, check 59\nok Android's own java.util.concurrent, check 60\nok Android's own java.util.concurrent, check 61\nok Android's own java.util.concurrent, check 62\nok Android's own java.util.concurrent, check 63\nok Android's own java.util.concurrent, check 64\nok Android's own java.util.concurrent, check 65\nok Android's own java.util.concurrent, check 66\nok Android's own java.util.concurrent, check 67\nok Android's own java.util.concurrent, check 68\nok Android's own java.util.concurrent, check 69\nok Android's own java.util.concurrent, check 70\nok Android's own java.util.concurrent, check 71\nok Android's own java.util.concurrent, check 72\nok Android's own java.util.concurrent, check 73\nok Android's own java.util.concurrent, check 74\nok Android's own java.util.concurrent, check 75\nok Android's own java.util.concurrent, check 76\nok Android's own java.util.concurrent, check 77\nok Android's own java.util.concurrent, check 78\nok Android's own java.util.concurrent, check 79\nok Android's own java.util.concurrent, check 80\ndone: Android's own classes\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -2692,9 +2903,14 @@
           "name": "a game's own screens, check 44",
           "passed": true,
           "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 45",
+          "passed": true,
+          "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\nok a game's own screens, check 45\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -2846,9 +3062,14 @@
           "name": "a game's own screens, check 29",
           "passed": true,
           "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 30",
+          "passed": true,
+          "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] EGL: created ES 2 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n[hvm] EGL: created ES 3 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm] desktop touch 0 160.0 142.0 finger 1\n[hvm] desktop touch 0 160.0 426.0 finger 2\n[hvm] desktop touch 1 170.0 142.0 finger 1\n[hvm] desktop touch 3 160.0 426.0 finger 2\n[hvm] desktop touch 3 170.0 142.0 finger 1\n[hvm] AndroidLog/i [Play]: a01 b01 a21 a21 b21 a21 b11 a11 \n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] EGL: created ES 2 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n[hvm] EGL: created ES 3 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm] desktop touch 0 160.0 142.0 finger 1\n[hvm] desktop touch 0 160.0 426.0 finger 2\n[hvm] desktop touch 1 170.0 142.0 finger 1\n[hvm] desktop touch 3 160.0 426.0 finger 2\n[hvm] desktop touch 3 170.0 142.0 finger 1\n[hvm] AndroidLog/i [Play]: a01 b01 a21 a21 b21 a21 b11 a11 \n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -3449,9 +3670,49 @@
           "name": "a game's own screens, check 48",
           "passed": true,
           "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 49",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 50",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 51",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 52",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 53",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 54",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 55",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 56",
+          "passed": true,
+          "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\nok a game's own screens, check 45\nok a game's own screens, check 46\nok a game's own screens, check 47\nok a game's own screens, check 48\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\nok a game's own screens, check 45\nok a game's own screens, check 46\nok a game's own screens, check 47\nok a game's own screens, check 48\nok a game's own screens, check 49\nok a game's own screens, check 50\nok a game's own screens, check 51\nok a game's own screens, check 52\nok a game's own screens, check 53\nok a game's own screens, check 54\nok a game's own screens, check 55\nok a game's own screens, check 56\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -3774,7 +4035,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 2 s, near 0x00000000\n  main's time in the last 2.9 s: 100% 0x00000000\n  main backtrace (running):\n    [HydrogenVM] glBindRenderbuffer\n[hvm] screenshot: /tmp/tmpb_p8b29k/DexViews-home/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 2 s, near 0x00000000\n  main's time in the last 2.9 s: 99% 0x00000000, 1% [HydrogenVM] glClear\n  main backtrace (running):\n    [HydrogenVM] glBindRenderbuffer\n[hvm] screenshot: /tmp/tmp9wjl4zqk/DexViews-home/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -3793,7 +4054,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmpb_p8b29k/DexMenu-home/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmp9wjl4zqk/DexMenu-home/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -3842,7 +4103,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmpb_p8b29k/DexPixels-home/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmp9wjl4zqk/DexPixels-home/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -3876,7 +4137,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmpb_p8b29k/DexTurn-home/shown.png (640x1136)\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\ndone: a game's own screens\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmp9wjl4zqk/DexTurn-home/shown.png (640x1136)\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -4140,6 +4401,11 @@
           "detail": ""
         },
         {
+          "name": "SDL's activity knows the screen's scale",
+          "passed": true,
+          "detail": ""
+        },
+        {
           "name": "sincosf(0) writes sin=0, cos=1",
           "passed": true,
           "detail": ""
@@ -4210,6 +4476,56 @@
           "detail": ""
         },
         {
+          "name": "pointers in a library with packed relocations",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "and those at odd places",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "and those to other libraries",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "throwing and catching come from the C++ library a game brings",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "what Android has comes from Android",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "uname is Linux on ARM and writes 390 bytes",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "getrlimit writes two words",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "getpwuid has bionic's layout",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "priorities and numbers of calls are Linux's",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "funopen seeks with 32-bit positions",
+          "passed": true,
+          "detail": ""
+        },
+        {
           "name": "mkdirat and openat start at a folder's descriptor",
           "passed": true,
           "detail": ""
@@ -4221,6 +4537,106 @@
         },
         {
           "name": "fdopendir lists the folder of a descriptor",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "dirfd gives a folder's descriptor",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "lseek64 goes where 32 bits can't",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "fstatat tells a link from its file",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "__readlink_chk reads it",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "ftruncate64 makes a file longer",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "fchdir goes to an open folder",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "unlinkat removes files and folders",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "closedir closes that descriptor too",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "clock_nanosleep sleeps until a moment, or for a while",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "sched_getaffinity names as many cores as sysconf",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "__FD_CLR_chk takes one out",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "__memchr_chk, hstrerror and fpathconf",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "dl_iterate_phdr names the library that holds a function",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "timer_create makes a timer",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "it calls the function again and again, on a thread of its own",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "and stops when told to",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "timer_delete takes it away",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a timer raises its signal, once",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a silent timer only counts",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "timer_create refuses what it can't do",
           "passed": true,
           "detail": ""
         },
@@ -4380,7 +4796,63 @@
           "detail": ""
         }
       ],
-      "log": "HydrogenVM Android Test Lab\nok sigaction(SIGUSR1=10) installs\nok raise(10) runs the SIGUSR1 handler\nok blocked signal is held\nok sigpending reports it\nok unblocking delivers it\nok pthread_kill reaches another thread\nok recursive mutex (type 1) relocks\nok errorcheck mutex (type 2) reports EDEADLK\nok futex wait times out with ETIMEDOUT\nok futex wake with no waiters returns 0\nok sched_setaffinity succeeds\nok /proc/self/maps exists\nok /proc/self/maps lists mappings\nok /proc/cpuinfo reports neon\nok auxv AT_HWCAP has NEON (bit 12)\nok generated code runs\nok cacheflush returns 0\nok rewritten code runs the new version\nok FindClass of an unknown plugin class\nok GetStaticMethodID on the plugin\nok plugin call returns an object, no exception\nok ToReflectedMethod/FromReflectedMethod round-trip\nok direct buffer keeps its address\nok direct buffer keeps its capacity\nok sincosf(0) writes sin=0, cos=1\nok sincos(0) writes sin=0, cos=1\nok __strlen_chk returns string length\nok __strchr_chk finds first match\nok __strrchr_chk finds last match\nok __FD_SET_chk / __FD_ISSET_chk tracks fd bit\nok __open_2 + __read_chk reads file bytes\nok strtoimax parses signed 64-bit decimal\nok strtoumax parses unsigned 64-bit hex\nok scandir + alphasort lists directory entries in order\nok getentropy(32) fills buffer and >256 sets EIO\nok SL_IID_RECORD OpenSL ES symbol resolves\nok feholdexcept/fesetenv use 4-byte Bionic fenv_t and accept FE_DFL_ENV (-1)\nok Linux ARMv7 kuser helpers (version, dmb, cmpxchg)\nok mkdirat and openat start at a folder's descriptor\nok faccessat finds the file there and not beside it\nok fdopendir lists the folder of a descriptor\nok socket Linux SOL_SOCKET, SO_REUSEADDR, SOCK_CLOEXEC\nok IPv4 loopback TCP and accept4 descriptor flags\nok MSG_PEEK preserves a byte and MSG_DONTWAIT returns Linux EAGAIN\nok offline IPv4 connect and sendto return ENETUNREACH\nok IPv6 loopback uses the 28-byte Linux sockaddr_in6\nok bionic numeric getaddrinfo places ai_addr after ai_canonname\nok AI_NUMERICHOST failure returns bionic EAI_NONAME (8)\nok bionic AI_NUMERICSERV value 8 rejects a named service\nok eventfd semaphore returns one per read and EAGAIN at zero\nok eventfd write updates poll readability\nok pipe2 descriptors inherit both requested flags\nok epoll ARM EABI payload and EPOLLONESHOT disable/rearm\nok timerfd one-shot awakens poll and reports one expiration\nok open Android scratch file for positional I/O\nok pread/pwrite and aligned 64-bit offsets preserve the descriptor position\nok MAP_PRIVATE writes are isolated and mmap offset selects a file page\nok ARM mmap2 takes a 4096-byte page index\nok sendfile updates its offset pointer while leaving input position unchanged\nok test WAV file created\nok MediaPlayer loads 100ms WAV, plays, and seeks\nok SoundPool loads, plays, stops, and unloads WAV\nok AAudio builder/stream opens, starts, writes 256 frames, and closes\nok __aeabi_uidivmod: 100 / 7 = 14 remainder 2\nok __aeabi_idivmod: -100 / 7 = -14 remainder -2\nok __aeabi_uldivmod: 10000000000 / 3 = 3333333333 remainder 1\nok __aeabi_ldivmod: -10000000000 / 7 = -1428571428 remainder -4\nok bionic __fpclassifyf: zero 0x10, normal 0x04, subnormal 0x08, infinite 0x01, NaN 0x02\nok bionic __fpclassifyd: zero 0x10, normal 0x04\nok dlopen of a system library returns a bionic soinfo\nok soinfo names its library and its hash table finds strlen\nok a symbol found through soinfo is callable and matches dlsym on the same handle\ndone: 0 failure(s)\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/8797B197-4A23-C1F98464\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 89 imports, 0 initializers\n[hvm:warn] Missing: JNI com/hvmtest/SomePlugin.instance()Lcom/hvmtest/SomePlugin;\n[hvm] Android Test Lab: 0 failure(s)\n[hvm] exited 0 with 1 stub hits (1 distinct missing APIs); see \"missingApis\" in the report\n"
+      "log": "HydrogenVM Android Test Lab\nok sigaction(SIGUSR1=10) installs\nok raise(10) runs the SIGUSR1 handler\nok blocked signal is held\nok sigpending reports it\nok unblocking delivers it\nok pthread_kill reaches another thread\nok recursive mutex (type 1) relocks\nok errorcheck mutex (type 2) reports EDEADLK\nok futex wait times out with ETIMEDOUT\nok futex wake with no waiters returns 0\nok sched_setaffinity succeeds\nok /proc/self/maps exists\nok /proc/self/maps lists mappings\nok /proc/cpuinfo reports neon\nok auxv AT_HWCAP has NEON (bit 12)\nok generated code runs\nok cacheflush returns 0\nok rewritten code runs the new version\nok FindClass of an unknown plugin class\nok GetStaticMethodID on the plugin\nok plugin call returns an object, no exception\nok ToReflectedMethod/FromReflectedMethod round-trip\nok direct buffer keeps its address\nok direct buffer keeps its capacity\nok SDL's activity knows the screen's scale\nok sincosf(0) writes sin=0, cos=1\nok sincos(0) writes sin=0, cos=1\nok __strlen_chk returns string length\nok __strchr_chk finds first match\nok __strrchr_chk finds last match\nok __FD_SET_chk / __FD_ISSET_chk tracks fd bit\nok __open_2 + __read_chk reads file bytes\nok strtoimax parses signed 64-bit decimal\nok strtoumax parses unsigned 64-bit hex\nok scandir + alphasort lists directory entries in order\nok getentropy(32) fills buffer and >256 sets EIO\nok SL_IID_RECORD OpenSL ES symbol resolves\nok feholdexcept/fesetenv use 4-byte Bionic fenv_t and accept FE_DFL_ENV (-1)\nok Linux ARMv7 kuser helpers (version, dmb, cmpxchg)\nok pointers in a library with packed relocations\nok and those at odd places\nok and those to other libraries\nok throwing and catching come from the C++ library a game brings\nok what Android has comes from Android\nok uname is Linux on ARM and writes 390 bytes\nok getrlimit writes two words\nok getpwuid has bionic's layout\nok priorities and numbers of calls are Linux's\nok funopen seeks with 32-bit positions\nok mkdirat and openat start at a folder's descriptor\nok faccessat finds the file there and not beside it\nok fdopendir lists the folder of a descriptor\nok dirfd gives a folder's descriptor\nok lseek64 goes where 32 bits can't\nok fstatat tells a link from its file\nok __readlink_chk reads it\nok ftruncate64 makes a file longer\nok fchdir goes to an open folder\nok unlinkat removes files and folders\nok closedir closes that descriptor too\nok clock_nanosleep sleeps until a moment, or for a while\nok sched_getaffinity names as many cores as sysconf\nok __FD_CLR_chk takes one out\nok __memchr_chk, hstrerror and fpathconf\nok dl_iterate_phdr names the library that holds a function\nok timer_create makes a timer\nok it calls the function again and again, on a thread of its own\nok and stops when told to\nok timer_delete takes it away\nok a timer raises its signal, once\nok a silent timer only counts\nok timer_create refuses what it can't do\nok socket Linux SOL_SOCKET, SO_REUSEADDR, SOCK_CLOEXEC\nok IPv4 loopback TCP and accept4 descriptor flags\nok MSG_PEEK preserves a byte and MSG_DONTWAIT returns Linux EAGAIN\nok offline IPv4 connect and sendto return ENETUNREACH\nok IPv6 loopback uses the 28-byte Linux sockaddr_in6\nok bionic numeric getaddrinfo places ai_addr after ai_canonname\nok AI_NUMERICHOST failure returns bionic EAI_NONAME (8)\nok bionic AI_NUMERICSERV value 8 rejects a named service\nok eventfd semaphore returns one per read and EAGAIN at zero\nok eventfd write updates poll readability\nok pipe2 descriptors inherit both requested flags\nok epoll ARM EABI payload and EPOLLONESHOT disable/rearm\nok timerfd one-shot awakens poll and reports one expiration\nok open Android scratch file for positional I/O\nok pread/pwrite and aligned 64-bit offsets preserve the descriptor position\nok MAP_PRIVATE writes are isolated and mmap offset selects a file page\nok ARM mmap2 takes a 4096-byte page index\nok sendfile updates its offset pointer while leaving input position unchanged\nok test WAV file created\nok MediaPlayer loads 100ms WAV, plays, and seeks\nok SoundPool loads, plays, stops, and unloads WAV\nok AAudio builder/stream opens, starts, writes 256 frames, and closes\nok __aeabi_uidivmod: 100 / 7 = 14 remainder 2\nok __aeabi_idivmod: -100 / 7 = -14 remainder -2\nok __aeabi_uldivmod: 10000000000 / 3 = 3333333333 remainder 1\nok __aeabi_ldivmod: -10000000000 / 7 = -1428571428 remainder -4\nok bionic __fpclassifyf: zero 0x10, normal 0x04, subnormal 0x08, infinite 0x01, NaN 0x02\nok bionic __fpclassifyd: zero 0x10, normal 0x04\nok dlopen of a system library returns a bionic soinfo\nok soinfo names its library and its hash table finds strlen\nok a symbol found through soinfo is callable and matches dlsym on the same handle\ndone: 0 failure(s)\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/4A886DA6-4678-1E61D36A\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 135 imports, 0 initializers\n[hvm] Loaded libhvmown.so at 0x04100000: 16 imports, 0 initializers\n[hvm:warn] Missing: JNI com/hvmtest/SomePlugin.instance()Lcom/hvmtest/SomePlugin;\n[hvm] Android Test Lab: 0 failure(s)\n[hvm] exited 0 with 1 stub hits (1 distinct missing APIs); see \"missingApis\" in the report\n"
+    },
+    {
+      "mode": "phone (Newer26)",
+      "exitCode": 0,
+      "finished": true,
+      "cases": [
+        {
+          "name": "the properties name the version the game is for",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "AAudio is there from Android 8 on",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "OpenGL ES 3 is given to the game that can't do without",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "eglCopyBuffers says that there are no pixmaps",
+          "passed": true,
+          "detail": ""
+        }
+      ],
+      "log": "ok the properties name the version the game is for\nok AAudio is there from Android 8 on\nok OpenGL ES 3 is given to the game that can't do without\nok eglCopyBuffers says that there are no pixmaps\ndone: 0 failure(s)\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/C8FEE38E-467F-39F8F7AC\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 10 imports, 0 initializers\n[hvm] EGL: created ES 3 context\n[hvm] Android Test Lab: 0 failure(s)\n"
+    },
+    {
+      "mode": "phone (Newer16)",
+      "exitCode": 0,
+      "finished": true,
+      "cases": [
+        {
+          "name": "the properties name the version the game is for",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "AAudio is there from Android 8 on",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "OpenGL ES 3 is given to the game that can't do without",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "eglCopyBuffers says that there are no pixmaps",
+          "passed": true,
+          "detail": ""
+        }
+      ],
+      "log": "ok the properties name the version the game is for\nok AAudio is there from Android 8 on\nok OpenGL ES 3 is given to the game that can't do without\nok eglCopyBuffers says that there are no pixmaps\ndone: 0 failure(s)\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/2ECFF573-468C-42F1E863\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 10 imports, 0 initializers\n[hvm] EGL: ES 3 request refused, waiting for ES 2 fallback\n[hvm] Android Test Lab: 0 failure(s)\n"
     },
     {
       "mode": "phone (DEX JNI round-trip)",
@@ -4458,7 +4930,7 @@
           "detail": ""
         }
       ],
-      "log": "ok FindClass and RegisterNatives accept a DEX-defined class\nok native to DEX to exported and registered natives plus host class fallback\nok interpreter exception is visible to JNI\nok ExceptionClear clears the pending JNI exception\nok DEX-created int array shares writes with JNI\nok JNI-created int array shares writes with DEX\nok separate NewStringUTF allocations keep distinct DEX identities\nok object-array element identity survives mutations from both runtimes\nok throwing DEX constructor returns NULL with a pending JNI exception\nok Java Thread.start runs through Process guest workers\nok DEX collections sort, copy, and dispatch ArrayList through List\nok Map supports a null key, returns the previous value, and removes it\nok Collections reverse and swap update the ArrayList order\nok Set accepts null, rejects duplicate insertion, and removes membership\ndone: JNI round-trip\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/ED6BABD5-4A28-CCCE6D68\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android Test Lab: 0 failure(s)\n",
+      "log": "ok FindClass and RegisterNatives accept a DEX-defined class\nok native to DEX to exported and registered natives plus host class fallback\nok interpreter exception is visible to JNI\nok ExceptionClear clears the pending JNI exception\nok DEX-created int array shares writes with JNI\nok JNI-created int array shares writes with DEX\nok separate NewStringUTF allocations keep distinct DEX identities\nok object-array element identity survives mutations from both runtimes\nok throwing DEX constructor returns NULL with a pending JNI exception\nok Java Thread.start runs through Process guest workers\nok DEX collections sort, copy, and dispatch ArrayList through List\nok Map supports a null key, returns the previous value, and removes it\nok Collections reverse and swap update the ArrayList order\nok Set accepts null, rejects duplicate insertion, and removes membership\ndone: JNI round-trip\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/D55CD614-4690-4B68179D\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmtestlab.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android Test Lab: 0 failure(s)\n",
       "group": "java"
     },
     {
@@ -4472,7 +4944,7 @@
           "detail": ""
         }
       ],
-      "log": "ok DEX activity constructs and runs the ordered lifecycle\ndone: DEX activity\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/4A991493-4A2E-D5646711\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: not watched long enough to tell if it is running, near 0x00000000\n  main's time in the last 1.0 s: 100% 0x00000000\n[hvm] still running after 1 s (stopped by --run-for)\n",
+      "log": "ok DEX activity constructs and runs the ordered lifecycle\ndone: DEX activity\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/65D4BB89-4696-53E55B9A\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: not watched long enough to tell if it is running, near 0x00000000\n  main's time in the last 1.0 s: 100% 0x00000000\n[hvm] still running after 1 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -4486,7 +4958,7 @@
           "detail": ""
         }
       ],
-      "log": "ok pool tasks, posted and delayed runnables run later and in order\ndone: DEX tasks\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/0803D228-4A33-178F6B7B\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  1 other thread: 1 idle\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n",
+      "log": "ok pool tasks, posted and delayed runnables run later and in order\ndone: DEX tasks\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/EFDB9A5C-469B-95F1096A\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  1 other thread: 1 idle\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -4895,7 +5367,7 @@
           "detail": ""
         }
       ],
-      "log": "ok Android's own java.util.concurrent, check 01\nok Android's own java.util.concurrent, check 02\nok Android's own java.util.concurrent, check 03\nok Android's own java.util.concurrent, check 04\nok Android's own java.util.concurrent, check 05\nok Android's own java.util.concurrent, check 06\nok Android's own java.util.concurrent, check 07\nok Android's own java.util.concurrent, check 08\nok Android's own java.util.concurrent, check 09\nok Android's own java.util.concurrent, check 10\nok Android's own java.util.concurrent, check 11\nok Android's own java.util.concurrent, check 12\nok Android's own java.util.concurrent, check 13\nok Android's own java.util.concurrent, check 14\nok Android's own java.util.concurrent, check 15\nok Android's own java.util.concurrent, check 16\nok Android's own java.util.concurrent, check 17\nok Android's own java.util.concurrent, check 18\nok Android's own java.util.concurrent, check 19\nok Android's own java.util.concurrent, check 20\nok Android's own java.util.concurrent, check 21\nok Android's own java.util.concurrent, check 22\nok Android's own java.util.concurrent, check 23\nok Android's own java.util.concurrent, check 24\nok Android's own java.util.concurrent, check 25\nok Android's own java.util.concurrent, check 26\nok Android's own java.util.concurrent, check 27\nok Android's own java.util.concurrent, check 28\nok Android's own java.util.concurrent, check 29\nok Android's own java.util.concurrent, check 30\nok Android's own java.util.concurrent, check 31\nok Android's own java.util.concurrent, check 32\nok Android's own java.util.concurrent, check 33\nok Android's own java.util.concurrent, check 34\nok Android's own java.util.concurrent, check 35\nok Android's own java.util.concurrent, check 36\nok Android's own java.util.concurrent, check 37\nok Android's own java.util.concurrent, check 38\nok Android's own java.util.concurrent, check 39\nok Android's own java.util.concurrent, check 40\nok Android's own java.util.concurrent, check 41\nok Android's own java.util.concurrent, check 42\nok Android's own java.util.concurrent, check 43\nok Android's own java.util.concurrent, check 44\nok Android's own java.util.concurrent, check 45\nok Android's own java.util.concurrent, check 46\nok Android's own java.util.concurrent, check 47\nok Android's own java.util.concurrent, check 48\nok Android's own java.util.concurrent, check 49\nok Android's own java.util.concurrent, check 50\nok Android's own java.util.concurrent, check 51\nok Android's own java.util.concurrent, check 52\nok Android's own java.util.concurrent, check 53\nok Android's own java.util.concurrent, check 54\nok Android's own java.util.concurrent, check 55\nok Android's own java.util.concurrent, check 56\nok Android's own java.util.concurrent, check 57\nok Android's own java.util.concurrent, check 58\nok Android's own java.util.concurrent, check 59\nok Android's own java.util.concurrent, check 60\nok Android's own java.util.concurrent, check 61\nok Android's own java.util.concurrent, check 62\nok Android's own java.util.concurrent, check 63\nok Android's own java.util.concurrent, check 64\nok Android's own java.util.concurrent, check 65\nok Android's own java.util.concurrent, check 66\nok Android's own java.util.concurrent, check 67\nok Android's own java.util.concurrent, check 68\nok Android's own java.util.concurrent, check 69\nok Android's own java.util.concurrent, check 70\nok Android's own java.util.concurrent, check 71\nok Android's own java.util.concurrent, check 72\nok Android's own java.util.concurrent, check 73\nok Android's own java.util.concurrent, check 74\nok Android's own java.util.concurrent, check 75\nok Android's own java.util.concurrent, check 76\nok Android's own java.util.concurrent, check 77\nok Android's own java.util.concurrent, check 78\nok Android's own java.util.concurrent, check 79\nok Android's own java.util.concurrent, check 80\ndone: Android's own classes\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/393DE081-4A39-9528ED7B\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
+      "log": "ok Android's own java.util.concurrent, check 01\nok Android's own java.util.concurrent, check 02\nok Android's own java.util.concurrent, check 03\nok Android's own java.util.concurrent, check 04\nok Android's own java.util.concurrent, check 05\nok Android's own java.util.concurrent, check 06\nok Android's own java.util.concurrent, check 07\nok Android's own java.util.concurrent, check 08\nok Android's own java.util.concurrent, check 09\nok Android's own java.util.concurrent, check 10\nok Android's own java.util.concurrent, check 11\nok Android's own java.util.concurrent, check 12\nok Android's own java.util.concurrent, check 13\nok Android's own java.util.concurrent, check 14\nok Android's own java.util.concurrent, check 15\nok Android's own java.util.concurrent, check 16\nok Android's own java.util.concurrent, check 17\nok Android's own java.util.concurrent, check 18\nok Android's own java.util.concurrent, check 19\nok Android's own java.util.concurrent, check 20\nok Android's own java.util.concurrent, check 21\nok Android's own java.util.concurrent, check 22\nok Android's own java.util.concurrent, check 23\nok Android's own java.util.concurrent, check 24\nok Android's own java.util.concurrent, check 25\nok Android's own java.util.concurrent, check 26\nok Android's own java.util.concurrent, check 27\nok Android's own java.util.concurrent, check 28\nok Android's own java.util.concurrent, check 29\nok Android's own java.util.concurrent, check 30\nok Android's own java.util.concurrent, check 31\nok Android's own java.util.concurrent, check 32\nok Android's own java.util.concurrent, check 33\nok Android's own java.util.concurrent, check 34\nok Android's own java.util.concurrent, check 35\nok Android's own java.util.concurrent, check 36\nok Android's own java.util.concurrent, check 37\nok Android's own java.util.concurrent, check 38\nok Android's own java.util.concurrent, check 39\nok Android's own java.util.concurrent, check 40\nok Android's own java.util.concurrent, check 41\nok Android's own java.util.concurrent, check 42\nok Android's own java.util.concurrent, check 43\nok Android's own java.util.concurrent, check 44\nok Android's own java.util.concurrent, check 45\nok Android's own java.util.concurrent, check 46\nok Android's own java.util.concurrent, check 47\nok Android's own java.util.concurrent, check 48\nok Android's own java.util.concurrent, check 49\nok Android's own java.util.concurrent, check 50\nok Android's own java.util.concurrent, check 51\nok Android's own java.util.concurrent, check 52\nok Android's own java.util.concurrent, check 53\nok Android's own java.util.concurrent, check 54\nok Android's own java.util.concurrent, check 55\nok Android's own java.util.concurrent, check 56\nok Android's own java.util.concurrent, check 57\nok Android's own java.util.concurrent, check 58\nok Android's own java.util.concurrent, check 59\nok Android's own java.util.concurrent, check 60\nok Android's own java.util.concurrent, check 61\nok Android's own java.util.concurrent, check 62\nok Android's own java.util.concurrent, check 63\nok Android's own java.util.concurrent, check 64\nok Android's own java.util.concurrent, check 65\nok Android's own java.util.concurrent, check 66\nok Android's own java.util.concurrent, check 67\nok Android's own java.util.concurrent, check 68\nok Android's own java.util.concurrent, check 69\nok Android's own java.util.concurrent, check 70\nok Android's own java.util.concurrent, check 71\nok Android's own java.util.concurrent, check 72\nok Android's own java.util.concurrent, check 73\nok Android's own java.util.concurrent, check 74\nok Android's own java.util.concurrent, check 75\nok Android's own java.util.concurrent, check 76\nok Android's own java.util.concurrent, check 77\nok Android's own java.util.concurrent, check 78\nok Android's own java.util.concurrent, check 79\nok Android's own java.util.concurrent, check 80\ndone: Android's own classes\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/16352DCB-46A1-1358EBFD\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -5122,9 +5594,14 @@
           "name": "a game's own screens, check 44",
           "passed": true,
           "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 45",
+          "passed": true,
+          "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/41E7D7C9-4A4E-C58DC2B9\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\nok a game's own screens, check 45\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/A65984B6-46B6-43BAFD3B\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -5276,9 +5753,14 @@
           "name": "a game's own screens, check 29",
           "passed": true,
           "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 30",
+          "passed": true,
+          "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/838187FF-4A55-7EDAF9F8\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] EGL: created ES 2 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n[hvm] EGL: created ES 3 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm] desktop touch 0 160.0 142.0 finger 1\n[hvm] desktop touch 0 160.0 426.0 finger 2\n[hvm] desktop touch 1 170.0 142.0 finger 1\n[hvm] desktop touch 3 160.0 426.0 finger 2\n[hvm] desktop touch 3 170.0 142.0 finger 1\n[hvm] AndroidLog/i [Play]: a01 b01 a21 a21 b21 a21 b11 a11 \n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/43C93B0A-46BD-FCF9A3B2\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] EGL: created ES 2 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n[hvm] EGL: created ES 3 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm] desktop touch 0 160.0 142.0 finger 1\n[hvm] desktop touch 0 160.0 426.0 finger 2\n[hvm] desktop touch 1 170.0 142.0 finger 1\n[hvm] desktop touch 3 160.0 426.0 finger 2\n[hvm] desktop touch 3 170.0 142.0 finger 1\n[hvm] AndroidLog/i [Play]: a01 b01 a21 a21 b21 a21 b11 a11 \n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 4 s, near 0x00000000\n  main's time in the last 5.0 s: 100% 0x00000000\n[hvm] still running after 5 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -5632,7 +6114,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\nok a game's own screens, check 45\nok a game's own screens, check 46\nok a game's own screens, check 47\nok a game's own screens, check 48\nok a game's own screens, check 49\nok a game's own screens, check 50\nok a game's own screens, check 51\nok a game's own screens, check 52\nok a game's own screens, check 53\nok a game's own screens, check 54\nok a game's own screens, check 55\nok a game's own screens, check 56\nok a game's own screens, check 57\nok a game's own screens, check 58\nok a game's own screens, check 59\nok a game's own screens, check 60\nok a game's own screens, check 61\nok a game's own screens, check 62\nok a game's own screens, check 63\nok a game's own screens, check 64\nok a game's own screens, check 65\nok a game's own screens, check 66\nok a game's own screens, check 67\nok a game's own screens, check 68\nok a game's own screens, check 69\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/BE7EF9D0-4A64-AF622680\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\nok a game's own screens, check 45\nok a game's own screens, check 46\nok a game's own screens, check 47\nok a game's own screens, check 48\nok a game's own screens, check 49\nok a game's own screens, check 50\nok a game's own screens, check 51\nok a game's own screens, check 52\nok a game's own screens, check 53\nok a game's own screens, check 54\nok a game's own screens, check 55\nok a game's own screens, check 56\nok a game's own screens, check 57\nok a game's own screens, check 58\nok a game's own screens, check 59\nok a game's own screens, check 60\nok a game's own screens, check 61\nok a game's own screens, check 62\nok a game's own screens, check 63\nok a game's own screens, check 64\nok a game's own screens, check 65\nok a game's own screens, check 66\nok a game's own screens, check 67\nok a game's own screens, check 68\nok a game's own screens, check 69\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/A5BA46FF-46CD-2D60E7D5\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -5879,9 +6361,49 @@
           "name": "a game's own screens, check 48",
           "passed": true,
           "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 49",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 50",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 51",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 52",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 53",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 54",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 55",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "a game's own screens, check 56",
+          "passed": true,
+          "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\nok a game's own screens, check 45\nok a game's own screens, check 46\nok a game's own screens, check 47\nok a game's own screens, check 48\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/9BBC52AA-4A69-68DAEC00\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\nok a game's own screens, check 36\nok a game's own screens, check 37\nok a game's own screens, check 38\nok a game's own screens, check 39\nok a game's own screens, check 40\nok a game's own screens, check 41\nok a game's own screens, check 42\nok a game's own screens, check 43\nok a game's own screens, check 44\nok a game's own screens, check 45\nok a game's own screens, check 46\nok a game's own screens, check 47\nok a game's own screens, check 48\nok a game's own screens, check 49\nok a game's own screens, check 50\nok a game's own screens, check 51\nok a game's own screens, check 52\nok a game's own screens, check 53\nok a game's own screens, check 54\nok a game's own screens, check 55\nok a game's own screens, check 56\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/EA576EF9-46D2-E6B2B251\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -6015,7 +6537,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/7280014C-4A6E-22A1509D\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] DEX System.loadLibrary(\"main\")\n[hvm] AndroidLog/i [System.out]: a line for the log: 5\n[hvm] AndroidLog/i [System.out]: and one to the other\n[hvm] Android: the game asked to exit\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/BF47A956-46D7-9FFF8847\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] DEX System.loadLibrary(\"main\")\n[hvm] AndroidLog/i [System.out]: a line for the log: 5\n[hvm] AndroidLog/i [System.out]: and one to the other\n[hvm] Android: the game asked to exit\n",
       "group": "java"
     },
     {
@@ -6204,7 +6726,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/910C9429-4A73-33822073\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 2 s, near 0x00000000\n  main's time in the last 2.9 s: 100% 0x00000000\n  main backtrace (running):\n    [HydrogenVM] glBindRenderbuffer\n[hvm] screenshot: /tmp/tmpb_p8b29k/DexViews-home-phone/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\nok a game's own screens, check 08\nok a game's own screens, check 09\nok a game's own screens, check 10\nok a game's own screens, check 11\nok a game's own screens, check 12\nok a game's own screens, check 13\nok a game's own screens, check 14\nok a game's own screens, check 15\nok a game's own screens, check 16\nok a game's own screens, check 17\nok a game's own screens, check 18\nok a game's own screens, check 19\nok a game's own screens, check 20\nok a game's own screens, check 21\nok a game's own screens, check 22\nok a game's own screens, check 23\nok a game's own screens, check 24\nok a game's own screens, check 25\nok a game's own screens, check 26\nok a game's own screens, check 27\nok a game's own screens, check 28\nok a game's own screens, check 29\nok a game's own screens, check 30\nok a game's own screens, check 31\nok a game's own screens, check 32\nok a game's own screens, check 33\nok a game's own screens, check 34\nok a game's own screens, check 35\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/38DB1A6A-46DC-B0A0428E\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 2 s, near 0x00000000\n  main's time in the last 2.9 s: 98% 0x00000000, 1% [HydrogenVM] glClear, 1% [HydrogenVM] glRenderbufferStorage\n[hvm] screenshot: /tmp/tmp9wjl4zqk/DexViews-home-phone/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -6223,7 +6745,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/92C66430-4A81-EF1BF511\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmpb_p8b29k/DexMenu-home-phone/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/0D3D3FE3-46EA-6C5B8074\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmp9wjl4zqk/DexMenu-home-phone/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -6272,7 +6794,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/6DECB919-4A87-A9CDB71C\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 99% 0x00000000, 1% [HydrogenVM] android:ANativeWindow_unlockAndPost\n[hvm] screenshot: /tmp/tmpb_p8b29k/DexPixels-home-phone/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\nok a game's own screens, check 05\nok a game's own screens, check 06\nok a game's own screens, check 07\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/A1A53C09-46EF-277BA824\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmp9wjl4zqk/DexPixels-home-phone/shown.png (1136x640)\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -6306,7 +6828,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/315AED17-4A8C-64FB3E6F\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmpb_p8b29k/DexTurn-home-phone/shown.png (640x1136)\n[hvm] still running after 3 s (stopped by --run-for)\n",
+      "log": "ok a game's own screens, check 01\nok a game's own screens, check 02\nok a game's own screens, check 03\nok a game's own screens, check 04\ndone: a game's own screens\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/357F01FD-46F4-E228EDC7\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libgdx.so at 0x04000000: 10 imports, 0 initializers\n[hvm] Android: libgdx.so (libGDX (DEX activity)), surface 1136x640\n[hvm] Android: libgdx.so JNI_OnLoad returned 0x10006\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: in HydrogenVM, no guest instructions in the last 5 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] screenshot: /tmp/tmp9wjl4zqk/DexTurn-home-phone/shown.png (640x1136)\n[hvm] still running after 3 s (stopped by --run-for)\n",
       "group": "java"
     },
     {
@@ -6330,7 +6852,7 @@
           "detail": ""
         }
       ],
-      "log": "ok XashActivity creates a window and reads its depth and red bits\nok XashActivity receives the data and library directories\nok XashActivity combines base texture and light map\ndone: XashActivity driver\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/D7048515-4A91-201B652B\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libxash.so at 0x04000000: 17 imports, 0 initializers\n[hvm] Android: libxash.so (Xash3D), surface 1136x640\n[hvm:warn] Xash3D: no valve/liblist.gam or valve/gameinfo.txt found. Add Half-Life data in Files & Saves under Documents/xash/valve.\n[hvm] GPU: OpenGL ES 1.1 runs on an ES 2 context (fixed function in shaders)\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm] Android: the game asked to exit\n"
+      "log": "ok XashActivity creates a window and reads its depth and red bits\nok XashActivity receives the data and library directories\nok XashActivity combines base texture and light map\ndone: XashActivity driver\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/BFB977D3-46FA-9CC8C516\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libxash.so at 0x04000000: 17 imports, 0 initializers\n[hvm] Android: libxash.so (Xash3D), surface 1136x640\n[hvm:warn] Xash3D: no valve/liblist.gam or valve/gameinfo.txt found. Add Half-Life data in Files & Saves under Documents/xash/valve.\n[hvm] GPU: OpenGL ES 1.1 runs on an ES 2 context (fixed function in shaders)\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm] Android: the game asked to exit\n"
     },
     {
       "mode": "phone (Unity 4 driver)",
@@ -6348,7 +6870,7 @@
           "detail": ""
         }
       ],
-      "log": "ok Unity Class array proxy forwards Runnable with the full callback handle\nok Unity 4 nativeRecreateGfxState(Surface) receives a window before the first nativeRender\ndone: Unity 4 driver\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/8C3A9BA3-4A9F-3934C9BE\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libunity.so at 0x04000000: 2 imports, 0 initializers\n[hvm] Android: libunity.so (Unity), surface 1136x640\n[hvm] Android: libunity.so JNI_OnLoad returned 0x10006\n[hvm:warn] Android: libmain has no NativeLoader.load\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFile\n[hvm:warn] Android: Unity has no UnityPlayer.initJni\n[hvm:warn] Android: Unity has no UnityPlayer.nativeInitWWW\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Android: Unity has no UnityPlayer.nativePause\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 2 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n"
+      "log": "ok Unity Class array proxy forwards Runnable with the full callback handle\nok Unity 4 nativeRecreateGfxState(Surface) receives a window before the first nativeRender\ndone: Unity 4 driver\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/72DA7E23-4708-B2DCFF56\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libunity.so at 0x04000000: 2 imports, 0 initializers\n[hvm] Android: libunity.so (Unity), surface 1136x640\n[hvm] Android: libunity.so JNI_OnLoad returned 0x10006\n[hvm:warn] Android: libmain has no NativeLoader.load\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFile\n[hvm:warn] Android: Unity has no UnityPlayer.initJni\n[hvm:warn] Android: Unity has no UnityPlayer.nativeInitWWW\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Android: Unity has no UnityPlayer.nativePause\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 2 s, near 0x00000000\n  main's time in the last 3.0 s: 100% 0x00000000\n[hvm] still running after 3 s (stopped by --run-for)\n"
     },
     {
       "mode": "phone (NativeActivity)",
@@ -6406,7 +6928,7 @@
           "detail": ""
         }
       ],
-      "log": "ok NativeActivity exposes Android activity class\nok NativeActivity retains native JNI dispatch with bundled DEX\nok NativeActivity creates lifecycle pipe\nok NativeActivity lifecycle pipe\nok NativeActivity closed descriptor is forgotten\nok NativeActivity callbacks\nok NativeActivity window creates both shader stages\nok NativeActivity EGL draw\nok EGL offers no ES 3 config and refuses an ES 3 context with EGL_BAD_MATCH\nok NativeActivity touch input\ndone: native_activity\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/23223D93-4AA4-F2DFB08C\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmnativeactivity.so at 0x04000000: 32 imports, 0 initializers\n[hvm] Android: libhvmnativeactivity.so (NativeActivity), surface 1136x640\n[hvm] EGL: created ES 2 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n"
+      "log": "ok NativeActivity exposes Android activity class\nok NativeActivity retains native JNI dispatch with bundled DEX\nok NativeActivity creates lifecycle pipe\nok NativeActivity lifecycle pipe\nok NativeActivity closed descriptor is forgotten\nok NativeActivity callbacks\nok NativeActivity window creates both shader stages\nok NativeActivity EGL draw\nok EGL offers no ES 3 config and refuses an ES 3 context with EGL_BAD_MATCH\nok NativeActivity touch input\ndone: native_activity\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/17A3CB4D-470D-6C03EC8D\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmnativeactivity.so at 0x04000000: 32 imports, 0 initializers\n[hvm] Android: libhvmnativeactivity.so (NativeActivity), surface 1136x640\n[hvm] EGL: created ES 2 context\n[hvm] GPU: drawable 1136x640 for renderbuffer 1 (RGBA8 storage)\n[hvm:warn] GPU: direct present unavailable; reading frames back\n"
     },
     {
       "mode": "phone (native game paused, resumed and closed)",
@@ -6429,7 +6951,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a native game is paused when the player leaves\nok a native game resumes when the player returns\nok a native game can save when the player closes it\ndone: native lifecycle\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/38DF89F8-4AB2-19FFEFA5\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmnativelifecycle.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libhvmnativelifecycle.so (NativeActivity), surface 1136x640\n[hvm] lifecycle: background at 0.6 s\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.2 s\n[hvm] Android: the game resumed\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: not watched long enough to tell if it is running, near 0x00000000\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n"
+      "log": "ok a native game is paused when the player leaves\nok a native game resumes when the player returns\nok a native game can save when the player closes it\ndone: native lifecycle\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/64ED519A-471B-92B6C4DF\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libhvmnativelifecycle.so at 0x04000000: 1 imports, 0 initializers\n[hvm] Android: libhvmnativelifecycle.so (NativeActivity), surface 1136x640\n[hvm] lifecycle: background at 0.6 s\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.2 s\n[hvm] Android: the game resumed\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: not watched long enough to tell if it is running, near 0x00000000\n  main's time in the last 2.0 s: 100% 0x00000000\n[hvm] still running after 2 s (stopped by --run-for)\n"
     },
     {
       "mode": "phone (put away in slow motion)",
@@ -6442,7 +6964,7 @@
           "detail": ""
         }
       ],
-      "log": "ok a game in slow motion that is put away hears of it before its frame is over\ndone: slow motion\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/8390570C-4AB7-9916B7CC\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libunity.so at 0x04000000: 2 imports, 0 initializers\n[hvm] Android: libunity.so (Unity), surface 1136x640\n[hvm] Android: libunity.so JNI_OnLoad returned 0x10006\n[hvm:warn] Android: libmain has no NativeLoader.load\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFile\n[hvm:warn] Android: Unity has no UnityPlayer.initJni\n[hvm:warn] Android: Unity has no UnityPlayer.nativeInitWWW\n[hvm:warn] Android: Unity has no UnityPlayer.nativeRecreateGfxState\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] lifecycle: background at 0.6 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 0.8 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm] lifecycle: background at 0.8 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.0 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm] lifecycle: background at 1.0 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.2 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 0 s, near 0x00000000\n  main's time in the last 1.5 s: 100% 0x00000000\n  main backtrace (running):\n    0x040014a4\n[hvm] still running after 2 s (stopped by --run-for)\n"
+      "log": "ok a game in slow motion that is put away hears of it before its frame is over\ndone: slow motion\nphone mode: 16 KB pages, GLES1 emulation, no /proc, case-insensitive files, 1536 MB memory, container /tmp/hvm-phone-containers/7E61D716-4720-11924F1E\n[hvm] GPU: OpenGL ES calls go to the host driver (EGL (Mesa))\n[hvm] Loaded libunity.so at 0x04000000: 2 imports, 0 initializers\n[hvm] Android: libunity.so (Unity), surface 1136x640\n[hvm] Android: libunity.so JNI_OnLoad returned 0x10006\n[hvm:warn] Android: libmain has no NativeLoader.load\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFile\n[hvm:warn] Android: Unity has no UnityPlayer.initJni\n[hvm:warn] Android: Unity has no UnityPlayer.nativeInitWWW\n[hvm:warn] Android: Unity has no UnityPlayer.nativeRecreateGfxState\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] lifecycle: background at 0.6 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 0.8 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm] lifecycle: background at 0.8 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.0 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm] lifecycle: background at 1.0 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game is paused in the background\n[hvm] lifecycle: foreground at 1.2 s\n[hvm:warn] Android: Unity has no UnityPlayer.nativeResume\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm] Android: the game resumed\n[hvm:warn] Android: Unity has no UnityPlayer.nativeFocusChanged\n[hvm:warn] Snapshot: the player stopped the game; the main thread is running guest code\n  main: running guest code, 0.0M instructions in the last 0 s, near 0x00000000\n  main's time in the last 1.5 s: 100% 0x00000000\n  main backtrace (running):\n    0x040014a4\n[hvm] still running after 2 s (stopped by --run-for)\n"
     }
   ]
 }
