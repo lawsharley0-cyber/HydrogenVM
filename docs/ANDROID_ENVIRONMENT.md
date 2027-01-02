@@ -62,7 +62,7 @@ compiled, 46 are changed.
 | Drawing, Java's own classes | the boot library that games use too (`src/runtime/android/boot`) |
 
 `hvm run APP --android-system DIR` turns it on, `--android-app DIR` adds another installed app. Without the first, nothing of it
-loads. Not in the iPhone app yet: that waits for the home screen, and for a small enough download.
+loads.
 
 ## The home screen works (2027-01-02)
 
@@ -77,8 +77,7 @@ next to it. The Home key (`--key 3@SECONDS`; Back is 4) leads back.
 - Settings are saved as in Android (`shared_prefs/*.xml`), with Android's own XML classes. Those are in the boot library, so games have them
   too: until now they had none (`XmlPullParser`, SAX, DOM, and writing a document with `Transformer`).
 
-Not there yet: widgets on the home screen, broadcasts to other apps (the log says which), an answer from another app's activity,
-Back to the app that opened this one, and pictures that Android 4 can't read as an icon (Android 8's adaptive icons).
+Not there yet: broadcasts to games (the log says which), an answer from another app's activity, Back to the app that opened this one, and pictures that Android 4 can't read as an icon (Android 8's adaptive icons).
 
 ## On the iPhone (2027-01-02)
 
@@ -90,11 +89,31 @@ Settings has "Boot into Android", and the Android theme's app drawer has "Boot A
 - At the first start the phone unpacks it (`Loader::installAndroidSystem`, 50 MB; `hvm android-system ARCHIVE FOLDER` does the same) into
   `Application Support/HydrogenVM/AndroidSystem`, and again when an update brings another version. What the apps keep is next to it, in
   `AndroidPhone`, and stays.
-- `AndroidPhoneView.swift` shows the apps, one session after the other, between HydrogenVM's status bar and the three keys. The third
-  key leaves Android for now; the list of recent apps belongs to the status bar's step.
+- `AndroidPhoneView.swift` shows the apps, one session after the other, above the three keys. The third is Android's list of recent apps.
 - A game that is tapped there opens in HydrogenVM's own player, with its save, mods and settings. When it ends, the home screen comes back.
-- The home screen starts with the Calculator and the Clock in its bottom row (`apps/Launcher2/`) and an icon for every game. `Shortcuts.java`
+- The Home key and the recent apps leave a game where it is: it waits in the background, as when the phone gets a call, while the home
+  screen runs beside it (`AndroidVisit` in `RunView.swift`). Its icon, or its picture in the recent apps, goes on with it; another game, or
+  too little memory, saves and ends it first.
+- The home screen starts with Settings, the Calculator, the Clock and HydrogenVM in its bottom row (`apps/Launcher2/`) and an icon for every game. `Shortcuts.java`
   asks for those icons as Android's shops did when something was installed, and takes one away when its game is gone. An icon that the
   player removed doesn't come back.
-- `tools/android_environment_test.py` starts the home screen, opens a game and the Calculator, goes back Home, removes the game, calculates
-  and opens the Clock, and looks at what each of them kept. CI runs it on every pull request.
+- `tools/android_environment_test.py` uses the home screen, the recent apps, the panel with notifications, Settings, the keyboard, the
+  Calculator and the Clock with an alarm, and looks at what each of them kept. CI runs it on every pull request.
+
+## Status bar, notifications, keyboard, Settings, widgets (2027-01-02)
+
+All of it is Android's own code again: SystemUI, LatinIME and a Settings with only the pages that do something here.
+
+| Part | How |
+|---|---|
+| Status bar and panel | SystemUI's `PhoneStatusBar` runs in the program of whichever app is in front (`Bar.java`). The battery is the iPhone's (`hostBattery`). |
+| Notifications | `Notices.java` keeps them in `data/system/notifications.txt`, one line each. A game's own come through HydrogenVM's Java layer (`JavaNotices.cpp`) into the same file; `hvm run GAME --android-notices FILE` shows it. A tap opens the game. |
+| Recent apps | `Recents.java`: the apps in `recents.txt`, their last pictures in `recent/`, and in `ended.txt` what was swiped away, which the iPhone app then ends. Key 187. |
+| Keyboard | LatinIME as an input method (`Typing.java`). It has no word list yet, so it suggests nothing, and its settings don't offer what isn't there. |
+| Widgets | `AppWidgetService` from Android, for the widgets of Android's own apps (the Clock's). |
+| Settings | Display (wallpaper, size of letters), language and keyboard, date and time (24 hours), about. `Settings.patch` takes out the rest. |
+| Alarms | `Alarms.java`. They go off over whatever is in front while Android is open, with the Clock's own sound. Not while a game or nothing runs. |
+| Sound | Android's `MediaPlayer` on the emulator's mixer (`System.cpp`). |
+| The way out | `apps/HydrogenVM`: an icon that leads back to HydrogenVM's library. |
+
+Known gaps: word suggestions, key clicks, a choice of ringtones, `SoundPool` and `AudioTrack` for Android's own apps, and alarms of games that don't run.

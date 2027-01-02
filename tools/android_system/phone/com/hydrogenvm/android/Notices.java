@@ -73,6 +73,7 @@ final class Notices extends INotificationManagerDefault {
         final Context its = Phone.context().createPackageContext(v[0], 0);
         final Notification n = new Notification(Integer.parseInt(v[4]), out(v[8]), Long.parseLong(v[3]));
         if (n.icon == 0) n.icon = its.getApplicationInfo().icon;
+        if (n.icon == 0) n.icon = android.R.drawable.sym_def_app_icon;   // a game without one
         n.iconLevel = Integer.parseInt(v[5]);
         n.number = Integer.parseInt(v[6]);
         n.flags = Integer.parseInt(v[7]);
