@@ -1550,6 +1550,8 @@ std::string Process::mapPath(const std::string& guestPath) const {
     // Phone mode: the iPhone has no /proc or /sys; never let the Linux host's answer.
     if (cfg_.phoneMode && (matchesPathPrefix(norm, "/proc") || matchesPathPrefix(norm, "/sys")))
         return homePath_ + "/.hvm-phone-absent" + norm;
+    // "Boot into Android": Android's own files, such as the fonts of its apps.
+    if (!cfg_.androidSystem.empty() && matchesPathPrefix(norm, "/system")) return cfg_.androidSystem + norm.substr(7);
     // Guest paths, most specific first (the bundle sits inside the home).
     if (matchesPathPrefix(norm, guestBundlePath_)) {
         auto suffix = norm.substr(guestBundlePath_.size());

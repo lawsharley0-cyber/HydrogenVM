@@ -9,6 +9,7 @@
 namespace Hydrogen::Runtime::Android::Dex::JavaText {
 
 std::string toUtf8(std::u16string_view text);
+std::u16string fromUtf8(std::string_view text);
 
 // The shortest digits that read back as the same number; 1.0E10 from ten million on and below a thousandth.
 std::u16string number(double value);

@@ -96,3 +96,9 @@ libcore.java.io.OldObjectInputStreamGetFieldTest.test_getException
 libcore.java.io.OldObjectInputStreamGetFieldTest.test_getObjectStreamClass
 libcore.java.io.OldObjectOutputStreamPutFieldTest.test_put
 libcore.java.io.OldObjectOutputStreamPutFieldTest.test_writeLjava_io_ObjectOutputStream
+
+# Collator has the usual order, without rules of a program's own and without CollationElementIterator
+libcore.java.text.CollatorTest.testEqualsObject
+libcore.java.text.CollatorTest.testGetCollationElementIteratorCharacterIterator
+libcore.java.text.CollatorTest.testGetCollationElementIteratorString
+libcore.java.text.CollatorTest.test_Harmony_1352

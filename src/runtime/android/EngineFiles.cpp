@@ -5,6 +5,7 @@
 #include "runtime/android/dex/JavaText.hpp"
 #include "runtime/android/dex/Machine.hpp"
 #include "runtime/android/dex/TextCodec.hpp"
+#include "runtime/foundation/UnicodeNormalize.hpp"
 #include "runtime/libc/Digests.hpp"
 #include <fcntl.h>
 #include <filesystem>
@@ -184,6 +185,20 @@ void registerEngineFiles(Process& p, Jni& j) {
         const int fd = descriptorOf(j, self);
         if (fd < 0 || ::fsync(fd) != 0) throw Dex::JavaException{u"Ljava/io/SyncFailedException;"};
         return JValue(0);
+    });
+
+    // ICU's numbers for the forms: 2 NFD, 3 NFKD, 4 NFC, 5 NFKC.
+    static const auto normal = [](const std::u16string& text, uint32_t form) {
+        using Foundation::NormalizationForm;
+        constexpr NormalizationForm forms[] = {NormalizationForm::D, NormalizationForm::KD, NormalizationForm::C, NormalizationForm::KC};
+        return Foundation::unicodeNormalize(text, forms[(form - 2) & 3]);
+    };
+    j.method("libcore/icu/NativeNormalizer", "normalizeImpl", "(Ljava/lang/String;I)Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto& a) {
+        return JValue(j.newString(Dex::JavaText::toUtf8(normal(Dex::JavaText::fromUtf8(j.string(jobject(a[0]))), uint32_t(a[1])))));
+    });
+    j.method("libcore/icu/NativeNormalizer", "isNormalizedImpl", "(Ljava/lang/String;I)Z", [](Jni& j, Ctx&, jobject, const auto& a) {
+        const std::u16string text = Dex::JavaText::fromUtf8(j.string(jobject(a[0])));
+        return JValue(normal(text, uint32_t(a[1])) == text);
     });
 
     j.method("libcore/io/LogOutput", "log", "(Ljava/lang/String;)V", [](Jni& j, Ctx& x, jobject, const auto& a) {

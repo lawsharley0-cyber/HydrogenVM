@@ -2234,6 +2234,9 @@ struct SystemDriver : Driver {
 std::unique_ptr<Driver> driverFor(Process& p, Jni& j) {
     if (!p.config().androidSystem.empty()) {
         j.interpretsDex.store(true, std::memory_order_relaxed);
+        p.setenv("EXTERNAL_STORAGE", externalRoot(p));
+        std::error_code failed;
+        std::filesystem::create_directories(externalRoot(p), failed);
         return std::make_unique<SystemDriver>(j);
     }
     const auto& lib = p.service<Library>();

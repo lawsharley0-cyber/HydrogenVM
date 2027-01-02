@@ -32,16 +32,21 @@ BASE = "frameworks/base"
 # An earlier one wins where two have the same file.
 PARTS = {"policy": (BASE, "policy/src"), "core": (BASE, "core/java"), "telephony": (BASE, "telephony/java"), "media": (BASE, "media/java"),
          "location": (BASE, "location/java"), "wifi": (BASE, "wifi/java"), "opengl": (BASE, "opengl/java"), "graphics": (BASE, "graphics/java"),
-         "dalvik": ("libcore", "dalvik/src/main/java"), "luni": ("libcore", "luni/src/main/java")}
+         "dalvik": ("libcore", "dalvik/src/main/java"), "luni": ("libcore", "luni/src/main/java"),
+         "tagsoup": ("external/tagsoup", "src"), "server": (BASE, "services/java")}
 OF_LIBCORE = ("dalvik/", "libcore/", "org/apache/harmony/", "org/apache/commons/", "org/kxml2/")   # the rest is in boot/java
 LEFT_OUT = ("android/webkit/", "android/net/http/", "org/apache/harmony/xnet/", "org/apache/harmony/xml/")
 APPS = {"Calculator": "packages/apps/Calculator", "DeskClock": "packages/apps/DeskClock", "Launcher2": "packages/apps/Launcher2"}
 SUPPORT = ("frameworks/support", "v4")   # a source folder for each Android version
 HIDDEN = ["honeycomb_mr2/android/support/v4/os/ParcelableCompatHoneycombMR2.java"]   # its class has another name
+FONTS = ["AndroidClock.ttf", "AndroidClock_Highlight.ttf", "AndroidClock_Solid.ttf", "Clockopia.ttf"]   # Roboto is in the engine
 # What nothing else refers to by name, or only its compiled form.
 FIRST = ["android/view/View", "android/view/LayoutInflater", "android/widget/EditText", "android/widget/ListView", "android/widget/ViewSwitcher",
          "android/widget/PopupMenu", "android/view/WindowManagerImpl", "android/app/LoaderManager", "android/app/FragmentManager",
-         "android/animation/TimeAnimator", "com/android/internal/policy/impl/Policy"]
+         "android/animation/TimeAnimator", "com/android/internal/policy/impl/Policy", "com/android/server/AppWidgetService"]
+# Need their own engines: pictures worked out by a graphics chip, files over USB, safe connections, a phone's numbers, a voice.
+NOT_PUBLIC = ("android/renderscript/", "android/mtp/", "android/test/", "android/net/SSL", "android/net/Vpn", "android/telephony/PhoneNumberFormatting",
+              "android/speech/tts/", "android/os/RecoverySystem")
 # Of the boot library (src/runtime/android/boot), but Android's real ones are wanted here.
 REAL = re.compile(r"widget/(TextView|ImageView)|view/Choreographer|internal/R$")
 
@@ -49,7 +54,7 @@ REAL = re.compile(r"widget/(TextView|ImageView)|view/Choreographer|internal/R$")
 def run(*command, **more):
     result = subprocess.run([str(part) for part in command], capture_output=True, text=True, **more)
     if result.returncode:
-        sys.exit(f"{command[0]} failed:\n" + "\n".join(line for line in (result.stdout + result.stderr).splitlines() if "warning" not in line)[-6000:])
+        sys.exit(f"{command[0]} failed:\n" + "\n".join(line for line in (result.stdout + result.stderr).splitlines() if "warning" not in line)[-60000:])
     return result.stdout
 
 
@@ -135,6 +140,14 @@ def make_defaults(tree, out):
     for line in (HERE / "services.txt").read_text().split():
         file = next(path for path in (out / line, tree / line) if path.exists())
         text, name = plain(file.read_text()), file.stem
+        if (stub := text.find("static abstract class Stub")) >= 0:   # written by hand: its own way between two programs
+            depth, end = 0, text.index("{", stub)
+            while end < len(text):
+                depth += (text[end] == "{") - (text[end] == "}")
+                end += 1
+                if not depth:
+                    break
+            text = text[:stub] + text[end:]
         package = re.search(r"package\s+([\w.]+)", text)[1]
         lines = [f"package {package};", *re.findall(r"import\s+[\w.]+;", text), f"public class {name}Default extends android.os.Binder implements {name} {{",
                  "public android.os.IBinder asBinder() { return this; }"]
@@ -186,9 +199,11 @@ def make_classes(work, out, d8, library):
         shutil.rmtree(folder, ignore_errors=True)
     make_interfaces(tree, made)
     make_defaults(tree, made)
-    first = [tree / f"{name}.java" for name in FIRST] + [*(HERE / "phone").rglob("*.java")]
+    with zipfile.ZipFile(library) as jar:   # what an app may use, whether Android itself does or not
+        public = [name[:-6] for name in jar.namelist() if re.fullmatch(r"android/[^$]*\.class", name) and not name.startswith(NOT_PUBLIC)]
+    first = [tree / f"{name}.java" for name in [*FIRST, *public] if (tree / f"{name}.java").exists()] + [*(HERE / "phone").rglob("*.java")]
     path = [HERE / "phone", HERE / "standins", tree, made, work / "names"]
-    run("javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-g:source,lines", "--release", "8", "-Xprefer:source", "-cp", outside,
+    run("javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-g:source,lines", "--release", "8", "-Xprefer:source", "-Xmaxerrs", "1000", "-cp", outside,
         "-sourcepath", ":".join(map(str, path)), "-d", classes, *first)
     boot = {file.relative_to(part).as_posix()[:-5] for part in (ROOT / "src/runtime/android/boot/java", ROOT / "src/runtime/android/boot/drawing")
             for file in part.rglob("*.java")}
@@ -233,7 +248,7 @@ def main():
     aosp = work / "aosp"
     aosp.mkdir(parents=True, exist_ok=True)
     apps = list(APPS) if tools.apps is None else tools.apps
-    wanted = {**PARTS, "res": (BASE, "core/res"), "support": SUPPORT, "common": ("frameworks/ex", "common/java")}
+    wanted = {**PARTS, "res": (BASE, "core/res"), "fonts": (BASE, "data/fonts"), "support": SUPPORT, "common": ("frameworks/ex", "common/java")}
     jobs = [(SOURCE.format(*wanted[part]), aosp / part) for part in wanted]
     jobs += [(SOURCE.format(APPS[app], "").replace("/.tar.gz", ".tar.gz"), aosp / app) for app in apps]
     with ThreadPoolExecutor(6) as pool:
@@ -247,6 +262,9 @@ def main():
         make_classes(work, out, tools.d8, tools.library)
         with zipfile.ZipFile(work / "resources.apk") as resources:
             resources.extractall(out)
+        (out / "fonts").mkdir(exist_ok=True)
+        for font in FONTS:
+            shutil.copyfile(aosp / "fonts" / font, out / "fonts" / font)
     for app in apps:
         make_app(app, work, tools)
 

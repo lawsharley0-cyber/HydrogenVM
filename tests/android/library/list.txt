@@ -113,9 +113,12 @@ libcore/java/math/OldBigIntegerConstructorsTest.java
 libcore/java/math/OldBigIntegerDivideTest.java
 libcore/java/math/OldBigIntegerOperateBitsTest.java
 libcore/java/math/OldBigIntegerToStringTest.java
+libcore/java/text/BreakIteratorTest.java
+libcore/java/text/CollatorTest.java
 libcore/java/text/DateFormatSymbolsTest.java
 libcore/java/text/DecimalFormatSymbolsTest.java
 libcore/java/text/DecimalFormatTest.java
+libcore/java/text/NormalizerTest.java
 libcore/java/text/NumberFormatTest.java
 libcore/java/text/OldAttributedCharacterIteratorAttributeTest.java
 libcore/java/text/OldAttributedCharacterIteratorTest.java

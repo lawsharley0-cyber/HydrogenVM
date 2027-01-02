@@ -88,6 +88,31 @@ std::string date(int64_t ms, char part) {
 
 } // namespace
 
+std::u16string fromUtf8(std::string_view text) {
+    std::u16string out;
+    for (size_t pos = 0; pos < text.size();) {
+        const auto first = uint8_t(text[pos++]);
+        uint32_t ch = first;
+        unsigned count = 0;
+        if ((first & 0xe0) == 0xc0) { ch &= 31; count = 1; }
+        else if ((first & 0xf0) == 0xe0) { ch &= 15; count = 2; }
+        else if ((first & 0xf8) == 0xf0) { ch &= 7; count = 3; }
+        else if (first > 127) { out.push_back(0xfffd); continue; }
+        for (unsigned n = 0; n < count; ++n) {
+            if (pos == text.size() || (uint8_t(text[pos]) & 0xc0) != 0x80) { ch = 0xfffd; break; }
+            ch = ch << 6 | (uint8_t(text[pos++]) & 63);
+        }
+        if (ch > 0x10ffff) ch = 0xfffd;
+        if (ch > 0xffff) {
+            ch -= 0x10000;
+            out.push_back(char16_t(0xd800 + (ch >> 10)));
+            ch = 0xdc00 + (ch & 1023);
+        }
+        out.push_back(char16_t(ch));
+    }
+    return out;
+}
+
 std::string toUtf8(std::u16string_view text) {
     std::string out;
     out.reserve(text.size());

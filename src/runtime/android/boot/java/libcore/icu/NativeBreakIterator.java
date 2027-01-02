@@ -30,7 +30,8 @@ public final class NativeBreakIterator implements Cloneable {
 
     private final int type;
     private CharacterIterator charIter = new StringCharacterIterator("");
-    private int[] ends = { 0 };   // every boundary, in order
+    private String text = "";
+    private int[] ends;           // every boundary, in order, once somebody asks for one
     private int at;               // which of them is the current one
 
     private NativeBreakIterator(int type) {
@@ -40,6 +41,7 @@ public final class NativeBreakIterator implements Cloneable {
     @Override public Object clone() {
         NativeBreakIterator clone = new NativeBreakIterator(type);
         clone.charIter = charIter;   // the RI doesn't clone the CharacterIterator
+        clone.text = text;
         clone.ends = ends;
         clone.at = at;
         return clone;
@@ -57,15 +59,15 @@ public final class NativeBreakIterator implements Cloneable {
     }
 
     public int current() {
-        return ends[at];
+        return ends()[at];
     }
 
     public int first() {
-        return ends[at = 0];
+        return ends()[at = 0];
     }
 
     public int last() {
-        return ends[at = ends.length - 1];
+        return ends()[at = ends().length - 1];
     }
 
     public int next() {
@@ -78,22 +80,22 @@ public final class NativeBreakIterator implements Cloneable {
 
     public int next(int n) {
         long to = (long) at + n;
-        if (to < 0 || to >= ends.length) {
-            at = to < 0 ? 0 : ends.length - 1;
+        if (to < 0 || to >= ends().length) {
+            at = to < 0 ? 0 : ends().length - 1;
             return BreakIterator.DONE;
         }
-        return ends[at = (int) to];
+        return ends()[at = (int) to];
     }
 
     /** The first boundary after the offset. */
     public int following(int offset) {
         int i = firstNotBefore(offset);
-        if (i < ends.length && ends[i] == offset) ++i;
-        if (i >= ends.length) {
-            at = ends.length - 1;
+        if (i < ends().length && ends()[i] == offset) ++i;
+        if (i >= ends().length) {
+            at = ends().length - 1;
             return BreakIterator.DONE;
         }
-        return ends[at = i];
+        return ends()[at = i];
     }
 
     /** The last boundary before the offset. */
@@ -103,20 +105,20 @@ public final class NativeBreakIterator implements Cloneable {
             at = 0;
             return BreakIterator.DONE;
         }
-        return ends[at = i];
+        return ends()[at = i];
     }
 
     public boolean isBoundary(int offset) {
         int i = firstNotBefore(offset);
-        at = Math.min(i, ends.length - 1);
-        return i < ends.length && ends[i] == offset;
+        at = Math.min(i, ends().length - 1);
+        return i < ends().length && ends()[i] == offset;
     }
 
     private int firstNotBefore(int offset) {
-        int low = 0, high = ends.length;
+        int low = 0, high = ends().length;
         while (low < high) {
             int middle = (low + high) >>> 1;
-            if (ends[middle] < offset) low = middle + 1;
+            if (ends()[middle] < offset) low = middle + 1;
             else high = middle;
         }
         return low;
@@ -141,7 +143,14 @@ public final class NativeBreakIterator implements Cloneable {
 
     private void setText(String s, CharacterIterator it) {
         charIter = it;
+        text = s;
+        ends = null;
         at = 0;
+    }
+
+    private int[] ends() {
+        if (ends != null) return ends;
+        String s = text;
         int[] found = new int[Math.min(s.length() + 1, 64)];
         int n = 1;
         for (int i = 1; i <= s.length(); ++i) {
@@ -155,6 +164,7 @@ public final class NativeBreakIterator implements Cloneable {
         }
         ends = new int[n];
         System.arraycopy(found, 0, ends, 0, n);
+        return ends;
     }
 
     private boolean breaks(String s, int i) {

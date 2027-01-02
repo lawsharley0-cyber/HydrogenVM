@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -19,7 +20,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 
 /** Which screen (activity) is in front. One program holds them all, and Android's own ActivityThread runs them. */
-final class Activities extends IActivityManagerDefault {
+final class Activities extends Services {
     private static final class Record extends android.os.Binder {
         Intent intent;
         ActivityInfo info;
@@ -31,7 +32,6 @@ final class Activities extends IActivityManagerDefault {
         Intent answer;
     }
     private final ArrayList<Record> stack = new ArrayList<Record>();
-    private IApplicationThread app;
     private Record next;    // waits until the one in front has paused
     private Record first;
     private int count;
@@ -51,11 +51,12 @@ final class Activities extends IActivityManagerDefault {
     }
 
     @Override public void attachApplication(IApplicationThread thread) throws RemoteException {
-        app = thread;
         final ApplicationInfo info = first.info.applicationInfo;
-        app.bindApplication(info.processName, info, null, null, null, null, false, null, null, IApplicationThread.DEBUG_OFF, false, false,
+        thread.bindApplication(info.processName, info, Phone.packages.providers(info.packageName), null, null, null, false, null, null, IApplicationThread.DEBUG_OFF, false, false,
             Phone.configuration(), Phone.compatibility(), null, new Bundle());
+        attached(thread);
         launch(first);
+        broadcastIntent(null, new Intent(Intent.ACTION_BOOT_COMPLETED), null, null, 0, null, null, null, false, false);
     }
 
     private ContentProviderHolder settings;
@@ -71,8 +72,9 @@ final class Activities extends IActivityManagerDefault {
             }
             return settings;
         }
-        Phone.missing("content provider " + name);
-        return null;
+        final ProviderInfo info = Phone.packages.provider(name);
+        if (info == null) Phone.missing("content provider " + name);
+        return info == null ? null : new ContentProviderHolder(info);   // ActivityThread makes it, here in this program
     }
 
     private void launch(Record r) throws RemoteException {
@@ -81,6 +83,8 @@ final class Activities extends IActivityManagerDefault {
         r.running = true;
         app.scheduleLaunchActivity(r.intent, r, ++count, r.info, Phone.configuration(), Phone.compatibility(), r.state, null, null, false, true, null, null, false);
     }
+
+    @Override public void publishContentProviders(IApplicationThread caller, java.util.List<ContentProviderHolder> made) {}   // ActivityThread, the only one who asks, has them
 
     @Override public int startActivity(IApplicationThread caller, Intent intent, String type, Uri[] granted, int mode, IBinder resultTo, String who, int request,
             boolean onlyIfNeeded, boolean debug, String profile, ParcelFileDescriptor fd, boolean stop) throws RemoteException {

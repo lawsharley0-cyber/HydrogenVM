@@ -16,18 +16,7 @@
 namespace Hydrogen::Runtime::Android::Dex {
 namespace {
 [[noreturn]] void raise(const char16_t* type, std::u16string why = {}) { throw JavaException{type, 0, std::move(why)}; }
-std::u16string fromUtf8(std::string_view text) {
-    std::u16string out;
-    for (size_t at = 0; at < text.size();) {
-        uint32_t c = uint8_t(text[at++]);
-        const int more = c < 0xC0 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
-        if (more) c &= 0x3Fu >> more;
-        for (int i = 0; i < more && at < text.size(); ++i) c = c << 6 | (uint8_t(text[at++]) & 63);
-        if (c > 0xFFFF) out += char16_t(0xD7C0 + (c >> 10)), c = 0xDC00 + (c & 1023);
-        out += char16_t(c);
-    }
-    return out;
-}
+using JavaText::fromUtf8;
 constexpr const char16_t *kNull = u"Ljava/lang/NullPointerException;", *kArgument = u"Ljava/lang/IllegalArgumentException;",
                          *kNoFile = u"Ljava/io/FileNotFoundException;";
 constexpr size_t kAxes = 9;   // MotionEvent.AXIS_X to AXIS_ORIENTATION

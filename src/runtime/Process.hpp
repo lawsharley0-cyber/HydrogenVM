@@ -899,6 +899,7 @@ void registerZlib(Process& p);
 void registerLibcNet(Process& p);
 void registerCommonCrypto(Process& p);
 void registerSqlite(Process& p);
+std::string sqliteFiles(Process& p);   // the name of SQLite's way to files that keeps to the game's folders
 void registerObjCRuntime(Process& p);
 void registerFoundation(Process& p);
 void registerUIKit(Process& p);

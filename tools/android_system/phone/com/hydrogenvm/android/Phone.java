@@ -41,6 +41,11 @@ public final class Phone {
 
     /** What a part of the system offers to apps, under the names of Context.*_SERVICE. */
     public static IBinder service(String name) {
+        if (name.equals("appwidget") && !services.containsKey(name)) {   // Android's own; it wants the others to be there
+            final com.android.server.AppWidgetService widgets = new com.android.server.AppWidgetService(android.app.ActivityThread.currentActivityThread().getSystemContext());
+            services.put(name, widgets);
+            widgets.systemReady(false);
+        }
         final IBinder one = services.get(name);
         if (one == null) missing("service " + name);
         return one;
@@ -61,6 +66,9 @@ public final class Phone {
         services.put("window", windows = new Windows());
         services.put("input_method", new Keyboard());
         services.put("textservices", new com.android.internal.textservice.ITextServicesManagerDefault());
+        services.put("alarm", new Alarms());
+        services.put("content", new Observers());
+        services.put("mount", new Storage());
         // Answer "nothing" for now, and say once what was asked.
         services.put("accessibility", new android.view.accessibility.IAccessibilityManagerDefault());
         services.put("audio", new android.media.IAudioServiceDefault());
@@ -68,17 +76,22 @@ public final class Phone {
         services.put("clipboard", new android.content.IClipboardDefault());
         services.put("power", new android.os.IPowerManagerDefault());
         services.put("vibrator", new android.os.IVibratorServiceDefault());
-        services.put("alarm", new android.app.IAlarmManagerDefault());
         services.put("search", new android.app.ISearchManagerDefault());
         services.put("connectivity", new android.net.IConnectivityManagerDefault());
         services.put("phone", new com.android.internal.telephony.ITelephonyDefault());
         services.put("wallpaper", new android.app.IWallpaperManagerDefault());
-        services.put("content", new android.content.IContentServiceDefault());
         services.put("statusbar", new com.android.internal.statusbar.IStatusBarServiceDefault());
         services.put("uimode", new android.app.IUiModeManagerDefault());
         for (String app : apps) packages.add(app);
         activities.open(packages.launchIntent(apps[0]));
         android.app.ActivityThread.start();
+    }
+
+    /** Where parts of Android itself keep their files. */
+    public static java.io.File systemFolder() {
+        final java.io.File folder = new java.io.File(data, "system");
+        folder.mkdirs();
+        return folder;
     }
 
     /** What is due on the main thread; not more than one picture. */

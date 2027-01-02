@@ -5,7 +5,9 @@
 #include "runtime/android/dex/CoreMath.hpp"
 #include "runtime/android/dex/CoreRandom.hpp"
 #include "runtime/android/dex/CoreReflect.hpp"
+#include "runtime/android/dex/Database.hpp"
 #include "runtime/android/dex/System.hpp"
+#include "runtime/android/dex/JavaText.hpp"
 #include "runtime/android/Resources.hpp"
 #include "runtime/android/Surface.hpp"
 #include "runtime/android/JavaViews.hpp"
@@ -25,30 +27,7 @@
 namespace Hydrogen::Runtime::Android::Dex {
 namespace {
 
-std::u16string fromUtf8(std::string_view text) {
-    std::u16string out;
-    for (size_t pos = 0; pos < text.size();) {
-        const auto first = uint8_t(text[pos++]);
-        uint32_t ch = first;
-        unsigned count = 0;
-        if ((first & 0xe0) == 0xc0) { ch &= 31; count = 1; }
-        else if ((first & 0xf0) == 0xe0) { ch &= 15; count = 2; }
-        else if ((first & 0xf8) == 0xf0) { ch &= 7; count = 3; }
-        else if (first > 127) { out.push_back(0xfffd); continue; }
-        for (unsigned n = 0; n < count; ++n) {
-            if (pos == text.size() || (uint8_t(text[pos]) & 0xc0) != 0x80) { ch = 0xfffd; break; }
-            ch = ch << 6 | (uint8_t(text[pos++]) & 63);
-        }
-        if (ch > 0x10ffff) ch = 0xfffd;
-        if (ch > 0xffff) {
-            ch -= 0x10000;
-            out.push_back(char16_t(0xd800 + (ch >> 10)));
-            ch = 0xdc00 + (ch & 1023);
-        }
-        out.push_back(char16_t(ch));
-    }
-    return out;
-}
+using JavaText::fromUtf8;
 
 std::string toMutf8(std::u16string_view text) {
     std::string out;
@@ -920,6 +899,8 @@ public:
         if (native && android)
             if (auto value = android->invoke(*machine, owner, name, signature, stat, args)) return value;
         if (native)
+            if (auto value = databases.invoke(*machine, owner, name, signature, stat, args)) return value;
+        if (native)
             if (auto value = drawing.invoke(*machine, owner, name, signature, stat, args)) return value;
         if (native && name == u"VMSupportsCS8" && owner == u"Ljava/util/concurrent/atomic/AtomicLong;")
             return Value{ValueKind::Word, 1};   // Unsafe swaps a long in one step
@@ -1052,6 +1033,7 @@ public:
     CoreRegex regex;
     CoreReflect reflect;
     Drawing drawing;
+    Databases databases{[this] { return sqliteFiles(process); }};
     std::unique_ptr<SystemNatives> android;   // not with a game on its own
     std::unique_ptr<Machine> machine;
 };

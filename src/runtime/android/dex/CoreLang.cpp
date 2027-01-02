@@ -930,6 +930,39 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
         if (i < 0 || size_t(i) >= text.size()) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
         return word(text[size_t(i)]);
     }
+    if (name == u"codePointAt" || name == u"codePointBefore" || name == u"codePointCount" || name == u"offsetByCodePoints") {
+        const auto pair = [&](int64_t at) {   // are at and the one after it one character (an emoji)?
+            return at >= 0 && at + 1 < int64_t(text.size()) && (text[size_t(at)] & 0xFC00) == 0xD800 && (text[size_t(at) + 1] & 0xFC00) == 0xDC00;
+        };
+        const auto at = [&](int64_t i) {
+            return word(pair(i) ? uint32_t((text[size_t(i)] - 0xD800) << 10) + (text[size_t(i) + 1] - 0xDC00u) + 0x10000u : uint32_t(text[size_t(i)]));
+        };
+        const int64_t size = int64_t(text.size()), i = args.size() > 1 ? asInt(args[1]) : -1;
+        if (name == u"codePointAt" && sig == u"(I)I") {
+            if (i < 0 || i >= size) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            return at(i);
+        }
+        if (name == u"codePointBefore" && sig == u"(I)I") {
+            if (i < 1 || i > size) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            return at(pair(i - 2) ? i - 2 : i - 1);
+        }
+        if (sig == u"(II)I" && args.size() == 3) {
+            const int64_t n = asInt(args[2]);
+            int64_t from = i;
+            if (name == u"codePointCount") {
+                if (i < 0 || n > size || i > n) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                uint32_t count = 0;
+                for (; from < n; ++count) from += pair(from) && from + 1 < n ? 2 : 1;
+                return word(count);
+            }
+            if (i < 0 || i > size) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+            for (int64_t left = n; left != 0; left += left > 0 ? -1 : 1) {
+                if (left > 0 ? from >= size : from <= 0) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                from += left > 0 ? (pair(from) ? 2 : 1) : pair(from - 2) ? -2 : -1;
+            }
+            return word(uint32_t(from));
+        }
+    }
     if (name == u"hashCode" && sig == u"()I") {
         uint32_t h = 0;
         for (char16_t c : text) h = h * 31u + uint32_t(c);

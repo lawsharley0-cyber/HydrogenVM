@@ -27,6 +27,15 @@
 +        ClassLoader baseParent = null;
  
          synchronized (mLoaders) {
+--- a/android/content/pm/ManifestDigest.java
++++ b/android/content/pm/ManifestDigest.java
+@@ -88,5 +88,5 @@
+         for (int i = 0; i < N; i++) {
+             final byte b = mDigest[i];
+-            IntegralToString.appendByteAsHex(sb, b, false);
++            sb.append(String.format("%02x", b));
+             sb.append(',');
+         }
 --- a/android/content/pm/PackageParser.java
 +++ b/android/content/pm/PackageParser.java
 @@ -393,10 +393,10 @@
@@ -42,6 +51,53 @@
 +        if (false && !isPackageFilename(sourceFile.getName())
                  && (flags&PARSE_MUST_BE_APK) != 0) {
              if ((flags&PARSE_IS_SYSTEM) == 0) {
+--- a/android/net/NetworkUtils.java
++++ b/android/net/NetworkUtils.java
+@@ -168,5 +168,5 @@
+     public static InetAddress numericToInetAddress(String addrString)
+             throws IllegalArgumentException {
+-        return InetAddress.parseNumericAddress(addrString);
++        return hvmx.X.parse(addrString);
+     }
+ 
+--- a/android/net/RouteInfo.java
++++ b/android/net/RouteInfo.java
+@@ -50,7 +50,7 @@
+             if (gateway != null) {
+                 if (gateway instanceof Inet4Address) {
+-                    destination = new LinkAddress(Inet4Address.ANY, 0);
++                    destination = new LinkAddress(((InetAddress) null), 0);
+                 } else {
+-                    destination = new LinkAddress(Inet6Address.ANY, 0);
++                    destination = new LinkAddress(((InetAddress) null), 0);
+                 }
+             } else {
+@@ -61,7 +61,7 @@
+         if (gateway == null) {
+             if (destination.getAddress() instanceof Inet4Address) {
+-                gateway = Inet4Address.ANY;
++                gateway = ((InetAddress) null);
+             } else {
+-                gateway = Inet6Address.ANY;
++                gateway = ((InetAddress) null);
+             }
+         }
+@@ -92,5 +92,5 @@
+ 
+     private boolean isHost() {
+-        return (mGateway.equals(Inet4Address.ANY) || mGateway.equals(Inet6Address.ANY));
++        return (mGateway.equals(((InetAddress) null)) || mGateway.equals(((InetAddress) null)));
+     }
+ 
+--- a/android/nfc/NdefRecord.java
++++ b/android/nfc/NdefRecord.java
+@@ -23,5 +23,5 @@
+ import java.lang.UnsupportedOperationException;
+ import java.nio.charset.Charset;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ import java.util.Arrays;
+ 
 --- a/android/os/Binder.java
 +++ b/android/os/Binder.java
 @@ -61,5 +61,5 @@
@@ -441,6 +497,22 @@
 +    private void put(Object o) { if (at < kept.size()) kept.set(at, o); else kept.add(o); at++; }
 +    private Object take() { return at < kept.size() ? kept.get(at++) : null; }
  }
+--- a/android/os/ParcelFileDescriptor.java
++++ b/android/os/ParcelFileDescriptor.java
+@@ -188,5 +188,5 @@
+      */
+     public static ParcelFileDescriptor fromSocket(Socket socket) {
+-        FileDescriptor fd = socket.getFileDescriptor$();
++        FileDescriptor fd = hvmx.X.fd(socket);
+         return fd != null ? new ParcelFileDescriptor(fd) : null;
+     }
+@@ -202,5 +202,5 @@
+      */
+     public static ParcelFileDescriptor fromDatagramSocket(DatagramSocket datagramSocket) {
+-        FileDescriptor fd = datagramSocket.getFileDescriptor$();
++        FileDescriptor fd = hvmx.X.fd(datagramSocket);
+         return fd != null ? new ParcelFileDescriptor(fd) : null;
+     }
 --- a/android/os/Process.java
 +++ b/android/os/Process.java
 @@ -527,5 +527,5 @@
@@ -590,6 +662,45 @@
 +    public static final long getPss(int pid) { return 0; }   // HydrogenVM
  
      /**
+--- a/android/os/StatFs.java
++++ b/android/os/StatFs.java
+@@ -46,5 +46,5 @@
+      * to the Unix statfs.f_bsize field.
+      */
+-    public native int getBlockSize();
++    public int getBlockSize() { return BLOCK; }
+ 
+     /**
+@@ -52,5 +52,5 @@
+      * to the Unix statfs.f_blocks field.
+      */
+-    public native int getBlockCount();
++    public int getBlockCount() { return (int) (file.getTotalSpace() / BLOCK); }
+ 
+     /**
+@@ -60,5 +60,5 @@
+      * want to use {@link #getAvailableBlocks()} instead.
+      */
+-    public native int getFreeBlocks();
++    public int getFreeBlocks() { return (int) (file.getFreeSpace() / BLOCK); }
+ 
+     /**
+@@ -66,9 +66,11 @@
+      * applications.  This corresponds to the Unix statfs.f_bavail field.
+      */
+-    public native int getAvailableBlocks();    
++    public int getAvailableBlocks() { return (int) (file.getUsableSpace() / BLOCK); }    
+     
+     private int mNativeContext;
+-    private native void native_restat(String path);
+-    private native void native_setup(String path);
+-    private native void native_finalize();
++    private static final int BLOCK = 4096;   // HydrogenVM: java.io.File knows the rest
++    private java.io.File file;
++    private void native_restat(String path) { file = new java.io.File(path); }
++    private void native_setup(String path) { file = new java.io.File(path); }
++    private void native_finalize() {}
+ }
 --- a/android/os/SystemProperties.java
 +++ b/android/os/SystemProperties.java
 @@ -29,10 +29,10 @@
@@ -621,6 +732,15 @@
 +        for (int i = 0; i < all.length; i += 2) KNOWN.put(all[i], all[i + 1]);
 +    }
  }
+--- a/android/provider/Browser.java
++++ b/android/provider/Browser.java
+@@ -569,5 +569,5 @@
+     public static final void requestAllIcons(ContentResolver cr, String where,
+             WebIconDatabase.IconListener listener) {
+-        WebIconDatabase.getInstance().bulkRequestIconForPageUrl(cr, where, listener);
++        
+     }
+ 
 --- a/android/util/EventLog.java
 +++ b/android/util/EventLog.java
 @@ -158,5 +158,5 @@
@@ -669,6 +789,45 @@
 +    public static boolean isLoggable(String tag, int level) { return level >= INFO; }   // HydrogenVM
  
      /*
+--- a/android/util/LruCache.java
++++ b/android/util/LruCache.java
+@@ -183,5 +183,5 @@
+                 }
+ 
+-                Map.Entry<K, V> toEvict = map.eldest();
++                Map.Entry<K, V> toEvict = (map.isEmpty() ? null : map.entrySet().iterator().next());
+                 if (toEvict == null) {
+                     break;
+--- a/android/util/Xml.java
++++ b/android/util/Xml.java
+@@ -53,5 +53,5 @@
+             throws SAXException {
+         try {
+-            XMLReader reader = new ExpatReader();
++            XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
+             reader.setContentHandler(contentHandler);
+             reader.parse(new InputSource(new StringReader(xml)));
+@@ -67,5 +67,5 @@
+     public static void parse(Reader in, ContentHandler contentHandler)
+             throws IOException, SAXException {
+-        XMLReader reader = new ExpatReader();
++        XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
+         reader.setContentHandler(contentHandler);
+         reader.parse(new InputSource(in));
+@@ -78,5 +78,5 @@
+     public static void parse(InputStream in, Encoding encoding,
+             ContentHandler contentHandler) throws IOException, SAXException {
+-        XMLReader reader = new ExpatReader();
++        XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
+         reader.setContentHandler(contentHandler);
+         InputSource source = new InputSource(in);
+@@ -90,5 +90,5 @@
+     public static XmlPullParser newPullParser() {
+         try {
+-            KXmlParser parser = new KXmlParser();
++            KXmlParser parser = null;
+             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, true);
+             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true);
 --- a/android/view/Display.java
 +++ b/android/view/Display.java
 @@ -70,5 +70,5 @@
@@ -968,6 +1127,15 @@
 +    /** HydrogenVM: what is drawn on. */
 +    public Bitmap picture;
  }
+--- a/com/android/internal/os/WrapperInit.java
++++ b/com/android/internal/os/WrapperInit.java
+@@ -106,5 +106,5 @@
+         }
+         command.append(" com.android.internal.os.WrapperInit ");
+-        command.append(pipeFd != null ? pipeFd.getInt$() : 0);
++        command.append(pipeFd != null ? hvmx.X.getInt(pipeFd) : 0);
+         command.append(' ');
+         command.append(targetSdkVersion);
 --- a/com/android/internal/policy/impl/Policy.java
 +++ b/com/android/internal/policy/impl/Policy.java
 @@ -27,5 +27,5 @@
@@ -984,48 +1152,137 @@
 +        throw new UnsupportedOperationException();   // HydrogenVM: see Windows
      }
  
---- a/dalvik/system/VMRuntime.java
-+++ b/dalvik/system/VMRuntime.java
-@@ -114,5 +114,5 @@
-      * allocated version numbers start at 1).
-      */
--    public native void setTargetSdkVersion(int targetSdkVersion);
-+    public void setTargetSdkVersion(int targetSdkVersion) {  }   // HydrogenVM
+--- a/com/android/internal/telephony/CallerInfo.java
++++ b/com/android/internal/telephony/CallerInfo.java
+@@ -31,8 +31,4 @@
+ import android.util.Log;
  
-     /**
-@@ -156,5 +156,5 @@
-      *                  This value may be adjusted internally.
-      */
--    private native void nativeSetTargetHeapUtilization(float newTarget);
-+    private void nativeSetTargetHeapUtilization(float newTarget) {  }   // HydrogenVM
+-import com.android.i18n.phonenumbers.geocoding.PhoneNumberOfflineGeocoder;
+-import com.android.i18n.phonenumbers.NumberParseException;
+-import com.android.i18n.phonenumbers.PhoneNumberUtil;
+-import com.android.i18n.phonenumbers.Phonenumber.PhoneNumber;
  
-     /**
-@@ -187,5 +187,5 @@
-      * implementation, calling this method should have no effect.
-      */
--    public native void startJitCompilation();
-+    public void startJitCompilation() {  }   // HydrogenVM
+ import java.util.Locale;
+@@ -512,26 +508,5 @@
+         }
  
-     /**
-@@ -193,5 +193,5 @@
-      * implementation, calling this method should have no effect.
-      */
--    public native void disableJitCompilation();
-+    public void disableJitCompilation() {  }   // HydrogenVM
+-        PhoneNumberUtil util = PhoneNumberUtil.getInstance();
+-        PhoneNumberOfflineGeocoder geocoder = PhoneNumberOfflineGeocoder.getInstance();
+-
+-        Locale locale = context.getResources().getConfiguration().locale;
+-        String countryIso = getCurrentCountryIso(context, locale);
+-        PhoneNumber pn = null;
+-        try {
+-            if (VDBG) Log.v(TAG, "parsing '" + number
+-                            + "' for countryIso '" + countryIso + "'...");
+-            pn = util.parse(number, countryIso);
+-            if (VDBG) Log.v(TAG, "- parsed number: " + pn);
+-        } catch (NumberParseException e) {
+-            Log.w(TAG, "getGeoDescription: NumberParseException for incoming number '" + number + "'");
+-        }
+-
+-        if (pn != null) {
+-            String description = geocoder.getDescriptionForNumber(pn, locale);
+-            if (VDBG) Log.v(TAG, "- got description: '" + description + "'");
+-            return description;
+-        } else {
+-            return null;
+-        }
++        return null;   // HydrogenVM: without the list of all places and their numbers
+     }
  
-     /**
-@@ -212,9 +212,9 @@
-      * up to the maximum heap size.
-      */
--    public native void clearGrowthLimit();
-+    public void clearGrowthLimit() {  }   // HydrogenVM
+--- a/com/android/internal/telephony/sip/SipPhone.java
++++ b/com/android/internal/telephony/sip/SipPhone.java
+@@ -732,5 +732,5 @@
+         AudioGroup getAudioGroup() {
+             if (mSipAudioCall == null) return null;
+-            return mSipAudioCall.getAudioGroup();
++            return null;
+         }
  
-     /**
-      * Returns true if either a Java debugger or native debugger is active.
-      */
--    public native boolean isDebuggerActive();
-+    public boolean isDebuggerActive() { return false; }   // HydrogenVM
- }
+@@ -752,5 +752,5 @@
+ 
+         void unhold(AudioGroup audioGroup) throws CallStateException {
+-            mSipAudioCall.setAudioGroup(audioGroup);
++            
+             setState(Call.State.ACTIVE);
+             try {
+@@ -850,5 +850,5 @@
+                 AudioGroup audioGroup = call.getAudioGroup(); // may be null
+                 call.add(this);
+-                mSipAudioCall.setAudioGroup(audioGroup);
++                
+ 
+                 // put the original call to bg; and the separated call becomes
+--- a/com/android/internal/util/ProcFileReader.java
++++ b/com/android/internal/util/ProcFileReader.java
+@@ -20,5 +20,5 @@
+ import java.io.IOException;
+ import java.io.InputStream;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ 
+ /**
+--- a/com/android/server/AppWidgetService.java
++++ b/com/android/server/AppWidgetService.java
+@@ -79,5 +79,5 @@
+ import java.util.Set;
+ 
+-class AppWidgetService extends IAppWidgetService.Stub
++public class AppWidgetService extends IAppWidgetService.Stub
+ {
+     private static final String TAG = "AppWidgetService";
+@@ -178,5 +178,5 @@
+     ArrayList<Host> mDeletedHosts = new ArrayList<Host>();
+ 
+-    AppWidgetService(Context context) {
++    public AppWidgetService(Context context) {
+         mContext = context;
+         mPackageManager = context.getPackageManager();
+@@ -1427,5 +1427,5 @@
+ 
+     AtomicFile savedStateFile() {
+-        return new AtomicFile(new File("/data/system/" + SETTINGS_FILENAME));
++        return new AtomicFile(new File(com.hydrogenvm.android.Phone.systemFolder(), SETTINGS_FILENAME));
+     }
+ 
+--- a/com/android/server/NetworkManagementSocketTagger.java
++++ b/com/android/server/NetworkManagementSocketTagger.java
+@@ -30,5 +30,5 @@
+ import java.math.BigInteger;
+ import java.net.SocketException;
+-import java.nio.charset.Charsets;
++import hvmx.Charsets;
+ 
+ /**
+@@ -73,5 +73,5 @@
+         final SocketTags options = threadSocketTags.get();
+         if (LOGD) {
+-            Log.d(TAG, "tagSocket(" + fd.getInt$() + ") with statsTag=0x"
++            Log.d(TAG, "tagSocket(" + hvmx.X.getInt(fd) + ") with statsTag=0x"
+                     + Integer.toHexString(options.statsTag) + ", statsUid=" + options.statsUid);
+         }
+@@ -86,5 +86,5 @@
+         errno = native_tagSocketFd(fd, tag, uid);
+         if (errno < 0) {
+-            Log.i(TAG, "tagSocketFd(" + fd.getInt$() + ", "
++            Log.i(TAG, "tagSocketFd(" + hvmx.X.getInt(fd) + ", "
+                   + tag + ", " +
+                   + uid + ") failed with errno" + errno);
+@@ -95,5 +95,5 @@
+     public void untag(FileDescriptor fd) throws SocketException {
+         if (LOGD) {
+-            Log.i(TAG, "untagSocket(" + fd.getInt$() + ")");
++            Log.i(TAG, "untagSocket(" + hvmx.X.getInt(fd) + ")");
+         }
+         unTagSocketFd(fd);
+@@ -107,5 +107,5 @@
+         errno = native_untagSocketFd(fd);
+         if (errno < 0) {
+-            Log.w(TAG, "untagSocket(" + fd.getInt$() + ") failed with errno " + errno);
++            Log.w(TAG, "untagSocket(" + hvmx.X.getInt(fd) + ") failed with errno " + errno);
+         }
+     }
 --- a/dalvik/system/BlockGuard.java
 +++ b/dalvik/system/BlockGuard.java
 @@ -23,5 +23,5 @@
@@ -1083,6 +1340,48 @@
 +            untag(hvmx.X.fd(socket));
          }
      }
+--- a/dalvik/system/VMRuntime.java
++++ b/dalvik/system/VMRuntime.java
+@@ -114,5 +114,5 @@
+      * allocated version numbers start at 1).
+      */
+-    public native void setTargetSdkVersion(int targetSdkVersion);
++    public void setTargetSdkVersion(int targetSdkVersion) {  }   // HydrogenVM
+ 
+     /**
+@@ -156,5 +156,5 @@
+      *                  This value may be adjusted internally.
+      */
+-    private native void nativeSetTargetHeapUtilization(float newTarget);
++    private void nativeSetTargetHeapUtilization(float newTarget) {  }   // HydrogenVM
+ 
+     /**
+@@ -187,5 +187,5 @@
+      * implementation, calling this method should have no effect.
+      */
+-    public native void startJitCompilation();
++    public void startJitCompilation() {  }   // HydrogenVM
+ 
+     /**
+@@ -193,5 +193,5 @@
+      * implementation, calling this method should have no effect.
+      */
+-    public native void disableJitCompilation();
++    public void disableJitCompilation() {  }   // HydrogenVM
+ 
+     /**
+@@ -212,9 +212,9 @@
+      * up to the maximum heap size.
+      */
+-    public native void clearGrowthLimit();
++    public void clearGrowthLimit() {  }   // HydrogenVM
+ 
+     /**
+      * Returns true if either a Java debugger or native debugger is active.
+      */
+-    public native boolean isDebuggerActive();
++    public boolean isDebuggerActive() { return false; }   // HydrogenVM
+ }
 --- a/dalvik/system/Zygote.java
 +++ b/dalvik/system/Zygote.java
 @@ -51,5 +51,5 @@
@@ -1168,201 +1467,3 @@
 +import hvmx.Charsets;
  import java.util.ArrayList;
  import java.util.Arrays;
---- a/android/content/pm/ManifestDigest.java
-+++ b/android/content/pm/ManifestDigest.java
-@@ -88,5 +88,5 @@
-         for (int i = 0; i < N; i++) {
-             final byte b = mDigest[i];
--            IntegralToString.appendByteAsHex(sb, b, false);
-+            sb.append(String.format("%02x", b));
-             sb.append(',');
-         }
---- a/android/net/NetworkUtils.java
-+++ b/android/net/NetworkUtils.java
-@@ -168,5 +168,5 @@
-     public static InetAddress numericToInetAddress(String addrString)
-             throws IllegalArgumentException {
--        return InetAddress.parseNumericAddress(addrString);
-+        return hvmx.X.parse(addrString);
-     }
- 
---- a/android/net/RouteInfo.java
-+++ b/android/net/RouteInfo.java
-@@ -50,7 +50,7 @@
-             if (gateway != null) {
-                 if (gateway instanceof Inet4Address) {
--                    destination = new LinkAddress(Inet4Address.ANY, 0);
-+                    destination = new LinkAddress(((InetAddress) null), 0);
-                 } else {
--                    destination = new LinkAddress(Inet6Address.ANY, 0);
-+                    destination = new LinkAddress(((InetAddress) null), 0);
-                 }
-             } else {
-@@ -61,7 +61,7 @@
-         if (gateway == null) {
-             if (destination.getAddress() instanceof Inet4Address) {
--                gateway = Inet4Address.ANY;
-+                gateway = ((InetAddress) null);
-             } else {
--                gateway = Inet6Address.ANY;
-+                gateway = ((InetAddress) null);
-             }
-         }
-@@ -92,5 +92,5 @@
- 
-     private boolean isHost() {
--        return (mGateway.equals(Inet4Address.ANY) || mGateway.equals(Inet6Address.ANY));
-+        return (mGateway.equals(((InetAddress) null)) || mGateway.equals(((InetAddress) null)));
-     }
- 
---- a/android/nfc/NdefRecord.java
-+++ b/android/nfc/NdefRecord.java
-@@ -23,5 +23,5 @@
- import java.lang.UnsupportedOperationException;
- import java.nio.charset.Charset;
--import java.nio.charset.Charsets;
-+import hvmx.Charsets;
- import java.util.Arrays;
- 
---- a/android/os/ParcelFileDescriptor.java
-+++ b/android/os/ParcelFileDescriptor.java
-@@ -188,5 +188,5 @@
-      */
-     public static ParcelFileDescriptor fromSocket(Socket socket) {
--        FileDescriptor fd = socket.getFileDescriptor$();
-+        FileDescriptor fd = hvmx.X.fd(socket);
-         return fd != null ? new ParcelFileDescriptor(fd) : null;
-     }
-@@ -202,5 +202,5 @@
-      */
-     public static ParcelFileDescriptor fromDatagramSocket(DatagramSocket datagramSocket) {
--        FileDescriptor fd = datagramSocket.getFileDescriptor$();
-+        FileDescriptor fd = hvmx.X.fd(datagramSocket);
-         return fd != null ? new ParcelFileDescriptor(fd) : null;
-     }
---- a/android/provider/Browser.java
-+++ b/android/provider/Browser.java
-@@ -569,5 +569,5 @@
-     public static final void requestAllIcons(ContentResolver cr, String where,
-             WebIconDatabase.IconListener listener) {
--        WebIconDatabase.getInstance().bulkRequestIconForPageUrl(cr, where, listener);
-+        
-     }
- 
---- a/android/util/LruCache.java
-+++ b/android/util/LruCache.java
-@@ -183,5 +183,5 @@
-                 }
- 
--                Map.Entry<K, V> toEvict = map.eldest();
-+                Map.Entry<K, V> toEvict = (map.isEmpty() ? null : map.entrySet().iterator().next());
-                 if (toEvict == null) {
-                     break;
---- a/android/util/Xml.java
-+++ b/android/util/Xml.java
-@@ -53,5 +53,5 @@
-             throws SAXException {
-         try {
--            XMLReader reader = new ExpatReader();
-+            XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
-             reader.setContentHandler(contentHandler);
-             reader.parse(new InputSource(new StringReader(xml)));
-@@ -67,5 +67,5 @@
-     public static void parse(Reader in, ContentHandler contentHandler)
-             throws IOException, SAXException {
--        XMLReader reader = new ExpatReader();
-+        XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
-         reader.setContentHandler(contentHandler);
-         reader.parse(new InputSource(in));
-@@ -78,5 +78,5 @@
-     public static void parse(InputStream in, Encoding encoding,
-             ContentHandler contentHandler) throws IOException, SAXException {
--        XMLReader reader = new ExpatReader();
-+        XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
-         reader.setContentHandler(contentHandler);
-         InputSource source = new InputSource(in);
-@@ -90,5 +90,5 @@
-     public static XmlPullParser newPullParser() {
-         try {
--            KXmlParser parser = new KXmlParser();
-+            KXmlParser parser = null;
-             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, true);
-             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true);
---- a/com/android/internal/os/WrapperInit.java
-+++ b/com/android/internal/os/WrapperInit.java
-@@ -106,5 +106,5 @@
-         }
-         command.append(" com.android.internal.os.WrapperInit ");
--        command.append(pipeFd != null ? pipeFd.getInt$() : 0);
-+        command.append(pipeFd != null ? hvmx.X.getInt(pipeFd) : 0);
-         command.append(' ');
-         command.append(targetSdkVersion);
---- a/com/android/internal/util/ProcFileReader.java
-+++ b/com/android/internal/util/ProcFileReader.java
-@@ -20,5 +20,5 @@
- import java.io.IOException;
- import java.io.InputStream;
--import java.nio.charset.Charsets;
-+import hvmx.Charsets;
- 
- /**
---- a/com/android/server/NetworkManagementSocketTagger.java
-+++ b/com/android/server/NetworkManagementSocketTagger.java
-@@ -30,5 +30,5 @@
- import java.math.BigInteger;
- import java.net.SocketException;
--import java.nio.charset.Charsets;
-+import hvmx.Charsets;
- 
- /**
-@@ -73,5 +73,5 @@
-         final SocketTags options = threadSocketTags.get();
-         if (LOGD) {
--            Log.d(TAG, "tagSocket(" + fd.getInt$() + ") with statsTag=0x"
-+            Log.d(TAG, "tagSocket(" + hvmx.X.getInt(fd) + ") with statsTag=0x"
-                     + Integer.toHexString(options.statsTag) + ", statsUid=" + options.statsUid);
-         }
-@@ -86,5 +86,5 @@
-         errno = native_tagSocketFd(fd, tag, uid);
-         if (errno < 0) {
--            Log.i(TAG, "tagSocketFd(" + fd.getInt$() + ", "
-+            Log.i(TAG, "tagSocketFd(" + hvmx.X.getInt(fd) + ", "
-                   + tag + ", " +
-                   + uid + ") failed with errno" + errno);
-@@ -95,5 +95,5 @@
-     public void untag(FileDescriptor fd) throws SocketException {
-         if (LOGD) {
--            Log.i(TAG, "untagSocket(" + fd.getInt$() + ")");
-+            Log.i(TAG, "untagSocket(" + hvmx.X.getInt(fd) + ")");
-         }
-         unTagSocketFd(fd);
-@@ -107,5 +107,5 @@
-         errno = native_untagSocketFd(fd);
-         if (errno < 0) {
--            Log.w(TAG, "untagSocket(" + fd.getInt$() + ") failed with errno " + errno);
-+            Log.w(TAG, "untagSocket(" + hvmx.X.getInt(fd) + ") failed with errno " + errno);
-         }
-     }
---- a/com/android/internal/telephony/sip/SipPhone.java
-+++ b/com/android/internal/telephony/sip/SipPhone.java
-@@ -732,5 +732,5 @@
-         AudioGroup getAudioGroup() {
-             if (mSipAudioCall == null) return null;
--            return mSipAudioCall.getAudioGroup();
-+            return null;
-         }
- 
-@@ -752,5 +752,5 @@
- 
-         void unhold(AudioGroup audioGroup) throws CallStateException {
--            mSipAudioCall.setAudioGroup(audioGroup);
-+            
-             setState(Call.State.ACTIVE);
-             try {
-@@ -850,5 +850,5 @@
-                 AudioGroup audioGroup = call.getAudioGroup(); // may be null
-                 call.add(this);
--                mSipAudioCall.setAudioGroup(audioGroup);
-+                
- 
-                 // put the original call to bg; and the separated call becomes

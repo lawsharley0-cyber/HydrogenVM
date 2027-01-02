@@ -118,7 +118,11 @@ struct PathThing final : Thing { G::Path p; int fill = 0; };   // 0 winding, 1 e
 struct PictureThing final : Thing { std::shared_ptr<Picture> p; };
 struct ModeThing final : Thing { int mode = SrcOver; };
 struct FlagsThing final : Thing { uint32_t clear = 0, set = 0; };   // PaintFlagsDrawFilter
-struct BlurThing final : Thing { float radius = 0; int style = 0; };
+struct BlurThing final : Thing {       // a MaskFilter: a blur, or another value for each
+    float radius = 0;
+    int style = 0;
+    std::vector<uint8_t> table;
+};
 struct EffectThing final : Thing {
     std::vector<float> dash;
     float phase = 0;
@@ -540,7 +544,7 @@ struct Board final : Thing {
             if (!soft && !paint.blur) v = v >= 128 ? 255 : 0;
             if (inverse) v = uint8_t(255 - v);
         }
-        if (paint.blur) soften(part, wide, y1 - y0, paint.blur->radius * m.size(), paint.blur->style);
+        if (paint.blur) soften(part, wide, y1 - y0, m.size(), *paint.blur);
         for (int y = y0; y < y1; ++y) std::memcpy(cover.data() + size_t(y) * size_t(w) + size_t(x0), part.data() + size_t(y - y0) * size_t(wide), size_t(wide));
         paintOver(x0, y0, x1, y1, cover.data(), paint);
     }
@@ -559,7 +563,13 @@ struct Board final : Thing {
         }
     }
     // Three times the average of what is around: close to what Skia's blur gives. Styles: 0 normal, 1 solid, 2 outer, 3 inner.
-    static void soften(std::vector<uint8_t>& mask, int w, int h, float radius, int style) {
+    static void soften(std::vector<uint8_t>& mask, int w, int h, float size, const BlurThing& how) {
+        if (!how.table.empty()) {
+            for (auto& v : mask) v = how.table[v];
+            return;
+        }
+        const float radius = how.radius * size;
+        const int style = how.style;
         const int reach = std::max(1, int(radius * .6f + .5f));
         const std::vector<uint8_t> sharp = mask;
         std::vector<uint8_t> next(mask.size());
@@ -657,9 +667,35 @@ struct Board final : Thing {
         });
     }
 
+    // How much a picture covers, with a mask filter on it and as much room around it as that needs.
+    static std::shared_ptr<Picture> shapeOf(const Picture& from, const BlurThing* how, int& room) {
+        const int w = from.image->width, h = from.image->height;
+        room = how ? int(std::ceil(how->radius)) * 2 : 0;
+        const int wide = w + 2 * room, high = h + 2 * room;
+        std::vector<uint8_t> mask(size_t(wide) * size_t(high));
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) mask[size_t(y + room) * size_t(wide) + size_t(x + room)] = from.image->rgba[(size_t(y) * size_t(w) + size_t(x)) * 4 + 3];
+        if (how) soften(mask, wide, high, 1, *how);
+        auto made = std::make_shared<Picture>();
+        made->config = 2;
+        made->image = std::make_shared<G::Image>();
+        made->image->width = wide, made->image->height = high;
+        made->image->rgba.resize(mask.size() * 4);
+        for (size_t i = 0; i < mask.size(); ++i) made->image->rgba[i * 4 + 3] = mask[i];
+        return made;
+    }
+
     // Part of a picture, brought from its own place by `to` and the canvas's matrix.
     void drawPicture(const Picture& picture, const Box& part, const Mat& to, const PaintThing& paint) {
         if (empty() || !picture.image) return;
+        if (paint.blur && picture.config == 2) {
+            PaintThing plainly = paint;
+            plainly.blur = nullptr;
+            int room = 0;
+            const auto shape = shapeOf(picture, paint.blur.get(), room);
+            const auto k = float(room);
+            return drawPicture(*shape, {part.l, part.t, part.r + 2 * k, part.b + 2 * k}, to * Mat::translate(-k, -k), plainly);
+        }
         const G::Image& image = *picture.image;
         const Mat all = m * to;
         const Box on = mapped(all, part);
@@ -1739,11 +1775,11 @@ void Drawing::State::bitmaps(Drawing& drawing) {
         ++p.generation;
     });
     on(B, u"nativeSameAs", [](Call& c, int32_t a, int32_t b) { const auto &p = c.picture(a), &q = c.picture(b); return p.config == q.config && p.image->width == q.image->width && p.image->height == q.image->height && p.image->rgba == q.image->rgba; });
-    on(B, u"nativeExtractAlpha", [made](Call& c, int32_t n, int32_t, Ints offset) {
-        const auto& from = c.picture(n);
-        auto picture = blank(from.image->width, from.image->height, 2);
-        for (size_t i = 3; i < from.image->rgba.size(); i += 4) picture->image->rgba[i] = from.image->rgba[i];
-        for (int32_t i = 0; offset && i < 2; ++i) c.heap().setElement(offset.ref, i, {ValueKind::Word, 0});
+    on(B, u"nativeExtractAlpha", [made](Call& c, int32_t n, int32_t paint, Ints offset) {
+        const auto* how = paint ? c.state.find<PaintThing>(paint).get() : nullptr;
+        int room = 0;
+        auto picture = Board::shapeOf(c.picture(n), how ? how->blur.get() : nullptr, room);
+        for (int32_t i = 0; offset && i < 2; ++i) c.heap().setElement(offset.ref, i, {ValueKind::Word, uint32_t(-room)});
         return made(c, std::move(picture), true);
     });
     using Out = Ref<u"Ljava/io/OutputStream;">;
@@ -1885,6 +1921,17 @@ void Drawing::State::rest() {
         on(name, u"nativeCreate", [sum = sum](Call& c, int32_t a, int32_t b) { auto made = std::make_shared<EffectThing>(); made->outer = c.state.find<EffectThing>(a), made->inner = c.state.find<EffectThing>(b), made->sum = sum; return c.state.add(made); });
     on(u"MaskFilter", u"nativeDestructor", [](Call& c, int32_t n) { c.state.drop(n); });
     on(u"BlurMaskFilter", u"nativeConstructor", [](Call& c, float radius, int32_t style) { auto made = std::make_shared<BlurThing>(); made->radius = radius, made->style = style; return c.state.add(made); });
+    const auto table = [](Call& c, const auto& of) {
+        auto made = std::make_shared<BlurThing>();
+        for (int i = 0; i < 256; ++i) made->table.push_back(uint8_t(std::clamp(of(i), 0, 255)));
+        return c.state.add(made);
+    };
+    on(u"TableMaskFilter", u"nativeNewTable", [table](Call& c, Bytes values) { const auto all = c.array<uint8_t>(values); return table(c, [&](int i) { return size_t(i) < all.size() ? int(all[size_t(i)]) : 0; }); });
+    on(u"TableMaskFilter", u"nativeNewGamma", [table](Call& c, float gamma) { return table(c, [&](int i) { return int(std::pow(float(i) / 255, gamma) * 255 + .5f); }); });
+    on(u"TableMaskFilter", u"nativeNewClip", [table](Call& c, int32_t least, int32_t most) {   // all up to `least` is nothing, all from `most` on everything
+        least = std::clamp(least, 0, 254), most = std::clamp(most, least + 1, 255);
+        return table(c, [&](int i) { return (i - least) * 255 / (most - least); });
+    });
     on(u"DrawFilter", u"nativeDestructor", [](Call& c, int32_t n) { c.state.drop(n); });
     on(u"PaintFlagsDrawFilter", u"nativeConstructor", [](Call& c, int32_t clear, int32_t set) { auto made = std::make_shared<FlagsThing>(); made->clear = uint32_t(clear), made->set = uint32_t(set); return c.state.add(made); });
 

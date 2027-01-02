@@ -151,13 +151,82 @@ public class Interpolator {
     
     private int mValueCount;
     private int mFrameCount;
-    private final int native_instance;
+    private int native_instance;
 
-    private static native int  nativeConstructor(int valueCount, int frameCount);
-    private static native void nativeDestructor(int native_instance);
-    private static native void nativeReset(int native_instance, int valueCount, int frameCount);
-    private static native void nativeSetKeyFrame(int native_instance, int index, int msec, float[] values, float[] blend);
-    private static native void nativeSetRepeatMirror(int native_instance, float repeatCount, boolean mirror);
-    private static native int  nativeTimeToValues(int native_instance, int msec, float[] values);
+    // HydrogenVM: by the rules of Skia's SkInterpolator.
+    private int[] times;
+    private float[][] values, blends;
+    private float repeat;
+    private boolean mirror;
+
+    private int nativeConstructor(int valueCount, int frameCount) {
+        nativeReset(0, valueCount, frameCount);
+        return 0;
+    }
+    private void nativeDestructor(int native_instance) {}
+    private void nativeReset(int native_instance, int valueCount, int frameCount) {
+        times = new int[frameCount];
+        values = new float[frameCount][valueCount];
+        blends = new float[frameCount][];
+        repeat = 1;
+        mirror = false;
+    }
+    private void nativeSetKeyFrame(int native_instance, int index, int msec, float[] all, float[] blend) {
+        times[index] = msec;
+        System.arraycopy(all, 0, values[index], 0, mValueCount);
+        blends[index] = blend == null ? null : blend.clone();
+    }
+    private void nativeSetRepeatMirror(int native_instance, float repeatCount, boolean back) {
+        repeat = repeatCount;
+        mirror = back;
+    }
+    private static float cubic(float a, float b, float t) {
+        return 3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t;
+    }
+    private int nativeTimeToValues(int native_instance, int msec, float[] out) {
+        int result = 0;
+        final int last = mFrameCount - 1;
+        long time = msec;
+        final long whole = (long) times[last] - times[0];
+        if (repeat != 1 && whole > 0) {
+            long in = time - times[0];
+            if (in >= (long) (repeat * whole)) {
+                result = 2;
+                in = (long) (repeat * whole);
+            }
+            if (in > 0) {
+                final long round = in / whole;
+                in %= whole;
+                if (mirror && round % 2 != 0) in = whole - in;
+            }
+            time = in + times[0];
+        }
+        int next = 0;
+        while (next <= last && times[next] < time) ++next;
+        if (next > last) {
+            next = last;
+            result = 2;
+            time = times[last];
+        } else if (next == 0 && times[0] > time) {
+            result = 1;
+            time = times[0];
+        }
+        if (out == null) return result;
+        if (times[next] == time) {
+            System.arraycopy(values[next], 0, out, 0, mValueCount);
+            return result;
+        }
+        float part = (float) (time - times[next - 1]) / (times[next] - times[next - 1]);
+        final float[] blend = blends[next - 1];
+        if (blend != null) {
+            float low = 0, high = 1;
+            for (int i = 0; i < 20; ++i) {
+                final float middle = (low + high) / 2;
+                if (cubic(blend[0], blend[2], middle) < part) low = middle; else high = middle;
+            }
+            part = cubic(blend[1], blend[3], low);
+        }
+        for (int i = 0; i < mValueCount; ++i) out[i] = values[next - 1][i] + (values[next][i] - values[next - 1][i]) * part;
+        return result;
+    }
 }
-

@@ -11,9 +11,11 @@ android/media/IAudioService.java
 android/net/IConnectivityManager.java
 android/os/IPowerManager.java
 android/os/IVibratorService.java
+android/os/storage/IMountService.java
 android/view/IWindowManager.java
 android/view/IWindowSession.java
 android/view/accessibility/IAccessibilityManager.java
+com/android/internal/appwidget/IAppWidgetService.java
 com/android/internal/statusbar/IStatusBarService.java
 com/android/internal/telephony/ITelephony.java
 com/android/internal/textservice/ITextServicesManager.java
