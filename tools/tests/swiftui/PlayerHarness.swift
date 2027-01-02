@@ -9,6 +9,25 @@ struct HarnessAppInfo {
     let hasTabletVersion = false
     let iconPath: String? = nil
 }
+/// Android itself (AndroidPhoneView.swift) is not part of this app.
+struct AndroidVisit {
+    enum Page { case home, recents }
+    let games: [InstalledApp]
+    let left: (InstalledApp?) -> Void
+}
+enum AndroidPhone {
+    static let isIncluded = false
+    static let notices = ""
+    static func keep(_ picture: URL, of game: String) {}
+    static func ended() -> Set<String> { [] }
+}
+struct AndroidPhoneView: View {
+    let games: [InstalledApp]
+    let first: AndroidVisit.Page
+    let left: (InstalledApp?) -> Void
+    let gone: () -> Void
+    var body: some View { EmptyView() }
+}
 enum HVMLogLevel { case error, stderr, warning, debug, stdout, info }
 enum HVMTouchPhase: Int { case began = 0, moved = 1, ended = 3, cancelled = 4 }
 // The synthetic player has no engine, GPU layer, or host-fault handler.
@@ -149,6 +168,7 @@ final class HVMSession {
     var resolutionScale = 1
     var displayShortSidePixels = 0
     var androidScreenHeight = 0
+    var androidNotices: String?
     var safeModeFallback: String?
     var gles1Emulate = false
     var maxTextureSize: UInt32 = 0
