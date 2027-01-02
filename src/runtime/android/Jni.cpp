@@ -301,6 +301,8 @@ JValue Jni::invoke(Ctx& x, uint32_t id, jobject self, const std::vector<JValue>&
     }
     JValue r = 0;
     if (callNative(x, m.cls, m.name, self, nativeWords(argTypes(m.sig), args), &r, m.sig, false)) return r;
+    if (dex && m.name == "toString" && m.sig == "()Ljava/lang/String;")
+        if (const jobject text = Dex::plainTextFromJni(proc, *this, self)) return text;
     if (quietClasses.count(m.cls) || quietClasses.count(objCls)) return 0;
     if (m.name == "<init>") return 0;   // constructors of helper objects: nothing to set up
     {

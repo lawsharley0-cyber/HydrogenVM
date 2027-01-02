@@ -56,6 +56,9 @@ struct LibraryView: View {
     @State private var running: InstalledApp?
     @State private var nextBundle: String?
     @State private var goHome = false
+    @State private var inAndroid = false
+    /// The game was opened from Android's own home screen, which comes back when it ends.
+    @State private var backToAndroid = false
     @State private var detailedRecording = false
     @State private var pickingFile = false
     @State private var query = ""
@@ -113,11 +116,23 @@ struct LibraryView: View {
                     recentTitles: recent.map(\.title), leaveFor: { index in
                         goHome = true
                         if let index, recent.indices.contains(index) { nextBundle = recent[index].info.bundleIdentifier }
+                    }, android: !backToAndroid ? nil : AndroidVisit(games: androidGames) { game in
+                        nextBundle = game?.info.bundleIdentifier
+                        backToAndroid = game != nil
+                        goHome = true
                     })
                 .alert("Can't open that game", isPresented: Binding(get: { router.message != nil }, set: { if !$0 { router.message = nil } })) {
                     Button("OK") { router.message = nil }
                 } message: { Text(router.message ?? "") }
         }
+        .fullScreenCover(isPresented: $inAndroid, onDismiss: androidLeft) {
+            AndroidPhoneView(games: androidGames) { game in
+                nextBundle = game?.info.bundleIdentifier
+                backToAndroid = game != nil
+                inAndroid = false
+            }
+        }
+        .onChange(of: desk.boots) { if running == nil { inAndroid = true } }
         .onChange(of: onHome, initial: true) { _, isFront in desk.onHome = isFront }
         .onChange(of: desk.wentHome) { path = NavigationPath() }
         .onChange(of: router.pending) { _, _ in openPendingLink() }
@@ -157,12 +172,24 @@ struct LibraryView: View {
         if goHome {
             goHome = false
             path = NavigationPath()
-            let bundle = nextBundle
-            nextBundle = nil
-            if let bundle, let game = store.apps.first(where: { $0.info.bundleIdentifier == bundle && $0.info.runnable }) {
-                play(game)
-            }
+            if playNext() { return }
         }
+        if backToAndroid { inAndroid = true }
+    }
+
+    private func playNext() -> Bool {
+        let bundle = nextBundle
+        nextBundle = nil
+        guard let bundle, let game = store.apps.first(where: { $0.info.bundleIdentifier == bundle && $0.info.runnable }) else { return false }
+        play(game)
+        return true
+    }
+
+    private var androidGames: [InstalledApp] { store.apps.filter { $0.info.isAndroid && $0.info.runnable } }
+
+    private func androidLeft() {
+        if router.pending != nil { backToAndroid = false; nextBundle = nil; openPendingLink() }
+        else if !playNext() { backToAndroid = false }
     }
 
     /// Once after an update, unless a game is about to open: then it waits for the next start.
@@ -193,7 +220,7 @@ struct LibraryView: View {
                                         recentRaw = recentRaw.split(separator: "\n").filter { $0 != game.info.bundleIdentifier }.joined(separator: "\n")
                                     },
                                     add: { pickingFile = true }, diary: { path.append(LibraryRoute.diary) },
-                                    settings: openSettings, switchHome: {
+                                    settings: openSettings, boot: bootAndroid, switchHome: {
                                         layout = "icons"
                                         filter = .iphone
                                         forceClassic = true
@@ -204,6 +231,11 @@ struct LibraryView: View {
             .autocorrectionDisabled()
             .refreshable { store.refresh() }
         }
+    }
+
+    private var bootAndroid: (() -> Void)? {
+        guard AndroidPhone.isIncluded else { return nil }
+        return { desk.bootAndroid() }
     }
 
     private func destination(_ route: LibraryRoute) -> some View {
@@ -615,6 +647,7 @@ struct LibraryView: View {
         guard let url = router.pending else { return }
         // A game can't open over a sheet: close it, and come back here when it is gone.
         if showingWhatsNew { showingWhatsNew = false; return }
+        if inAndroid { inAndroid = false; return }
         router.pending = nil
         switch GameLink.resolve(url, installed: store.apps.map { $0.info.bundleIdentifier }) {
         case .failure(let error):

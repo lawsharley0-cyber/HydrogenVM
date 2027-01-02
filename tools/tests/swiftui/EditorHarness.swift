@@ -2,6 +2,7 @@ import SwiftUI
 
 // Only the isolated test app uses this model; no emulator or guest assets run.
 struct InstalledApp {
+    var id: String { info.bundlePath }
     let dataDir: URL
     let bundleDir: URL
     let title: String

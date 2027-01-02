@@ -25,7 +25,8 @@ constexpr std::pair<std::string_view, std::string_view> kNames[]{
     {"windows-1252", "windows-1252"}, {"cp1252", "windows-1252"},
     {"utf-16", "UTF-16"}, {"utf16", "UTF-16"}, {"utf_16", "UTF-16"}, {"unicode", "UTF-16"},
     {"utf-16be", "UTF-16BE"}, {"utf_16be", "UTF-16BE"}, {"x-utf-16be", "UTF-16BE"}, {"unicodebigunmarked", "UTF-16BE"},
-    {"utf-16le", "UTF-16LE"}, {"utf_16le", "UTF-16LE"}, {"x-utf-16le", "UTF-16LE"}, {"unicodelittleunmarked", "UTF-16LE"}};
+    {"utf-16le", "UTF-16LE"}, {"utf_16le", "UTF-16LE"}, {"x-utf-16le", "UTF-16LE"}, {"unicodelittleunmarked", "UTF-16LE"},
+    {"utf-32", "UTF-32"}, {"utf_32", "UTF-32"}, {"utf-32be", "UTF-32BE"}, {"utf_32be", "UTF-32BE"}, {"utf-32le", "UTF-32LE"}, {"utf_32le", "UTF-32LE"}};
 
 // Android has tables for these. Here they are UTF-8, so that what a game writes comes back whole; JniBridge says so in the log.
 constexpr std::string_view kWithoutTable[]{"Big5", "EUC-JP", "EUC-KR", "GB18030", "GB2312", "GBK", "KOI8-R", "Shift_JIS", "ISO-8859-2", "ISO-8859-5",
@@ -80,6 +81,17 @@ std::string nameOf(std::string_view charset) {
     return {};
 }
 
+std::string namesOf(std::string_view charset) {
+    std::string out;
+    std::string_view last;
+    for (const auto& [name, own] : kNames) {
+        if (charset.empty() ? own == last : own != charset) continue;
+        out += (out.empty() ? "" : " ") + std::string(charset.empty() ? own : name);
+        last = own;
+    }
+    return out;
+}
+
 bool hasTable(std::string_view charset) { return std::ranges::find(kWithoutTable, charset) == std::end(kWithoutTable); }
 
 std::string encode(std::u16string_view text, std::string_view charset) {
@@ -90,6 +102,15 @@ std::string encode(std::u16string_view text, std::string_view charset) {
         const auto put = [&](char16_t c) { out += char(little ? c & 255 : c >> 8); out += char(little ? c >> 8 : c & 255); };
         if (charset == "UTF-16") put(0xfeff);
         for (const char16_t c : text) put(c);
+        return out;
+    }
+    if (charset.starts_with("UTF-32")) {
+        const auto put = [&](uint32_t c) { for (int i = 0; i < 4; ++i) out += char(c >> 8 * (charset == "UTF-32LE" ? i : 3 - i)); };
+        for (size_t i = 0; i < text.size(); ++i) {
+            const uint32_t c = text[i];
+            const bool pair = (c & 0xfc00) == 0xd800 && i + 1 < text.size() && (text[i + 1] & 0xfc00) == 0xdc00;
+            put(pair ? 0x10000 + ((c & 0x3ff) << 10) + (text[++i] & 0x3ff) : (c & 0xf800) == 0xd800 ? uint32_t(kBad) : c);
+        }
         return out;
     }
     for (size_t i = 0; i < text.size(); ++i) {
@@ -132,6 +153,24 @@ std::u16string decode(std::string_view bytes, std::string_view charset, bool sta
         for (; at + 1 < bytes.size(); at += 2) {
             const uint8_t a = uint8_t(bytes[at]), b = uint8_t(bytes[at + 1]);
             out += char16_t(little ? a | b << 8 : a << 8 | b);
+        }
+        if (at < bytes.size() && last) { out += kBad; at = bytes.size(); }
+    } else if (charset.starts_with("UTF-32")) {
+        const auto read = [&](bool little) {
+            uint32_t c = 0;
+            for (size_t i = 0; i < 4; ++i) c |= uint32_t(uint8_t(bytes[at + i])) << 8 * (little ? i : 3 - i);
+            return c;
+        };
+        bool little = charset == "UTF-32LE";
+        if (start && bytes.size() >= 4) {
+            if (charset == "UTF-32") little = read(true) == 0xfeff;
+            if (read(little) == 0xfeff) at = 4;
+        }
+        for (; at + 4 <= bytes.size(); at += 4) {
+            const uint32_t c = read(little);
+            if (c > 0x10ffff || (c & 0xfffff800) == 0xd800) { out += kBad; continue; }
+            if (c > 0xffff) out += char16_t(0xd7c0 + (c >> 10));
+            out += c > 0xffff ? char16_t(0xdc00 | (c & 0x3ff)) : char16_t(c);
         }
         if (at < bytes.size() && last) { out += kBad; at = bytes.size(); }
     } else {

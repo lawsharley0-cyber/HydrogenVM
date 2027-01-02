@@ -30,6 +30,9 @@ public:
     // A new Bitmap. `chunk`: how a nine-patch stretches (the npTc part of its PNG), or nothing.
     uint32_t newBitmap(Machine& machine, std::shared_ptr<Picture> picture, bool isMutable, int32_t density, std::span<const uint8_t> chunk = {});
 
+    // What an AssetManager has open under a number ("Boot into Android"; a game's pictures come as streams).
+    void setAssets(std::function<std::vector<uint8_t>(int32_t)> read);
+
     struct State;
 private:
     std::unique_ptr<State> state_;

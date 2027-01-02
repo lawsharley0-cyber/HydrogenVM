@@ -181,9 +181,31 @@ final class RunModel {
         }
     }
 
+    @ObservationIgnored private var leaves = false
+    /// To Android's home screen: the game keeps its place and waits, as on a phone.
+    func putAway() {
+        guard running, !closing, !activity.putAway, !leaves else { return }
+        cancelActiveTouches()
+        leaves = true
+        // A game that waits draws nothing, so its picture comes first.
+        takePicture { [weak self] in
+            guard let self, self.leaves else { return }
+            AndroidPhone.keep(self.save.picture, of: self.app.info.bundleIdentifier)
+            self.activity.putAway = true
+            self.reconcileActivity()
+        }
+    }
+    func comeBack() {
+        leaves = false
+        activity.putAway = false
+        reconcileActivity()
+    }
+
     private func reconcileActivity() {
         guard let session else { return }
         guard !closing else { return }
+        // As Android does it: the game that waits saves and ends before iOS ends the whole app.
+        if activity.putAway, running, FreeMemory.now < 160 << 20 { return stop() }
         // On a copy: a change in place always counts as one, and this runs ten times a second. The whole page was made anew
         // each time, also under a finger that was just choosing something in the controls.
         var next = activity
@@ -789,6 +811,7 @@ final class RunModel {
             }
             if let value { setenv(name, value, 1) } else { unsetenv(name) }
         }
+        if app.info.isAndroid, AndroidPhone.isIncluded { s.androidNotices = AndroidPhone.notices }
         // The bridge delivers every callback on the main queue.
         s.onTextInput = { [weak self] request in
             MainActor.assumeIsolated { if let self { self.keyboard = request.active && !self.closing ? request : nil } }
@@ -1476,6 +1499,9 @@ private struct SpeedText: View {
 struct RunView: View {
     let recentTitles: [String]
     let leaveFor: ((Int?) -> Void)?
+    /// The game was opened from Android's home screen: its Home key goes there, and the game waits.
+    let android: AndroidVisit?
+    @State private var visit: AndroidVisit.Page?
     @AppStorage("device.overlayNavigation") private var navEnabled = false
     @State private var leaving = false
     @State private var selectingRecent = false
@@ -1514,7 +1540,8 @@ struct RunView: View {
     @Environment(\.dismiss) private var dismiss
 
     init(app: InstalledApp, keepGoing: Bool, detailedRecording: Bool = false,
-         recentTitles: [String] = [], leaveFor: ((Int?) -> Void)? = nil) {
+         recentTitles: [String] = [], leaveFor: ((Int?) -> Void)? = nil, android: AndroidVisit? = nil) {
+        self.android = android
         self.recentTitles = recentTitles
         self.leaveFor = leaveFor
         self.detailedRecording = detailedRecording
@@ -1544,7 +1571,9 @@ struct RunView: View {
     }
 
     private var gameNavigation: some View {
-        HoloKeys(recentName: "Recent games", back: model.pressBackButton, home: { leaving = true }, recents: { selectingRecent = true })
+        HoloKeys(recentName: android == nil ? "Recent games" : "Recent apps", back: model.pressBackButton,
+                 home: { if android == nil { leaving = true } else { putAway(.home) } },
+                 recents: { if android == nil { selectingRecent = true } else { putAway(.recents) } })
         .confirmationDialog("Close this game and return Home?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Save and close") { leaveFor?(nil); model.stop() }
         }
@@ -1555,6 +1584,24 @@ struct RunView: View {
             }
             Button("Keep playing", role: .cancel) {}
         }
+    }
+
+    private func putAway(_ page: AndroidVisit.Page) {
+        // With little memory left there is no room for both: the game saves and ends, as it always did.
+        guard FreeMemory.now >= 420 << 20 else { leaveFor?(nil); return model.stop() }
+        model.putAway()
+        visit = page
+    }
+    /// The player chose something on Android's home screen: this game, another one, or to leave Android.
+    private func visited(_ game: InstalledApp?) {
+        visit = nil
+        let ended = AndroidPhone.ended().contains(app.info.bundleIdentifier)
+        if game?.id == app.id, model.running, !model.closing, !ended { return model.comeBack() }
+        android?.left(game)
+        if model.running { model.stop() } else { dismiss() }
+    }
+    private func lockOrientation() {
+        OrientationLock.shared.lock(hostMask(for: effectiveOrientation), preferring: effectiveOrientation.mask)
     }
 
     /// The orientations the phone may take while this game plays. A landscape game
@@ -1753,6 +1800,11 @@ struct RunView: View {
             case nil: EmptyView()
             }
         }
+        .overlay {
+            if let visit, let android {
+                AndroidPhoneView(games: android.games, first: visit, left: visited) { if model.running, !model.closing { lockOrientation() } }
+            }
+        }
         .alert("No picture yet", isPresented: $noPhoto) { Button("OK", role: .cancel) {} } message: {
             Text("Let the game go on for a moment, and open the controls when you see what you like.")
         }
@@ -1775,6 +1827,7 @@ struct RunView: View {
         }
         .onChange(of: model.finished) { _, done in
             if done {
+                if visit != nil { return }   // it ended while it waited; Android goes on
                 OrientationLock.shared.lock(.all)
                 if inspectAfterStop { showFiles = true }
                 else { dismiss() }
@@ -2245,6 +2298,14 @@ struct RunView: View {
                             .glassButton()
                             .disabled(!model.running || model.closing)
                             .accessibilityIdentifier("player-android-back")
+                        }
+                        if android != nil {
+                            Button("Home", systemImage: "house") { hudExpanded = false; putAway(.home) }
+                                .glassButton().disabled(!model.running || model.closing)
+                                .accessibilityHint("To Android\u{2019}s home screen. The game waits.")
+                                .accessibilityIdentifier("player-android-home")
+                            Button("Recent apps", systemImage: "square.on.square") { hudExpanded = false; putAway(.recents) }
+                                .glassButton().disabled(!model.running || model.closing)
                         }
 
                         // Manual Orientation Toggle

@@ -118,7 +118,11 @@ struct PathThing final : Thing { G::Path p; int fill = 0; };   // 0 winding, 1 e
 struct PictureThing final : Thing { std::shared_ptr<Picture> p; };
 struct ModeThing final : Thing { int mode = SrcOver; };
 struct FlagsThing final : Thing { uint32_t clear = 0, set = 0; };   // PaintFlagsDrawFilter
-struct BlurThing final : Thing { float radius = 0; int style = 0; };
+struct BlurThing final : Thing {       // a MaskFilter: a blur, or another value for each
+    float radius = 0;
+    int style = 0;
+    std::vector<uint8_t> table;
+};
 struct EffectThing final : Thing {
     std::vector<float> dash;
     float phase = 0;
@@ -395,24 +399,44 @@ struct Board final : Thing {
         G::Clip clip;
         std::shared_ptr<Picture> below;   // what the layer that began here goes onto
         PaintThing how;
+        std::optional<G::Clip> open;      // only this part is a layer: what is drawn past it is on `below` all the same
     };
     std::vector<Saved> saved;
     std::shared_ptr<FlagsThing> flags;
 
     void onto(std::shared_ptr<Picture> picture) {
         target = std::move(picture);   // what was moved and turned before, stays (Bitmap.createBitmap with a matrix)
-        clip = {0, 0, target ? target->image->width : 0, target ? target->image->height : 0, nullptr};
+        const G::Clip all{0, 0, target ? target->image->width : 0, target ? target->image->height : 0, nullptr};
+        // What was saved on the other bitmap comes back on this one, and only as much of it as there is (Skia's setDevice).
+        const auto within = [&](const G::Clip& c) { return all.x1 && c.x0 < c.x1 && c.y0 < c.y1 ? G::intersectClip(c, path({0, 0, float(all.x1), float(all.y1)}), false) : G::Clip{}; };
+        size_t first = saved.size();
+        while (first && !saved[first - 1].below) --first;   // those before a layer go back onto what is below it
+        for (size_t i = first; i < saved.size(); ++i) saved[i].clip = i ? within(saved[i].clip) : all;
+        clip = saved.empty() ? all : within(clip);
     }
     bool empty() const { return !target || clip.x0 >= clip.x1 || clip.y0 >= clip.y1; }
-    int save() { saved.push_back({m, clip, nullptr, {}}); return int(saved.size()); }
-    int saveLayer(const Box* bounds, const PaintThing& how) {
-        saved.push_back({m, clip, target, how});
-        if (bounds) clipTo(path(*bounds), false, 1);
+    int save() { saved.push_back({m, clip, nullptr, {}, {}}); return int(saved.size()); }
+    enum { ClipToLayer = 16 };
+    int saveLayer(const Box* bounds, const PaintThing& how, int flags) {
+        saved.push_back({m, clip, target, how, {}});
+        if (bounds && (flags & ClipToLayer)) clipTo(path(*bounds), false, 1);
         if (target) {
             auto layer = std::make_shared<Picture>();
             layer->image = std::make_shared<G::Image>();
             layer->image->width = target->image->width, layer->image->height = target->image->height;
             layer->image->rgba.resize(target->image->rgba.size());
+            if (bounds && !(flags & ClipToLayer)) {
+                // The layer is as large as the canvas, so its rest can hold what is below. It goes back at the end.
+                const Box on = mapped(m, *bounds);
+                G::Clip part = clip;
+                const auto at = [](float v, int low, int high) { return int(std::clamp(v, float(low), float(high))); };
+                part.x0 = at(std::floor(on.l), clip.x0, clip.x1), part.x1 = at(std::ceil(on.r), part.x0, clip.x1);
+                part.y0 = at(std::floor(on.t), clip.y0, clip.y1), part.y1 = at(std::ceil(on.b), part.y0, clip.y1);
+                part.mask = nullptr;
+                copyAround(part, *target->image, *layer->image);
+                layer->alpha = true;
+                saved.back().open = part;
+            }
             target = std::move(layer);
         }
         return int(saved.size());
@@ -425,9 +449,28 @@ struct Board final : Thing {
             const auto layer = std::move(target);
             target = back.below;
             m = {};
+            clip = back.clip;
+            if (back.open) {
+                copyAround(*back.open, *layer->image, *target->image);
+                ++target->generation;
+                G::Path part;
+                part.addRect({float(back.open->x0), float(back.open->y0), float(back.open->x1 - back.open->x0), float(back.open->y1 - back.open->y0)});
+                clipDevice(part, false, 1);
+            }
             drawPicture(*layer, {0, 0, float(layer->image->width), float(layer->image->height)}, {}, back.how);   // what was clipped then, is
         }
         m = back.m, clip = back.clip;
+    }
+    // What is in the clip but not in `part`.
+    void copyAround(const G::Clip& part, const G::Image& from, G::Image& to) const {
+        for (int y = clip.y0; y < clip.y1; ++y) {
+            const auto row = [&](int x0, int x1) {
+                const size_t at = (size_t(y) * size_t(from.width) + size_t(x0)) * 4;
+                if (x1 > x0) std::memcpy(to.rgba.data() + at, from.rgba.data() + at, size_t(x1 - x0) * 4);
+            };
+            if (y < part.y0 || y >= part.y1) row(clip.x0, clip.x1);
+            else row(clip.x0, part.x0), row(part.x1, clip.x1);
+        }
     }
     static G::Path path(const Box& b) { G::Path p; p.addRect(rectOf(b)); return p; }
 
@@ -540,7 +583,7 @@ struct Board final : Thing {
             if (!soft && !paint.blur) v = v >= 128 ? 255 : 0;
             if (inverse) v = uint8_t(255 - v);
         }
-        if (paint.blur) soften(part, wide, y1 - y0, paint.blur->radius * m.size(), paint.blur->style);
+        if (paint.blur) soften(part, wide, y1 - y0, m.size(), *paint.blur);
         for (int y = y0; y < y1; ++y) std::memcpy(cover.data() + size_t(y) * size_t(w) + size_t(x0), part.data() + size_t(y - y0) * size_t(wide), size_t(wide));
         paintOver(x0, y0, x1, y1, cover.data(), paint);
     }
@@ -559,7 +602,13 @@ struct Board final : Thing {
         }
     }
     // Three times the average of what is around: close to what Skia's blur gives. Styles: 0 normal, 1 solid, 2 outer, 3 inner.
-    static void soften(std::vector<uint8_t>& mask, int w, int h, float radius, int style) {
+    static void soften(std::vector<uint8_t>& mask, int w, int h, float size, const BlurThing& how) {
+        if (!how.table.empty()) {
+            for (auto& v : mask) v = how.table[v];
+            return;
+        }
+        const float radius = how.radius * size;
+        const int style = how.style;
         const int reach = std::max(1, int(radius * .6f + .5f));
         const std::vector<uint8_t> sharp = mask;
         std::vector<uint8_t> next(mask.size());
@@ -657,9 +706,35 @@ struct Board final : Thing {
         });
     }
 
+    // How much a picture covers, with a mask filter on it and as much room around it as that needs.
+    static std::shared_ptr<Picture> shapeOf(const Picture& from, const BlurThing* how, int& room) {
+        const int w = from.image->width, h = from.image->height;
+        room = how ? int(std::ceil(how->radius)) * 2 : 0;
+        const int wide = w + 2 * room, high = h + 2 * room;
+        std::vector<uint8_t> mask(size_t(wide) * size_t(high));
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) mask[size_t(y + room) * size_t(wide) + size_t(x + room)] = from.image->rgba[(size_t(y) * size_t(w) + size_t(x)) * 4 + 3];
+        if (how) soften(mask, wide, high, 1, *how);
+        auto made = std::make_shared<Picture>();
+        made->config = 2;
+        made->image = std::make_shared<G::Image>();
+        made->image->width = wide, made->image->height = high;
+        made->image->rgba.resize(mask.size() * 4);
+        for (size_t i = 0; i < mask.size(); ++i) made->image->rgba[i * 4 + 3] = mask[i];
+        return made;
+    }
+
     // Part of a picture, brought from its own place by `to` and the canvas's matrix.
     void drawPicture(const Picture& picture, const Box& part, const Mat& to, const PaintThing& paint) {
         if (empty() || !picture.image) return;
+        if (paint.blur && picture.config == 2) {
+            PaintThing plainly = paint;
+            plainly.blur = nullptr;
+            int room = 0;
+            const auto shape = shapeOf(picture, paint.blur.get(), room);
+            const auto k = float(room);
+            return drawPicture(*shape, {part.l, part.t, part.r + 2 * k, part.b + 2 * k}, to * Mat::translate(-k, -k), plainly);
+        }
         const G::Image& image = *picture.image;
         const Mat all = m * to;
         const Box on = mapped(all, part);
@@ -1056,6 +1131,7 @@ struct Drawing::State {
     std::shared_mutex mutex;
     std::unordered_map<int32_t, std::shared_ptr<Thing>> things;
     int32_t next = 1;
+    std::function<std::vector<uint8_t>(int32_t)> asset;
     int32_t add(std::shared_ptr<Thing> thing) {
         std::lock_guard lock(mutex);
         things[next] = std::move(thing);
@@ -1569,12 +1645,12 @@ void Drawing::State::canvases() {
     on(C, u"native_quickReject", [b, away](Call& c, int32_t n, FRect r, int32_t) { return away(b(c, n), c.box(r)); });
     on(C, u"native_quickReject", [b, away](Call& c, int32_t n, int32_t path, int32_t) { return away(b(c, n), boxOf(c.state.get<PathThing>(path).p.bounds())); });
     on(C, u"native_quickReject", [b, away](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t) { return away(b(c, n), {l, t, r, bottom}); });
-    const auto layer = [b](Call& c, int32_t n, const Box* bounds, const PaintThing& how) { auto& board = b(c, n); return int32_t(board.saveLayer(bounds, how)); };
+    const auto layer = [b](Call& c, int32_t n, const Box* bounds, const PaintThing& how, int32_t flags) { auto& board = b(c, n); return int32_t(board.saveLayer(bounds, how, flags)); };
     const auto faint = [](int32_t alpha) { PaintThing how; how.color = uint32_t(std::clamp(alpha, 0, 255)) << 24; return how; };
-    on(C, u"native_saveLayer", [layer, p](Call& c, int32_t n, FRect r, int32_t paint, int32_t) { if (!r) return layer(c, n, nullptr, p(c, paint)); const Box box = c.box(r); return layer(c, n, &box, p(c, paint)); });
-    on(C, u"native_saveLayer", [layer, p](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t paint, int32_t) { const Box box{l, t, r, bottom}; return layer(c, n, &box, p(c, paint)); });
-    on(C, u"native_saveLayerAlpha", [layer, faint](Call& c, int32_t n, FRect r, int32_t alpha, int32_t) { if (!r) return layer(c, n, nullptr, faint(alpha)); const Box box = c.box(r); return layer(c, n, &box, faint(alpha)); });
-    on(C, u"native_saveLayerAlpha", [layer, faint](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t alpha, int32_t) { const Box box{l, t, r, bottom}; return layer(c, n, &box, faint(alpha)); });
+    on(C, u"native_saveLayer", [layer, p](Call& c, int32_t n, FRect r, int32_t paint, int32_t flags) { if (!r) return layer(c, n, nullptr, p(c, paint), flags); const Box box = c.box(r); return layer(c, n, &box, p(c, paint), flags); });
+    on(C, u"native_saveLayer", [layer, p](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t paint, int32_t flags) { const Box box{l, t, r, bottom}; return layer(c, n, &box, p(c, paint), flags); });
+    on(C, u"native_saveLayerAlpha", [layer, faint](Call& c, int32_t n, FRect r, int32_t alpha, int32_t flags) { if (!r) return layer(c, n, nullptr, faint(alpha), flags); const Box box = c.box(r); return layer(c, n, &box, faint(alpha), flags); });
+    on(C, u"native_saveLayerAlpha", [layer, faint](Call& c, int32_t n, float l, float t, float r, float bottom, int32_t alpha, int32_t flags) { const Box box{l, t, r, bottom}; return layer(c, n, &box, faint(alpha), flags); });
 
     const auto flood = [](Board& board, const PaintThing& how) { if (!board.empty()) board.paintOver(board.clip.x0, board.clip.y0, board.clip.x1, board.clip.y1, nullptr, how); };
     const auto color = [flood](Board& board, uint32_t argb, int mode) { PaintThing how; how.color = argb, how.mode = mode; flood(board, how); };
@@ -1738,11 +1814,11 @@ void Drawing::State::bitmaps(Drawing& drawing) {
         ++p.generation;
     });
     on(B, u"nativeSameAs", [](Call& c, int32_t a, int32_t b) { const auto &p = c.picture(a), &q = c.picture(b); return p.config == q.config && p.image->width == q.image->width && p.image->height == q.image->height && p.image->rgba == q.image->rgba; });
-    on(B, u"nativeExtractAlpha", [made](Call& c, int32_t n, int32_t, Ints offset) {
-        const auto& from = c.picture(n);
-        auto picture = blank(from.image->width, from.image->height, 2);
-        for (size_t i = 3; i < from.image->rgba.size(); i += 4) picture->image->rgba[i] = from.image->rgba[i];
-        for (int32_t i = 0; offset && i < 2; ++i) c.heap().setElement(offset.ref, i, {ValueKind::Word, 0});
+    on(B, u"nativeExtractAlpha", [made](Call& c, int32_t n, int32_t paint, Ints offset) {
+        const auto* how = paint ? c.state.find<PaintThing>(paint).get() : nullptr;
+        int room = 0;
+        auto picture = Board::shapeOf(c.picture(n), how ? how->blur.get() : nullptr, room);
+        for (int32_t i = 0; offset && i < 2; ++i) c.heap().setElement(offset.ref, i, {ValueKind::Word, uint32_t(-room)});
         return made(c, std::move(picture), true);
     });
     using Out = Ref<u"Ljava/io/OutputStream;">;
@@ -1817,6 +1893,10 @@ void Drawing::State::bitmaps(Drawing& drawing) {
         }
         return decode(c, file, padding, o);
     });
+    on(F, u"nativeDecodeAsset", [decode](Call& c, int32_t asset, IRect padding, Options o) {
+        if (!c.state.asset) raise(kArgument, u"no assets");
+        return decode(c, c.state.asset(asset), padding, o);
+    });
     on(F, u"nativeSetDefaultConfig", [](Call&, int32_t) {});
     on(F, u"nativeIsSeekable", [](Call&, Ref<u"Ljava/io/FileDescriptor;">) { return false; });   // then it is read as a stream
     on(F, u"nativeScaleNinePatch", [](Call& c, Bytes chunk, float scale, IRect padding) {
@@ -1880,6 +1960,17 @@ void Drawing::State::rest() {
         on(name, u"nativeCreate", [sum = sum](Call& c, int32_t a, int32_t b) { auto made = std::make_shared<EffectThing>(); made->outer = c.state.find<EffectThing>(a), made->inner = c.state.find<EffectThing>(b), made->sum = sum; return c.state.add(made); });
     on(u"MaskFilter", u"nativeDestructor", [](Call& c, int32_t n) { c.state.drop(n); });
     on(u"BlurMaskFilter", u"nativeConstructor", [](Call& c, float radius, int32_t style) { auto made = std::make_shared<BlurThing>(); made->radius = radius, made->style = style; return c.state.add(made); });
+    const auto table = [](Call& c, const auto& of) {
+        auto made = std::make_shared<BlurThing>();
+        for (int i = 0; i < 256; ++i) made->table.push_back(uint8_t(std::clamp(of(i), 0, 255)));
+        return c.state.add(made);
+    };
+    on(u"TableMaskFilter", u"nativeNewTable", [table](Call& c, Bytes values) { const auto all = c.array<uint8_t>(values); return table(c, [&](int i) { return size_t(i) < all.size() ? int(all[size_t(i)]) : 0; }); });
+    on(u"TableMaskFilter", u"nativeNewGamma", [table](Call& c, float gamma) { return table(c, [&](int i) { return int(std::pow(float(i) / 255, gamma) * 255 + .5f); }); });
+    on(u"TableMaskFilter", u"nativeNewClip", [table](Call& c, int32_t least, int32_t most) {   // all up to `least` is nothing, all from `most` on everything
+        least = std::clamp(least, 0, 254), most = std::clamp(most, least + 1, 255);
+        return table(c, [&](int i) { return (i - least) * 255 / (most - least); });
+    });
     on(u"DrawFilter", u"nativeDestructor", [](Call& c, int32_t n) { c.state.drop(n); });
     on(u"PaintFlagsDrawFilter", u"nativeConstructor", [](Call& c, int32_t clear, int32_t set) { auto made = std::make_shared<FlagsThing>(); made->clear = uint32_t(clear), made->set = uint32_t(set); return c.state.add(made); });
 
@@ -2072,6 +2163,7 @@ std::shared_ptr<Picture> Drawing::pictureOf(Machine& machine, uint32_t bitmap) {
     const State::Call call{*state_, machine, 0};
     return pictureOf(int32_t(uint32_t(call.read(u"Landroid/graphics/Bitmap;", u"mNativeBitmap", bitmap))));
 }
+void Drawing::setAssets(std::function<std::vector<uint8_t>(int32_t)> read) { state_->asset = std::move(read); }
 std::shared_ptr<Picture> Drawing::pictureOf(int32_t handle) {
     const auto thing = state_->find<PictureThing>(handle);
     return thing ? thing->p : nullptr;

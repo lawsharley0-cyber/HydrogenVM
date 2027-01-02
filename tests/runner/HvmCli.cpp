@@ -23,6 +23,7 @@
 #include <unordered_set>
 #include <queue>
 #include <shared_mutex>
+#include "loader/AndroidSystem.hpp"
 #include "loader/AppBundle.hpp"
 #include "loader/Apk.hpp"
 #include "loader/ElfLoader.hpp"
@@ -341,6 +342,10 @@ int main(int argc, char** argv) {
         }
         if (!std::strcmp(argv[1], "info") && argc == 5 && !std::strcmp(argv[2], "--linking") && !std::strcmp(argv[4], "--json")) { linkingInfo(argv[3]); return 0; }
         if (!std::strcmp(argv[1], "info") && argc >= 3) { printInfo(Loader::readBundle(argv[2])); return 0; }
+        if (!std::strcmp(argv[1], "android-system") && argc == 4) {   // what the app does at the first "Boot into Android"
+            std::printf("%s\n", Loader::installAndroidSystem(argv[2], argv[3]) ? "installed" : "already there");
+            return 0;
+        }
         if (!std::strcmp(argv[1], "run")) return hvmRunMain(argc - 1, argv + 1);
         if (!std::strcmp(argv[1], "android-imports") && argc >= 3) {
             bool json = false;

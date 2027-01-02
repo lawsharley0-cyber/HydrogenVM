@@ -11,7 +11,10 @@ struct AndroidHome: View {
     let play: (InstalledApp) -> Void
     let details: (InstalledApp) -> Void
     let forget: (InstalledApp) -> Void
-    let add, diary, settings, switchHome: () -> Void
+    let add, diary, settings: () -> Void
+    /// Android's own home screen; nil in a build that came without it.
+    let boot: (() -> Void)?
+    let switchHome: () -> Void
     @Environment(DeviceDesk.self) private var desk
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var vertical
@@ -128,12 +131,13 @@ struct AndroidHome: View {
     // MARK: Icons
 
     private enum Entry: Identifiable {
-        case game(InstalledApp), app(DeskApp), iphone
+        case game(InstalledApp), app(DeskApp), iphone, android
         var id: String {
             switch self {
             case .game(let game): "game-" + game.id
             case .app(let app): "desk-" + app.id
             case .iphone: "iphone-games"
+            case .android: "boot-android"
             }
         }
         var title: String {
@@ -141,6 +145,7 @@ struct AndroidHome: View {
             case .game(let game): game.title
             case .app(let app): app.title(.holo)
             case .iphone: "iPhone games"
+            case .android: "Boot Android"
             }
         }
     }
@@ -170,19 +175,26 @@ struct AndroidHome: View {
             Button { if app == .settings { settings() } else { desk.open(app) } } label: { DeskIcon(app: app, size: size) }
                 .accessibilityIdentifier("desk-" + app.id)
         case .iphone:
-            Button(action: switchHome) {
-                VStack(spacing: 4) {
-                    ShortcutArt(kind: .phone, size: size)
-                    HoloIconName(text: entry.title)
-                }.frame(maxWidth: .infinity).contentShape(.rect)
-            }
+            shortcut(entry, .phone, size, switchHome)
+        case .android:
+            shortcut(entry, .power, size, boot ?? {}).accessibilityHint("Starts Android\u{2019}s own home screen with your games on it")
         }
+    }
+
+    private func shortcut(_ entry: Entry, _ kind: ShortcutArt.Kind, _ size: CGFloat, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                ShortcutArt(kind: kind, size: size)
+                HoloIconName(text: entry.title)
+            }.frame(maxWidth: .infinity).contentShape(.rect)
+        }.accessibilityIdentifier(entry.id)
     }
 
     // MARK: The drawer
 
     private var drawer: some View {
-        let all = (library.map(Entry.game) + DeskApp.allCases.map(Entry.app) + (mixed ? [.iphone] : [])).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        let own: [Entry] = DeskApp.allCases.map(Entry.app) + (mixed ? [.iphone] : []) + (boot == nil ? [] : [.android])
+        let all = (library.map(Entry.game) + own).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         let pages = stride(from: 0, to: all.count, by: 20).map { Array(all[$0...].prefix(20)) }
         return VStack(spacing: 0) {
             HStack(spacing: 0) {

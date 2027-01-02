@@ -73,6 +73,8 @@ struct NioBuf {
     bool direct = false;
     bool littleEndian = false; // Java ByteBuffer defaults to BIG_ENDIAN
     int32_t mark = -1;
+    bool readOnly = false;
+    bool other = false;        // over the bytes of an array that isn't of this buffer's own kind
 };
 
 std::shared_ptr<NioBuf> nioOf(Jni& j, jobject self) {
@@ -140,6 +142,8 @@ jobject makeViewBuffer(Jni& j, const std::string& cls, const NioBuf& src, uint32
     v->limit = v->capacity;
     v->position = 0;
     v->littleEndian = src.littleEndian;
+    v->readOnly = src.readOnly;
+    v->other = src.other || elemSize != src.elemSize;
     const jobject obj = j.newObject(cls);
     {
         std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -191,6 +195,7 @@ jobject makeArrayBuffer(Jni& j, const ElementKind& kind, jobject array, uint32_t
 void moveElements(Jni& j, Ctx& x, jobject self, jobject array, uint32_t offset, uint32_t count, bool all, bool toBuffer) {
     auto b = nioOf(j, self);
     if (!b) return;
+    if (toBuffer && b->readOnly) throw Dex::JavaException{u"Ljava/nio/ReadOnlyBufferException;"};
     const uint32_t size = b->elemSize;
     std::lock_guard<std::recursive_mutex> lk(j.mu);
     JObject* arr = j.get(array);
@@ -244,10 +249,26 @@ void registerBuffer(Jni& j, const ElementKind& kind) {
     };
     j.method(cls, "wrap", "([" + type + made, [wrap](Jni& j, Ctx&, jobject, const auto& a) { return wrap(j, jobject(a[0]), nullptr); });
     j.method(cls, "wrap", "([" + type + "II" + made, [wrap](Jni& j, Ctx&, jobject, const auto& a) { return wrap(j, jobject(a[0]), &a[1]); });
-    j.method(cls, "hasArray", "()Z", [of](Jni& j, Ctx&, jobject self, const auto&) { auto b = of(j, self); return JValue(!b->direct && b->array); });
+    if (letter == 'C')
+        for (const bool part : {false, true})   // a picture of the text, which can't be written to
+            j.method(cls, "wrap", (part ? "(Ljava/lang/CharSequence;II" : "(Ljava/lang/CharSequence;") + made, [kind, part](Jni& j, Ctx& x, jobject, const auto& a) {
+                if (!jobject(a[0])) throw Dex::JavaException{u"Ljava/lang/NullPointerException;"};
+                const jobject string = jobject(j.invoke(x, j.methodId("java/lang/Object", "toString", "()Ljava/lang/String;", false), jobject(a[0]), {}));
+                const auto text = Dex::JavaText::fromUtf8(j.string(string));
+                const uint32_t n = uint32_t(text.size()), from = part ? uint32_t(a[1]) : 0, to = part ? uint32_t(a[2]) : n;
+                if (from > to || to > n) throw Dex::JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                const jobject array = j.newArray('C', n);
+                { std::lock_guard<std::recursive_mutex> lk(j.mu); if (n) std::memcpy(j.get(array)->data.data(), text.data(), n * 2); }
+                const jobject made = makeArrayBuffer(j, kind, array, from, to, n);
+                nioOf(j, made)->readOnly = true;
+                return JValue(made);
+            });
+    j.method(cls, "hasArray", "()Z", [of](Jni& j, Ctx&, jobject self, const auto&) { auto b = of(j, self); return JValue(!b->direct && b->array && !b->readOnly && !b->other); });
+    j.method(cls, "isReadOnly", "()Z", [of](Jni& j, Ctx&, jobject self, const auto&) { return JValue(of(j, self)->readOnly); });
     j.method(cls, "array", "()[" + type, [of](Jni& j, Ctx&, jobject self, const auto&) {
         auto b = of(j, self);
-        if (b->direct || !b->array) throw Dex::JavaException{u"Ljava/lang/UnsupportedOperationException;"};
+        if (b->readOnly) throw Dex::JavaException{u"Ljava/nio/ReadOnlyBufferException;"};
+        if (b->direct || !b->array || b->other) throw Dex::JavaException{u"Ljava/lang/UnsupportedOperationException;"};
         return JValue(b->array);
     });
     j.method(cls, "arrayOffset", "()I", [of](Jni& j, Ctx&, jobject self, const auto&) { auto b = of(j, self); return JValue(b->byteOffset / b->elemSize); });
@@ -255,6 +276,7 @@ void registerBuffer(Jni& j, const ElementKind& kind) {
     // One element of `bytes` at the position, or at a[0] (in bytes for a ByteBuffer, which is all that reads others than its own).
     const auto place = [of](Jni& j, jobject self, uint32_t bytes, const JValue* index, bool writes) {
         auto b = of(j, self);
+        if (writes && b->readOnly) throw Dex::JavaException{u"Ljava/nio/ReadOnlyBufferException;"};
         const uint32_t units = bytes / b->elemSize;
         if (index) {
             if (uint64_t(uint32_t(*index)) + units > b->limit) throw Dex::JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
@@ -295,6 +317,7 @@ void registerBuffer(Jni& j, const ElementKind& kind) {
     j.method(cls, "put", "(L" + cls + ";" + made, [of](Jni& j, Ctx& x, jobject self, const auto& a) {
         auto to = of(j, self), from = of(j, jobject(a[0]));
         if (to == from) throw Dex::JavaException{u"Ljava/lang/IllegalArgumentException;"};
+        if (to->readOnly) throw Dex::JavaException{u"Ljava/nio/ReadOnlyBufferException;"};
         const uint32_t n = from->limit - from->position, size = to->elemSize;
         if (n > to->limit - to->position) throw Dex::JavaException{u"Ljava/nio/BufferOverflowException;"};
         std::vector<uint8_t> bytes(size_t(n) * size);
@@ -308,6 +331,18 @@ void registerBuffer(Jni& j, const ElementKind& kind) {
         return JValue(self);
     });
     // Others that look at the same memory.
+    if (letter == 'C')
+        for (const bool part : {false, true})
+            j.method(cls, "put", (part ? "(Ljava/lang/String;II" : "(Ljava/lang/String;") + made, [part](Jni& j, Ctx& x, jobject self, const auto& a) {
+                if (!jobject(a[0])) throw Dex::JavaException{u"Ljava/lang/NullPointerException;"};
+                const auto text = Dex::JavaText::fromUtf8(j.string(jobject(a[0])));
+                const uint32_t n = uint32_t(text.size()), from = part ? uint32_t(a[1]) : 0, to = part ? uint32_t(a[2]) : n;
+                if (from > to || to > n) throw Dex::JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                const jobject array = j.newArray('C', n);
+                { std::lock_guard<std::recursive_mutex> lk(j.mu); if (n) std::memcpy(j.get(array)->data.data(), text.data(), n * 2); }
+                moveElements(j, x, self, array, from, to - from, false, true);
+                return JValue(self);
+            });
     j.method(cls, "slice", "()L" + cls + ";", [of](Jni& j, Ctx&, jobject self, const auto&) {
         auto b = of(j, self);
         std::string own;
@@ -317,8 +352,9 @@ void registerBuffer(Jni& j, const ElementKind& kind) {
         return JValue(view);
     });
     for (const char* name : {"duplicate", "asReadOnlyBuffer"})
-        j.method(cls, name, "()L" + cls + ";", [of](Jni& j, Ctx&, jobject self, const auto&) {
+        j.method(cls, name, "()L" + cls + ";", [of, only = name[0] == 'a'](Jni& j, Ctx&, jobject self, const auto&) {
             auto b = std::make_shared<NioBuf>(*of(j, self));
+            b->readOnly |= only;
             if (b->elemSize == 1) b->littleEndian = false;
             std::string own;
             { std::lock_guard<std::recursive_mutex> lk(j.mu); own = j.get(self)->cls; }
@@ -329,6 +365,7 @@ void registerBuffer(Jni& j, const ElementKind& kind) {
         });
     j.method(cls, "compact", "()L" + cls + ";", [of](Jni& j, Ctx& x, jobject self, const auto&) {
         auto b = of(j, self);
+        if (b->readOnly) throw Dex::JavaException{u"Ljava/nio/ReadOnlyBufferException;"};
         const uint32_t n = b->limit - b->position;
         std::vector<uint8_t> bytes(size_t(n) * b->elemSize);
         readBytesAt(j, x, *b, b->position * b->elemSize, bytes.data(), uint32_t(bytes.size()));

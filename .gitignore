@@ -21,6 +21,8 @@ __pycache__/
 !/android/app/src/main/res/drawable*/*.png
 # Two pictures of a few pixels that a lab check draws.
 !/tests/android/java/screens/res/drawable*/*.png
+# The icon on Android's home screen that leads back to HydrogenVM.
+!/tools/android_system/apps/HydrogenVM/res/drawable*/*.png
 
 # Game archives are owner-supplied fixtures; do not commit additional IPAs.
 # The three historic tracked archives require a separate CI fixture migration.

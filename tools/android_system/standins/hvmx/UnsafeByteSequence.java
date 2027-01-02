@@ -1,0 +1,1 @@
+package hvmx; public class UnsafeByteSequence { public UnsafeByteSequence(int n){} public native int size(); public native void rewind(); public native void write(byte[] b,int o,int n); public native void write(int b); public native byte[] toByteArray(); public native String toString(java.nio.charset.Charset c); }

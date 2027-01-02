@@ -1,0 +1,1 @@
+package hvmx; public class X { public static native void log(Object... a); public static native java.net.InetAddress parse(String s); public static native java.io.FileDescriptor fd(Object socket); public static native int getInt(java.io.FileDescriptor f); public static native void setInt(java.io.FileDescriptor f,int n); }

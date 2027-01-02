@@ -6,6 +6,7 @@
 #include "runtime/android/dex/Machine.hpp"
 #include "runtime/GuestClock.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <ctime>
 #include <filesystem>
@@ -424,7 +425,7 @@ void registerSmall(Jni& j) {
     add("decrementAndGet", "()I", -1, true); add("getAndDecrement", "()I", -1, false);
     add("addAndGet", "(I)I", 0, true); add("getAndAdd", "(I)I", 0, false);
 
-    // Annotations aren't kept in what the emulator runs: nothing has one.
+    // Whether a class of the app has an annotation is read from its file; what stands in one isn't yet.
     const std::string c = "java/lang/Class";
     for (const char* cls : {"java/lang/Class", "java/lang/reflect/Method", "java/lang/reflect/Field", "java/lang/reflect/Constructor"}) {
         j.method(cls, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -437,6 +438,15 @@ void registerSmall(Jni& j) {
                 return JValue(arr);
             });
     }
+    j.method(c, "isAnnotationPresent", "(Ljava/lang/Class;)Z", [](Jni& j, Ctx& x, jobject self, const auto& a) {
+        std::string cls, with;
+        {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            if (JObject* o = j.get(self)) cls = o->cls;
+            if (JObject* o = j.get(jobject(a[0]))) with = o->cls;
+        }
+        return JValue(!cls.empty() && !with.empty() && Dex::classAnnotatedFromJni(x.proc, cls, with));
+    });
     j.method(c, "desiredAssertionStatus", "()Z", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method(c, "asSubclass", "(Ljava/lang/Class;)Ljava/lang/Class;", [](Jni&, Ctx&, jobject self, const auto&) { return JValue(self); });
     j.method("java/lang/Object", "finalize", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -445,7 +455,47 @@ void registerSmall(Jni& j) {
 
 } // namespace
 
+// The rules of Unicode's language data, for whole numbers.
+Plural pluralOf(std::string_view locale, int32_t n) {
+    const std::string_view lang = locale.substr(0, locale.find_first_of("_-"));
+    const auto is = [&](std::initializer_list<std::string_view> those) { return std::find(those.begin(), those.end(), lang) != those.end(); };
+    const int ten = std::abs(n % 10), hundred = std::abs(n % 100);
+    const bool teen = hundred >= 11 && hundred <= 19;
+    if (is({"ja", "ko", "zh", "vi", "th", "id", "in", "ms", "tr", "hu", "fa", "az"})) return Plural::Other;
+    if (is({"fr", "ff", "kab", "hi", "am", "ak", "bh", "fil", "tl", "guw", "ln", "mg", "nso", "ti", "wa"})) return n == 0 || n == 1 ? Plural::One : Plural::Other;
+    if (is({"ru", "uk", "be", "sr", "hr", "bs", "sh"})) return ten == 1 && hundred != 11 ? Plural::One : ten >= 2 && ten <= 4 && !teen ? Plural::Few : Plural::Many;
+    if (lang == "pl") return n == 1 ? Plural::One : ten >= 2 && ten <= 4 && !teen ? Plural::Few : Plural::Many;
+    if (is({"cs", "sk"})) return n == 1 ? Plural::One : n >= 2 && n <= 4 ? Plural::Few : Plural::Other;
+    if (lang == "ar") return n == 0 ? Plural::Zero : n == 1 ? Plural::One : n == 2 ? Plural::Two : hundred >= 3 && hundred <= 10 ? Plural::Few : hundred >= 11 ? Plural::Many : Plural::Other;
+    if (lang == "sl") return hundred == 1 ? Plural::One : hundred == 2 ? Plural::Two : hundred == 3 || hundred == 4 ? Plural::Few : Plural::Other;
+    if (lang == "lt") return teen ? Plural::Other : ten == 1 ? Plural::One : ten >= 2 ? Plural::Few : Plural::Other;
+    if (lang == "lv") return n == 0 ? Plural::Zero : ten == 1 && hundred != 11 ? Plural::One : Plural::Other;
+    if (is({"ro", "mo"})) return n == 1 ? Plural::One : n == 0 || (hundred >= 1 && hundred <= 19) ? Plural::Few : Plural::Other;
+    if (lang == "mk") return ten == 1 && hundred != 11 ? Plural::One : Plural::Other;
+    return n == 1 ? Plural::One : Plural::Other;
+}
+
+// libcore.icu.NativePluralRules: what it holds on to is the language's name in a list.
+static void registerPlurals(Jni& j) {
+    static std::mutex mu;
+    static std::vector<std::string> names;
+    const char* cls = "libcore/icu/NativePluralRules";
+    j.method(cls, "forLocaleImpl", "(Ljava/lang/String;)I", [](Jni& j, Ctx&, jobject, const auto& a) {
+        const std::string name = str(j, a[0]);
+        std::lock_guard lock(mu);
+        auto at = std::find(names.begin(), names.end(), name);
+        if (at == names.end()) at = names.insert(at, name);
+        return JValue(uint32_t(at - names.begin()) + 1);
+    });
+    j.method(cls, "quantityForIntImpl", "(II)I", [](Jni&, Ctx&, jobject, const auto& a) {
+        std::lock_guard lock(mu);
+        return JValue(uint32_t(pluralOf(names.at(uint32_t(a[0]) - 1), int32_t(a[1]))));
+    });
+    j.method(cls, "finalizeImpl", "(I)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
+}
+
 void registerJavaExtrasMore(Jni& j) {
+    registerPlurals(j);
     registerBundle(j);
     registerPlaces(j);
     registerDates(j);

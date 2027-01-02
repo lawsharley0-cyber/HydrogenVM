@@ -70,6 +70,12 @@ struct ProcessConfig {
     // Android game (runtime/android/Android.hpp): the native library to run, extracted from the
     // APK. bundlePath is then the folder the APK's assets/ were extracted to.
     std::string androidLib;
+    // "Boot into Android": the folder with Android's own framework (classes.dex, resources.arsc, res/), which then runs the
+    // app in bundlePath and those in androidApps instead of HydrogenVM's own android.* classes. Empty: just the game.
+    std::string androidSystem;
+    std::vector<std::string> androidApps;   // the player's games, for Android's home screen; its own apps are in androidSystem/apps
+    std::string androidIntent;              // what to open in the app (Intent.toUri); empty: what its icon opens
+    std::string androidNotices;             // a game that Android's home screen opened: the file its notifications go to (JavaNotices.cpp)
     // Android, frames read back from the GPU (no direct presentation): turn a landscape game's
     // frame to the portrait screen, as the app shows it. The bench keeps it landscape.
     bool rotateAndroidReadback = false;
@@ -895,6 +901,7 @@ void registerZlib(Process& p);
 void registerLibcNet(Process& p);
 void registerCommonCrypto(Process& p);
 void registerSqlite(Process& p);
+std::string sqliteFiles(Process& p);   // the name of SQLite's way to files that keeps to the game's folders
 void registerObjCRuntime(Process& p);
 void registerFoundation(Process& p);
 void registerUIKit(Process& p);

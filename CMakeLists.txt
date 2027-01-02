@@ -29,6 +29,7 @@ add_library(hvm_core STATIC
   src/loader/Plist.cpp
   src/loader/AppBundle.cpp
   src/loader/AndroidEngine.cpp
+  src/loader/AndroidSystem.cpp
   src/loader/Languages.cpp
   src/selftest/SelfTest.cpp
   ${HVM_RUNTIME_SOURCES}

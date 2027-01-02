@@ -358,18 +358,45 @@ std::u16string File::signatureIn(uint32_t set) const {
     return {};
 }
 
-std::u16string File::memberSignature(uint32_t directory, bool method, uint32_t member) const {
+bool File::annotated(uint32_t set, std::u16string_view with) const {
     try {
-        if (!directory) return {};
+        if (!set) return false;
+        dataRange(set, 4, 4);
+        const uint32_t count = u32(set);
+        dataRange(set, 4 + uint64_t(count) * 4, 4);
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t item = u32(set + 4 + i * 4);
+            dataRange(item, 2);
+            Cursor in(*this, item);
+            if (in.byte() == 1 && type(in.uleb()) == with) return true;   // 1: visible while it runs
+        }
+    } catch (const std::exception&) {}
+    return false;
+}
+
+uint32_t File::classAnnotations(uint32_t directory) const {
+    try {
+        if (!directory) return 0;
+        dataRange(directory, 16, 4);
+        return u32(directory);
+    } catch (const std::exception&) {}
+    return 0;
+}
+
+uint32_t File::memberAnnotations(uint32_t directory, bool method, uint32_t member) const {
+    try {
+        if (!directory) return 0;
         dataRange(directory, 16, 4);
         const uint32_t fields = u32(directory + 4), methods = u32(directory + 8);
         dataRange(directory, 16 + (uint64_t(fields) + methods) * 8, 4);
         const size_t start = directory + 16 + (method ? size_t(fields) * 8 : 0);
         for (uint32_t i = 0; i < (method ? methods : fields); ++i)
-            if (u32(start + size_t(i) * 8) == member) return signatureIn(u32(start + size_t(i) * 8 + 4));
+            if (u32(start + size_t(i) * 8) == member) return u32(start + size_t(i) * 8 + 4);
     } catch (const std::exception&) {}
-    return {};
+    return 0;
 }
+
+std::u16string File::memberSignature(uint32_t directory, bool method, uint32_t member) const { return signatureIn(memberAnnotations(directory, method, member)); }
 
 Class File::classDef(uint32_t index) const {
     const auto offset = entry(5, index, 32);
@@ -481,10 +508,18 @@ ClassPath::ClassPath(std::vector<std::string> names, Reader reader) : reader_(st
     for (auto& [ordinal, name] : ordered) images_.push_back({std::move(name), {}});
 }
 
+void ClassPath::add(const std::string& name, const std::function<std::shared_ptr<const File>()>& open) {
+    std::lock_guard lock(mutex_);
+    for (const auto& image : images_) if (image.name == name) return;
+    images_.push_back({name, open()});
+}
+
 std::optional<ClassLocation> ClassPath::find(std::u16string_view descriptor) {
     std::lock_guard lock(mutex_);
     // As on a phone, its own classes come first: a game can carry a copy or an empty stand-in of one (D8 makes those
     // for classes newer than the oldest Android the game is for).
+    if (system_)
+        if (auto id = system_->findClass(descriptor)) return ClassLocation{system_, *id, true};
     if (platform_)
         if (auto id = platform_->findClass(descriptor)) return ClassLocation{platform_, *id, true};
     if (platformHas_ && platformHas_(descriptor)) return {};

@@ -27,14 +27,18 @@ jobject bitmapFromJni(Process& process, Jni& jni, std::shared_ptr<Picture> pictu
 uint32_t typefaceFromJni(Process& process, std::vector<uint8_t> file);   // what a Typeface keeps of a font; 0 if it isn't one
 void registerReflection(Jni& jni);
 void registerFormat(Jni& jni);   // String.format, for libraries and the host's own classes
+jobject causeOf(Process& process, Jni& jni, jobject exception);   // Throwable.getCause; 0 for none
 // Class and method of each place where an exception was made, or where this thread is now (0). The innermost is first.
 std::vector<std::pair<std::string, std::string>> stackTrace(Process& process, Jni& jni, jobject throwable);
 std::vector<jobject> collectionElementsFromJni(Process& process, Jni& jni, jobject ref);
 std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni& jni, jobject ref);
 jobject makeCollectionFromJni(Process& process, Jni& jni, bool isSet, const std::vector<jobject>& items);
 jobject makeMapFromJni(Process& process, Jni& jni, const std::vector<std::pair<jobject, jobject>>& entries);
+// toString() of an object whose class is the engine's own and has none there (a string, a number, an array).
+jobject plainTextFromJni(Process& process, Jni& j, jobject object);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);
 jobject classFromDescriptor(Process& process, Jni& jni, const std::string& descriptor);   // [I, Ljava/lang/String; ...
+bool classAnnotatedFromJni(Process& process, const std::string& cls, const std::string& with);
 std::string classGenericSignatureFromJni(Process& process, const std::string& cls);
 std::vector<std::string> classInterfacesFromJni(Process& process, const std::string& cls);
 bool isAssignableFromJni(Process& process, const std::string& fromCls, const std::string& toCls);

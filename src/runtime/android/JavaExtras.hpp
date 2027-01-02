@@ -10,8 +10,12 @@ namespace Hydrogen::Runtime::Android {
 inline constexpr const char* kBytesStream = "libcore/io/BytesStream";
 void registerJavaExtras(Jni& j);
 void registerJavaExtrasMore(Jni& j);
+void registerJavaNotices(Jni& j);
 void registerJavaThreads(Jni& j);
 void registerTimeZones(Jni& j);
+// Which form a number takes in a language ("ru", "pt_BR"): zero, one, two, few, many or other, as NativePluralRules numbers them.
+enum class Plural { Zero, One, Two, Few, Many, Other };
+Plural pluralOf(std::string_view locale, int32_t n);
 void registerBigNumbers(Jni& j);
 void registerEngineFiles(Process& p, Jni& j);
 jobject newDescriptor(Jni& j, int fd);   // a java.io.FileDescriptor that has it

@@ -1,0 +1,131 @@
+--- a/src/com/android/settings/DateTimeSettings.java
++++ b/src/com/android/settings/DateTimeSettings.java
+@@ -139,4 +139,5 @@
+         mDatePref.setEnabled(!autoTimeEnabled);
+         mTimeZone.setEnabled(!autoTimeZoneEnabled);
++        Utils.leaveOut(getPreferenceScreen(), KEY_AUTO_TIME, KEY_AUTO_TIME_ZONE, "date", "time", "timezone");   // the iPhone's own
+     }
+ 
+--- a/src/com/android/settings/DeviceInfoSettings.java
++++ b/src/com/android/settings/DeviceInfoSettings.java
+@@ -115,4 +115,6 @@
+             getPreferenceScreen().removePreference(findPreference(KEY_UPDATE_SETTING));
+         }
++        Utils.leaveOut(getPreferenceScreen(), "status_info", KEY_BASEBAND_VERSION, KEY_KERNEL_VERSION);
++        if (((PreferenceGroup) findPreference(KEY_CONTAINER)).getPreferenceCount() == 0) Utils.leaveOut(getPreferenceScreen(), KEY_CONTAINER);
+     }
+ 
+--- a/src/com/android/settings/DisplaySettings.java
++++ b/src/com/android/settings/DisplaySettings.java
+@@ -103,4 +103,5 @@
+             }
+         }
++        Utils.leaveOut(getPreferenceScreen(), "brightness", KEY_ACCELEROMETER, KEY_SCREEN_TIMEOUT);   // the iPhone's own
+     }
+ 
+--- a/src/com/android/settings/Settings.java
++++ b/src/com/android/settings/Settings.java
+@@ -17,8 +17,4 @@
+ package com.android.settings;
+ 
+-import com.android.settings.accounts.AccountSyncSettings;
+-import com.android.settings.bluetooth.BluetoothEnabler;
+-import com.android.settings.fuelgauge.PowerUsageSummary;
+-import com.android.settings.wifi.WifiEnabler;
+ 
+ import android.content.ComponentName;
+@@ -292,11 +288,4 @@
+ 
+         // some fragments want to avoid split actionbar
+-        if (DataUsageSummary.class.getName().equals(fragmentName) ||
+-                PowerUsageSummary.class.getName().equals(fragmentName) ||
+-                AccountSyncSettings.class.getName().equals(fragmentName) ||
+-                UserDictionarySettings.class.getName().equals(fragmentName)) {
+-            intent.putExtra(EXTRA_CLEAR_UI_OPTIONS, true);
+-        }
+-
+         intent.setClass(this, SubSettings.class);
+         return intent;
+@@ -394,6 +383,4 @@
+         private static final int HEADER_TYPE_COUNT = HEADER_TYPE_SWITCH + 1;
+ 
+-        private final WifiEnabler mWifiEnabler;
+-        private final BluetoothEnabler mBluetoothEnabler;
+ 
+         private static class HeaderViewHolder {
+@@ -448,6 +435,4 @@
+             // Temp Switches provided as placeholder until the adapter replaces these with actual
+             // Switches inflated from their layouts. Must be done before adapter is set in super
+-            mWifiEnabler = new WifiEnabler(context, new Switch(context));
+-            mBluetoothEnabler = new BluetoothEnabler(context, new Switch(context));
+         }
+ 
+@@ -502,14 +487,4 @@
+                     break;
+ 
+-                case HEADER_TYPE_SWITCH:
+-                    // Would need a different treatment if the main menu had more switches
+-                    if (header.id == R.id.wifi_settings) {
+-                        mWifiEnabler.setSwitch(holder.switch_);
+-                    } else {
+-                        mBluetoothEnabler.setSwitch(holder.switch_);
+-                    }
+-                    // No break, fall through on purpose to update common fields
+-
+-                    //$FALL-THROUGH$
+                 case HEADER_TYPE_NORMAL:
+                     holder.icon.setImageResource(header.iconRes);
+@@ -529,11 +504,7 @@
+ 
+         public void resume() {
+-            mWifiEnabler.resume();
+-            mBluetoothEnabler.resume();
+         }
+         
+         public void pause() {
+-            mWifiEnabler.pause();
+-            mBluetoothEnabler.pause();
+         }
+     }
+--- a/src/com/android/settings/Utils.java
++++ b/src/com/android/settings/Utils.java
+@@ -50,4 +50,13 @@
+ public class Utils {
+ 
++    /** HydrogenVM: takes away what nothing in here would answer to. */
++    public static void leaveOut(PreferenceGroup from, String... keys) {
++        for (String key : keys) {
++            final Preference one = from.findPreference(key);
++            if (one != null) from.removePreference(one);
++        }
++    }
++
++
+     /**
+      * Set the preference's title to the matching activity's label.
+--- a/src/com/android/settings/inputmethod/InputMethodAndLanguageSettings.java
++++ b/src/com/android/settings/inputmethod/InputMethodAndLanguageSettings.java
+@@ -86,4 +86,6 @@
+ 
+         addPreferencesFromResource(R.xml.language_settings);
++        // HydrogenVM: the language is the iPhone's; there is no mouse, no spell checker and no list of the player's words
++        com.android.settings.Utils.leaveOut(getPreferenceScreen(), KEY_PHONE_LANGUAGE, KEY_USER_DICTIONARY_SETTINGS, "spellcheckers_settings", "pointer_settings_category");
+ 
+         try {
+@@ -93,10 +95,4 @@
+         }
+ 
+-        if (getActivity().getAssets().getLocales().length == 1) {
+-            // No "Select language" pref if there's only one system locale available.
+-            getPreferenceScreen().removePreference(findPreference(KEY_PHONE_LANGUAGE));
+-        } else {
+-            mLanguagePref = findPreference(KEY_PHONE_LANGUAGE);
+-        }
+         if (SHOW_INPUT_METHOD_SWITCHER_SETTINGS) {
+             mShowInputMethodSelectorPref = (ListPreference)findPreference(
+@@ -183,5 +179,4 @@
+             }
+ 
+-            updateUserDictionaryPreference(findPreference(KEY_USER_DICTIONARY_SETTINGS));
+             if (SHOW_INPUT_METHOD_SWITCHER_SETTINGS) {
+                 mShowInputMethodSelectorPref.setOnPreferenceChangeListener(this);

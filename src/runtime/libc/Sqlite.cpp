@@ -344,6 +344,8 @@ int32_t q_ok(Ctx&) { return SQLITE_OK; }
 
 } // namespace
 
+std::string sqliteFiles(Process& p) { return p.service<Sql>().files.name; }
+
 void registerSqlite(Process& p) {
     p.def<&q_open>("_sqlite3_open");
     p.def<&q_openV2>("_sqlite3_open_v2");

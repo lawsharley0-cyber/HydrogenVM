@@ -882,6 +882,21 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             heap.setString(self, std::move(out));
             return Value{ValueKind::Void};
         }
+        if (sig == u"([III)V" && args.size() == 4) {   // from code points
+            const uint32_t arr = asRef(args[1]);
+            if (!arr) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const int32_t off = asInt(args[2]), cnt = asInt(args[3]);
+            if (off < 0 || cnt < 0 || int64_t(off) + cnt > int64_t(heap.length(arr))) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            std::u16string out;
+            for (int32_t i = 0; i < cnt; ++i) {
+                const auto point = uint32_t(heap.element(arr, off + i).bits);
+                if (point > 0x10ffff) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+                if (point >= 0x10000) out += char16_t(0xd7c0 + (point >> 10));
+                out += char16_t(point < 0x10000 ? point : 0xdc00 | (point & 0x3ff));
+            }
+            heap.setString(self, std::move(out));
+            return Value{ValueKind::Void};
+        }
         if (sig == u"([CII)V" && args.size() == 4) {
             const uint32_t arr = asRef(args[1]);
             if (!arr) throw JavaException{u"Ljava/lang/NullPointerException;"};
@@ -903,6 +918,16 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             std::string bytes(n, '\0');
             for (uint32_t i = 0; i < n; ++i) bytes[i] = char(uint8_t(heap.element(arr, int32_t(i)).bits));
             heap.setString(self, TextCodec::decode(bytes, charsetIn(sig, args.back())));
+            return Value{ValueKind::Void};
+        }
+        if (sig == u"([BI)V" || sig == u"([BIII)V") {   // the old way: a byte is a character, and the int its upper half
+            const uint32_t arr = asRef(args[1]);
+            if (!arr) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const int64_t len = int64_t(heap.length(arr)), off = args.size() > 3 ? asInt(args[3]) : 0, cnt = args.size() > 4 ? asInt(args[4]) : len;
+            if (off < 0 || cnt < 0 || off + cnt > len) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            std::u16string out;
+            for (int64_t i = 0; i < cnt; ++i) out.push_back(char16_t(asInt(args[2]) << 8 | uint8_t(heap.element(arr, int32_t(off + i)).bits)));
+            heap.setString(self, std::move(out));
             return Value{ValueKind::Void};
         }
         if ((sig == u"([BII)V" || sig == u"([BIILjava/nio/charset/Charset;)V" || sig == u"([BIILjava/lang/String;)V") &&
@@ -929,6 +954,39 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
         const int32_t i = asInt(args[1]);
         if (i < 0 || size_t(i) >= text.size()) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
         return word(text[size_t(i)]);
+    }
+    if (name == u"codePointAt" || name == u"codePointBefore" || name == u"codePointCount" || name == u"offsetByCodePoints") {
+        const auto pair = [&](int64_t at) {   // are at and the one after it one character (an emoji)?
+            return at >= 0 && at + 1 < int64_t(text.size()) && (text[size_t(at)] & 0xFC00) == 0xD800 && (text[size_t(at) + 1] & 0xFC00) == 0xDC00;
+        };
+        const auto at = [&](int64_t i) {
+            return word(pair(i) ? uint32_t((text[size_t(i)] - 0xD800) << 10) + (text[size_t(i) + 1] - 0xDC00u) + 0x10000u : uint32_t(text[size_t(i)]));
+        };
+        const int64_t size = int64_t(text.size()), i = args.size() > 1 ? asInt(args[1]) : -1;
+        if (name == u"codePointAt" && sig == u"(I)I") {
+            if (i < 0 || i >= size) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            return at(i);
+        }
+        if (name == u"codePointBefore" && sig == u"(I)I") {
+            if (i < 1 || i > size) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            return at(pair(i - 2) ? i - 2 : i - 1);
+        }
+        if (sig == u"(II)I" && args.size() == 3) {
+            const int64_t n = asInt(args[2]);
+            int64_t from = i;
+            if (name == u"codePointCount") {
+                if (i < 0 || n > size || i > n) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                uint32_t count = 0;
+                for (; from < n; ++count) from += pair(from) && from + 1 < n ? 2 : 1;
+                return word(count);
+            }
+            if (i < 0 || i > size) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+            for (int64_t left = n; left != 0; left += left > 0 ? -1 : 1) {
+                if (left > 0 ? from >= size : from <= 0) throw JavaException{u"Ljava/lang/IndexOutOfBoundsException;"};
+                from += left > 0 ? (pair(from) ? 2 : 1) : pair(from - 2) ? -2 : -1;
+            }
+            return word(uint32_t(from));
+        }
     }
     if (name == u"hashCode" && sig == u"()I") {
         uint32_t h = 0;

@@ -213,7 +213,7 @@ private struct HoloArt: View {
 
 /// What only this app has: Import, the play diary, and the way to the other platform's games.
 struct ShortcutArt: View {
-    enum Kind { case add, diary, play, phone, robot }
+    enum Kind { case add, diary, play, phone, robot, power }
     let kind: Kind
     let size: CGFloat
     @Environment(\.androidAppearance) private var holo
@@ -225,6 +225,7 @@ struct ShortcutArt: View {
         case .play: ("play.fill", 0xffb163, 0xd9480a)
         case .phone: ("iphone.gen1", 0x8f98a3, 0x3a4048)
         case .robot: ("square.grid.2x2.fill", 0xb8e56a, 0x4f8a10)
+        case .power: ("power", 0x8fe3ff, 0x0b7fb0)
         }
     }
     var body: some View {

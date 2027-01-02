@@ -1,10 +1,17 @@
 #include "runtime/android/dex/JniBridge.hpp"
+#include "runtime/android/Android.hpp"
 #include "runtime/android/JavaExtras.hpp"
 #include "runtime/NumberFinder.hpp"
 #include "runtime/android/dex/CoreLang.hpp"
 #include "runtime/android/dex/CoreMath.hpp"
 #include "runtime/android/dex/CoreRandom.hpp"
 #include "runtime/android/dex/CoreReflect.hpp"
+#include "runtime/android/dex/Database.hpp"
+#include "runtime/android/dex/System.hpp"
+#include "runtime/android/dex/JavaText.hpp"
+#include "runtime/android/Resources.hpp"
+#include "runtime/android/Surface.hpp"
+#include "runtime/android/JavaViews.hpp"
 #include "runtime/android/dex/Drawing.hpp"
 #include "runtime/android/dex/CoreRegex.hpp"
 #include "runtime/android/dex/GuestScheduler.hpp"
@@ -21,30 +28,7 @@
 namespace Hydrogen::Runtime::Android::Dex {
 namespace {
 
-std::u16string fromUtf8(std::string_view text) {
-    std::u16string out;
-    for (size_t pos = 0; pos < text.size();) {
-        const auto first = uint8_t(text[pos++]);
-        uint32_t ch = first;
-        unsigned count = 0;
-        if ((first & 0xe0) == 0xc0) { ch &= 31; count = 1; }
-        else if ((first & 0xf0) == 0xe0) { ch &= 15; count = 2; }
-        else if ((first & 0xf8) == 0xf0) { ch &= 7; count = 3; }
-        else if (first > 127) { out.push_back(0xfffd); continue; }
-        for (unsigned n = 0; n < count; ++n) {
-            if (pos == text.size() || (uint8_t(text[pos]) & 0xc0) != 0x80) { ch = 0xfffd; break; }
-            ch = ch << 6 | (uint8_t(text[pos++]) & 63);
-        }
-        if (ch > 0x10ffff) ch = 0xfffd;
-        if (ch > 0xffff) {
-            ch -= 0x10000;
-            out.push_back(char16_t(0xd800 + (ch >> 10)));
-            ch = 0xdc00 + (ch & 1023);
-        }
-        out.push_back(char16_t(ch));
-    }
-    return out;
-}
+using JavaText::fromUtf8;
 
 std::string toMutf8(std::u16string_view text) {
     std::string out;
@@ -158,8 +142,9 @@ public:
             if (!in.read(reinterpret_cast<char*>(bytes.data()), count)) throw FormatError("cannot read imported DEX");
             return bytes;
         });
+        if (const auto& system = p.config().androidSystem; !system.empty()) bootSystem(*path, system);
         path->setPlatform(bootLibrary(), [this](std::u16string_view type) {
-            return type.starts_with(u"Landroid/") && !type.starts_with(u"Landroid/support/") && !type.starts_with(u"Landroid/graphics/") &&
+            return !android && type.starts_with(u"Landroid/") && !type.starts_with(u"Landroid/support/") && !type.starts_with(u"Landroid/graphics/") &&
                    type != u"Landroid/view/Gravity;" && knownOutsideDex(type);   // pictures are drawn by Android's own classes
         });
         machine = std::make_unique<Machine>(std::move(path),
@@ -611,6 +596,59 @@ public:
         return answer->bits ? heap.string(uint32_t(answer->bits)) : u"null";
     }
 
+    // "Boot into Android": Android's own framework runs, and only the native methods under it are HydrogenVM's.
+    void bootSystem(ClassPath& path, const std::string& folder) {
+        std::ifstream in(std::filesystem::path(folder) / "classes.dex", std::ios::binary);
+        if (!in) throw std::runtime_error("Android's own framework isn't in " + folder);
+        const auto read = [](std::ifstream& from) { return std::make_shared<const File>(std::vector<uint8_t>((std::istreambuf_iterator<char>(from)), {})); };
+        path.setSystem(read(in));
+        android = std::make_unique<SystemNatives>(SystemNatives::Host{
+            folder,
+            [this] {
+                const Surface screen = surfaceFor(process);
+                ResDevice device;
+                device.language = process.phoneLanguage().androidLanguage(), device.region = process.phoneLanguage().region;
+                device.portrait = screen.portrait, device.sdk = 15, device.densityDpi = uint16_t(screen.scale * 160);
+                device.widthDp = uint16_t(float(screen.width) / screen.scale), device.heightDp = uint16_t(float(screen.height) / screen.scale);
+                return device;
+            },
+            [this](int level, const std::string& tag, const std::string& text) {
+                process.logf(level >= 6 ? LogLevel::Error : level == 5 ? LogLevel::Warning : LogLevel::Info, "AndroidLog/%c [%s]: %s",
+                             level >= 2 && level <= 7 ? "vdiwea"[level - 2] : '?', tag.c_str(), text.c_str());
+            },
+            [this](uint32_t bitmap) {
+                if (const auto picture = drawing.pictureOf(*machine, bitmap)) showWindow(process, std::make_shared<const Graphics::Image>(*picture->image));
+            },
+            [this](bool portrait) { turnScreen(process, portrait); },
+            [this] {
+                auto& j = jni(process);
+                std::lock_guard lock(j.mu);
+                j.staticFields["hvm.activityFinished"] = 1;
+            },
+            [this](const std::string& folder, const std::string& intent) {
+                openNext(process, {process.hostPath(folder), intent});
+                auto& j = jni(process);
+                std::lock_guard lock(j.mu);
+                j.staticFields["hvm.activityFinished"] = 1;
+            },
+            [this](const std::string& path) { return process.hostPath(path); },
+            [this](const std::string& what) { process.reportMissing("Android " + what); },
+            [] { return hostBattery(); },
+            &process.mixer(),
+            [this, &path, read](const std::string& folder) {
+                const auto real = std::filesystem::path(process.hostPath(folder));
+                std::error_code none;
+                if (std::filesystem::equivalent(real, process.bundlePath(), none)) return;
+                path.add(folder, [&] {
+                    std::ifstream from(real / "classes.dex", std::ios::binary);
+                    if (!from) throw std::runtime_error("No classes in " + folder);
+                    return read(from);
+                });
+            },
+        });
+        drawing.setAssets([this](int32_t number) { return android->asset(number); });
+    }
+
     // Classes that the engine itself has.
     bool knownOutsideDex(std::u16string_view descriptor) {
         if (CoreLang::hasClass(descriptor) ||
@@ -628,6 +666,7 @@ public:
     }
 
     bool hasClass(std::u16string_view descriptor) {
+        if (android && isAndroid(className(descriptor))) return false;   // Android's own framework has it, or nobody
         if (knownOutsideDex(descriptor)) return true;
         const std::string cls = className(descriptor);
         process.reportMissing("DEX class " + cls);
@@ -809,8 +848,9 @@ public:
             }
             // A game looks for an optional class this way and has another plan if it isn't there. (Code that asks through
             // JNI is told that every class exists: see Class.forName in JavaServices.cpp.)
-            if (stat && owner == u"Ljava/lang/Class;" && name == u"forName" && !args.empty() && args[0].bits) {
-                std::u16string type = machine->heap().string(uint32_t(args[0].bits));
+            const bool loads = android && !stat && name == u"loadClass" && args.size() == 2 && args[1].bits && owner.ends_with(u"ClassLoader;");
+            if (loads || (stat && owner == u"Ljava/lang/Class;" && name == u"forName" && !args.empty() && args[0].bits)) {
+                std::u16string type = machine->heap().string(uint32_t(args[loads].bits));
                 std::replace(type.begin(), type.end(), u'.', u'/');
                 if (!type.starts_with(u'[')) type = u"L" + type + u";";
                 if (type.starts_with(u'L') && !machine->classInfo(type).defined && !knownOutsideDex(type))
@@ -877,6 +917,10 @@ public:
             if (auto value = reflect.invoke(*machine, lang, owner, name, stat, args)) return value;
             if (auto value = regex.invoke(machine->heap(), lang, owner, name, signature, stat, args)) return value;
         }
+        if (native && android)
+            if (auto value = android->invoke(*machine, owner, name, signature, stat, args)) return value;
+        if (native)
+            if (auto value = databases.invoke(*machine, owner, name, signature, stat, args)) return value;
         if (native)
             if (auto value = drawing.invoke(*machine, owner, name, signature, stat, args)) return value;
         if (native && name == u"VMSupportsCS8" && owner == u"Ljava/util/concurrent/atomic/AtomicLong;")
@@ -891,7 +935,7 @@ public:
         if (native) {
             if (!j.dexNative(x, cls, method, sig, self, values, result)) {
                 JMethod own;   // the host's half of one of Android's classes
-                if (owner.starts_with(u"Landroid/graphics/") || owner.starts_with(u"Llibcore/") || owner == u"Ljava/math/BigInt;") {
+                if (owner.starts_with(u"Landroid/graphics/") || owner.starts_with(u"Llibcore/") || owner == u"Ljava/math/BigInt;" || android) {
                     std::lock_guard lock(j.mu);
                     if (const auto it = j.impls.find(cls + "." + method + sig); it != j.impls.end()) own = it->second;
                 }
@@ -1010,6 +1054,8 @@ public:
     CoreRegex regex;
     CoreReflect reflect;
     Drawing drawing;
+    Databases databases{[this] { return sqliteFiles(process); }};
+    std::unique_ptr<SystemNatives> android;   // not with a game on its own
     std::unique_ptr<Machine> machine;
 };
 
@@ -1114,6 +1160,14 @@ std::string describeException(Jni& j, Process& process, jobject exception) {
     return description;
 }
 
+jobject causeOf(Process& process, Jni& j, jobject exception) {
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine || !exception) return 0;
+    const uint32_t from = bridge.importReference(j, exception);
+    const auto cause = bridge.lang.invoke(bridge.machine->heap(), u"Ljava/lang/Throwable;", u"getCause", u"()Ljava/lang/Throwable;", false, std::array{Value{ValueKind::Reference, from}});
+    return cause && cause->bits && uint32_t(cause->bits) != from ? bridge.exportReference(j, uint32_t(cause->bits)) : 0;
+}
+
 std::vector<std::pair<std::string, std::string>> stackTrace(Process& process, Jni& j, jobject throwable) {
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return {};
@@ -1169,6 +1223,13 @@ jobject bitmapFromJni(Process& process, Jni& j, std::shared_ptr<Picture> picture
     return bridge.machine ? bridge.exportReference(j, bridge.drawing.newBitmap(*bridge.machine, std::move(picture), true, -1)) : 0;
 }
 
+jobject plainTextFromJni(Process& process, Jni& j, jobject object) {
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine || !object) return 0;
+    auto& heap = bridge.machine->heap();
+    return bridge.exportReference(j, heap.newString(bridge.lang.plainText(heap, bridge.importReference(j, object))));
+}
+
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags) {
     auto& bridge = process.service<Bridge>();
     if (!bridge.machine) return false;
@@ -1183,6 +1244,11 @@ jobject classFromDescriptor(Process& process, Jni& j, const std::string& type) {
     auto& bridge = process.service<Bridge>();
     if (bridge.machine) return bridge.exportReference(j, bridge.machine->classMirror(fromUtf8(type)));
     return j.classFor(type.size() > 2 && type[0] == 'L' ? type.substr(1, type.size() - 2) : type);
+}
+
+bool classAnnotatedFromJni(Process& process, const std::string& cls, const std::string& with) {
+    auto& bridge = process.service<Bridge>();
+    return bridge.machine && bridge.machine->annotated(descriptor(cls), descriptor(with));
 }
 
 std::string classGenericSignatureFromJni(Process& process, const std::string& cls) {

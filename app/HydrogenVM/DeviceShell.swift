@@ -61,6 +61,8 @@ final class DeviceDesk {
     var onHome = true
     /// Goes up when the Home key is pressed.
     var wentHome = 0
+    /// Goes up when the player boots into Android (AndroidPhoneView).
+    private(set) var boots = 0
     /// The library, whatever tab is open.
     @ObservationIgnored var toLibrary: () -> Void = {}
     @ObservationIgnored private var toastTimer: Task<Void, Never>?
@@ -115,6 +117,14 @@ final class DeviceDesk {
         (current, shade, panel, page) = (nil, false, .home, 0)
         wentHome += 1
         toLibrary()
+    }
+    /// The library opens it, so its page comes to the front first.
+    func bootAndroid() {
+        home()
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            boots += 1
+        }
     }
     func showRecents() {
         let again = panel == .recents && current == nil && !shade

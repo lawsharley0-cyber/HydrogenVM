@@ -1,0 +1,13 @@
+build.py downloads Android 4.0.4 (android-4.0.4_r2.1) from https://android.googlesource.com: frameworks/base (core/java, core/res,
+graphics, telephony, media, location, wifi, opengl, policy, services, packages/SystemUI, data/fonts), frameworks/support (v4), frameworks/ex, libcore (dalvik,
+luni), external/tagsoup (Copyright (C) 2002-2008 John Cowan, same license), packages/inputmethods/LatinIME and packages/apps
+(Launcher2, Calculator, DeskClock, Settings).
+
+  Copyright (C) 2005-2012 The Android Open Source Project, licensed under the Apache License, Version 2.0
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Parts of libcore are Copyright The Apache Software Foundation (Apache Harmony), under the same license. The Calculator
+uses arity 2.1.2, Copyright (C) 2007-2009 Mihai Preda, under the same license; it comes with the Calculator's source.
+
+changes.patch and apps/ hold every change HydrogenVM makes to these files. phone/ and standins/ are HydrogenVM's own.
+No Google app, service, logo or sound is part of it.

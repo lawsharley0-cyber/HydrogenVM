@@ -110,6 +110,11 @@ public:
     std::optional<uint32_t> findClass(std::u16string_view descriptor) const;
     Class classDef(uint32_t index) const;
     // What the compiler kept of List<Level>; empty if the member isn't generic. `annotations` is its class's.
+    // The set of annotations of a class (Class::annotations says where they are), and of one of its methods or fields; 0: none.
+    uint32_t classAnnotations(uint32_t annotations) const;
+    uint32_t memberAnnotations(uint32_t annotations, bool method, uint32_t member) const;
+    // Whether this annotation is in a set, one that stays there while the app runs.
+    bool annotated(uint32_t set, std::u16string_view with) const;
     std::u16string memberSignature(uint32_t annotations, bool method, uint32_t member) const;
     Code code(uint32_t offset) const;
     uint32_t classCount() const { return tables_[5].count; }
@@ -155,12 +160,16 @@ public:
     using Reader = std::function<std::vector<uint8_t>(const std::string&)>;
     ClassPath(std::vector<std::string> names, Reader reader);
     std::optional<ClassLocation> find(std::u16string_view descriptor);
+    // Another app's classes, after all those that are there. Nothing when it has been added before.
+    void add(const std::string& name, const std::function<std::shared_ptr<const File>()>& open);
     // The phone's own classes, asked before the game's: those in `file`, and those that the host answers for.
+    // Android's own framework, before both of them ("Boot into Android").
+    void setSystem(std::shared_ptr<const File> file) { system_ = std::move(file); }
     void setPlatform(std::shared_ptr<const File> file, std::function<bool(std::u16string_view)> has = {}) { platform_ = std::move(file), platformHas_ = std::move(has); }
 private:
     struct Image { std::string name; std::shared_ptr<const File> file; };
     std::vector<Image> images_;
-    std::shared_ptr<const File> platform_;
+    std::shared_ptr<const File> platform_, system_;
     std::function<bool(std::u16string_view)> platformHas_;
     Reader reader_;
     std::mutex mutex_;

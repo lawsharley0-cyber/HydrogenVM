@@ -33,7 +33,7 @@ public:
 
     Execution callStatic(std::u16string_view type, std::u16string_view name,
                          std::u16string_view signature, std::span<const Value> args = {},
-                         uint64_t instructionLimit = 1'000'000);
+                         uint64_t instructionLimit = 0);   // 0: as long as it takes, as with callInstance
     uint32_t clone(uint32_t object);   // Object.clone(): another object with the same in its fields or elements
     bool hasConstructor(std::u16string_view type);   // of Android's own library, and one without arguments
     bool hasMethod(std::u16string_view type, std::u16string_view name, std::u16string_view signature, bool isStatic);
@@ -57,6 +57,9 @@ public:
     uint32_t classMirror(std::u16string_view type);
     std::optional<std::u16string> classMirrorType(uint32_t reference) const;
     ClassInfo classInfo(std::u16string_view type);
+    // Whether the class has this annotation, its own or one that it inherits.
+    bool annotated(std::u16string_view type, std::u16string_view with);
+    bool annotated(std::u16string_view type, std::u16string_view name, std::u16string_view signature, std::u16string_view with);   // a method or a field
     // What a field or a method (`signature`: its type) says about generic types; empty if nothing.
     std::u16string genericSignature(std::u16string_view type, std::u16string_view name, std::u16string_view signature);
     std::vector<FieldInfo> declaredFields(std::u16string_view type);

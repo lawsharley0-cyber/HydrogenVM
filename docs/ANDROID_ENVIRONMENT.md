@@ -41,3 +41,79 @@ Launching a game stays the default.
 - Compiled with everything they refer to, the widgets bring all of Android along: the web browser, the process that starts apps, debugging.
   So there has to be a border. From source: `android.view`, `android.widget`, `android.view.animation`, `android.text` and the few
   `com.android.internal` classes they use. HydrogenVM's own on the other side: `android.app`, `android.os`, `android.content`, windows and input.
+- All of `core/java`, `graphics/java` and what it refers to then compiles: 3,331 classes, no errors. It took plain Java interfaces
+  made from the `.aidl` files, `com.android.internal.R` with every resource (aapt2 with `--custom-package` and without
+  `--private-symbols`), and empty stand-ins for phone numbers, certificates, the web view and the old XML readers.
+
+## It runs (2027-01-02)
+
+Android's own `ActivityThread`, `PhoneWindow`, `ViewRootImpl`, `Resources` and widgets start the real Calculator, draw it and take
+touches: 8 + 5 = 13, and it remembers its history. On the bench it opens in 0.1 s, a key press takes 25 to 45 ms and its animations
+run at 60 pictures a second. The border is lower than first planned, because that needs less: of the 1,247 files that get
+compiled, 46 are changed.
+
+| Part | Where |
+|---|---|
+| Downloads Android's sources, applies our changes, builds it and the apps | `tools/android_system/build.py` (see its top) |
+| Our changes to Android's files, mostly native methods | `tools/android_system/changes.patch` |
+| What Android expects around it: apps, screens, windows, settings | `tools/android_system/phone/` |
+| Services that answer "nothing" for now; a log line says what was asked | `tools/android_system/services.txt` |
+| Native methods in C++: resources, themes, touches, showing the screen | `src/runtime/android/dex/System.cpp` |
+| Drawing, Java's own classes | the boot library that games use too (`src/runtime/android/boot`) |
+
+`hvm run APP --android-system DIR` turns it on, `--android-app DIR` adds another installed app. Without the first, nothing of it
+loads.
+
+## The home screen works (2027-01-02)
+
+Android's own home screen (Launcher2) starts with the wallpaper, lists the player's Android games with their own icons beside the
+Calculator and the Clock, and a tap starts one. A game starts exactly as with "Just launch my game": nothing of the environment runs
+next to it. The Home key (`--key 3@SECONDS`; Back is 4) leads back.
+
+- Every app runs in a program (`Process`) of its own, one at a time. Opening another one ends the first: `Android::nextApp(process)`
+  then says what to start next, and whoever runs it (the CLI's loop in `HvmRun.cpp`, the iPhone app's `AndroidPhone`) starts it.
+- Android's own apps are in `DIR/apps/*.app` (`/system/apps` for them), the player's in `/data/app/1`, `/data/app/2`, ...
+- A game that asks for a newer Android is listed too, as HydrogenVM's engine runs it. One whose manifest can't be read is left out, with a log line.
+- Settings are saved as in Android (`shared_prefs/*.xml`), with Android's own XML classes. Those are in the boot library, so games have them
+  too: until now they had none (`XmlPullParser`, SAX, DOM, and writing a document with `Transformer`).
+
+Not there yet: broadcasts to games (the log says which), an answer from another app's activity, Back to the app that opened this one, and pictures that Android 4 can't read as an icon (Android 8's adaptive icons).
+
+## On the iPhone (2027-01-02)
+
+Settings has "Boot into Android", and the Android theme's app drawer has "Boot Android". Starting a game from the library is as before.
+
+- `ipa.yml` compiles Android's files on a Linux machine from Google's sources (`build.py --pack`) and puts the result into the app as one
+  file, `AndroidSystem.zip` (24 MB). It is never in the repository. It is kept between builds until something that goes into it changes.
+  The app of a build without it, such as one from Xcode, doesn't offer Android.
+- At the first start the phone unpacks it (`Loader::installAndroidSystem`, 50 MB; `hvm android-system ARCHIVE FOLDER` does the same) into
+  `Application Support/HydrogenVM/AndroidSystem`, and again when an update brings another version. What the apps keep is next to it, in
+  `AndroidPhone`, and stays.
+- `AndroidPhoneView.swift` shows the apps, one session after the other, above the three keys. The third is Android's list of recent apps.
+- A game that is tapped there opens in HydrogenVM's own player, with its save, mods and settings. When it ends, the home screen comes back.
+- The Home key and the recent apps leave a game where it is: it waits in the background, as when the phone gets a call, while the home
+  screen runs beside it (`AndroidVisit` in `RunView.swift`). Its icon, or its picture in the recent apps, goes on with it; another game, or
+  too little memory, saves and ends it first.
+- The home screen starts with Settings, the Calculator, the Clock and HydrogenVM in its bottom row (`apps/Launcher2/`) and an icon for every game. `Shortcuts.java`
+  asks for those icons as Android's shops did when something was installed, and takes one away when its game is gone. An icon that the
+  player removed doesn't come back.
+- `tools/android_environment_test.py` uses the home screen, the recent apps, the panel with notifications, Settings, the keyboard, the
+  Calculator and the Clock with an alarm, and looks at what each of them kept. CI runs it on every pull request.
+
+## Status bar, notifications, keyboard, Settings, widgets (2027-01-02)
+
+All of it is Android's own code again: SystemUI, LatinIME and a Settings with only the pages that do something here.
+
+| Part | How |
+|---|---|
+| Status bar and panel | SystemUI's `PhoneStatusBar` runs in the program of whichever app is in front (`Bar.java`). The battery is the iPhone's (`hostBattery`). |
+| Notifications | `Notices.java` keeps them in `data/system/notifications.txt`, one line each. A game's own come through HydrogenVM's Java layer (`JavaNotices.cpp`) into the same file; `hvm run GAME --android-notices FILE` shows it. A tap opens the game. |
+| Recent apps | `Recents.java`: the apps in `recents.txt`, their last pictures in `recent/`, and in `ended.txt` what was swiped away, which the iPhone app then ends. Key 187. |
+| Keyboard | LatinIME as an input method (`Typing.java`). It has no word list yet, so it suggests nothing, and its settings don't offer what isn't there. |
+| Widgets | `AppWidgetService` from Android, for the widgets of Android's own apps (the Clock's). |
+| Settings | Display (wallpaper, size of letters), language and keyboard, date and time (24 hours), about. `Settings.patch` takes out the rest. |
+| Alarms | `Alarms.java`. They go off over whatever is in front while Android is open, with the Clock's own sound. Not while a game or nothing runs. |
+| Sound | Android's `MediaPlayer` on the emulator's mixer (`System.cpp`). |
+| The way out | `apps/HydrogenVM`: an icon that leads back to HydrogenVM's library. |
+
+Known gaps: word suggestions, key clicks, a choice of ringtones, `SoundPool` and `AudioTrack` for Android's own apps, and alarms of games that don't run.

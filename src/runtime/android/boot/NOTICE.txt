@@ -20,7 +20,7 @@ Changed, with a "HydrogenVM:" remark at each place: libcore/net/UriCodec.java an
 helpers of Android's own); in java/util, Arrays, BitSet, Collection, Comparator, Iterator, List and Map (methods of later
 Androids added), EnumMap and EnumSet (how they get an enum's constants), EventObject, Vector (text of an error) and
 Properties (without its XML files); android/util/FloatMath.java (was native); android/view (without a check for Android's
-own developers); java/lang/Number.java, java/text, java/math and the dates of java/util (Calendar, Date, TimeZone and theirs; libcore/util/ZoneInfo.java):
+own developers); java/lang/Number.java, java/text, java/math and the dates of java/util (Calendar, Date, TimeZone and theirs; libcore/util/ZoneInfo.java; libcore/icu/NativeBreakIterator.java, which has the rules in Java instead of asking ICU):
 DecimalFormat, SimpleDateFormat, TimeZone, BigInteger and Formatter in a few lines; in java/io, ObjectStreamClass, ObjectOutputStream and
 ObjectInputStream (classes, strings and numbers are the engine's), RandomAccessFile, PrintStream, InputStreamReader, OutputStreamWriter,
 Writer, BufferedWriter, CharArrayWriter and LineNumberReader; java/nio/channels/Channels.java and spi/AbstractInterruptibleChannel.java;
@@ -32,3 +32,40 @@ android/view/Choreographer.java, and RippleDrawable.java and PlainBar.java in an
 libcore/util/ZoneInfoDB.java, java/math/BigInt.java, java/util/zip/CRC32.java and Adler32.java, and in java/nio/charset Charset, StandardCharsets and Charsets are HydrogenVM's. All others are as they were.
 
 This product includes software developed as part of the Apache Harmony project of The Apache Software Foundation.
+
+The XML classes, from the same tag of platform/libcore (luni/src/main/java and xml/src/main/java) and, in drawing/, android/util/Xml.java,
+XmlPullAttributes.java, XmlUtils.java and FastXmlSerializer.java of frameworks/base, as they were except for what is named here:
+
+- org/kxml2: see below. org/apache/harmony/xml and javax/xml: The Apache Software Foundation and The Android Open Source Project, Apache
+  License 2.0. ExpatParser.java there is HydrogenVM's own: it reads with KXmlParser in place of the library Expat. So is
+  org/apache/xalan/processor/TransformerFactoryImpl.java, which writes documents; none of Xalan is in it.
+- org/xmlpull: the XMLPULL API, free, in the public domain (http://www.xmlpull.org). org/xml/sax: SAX, in the public domain (http://www.saxproject.org).
+- org/w3c/dom: Copyright (c) 2004 World Wide Web Consortium (Massachusetts Institute of Technology, European Research Consortium for
+  Informatics and Mathematics, Keio University). All Rights Reserved. Distributed under the W3C(r) Software License:
+  http://www.w3.org/Consortium/Legal/2002/copyright-software-20021231
+
+In java/nio/charset, CharsetDecoder, CharsetEncoder, CoderResult and CodingErrorAction are Android's; libcore/io/TextDecoder.java and
+TextEncoder.java, which do the work, are HydrogenVM's. In java/text, Collator and RuleBasedCollator are changed and the order of letters
+(RuleBasedCollatorICU.java) is HydrogenVM's own, without ICU.
+
+kXML 2:
+
+Copyright (c) 2002,2003, Stefan Haustein, Oberhausen, Rhld., Germany
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The  above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.

@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="hvm.screens">
     <uses-sdk android:minSdkVersion="9" android:targetSdkVersion="15" />
     <application android:label="@string/name" android:theme="@style/Plain">
-        <activity android:name=".Screens" android:theme="@style/Plain.Night" />
+        <activity android:name=".Screens" android:theme="@style/Plain.Night">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
     </application>
 </manifest>

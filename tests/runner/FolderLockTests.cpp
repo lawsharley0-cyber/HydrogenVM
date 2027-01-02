@@ -586,6 +586,22 @@ void runFolderLockTests(const std::function<void(bool, const char*)>& check) {
         const auto readlink = [&](uint32_t size) { return int32_t(p.callGuest(cpu, p.lookupSymbol("_readlink").value_or(0), {link, room, size})); };
         check(readlink(64) == 8 && p.readCString(room) == "save.dat" && readlink(0) == -1 && p.mem().read<uint32_t>(p.currentThread().errnoAddr) == 22, "readlink without room is an error for an Android game");
     }
+    {   // "Boot into Android": Android's own files are in the app's folder too.
+        const fs::path system = app / "Library/AndroidSystem";
+        put(system / "fonts/Clock.ttf", "font");
+        ProcessConfig cfg;
+        cfg.homePath = (app / "Library/AndroidPhone").string();
+        cfg.bundlePath = (system / "apps/Launcher.app").string();
+        cfg.androidSystem = system.string();
+        cfg.androidApps = {bundle.string()};
+        cfg.containerPath = app.string();
+        fs::create_directories(cfg.bundlePath, ec);
+        fs::create_directories(cfg.homePath, ec);
+        Process p(cfg);
+        check(get(p.hostPath("/system/fonts/Clock.ttf")) == "font" && get(p.hostPath("/data/app/0/data/level.txt")) == "level" &&
+              get(p.hostPath((other / "Documents/save.dat").string())).empty() && get(p.hostPath("/system/../Documents/Apps/other/Documents/save.dat")).empty(),
+              "folder lock: Android's own apps reach Android's files and the installed games, but no game's save");
+    }
     // Its home and its program's folder aren't the game's to take away or to replace. With a link to another game's folder in
     // their place, that one would be taken for its own at the next start.
     {

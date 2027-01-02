@@ -48,7 +48,7 @@ public final class Unsafe {
     public native void putObjectVolatile(Object o, long at, Object v);
     public native void putOrderedObject(Object o, long at, Object v);
 }
-"""}
+""", "javax/xml/validation/Schema.java": "package javax.xml.validation; public abstract class Schema {}"}   # Android has none that works either
 # The same for both.
 PHONE = {"android/util/Log.java": """package android.util;
 public class Log {

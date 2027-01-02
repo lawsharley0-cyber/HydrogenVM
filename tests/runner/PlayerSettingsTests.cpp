@@ -267,6 +267,63 @@ void namedLocales(const Check& check) {
           "locale: the system's stays the same on every phone, and the C functions agree");
 }
 
+// "Boot into Android": what a game puts in the status bar waits in a file for Android's home screen (Notices.java reads it).
+void noticesOfAndroidGame(const Check& check) {
+    Folder home("android-notices");
+    ProcessConfig cfg = androidGame(home);
+    cfg.androidNotices = home.str() + "/phone/data/system/notifications.txt";
+    fs::create_directories(fs::path(cfg.androidNotices).parent_path());
+    std::ofstream(cfg.androidNotices) << "other.game\t-\t7\t1\t0\t0\t0\t16\t-\t=Hi\t-\t0\t0\t-\n";
+    Game g(cfg);
+    auto& j = Android::jni(g.p);
+    const auto text = [&](const char* s) { return Android::JValue(j.newString(s)); };
+    const auto lines = [&] {
+        std::ifstream in(cfg.androidNotices);
+        std::vector<std::string> out;
+        for (std::string line; std::getline(in, line);) out.push_back(line);
+        return out;
+    };
+    const char *kN = "android/app/Notification", *kB = "android/app/Notification$Builder", *kM = "android/app/NotificationManager";
+    const std::string b = std::string(")L") + kB + ";";
+    const auto manager = Android::jobject(g.java("android/content/Context", "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", j.newObject("android/app/Activity"), {text("notification")}));
+    const auto builder = j.newObject(kB);
+    g.java(kB, "<init>", "(Landroid/content/Context;)V", builder, {0});
+    g.java(kB, "setContentTitle", ("(Ljava/lang/CharSequence;" + b).c_str(), builder, {text("Energy is full")});
+    g.java(kB, "setContentText", ("(Ljava/lang/CharSequence;" + b).c_str(), builder, {text("100% \xc3\xbc\tnow")});
+    g.java(kB, "setSmallIcon", ("(I" + b).c_str(), builder, {0x7f020001});
+    g.java(kB, "setWhen", ("(J" + b).c_str(), builder, {1234567890123});
+    g.java(kB, "setAutoCancel", ("(Z" + b).c_str(), builder, {1});
+    const auto made = g.java(kB, "build", "()Landroid/app/Notification;", builder);
+    g.java(kM, "notify", "(ILandroid/app/Notification;)V", manager, {3, made});
+    const auto* info = g.p.infoPlist();
+    const std::string own = info ? info->getString("CFBundleIdentifier", "app") : "app";
+    auto now = lines();
+    check(now.size() == 2 && now[0].starts_with("other.game\t") && now[1] == own + "\t-\t3\t1234567890123\t2130837505\t0\t0\t16\t-\t=Energy%20is%20full\t=100%25%20%C3%BC%09now\t0\t0\t-",
+          "notifications: an Android game's own one is kept for Android's status bar, beside those of other games");
+    {
+        const auto form = [&](const char* name, int n) {
+            const auto rules = g.java("libcore/icu/NativePluralRules", "forLocaleImpl", "(Ljava/lang/String;)I", 0, {text(name)});
+            return int(uint32_t(g.java("libcore/icu/NativePluralRules", "quantityForIntImpl", "(II)I", 0, {rules, uint32_t(n)})));
+        };
+        enum { Zero, One, Two, Few, Many, Other };
+        check(form("en_US", 1) == One && form("en_US", 0) == Other && form("ru_RU", 21) == One && form("ru_RU", 3) == Few && form("ru_RU", 12) == Many && form("ja_JP", 1) == Other &&
+              form("fr_FR", 0) == One && form("ar_EG", 103) == Few && form("ar_EG", 100) == Other && form("cs_CZ", 4) == Few && form("pl_PL", 22) == Few && form("pl_PL", 5) == Many,
+              "plurals: the form that a number takes in a language, for Android's own words and a game's");
+    }
+    const auto old = j.newObject(kN);   // as games from before Android 3 do it
+    g.java(kN, "<init>", "(ILjava/lang/CharSequence;J)V", old, {5, text("Come back"), 9});
+    g.java(kN, "setLatestEventInfo", "(Landroid/content/Context;Ljava/lang/CharSequence;Ljava/lang/CharSequence;Landroid/app/PendingIntent;)V", old, {0, text("Farm"), text("Ripe"), 0});
+    g.java(kM, "notify", "(ILandroid/app/Notification;)V", manager, {3, old});
+    now = lines();
+    const bool replaced = now.size() == 2 && now[1] == own + "\t-\t3\t9\t5\t0\t0\t0\t=Come%20back\t=Farm\t=Ripe\t0\t0\t-";
+    g.java(kM, "notify", "(Ljava/lang/String;ILandroid/app/Notification;)V", manager, {text("tag"), 3, old});
+    g.java(kM, "cancel", "(I)V", manager, {3});
+    now = lines();
+    const bool one = now.size() == 2 && now[1].starts_with(own + "\t=tag\t3\t");
+    g.java(kM, "cancelAll", "()V", manager);
+    check(replaced && one && lines().size() == 1, "notifications: the same number replaces one, and a game takes away only its own");
+}
+
 void languageInAndroidGame(const Check& check) {
     Folder home("android-language");
     const auto phone = [&](const char* language, const char* expected) {
@@ -840,6 +897,7 @@ int runPlayerSettingsTests(const std::function<void(bool, const char*)>& check) 
     languageInIOSGame(ck);
     namedLocales(ck);
     languageInAndroidGame(ck);
+    noticesOfAndroidGame(ck);
     timeMachine(ck);
     summerAndWinterTime(ck);
     iPadVersion(ck);

@@ -11,6 +11,20 @@ struct WhatsNew: Identifiable, Equatable {
     static let seenKey = "whatsNew.seen"
 
     static let all: [WhatsNew] = [
+        WhatsNew(id: "2027-01-11", date: "A whole Android", items: [
+            Item(icon: "house.fill", title: "Home keeps your game open", text: "Press Home in a game that you opened from Android and it waits where you left it. Tap its icon, or find it in Android\u{2019}s list of recent apps, and play on."),
+            Item(icon: "bell.fill", title: "Status bar and notifications", text: "Android\u{2019}s own bar shows the time, your battery and what your games want to tell you. Pull it down, tap a message to open its game, or clear them all."),
+            Item(icon: "keyboard", title: "Android\u{2019}s keyboard", text: "Tap any text field in Android\u{2019}s apps and the original keyboard slides up. It doesn\u{2019}t suggest words yet."),
+            Item(icon: "square.grid.2x2.fill", title: "Widgets and wallpapers", text: "Put the clock widget on your home screen, and choose another of Android\u{2019}s wallpapers."),
+            Item(icon: "gearshape.fill", title: "Android\u{2019}s Settings", text: "Wallpaper, size of the letters, keyboard, time and date. Only pages that really do something are there."),
+            Item(icon: "alarm.fill", title: "Alarms that ring", text: "Set one in the Clock and it goes off while Android\u{2019}s home screen or one of its apps is open."),
+            Item(icon: "arrow.uturn.backward", title: "The way back", text: "The HydrogenVM icon on Android\u{2019}s home screen takes you back to your library."),
+        ]),
+        WhatsNew(id: "2027-01-10", date: "Boot into Android", items: [
+            Item(icon: "power", title: "Android\u{2019}s own home screen", text: "Choose Boot into Android in Settings, or Boot Android in the app drawer. This is Android 4 itself, built from its open source: your Android games are on it, next to the real Calculator and Clock. Close a game and you are back on the home screen."),
+            Item(icon: "play.fill", title: "Or just play", text: "Nothing changes for games that you start from the library. Android only loads when you ask for it."),
+            Item(icon: "hammer", title: "Still growing", text: "Its notifications, settings and other apps come next. It can\u{2019}t take phone calls or texts: iOS lets no app do that.")
+        ]),
         WhatsNew(id: "2027-01-09", date: "Like the originals", items: [
             Item(icon: "tornado", title: "Corruption Mode", text: "Break a game on purpose, as in the corruption videos: stretched shapes, swapped pictures, wrong colors and broken sound. Switch it on from a game\u{2019}s page, choose how wild it gets, and share the seed so that a friend sees the same mess. It plays on a copy of your save."),
             Item(icon: "square.grid.3x3.fill", title: "Two real home screens", text: "iOS 6 and Android 4 are built again from the ground up, much closer to the phones of 2012. Android has its original icons and eleven of its wallpapers. Pull down from the top, open the drawer, swipe a recent game away."),

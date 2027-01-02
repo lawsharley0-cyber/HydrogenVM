@@ -3,7 +3,14 @@ package java.nio.charset;
 
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import libcore.io.TextCodec;
+import libcore.io.TextDecoder;
+import libcore.io.TextEncoder;
 
 public class Charset implements Comparable<Charset> {
     private final String name;
@@ -36,6 +43,19 @@ public class Charset implements Comparable<Charset> {
     public String displayName(java.util.Locale locale) { return name; }
     public final boolean isRegistered() { return true; }
     public boolean canEncode() { return true; }
+    public CharsetEncoder newEncoder() { return TextEncoder.of(this); }
+    public CharsetDecoder newDecoder() { return TextDecoder.of(this); }
+    public boolean contains(Charset other) { return name.startsWith("UTF-") || name.equals(other.name) || other.name.equals("US-ASCII"); }
+    public final Set<String> aliases() {
+        final HashSet<String> all = new HashSet<String>();
+        for (String one : TextCodec.namesOf(name).split(" ")) if (!one.equalsIgnoreCase(name)) all.add(one);
+        return Collections.unmodifiableSet(all);
+    }
+    public static SortedMap<String, Charset> availableCharsets() {
+        final TreeMap<String, Charset> all = new TreeMap<String, Charset>(String.CASE_INSENSITIVE_ORDER);
+        for (String one : TextCodec.namesOf("").split(" ")) all.put(one, new Charset(one));
+        return all;
+    }
 
     public final ByteBuffer encode(String text) { return ByteBuffer.wrap(text.getBytes(this)); }
     public final ByteBuffer encode(CharBuffer text) {
@@ -44,6 +64,11 @@ public class Charset implements Comparable<Charset> {
         return out;
     }
     public final CharBuffer decode(ByteBuffer from) {
+        if (name.startsWith("UTF-16") || name.startsWith("UTF-32")) try {   // the mark of the byte order is looked at
+            return newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE).decode(from);
+        } catch (CharacterCodingException e) {
+            throw new Error(e);
+        }
         byte[] bytes = new byte[from.remaining()];
         from.get(bytes);
         return CharBuffer.wrap(new String(bytes, this).toCharArray());

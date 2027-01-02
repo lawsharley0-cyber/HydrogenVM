@@ -244,6 +244,50 @@ public class Words extends Activity {
             good &= page.getPixel(5, 5) == Views.RED;
         }
         say(good);
+        say(Marked.class.isAnnotationPresent(Mark.class) && !Heir.class.isAnnotationPresent(Mark.class) && !Words.class.isAnnotationPresent(Mark.class)
+            && !Marked.class.isAnnotationPresent(Quiet.class) && Heir.class.isAnnotationPresent(Passed.class));
+        try {
+            good = Marked.class.getDeclaredMethod("one").isAnnotationPresent(Mark.class) && !Marked.class.getDeclaredMethod("two").isAnnotationPresent(Mark.class)
+                && Marked.class.getDeclaredField("three").isAnnotationPresent(Mark.class) && !Marked.class.getDeclaredField("four").isAnnotationPresent(Mark.class);
+        } catch (Exception bad) { System.out.println(bad); good = false; }
+        say(good);
+        try {
+            good = ((Integer) Words.class.getDeclaredMethod("longWork", int.class).invoke(null, 600000)) == 600000;   // more steps than an engine may give a small task
+        } catch (Exception bad) { System.out.println(bad); good = false; }
+        say(good);
+        {
+            Canvas moved = new Canvas(Draw.page(40, 40));
+            moved.save();
+            moved.clipRect(5, 5, 30, 30);
+            moved.save();
+            Bitmap small = Draw.page(10, 10);
+            moved.setBitmap(small);
+            android.graphics.Rect at = moved.getClipBounds();
+            good = at.equals(new android.graphics.Rect(5, 5, 10, 10));
+            moved.restore();
+            moved.restore();
+            good &= moved.getClipBounds().equals(new android.graphics.Rect(0, 0, 10, 10));   // not the 40 by 40 of the first bitmap
+            moved.drawColor(Views.RED);
+            good &= small.getPixel(9, 9) == Views.RED;
+        }
+        say(good);
+        say(new String(new byte[] {72, 105}, 0).equals("Hi") && new String(new byte[] {72, 105, 33}, 1, 1, 2).equals("\u0169\u0121"));
+    }
+
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface Mark {}
+    @interface Quiet {}   // stays in the file only
+    @java.lang.annotation.Inherited @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface Passed {}
+    @Mark @Quiet @Passed static class Marked {
+        @Mark void one() {}
+        @Quiet void two() {}
+        @Mark int three;
+        int four;
+    }
+    static class Heir extends Marked {}
+    static int longWork(int rounds) {
+        int out = 0;
+        for (int i = 0; i < rounds; ++i) out += i >= 0 ? 1 : 0;
+        return out;
     }
 
     static int frames;
@@ -260,7 +304,7 @@ public class Words extends Activity {
                 if (frames < 5) { Choreographer.getInstance().postFrameCallback(this); return; }
                 say(frames == 5);
                 say(asks.wanted);   // while a parent measures, its children still want it
-                Screens.check(0, count == 43);
+                Screens.check(0, count == 48);
             }
         });
     }

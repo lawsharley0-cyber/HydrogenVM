@@ -814,14 +814,14 @@ void registerJavaResources(Jni& j) {
         return made;
     });
     add("obtainTypedArray", "(I)Landroid/content/res/TypedArray;", [items](Jni& j, Ctx& x, Args a) { return newTyped(j, items(x, uint32_t(a[0]))); });
-    // English has two forms; other languages' own rules aren't here yet and get "other".
     const auto quantity = [](Jni& j, Ctx& x, Args a) {
-        constexpr uint32_t kOther = 0x01000004, kOne = 0x01000006;
+        constexpr uint32_t kForms[] = {0x01000005, 0x01000006, 0x01000007, 0x01000008, 0x01000009, 0x01000004};   // as Plural has them
         const auto* bag = res(x).table().bag(uint32_t(a[0]));
         if (!bag) notFound(uint32_t(a[0]));
+        const std::string& language = x.proc.config().language;
+        const uint32_t wanted = kForms[int(pluralOf(language.empty() ? "en" : language, int32_t(a[1])))];
         ResValue found;
-        for (const auto& [key, value] : *bag) if (key == kOther || (key == kOne && int32_t(a[1]) == 1 && (found = value, true))) { if (!found.type) found = value; }
-        for (const auto& [key, value] : *bag) if (key == kOne && int32_t(a[1]) == 1) found = value;
+        for (const uint32_t form : {wanted, kForms[int(Plural::Other)]}) for (const auto& [key, value] : *bag) if (key == form && !found.type) found = value;
         return j.newString(Android::textOf(res(x).resolve(nullptr, found), 2));
     };
     add("getQuantityString", "(II)Ljava/lang/String;", quantity);

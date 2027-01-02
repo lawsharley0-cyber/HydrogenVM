@@ -53,7 +53,6 @@ libcore.java.text.OldAttributedCharacterIteratorAttributeTest.test_toString
 libcore.java.text.OldDecimalFormatSymbolsTest.test_RIHarmony_compatible
 libcore.java.text.OldDecimalFormatTest.test_applyPatternLjava_lang_String2
 libcore.java.text.OldDecimalFormatTest.test_parseLjava_lang_StringLjava_text_ParsePosition
-libcore.java.util.OldTreeMapTest.test_headMapLjava_lang_Object
 tests.api.java.util.EnumSetTest.test_addAll_LCollection
 
 # a method or a case that is not there yet
@@ -76,8 +75,6 @@ libcore.java.lang.OldThreadTest.test_ConstructorLjava_lang_ThreadGroupLjava_lang
 libcore.java.io.OldByteArrayOutputStreamTest.test_toStringLjava_lang_String
 libcore.java.io.OldInputStreamReaderTest.test_readWhenCharacterSpansBuffer
 libcore.java.io.OldOutputStreamWriterTest.test_ConstructorLjava_io_OutputStreamLjava_nio_charset_CharsetEncoder
-libcore.java.io.OutputStreamWriterTest.testFlush_halfSurrogate
-libcore.java.io.OutputStreamWriterTest.testFlush_wholeSurrogate
 
 # channels of pipes and sockets, and javax.crypto, are not there yet
 libcore.java.io.FilterInputStreamNullSourceTest.testCipherInputStream
@@ -96,3 +93,52 @@ libcore.java.io.OldObjectInputStreamGetFieldTest.test_getException
 libcore.java.io.OldObjectInputStreamGetFieldTest.test_getObjectStreamClass
 libcore.java.io.OldObjectOutputStreamPutFieldTest.test_put
 libcore.java.io.OldObjectOutputStreamPutFieldTest.test_writeLjava_io_ObjectOutputStream
+
+# Collator has the usual order, without rules of a program's own and without CollationElementIterator
+libcore.java.text.CollatorTest.testEqualsObject
+libcore.java.text.CollatorTest.testGetCollationElementIteratorCharacterIterator
+libcore.java.text.CollatorTest.testGetCollationElementIteratorString
+libcore.java.text.CollatorTest.test_Harmony_1352
+
+# the same in Android 4 itself, whose code this is: what its XML classes say they don't do
+libcore.xml.DeclarationTest.testGetXmlEncoding
+libcore.xml.DeclarationTest.testGetXmlStandalone
+libcore.xml.DeclarationTest.testGetXmlVersion
+libcore.xml.DomTest.testAttributeNamedIdIsNotAnIdByDefault
+libcore.xml.DomTest.testDocumentAddChild
+libcore.xml.DomTest.testElementTraversalFeature
+libcore.xml.DomTest.testEntityDeclarations
+libcore.xml.DomTest.testExpandingEntityReferencesOff
+libcore.xml.DomTest.testExpandingEntityReferencesOn
+libcore.xml.DomTest.testGetWholeTextWithEntityReference
+libcore.xml.DomTest.testIsElementContentWhitespaceWithDeclaration
+libcore.xml.DomTest.testLoadSaveFeature
+libcore.xml.DomTest.testNotations
+libcore.xml.KxmlPullParserDtdTest.testDoctypeAfterDocumentElement
+libcore.xml.KxmlPullParserDtdTest.testDoctypeInDocumentElement
+libcore.xml.NormalizeTest.testSchemaTypeDtd
+
+# ExpatParser.java is HydrogenVM's own, on KXmlParser: no entities from other files, no prefixes together with namespaces
+libcore.xml.SaxTest.testDisableExternalParameterEntities
+libcore.xml.SaxTest.testYesPrefixesYesNamespaces
+
+# java.net.URI has no resolve() yet
+libcore.xml.DomTest.testBaseUriRelativeUriResolution
+libcore.xml.DomTest.testBaseUriResolutionWithHashes
+
+# a character set without a table, or with a mark that few use (docs/ANDROID_ENGINE_PLAN.md)
+libcore.java.nio.charset.CharsetTest.test_EUC_JP
+libcore.java.nio.charset.CharsetTest.test_SCSU
+libcore.java.nio.charset.CharsetTest.test_Shift_JIS
+libcore.java.nio.charset.CharsetTest.test_X_UTF_32BE_BOM
+libcore.java.nio.charset.CharsetTest.test_X_UTF_32LE_BOM
+libcore.java.nio.charset.CharsetTest.test_preNioAliases
+libcore.java.nio.charset.CharsetTest.test_x_UTF_16LE_BOM
+
+# half a pair at the end of a part is kept by ICU and left in the buffer here, as in Java itself (the tests named _RI)
+libcore.java.nio.charset.CharsetEncoderTest.testCharsetEncoderSurrogatesBrokenByDesign_IGNORE
+libcore.java.nio.charset.CharsetEncoderTest.testCharsetEncoderSurrogatesBrokenByDesign_REPLACE
+libcore.java.nio.charset.CharsetEncoderTest.testCharsetEncoderSurrogatesBrokenByDesign_REPORT
+
+# HydrogenVM writes XML itself in place of Xalan: xmlns attributes stay in the order in which they were put in
+libcore.xml.DomTest.testNodeAdoption

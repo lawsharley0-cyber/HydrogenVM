@@ -15,11 +15,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  android-system:
+    # "Boot into Android" (docs/ANDROID_ENVIRONMENT.md): Android 4's framework and apps, compiled from Google's open
+    # source. Kept until something that goes into it changes.
+    name: Build Android's own system
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-system
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AndroidSystem
+          if-no-files-found: error
+          path: AndroidSystem.zip
+          retention-days: 3
+
   ipa:
     name: Build unsigned device IPA
+    needs: android-system
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: AndroidSystem
+          path: app/android-system
       - name: Install tools
         run: brew install xcodegen
       - name: Generate Xcode project
@@ -42,6 +62,7 @@ jobs:
           APP="xbuild/Release-iphoneos/HydrogenVM.app"
           test -d "$APP"
           rm -rf ipa && mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          cp android-system/AndroidSystem.zip ipa/Payload/HydrogenVM.app/
           (cd ipa && zip -qry "$PWD/../HydrogenVM-unsigned.ipa" Payload)
           unzip -l HydrogenVM-unsigned.ipa | tail -1
           python3 ../tools/verify_ipa.py HydrogenVM-unsigned.ipa --out HydrogenVM-unsigned.manifest.json --source-commit "$(git rev-parse HEAD)"

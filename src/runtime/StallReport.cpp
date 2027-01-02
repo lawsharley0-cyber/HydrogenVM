@@ -15,6 +15,7 @@
 // A report is written once per stall; a stall that goes on is reported again after 60 s, and
 // a run writes at most five.
 #include "Process.hpp"
+#include "QuietTurns.hpp"
 #include <algorithm>
 #include <chrono>
 #include <deque>
@@ -50,7 +51,7 @@ struct Process::StallWatch {
     std::mutex mu;
     struct Seen { uint64_t instructions = 0; int64_t atMs = 0; };
     std::unordered_map<uint32_t, std::deque<Seen>> history;   // per thread, the last ~6 s
-    uint64_t lastFrames = 0;
+    uint64_t lastFrames = 0, lastQuiet = 0;
     int64_t lastFrameChangeMs = 0;
     int64_t reportedSinceMs = -1;     // the stall episode already reported (its start)
     int64_t lastReportMs = 0;
@@ -120,7 +121,8 @@ void Process::checkStall(StallWatch& w, const char* snapshot) {
         while (h.size() > 7) h.pop_front();
     }
     const uint64_t frames = perf_.framesPresented.load();
-    if (frames != w.lastFrames || !w.lastFrameChangeMs) { w.lastFrames = frames; w.lastFrameChangeMs = now; }
+    const uint64_t quietTurns = service<QuietTurns>().count.load();
+    if (frames != w.lastFrames || quietTurns != w.lastQuiet || !w.lastFrameChangeMs) { w.lastFrames = frames; w.lastQuiet = quietTurns; w.lastFrameChangeMs = now; }
 
     if (rows.empty()) return;
     const Row& main = rows.front();

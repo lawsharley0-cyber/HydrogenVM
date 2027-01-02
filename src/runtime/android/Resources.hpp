@@ -51,6 +51,11 @@ public:
     std::string name(uint32_t id) const;                 // "com.game:string/title"; empty if it isn't there
     uint32_t identifier(std::string_view package, std::string_view type, std::string_view name) const;
     bool empty() const { return packages_.empty(); }
+    // Its texts by their number in the file, which is what ResValue::data of a String is, and how parts of one look:
+    // the number of the tag's name ("b"), the first and the last letter, for each.
+    size_t texts() const { return texts_.size(); }
+    std::shared_ptr<const std::string> text(uint32_t number) const { return number < texts_.size() ? texts_[number] : nullptr; }
+    std::vector<uint32_t> spans(uint32_t number) const;
 
 private:
     struct Config {
@@ -78,6 +83,7 @@ private:
     ResValue valueAt(size_t at) const;
 
     std::vector<uint8_t> data_;
+    size_t textsAt_ = 0;
     std::vector<std::shared_ptr<const std::string>> texts_;
     std::vector<Package> packages_;
     ResDevice device_;
