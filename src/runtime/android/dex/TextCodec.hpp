@@ -8,6 +8,7 @@ namespace Hydrogen::Runtime::Android::Dex::TextCodec {
 
 // The character set's own name for any of its names ("latin1" is "ISO-8859-1"). Empty if it isn't known.
 std::string nameOf(std::string_view charset);
+std::string namesOf(std::string_view charset);   // all its names, or with "" the own names of all sets
 bool hasTable(std::string_view charset);   // if not, it is treated as UTF-8
 // `charset` is one of nameOf's names. A character that the set doesn't have becomes '?'.
 std::string encode(std::u16string_view text, std::string_view charset);

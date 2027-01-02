@@ -5,6 +5,9 @@ public final class TextCodec {
     // The character set's own name for any of its names, or null if it isn't known.
     public static native String nameOf(String charset);
 
+    // All names of a character set with its own one, or the own names of all that have a table for "". A space between them.
+    public static native String namesOf(String charset);
+
     // Makes characters of the bytes and answers how many; used[0] becomes the number of bytes they took. What the bytes
     // end in the middle of stays unused, unless these are the last ones. A mark of the byte order is taken at the start only.
     public static native int decode(String charset, byte[] from, int at, int count, boolean start, boolean last, char[] to, int[] used);

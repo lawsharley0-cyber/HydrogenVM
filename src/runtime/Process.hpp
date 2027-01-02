@@ -73,7 +73,8 @@ struct ProcessConfig {
     // "Boot into Android": the folder with Android's own framework (classes.dex, resources.arsc, res/), which then runs the
     // app in bundlePath and those in androidApps instead of HydrogenVM's own android.* classes. Empty: just the game.
     std::string androidSystem;
-    std::vector<std::string> androidApps;
+    std::vector<std::string> androidApps;   // the player's games, for Android's home screen; its own apps are in androidSystem/apps
+    std::string androidIntent;              // what to open in the app (Intent.toUri); empty: what its icon opens
     // Android, frames read back from the GPU (no direct presentation): turn a landscape game's
     // frame to the portrait screen, as the app shows it. The bench keeps it landscape.
     bool rotateAndroidReadback = false;

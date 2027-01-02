@@ -202,7 +202,12 @@ def make_classes(work, out, d8, library):
     with zipfile.ZipFile(library) as jar:   # what an app may use, whether Android itself does or not
         public = [name[:-6] for name in jar.namelist() if re.fullmatch(r"android/[^$]*\.class", name) and not name.startswith(NOT_PUBLIC)]
     first = [tree / f"{name}.java" for name in [*FIRST, *public] if (tree / f"{name}.java").exists()] + [*(HERE / "phone").rglob("*.java")]
-    path = [HERE / "phone", HERE / "standins", tree, made, work / "names"]
+    shared = work / "shared"   # the XML classes come from HydrogenVM's Java library, as the other ones of Java's
+    for part in ("org/kxml2", "org/apache/harmony/xml", "libcore/internal"):
+        if not (shared / part).is_symlink():
+            (shared / part).parent.mkdir(parents=True, exist_ok=True)
+            (shared / part).symlink_to(ROOT / "src/runtime/android/boot/java" / part)
+    path = [HERE / "phone", HERE / "standins", shared, tree, made, work / "names"]
     run("javac", "-nowarn", "-proc:none", "-encoding", "UTF-8", "-g:source,lines", "--release", "8", "-Xprefer:source", "-Xmaxerrs", "1000", "-cp", outside,
         "-sourcepath", ":".join(map(str, path)), "-d", classes, *first)
     boot = {file.relative_to(part).as_posix()[:-5] for part in (ROOT / "src/runtime/android/boot/java", ROOT / "src/runtime/android/boot/drawing")

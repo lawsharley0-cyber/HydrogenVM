@@ -34,6 +34,8 @@ std::vector<jobject> collectionElementsFromJni(Process& process, Jni& jni, jobje
 std::vector<std::pair<jobject, jobject>> mapEntriesFromJni(Process& process, Jni& jni, jobject ref);
 jobject makeCollectionFromJni(Process& process, Jni& jni, bool isSet, const std::vector<jobject>& items);
 jobject makeMapFromJni(Process& process, Jni& jni, const std::vector<std::pair<jobject, jobject>>& entries);
+// toString() of an object whose class is the engine's own and has none there (a string, a number, an array).
+jobject plainTextFromJni(Process& process, Jni& j, jobject object);
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags);
 jobject classFromDescriptor(Process& process, Jni& jni, const std::string& descriptor);   // [I, Ljava/lang/String; ...
 std::string classGenericSignatureFromJni(Process& process, const std::string& cls);

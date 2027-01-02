@@ -17,7 +17,13 @@ final class Packages extends IPackageManagerDefault {
     void add(String folder) {
         final PackageParser parser = new PackageParser(folder);
         final PackageParser.Package p = parser.parsePackage(new File(folder), folder, Phone.metrics(), 0);
-        if (p == null) throw new RuntimeException("The manifest in " + folder + " can't be read: " + parser.getParseError());
+        if (p == null) {
+            final String why = "The manifest in " + folder + " can't be read: " + parser.getParseError();
+            if (all.isEmpty()) throw new RuntimeException(why);   // the one that is being opened
+            android.util.Log.e("Packages", why);                  // a game that the home screen does without
+            return;
+        }
+        if (all.containsKey(p.packageName)) return;   // the one being opened is among the others too
         final ApplicationInfo app = p.applicationInfo;
         app.sourceDir = app.publicSourceDir = folder;
         app.dataDir = Phone.data + "/" + p.packageName;

@@ -882,6 +882,21 @@ std::optional<Value> CoreLang::stringMethod(Heap& heap, std::u16string_view name
             heap.setString(self, std::move(out));
             return Value{ValueKind::Void};
         }
+        if (sig == u"([III)V" && args.size() == 4) {   // from code points
+            const uint32_t arr = asRef(args[1]);
+            if (!arr) throw JavaException{u"Ljava/lang/NullPointerException;"};
+            const int32_t off = asInt(args[2]), cnt = asInt(args[3]);
+            if (off < 0 || cnt < 0 || int64_t(off) + cnt > int64_t(heap.length(arr))) throw JavaException{u"Ljava/lang/StringIndexOutOfBoundsException;"};
+            std::u16string out;
+            for (int32_t i = 0; i < cnt; ++i) {
+                const auto point = uint32_t(heap.element(arr, off + i).bits);
+                if (point > 0x10ffff) throw JavaException{u"Ljava/lang/IllegalArgumentException;"};
+                if (point >= 0x10000) out += char16_t(0xd7c0 + (point >> 10));
+                out += char16_t(point < 0x10000 ? point : 0xdc00 | (point & 0x3ff));
+            }
+            heap.setString(self, std::move(out));
+            return Value{ValueKind::Void};
+        }
         if (sig == u"([CII)V" && args.size() == 4) {
             const uint32_t arr = asRef(args[1]);
             if (!arr) throw JavaException{u"Ljava/lang/NullPointerException;"};

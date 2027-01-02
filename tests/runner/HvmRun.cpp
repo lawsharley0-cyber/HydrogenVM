@@ -6,6 +6,7 @@
 // --replay plays a recording back (taps from the phone included) under the same seed and date.
 // --report writes a machine-readable summary: exit status, crash report, every
 // warning/error the runtime logged, missing functions, and performance counters.
+#include "runtime/android/Android.hpp"
 #include "runtime/gl/Finish.hpp"
 #include "runtime/gl/HostGL.hpp"
 #include "loader/AppBundle.hpp"
@@ -85,7 +86,7 @@ int hvmRunMain(int argc, char** argv) {
     std::string screenshot, reportPath, frameFile, frameShm, inputFile;
     int audioFd = -1;
     std::string photoLibraryImage, documentImport;
-    struct Gesture { float x1, y1, x2, y2; double at; bool drag; };
+    struct Gesture { float x1, y1, x2, y2; double at; bool drag; int key = 0; };
     std::vector<Gesture> gestures;
     double micVoiceAt = -1, micVoiceFor = -1, micNoise = 0, micFrom = 0;
     std::string sendSel;
@@ -151,6 +152,10 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--keep-going")) cfg.stopOnMissingFunction = false;
         else if (!std::strcmp(argv[i], "--graceful")) graceful = true;
         else if (!std::strcmp(argv[i], "--launches") && i + 1 < argc) { launches = std::max(1, std::atoi(argv[++i])); graceful = true; }
+        else if (!std::strcmp(argv[i], "--key") && i + 1 < argc) {   // CODE@T: an Android key, 4 is back and 3 home
+            const std::string item = argv[++i];
+            if (const size_t at = item.find('@'); at != std::string::npos) gestures.push_back({0, 0, 0, 0, std::atof(item.c_str() + at + 1), false, std::atoi(item.c_str())});
+        }
         else if (!std::strcmp(argv[i], "--lifecycle") && i + 1 < argc) {
             // "bg@5,fg@8": send the app to the background at 5 s, back at 8 s
             std::string spec = argv[++i];
@@ -196,8 +201,8 @@ int hvmRunMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--offline-clash")) cfg.offlineClash = true;
         else if (!std::strcmp(argv[i], "--internet")) cfg.internetAccess = true;
         else if (!std::strcmp(argv[i], "--phone")) phone = true;
-        else if (!std::strcmp(argv[i], "--android-system") && i + 1 < argc) cfg.androidSystem = argv[++i];
-        else if (!std::strcmp(argv[i], "--android-app") && i + 1 < argc) cfg.androidApps.push_back(argv[++i]);
+        else if (!std::strcmp(argv[i], "--android-system") && i + 1 < argc) cfg.androidSystem = fs::absolute(argv[++i]).lexically_normal().string();
+        else if (!std::strcmp(argv[i], "--android-app") && i + 1 < argc) cfg.androidApps.push_back(fs::absolute(argv[++i]).lexically_normal().string());
         else if (!std::strcmp(argv[i], "--phone-memory") && i + 1 < argc) { phone = true; phoneMemoryMB = std::max(64, std::atoi(argv[++i])); }
         else if (!std::strcmp(argv[i], "--unlock-fps")) cfg.unlockFrameRate = true;
         // The player's choices on a game's page: --date 2011-12-24[T18:00], --language de, --ipad, --vibration,
@@ -388,7 +393,11 @@ int hvmRunMain(int argc, char** argv) {
     Runtime::MissingApiLog earlierLaunches;
     Runtime::MissingApiLog earlierDefaulted;
     // One launch = one Process (as the iOS app does each time a game is opened).
+    std::optional<Runtime::Android::OpenApp> opened;       // the app that the one that just ended has opened
+    bool continued = false;
+    auto timelineStart = std::chrono::steady_clock::now();
     auto runOnce = [&](int launch) -> int {
+        if (!continued) timelineStart = std::chrono::steady_clock::now();
         if (launches > 1 && !quiet) std::fprintf(stderr, "[hvm] ---- launch %d of %d ----\n", launch, launches);
         const auto wallStart = std::chrono::steady_clock::now();
         EntryTrace entryTrace;
@@ -549,7 +558,8 @@ int hvmRunMain(int argc, char** argv) {
         std::atomic<bool> done{false};
         std::thread driver([&] {
             using namespace std::chrono;
-            const auto start = steady_clock::now();
+            const auto start = timelineStart;
+            const double already = duration<double>(steady_clock::now() - start).count();   // another app was open before this one
             std::ifstream input;
             if (!inputFile.empty()) input.open(inputFile);
             std::string pendingInput;
@@ -614,8 +624,14 @@ int hvmRunMain(int argc, char** argv) {
             for (const auto& n : numberSteps) timeline.push_back({n.at, TimelineEvent::Number, {}, {}, n});
             std::stable_sort(timeline.begin(), timeline.end(), [](const TimelineEvent& a, const TimelineEvent& b) { return a.at < b.at; });
             for (const auto& ev : timeline) {
+                if (continued && ev.at < already) continue;
                 waitUntil(ev.at);
                 if (done) return;
+                if (ev.type == TimelineEvent::Tap && ev.g.key) {
+                    proc.injectKey(ev.g.key, true);
+                    proc.injectKey(ev.g.key, false);
+                    continue;
+                }
                 if (ev.type == TimelineEvent::Tap) {
                     proc.injectTouch(Runtime::TouchPhase::Began, ev.g.x1, ev.g.y1, 1);
                     std::this_thread::sleep_for(milliseconds(60));
@@ -732,6 +748,7 @@ int hvmRunMain(int argc, char** argv) {
         }
         const int r = forcedCrash ? 70 : proc.run();
         done = true;
+        opened = timedStop || proc.crashed() ? std::nullopt : Runtime::Android::nextApp(proc);
         driver.join();
         if (sender.joinable()) sender.join();
         if (mic.joinable()) mic.join();
@@ -779,6 +796,21 @@ int hvmRunMain(int argc, char** argv) {
             timedStop = false;
             status = runOnce(launch);
         }
+        const auto atFirst = cfg;
+        while (status == 0 && opened) {
+            const auto next = *opened;
+            const bool androids = next.bundlePath.starts_with(cfg.androidSystem + "/");
+            if (!quiet) std::fprintf(stderr, "[hvm] ---- opens %s %s ----\n", fs::path(next.bundlePath).filename().string().c_str(), next.intent.c_str());
+            cfg.bundlePath = next.bundlePath;
+            cfg.androidIntent = next.intent;
+            cfg.androidLib.clear();
+            if (!androids) cfg.androidSystem.clear(), cfg.androidApps.clear(), cfg.homePath.clear(), cfg.containerPath.clear();   // a game runs as it always does
+            continued = true;
+            status = runOnce(launch);
+            if (!androids) break;
+        }
+        continued = false;
+        cfg = atFirst;
         if (status != 0) break;
     }
     return status;

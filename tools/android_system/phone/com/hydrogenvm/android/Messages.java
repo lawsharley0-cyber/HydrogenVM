@@ -80,6 +80,11 @@ abstract class Messages extends IActivityManagerDefault {
         if (ordered) round.to.addAll(first);
         else for (Object one : first) ((IIntentReceiver) one).performReceive(new Intent(intent), code, data, extras, false, false);
         for (ActivityInfo one : Phone.packages.receivers(intent, type, ordered ? round.to : null, places)) round.to.add(one);
+        for (int i = round.to.size(); --i >= 0; ) {
+            if (!(round.to.get(i) instanceof ActivityInfo) || ((ActivityInfo) round.to.get(i)).packageName.equals(Phone.own)) continue;
+            Phone.missing("a broadcast to another app, " + ((ActivityInfo) round.to.get(i)).name);   // it isn't running
+            round.to.remove(i);
+        }
         if (round.to.isEmpty() && resultTo == null) return BROADCAST_SUCCESS;
         rounds.add(round);
         if (!waiting) next();

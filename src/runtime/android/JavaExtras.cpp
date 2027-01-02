@@ -819,6 +819,17 @@ void registerText(Jni& j) {
         of("isJavaIdentifierPart", sig, [word](const auto& a) { return word(uint32_t(a[0])) || uint32_t(a[0]) - '0' < 10; });
         of("isISOControl", sig, [](const auto& a) { const uint32_t c = uint32_t(a[0]); return c < 0x20 || c - 0x7F < 0x21; });
     }
+    j.method(ch, "toChars", "(I[CI)I", [](Jni& j, Ctx&, jobject, const auto& a) {
+        const auto point = uint32_t(a[0]), at = uint32_t(a[2]), count = point > 0xffff ? 2u : 1u;
+        if (point > 0x10ffff) raise(u"Ljava/lang/IllegalArgumentException;");
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        JObject* array = j.get(jobject(a[1]));
+        if (!array) raise(u"Ljava/lang/NullPointerException;");
+        if (uint64_t(at) + count > array->data.size() / 2) raise(u"Ljava/lang/IndexOutOfBoundsException;");
+        const char16_t pair[2]{char16_t(count == 2 ? 0xd7c0 + (point >> 10) : point), char16_t(0xdc00 | (point & 0x3ff))};
+        std::memcpy(array->data.data() + at * 2, pair, count * 2);
+        return JValue(count);
+    });
     j.method(ch, "toChars", "(I)[C", [](Jni& j, Ctx&, jobject, const auto& a) {
         const uint32_t c = uint32_t(a[0]);
         if (c > 0x10FFFF) raise(u"Ljava/lang/IllegalArgumentException;");

@@ -1,6 +1,7 @@
 #include "Process.hpp"
 #include "runtime/NumberFinder.hpp"
 #include "NumberRules.hpp"
+#include <charconv>
 #include <unordered_set>
 #include "Rest.hpp"
 #include "MemoryDiagnostics.hpp"
@@ -1374,6 +1375,9 @@ void Process::findPlaces() {
             logf(LogLevel::Warning, "%s is a link, so the game can't use it", folder->c_str());
         else if (::stat(folder->c_str(), &st) == 0) places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), zone});
     }
+    // "Boot into Android" runs these apps as one program with the first, so they are its own too.
+    for (const auto& folder : cfg_.androidApps)
+        if (struct stat st; ::stat(folder.c_str(), &st) == 0) places_.push_back({uint64_t(st.st_dev), uint64_t(st.st_ino), Zone::Own});
 }
 
 // Follows every link on the way, also one whose target doesn't exist yet, and tells folders apart by what they are, not
@@ -1552,6 +1556,13 @@ std::string Process::mapPath(const std::string& guestPath) const {
         return homePath_ + "/.hvm-phone-absent" + norm;
     // "Boot into Android": Android's own files, such as the fonts of its apps.
     if (!cfg_.androidSystem.empty() && matchesPathPrefix(norm, "/system")) return cfg_.androidSystem + norm.substr(7);
+    // The other installed apps are numbered: their own folders on the host could be anywhere.
+    if (static const std::string installed = "/data/app/"; !cfg_.androidApps.empty() && norm.starts_with(installed)) {
+        size_t number = 0;
+        const char* const end = norm.data() + norm.size();
+        const auto [after, bad] = std::from_chars(norm.data() + installed.size(), end, number);
+        if (bad == std::errc() && number < cfg_.androidApps.size() && (after == end || *after == '/')) return cfg_.androidApps[number] + std::string(after, end);
+    }
     // Guest paths, most specific first (the bundle sits inside the home).
     if (matchesPathPrefix(norm, guestBundlePath_)) {
         auto suffix = norm.substr(guestBundlePath_.size());

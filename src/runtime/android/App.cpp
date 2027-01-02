@@ -49,6 +49,22 @@ void requestOrientation(Process& p, int32_t wanted) {
     if (!turn.fixed) turn.portrait = upright;
     else if (surfaceFor(p).portrait != upright) p.reportMissing("Android: turning the screen while the game runs");
 }
+struct NextApp {
+    explicit NextApp(Process&) {}
+    std::mutex mutex;
+    std::optional<OpenApp> app;
+};
+void openNext(Process& p, OpenApp app) {
+    auto& next = p.service<NextApp>();
+    std::lock_guard lock(next.mutex);
+    next.app = std::move(app);
+}
+std::optional<OpenApp> nextApp(Process& p) {
+    auto& next = p.service<NextApp>();
+    std::lock_guard lock(next.mutex);
+    return next.app;
+}
+void turnScreen(Process& p, bool portrait) { p.service<ScreenTurn>().portrait = portrait; }
 int32_t requestedOrientation(Process& p) { return p.service<ScreenTurn>().asked; }
 
 Surface surfaceFor(Process& p) {
@@ -2206,10 +2222,16 @@ struct SystemDriver : Driver {
     void create(Ctx& x) override {
         const auto& config = x.proc.config();
         std::string apps = config.bundlePath;
-        for (const auto& one : config.androidApps) apps += "\n" + one;
+        for (size_t i = 0; i < config.androidApps.size(); ++i) apps += "\n/data/app/" + std::to_string(i);   // Process::mapPath knows where
+        std::set<std::string> own;
+        std::error_code none;
+        for (const auto& one : std::filesystem::directory_iterator(std::filesystem::path(config.androidSystem) / "apps", none))
+            if (one.path().extension() == ".app") own.insert(one.path().filename().string());
+        for (const auto& one : own) apps += "\n/system/apps/" + one;
+        turnScreen(x.proc, true);   // as a phone is held; an app that wants it turns it
         const Surface s = surfaceFor(x.proc);
-        call(x, "start", "(Ljava/lang/String;Ljava/lang/String;IIF)V",
-             {j.newString(apps), j.newString(config.homePath + "/data"), uint32_t(s.width), uint32_t(s.height), std::bit_cast<uint32_t>(s.scale)});
+        call(x, "start", "(Ljava/lang/String;Ljava/lang/String;IIFLjava/lang/String;)V",
+             {j.newString(apps), j.newString(config.homePath + "/data"), uint32_t(s.width), uint32_t(s.height), std::bit_cast<uint32_t>(s.scale), j.newString(config.androidIntent)});
     }
     void frame(Ctx& x) override { call(x, "frame", "()V", {}); }
     void touch(Ctx& x, TouchPhase phase, float px, float py, uint32_t id, uint32_t) override {
@@ -2390,6 +2412,11 @@ int runActivity(Process& p, CPU::Cpu& c) {
             paused = false;
             p.log(LogLevel::Info, "Android: the game resumed");
             next = clock::now();
+        }
+        if (const Surface now = surfaceFor(p); now.portrait != s.portrait) {   // only with Android's own framework
+            std::lock_guard<std::mutex> lk(inMu);
+            s = now;
+            UIKit::ui(p).statusBarOrientation = s.portrait ? 1 : 3;
         }
         std::deque<Ev> batch;
         std::deque<KeyEv> keyBatch;

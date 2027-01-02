@@ -63,3 +63,19 @@ compiled, 46 are changed.
 
 `hvm run APP --android-system DIR` turns it on, `--android-app DIR` adds another installed app. Without the first, nothing of it
 loads. Not in the iPhone app yet: that waits for the home screen, and for a small enough download.
+
+## The home screen works (2027-01-02)
+
+Android's own home screen (Launcher2) starts with the wallpaper, lists the player's Android games with their own icons beside the
+Calculator and the Clock, and a tap starts one. A game starts exactly as with "Just launch my game": nothing of the environment runs
+next to it. The Home key (`--key 3@SECONDS`; Back is 4) leads back.
+
+- Every app runs in a program (`Process`) of its own, one at a time. Opening another one ends the first: `Android::nextApp(process)`
+  then says what to start next, and whoever runs it (the CLI's loop in `HvmRun.cpp`, later the iPhone app) starts it.
+- Android's own apps are in `DIR/apps/*.app` (`/system/apps` for them), the player's in `/data/app/1`, `/data/app/2`, ...
+- A game that asks for a newer Android is listed too, as HydrogenVM's engine runs it. One whose manifest can't be read is left out, with a log line.
+- Settings are saved as in Android (`shared_prefs/*.xml`), with Android's own XML classes. Those are in the boot library, so games have them
+  too: until now they had none (`XmlPullParser`, SAX, DOM, and writing a document with `Transformer`).
+
+Not there yet: widgets on the home screen, broadcasts to other apps (the log says which), an answer from another app's activity,
+Back to the app that opened this one, and pictures that Android 4 can't read as an icon (Android 8's adaptive icons).

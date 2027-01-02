@@ -19,6 +19,8 @@ public:
         std::function<void(uint32_t bitmap)> show;
         std::function<void(bool portrait)> turn;
         std::function<void()> exit;
+        std::function<void(const std::string& folder, const std::string& intent)> open;   // another app, in a program of its own
+        std::function<std::string(const std::string& guestPath)> path;                     // where a file really is
         std::function<void(const std::string& what)> missing;
     };
     explicit SystemNatives(Host host);

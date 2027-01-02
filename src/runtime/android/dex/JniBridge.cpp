@@ -617,12 +617,19 @@ public:
             [this](uint32_t bitmap) {
                 if (const auto picture = drawing.pictureOf(*machine, bitmap)) showWindow(process, std::make_shared<const Graphics::Image>(*picture->image));
             },
-            [this](bool portrait) { requestOrientation(process, portrait ? 1 : 0); },
+            [this](bool portrait) { turnScreen(process, portrait); },
             [this] {
                 auto& j = jni(process);
                 std::lock_guard lock(j.mu);
                 j.staticFields["hvm.activityFinished"] = 1;
             },
+            [this](const std::string& folder, const std::string& intent) {
+                openNext(process, {process.hostPath(folder), intent});
+                auto& j = jni(process);
+                std::lock_guard lock(j.mu);
+                j.staticFields["hvm.activityFinished"] = 1;
+            },
+            [this](const std::string& path) { return process.hostPath(path); },
             [this](const std::string& what) { process.reportMissing("Android " + what); },
         });
         drawing.setAssets([this](int32_t number) { return android->asset(number); });
@@ -1200,6 +1207,13 @@ uint32_t typefaceFromJni(Process& process, std::vector<uint8_t> file) { return u
 jobject bitmapFromJni(Process& process, Jni& j, std::shared_ptr<Picture> picture) {
     auto& bridge = process.service<Bridge>();
     return bridge.machine ? bridge.exportReference(j, bridge.drawing.newBitmap(*bridge.machine, std::move(picture), true, -1)) : 0;
+}
+
+jobject plainTextFromJni(Process& process, Jni& j, jobject object) {
+    auto& bridge = process.service<Bridge>();
+    if (!bridge.machine || !object) return 0;
+    auto& heap = bridge.machine->heap();
+    return bridge.exportReference(j, heap.newString(bridge.lang.plainText(heap, bridge.importReference(j, object))));
 }
 
 bool classInfoFromJni(Process& process, const std::string& cls, std::string& superCls, uint32_t& flags) {

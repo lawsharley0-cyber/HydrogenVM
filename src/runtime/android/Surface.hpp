@@ -13,6 +13,7 @@ struct Surface {
     bool portrait = false;
 };
 Surface surfaceFor(Process& p);
+void turnScreen(Process& p, bool portrait);   // at once, also while the game runs
 // Activity.setRequestedOrientation, one of ActivityInfo's SCREEN_ORIENTATION_ numbers. The screen turns while the
 // activity is being created; once there is a surface it stays as it is.
 void requestOrientation(Process& p, int32_t wanted);

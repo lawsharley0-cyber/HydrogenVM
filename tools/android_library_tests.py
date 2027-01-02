@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HERE = ROOT / "tests/android/library"
+HERE, BOOT = ROOT / "tests/android/library", ROOT / "src/runtime/android/boot/java"
 SOURCE = "https://android.googlesource.com/platform/libcore/+/android-4.0.4_r2.1/"
 # Android removed Thread.stop and suspend of a running thread; these wait for it forever.
 WITHOUT = ["OldThreadTest.test_stop", "OldThreadTest.test_stopLjava_lang_Throwable_subtest0", "OldThreadTest.test_suspend"]
@@ -56,12 +56,18 @@ def build(d8: Path) -> None:
         work = Path(folder)
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             sources = list(pool.map(lambda name: fetch(name, work / "source"), (HERE / "list.txt").read_text().split()))
-        java = ["javac", "-nowarn", "-encoding", "UTF-8", "--release", "8", "-cp", str(work / "tests")]
+        # What a test uses by name of Android's library that the JDK doesn't have. Only to compile with: the engine has them.
+        for part in ("org/kxml2", "org/xmlpull", "org/apache/harmony/xml", "libcore"):
+            (work / "android" / part).parent.mkdir(parents=True, exist_ok=True)
+            (work / "android" / part).symlink_to(BOOT / part)
+        java = ["javac", "-nowarn", "-encoding", "UTF-8", "--release", "8"]
+        subprocess.run([*java, "-d", work / "ours", "-sourcepath", work / "android", *(BOOT / "org/kxml2/io").glob("*.java"), BOOT / "org/apache/harmony/xml/ExpatReader.java"], check=True)
+        java += ["-cp", f"{work / 'tests'}:{work / 'ours'}"]
         (work / "made").mkdir()
         own = [f for f in (HERE / "own").rglob("*.java") if "android" not in f.relative_to(HERE / "own").parts[0]]
         subprocess.run([*java, "-d", work / "tests", *sources, *own], check=True)
         subprocess.run(["javac", "-d", work / "tool", HERE / "Generate.java"], check=True)
-        subprocess.run(["java", "-cp", f"{work / 'tool'}:{work / 'tests'}", "Generate", work / "tests", work / "made", work / "tests.txt", *WITHOUT], check=True)
+        subprocess.run(["java", "-cp", f"{work / 'tool'}:{work / 'tests'}:{work / 'ours'}", "Generate", work / "tests", work / "made", work / "tests.txt", *WITHOUT], check=True)
         subprocess.run([*java, "-d", work / "run", *(work / "made").glob("*.java"), *(HERE / "own/android").rglob("*.java")], check=True)
         classes = [*(work / "tests").rglob("*.class"), *(work / "run/hvm").glob("*.class")]
         subprocess.run(["java", "-cp", d8, "com.android.tools.r8.D8", "--min-api", "15", "--release", "--output", work, *classes], check=True, stderr=subprocess.DEVNULL)

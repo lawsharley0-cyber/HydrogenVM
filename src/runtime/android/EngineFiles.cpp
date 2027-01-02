@@ -64,6 +64,7 @@ void registerEngineFiles(Process& p, Jni& j) {
         if (!name.empty() && !Dex::TextCodec::hasTable(name)) p.reportMissing("character set " + name + " (UTF-8 takes its place)");
         return name.empty() ? JValue(0) : JValue(j.newString(name));
     });
+    j.method(codec, "namesOf", "(Ljava/lang/String;)Ljava/lang/String;", [](Jni& j, Ctx&, jobject, const auto& a) { return JValue(j.newString(Dex::TextCodec::namesOf(j.string(jobject(a[0]))))); });
     j.method(codec, "decode", "(Ljava/lang/String;[BIIZZ[C[I)I", [](Jni& j, Ctx&, jobject, const auto& a) {
         const std::string charset = j.string(jobject(a[0]));
         std::lock_guard<std::recursive_mutex> lock(j.mu);

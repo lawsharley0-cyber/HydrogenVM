@@ -19,6 +19,7 @@ public final class Windows extends IWindowManagerDefault {
         final Rect frame = new Rect();
         final Surface surface = new Surface();
         boolean visible, drawn, focused;
+        float across = .5f, down = .5f;   // which part of the wallpaper it wants
     }
     private final ArrayList<Window> windows = new ArrayList<Window>();
     private final Session session = new Session();
@@ -74,6 +75,28 @@ public final class Windows extends IWindowManagerDefault {
         } catch (RemoteException e) { throw new RuntimeException(e); }
     }
 
+    /** The screen has been turned. */
+    void turned() {
+        wallpaper = null;
+        for (Window w : windows) {
+            if (!w.visible) continue;
+            w.drawn = false;
+            final LayoutParams a = w.attributes;
+            try {
+                w.client.resized(a.width == LayoutParams.MATCH_PARENT ? Phone.width : Math.min(w.frame.width(), Phone.width),
+                    a.height == LayoutParams.MATCH_PARENT ? Phone.height : Math.min(w.frame.height(), Phone.height), new Rect(), new Rect(), true, Phone.configuration());
+            } catch (RemoteException e) { throw new RuntimeException(e); }
+        }
+    }
+
+    private Bitmap wallpaper;
+    private void drawWallpaper(Canvas on, Window of) {
+        if (wallpaper == null) wallpaper = android.app.WallpaperManager.getInstance(android.app.ActivityThread.currentActivityThread().getSystemContext()).getBitmap();
+        if (wallpaper == null) return;
+        final float left = (Phone.width - wallpaper.getWidth()) * of.across, top = (Phone.height - wallpaper.getHeight()) * of.down;
+        on.drawBitmap(wallpaper, null, new Rect((int) left, (int) top, (int) left + wallpaper.getWidth(), (int) top + wallpaper.getHeight()), null);
+    }
+
     /** All windows, the newest on top, as one picture. */
     void show() {
         if (!changed) return;
@@ -82,7 +105,7 @@ public final class Windows extends IWindowManagerDefault {
         int count = 0;
         for (Window w : windows) if (w.visible && w.drawn) { only = w; count++; }
         if (count == 0) return;
-        if (count == 1 && only.frame.width() == Phone.width && only.frame.height() == Phone.height) {
+        if (count == 1 && only.frame.width() == Phone.width && only.frame.height() == Phone.height && (only.attributes.flags & LayoutParams.FLAG_SHOW_WALLPAPER) == 0) {
             Phone.show(only.surface.picture);
             return;
         }
@@ -91,11 +114,14 @@ public final class Windows extends IWindowManagerDefault {
         final Canvas canvas = new Canvas(screen);
         canvas.drawColor(Color.BLACK);
         final Paint paint = new Paint();
+        Window behind = null;   // the topmost that wants the wallpaper under it
+        for (Window w : windows) if (w.visible && w.drawn && (w.attributes.flags & LayoutParams.FLAG_SHOW_WALLPAPER) != 0) behind = w;
         for (Window w : windows) {
             if (!w.visible || !w.drawn) continue;
+            if (w == behind) drawWallpaper(canvas, w);
             if ((w.attributes.flags & LayoutParams.FLAG_DIM_BEHIND) != 0) canvas.drawColor(Color.argb((int) (255 * w.attributes.dimAmount), 0, 0, 0));
             paint.setAlpha((int) (255 * w.attributes.alpha));
-            canvas.drawBitmap(w.surface.picture, w.frame.left, w.frame.top, paint);
+            canvas.drawBitmap(w.surface.picture, null, w.frame, paint);   // as many pixels as there are, whatever density they say
         }
         Phone.show(screen);
     }
@@ -218,6 +244,15 @@ public final class Windows extends IWindowManagerDefault {
             giveFocus();
             return result;
         }
+        @Override public void setWallpaperPosition(android.os.IBinder window, float x, float y, float stepX, float stepY) {
+            for (Window w : windows) {
+                if (w.client.asBinder() != window || w.across == x && w.down == y) continue;
+                w.across = x;
+                w.down = y;
+                changed = true;
+            }
+        }
+        @Override public void wallpaperOffsetsComplete(android.os.IBinder window) {}
         @Override public void performDeferredDestroy(IWindow client) {}
         @Override public void getDisplayFrame(IWindow client, Rect out) { out.set(0, 0, Phone.width, Phone.height); }
         @Override public void finishDrawing(IWindow client) {}

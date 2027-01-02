@@ -1652,8 +1652,13 @@ void registerJavaStdlib(Jni& j) {
         if (JObject* o = j.get(self)) o->fields["hvm.url"] = a[0];
         return JValue(0);
     });
-    j.method("java/net/URL", "openConnection", "()Ljava/net/URLConnection;", [](Jni& j, Ctx&, jobject, const auto&) {
-        return JValue(j.newObject("java/net/HttpURLConnection"));
+    j.method("java/net/URL", "openConnection", "()Ljava/net/URLConnection;", [](Jni& j, Ctx&, jobject self, const auto&) {
+        std::lock_guard<std::recursive_mutex> lk(j.mu);
+        const JValue url = j.get(self)->fields["hvm.url"];
+        const bool file = url && j.string(jobject(url)).starts_with("file:");
+        const jobject connection = j.newObject(file ? "java/net/URLConnection" : "java/net/HttpURLConnection");
+        if (file) j.get(connection)->fields["hvm.file"] = self;
+        return JValue(connection);
     });
     j.method("java/net/URL", "openStream", "()Ljava/io/InputStream;", [](Jni& j, Ctx& x, jobject self, const auto&) {
         std::string gp;
@@ -1663,7 +1668,7 @@ void registerJavaStdlib(Jni& j) {
                 if (o->fields["hvm.path"]) gp = j.string(jobject(o->fields["hvm.path"]));
                 else if (o->fields["hvm.url"]) {
                     std::string u = j.string(jobject(o->fields["hvm.url"]));
-                    if (u.rfind("file://", 0) == 0) gp = u.substr(7);
+                    if (u.starts_with("file:")) gp = u.substr(u.starts_with("file://") ? 7 : 5);
                 }
             }
         }
@@ -1747,6 +1752,11 @@ void registerJavaStdlib(Jni& j) {
                 return JValue(o && o->fields["hvm.uri"] ? o->fields["hvm.uri"] : j.newString(""));
             });
         }
+        j.method(kUri, "isAbsolute", "()Z", [](Jni& j, Ctx&, jobject self, const auto&) {
+            std::lock_guard<std::recursive_mutex> lk(j.mu);
+            const JValue scheme = j.get(self)->fields["hvm.scheme"];
+            return JValue(scheme && !j.string(jobject(scheme)).empty());
+        });
         j.method(kUri, "normalize", "()Ljava/net/URI;", [](Jni&, Ctx&, jobject self, const auto&) { return JValue(self); });
         j.method(kUri, "toURL", "()Ljava/net/URL;", [](Jni& j, Ctx&, jobject self, const auto&) {
             std::lock_guard<std::recursive_mutex> lk(j.mu);
@@ -1774,7 +1784,10 @@ void registerJavaStdlib(Jni& j) {
     j.method("java/net/URLConnection", "setDoInput", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/net/URLConnection", "setDoOutput", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
     j.method("java/net/URLConnection", "connect", "()V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
-    j.method("java/net/URLConnection", "getInputStream", "()Ljava/io/InputStream;", [](Jni& j, Ctx&, jobject, const auto&) {
+    j.method("java/net/URLConnection", "getInputStream", "()Ljava/io/InputStream;", [](Jni& j, Ctx& x, jobject self, const auto&) {
+        JValue file = 0;
+        { std::lock_guard<std::recursive_mutex> lk(j.mu); file = j.get(self)->fields["hvm.file"]; }
+        if (file) return j.invoke(x, j.methodId("java/net/URL", "openStream", "()Ljava/io/InputStream;", false), jobject(file), {});
         return JValue(j.newObject(kBytesStream));
     });
     j.method("java/net/HttpURLConnection", "setFollowRedirects", "(Z)V", [](Jni&, Ctx&, jobject, const auto&) { return JValue(0); });
@@ -2228,6 +2241,7 @@ void registerJavaStdlib(Jni& j) {
         if (JObject* o = j.get(cic)) o->permanent = true;
         j.staticFields["java/lang/String.CASE_INSENSITIVE_ORDER"] = cic;
         j.method("java/lang/String$CaseInsensitiveComparator", "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", [](Jni& j, Ctx&, jobject, const auto& a) {
+            if (!a[0] || !a[1]) throw Dex::JavaException{u"Ljava/lang/NullPointerException;"};
             std::string x = str(j, a[0]), y = str(j, a[1]);
             for (char& c : x) if (c >= 'A' && c <= 'Z') c += 32;
             for (char& c : y) if (c >= 'A' && c <= 'Z') c += 32;

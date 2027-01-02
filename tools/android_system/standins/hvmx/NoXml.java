@@ -1,1 +1,0 @@
-package hvmx; public abstract class NoXml implements org.xmlpull.v1.XmlPullParser { public native void keepNamespaceAttributes(); }

@@ -36,6 +36,12 @@ struct LoadedLib {
     bool bound = false, initialized = false;
 };
 
+// "Boot into Android": an icon or a link opens another app. Every app runs in a program of its own, so this one ends, and
+// whoever started it (the app, hvm run) starts the next: the bundle's folder and what to open in it (ProcessConfig::androidIntent).
+struct OpenApp { std::string bundlePath, intent; };
+void openNext(Process& p, OpenApp app);
+std::optional<OpenApp> nextApp(Process& p);   // none: it just ended
+
 // The game's native libraries (Process::service): every lib*.so of the APK's ABI folder, loaded
 // in dependency order, as System.loadLibrary and the dynamic linker would have them. Linker.cpp.
 struct Library {

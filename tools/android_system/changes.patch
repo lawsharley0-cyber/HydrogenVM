@@ -1,3 +1,18 @@
+--- a/android/animation/PropertyValuesHolder.java
++++ b/android/animation/PropertyValuesHolder.java
+@@ -1004,7 +1004,7 @@
+     }
+ 
+-    native static private int nGetIntMethod(Class targetClass, String methodName);
+-    native static private int nGetFloatMethod(Class targetClass, String methodName);
+-    native static private void nCallIntMethod(Object target, int methodID, int arg);
+-    native static private void nCallFloatMethod(Object target, int methodID, float arg);
++    static private int nGetIntMethod(Class targetClass, String methodName) { return 0; }   // HydrogenVM: none, so reflection finds it
++    static private int nGetFloatMethod(Class targetClass, String methodName) { return 0; }   // HydrogenVM: none, so reflection finds it
++    static private void nCallIntMethod(Object target, int methodID, int arg) { throw new UnsupportedOperationException(); }
++    static private void nCallFloatMethod(Object target, int methodID, float arg) { throw new UnsupportedOperationException(); }
+ }
+\ No newline at end of file
 --- a/android/app/ActivityThread.java
 +++ b/android/app/ActivityThread.java
 @@ -720,5 +720,5 @@
@@ -51,6 +66,17 @@
 +        if (false && !isPackageFilename(sourceFile.getName())
                  && (flags&PARSE_MUST_BE_APK) != 0) {
              if ((flags&PARSE_IS_SYSTEM) == 0) {
+@@ -1036,9 +1036,5 @@
+                             return null;
+                         }
+-                    } else if (minVers > SDK_VERSION) {
+-                        outError[0] = "Requires newer sdk version #" + minVers
+-                                + " (current version is #" + SDK_VERSION + ")";
+-                        mParseError = PackageManager.INSTALL_FAILED_OLDER_SDK;
+-                        return null;
++                    // HydrogenVM: a game that asks for a newer Android is shown too, as its own engine runs it.
+                     }
+                     
 --- a/android/net/NetworkUtils.java
 +++ b/android/net/NetworkUtils.java
 @@ -168,5 +168,5 @@
@@ -206,11 +232,23 @@
      private static final void sendDeathNotice(DeathRecipient recipient) {
 --- a/android/os/FileUtils.java
 +++ b/android/os/FileUtils.java
-@@ -84,14 +84,14 @@
+@@ -84,14 +84,26 @@
      }
  
 -    private static native boolean getFileStatusNative(String path, FileStatus status);
-+    private static boolean getFileStatusNative(String path, FileStatus status) { return false; }   // HydrogenVM
++    private static boolean getFileStatusNative(String path, FileStatus status) {   // HydrogenVM: what java.io knows of it
++        final File file = new File(path);
++        if (!file.exists()) return false;
++        if (status == null) return true;
++        status.mode = (file.isDirectory() ? 0040000 : 0100000) | (file.canRead() ? 0600 : 0200);
++        status.nlink = 1;
++        status.uid = status.gid = Process.myUid();
++        status.size = file.length();
++        status.blksize = 4096;
++        status.blocks = (status.size + 511) / 512;
++        status.mtime = status.ctime = status.atime = file.lastModified() / 1000;
++        return true;
++    }
  
      /** Regular expression for safe filenames: no spaces or metacharacters */
      private static final Pattern SAFE_FILENAME_PATTERN = Pattern.compile("[\\w%+,./=_-]+");
@@ -227,7 +265,7 @@
 +    public static int setUMask(int mask) { return 0; }   // HydrogenVM
  
      /** returns the FAT file system volume ID for the volume mounted 
-@@ -100,5 +100,5 @@
+@@ -100,5 +112,5 @@
       * @return volume ID or -1
       */
 -    public static native int getFatVolumeId(String mountPoint);
@@ -798,36 +836,6 @@
 +                Map.Entry<K, V> toEvict = (map.isEmpty() ? null : map.entrySet().iterator().next());
                  if (toEvict == null) {
                      break;
---- a/android/util/Xml.java
-+++ b/android/util/Xml.java
-@@ -53,5 +53,5 @@
-             throws SAXException {
-         try {
--            XMLReader reader = new ExpatReader();
-+            XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
-             reader.setContentHandler(contentHandler);
-             reader.parse(new InputSource(new StringReader(xml)));
-@@ -67,5 +67,5 @@
-     public static void parse(Reader in, ContentHandler contentHandler)
-             throws IOException, SAXException {
--        XMLReader reader = new ExpatReader();
-+        XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
-         reader.setContentHandler(contentHandler);
-         reader.parse(new InputSource(in));
-@@ -78,5 +78,5 @@
-     public static void parse(InputStream in, Encoding encoding,
-             ContentHandler contentHandler) throws IOException, SAXException {
--        XMLReader reader = new ExpatReader();
-+        XMLReader reader = (org.apache.harmony.xml.ExpatReader) null;
-         reader.setContentHandler(contentHandler);
-         InputSource source = new InputSource(in);
-@@ -90,5 +90,5 @@
-     public static XmlPullParser newPullParser() {
-         try {
--            KXmlParser parser = new KXmlParser();
-+            KXmlParser parser = null;
-             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, true);
-             parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true);
 --- a/android/view/Display.java
 +++ b/android/view/Display.java
 @@ -70,5 +70,5 @@

@@ -1,8 +1,10 @@
 package com.hydrogenvm.android;
 
+import android.content.Intent;
 import android.content.res.CompatibilityInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
@@ -18,6 +20,7 @@ public final class Phone {
     static final String TAG = "HydrogenVM";
     public static int width, height;
     public static float density;
+    static String own;    // the package that this program runs
     static String data;   // the folder where the apps keep their files
     static Activities activities;
     static Packages packages;
@@ -32,6 +35,8 @@ public final class Phone {
     static native void show(Bitmap screen);
     static native void turn(boolean portrait);
     static native void exit();
+    /** Every app runs in a program of its own, so this one ends, and HydrogenVM starts that app's with the intent. */
+    static native void open(String folder, String intent);
     /** Once for each: what a part of Android asked for that isn't there. */
     private static native void report(String what);
     public static void missing(String what) {
@@ -51,8 +56,10 @@ public final class Phone {
         return one;
     }
 
-    /** @param folders of the installed apps, a line each; the first is opened */
-    public static void start(String folders, String dataFolder, int w, int h, float scale) throws Exception {
+    /** @param folders of the installed apps, a line each; the first is opened
+     *  @param intent what to open in it (Intent.toUri), or "" for what its icon opens */
+    public static void start(String folders, String dataFolder, int w, int h, float scale, String intent) throws Exception {
+        android.os.SystemProperties.set("ro.sf.lcd_density", Integer.toString((int) (scale * 160)));   // before DisplayMetrics is there
         final String[] apps = folders.split("\n");
         width = w;
         height = h;
@@ -79,11 +86,13 @@ public final class Phone {
         services.put("search", new android.app.ISearchManagerDefault());
         services.put("connectivity", new android.net.IConnectivityManagerDefault());
         services.put("phone", new com.android.internal.telephony.ITelephonyDefault());
-        services.put("wallpaper", new android.app.IWallpaperManagerDefault());
+        services.put("wallpaper", new Wallpaper());
         services.put("statusbar", new com.android.internal.statusbar.IStatusBarServiceDefault());
         services.put("uimode", new android.app.IUiModeManagerDefault());
         for (String app : apps) packages.add(app);
-        activities.open(packages.launchIntent(apps[0]));
+        final Intent icon = packages.launchIntent(apps[0]);
+        own = icon.getComponent().getPackageName();
+        activities.open(intent.length() == 0 ? icon : Intent.parseUri(intent, Intent.URI_INTENT_SCHEME));
         android.app.ActivityThread.start();
     }
 
@@ -107,9 +116,26 @@ public final class Phone {
     }
 
     public static void touch(int action, int pointer, float x, float y) { windows.touch(action, pointer, x, y); }
-    public static boolean key(int code, boolean down) { return windows.key(code, down); }
+    public static boolean key(int code, boolean down) {
+        if (code == android.view.KeyEvent.KEYCODE_HOME) {
+            if (down) activities.home();
+            return true;
+        }
+        return windows.key(code, down);
+    }
     public static void pause() { activities.pause(); }
     public static void resume() { activities.resume(); }
+
+    /** The player turns the phone as the app in front wants it. Whether that was another way than before. */
+    static boolean orient(boolean portrait) {
+        if (portrait == height >= width) return false;
+        final int was = width;
+        width = height;
+        height = was;
+        turn(portrait);
+        windows.turned();
+        return true;
+    }
 
     public static int rotation() { return width > height ? 1 : 0; }
 
@@ -146,6 +172,16 @@ public final class Phone {
     }
 
     static CompatibilityInfo compatibility() { return CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO; }
+
+    /** How large the home screen wants its background: wider than the screen, to move with its pages. */
+    private static final class Wallpaper extends android.app.IWallpaperManagerDefault {
+        private int width, height;
+        @Override public void setDimensionHints(int w, int h) { width = w; height = h; }
+        @Override public int getWidthHint() { return width; }
+        @Override public int getHeightHint() { return height; }
+        @Override public android.os.ParcelFileDescriptor getWallpaper(android.app.IWallpaperManagerCallback changed, Bundle out) { return null; }   // Android's own picture
+        @Override public android.app.WallpaperInfo getWallpaperInfo() { return null; }   // no moving one
+    }
 
     /** Nothing is typed with a keyboard on the screen yet; text fields ask for one all the same. */
     static final class Keyboard extends com.android.internal.view.IInputMethodManagerDefault {}

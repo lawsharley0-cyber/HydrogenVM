@@ -248,7 +248,7 @@ struct SystemNatives::State {
             return Value{ValueKind::Void};
         };
         on[u"destroy"] = [this](Call& c) { assets.all.erase(int32_t(uint32_t(c.read(u"Landroid/content/res/AssetManager;", u"mObject", c.self)))); return Value{ValueKind::Void}; };
-        on[u"addAssetPath"] = [this](Call& c) { return word(addSource(*assetsOf(c), c.text(0))); };
+        on[u"addAssetPath"] = [this](Call& c) { return word(addSource(*assetsOf(c), host.path(c.text(0)))); };
         on[u"isUpToDate"] = [](Call&) { return word(1); };
         on[u"setLocale"] = [](Call&) { return Value{ValueKind::Void}; };   // the phone's language, which HydrogenVM knows
         on[u"getLocales"] = [](Call& c) { return object(c.heap().array(u"[Ljava/lang/String;", 0)); };
@@ -734,6 +734,7 @@ struct SystemNatives::State {
         auto& on = natives[u"Lcom/hydrogenvm/android/Phone;"];
         on[u"show"] = [this](Call& c) { host.show(c.ref(0)); return Value{ValueKind::Void}; };
         on[u"turn"] = [this](Call& c) { host.turn(c.z(0)); return Value{ValueKind::Void}; };
+        on[u"open"] = [this](Call& c) { host.open(c.text(0), c.text(1)); return Value{ValueKind::Void}; };
         on[u"exit"] = [this](Call&) { host.exit(); return Value{ValueKind::Void}; };
         on[u"report"] = [this](Call& c) { host.missing(c.text(0)); return Value{ValueKind::Void}; };
     }

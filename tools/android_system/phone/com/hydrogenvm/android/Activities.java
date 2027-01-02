@@ -27,13 +27,14 @@ final class Activities extends Services {
         Record askedBy;
         int request = -1, orientation;
         Bundle state;
-        boolean running, leaving, stopped;
+        boolean running, leaving, stopped, portrait;   // and how the screen was when it was last seen
         int code;
         Intent answer;
     }
     private final ArrayList<Record> stack = new ArrayList<Record>();
     private Record next;    // waits until the one in front has paused
     private Record first;
+    private Record other;   // another app's, opened once the one in front has stopped
     private int count;
 
     private Record top() { return stack.isEmpty() ? null : stack.get(stack.size() - 1); }
@@ -77,10 +78,47 @@ final class Activities extends Services {
         return info == null ? null : new ContentProviderHolder(info);   // ActivityThread makes it, here in this program
     }
 
+    /** To the home screen, if there is one. */
+    void home() {
+        final Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            if (Phone.packages.resolveIntent(intent, null, 0) != null) startActivity(null, intent, null, null, 0, null, null, -1, false, false, null, null, false);
+        } catch (RemoteException e) { throw new RuntimeException(e); }
+    }
+    private static void open(Record r) { Phone.open(r.info.applicationInfo.sourceDir, r.intent.toUri(Intent.URI_INTENT_SCHEME)); }
+    private static boolean others(Record r) { return !r.info.packageName.equals(Phone.own); }
+
+    /** An activity that there is to be only one of gets the intent instead of being made again. */
+    private boolean known(Record wanted) throws RemoteException {
+        final int mode = wanted.info.launchMode;
+        final boolean one = mode == ActivityInfo.LAUNCH_SINGLE_TASK || mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE || (wanted.intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0;
+        if (!one && mode != ActivityInfo.LAUNCH_SINGLE_TOP && (wanted.intent.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) == 0) return false;
+        for (int i = stack.size(); --i >= (one ? 0 : stack.size() - 1); ) {
+            final Record r = stack.get(i);
+            if (!r.intent.getComponent().equals(wanted.intent.getComponent()) || r.leaving) continue;
+            while (top() != r) {
+                final Record above = top();
+                if (above.running) app.schedulePauseActivity(above, true, false, 0);
+                above.leaving = true;
+                above.running = false;
+                gone(above);
+            }
+            app.scheduleNewIntent(Collections.singletonList(wanted.intent), r);
+            bring(r);
+            return true;
+        }
+        return false;
+    }
+
     private void launch(Record r) throws RemoteException {
         next = null;
+        if (others(r)) {
+            open(r);
+            return;
+        }
         if (!stack.contains(r)) stack.add(r);
         r.running = true;
+        turn(r);
         app.scheduleLaunchActivity(r.intent, r, ++count, r.info, Phone.configuration(), Phone.compatibility(), r.state, null, null, false, true, null, null, false);
     }
 
@@ -90,7 +128,9 @@ final class Activities extends Services {
             boolean onlyIfNeeded, boolean debug, String profile, ParcelFileDescriptor fd, boolean stop) throws RemoteException {
         final Record r = made(intent), before = top();
         if (r == null) return intent.getComponent() != null ? START_CLASS_NOT_FOUND : START_INTENT_NOT_RESOLVED;
-        if (request >= 0 && resultTo instanceof Record) {
+        if (!others(r) && known(r)) return START_DELIVERED_TO_TOP;
+        if (request >= 0 && others(r)) Phone.missing("an answer from another app, " + r.info.packageName);
+        else if (request >= 0 && resultTo instanceof Record) {
             r.askedBy = (Record) resultTo;
             r.request = request;
         }
@@ -128,18 +168,46 @@ final class Activities extends Services {
             gone(r);
             final Record below = top();
             if (next != null) launch(next);
-            else if (below == null) Phone.exit();
-            else bring(below);
+            else if (below != null) bring(below);   // else see activityDestroyed
         } else if (next != null) {
-            launch(next);
+            if (others(next)) other = next;
+            else launch(next);
+            next = null;
             r.stopped = true;
-            app.scheduleStopActivity(r, false, 0);
+            app.scheduleStopActivity(r, false, 0);   // it saves what it wants to keep
         }
+    }
+
+    /** The screen as an activity wants it: upright unless it asks for the other way. */
+    private void turn(Record r) throws RemoteException {
+        int wanted = r.orientation;
+        for (int i = stack.indexOf(r); wanted == ActivityInfo.SCREEN_ORIENTATION_BEHIND && --i >= 0; ) wanted = stack.get(i).orientation;
+        final boolean across = wanted == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE || wanted == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            || wanted == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
+        r.portrait = !across;
+        if (Phone.orient(!across)) app.scheduleConfigurationChanged(Phone.configuration());
+    }
+    /** The same for one that has been on the screen before. Whether it was started anew for that. */
+    private boolean turnAgain(Record r) throws RemoteException {
+        final boolean was = r.portrait;
+        turn(r);
+        if (r.portrait == was) return false;
+        final int change = ActivityInfo.CONFIG_ORIENTATION | ActivityInfo.CONFIG_SCREEN_SIZE;
+        if ((r.info.getRealConfigChanged() & change) == change) {
+            app.scheduleActivityConfigurationChanged(r);
+            return false;
+        }
+        app.scheduleRelaunchActivity(r, null, null, change, false, Phone.configuration());
+        return true;
     }
 
     private void bring(Record r) throws RemoteException {
         if (r.running) return;
         r.running = true;
+        if (turnAgain(r)) {
+            r.stopped = false;
+            return;
+        }
         if (r.stopped) app.scheduleWindowVisibility(r, true);
         r.stopped = false;
         app.scheduleResumeActivity(r, true);
@@ -158,15 +226,28 @@ final class Activities extends Services {
     }
 
     @Override public void activityIdle(IBinder token, Configuration config, boolean stop) {}
-    @Override public void activityStopped(IBinder token, Bundle state, Bitmap picture, CharSequence text) { ((Record) token).state = state; }
-    @Override public void activityDestroyed(IBinder token) {}
+    @Override public void activityStopped(IBinder token, Bundle state, Bitmap picture, CharSequence text) {
+        ((Record) token).state = state;
+        if (other != null) open(other);
+        other = null;
+    }
+    @Override public void activityDestroyed(IBinder token) {
+        if (!stack.isEmpty() || next != null || other != null) return;
+        final Record home = made(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+        if (home != null && others(home)) open(home);
+        else Phone.exit();
+    }
     @Override public boolean willActivityBeVisible(IBinder token) { return next == null && token == top(); }
     @Override public ComponentName getActivityClassForToken(IBinder token) { return ((Record) token).intent.getComponent(); }
     @Override public String getPackageForToken(IBinder token) { return ((Record) token).info.packageName; }
     @Override public ComponentName getCallingActivity(IBinder token) { final Record by = ((Record) token).askedBy; return by == null ? null : by.intent.getComponent(); }
     @Override public String getCallingPackage(IBinder token) { final Record by = ((Record) token).askedBy; return by == null ? null : by.info.packageName; }
     @Override public int getRequestedOrientation(IBinder token) { return ((Record) token).orientation; }
-    @Override public void setRequestedOrientation(IBinder token, int orientation) { ((Record) token).orientation = orientation; }
+    @Override public void setRequestedOrientation(IBinder token, int orientation) throws RemoteException {
+        final Record r = (Record) token;
+        r.orientation = orientation;
+        if (r == top() && r.running) turnAgain(r);
+    }
     @Override public Configuration getConfiguration() { return Phone.configuration(); }
     @Override public boolean testIsSystemReady() { return true; }
     @Override public void overridePendingTransition(IBinder token, String name, int in, int out) {}
