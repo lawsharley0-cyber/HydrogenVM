@@ -57,6 +57,7 @@ struct LibraryView: View {
     @State private var nextBundle: String?
     @State private var goHome = false
     @State private var inAndroid = false
+    @AppStorage(AndroidPhone.tabKey) private var tabBoots = true
     /// The game was opened from Android's own home screen, which comes back when it ends.
     @State private var backToAndroid = false
     @State private var detailedRecording = false
@@ -186,6 +187,11 @@ struct LibraryView: View {
     }
 
     private var androidGames: [InstalledApp] { store.apps.filter { $0.info.isAndroid && $0.info.runnable } }
+
+    /// "Android" next to "iPhone" opens Android itself. Behind it wait the same games with their pages, for who leaves it.
+    private func openAndroidTab() {
+        if tabBoots, AndroidPhone.isIncluded, running == nil { inAndroid = true }
+    }
 
     private func androidLeft() {
         if router.pending != nil { backToAndroid = false; nextBundle = nil; openPendingLink() }
@@ -352,7 +358,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var filterPicker: some View {
         if hasBothKinds && query.isEmpty {
-            Picker("Show", selection: $filter) {
+            Picker("Show", selection: Binding(get: { filter }, set: { filter = $0; if $0 == .android { openAndroidTab() } })) {
                 ForEach(LibraryFilter.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -382,6 +388,11 @@ struct LibraryView: View {
                 filterPicker
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+            }
+            if AndroidPhone.isIncluded, query.isEmpty, !androidGames.isEmpty, filter == .android || !hasBothKinds {
+                GlossSection {
+                    Button("Boot into Android", systemImage: "power") { inAndroid = true }.accessibilityIdentifier("library-boot-android")
+                }.listRowBackground(GlossRow())
             }
             GlossSection {
                 ForEach(shownApps) { app in row(app, tile: false).listRowBackground(Gloss.card) }
@@ -579,7 +590,7 @@ struct LibraryView: View {
                         .frame(height: height).accessibilityIdentifier("desk-" + app.id)
                 }
                 shortcut("Play Diary", .diary, size) { path.append(LibraryRoute.diary) }.frame(height: height)
-                if hasBothKinds { shortcut("Android", .robot, size) { filter = .android; forceClassic = false }.frame(height: height) }
+                if hasBothKinds { shortcut("Android", .robot, size) { filter = .android; forceClassic = false; openAndroidTab() }.frame(height: height) }
             }
             .padding(.horizontal, 8).padding(.top, 14)
         }.buttonStyle(.plain)

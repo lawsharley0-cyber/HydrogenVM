@@ -16,6 +16,8 @@ final class AndroidPhone {
     /// A build without it, such as one from Xcode, shows no way in.
     nonisolated static var archive: URL? { Bundle.main.url(forResource: "AndroidSystem", withExtension: "zip") }
     static var isIncluded: Bool { archive != nil }
+    /// Whether the library's "Android" opens Android itself.
+    static let tabKey = "android.tabBoots"
 
     private nonisolated static var folder: URL { URL.applicationSupportDirectory.appending(path: "HydrogenVM", directoryHint: .isDirectory) }
     /// Android's own files, made from the archive.
